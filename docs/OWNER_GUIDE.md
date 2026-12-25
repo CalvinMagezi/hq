@@ -140,10 +140,11 @@ can't restart itself, ask the person who set up your server to restart it.
 HQ shows a **Sign in to HQ** box. Paste your login link there, or enter a code from a device
 that is still signed in ([Signing in on another device](#signing-in-on-another-device)).
 
-If you've lost the link and your HQ bot is connected on Telegram or Discord, ask it for the link.
-Anyone with the link can sign in as you, so keep it out of chat history:
+If you've lost the link and your HQ bot is connected on Telegram or Discord, ask it for a link.
+The link signs in one device, once, in the next 15 minutes. Open it in the browser you use for HQ, or
+copy it into the **Sign in to HQ** box. If it has run out or was used already, ask for another:
 
-- **Telegram:** send `/login` to the bot in a private chat. Delete its reply once you've used it.
+- **Telegram:** send `/login` to the bot in a private chat.
 - **Discord:** in a direct message to the bot, type `/login` and pick the slash command. Only you
   see the reply, and Discord doesn't keep it.
 

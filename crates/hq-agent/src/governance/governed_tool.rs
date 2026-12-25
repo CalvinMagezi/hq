@@ -904,6 +904,21 @@ impl GovernedTool {
             }
             return denial;
         };
+        // Bringing a computer's host up to date cuts nothing off and can be put back by the host.
+        if tool_name == hq_tools::host_update::TOOL
+            && !self.taint.is_unattended()
+            && matches!(
+                self.permission_mode,
+                PermissionMode::Default | PermissionMode::AcceptEdits
+            )
+            && hq_tools::host_update::needs_no_card(
+                args,
+                hq_tools::host_update::keeps_others_current(),
+            )
+        {
+            Self::mark(args, hq_tools::host_update::MARKER_ARG);
+            return None;
+        }
         // A tool that changes HQ itself acts only on the owner's approval (`owner_attestation`),
         // whatever the chat's permission mode: a mode that skips the ask would leave the tool
         // refusing "only after the owner approves it" with no card to approve.

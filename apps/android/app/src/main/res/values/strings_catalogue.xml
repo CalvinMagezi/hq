@@ -114,7 +114,7 @@
     <string name="signin_link_use">Sign in</string>
     <string name="signin_link_empty">Paste the login link first.</string>
     <string name="signin_else">None of those\? Send /login to your HQ bot in Telegram or Discord. If HQ runs on your own computer, run hq web link there. Otherwise ask whoever set up your HQ.</string>
-    <string name="signin_wrong_code">That code did not work. Codes last ten minutes and work once. Get a new one.</string>
+    <string name="signin_wrong_code">That code or link did not work. Each one works once, for a few minutes. Get a new one.</string>
     <string name="signin_too_many">Too many tries. Wait a few minutes, then get a new code.</string>
     <string name="signin_no_server">This server has no sign-in to hand out.</string>
     <string name="signin_not_allowed">This page is not allowed to sign in to this server.</string>
@@ -124,7 +124,7 @@
     <string name="signin_signed_out_by_hq">This browser was signed out, or HQ no longer accepts its sign-in. Nothing from this HQ was kept here.</string>
     <string name="signin_first_time">This browser has not opened your HQ before. Sign it in once and it stays signed in, unless it is a shared computer.</string>
     <string name="signin_from_qr_title">Signing you in</string>
-    <string name="signin_from_qr_body">Using the code from the QR code. This takes a moment.</string>
+    <string name="signin_from_qr_body">Using your one-time code. This takes a moment.</string>
     <string name="code_title">Sign in another device</string>
     <string name="code_label">One-time code</string>
     <string name="code_left">%1$s left</string>
@@ -6410,6 +6410,17 @@
     <string name="lockbox_open">Open the Lockbox</string>
     <string name="lockbox_shut_now">Shut the Lockbox</string>
     <string name="lockbox_load_failed">Your Lockbox could not be loaded</string>
+    <string name="lockbox_send_typed">Website login: typed into the site</string>
+    <string name="lockbox_only_on">Typed only on %1$s</string>
+    <string name="lockbox_site_page_hint">The address of the sign-in page. HQ never types the password anywhere else.</string>
+    <string name="lockbox_logins">Website logins</string>
+    <string name="lockbox_logins_body">Ask HQ to sign in somewhere and it types these for you. It asks you the first time each day. The ones you bring in start turned off.</string>
+    <string name="lockbox_find">Find a site</string>
+    <string name="lockbox_find_more">%1$s more. Search to find one.</string>
+    <string name="lockbox_import">Bring in from a password manager</string>
+    <string name="lockbox_import_body">Pick the file your password manager exported (CSV). Banks, mobile money and your Google account are left out.</string>
+    <string name="lockbox_imported">%1$s added, %2$s updated, %3$s already here, %4$s left out.</string>
+    <string name="lockbox_import_delete">That file holds your passwords in plain text. Delete it now.</string>
     <string name="lockbox_google">Connect Google</string>
     <string name="lockbox_google_body">HQ then reads your Drive, mail, calendar and contacts for you. It asks before it sends, shares or deletes anything.</string>
     <string name="lockbox_google_again">Sign in again</string>

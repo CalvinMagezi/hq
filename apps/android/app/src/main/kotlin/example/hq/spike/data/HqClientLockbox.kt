@@ -1,10 +1,12 @@
 package example.hq.spike.data
 
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** One key in the Lockbox: what it is called and the only places it goes. HQ never sends the value to any app. */
-data class LockboxItem(val name: String, val label: String, val sites: List<String>, val on: Boolean, val signIn: Boolean = false) {
+data class LockboxItem(val name: String, val label: String, val sites: List<String>, val on: Boolean, val signIn: Boolean = false, val login: Boolean = false, val account: String = "") {
     val isGoogle: Boolean get() = signIn && GOOGLE_SITE in sites
 }
 
@@ -15,6 +17,9 @@ data class LockboxPermission(val who: JSONObject, val whoName: String, val item:
 
 data class LockboxUse(val at: Long, val who: String, val item: String, val what: String, val ok: Boolean)
 
+/** What became of a file of logins: numbers only. */
+data class LockboxImported(val added: Int, val changed: Int, val same: Int, val leftOut: Int)
+
 data class LockboxState(
     val items: List<LockboxItem>,
     val shut: Boolean,
@@ -22,6 +27,8 @@ data class LockboxState(
     val trouble: String?,
     val permissions: List<LockboxPermission>,
     val uses: List<LockboxUse>,
+    /** Only on the answer to an import. */
+    val imported: LockboxImported? = null,
 ) {
     fun labelOf(name: String): String = items.firstOrNull { it.name == name }?.label ?: name
 }
@@ -54,6 +61,10 @@ suspend fun HqClient.putLockboxKey(key: NewLockboxKey): LockboxState = lockboxPo
         .put("values", JSONObject(key.values)).put("replace", key.replace),
 )
 
+/** [csv] is the file a password manager exported, as it is. */
+suspend fun HqClient.importLogins(csv: String): LockboxState =
+    send(authed("/api/lockbox/logins/import").post(csv.toRequestBody("text/csv".toMediaType())).build(), parse = ::parseLockbox)
+
 suspend fun HqClient.removeLockboxKey(name: String): LockboxState =
     send(authed("/api/lockbox/items/${encoded(name)}").delete().build(), parse = ::parseLockbox)
 
@@ -71,9 +82,10 @@ private fun encoded(name: String) = java.net.URLEncoder.encode(name, "UTF-8")
 
 internal fun parseLockbox(text: String): LockboxState {
     val o = JSONObject(text)
+    val accounts = o.optJSONObject("accounts")
     return LockboxState(
         items = o.optJSONArray("items").objects().map { i ->
-            LockboxItem(i.getString("name"), i.optString("label", i.getString("name")), i.optJSONArray("origins").strings().map { it.removePrefix("https://") }, i.optBoolean("on", false), signIn = i.optString("kind", "") == "sign_in")
+            LockboxItem(i.getString("name"), i.optString("label", i.getString("name")), i.optJSONArray("origins").strings().map { it.removePrefix("https://") }, i.optBoolean("on", false), signIn = i.optString("kind", "") == "sign_in", login = i.optString("kind", "") == "website_login", account = accounts?.optString(i.getString("name"), "").orEmpty())
         },
         shut = o.optBoolean("shut", false),
         trouble = o.optStringOrNull("trouble"),
@@ -86,5 +98,6 @@ internal fun parseLockbox(text: String): LockboxState {
         uses = o.optJSONArray("uses").objects().map { u ->
             LockboxUse(u.optLong("at", 0), u.optString("who", ""), u.optString("item", ""), u.optString("what", ""), u.optBoolean("ok", false))
         },
+        imported = o.optJSONObject("imported")?.let { LockboxImported(it.optInt("added"), it.optInt("changed"), it.optInt("same"), it.optInt("left_out")) },
     )
 }

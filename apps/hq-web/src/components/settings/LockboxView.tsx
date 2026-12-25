@@ -1,7 +1,7 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { Sheet } from '~/components/ui/Sheet'
 import { unixToMs } from '~/lib/connectorApi'
-import { isGoogle, nameFrom, siteName, sitesFrom, whoName, type Lockbox, type LockboxPermission, type NewKey, type BeginGoogle } from '~/lib/lockboxApi'
+import { isGoogle, isLogin, loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type Lockbox, type LockboxItem, type LockboxPermission, type NewKey, type BeginGoogle } from '~/lib/lockboxApi'
 import { dateByAge } from '~/lib/time'
 import { t } from '~/strings'
 import { ConnectGoogle } from './ConnectGoogle'
@@ -10,7 +10,10 @@ import { ConnectGoogle } from './ConnectGoogle'
 const SITE_EXAMPLE = 'api.example.com'
 const HEADER_EXAMPLE = 'X-Api-Key'
 
-type SendKind = 'bearer' | 'header' | 'basic'
+type SendKind = 'bearer' | 'header' | 'basic' | 'typed'
+
+/** Website logins shown before the owner searches: an import can bring hundreds. */
+const LOGINS_SHOWN = 8
 
 /** A key is typed here and goes straight to HQ. It is dropped from the page the moment it is sent. */
 function AddKey({ box, busy, error, onAdd, onClose }: {
@@ -26,9 +29,10 @@ function AddKey({ box, busy, error, onAdd, onClose }: {
   const [header, setHeader] = useState('')
   const [values, setValues] = useState<Record<string, string>>({})
   const id = useId()
-  const name = nameFrom(label)
+  const typed = send === 'typed'
+  const name = typed ? loginNameFrom(label) : nameFrom(label)
   const replace = box.items.some((i) => i.name === name)
-  const fields = send === 'basic' ? (['username', 'password'] as const) : (['key'] as const)
+  const fields = send === 'basic' || typed ? (['username', 'password'] as const) : (['key'] as const)
   const words = { key: t('lockbox_key'), username: t('lockbox_username'), password: t('lockbox_password') }
   const ready =
     name !== '' && sitesFrom(sites).length > 0 && fields.every((f) => (values[f] ?? '').trim() !== '') && (send !== 'header' || header.trim() !== '')
@@ -73,7 +77,7 @@ function AddKey({ box, busy, error, onAdd, onClose }: {
         <div className="a-field">
           <label className="a-field-label" htmlFor={`${id}-sites`}>{t('lockbox_sites')}</label>
           <input id={`${id}-sites`} className="a-input" value={sites} onChange={(e) => setSites(e.target.value)} placeholder={SITE_EXAMPLE} spellCheck={false} />
-          <span className="a-muted a-body-sm">{t('lockbox_sites_hint')}</span>
+          <span className="a-muted a-body-sm">{t(typed ? 'lockbox_site_page_hint' : 'lockbox_sites_hint')}</span>
         </div>
         <div className="a-field">
           <label className="a-field-label" htmlFor={`${id}-send`}>{t('lockbox_send')}</label>
@@ -81,6 +85,7 @@ function AddKey({ box, busy, error, onAdd, onClose }: {
             <option value="bearer">{t('lockbox_send_bearer')}</option>
             <option value="header">{t('lockbox_send_header')}</option>
             <option value="basic">{t('lockbox_send_basic')}</option>
+            <option value="typed">{t('lockbox_send_typed')}</option>
           </select>
         </div>
         {send === 'header' && (
@@ -122,6 +127,8 @@ export interface LockboxViewProps {
   onSwitch: (name: string, on: boolean) => void
   onShut: (shut: boolean) => void
   onDisallow: (p: LockboxPermission) => void
+  /** The text of the file a password manager exported. */
+  onImport: (csv: string) => void
   /** The Google sign-in being made: a name to renew, empty for a new one, null for none. */
   google: string | null
   onGoogle: (again: string | null) => void
@@ -131,10 +138,40 @@ export interface LockboxViewProps {
 }
 
 /** Settings > Lockbox: what is in it and where each key may go, who else may use it, and what used it. */
-export function LockboxView({ box, busy, canChange, error, adding, onAdding, onAdd, onRemove, onSwitch, onShut, onDisallow, google, onGoogle, onBeginGoogle, onFinishGoogle, nowMs = Date.now() }: LockboxViewProps) {
+export function LockboxView({ box, busy, canChange, error, adding, onAdding, onAdd, onRemove, onSwitch, onShut, onDisallow, onImport, google, onGoogle, onBeginGoogle, onFinishGoogle, nowMs = Date.now() }: LockboxViewProps) {
   const [removing, setRemoving] = useState<string | null>(null)
+  const [find, setFind] = useState('')
+  const picker = useRef<HTMLInputElement>(null)
   const off = busy || !canChange
+  const keys = box.items.filter((i) => !isLogin(i))
+  const logins = box.items.filter(isLogin)
+  const whose = (i: LockboxItem) => box.accounts?.[i.name] ?? ''
+  const found = logins.filter((i) => `${i.label} ${i.origins.join(' ')} ${whose(i)}`.toLowerCase().includes(find.trim().toLowerCase()))
   const labelOf = (name: string) => box.items.find((i) => i.name === name)?.label ?? name
+  const longList = logins.length > LOGINS_SHOWN
+  const more = Math.max(0, found.length - LOGINS_SHOWN)
+  const row = (i: LockboxItem) => (
+    <div className="a-li" key={i.name} data-testid="lockbox-item">
+      <div className="a-li-main">
+        <b>{i.label}</b>
+        {whose(i) !== '' && <span>{whose(i)}</span>}
+        <span>{t(isLogin(i) ? 'lockbox_only_on' : 'lockbox_only_to', { sites: i.origins.map(siteName).join(', ') })}</span>
+        {!i.on && <span className="a-warn-t">{t('lockbox_off')}</span>}
+      </div>
+      {removing === i.name ? (
+        <>
+          <button type="button" className="a-btn quiet" onClick={() => setRemoving(null)}>{t('spend_cancel')}</button>
+          <button type="button" className="a-btn quiet danger" disabled={off} onClick={() => { setRemoving(null); onRemove(i.name) }}>{t('lockbox_remove_yes')}</button>
+        </>
+      ) : (
+        <>
+          {isGoogle(i) && <button type="button" className="a-btn quiet" disabled={off} onClick={() => onGoogle(i.name)}>{t('lockbox_google_again')}</button>}
+          <button type="button" className="a-btn quiet" disabled={off} onClick={() => onSwitch(i.name, !i.on)}>{i.on ? t('lockbox_switch_off') : t('lockbox_switch_on')}</button>
+          <button type="button" className="a-btn quiet danger" disabled={off} aria-label={t('lockbox_remove_one', { name: i.label })} onClick={() => setRemoving(i.name)}>{t('lockbox_remove')}</button>
+        </>
+      )}
+    </div>
+  )
   return (
     <div className="flex flex-col gap-4">
       <p className="a-body-sm a-muted">{t('lockbox_intro')}</p>
@@ -152,37 +189,46 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
 
       <section aria-labelledby="lockbox-items" className="flex flex-col gap-2">
         <h3 id="lockbox-items" className="a-grp">{t('lockbox_items')}</h3>
-        {box.items.length === 0 ? (
+        {keys.length === 0 ? (
           <p className="a-body-sm a-muted">{t('lockbox_empty')}</p>
         ) : (
           <div className="a-set">
-            {box.items.map((i) => (
-              <div key={i.name} className="a-li" data-testid="lockbox-item">
-                <div className="a-li-main">
-                  <b>{i.label}</b>
-                  <span>{t('lockbox_only_to', { sites: i.origins.map(siteName).join(', ') })}</span>
-                  {!i.on && <span className="a-warn-t">{t('lockbox_off')}</span>}
-                </div>
-                {removing === i.name ? (
-                  <>
-                    <button type="button" className="a-btn quiet" onClick={() => setRemoving(null)}>{t('spend_cancel')}</button>
-                    <button type="button" className="a-btn quiet danger" disabled={off} onClick={() => { setRemoving(null); onRemove(i.name) }}>{t('lockbox_remove_yes')}</button>
-                  </>
-                ) : (
-                  <>
-                    {isGoogle(i) && <button type="button" className="a-btn quiet" disabled={off} onClick={() => onGoogle(i.name)}>{t('lockbox_google_again')}</button>}
-                    <button type="button" className="a-btn quiet" disabled={off} onClick={() => onSwitch(i.name, !i.on)}>{i.on ? t('lockbox_switch_off') : t('lockbox_switch_on')}</button>
-                    <button type="button" className="a-btn quiet danger" disabled={off} aria-label={t('lockbox_remove_one', { name: i.label })} onClick={() => setRemoving(i.name)}>{t('lockbox_remove')}</button>
-                  </>
-                )}
-              </div>
-            ))}
+            {keys.map(row)}
           </div>
         )}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="a-btn secondary" disabled={off} onClick={() => onGoogle('')}>{t('lockbox_google')}</button>
           <button type="button" className="a-btn secondary" disabled={off} onClick={() => onAdding(true)}>{t('lockbox_add')}</button>
         </div>
+      </section>
+
+      <section aria-labelledby="lockbox-logins" className="flex flex-col gap-2">
+        <h3 id="lockbox-logins" className="a-grp">{t('lockbox_logins')}</h3>
+        <p className="a-body-sm a-muted">{t('lockbox_logins_body')}</p>
+        {box.imported && (
+          <div className="a-card" role="status" data-testid="lockbox-imported">
+            <span>{t('lockbox_imported', { ...box.imported })}</span>
+            <b className="a-warn-t">{t('lockbox_import_delete')}</b>
+          </div>
+        )}
+        {longList && (
+          <input className="a-input" type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder={t('lockbox_find')} aria-label={t('lockbox_find')} />
+        )}
+        {found.length > 0 && <div className="a-set">{found.slice(0, LOGINS_SHOWN).map(row)}</div>}
+        {more !== 0 && <p className="a-body-sm a-muted">{t('lockbox_find_more', { count: more })}</p>}
+        <p className="a-body-sm a-muted">{t('lockbox_import_body')}</p>
+        <button type="button" className="a-btn secondary self-start" disabled={off} onClick={() => picker.current?.click()}>{t('lockbox_import')}</button>
+        <input
+          ref={picker}
+          type="file"
+          accept=".csv,text/csv"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (file) void file.text().then(onImport)
+          }}
+        />
       </section>
 
       {box.permissions.length > 0 && (

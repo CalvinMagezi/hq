@@ -86,7 +86,7 @@ async fn a_named_peer_is_answered_once_the_holder_is_done_and_a_stranger_is_not(
             })
         })
     };
-    let listener = HandoverListener::serve(responder).await.unwrap();
+    let listener = HandoverListener::serve(responder);
 
     let note = Machine::new("note", None).await;
     let rogue = Machine::new("rogue", None).await;
@@ -133,7 +133,7 @@ async fn a_second_ask_while_one_runs_is_refused_without_calling_the_holder() {
             })
         })
     };
-    let listener = HandoverListener::serve(responder).await.unwrap();
+    let listener = HandoverListener::serve(responder);
     let note = Machine::new("note", None).await;
     let mut services = Services::new(BTreeMap::new());
     listener.offer(&mut services, [note.bridge.id()].into());
@@ -157,7 +157,7 @@ async fn a_second_ask_while_one_runs_is_refused_without_calling_the_holder() {
 #[tokio::test]
 async fn an_empty_list_offers_nothing() {
     let responder: Responder = Arc::new(|| Box::pin(async { Reply::done() }));
-    let listener = HandoverListener::serve(responder).await.unwrap();
+    let listener = HandoverListener::serve(responder);
     let mut services = Services::new(BTreeMap::new());
     listener.offer(&mut services, Default::default());
     assert!(services.targets.is_empty());

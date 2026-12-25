@@ -189,16 +189,19 @@ prints how to get a sign-in link (`hq web link`).
   service worker serves from its cache never trigger it, and neither does a 401 for a
   request sent with an older token than the one held now.
 - **`/login` from a chat.** The Telegram and Discord bots answer `/login` (and
-  `!login`) with a `#token=` link carrying a new device token ("Telegram /login" or
-  "Discord /login" in Settings, Devices), so that token lands in that chat's history.
-  It is minted only after the owner and private-chat checks pass, and only on a server
+  `!login`) with a `#code=` link. Its code signs in one device, once, within 15 minutes
+  (`hq_db::web_auth::mint_link_code`), so a link found in the chat's history later opens
+  nothing. The code is not a token: it is traded at the exchange, under the same limits on
+  wrong codes as any other. It waits in `web_device_tokens` as a hash, because the relay may
+  run in another process than the web server, and shows as "Telegram /login" or "Discord
+  /login" in Settings, Devices until it is used or runs out. A newer link from the same
+  chat app replaces it, and "Sign out everywhere" drops it.
+  It is made only after the owner and private-chat checks pass, and only on a server
   that already asks for a sign-in, so `/login` never turns sign-in on.
   That chat already drives the whole agent, so it gains no new reach. Only the
   owner gets the link, only in a private chat or DM (the relays answer no one else),
-  and the reply is never mirrored into HQ's thread store. Telegram
-  asks the owner to delete it. A Discord DM user can't delete the bot's
-  messages, so `!login` points at the `/login` slash command, whose ephemeral
-  reply Discord doesn't keep.
+  and the reply is never mirrored into HQ's thread store. Discord doesn't keep
+  the reply to its `/login` slash command, which only the owner sees.
 - **Replacing a model key.** `POST /api/settings/provider-key` refuses to run
   unless a web token is configured, like first-run setup, and needs the
   `X-HQ-Client` header. It tests the key with a one-token call and writes it to
@@ -239,7 +242,8 @@ out everywhere" can still tell HQ from a stranger before it acts on the 401. A n
 not base64url without padding, or not 16 to 64 bytes, gets a 400 and no answer; the length is
 checked before decoding. The route is not rate limited: one HMAC per request costs no more than
 the rest of the hello. Nothing else in HQ is signed with the web token, so the answer is good
-for nothing but this. Device tokens are not covered; the clients that check are the ones that
+for nothing but this. Whoever asks can test guesses against the answer, so the web token has to be
+long and random (`openssl rand -hex 32`); HQ warns at start about one shorter than 20 characters. Device tokens are not covered; the clients that check are the ones that
 hold the configured token (the Android app and the desktop app).
 
 Test vector (`crates/hq-core/src/server_proof.rs`): token `example-web-token`, nonce bytes
@@ -316,8 +320,9 @@ stored or shown) and expire after 90 days without use (`idle_expires_after`,
 counted from `last_used_at`, or `created_at` when never used). The owner can choose
 Keep signed in for one device (`POST /api/auth/devices/{id}/keep`). An expired row is
 refused and hidden but stays in the table, so the last sign-in running out never
-turns sign-in off. The operator link, `/login` links and local one-call tokens have
-no idle expiry. Each new code sign-in puts a Needs you item in the owner's inbox
+turns sign-in off. The operator link and local one-call tokens have
+no idle expiry, and a device that signed in with a `/login` link starts with Keep signed in on,
+unless it is a shared computer. Each new code sign-in puts a Needs you item in the owner's inbox
 (dedup key `device-sign-in:<device id>`): "It was me" answers it, and signing the
 device out (`DELETE /api/auth/devices/{id}`) answers it too. The exchange may say
 `"shared": true` ("This is a shared computer"); the browser then keeps its token for
@@ -361,7 +366,8 @@ token, so a non-loopback bind still needs one at startup.
   (`Cache-Control: no-store`). It voids the pending device code before and after
   that transaction, and holds a lock that the code exchange also takes, so a code
   redeemed during a rotate cannot mint a token after it and two rotates run one at a
-  time (the second caller's token is the one that survives). It then voids socket
+  time (a second one that was waiting is refused with a 409, since the sign-in it came
+  with may be gone). It then voids socket
   tickets, closes every open chat socket and live session view (an epoch each one
   watches), revokes every claude.ai connector grant and closes the connector's
   approval window (`mcp_connector::revoke_all`), drops every Web Push subscription,
@@ -469,6 +475,30 @@ is set, which makes the skip a failure. CI should build the app and set it.
 `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`, so
 opening one of those URLs cannot run script on HQ's origin. The PWA shows
 vault images through blob URLs, which this does not affect.
+
+## What a sign-out ends
+
+A request is let in once, when its headers arrive. Each one starts a `SignOutWatch`
+(`crates/hq-web/src/sign_out_watch.rs`) before its credential is looked at, and the watch ends
+what outlives that moment: the chat socket, a live session view, and a body still being sent.
+Handlers that hand out something a sign-in could be made from (a socket ticket, a device code)
+look at the watch after making it. Signing out one device also voids the pending device code.
+
+## Files the notes routes do not serve
+
+The vault folder also holds HQ's own state. `crates/hq-web/src/kept_files.rs` names it: everything
+under `_data/` except the notes in `finance`, `books` and `imports`, hidden files in `_system`,
+`_threads` and `_data`, hidden folders at the top, and `.git` anywhere. `WsState::path_allowed` answers 404 for it on every
+route that takes a vault path (read, write, asset, export, versions, tree and the Suite's), for every
+edition, also through a link that leads there. A new route that takes a vault path asks
+`path_allowed` first.
+
+## Connections
+
+`crates/hq-web/src/listen.rs` serves the web port and the paired-devices door. It holds at most 1,024
+connections, or half of the files the process may open if that is less, and closes one that sends no
+request for 150 seconds. A socket or a stream that was let in is not timed out. A chat frame is at
+most 4 MB; files go through `/api/chat/uploads`.
 
 ## Cross-origin requests
 

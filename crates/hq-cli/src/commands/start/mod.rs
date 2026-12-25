@@ -283,11 +283,7 @@ async fn bind_web_early(config: &HqConfig) -> Result<Option<hq_web::hello::Start
             }
         };
     let app = server.router();
-    tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, app).await {
-            tracing::error!("ws server error: {e}");
-        }
-    });
+    tokio::spawn(hq_web::listen::serve(listener, app));
     Ok(Some(server))
 }
 
@@ -305,6 +301,10 @@ fn spawn_web_server(
         tracing::error!("ws: not starting the web server: {e}");
         eprintln!("Web server not started: {e}");
         return None;
+    }
+    if let Some(why) = hq_web::auth::weak_web_token(web_auth_token.as_deref()) {
+        tracing::warn!("ws: {why}");
+        eprintln!("{why}");
     }
     let state = build_web_state(
         config,
@@ -398,9 +398,7 @@ async fn serve_web(state: Arc<hq_web::WsState>, bind: &str, port: u16, required:
             return;
         }
     };
-    if let Err(e) = axum::serve(listener, app).await {
-        tracing::error!("ws server error: {e}");
-    }
+    hq_web::listen::serve(listener, app).await;
 }
 
 #[cfg(feature = "discord")]

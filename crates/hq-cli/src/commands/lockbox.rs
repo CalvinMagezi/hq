@@ -18,13 +18,16 @@ pub enum LockboxAction {
         /// What you call it, shown on cards
         #[arg(long, default_value = "")]
         label: String,
-        /// How the service takes it: bearer, basic or header:<name>
+        /// How the service takes it: bearer, basic, header:<name>, or typed for a website login
         #[arg(long, default_value = "bearer")]
         send: String,
         /// Take the place of one that is there
         #[arg(long)]
         replace: bool,
     },
+    /// Bring in website logins from the file a password manager exported (CSV). They start switched
+    /// off; banks, mobile money and your Google account are left out
+    Import { file: std::path::PathBuf },
     /// What is in it: names and sites, never a value
     List,
     /// What was used, when and by whom
@@ -61,7 +64,7 @@ pub fn run(_action: LockboxAction) -> Result<()> {
 
 #[cfg(unix)]
 pub fn run(action: LockboxAction) -> Result<()> {
-    use hq_lockbox::{SendAs, check_name, parse_origin};
+    use hq_lockbox::{LeftOut, SendAs, check_name, parse_origin};
     use hq_tools::secret_intake::LockboxTarget;
     let lockbox = hq_lockbox::installed()?;
     match action {
@@ -100,17 +103,45 @@ pub fn run(action: LockboxAction) -> Result<()> {
             let meta = lockbox.meta(&name)?;
             println!("{} is in the Lockbox on this computer.", meta.label);
             for o in &meta.origins {
-                println!("  sent only to {o}");
+                println!("  used only at {o}");
             }
+        }
+        LockboxAction::Import { file } => {
+            let text = zeroize::Zeroizing::new(std::fs::read_to_string(&file)?);
+            let export = hq_lockbox::read_export(&text)?;
+            let done = lockbox.import(&export.logins)?;
+            println!(
+                "{} added, {} updated, {} already here. Each new one is off until you switch it on: \
+                 hq lockbox on <name>",
+                done.added, done.changed, done.same
+            );
+            for (site, why) in &export.left_out {
+                let why = match why {
+                    LeftOut::Money => "banks and payments stay with you",
+                    LeftOut::Google => "your Google account stays with you",
+                    LeftOut::NotASite => "not a website HQ can sign in to",
+                    LeftOut::Incomplete => "no account name, or no password worth keeping",
+                };
+                println!("  left out {site}: {why}");
+            }
+            println!(
+                "{} holds your passwords in plain text. Delete it now.",
+                file.display()
+            );
         }
         LockboxAction::List => {
             let items = lockbox.list();
             if items.is_empty() {
                 println!("The Lockbox on this computer is empty.");
             }
+            let accounts = lockbox.accounts_for_owner().unwrap_or_default();
             for m in items {
+                let whose = accounts
+                    .get(&m.name)
+                    .map(|a| format!(" ({a})"))
+                    .unwrap_or_default();
                 println!(
-                    "{}{}: {}, {}",
+                    "{}{}: {}{whose}, {}",
                     m.name,
                     if m.on { "" } else { " (off)" },
                     m.label,

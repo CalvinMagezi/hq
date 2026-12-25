@@ -73,6 +73,18 @@ pub fn found<'a>(lines: impl IntoIterator<Item = &'a str>, names: &[Regex]) -> b
     })
 }
 
+/// Whether a file name is the example a project ships beside its real `.env`: `.env.example`,
+/// `.env.production.sample`. It names the settings and holds none of them.
+pub fn is_env_template(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.strip_prefix(".env.").is_some_and(|rest| {
+        matches!(
+            rest.rsplit('.').next(),
+            Some("example" | "sample" | "template" | "dist")
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +123,27 @@ mod tests {
             "@media (min-width: 40rem) { .canada { color: red } }",
         ] {
             assert!(!holds(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn only_the_example_beside_an_env_file_counts_as_one() {
+        for name in [
+            ".env.example",
+            ".env.production.sample",
+            ".ENV.TEMPLATE",
+            ".env.dist",
+        ] {
+            assert!(is_env_template(name), "{name}");
+        }
+        for name in [
+            ".env",
+            ".env.local",
+            ".env.example.local",
+            "example",
+            "x.env.example",
+        ] {
+            assert!(!is_env_template(name), "{name}");
         }
     }
 }

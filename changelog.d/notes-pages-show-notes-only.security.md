@@ -1,0 +1,1 @@
+**The notes pages show notes only.** HQ's database, keys and hidden files can no longer be opened, exported or changed through the web and phone apps. Your money ledger, books and imported sheets open as before.

@@ -66,7 +66,7 @@ async fn a_named_peer_gets_the_kind_it_asked_for_and_a_stranger_does_not() {
     let source: AppsSource = Arc::new(|kind| {
         format!(r#"{{"kind":"{kind}","at":5,"apps":[{{"name":"Maps"}}]}}"#).into_bytes()
     });
-    let listener = AppsListener::serve(source).await.unwrap();
+    let listener = AppsListener::serve(source);
 
     let a32 = Machine::new("a32", None).await;
     let rogue = Machine::new("rogue", None).await;
@@ -109,7 +109,7 @@ async fn only_recent_and_installed_can_be_asked_and_nothing_to_say_is_an_error()
         .unwrap_err();
     assert!(err.to_string().contains("recent or installed"), "{err}");
 
-    let listener = AppsListener::serve(Arc::new(|_| Vec::new())).await.unwrap();
+    let listener = AppsListener::serve(Arc::new(|_| Vec::new()));
     let mut services = Services::new(BTreeMap::new());
     listener.offer(&mut services, [a32.bridge.id()].into());
     let note = Machine::new("note", Some(services)).await;
@@ -123,7 +123,7 @@ async fn only_recent_and_installed_can_be_asked_and_nothing_to_say_is_an_error()
 
 #[tokio::test]
 async fn an_empty_list_offers_nothing() {
-    let listener = AppsListener::serve(Arc::new(|_| Vec::new())).await.unwrap();
+    let listener = AppsListener::serve(Arc::new(|_| Vec::new()));
     let mut services = Services::new(BTreeMap::new());
     listener.offer(&mut services, Default::default());
     assert!(services.targets.is_empty());

@@ -997,6 +997,12 @@ impl HqConfig {
         Some(format!("{}/vault#token={token}", self.web_login_origin()?))
     }
 
+    /// The login link that carries a one-time code instead of a token,
+    /// `<web_login_origin>/vault#code=<code>`, the shape the sign-in QR code has.
+    pub fn web_code_link(&self, code: &str) -> Option<String> {
+        Some(format!("{}/vault#code={code}", self.web_login_origin()?))
+    }
+
     /// Path every writer (`save_patch`, `set_key`, `hq config`, onboarding)
     /// uses: `HQ_CONFIG_PATH`, else `~/.hq/config.yaml`. Never the server
     /// fallback, so a shell on a server cannot silently edit the daemon's config.

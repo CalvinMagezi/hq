@@ -21,7 +21,7 @@ class ChatReducerTest {
         val s = ChatUiState(messages = listOf(UiMessage("c1", Speaker.User, "hello", sending = true)))
         val out = ChatReducer.apply(s, ChatEvent.TurnStart("t1", "c1", saved), setOf("c1"))
         assertEquals("t1", out.threadId)
-        assertEquals(listOf(UiMessage("m1", Speaker.User, "hello")), out.messages)
+        assertEquals(listOf(UiMessage("m1", Speaker.User, "hello", createdAt = "x")), out.messages)
         assertTrue(out.running)
     }
 
@@ -46,7 +46,7 @@ class ChatReducerTest {
         val open = ChatUiState(threadId = "t1")
         assertEquals(open, ChatReducer.apply(open, ChatEvent.Text("t2", "x"), emptySet()))
         val fromAnotherTab = ChatReducer.apply(open, ChatEvent.TurnStart("t1", "other", saved), emptySet())
-        assertEquals(listOf(UiMessage("m1", Speaker.User, "hello")), fromAnotherTab.messages)
+        assertEquals(listOf(UiMessage("m1", Speaker.User, "hello", createdAt = "x")), fromAnotherTab.messages)
     }
 
     @Test

@@ -2,7 +2,7 @@
 //!
 //! The hub already offers its web app to paired devices as the `web` service. What a follower is
 //! missing is the sign-in: the web token. This module hands it over, and only to the peers the
-//! owner named. The hub runs a loopback listener that answers every connection with one line of
+//! owner named. The hub runs a listener that answers every connection with one line of
 //! JSON and closes, offers it as the service [`SERVICE`] to exactly those peers (any other paired
 //! device is told there is no such service, the same answer as for a service that is not offered),
 //! and the follower asks with [`fetch_grant`].
@@ -12,12 +12,16 @@
 //! log or shown by `Debug`. A follower the owner removes keeps the token it already holds: removing
 //! it from the list stops new asks, and turning the token over is what ends the access.
 
-use crate::{Bridge, DoorTarget, Services, open_service};
+use crate::{
+    Bridge, DoorTarget, Services,
+    door::{InProcessDoor, in_process},
+    open_service,
+};
 use anyhow::{Context, Result, bail};
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, net::SocketAddr, sync::Arc, time::Duration};
-use tokio::{io::AsyncWriteExt, net::TcpListener, sync::Semaphore, task::JoinHandle};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use tokio::{io::AsyncWriteExt, sync::Semaphore, task::JoinHandle};
 
 /// The name the grant is offered under to the named peers.
 pub const SERVICE: &str = "hub-follow";
@@ -51,19 +55,19 @@ impl std::fmt::Debug for Grant {
 /// no token to give, and the ask is closed with nothing said.
 pub type TokenSource = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
-/// Answers follow asks on a loopback port. Dropping it stops the listener.
+/// Answers follow asks from the paired peers it is offered to, in this process and on no port. Dropping it
+/// stops the listener.
 pub struct FollowListener {
-    addr: SocketAddr,
+    door: InProcessDoor,
     task: JoinHandle<()>,
 }
 
 impl FollowListener {
-    pub async fn serve(source: TokenSource) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let addr = listener.local_addr()?;
+    pub fn serve(source: TokenSource) -> Self {
+        let (door, mut listener) = in_process();
         let slots = Arc::new(Semaphore::new(MAX_STREAMS));
         let task = tokio::spawn(async move {
-            while let Ok((mut tcp, _)) = listener.accept().await {
+            while let Some(mut stream) = listener.accept().await {
                 let Ok(slot) = slots.clone().try_acquire_owned() else {
                     continue;
                 };
@@ -75,18 +79,14 @@ impl FollowListener {
                             web_token: token,
                         })
                         .unwrap_or_default();
-                        let _ = tcp.write_all(&line).await;
+                        let _ = stream.write_all(&line).await;
                     }
-                    let _ = tcp.shutdown().await;
+                    let _ = stream.shutdown().await;
                     drop(slot);
                 });
             }
         });
-        Ok(Self { addr, task })
-    }
-
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
+        Self { door, task }
     }
 
     /// Adds the grant to `services` for exactly `peers`. An empty set offers it to nobody, and
@@ -97,7 +97,7 @@ impl FollowListener {
         }
         services
             .targets
-            .insert(SERVICE.into(), DoorTarget::Tcp(self.addr));
+            .insert(SERVICE.into(), DoorTarget::InProcess(self.door.clone()));
         services.peers.insert(SERVICE.into(), peers);
     }
 }

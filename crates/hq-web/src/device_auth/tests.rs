@@ -19,15 +19,24 @@ fn a_code_works_once_in_any_spelling() {
     assert_eq!(code.len(), 11, "XXXXX-XXXXX");
     assert_eq!(expires_at, T0 + CODE_TTL_SECS);
     let typed = format!(" {} ", code.to_lowercase().replace('-', " "));
-    assert_eq!(codes.redeem(&typed, "a", T0 + 1), Redeemed::Accepted);
-    assert_eq!(codes.redeem(&code, "a", T0 + 2), Redeemed::Refused);
+    assert_eq!(
+        codes.redeem(&typed, "a", T0 + 1, |_| false),
+        Redeemed::Accepted
+    );
+    assert_eq!(
+        codes.redeem(&code, "a", T0 + 2, |_| false),
+        Redeemed::Refused
+    );
 }
 
 #[test]
 fn a_code_expires() {
     let codes = DeviceCodes::default();
     let (code, expires_at) = codes.issue(T0);
-    assert_eq!(codes.redeem(&code, "a", expires_at), Redeemed::Refused);
+    assert_eq!(
+        codes.redeem(&code, "a", expires_at, |_| false),
+        Redeemed::Refused
+    );
 }
 
 #[test]
@@ -35,8 +44,14 @@ fn a_new_code_replaces_the_old_one() {
     let codes = DeviceCodes::default();
     let (old, _) = codes.issue(T0);
     let (new, _) = codes.issue(T0 + 1);
-    assert_eq!(codes.redeem(&old, "a", T0 + 2), Redeemed::Refused);
-    assert_eq!(codes.redeem(&new, "a", T0 + 3), Redeemed::Accepted);
+    assert_eq!(
+        codes.redeem(&old, "a", T0 + 2, |_| false),
+        Redeemed::Refused
+    );
+    assert_eq!(
+        codes.redeem(&new, "a", T0 + 3, |_| false),
+        Redeemed::Accepted
+    );
 }
 
 #[test]
@@ -44,13 +59,16 @@ fn wrong_codes_limit_the_client_even_with_the_right_code() {
     let codes = DeviceCodes::default();
     let (code, _) = codes.issue(T0);
     for _ in 0..MAX_FAILURES_PER_CLIENT {
-        assert_eq!(codes.redeem("AAAAA-AAAAA", "a", T0), Redeemed::Refused);
+        assert_eq!(
+            codes.redeem("AAAAA-AAAAA", "a", T0, |_| false),
+            Redeemed::Refused
+        );
     }
-    assert_eq!(codes.redeem(&code, "a", T0), Redeemed::Limited);
+    assert_eq!(codes.redeem(&code, "a", T0, |_| false), Redeemed::Limited);
     let later = T0 + FAILURE_WINDOW_SECS + 1;
     let (code, _) = codes.issue(later);
     assert_eq!(
-        codes.redeem(&code, "a", later),
+        codes.redeem(&code, "a", later, |_| false),
         Redeemed::Accepted,
         "the limit lifts once the window passes"
     );
@@ -61,9 +79,9 @@ fn another_client_is_not_held_by_one_clients_limit() {
     let codes = DeviceCodes::default();
     let (code, _) = codes.issue(T0);
     for _ in 0..MAX_FAILURES_PER_CLIENT {
-        codes.redeem("wrong", "a", T0);
+        codes.redeem("wrong", "a", T0, |_| false);
     }
-    assert_eq!(codes.redeem(&code, "b", T0), Redeemed::Accepted);
+    assert_eq!(codes.redeem(&code, "b", T0, |_| false), Redeemed::Accepted);
 }
 
 #[test]
@@ -72,13 +90,16 @@ fn the_global_cap_burns_the_code_and_holds_everyone() {
     let (code, _) = codes.issue(T0);
     for i in 0..MAX_FAILURES_GLOBAL {
         assert_eq!(
-            codes.redeem("wrong", &format!("c{i}"), T0),
+            codes.redeem("wrong", &format!("c{i}"), T0, |_| false),
             Redeemed::Refused
         );
     }
-    assert_eq!(codes.redeem(&code, "fresh", T0), Redeemed::Limited);
     assert_eq!(
-        codes.redeem(&code, "fresh", T0 + FAILURE_WINDOW_SECS + 1),
+        codes.redeem(&code, "fresh", T0, |_| false),
+        Redeemed::Limited
+    );
+    assert_eq!(
+        codes.redeem(&code, "fresh", T0 + FAILURE_WINDOW_SECS + 1, |_| false),
         Redeemed::Refused,
         "the burned code stays dead after the window"
     );
@@ -167,6 +188,50 @@ async fn a_signed_in_device_issues_and_a_new_one_exchanges_without_the_token() {
     let (status, body) = send(&app, exchange(&code)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "a code works once");
     assert!(body.get("token").is_none());
+}
+
+#[tokio::test]
+async fn a_login_link_from_a_chat_signs_in_one_device_once() {
+    let _serial = SERIAL.lock().await;
+    let (app, state, _vault) = router_with_state(Some(TOKEN));
+    let now = chrono::Utc::now().timestamp();
+    let link = |at| hq_db::web_auth::mint_link_code(&state.db, "Telegram /login", at).unwrap();
+
+    let old = link(now - hq_db::web_auth::LINK_CODE_SECS);
+    let (status, _) = send(&app, exchange(&old.token)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "fifteen minutes old");
+
+    let fresh = link(now);
+    assert_eq!(
+        list_devices(&app, &fresh.token).await.0,
+        StatusCode::UNAUTHORIZED,
+        "the link's code is no token"
+    );
+    let (status, body) = send(&app, exchange(&fresh.token)).await;
+    assert_eq!(status, StatusCode::OK);
+    let device = body["token"].as_str().unwrap();
+    let (status, _) = send(&app, exchange(&fresh.token)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "a link works once");
+
+    let (_, body) = list_devices(&app, device).await;
+    let devices = body["devices"].as_array().unwrap();
+    assert_eq!(devices.len(), 1, "the used link is gone from the list");
+    assert_eq!(devices[0]["keep"], true, "and the device stays signed in");
+}
+
+#[tokio::test]
+async fn wrong_login_links_count_as_wrong_codes() {
+    let _serial = SERIAL.lock().await;
+    let (app, state, _vault) = router_with_state(Some(TOKEN));
+    for _ in 0..MAX_FAILURES_PER_CLIENT {
+        send(&app, exchange("AAAAA-AAAAA")).await;
+    }
+    let now = chrono::Utc::now().timestamp();
+    let link = hq_db::web_auth::mint_link_code(&state.db, "Telegram /login", now).unwrap();
+    assert_eq!(
+        send(&app, exchange(&link.token)).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
 }
 
 #[tokio::test]
@@ -464,6 +529,43 @@ async fn signing_out_everywhere_closes_an_open_chat_socket() {
         closed.is_ok(),
         "the socket stayed open after signing out everywhere"
     );
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_frame_far_larger_than_any_message_ends_the_socket() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let _serial = SERIAL.lock().await;
+    let (app, _state, _vault) = router_with_state(Some(TOKEN));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(axum::serve(listener, app).into_future());
+    for (megabytes, stays_open) in [(3, true), (5, false)] {
+        let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let padding = "x".repeat(megabytes * 1024 * 1024);
+        let frame = serde_json::json!({"type": "nothing", "padding": padding}).to_string();
+        let _ = socket.send(Message::text(frame)).await;
+        let _ = socket
+            .send(Message::Ping(b"still here".as_slice().into()))
+            .await;
+        let ponged = tokio::time::timeout(SOCKET_CLOSE_WAIT, async {
+            loop {
+                match socket.next().await {
+                    None | Some(Err(_)) => return false,
+                    Some(Ok(frame)) if frame.is_close() => return false,
+                    Some(Ok(frame)) if frame.is_pong() => return true,
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await;
+        assert_eq!(ponged, Ok(stays_open), "{megabytes} MB");
+    }
     server.abort();
 }
 

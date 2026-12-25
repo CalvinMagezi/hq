@@ -274,12 +274,15 @@ fn save_and_announce(state: &Arc<WsState>, p: Pending) {
 /// Saves the owner's message into its chat: the text with its attachment marker, where it came
 /// from, the client id it was sent under, and its topic. `None` for the message when the save
 /// failed, in which case the client id is given back so a resend is not taken for a repeat.
+///
+/// The message comes back with its marks, since each app swaps its own copy for the announced one:
+/// without them the quote on a reply, and the off-the-record label, vanish from screen on send.
 pub(super) fn save_user_message(
     state: &WsState,
     req: &ChatRequest,
     claimed: Option<&str>,
     stream: Option<&serde_json::Value>,
-) -> (Option<hq_db::chat::ChatMessage>, Option<String>) {
+) -> (Option<hq_db::chat::StoredMessage>, Option<String>) {
     let Some(thread_id) = req.thread_id.as_deref() else {
         return (None, None);
     };
@@ -292,7 +295,7 @@ pub(super) fn save_user_message(
     let saved = state
         .db
         .with_conn(|conn| {
-            hq_db::chat::add_message_marked(
+            let added = hq_db::chat::add_message_marked(
                 conn,
                 thread_id,
                 "user",
@@ -304,13 +307,15 @@ pub(super) fn save_user_message(
                     off_record: req.off_record,
                     starred_at: None,
                 },
-            )
+            )?;
+            hq_db::chat::get_stored(conn, thread_id, &added.message_id)
         })
-        .ok();
+        .ok()
+        .flatten();
     if let Some(id) = claimed {
         use hq_db::client_ids::{KIND_MESSAGE, record, release};
         let noted = state.db.with_conn(|conn| match &saved {
-            Some(m) => record(conn, KIND_MESSAGE, id, &m.message_id),
+            Some(m) => record(conn, KIND_MESSAGE, id, &m.message.message_id),
             // Not saved: give the id back so the outbox's next send is not taken for a repeat.
             None => release(conn, KIND_MESSAGE, id),
         });
@@ -319,10 +324,12 @@ pub(super) fn save_user_message(
         }
     }
     let topic = saved.as_ref().and_then(|m| {
-        crate::topic_send::file_sent(state, &m.message_id, &req.topic, req.reply_to.as_deref())
+        let id = &m.message.message_id;
+        crate::topic_send::file_sent(state, id, &req.topic, req.reply_to.as_deref())
     });
     if let Some(m) = saved.as_ref() {
-        crate::topic_send::route_sent(state, thread_id, &m.message_id, &req.text, topic.as_deref());
+        let id = &m.message.message_id;
+        crate::topic_send::route_sent(state, thread_id, id, &req.text, topic.as_deref());
     }
     (saved, topic)
 }

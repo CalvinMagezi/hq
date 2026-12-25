@@ -291,11 +291,13 @@ async fn a_whole_disk_a_home_and_hqs_own_keys_stay_out_of_reach_with_nobody_aske
         assert!(text.starts_with("Access denied"), "{own}: {text}");
     }
     // The owner's own logins are theirs to open.
-    let ssh = home.join(".ssh/config");
-    let text = chat
-        .call("read_file", json!({"file_path": ssh.to_string_lossy()}))
-        .await;
-    assert!(text.starts_with(LET_THROUGH), "{text}");
+    for login in [".ssh/config", ".config/google-chrome/Default/Cookies"] {
+        let path = home.join(login);
+        let text = chat
+            .call("read_file", json!({"file_path": path.to_string_lossy()}))
+            .await;
+        assert!(text.starts_with(LET_THROUGH), "{login}: {text}");
+    }
     assert_eq!(chat.cards(), 0);
 }
 

@@ -99,6 +99,7 @@ pub mod routines;
 pub mod run_steps;
 pub mod scorecard;
 pub mod secret_intake;
+pub mod secret_paths;
 pub mod self_update;
 pub mod send_to_topic;
 pub mod session_policy;

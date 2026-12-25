@@ -25,7 +25,9 @@ Design and reasons: `docs/plans/e2e-browser-testing-and-desktop.md` (the study) 
 
 ## Saved logins
 
-A login is a file only you write, on the computer that runs the browser:
+A website login in the Lockbox works on any computer (`docs/security/LOCKBOX.md`): HQ names it, and its
+labels are `user` and `pass`. For a login with other fields, write a file on the computer that runs the
+browser, which only you do:
 `~/.hq/browser/profiles/<name>.json`, mode `600` (the host refuses a file other users can read):
 
 ```json

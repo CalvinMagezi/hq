@@ -8,7 +8,7 @@
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use super::{clip, host_error};
+use super::{clip, from_lockbox, host_error};
 use crate::agent_host::Host;
 
 /// The facts `pin_target` puts on a sign-in's arguments. Whatever a model sent under this name is
@@ -21,7 +21,7 @@ const DOTS: &str = "••••••••";
 pub const TAINT_NOTE: &str = "This chat has read web pages. Check the site below is the one you \
      mean; it is on this login's own list, which only you can change.";
 
-fn steps(args: &Value) -> Vec<&Value> {
+pub(super) fn steps(args: &Value) -> Vec<&Value> {
     let mut out: Vec<&Value> = args
         .get("step")
         .filter(|s| s.is_object())
@@ -109,7 +109,7 @@ fn facts(logins: &Value, described: &Value, args: &Value, origin: &str) -> Resul
         let name = step["secret"]["name"].as_str().unwrap_or("");
         let Some(entry) = saved.iter().find(|e| e["name"] == name) else {
             bail!(
-                "there is no saved login named `{}` on that computer. `credential_list` shows them; only the owner adds one, there, with `hq browser login add`.",
+                "there is no saved login named `{}` on that computer. `credential_list` shows them; only the owner adds one, in HQ under Settings, Lockbox.",
                 clip(name, 32)
             );
         };
@@ -118,7 +118,7 @@ fn facts(logins: &Value, described: &Value, args: &Value, origin: &str) -> Resul
             .is_some_and(|o| o.iter().any(|o| o == origin));
         if !listed {
             bail!(
-                "login `{name}` is not saved for {origin}, so it cannot be typed there. Only the owner can add a site, on that computer."
+                "login `{name}` is not saved for {origin}, so it cannot be typed there. Only the owner can add a site."
             );
         }
         let label = format!("{} ({name})", entry["label"].as_str().unwrap_or(""));
@@ -141,9 +141,15 @@ pub(super) fn card_facts(
     tab: i64,
     origin: &str,
 ) -> Result<Value> {
-    let logins = host
-        .browser("browser.logins", &json!({}))
-        .map_err(|e| host_error(host, &e))?;
+    // A login in the Lockbox comes before one of the same name on that computer.
+    let mut saved = crate::lockbox::logins::list("");
+    if !from_lockbox::all_here(args) {
+        let own = host
+            .browser("browser.logins", &json!({}))
+            .map_err(|e| host_error(host, &e))?;
+        saved.extend(own["logins"].as_array().cloned().unwrap_or_default());
+    }
+    let logins = json!({ "logins": saved });
     let refs: Vec<&str> = steps(args)
         .iter()
         .filter_map(|s| s["ref"].as_str())
@@ -158,7 +164,11 @@ pub(super) fn card_facts(
         )
         .unwrap_or(Value::Null)
     };
-    facts(&logins, &described, args, origin)
+    let mut facts = facts(&logins, &described, args, origin)?;
+    if from_lockbox::one_yes_covers(args) {
+        facts["covers"] = json!(true);
+    }
+    Ok(facts)
 }
 
 fn strings(value: &Value) -> Vec<&str> {
@@ -179,7 +189,15 @@ pub fn describe(args: &Value) -> Option<String> {
     for (i, line) in strings(&facts["steps"]).iter().enumerate() {
         out.push_str(&format!("{}. {line}\n", i + 1));
     }
-    out.push_str("Names in quotes are the page's own words. The password is never shown to HQ.");
+    out.push_str(
+        "Names in quotes are the page's own words. The password is never shown to the model.",
+    );
+    if facts["covers"] == true {
+        out.push_str(&format!(
+            "\nYour yes covers signing in with this login for {} hours.",
+            from_lockbox::OPEN_FOR.as_secs() / 3600
+        ));
+    }
     Some(out)
 }
 

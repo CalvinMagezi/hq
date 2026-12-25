@@ -190,7 +190,7 @@ async fn start(config: &HqConfig, mut args: StartArgs) -> Result<()> {
         .with_context(|| format!("could not listen on {addr}"))?;
     let starting =
         hq_web::hello::StartingServer::new(&config.vault_path, config.profile, token.as_deref())?;
-    let serving = tokio::spawn(axum::serve(listener, starting.router()).into_future());
+    let serving = tokio::spawn(hq_web::listen::serve(listener, starting.router()));
 
     let vault =
         Arc::new(VaultClient::new(config.vault_path.clone()).context("failed to open vault")?);
@@ -221,7 +221,7 @@ async fn start(config: &HqConfig, mut args: StartArgs) -> Result<()> {
 
     let served = tokio::select! {
         r = serving => match r {
-            Ok(r) => r.context("web server stopped"),
+            Ok(()) => Err(anyhow::anyhow!("web server stopped")),
             Err(e) => Err(anyhow::anyhow!("web server stopped: {e}")),
         },
         () = hq_agent::shutdown::wait_for_shutdown_signal() => {

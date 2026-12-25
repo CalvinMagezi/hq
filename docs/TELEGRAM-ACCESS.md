@@ -92,6 +92,6 @@ Inline button taps on older messages (value-bus Approve and Dismiss) are honored
 ## Behavior
 
 - **Chat only.** Telegram carries conversations and nothing else: no alerts, approvals, digests or restart notices. Those go to the owner's inbox (web app, web push and the phone app). The relay mailbox (`_mailboxes/relay`) is emptied without sending.
-- **`/login`** replies with the owner's web login link (`<first web_allowed_origins entry>/vault#token=<token>`), carrying a new device token that Settings, Devices lists as "Telegram /login" and can sign out on its own, with link previews off and a reminder to delete the message. Owner only, and only in a private chat: a group gets "Send /login to me in a private chat." Without an origin or a web token it explains that and points at `sudo hq-join --print-link`. `/help` lists every command.
+- **`/login`** replies with the owner's web login link (`<first web_allowed_origins entry>/vault#code=<code>`). The link signs in one device, once, within 15 minutes; a new `/login` replaces it. Settings, Devices lists it as "Telegram /login" while it waits, and the device that used it by its browser and system. Link previews are off. Owner only, and only in a private chat: a group gets "Send /login to me in a private chat." Without an origin or a web token it explains that and points at `sudo hq-join --print-link`. `/help` lists every command.
 
 Get chat IDs: message [@userinfobot](https://t.me/userinfobot) or check relay logs (`telegram: incoming message`).

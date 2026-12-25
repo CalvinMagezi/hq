@@ -103,9 +103,7 @@ async fn serve(listen: SocketAddr, app: Router) {
     match tokio::net::TcpListener::bind(listen).await {
         Ok(listener) => {
             tracing::info!(%listen, "paired-devices door: listening");
-            if let Err(e) = axum::serve(listener, app).await {
-                tracing::error!("paired-devices door stopped: {e}");
-            }
+            crate::listen::serve(listener, app).await;
         }
         Err(e) => refuse(&format!("could not listen on {listen}: {e}")),
     }

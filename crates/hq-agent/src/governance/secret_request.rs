@@ -317,7 +317,7 @@ impl AgentTool for SecretRequestTool {
                 },
                 "send_as": {
                     "type": "string",
-                    "description": "lockbox: 'bearer' (default), 'basic' (account name and password) or 'header:X-Api-Key'"
+                    "description": "lockbox: 'bearer' (default), 'basic' (account name and password), 'header:X-Api-Key', or 'typed' for a website login HQ signs in with through `browser`"
                 },
                 "vars": {
                     "type": "array",

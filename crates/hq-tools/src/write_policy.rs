@@ -30,6 +30,9 @@ pub(crate) fn validate_path_in_vault(vault_path: &Path, path: &str) -> Result<()
     if top_folder_in(path, &[DATA_FOLDER]).is_some() {
         bail!("{DATA_FOLDER}/ holds HQ's keys and database, not notes; vault tools do not open it");
     }
+    if names_private_state(path) {
+        bail!("{path} is HQ's own state, not a note; vault tools do not open it");
+    }
     hq_tool_api::util::assert_within_vault(vault_path, path)?;
     Ok(())
 }
@@ -48,6 +51,15 @@ pub(crate) fn top_folder_in<'a>(path: &str, folders: &[&'a str]) -> Option<&'a s
 /// (`./_system/x`, `_System/x` on a case-insensitive volume).
 pub(crate) fn names_private_folder(path: &str) -> bool {
     top_folder_in(path, PRIVATE_FOLDERS).is_some()
+}
+
+/// Whether `path` is a hidden file or folder inside a private folder: who may write to the bots,
+/// a pairing under way, the scheduler's flags. Those are HQ's state, never a note.
+pub(crate) fn names_private_state(path: &str) -> bool {
+    names_private_folder(path)
+        && Path::new(path)
+            .components()
+            .any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.')))
 }
 
 /// Refuse a note write into HQ's private folders or into a folder whose files become

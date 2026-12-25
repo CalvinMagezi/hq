@@ -116,6 +116,10 @@ pub fn hard_block(args: &Value) -> Option<&'static str> {
     (reads || leaf_is_blocked(args)).then_some(HARD_BLOCK_MESSAGE)
 }
 
+/// Where a call carries the logins HQ took out of its Lockbox for it:
+/// `{name: {origins, username, password}}`. HQ writes it; what a model puts there is dropped.
+pub const LENT_LOGINS: &str = "lent_logins";
+
 /// The keys a `fill_secret` step may have. `sensitive` and `trusted` mean nothing on it: it
 /// always asks and is always typed through the debugger.
 const SECRET_STEP_KEYS: [&str; 5] = ["kind", "ref", "secret", "sensitive", "trusted"];

@@ -10,6 +10,7 @@
 //! Browsers cannot set headers on a WebSocket, so the chat socket takes a
 //! single-use ticket from `POST /api/ws-ticket` instead of the token itself.
 
+use crate::sign_out_watch::SignOutWatch;
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use hq_core::middleware::resolve_api_key_candidate;
@@ -260,6 +261,20 @@ pub fn check_web_bind(bind: &str, token: Option<&str>) -> Result<(), String> {
     ))
 }
 
+/// A web token shorter than this is one a person made up, not a random one.
+const MIN_WEB_TOKEN_CHARS: usize = 20;
+
+/// Why the configured web token should be replaced, if it is short enough to be guessed.
+pub fn weak_web_token(token: Option<&str>) -> Option<String> {
+    let chars = token?.trim().chars().count();
+    (1..MIN_WEB_TOKEN_CHARS).contains(&chars).then(|| {
+        format!(
+            "web_auth_token has only {chars} characters, so it could be guessed. \
+             Use a random one, for example from `openssl rand -hex 32`."
+        )
+    })
+}
+
 /// Which credential a request signed in with, kept in its extensions for handlers that care.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WebCredential {
@@ -413,12 +428,16 @@ impl crate::WsState {
             .then_some(WebCredential::Configured)
     }
 
-    /// After a sign-out: closes every open chat socket and voids outstanding socket tickets.
+    /// After a sign-out: closes every open chat socket and voids outstanding socket tickets
+    /// and the pending sign-in code.
     /// Devices still signed in reconnect with their own token.
     pub(crate) fn end_web_sessions(&self) {
-        self.ws_tickets.clear();
         self.auth_epoch
             .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+        // Last, so a ticket or code asked for as the sign-out landed is either cleared here or
+        // refused by the handler, which looks at its watch after making one.
+        self.ws_tickets.clear();
+        self.device_codes.clear();
     }
 }
 
@@ -439,6 +458,11 @@ pub(crate) async fn web_auth_middleware(
     if !web_path_is_guarded(request.uri().path()) {
         return next.run(request).await;
     }
+    // Before the credential is looked at, so a sign-out that lands while it is being checked ends
+    // what this request opens.
+    let watch = SignOutWatch::starting_now(&state);
+    request.extensions_mut().insert(watch.clone());
+    let mut request = request.map(|body| watch.over_body(body));
     let presented = bearer(request.headers()).map(str::to_string);
     let cached = presented
         .as_deref()
@@ -482,11 +506,18 @@ pub(crate) async fn web_auth_middleware(
 /// middleware, so only a caller holding the token gets one.
 pub(crate) async fn ws_ticket_handler(
     axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::WsState>>,
-) -> axum::Json<serde_json::Value> {
+    sign_out: SignOutWatch,
+) -> axum::response::Response {
+    let ticket = state.ws_tickets.mint();
+    if sign_out.is_over() {
+        state.ws_tickets.redeem(&ticket);
+        return axum::http::StatusCode::UNAUTHORIZED.into_response();
+    }
     axum::Json(serde_json::json!({
-        "ticket": state.ws_tickets.mint(),
+        "ticket": ticket,
         "expires_in": WS_TICKET_TTL.as_secs(),
     }))
+    .into_response()
 }
 
 #[cfg(test)]
@@ -593,6 +624,10 @@ mod tests {
         assert!(check_web_bind("0.0.0.0", None).is_err());
         assert!(check_web_bind("0.0.0.0", Some("  ")).is_err());
         assert!(check_web_bind("0.0.0.0", Some("s3cret")).is_ok());
+        assert!(weak_web_token(Some("s3cret")).is_some_and(|why| !why.contains("s3cret")));
+        for fine in [None, Some(" "), Some("0123456789abcdef0123456789abcdef")] {
+            assert_eq!(weak_web_token(fine), None);
+        }
     }
 
     #[test]

@@ -86,6 +86,7 @@ async fn only_the_owner_gets_in() {
         ("GET", "/api/lockbox"),
         ("POST", "/api/lockbox/items"),
         ("DELETE", "/api/lockbox/items/x"),
+        ("POST", "/api/lockbox/logins/import"),
         ("POST", "/api/lockbox/items/x/on"),
         ("POST", "/api/lockbox/shut"),
         ("POST", "/api/lockbox/permissions/remove"),
@@ -274,4 +275,47 @@ async fn google_is_signed_in_only_from_here() {
     let (status, _) = call(&r.app, "POST", "/api/lockbox/google/finish", pasted).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(lockbox().0.list().iter().all(|m| m.name != "google"));
+}
+
+/// The file a password manager exported comes in as text. No answer holds a password, and a file that
+/// is something else is not quoted back.
+#[tokio::test]
+async fn a_file_of_logins_comes_in_switched_off() {
+    let _turn = TURN.lock().await;
+    let r = rig();
+    let send = async |text: &str| {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/lockbox/logins/import")
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .body(Body::from(text.to_string()))
+            .unwrap();
+        let res = r.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    };
+    let (status, text) = send(&format!(
+        "name,url,username,password\nx,https://club.example.com/in,sam@example.com,{VALUE}\n\
+         y,https://my.examplebank.com/,sam,{VALUE}\n"
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(!text.contains(VALUE));
+    let got: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(got["imported"]["added"], 1);
+    assert_eq!(got["imported"]["left_out"], 1);
+    assert_eq!(got["accounts"]["club_example"], "sam@example.com");
+    let items = got["items"].as_array().unwrap();
+    let club = items.iter().find(|i| i["name"] == "club_example").unwrap();
+    assert_eq!(
+        (&club["on"], &club["kind"]),
+        (&json!(false), &json!("website_login"))
+    );
+
+    let (status, text) = send(&format!("not,a,list\n1,2,{VALUE}\n")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!text.contains(VALUE), "{text}");
 }

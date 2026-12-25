@@ -23,9 +23,9 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream},
     net::TcpStream,
-    sync::{Semaphore, watch},
+    sync::{Semaphore, mpsc, watch},
     time::timeout,
 };
 
@@ -59,6 +59,55 @@ pub enum DoorTarget {
     Unix(PathBuf),
     /// A loopback address with a fixed port. Weaker: any local process can bind a port first.
     Tcp(SocketAddr),
+    /// A service this process answers itself, on no socket at all.
+    InProcess(InProcessDoor),
+}
+
+/// Connections an in-process service has not taken yet; past this, a peer's stream waits.
+const IN_PROCESS_BACKLOG: usize = 16;
+
+/// The way in to a service this process answers itself. What such a service says is meant for the
+/// paired peers it names, and only [`crate::Services`] knows who is asking: a loopback port would
+/// answer every other program on the machine too.
+#[derive(Clone)]
+pub struct InProcessDoor(mpsc::Sender<DuplexStream>);
+
+impl InProcessDoor {
+    async fn connect(&self) -> Option<DuplexStream> {
+        let (ours, theirs) = tokio::io::duplex(CHUNK);
+        let sent = self.0.send_timeout(theirs, CONNECT_TIMEOUT).await;
+        sent.is_ok().then_some(ours)
+    }
+}
+
+impl std::fmt::Debug for InProcessDoor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InProcessDoor")
+    }
+}
+
+impl PartialEq for InProcessDoor {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_channel(&other.0)
+    }
+}
+
+impl Eq for InProcessDoor {}
+
+/// Where an in-process service takes its streams from.
+pub(crate) struct InProcessListener(mpsc::Receiver<DuplexStream>);
+
+impl InProcessListener {
+    /// The next stream, or `None` once every door to this service is gone.
+    pub(crate) async fn accept(&mut self) -> Option<DuplexStream> {
+        self.0.recv().await
+    }
+}
+
+/// A door and the listener behind it.
+pub(crate) fn in_process() -> (InProcessDoor, InProcessListener) {
+    let (tx, rx) = mpsc::channel(IN_PROCESS_BACKLOG);
+    (InProcessDoor(tx), InProcessListener(rx))
 }
 
 /// Where the edge's streams go, and how many at once.
@@ -194,6 +243,7 @@ pub(crate) enum Local {
     Tcp(TcpStream),
     #[cfg(unix)]
     Unix(tokio::net::UnixStream),
+    InProcess(DuplexStream),
 }
 
 impl Local {
@@ -202,6 +252,7 @@ impl Local {
             Self::Tcp(tcp) => pipe(send, recv, tcp, idle).await,
             #[cfg(unix)]
             Self::Unix(unix) => pipe(send, recv, unix, idle).await,
+            Self::InProcess(stream) => pipe(send, recv, stream, idle).await,
         }
     }
 }
@@ -223,6 +274,7 @@ pub(crate) async fn connect(target: &DoorTarget) -> Option<Local> {
         }
         #[cfg(not(unix))]
         DoorTarget::Unix(_) => None,
+        DoorTarget::InProcess(door) => door.connect().await.map(Local::InProcess),
     }
 }
 

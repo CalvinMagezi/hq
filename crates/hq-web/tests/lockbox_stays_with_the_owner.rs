@@ -100,6 +100,17 @@ fn opening_on_a_yes_and_lending_a_pass_have_one_door_each() {
             "hq-tools/src/google/sign_in.rs"
         ]
     );
+    // Whose a website login is, and bringing logins in, are for the owner's own screens.
+    for word in [".accounts_for_owner(", "read_export("] {
+        assert_eq!(
+            naming(word),
+            [
+                "hq-cli/src/commands/lockbox.rs",
+                "hq-web/src/lockbox_api.rs"
+            ],
+            "{word}"
+        );
+    }
     assert_eq!(
         naming("lend::to_"),
         [
@@ -118,6 +129,8 @@ fn values_are_opened_only_where_they_are_put_on_a_request() {
         "hq-tools/src/lockbox.rs",
         "hq-tools/src/lockbox/door.rs",
         "hq-tools-web/src/remote_mcp.rs",
+        // Lends a website login to the computer that types it, for one call or one test.
+        "hq-tools/src/lockbox/logins.rs",
     ];
     let mut found: Vec<_> = users()
         .into_iter()

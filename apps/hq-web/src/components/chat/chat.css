@@ -309,6 +309,7 @@ dialog.hq-sheet.hq-window-sheet .a-sheet-body>*{flex-shrink:0}
 .hq-work-lines{margin:0;padding:4px 14px 10px;list-style:none;display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--hairline)}
 .hq-work-line{display:flex;gap:10px;align-items:baseline;min-width:0}
 .hq-work-time{flex:none;min-width:56px}
+.hq-work-at{flex:none}
 .hq-work-text{min-width:0;overflow-wrap:anywhere}
 .hq-id-chip{display:inline;padding:0 6px;border:1px solid var(--hairline);border-radius:6px;font:700 12px/20px var(--font-sans);color:var(--text-blue);overflow-wrap:anywhere;text-align:left}
 .hq-notice{align-self:center;max-width:100%;text-align:center}

@@ -167,16 +167,14 @@ fn open(
                 c,
                 &thread_id,
                 main,
-                &saved.message_id,
+                &saved.message.message_id,
                 title,
                 &chrono::Utc::now().to_rfc3339(),
-            )?;
-            hq_db::chat::get_stored(c, main, &saved.message_id)
+            )
         })
         .inspect_err(|e| tracing::warn!("work stream: not recorded: {e:#}"))
-        .ok()
-        .flatten()
-        .map(|stored| (thread_id, stored))
+        .ok()?;
+    Some((thread_id, saved))
 }
 
 /// The card's name: the message's first line, or what was sent with it.

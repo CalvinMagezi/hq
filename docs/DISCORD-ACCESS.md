@@ -101,9 +101,9 @@ confirm identity on your behalf.
 
 - Rejections are logged: `"discord: rejecting message from unauthorized user"`.
 - **`!login`** and the **`/login`** slash command reply with the owner's web login link
-  (`<first web_allowed_origins entry>/vault#token=<token>`), carrying a new device token that
-  Settings, Devices lists as "Discord /login" and can sign out on its own. Only an allowlisted or paired
-  owner gets it, and only in a direct message. In any server channel the reply is just
+  (`<first web_allowed_origins entry>/vault#code=<code>`). The link signs in one device,
+  once, within 15 minutes; a new one replaces it. Settings, Devices lists it as "Discord /login" while
+  it waits, and the device that used it by its browser and system. Only an allowlisted or paired owner gets it, and only in a direct message. In any server channel the reply is just
   "Send !login to me in a direct message.". `/login` answers with a reply only you can see, which
   Discord doesn't keep; `!login`'s reply stays in the DM, and only the bot can delete it.
 - Any I/O failure while claiming or reading the owner file fails **closed**

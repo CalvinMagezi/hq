@@ -1164,18 +1164,25 @@ fn attest_actor(args: &mut Value, actor: Option<&str>, origin: Option<&hq_db::ac
     }
 }
 
-/// Tools learn which key a call came in on only from these arguments: any value
-/// the caller sent is dropped, and they are set here for the handoff and tasks scopes and for
-/// a connector grant.
+/// Runtime arguments that arrive in the call and stay in it: the marker of a session HQ started,
+/// which only takes rights away, and the owner's attestation, which the tool checks against this
+/// process's own secret.
+const KEPT_RUNTIME_ARGS: [&str; 2] = [
+    hq_tools::harness_session::SPAWNED_SESSION_ARG,
+    hq_tools::owner_attestation::APPROVED_ARG,
+];
+
+/// Tools learn who is calling only from runtime arguments (`_hq_*`): every one a caller sent is
+/// dropped, known here or not, and the ones that hold are set here for the handoff and tasks
+/// scopes and for a connector grant.
 fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str>) {
     let Some(obj) = args.as_object_mut() else {
         return;
     };
-    obj.remove(hq_tools::harness_session::HANDOFF_SCOPE_ARG);
-    obj.remove(hq_tools::harness_session::TASKS_SCOPE_ARG);
-    obj.remove(hq_tools::harness_session::CONNECTOR_ARG);
-    obj.remove(hq_tools::harness_session::OWNER_FOLDERS_READ_ONLY_ARG);
-    obj.remove(hq_tools::find::WITHHELD_ARG);
+    obj.retain(|key, _| {
+        !key.starts_with(hq_core::approval_key::RUNTIME_ARG_PREFIX)
+            || KEPT_RUNTIME_ARGS.contains(&key.as_str())
+    });
     // `find` reads several sources in one call, so it is told which of them this key may not.
     if let Some(allowed) = allowed {
         let withheld: Vec<&str> = hq_tools::find::SOURCE_TOOLS
@@ -1186,16 +1193,6 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
             obj.insert(hq_tools::find::WITHHELD_ARG.into(), json!(withheld));
         }
     }
-    for key in [
-        hq_db::actors::ACTOR_ARG,
-        hq_db::actors::SESSION_ARG,
-        hq_db::actors::CLIENT_ARG,
-        hq_db::actors::TRACE_ARG,
-    ] {
-        obj.remove(key);
-    }
-    // Native agent sessions set these themselves; a caller here never may.
-    obj.retain(|key, _| !key.starts_with(hq_tools::provenance::NATIVE_ARG_PREFIX));
     if let Some(label) = connector {
         obj.insert(
             hq_tools::harness_session::CONNECTOR_ARG.into(),
@@ -1929,12 +1926,14 @@ mod tests {
             NATIVE_AGENT_ARG: "relay",
             NATIVE_LEASES_ARG: ["lease-1"],
             "_hq_native_future": true,
+            "_hq_some_future_marker": "x",
+            hq_tools::harness_session::review_profile::REVIEW_OF_ARG: "hs-1",
         });
         mark_scope(&mut args, None, None);
         let obj = args.as_object().unwrap();
         assert!(
-            obj.keys().all(|k| !k.starts_with("_hq_native_")),
-            "native markers survived: {obj:?}"
+            obj.keys().all(|k| !k.starts_with("_hq_")),
+            "a caller's runtime arguments survived: {obj:?}"
         );
         assert_eq!(
             args["path"], "Notes/a.md",

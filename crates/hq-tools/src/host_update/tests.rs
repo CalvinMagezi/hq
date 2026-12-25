@@ -28,12 +28,12 @@ fn started() -> Started {
 }
 
 /// A host that answers from a script: statuses in order (the last one repeats), a fixed check.
-struct Fake {
+pub(super) struct Fake {
     statuses: Mutex<VecDeque<Option<Value>>>,
     check: Value,
     /// An error code the confirmation answers with, or none.
     confirm: Mutex<Option<&'static str>>,
-    applied: Mutex<Vec<Value>>,
+    pub(super) applied: Mutex<Vec<Value>>,
     confirmed: Mutex<Vec<Value>>,
     healthy: bool,
     awaiting: Mutex<VecDeque<usize>>,
@@ -41,7 +41,7 @@ struct Fake {
 }
 
 impl Fake {
-    fn new(check: Value) -> Self {
+    pub(super) fn new(check: Value) -> Self {
         Self {
             statuses: Mutex::new(VecDeque::new()),
             check,
@@ -53,7 +53,7 @@ impl Fake {
             resumes: Mutex::new(0),
         }
     }
-    fn offering() -> Self {
+    pub(super) fn offering() -> Self {
         Self::new(check_reply(json!({})))
     }
     fn say(self, status: Option<Value>) -> Self {
@@ -70,7 +70,7 @@ fn up(sha: &str, update: Value) -> Option<Value> {
     Some(json!({ "host_version": "0.9.1", "build_sha": sha, "update": update }))
 }
 
-fn check_reply(over: Value) -> Value {
+pub(super) fn check_reply(over: Value) -> Value {
     let mut v = json!({
         "current": { "version": "0.9.1-main.4", "git_sha": FROM_SHA },
         "latest": { "version": "0.9.1-main.5", "git_sha": TO_SHA },

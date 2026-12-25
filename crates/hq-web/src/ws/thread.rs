@@ -92,7 +92,7 @@ pub(super) fn open_thread(
             .wire(),
         );
     }
-    (tid, history, topic, saved.map(|m| m.message_id))
+    (tid, history, topic, saved.map(|m| m.message.message_id))
 }
 
 /// A thread's history as the model sees it, and its taint: its fold blocks (`hq_agent::fold`), then the

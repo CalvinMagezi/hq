@@ -85,7 +85,7 @@ mod watch;
 pub(crate) use fetch::read_limited;
 pub use health::probe_search_backends;
 #[cfg(test)]
-use ssrf::is_non_public_ip;
+use hq_core::public_ip::is_non_public_ip;
 use ssrf::{GuardedResolver, validate_url};
 pub use watch::WatchReach;
 
