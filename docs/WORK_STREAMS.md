@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 17
+summary: "Give HQ the next job while it is still on the last one: the job card, its own chat, and the answer."
+updated: 2026-12-25
+---
+
 # Work streams
 
 A second job given while HQ is still replying runs beside the first one, instead of waiting for it
