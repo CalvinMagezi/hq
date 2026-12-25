@@ -61,6 +61,33 @@ class AskNoticeTest {
         assertEquals(Notification.VISIBILITY_PUBLIC, n.visibility)
     }
 
+    /** Typed words go to a helper as the owner's own, so a phone picked up locked must not be able to send them. */
+    @Test fun otherAsksForTheUnlockAndTheOptionsFollowTheLockScreenSwitch() {
+        assertEquals(listOf(false, false, true), build(item()).actions.map { it.isAuthenticationRequired })
+        AlertPoster.setLockAnswers(c, false)
+        assertEquals(listOf(true, true, true), build(item()).actions.map { it.isAuthenticationRequired })
+    }
+
+    @Test fun theWatchKeepsItsOptionsWithNoUnlock() {
+        AlertPoster.setLockAnswers(c, false)
+        AlertPoster.setWristMode(c, true)
+        assertEquals(listOf(false, false), build(item()).actions.take(2).map { it.isAuthenticationRequired })
+    }
+
+    @Test fun aQuestionThatHoldsAKeyKeepsItOffTheLockScreen() {
+        val o = item()
+        val key = "sk-" + "ant-" + "a1B2c3D4".repeat(6)
+        o.getJSONObject("metadata").getJSONObject("ask").put("context", "Use $key for this?")
+        for (watch in listOf(false, true)) {
+            AlertPoster.setWristMode(c, watch)
+            val n = build(o)
+            assertEquals("HQ has a question", title(n))
+            assertFalse(n.extras.toString().contains(key))
+            assertEquals(listOf("Open"), buttons(n))
+            assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
+        }
+    }
+
     @Test fun aHigherRiskAskOffersNoOptionButtonButStillOther() {
         val n = build(item(risk = "R2", quick = false))
         assertEquals(listOf("Other"), buttons(n))

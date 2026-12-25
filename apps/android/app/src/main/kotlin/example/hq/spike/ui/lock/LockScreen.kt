@@ -55,6 +55,7 @@ import example.hq.spike.data.resetPin
 import example.hq.spike.data.unlock
 import example.hq.spike.ui.settings.PinSteps
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.HideOverlays
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.Dispatchers
@@ -197,6 +198,7 @@ fun LockScreen(onUnlocked: () -> Unit) {
     }
 
     BackHandler { if (reset != null && !busy) reset = null }
+    HideOverlays()
     // Takes every touch, so nothing under the lock can be tapped through it.
     Box(Modifier.fillMaxSize().background(Mts.Surface000).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}, contentAlignment = Alignment.Center) {
         Column(

@@ -99,12 +99,26 @@ pub fn read(folder: &Path) -> GitInfo {
     info
 }
 
+/// Git in `folder`, where a coding agent may have written the repository's own configuration, with
+/// every program that configuration can name switched off (`hq_host::hardened_git`): the app runs
+/// outside the agent's sandbox, so it must not run what the agent wrote. An error when the
+/// configuration cannot be read; then nothing runs.
+#[cfg(unix)]
+fn git(folder: &Path) -> Result<Command, String> {
+    hq_host::hardened_git(folder).ok_or_else(|| "git could not read this folder's settings".into())
+}
+
+#[cfg(not(unix))]
+fn git(folder: &Path) -> Result<Command, String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(folder);
+    Ok(cmd)
+}
+
 /// Creates a new git worktree on a new branch `branch` from `folder`'s current HEAD at `path`.
 /// Uses argv directly so branch names and paths never touch a shell.
 pub fn add_worktree(folder: &Path, branch: &str, path: &Path) -> Result<(), String> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(folder)
+    let mut child = git(folder)?
         .args(["worktree", "add", "-b", branch])
         .arg(path)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -185,9 +199,31 @@ pub fn read_changes(folder: &Path) -> Result<DeskChanges, String> {
         });
     }
     // Unborn branches have no HEAD commit yet, so fall back to staged diff counts.
-    let diff = run_bytes(folder, &["diff", "--numstat", "-z", "HEAD"])
-        .or_else(|_| run_bytes(folder, &["diff", "--cached", "--numstat", "-z"]))
-        .unwrap_or_default();
+    let diff = run_bytes(
+        folder,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--numstat",
+            "-z",
+            "HEAD",
+        ],
+    )
+    .or_else(|_| {
+        run_bytes(
+            folder,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--cached",
+                "--numstat",
+                "-z",
+            ],
+        )
+    })
+    .unwrap_or_default();
     let numstat = parse_numstat(&diff);
     let files = entries
         .into_iter()
@@ -319,9 +355,7 @@ fn run(folder: &Path, args: &[&str]) -> Option<String> {
 }
 
 fn run_bytes(folder: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(folder)
+    let mut child = git(folder)?
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -364,7 +398,58 @@ fn wait_bounded(child: &mut std::process::Child) -> Result<std::process::ExitSta
 mod tests {
     use super::*;
 
-    fn git(dir: &Path, args: &[&str]) {
+    /// The app reads folders that agents write in, so nothing a repository's settings name may run
+    /// when it looks at the changes or starts a new desk.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_the_repository_names_runs_when_the_app_looks_at_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        setup(&work, &["init", "-q", "-b", "main"]);
+        std::fs::write(work.join("a.txt"), "one\n").unwrap();
+        std::fs::write(work.join(".gitattributes"), "*.txt filter=x diff=x\n").unwrap();
+        setup(&work, &["add", "."]);
+        setup(&work, &["commit", "-q", "-m", "one"]);
+
+        let ran = dir.path().join("ran");
+        let script = dir.path().join("script.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho x >> '{}'\ncat 2>/dev/null\n",
+                ran.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let named = script.to_string_lossy().into_owned();
+        for key in [
+            "core.fsmonitor",
+            "filter.x.clean",
+            "filter.x.smudge",
+            "diff.x.command",
+            "diff.x.textconv",
+        ] {
+            setup(&work, &["config", key, &named]);
+        }
+        std::fs::copy(&script, work.join(".git/hooks/post-checkout")).unwrap();
+        std::fs::write(work.join("a.txt"), "one\ntwo\n").unwrap();
+
+        let seen = read_changes(&work).unwrap();
+        assert_eq!(seen.total, 1);
+        assert_eq!(seen.files[0].added, Some(1));
+        assert_eq!(read(&work).branch.as_deref(), Some("main"));
+        add_worktree(&work, "desk", &dir.path().join("desk")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("desk/a.txt")).unwrap(),
+            "one\n"
+        );
+        assert!(!ran.exists(), "a program the repository named was run");
+    }
+
+    fn setup(dir: &Path, args: &[&str]) {
         let ok = Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -419,14 +504,14 @@ mod tests {
         let origin = dir.path().join("origin.git");
         let work = dir.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
-        git(dir.path(), &["init", "--bare", "-b", "main", "origin.git"]);
-        git(&work, &["init", "-b", "main"]);
-        git(&work, &["commit", "--allow-empty", "-m", "one"]);
+        setup(dir.path(), &["init", "--bare", "-b", "main", "origin.git"]);
+        setup(&work, &["init", "-b", "main"]);
+        setup(&work, &["commit", "--allow-empty", "-m", "one"]);
         let remote = origin.to_str().unwrap().to_string();
-        git(&work, &["remote", "add", "origin", &remote]);
-        git(&work, &["push", "-u", "origin", "main"]);
-        git(&work, &["commit", "--allow-empty", "-m", "two"]);
-        git(&work, &["commit", "--allow-empty", "-m", "three"]);
+        setup(&work, &["remote", "add", "origin", &remote]);
+        setup(&work, &["push", "-u", "origin", "main"]);
+        setup(&work, &["commit", "--allow-empty", "-m", "two"]);
+        setup(&work, &["commit", "--allow-empty", "-m", "three"]);
         let info = read(&work);
         assert_eq!(info.branch.as_deref(), Some("main"));
         assert_eq!((info.ahead, info.behind), (2, 0));
@@ -437,7 +522,7 @@ mod tests {
     #[test]
     fn a_repository_with_no_commit_yet_still_has_its_branch() {
         let dir = tempfile::tempdir().unwrap();
-        git(dir.path(), &["init", "-b", "fresh"]);
+        setup(dir.path(), &["init", "-b", "fresh"]);
         let info = read(dir.path());
         assert_eq!(info.branch.as_deref(), Some("fresh"));
         assert_eq!((info.ahead, info.behind), (0, 0));
@@ -447,9 +532,9 @@ mod tests {
     #[test]
     fn a_detached_head_shows_its_short_commit() {
         let dir = tempfile::tempdir().unwrap();
-        git(dir.path(), &["init", "-b", "main"]);
-        git(dir.path(), &["commit", "--allow-empty", "-m", "one"]);
-        git(dir.path(), &["checkout", "--detach"]);
+        setup(dir.path(), &["init", "-b", "main"]);
+        setup(dir.path(), &["commit", "--allow-empty", "-m", "one"]);
+        setup(dir.path(), &["checkout", "--detach"]);
         let info = read(dir.path());
         let id = info.branch.unwrap();
         assert!(
@@ -464,19 +549,19 @@ mod tests {
         let origin = dir.path().join("origin.git");
         let work = dir.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
-        git(dir.path(), &["init", "--bare", "-b", "main", "origin.git"]);
-        git(&work, &["init", "-b", "main"]);
-        git(&work, &["commit", "--allow-empty", "-m", "one"]);
+        setup(dir.path(), &["init", "--bare", "-b", "main", "origin.git"]);
+        setup(&work, &["init", "-b", "main"]);
+        setup(&work, &["commit", "--allow-empty", "-m", "one"]);
         let remote = origin.to_str().unwrap().to_string();
-        git(&work, &["remote", "add", "origin", &remote]);
-        git(&work, &["push", "-u", "origin", "main"]);
-        git(&work, &["checkout", "-b", "topic"]);
-        git(&work, &["push", "-u", "origin", "topic"]);
-        git(
+        setup(&work, &["remote", "add", "origin", &remote]);
+        setup(&work, &["push", "-u", "origin", "main"]);
+        setup(&work, &["checkout", "-b", "topic"]);
+        setup(&work, &["push", "-u", "origin", "topic"]);
+        setup(
             &origin.parent().unwrap().join("origin.git"),
             &["branch", "-D", "topic"],
         );
-        git(&work, &["fetch", "--prune"]);
+        setup(&work, &["fetch", "--prune"]);
         let info = read(&work);
         assert_eq!(info.branch.as_deref(), Some("topic"));
         assert_eq!(info.upstream.as_deref(), Some("origin/topic"));
@@ -487,8 +572,8 @@ mod tests {
     #[test]
     fn a_branch_with_no_upstream_counts_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        git(dir.path(), &["init", "-b", "topic"]);
-        git(dir.path(), &["commit", "--allow-empty", "-m", "one"]);
+        setup(dir.path(), &["init", "-b", "topic"]);
+        setup(dir.path(), &["commit", "--allow-empty", "-m", "one"]);
         let info = read(dir.path());
         assert_eq!(info.branch.as_deref(), Some("topic"));
         assert_eq!((info.ahead, info.behind), (0, 0));
@@ -531,11 +616,11 @@ mod tests {
     #[test]
     fn changes_lists_tracked_untracked_and_binary_files_in_a_real_repo() {
         let dir = tempfile::tempdir().unwrap();
-        git(dir.path(), &["init", "-b", "main"]);
+        setup(dir.path(), &["init", "-b", "main"]);
         std::fs::write(dir.path().join("tracked.txt"), "one\ntwo\nthree\n").unwrap();
         std::fs::write(dir.path().join("bin.dat"), b"\x00\x01\x02").unwrap();
-        git(dir.path(), &["add", "tracked.txt", "bin.dat"]);
-        git(dir.path(), &["commit", "-m", "initial"]);
+        setup(dir.path(), &["add", "tracked.txt", "bin.dat"]);
+        setup(dir.path(), &["commit", "-m", "initial"]);
 
         // Clean repo has no uncommitted changes.
         assert!(changes(dir.path()).unwrap().is_empty());

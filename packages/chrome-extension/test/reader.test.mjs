@@ -113,3 +113,24 @@ test("query filters the delta, not only the first read", () => {
   r.page.body = el("body", [para("alpha"), para("beta"), para("gamma")]);
   assert.deepEqual(r.changes({ query: "beta" }).added, ['text "beta"']);
 });
+
+test("a card, a code or a shown password is never read back, and other fields still are", () => {
+  const field = (attrs, value) => {
+    const made = el("input", [], { type: "text", ...attrs });
+    made.type = "text";
+    made.value = value;
+    for (const key of ["name", "id", "placeholder"]) made[key] = attrs[key] ?? "";
+    return made;
+  };
+  const { look } = reader(el("body", [
+    field({ autocomplete: "cc-number", "aria-label": "Number" }, "4111 1111"),
+    field({ autocomplete: "one-time-code", "aria-label": "From the message" }, "482913"),
+    field({ autocomplete: "current-password", "aria-label": "Secret word" }, "shown-canary"),
+    field({ name: "cvv", "aria-label": "Three digits" }, "737"),
+    field({ name: "city", "aria-label": "City" }, "Kampala"),
+  ]));
+  const read = look().lines.join("\n");
+  for (const secret of ["4111", "482913", "shown-canary", "737"]) assert.ok(!read.includes(secret), read);
+  assert.equal(read.match(/value withheld/g).length, 4);
+  assert.match(read, /City" \(value="Kampala"\)/);
+});

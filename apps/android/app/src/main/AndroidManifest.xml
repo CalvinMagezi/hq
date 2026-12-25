@@ -27,6 +27,8 @@
   <!-- Android 12 and newer: the app replacing itself needs no confirm screen, so an update that starts while the owner is away ends without a tap. -->
   <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
   <!-- The voice screen hears the owner while it is open, and apps that hold this permission themselves may ask the on-device recogniser for dictation. Audio is recognised on the phone and never stored or sent. -->
+  <!-- While a request, a pairing code or the PIN pad shows, other apps' floating windows are hidden so they cannot cover it. -->
+  <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
   <!-- Modes: Do Not Disturb, ringer and media volume. The owner gives Do Not Disturb access in Android's own settings; nothing is changed without it. -->
   <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
   <!-- Screen time on this phone, shown to the owner and the HQ launcher only. The owner gives Usage access in Android's own settings; it is never sent anywhere. -->

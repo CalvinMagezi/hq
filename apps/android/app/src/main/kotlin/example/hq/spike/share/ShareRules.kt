@@ -11,7 +11,8 @@ object ShareRules {
      */
     fun readable(scheme: String?, authority: String?, ownPackage: String): Boolean {
         if (!"content".equals(scheme, ignoreCase = true)) return false
-        val who = authority?.lowercase().orEmpty()
+        // An address can name an Android user in front (`10@authority`); the system drops that part, so the check does too.
+        val who = authority?.lowercase().orEmpty().substringAfterLast('@')
         if (who.isEmpty()) return false
         val me = ownPackage.lowercase()
         return who != me && !who.startsWith("$me.")
