@@ -287,6 +287,17 @@ async fn resolve_commit(
     let status = resp.status();
     let body = resp.text().await?;
     if !status.is_success() {
+        if status == reqwest::StatusCode::NOT_FOUND
+            || status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        {
+            bail!(
+                "GitHub returned {status} resolving {repo}'s commit: {}",
+                match git_ref {
+                    Some(r) => format!("HQ's GitHub sign-in cannot see the repository, or it has no `{r}`"),
+                    None => "HQ's GitHub sign-in cannot see the repository. Use a helper on a computer that is signed in to it, or add it to HQ's GitHub App".to_string(),
+                }
+            );
+        }
         bail!("GitHub returned {status} resolving {repo}'s commit");
     }
     let sha = body.trim();

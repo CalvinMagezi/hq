@@ -1093,7 +1093,8 @@ pub fn send(
     super::envelope::refuse_if_paused(db, session_id)?;
     crate::desk_cap::refuse_if_paused(db, session_id)?;
     if get_row(db, session_id).is_ok_and(|r| super::edge::is_edge(&r)) {
-        return super::edge::send(db, session_id, text);
+        let from_hq = chat.is_some() || who != answer::Answerer::Owner;
+        return super::edge::send(db, session_id, text, from_hq);
     }
     let by_driver = chat.is_some_and(|c| c.driver_turn);
     if by_driver {

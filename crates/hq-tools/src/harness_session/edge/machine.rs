@@ -39,6 +39,8 @@ pub struct CoderRun {
     pub ci_tail: Option<String>,
     /// What the owner sent while the machine ran.
     pub steering: Vec<String>,
+    /// What the checkout holds: the repository, the branch and the commit.
+    pub source: String,
     /// The router's model to use; `None` lets the router decide.
     pub model: Option<String>,
     /// 0 for the first edit, 1.. for fixes.
@@ -93,6 +95,20 @@ impl std::fmt::Display for SyntaxRejected {
 
 impl std::error::Error for SyntaxRejected {}
 
+/// The checkout holds no change. Typed, so the edge machine can report a run that only looked.
+#[derive(Debug)]
+pub struct NothingChanged {
+    pub commit: String,
+}
+
+impl std::fmt::Display for NothingChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "nothing changed since commit {}", self.commit)
+    }
+}
+
+impl std::error::Error for NothingChanged {}
+
 pub struct Publish<'a> {
     pub workspace: &'a str,
     pub repo: &'a str,
@@ -107,7 +123,11 @@ pub struct Publish<'a> {
 /// the tests use a scripted one.
 #[async_trait]
 pub trait Steps: Send + Sync {
-    async fn clone_repo(&self, workspace: &str, repo: &str) -> Result<PathBuf>;
+    async fn clone_repo(&self, workspace: &str, repo: &str, base: Option<&str>) -> Result<PathBuf>;
+    /// The commit the last clone of `workspace` turned out to be, when the backend knows it.
+    fn cloned_commit(&self, _workspace: &str) -> Option<String> {
+        None
+    }
     /// Bytes the last `clone_repo` for `workspace` pulled over the network (0 when it was served
     /// from a local cache). Shown as `bytes_transferred` on the session.
     async fn clone_bytes(&self, _workspace: &str) -> u64 {
@@ -208,6 +228,8 @@ enum Stage {
 pub(super) enum Halt {
     Stopped(Phase),
     Failed(String),
+    /// The coder changed no file and nothing was pushed before.
+    Unchanged,
 }
 
 pub(super) type Step<T> = std::result::Result<T, Halt>;
@@ -382,6 +404,7 @@ impl Machine {
                 goal: brief.clone(),
                 ci_tail: ci_tail.clone(),
                 steering: steering.clone(),
+                source: source_line(&row),
                 model: model.clone(),
                 attempt,
                 syntax: syntax.clone(),
@@ -404,6 +427,10 @@ impl Machine {
                         ),
                     );
                     let trimmed = done.summary.trim();
+                    let (id, report) = (self.session_id.clone(), trimmed.to_string());
+                    let _ = self
+                        .db
+                        .with_conn(move |c| hq_db::edge_sessions::set_report(c, &id, &report));
                     if super::escalate::is_flag(Some(trimmed)) {
                         return Err(Halt::Failed(trimmed.to_string()));
                     }
@@ -479,6 +506,7 @@ impl Machine {
                     (None, Some(steering))
                 }
                 Err(PublishError::Halt(h)) => return Err(h),
+                Err(PublishError::Unchanged) => return Err(Halt::Unchanged),
                 Ok(()) => return Ok(syntax_rounds + scope_rounds > 0),
             };
             if let Some(note) = steering {
@@ -693,8 +721,10 @@ impl Machine {
             Ok(url) => url,
             Err(e) => {
                 super::logs::append(&self.session_id, &format!("publish failed: {e:#}"));
+                let fresh = row.pr_url.is_none() && row.start_sha.is_none();
                 return Err(match e.downcast::<SyntaxRejected>() {
                     Ok(rejected) => PublishError::Syntax(rejected),
+                    Err(other) if fresh && other.is::<NothingChanged>() => PublishError::Unchanged,
                     Err(other) => PublishError::Halt(Halt::Failed(format!("{other:#}"))),
                 });
             }
@@ -771,15 +801,20 @@ impl Machine {
     async fn clone_checkout(&self, row: &hq_db::edge_sessions::EdgeRow) -> Step<PathBuf> {
         let path = self
             .online_retry(Phase::Cloning, || {
-                self.steps.clone_repo(&self.session_id, &row.repo)
+                self.steps
+                    .clone_repo(&self.session_id, &row.repo, row.base_ref.as_deref())
             })
             .await?
             .map_err(|e| Halt::Failed(format!("{e:#}")))?;
         let bytes = self.steps.clone_bytes(&self.session_id).await;
+        let commit = self.steps.cloned_commit(&self.session_id);
         let (id, p) = (self.session_id.clone(), path.display().to_string());
         self.db
             .with_conn(move |c| {
                 hq_db::edge_sessions::set_checkout(c, &id, &p)?;
+                if let Some(commit) = &commit {
+                    hq_db::edge_sessions::set_base_commit(c, &id, commit)?;
+                }
                 hq_db::edge_checkpoints::add_bytes(c, &id, bytes)
             })
             .map_err(fail)?;
@@ -1000,6 +1035,10 @@ impl Machine {
     pub async fn drive(&self, goal: &str) -> Phase {
         let end = match self.run(goal).await {
             Ok(phase) => phase,
+            Err(Halt::Unchanged) => {
+                self.finish_unchanged();
+                return Phase::ReadyForReview;
+            }
             Err(Halt::Stopped(at)) => {
                 self.finish_stopped(at);
                 return Phase::Stopped;
@@ -1127,6 +1166,30 @@ impl Machine {
         (stats.compact(&approved), line)
     }
 
+    /// The coder looked and changed no file: a review, a check, or a job it found already done.
+    /// Its report is the result, so it goes to whoever asked instead of reading as a failure.
+    fn finish_unchanged(&self) {
+        let id = self.session_id.clone();
+        let _ = self
+            .db
+            .with_conn(move |c| hq_db::edge_sessions::set_phase(c, &id, "ready_for_review"));
+        let report = self.row().ok().and_then(|r| r.report).unwrap_or_default();
+        let spend = self.spend_line();
+        super::logs::append(
+            &self.session_id,
+            &format!("finished without changing any file ({spend})"),
+        );
+        self.save_log_snapshot();
+        self.drop_checkpoint();
+        self.event("ready_for_review", json!({ "pr": "", "unchanged": true }));
+        super::progress::emit_for_session(&self.db, &self.session_id);
+        self.set_task("ready_for_review", None);
+        self.comment(format!(
+            "Finished without changing any file.\nReport: {report}\nSpend: {spend}"
+        ));
+        self.settle(registry::STATUS_EXITED);
+    }
+
     fn finish_blocked(&self, reason: &str) {
         self.close_drift(reason);
         let (id, r) = (self.session_id.clone(), reason.to_string());
@@ -1171,7 +1234,21 @@ impl Machine {
     }
 }
 
+/// What the coder is told its folder holds.
+fn source_line(row: &hq_db::edge_sessions::EdgeRow) -> String {
+    let mut line = match &row.base_ref {
+        Some(base) => format!("{} at `{base}`", row.repo),
+        None => format!("{} at its default branch", row.repo),
+    };
+    if let Some(commit) = &row.base_commit {
+        line.push_str(&format!(", commit {commit}"));
+    }
+    line
+}
+
 enum PublishError {
+    /// Nothing to push, on a session that has pushed nothing: the run only looked.
+    Unchanged,
     Syntax(SyntaxRejected),
     /// HQ declined the out-of-scope files; the text is the steering for the coder.
     Scope(String),
@@ -1197,7 +1274,7 @@ pub struct Inert;
 
 #[async_trait]
 impl Steps for Inert {
-    async fn clone_repo(&self, _: &str, _: &str) -> Result<PathBuf> {
+    async fn clone_repo(&self, _: &str, _: &str, _base: Option<&str>) -> Result<PathBuf> {
         Err(anyhow!("inert"))
     }
     fn models(&self) -> Vec<String> {

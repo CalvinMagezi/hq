@@ -40,9 +40,15 @@ pub struct EdgeRow {
     pub approved_out_of_scope: String,
     /// JSON of the diff the last publish preview found.
     pub diff_stats: Option<String>,
+    /// The branch, tag or commit the checkout starts from; `None` is the default branch.
+    pub base_ref: Option<String>,
+    /// The commit that checkout turned out to be.
+    pub base_commit: Option<String>,
+    /// What the coder said at the end of its last turn.
+    pub report: Option<String>,
 }
 
-const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested, start_sha, bytes_transferred, scope, scope_drift, approved_out_of_scope, diff_stats";
+const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested, start_sha, bytes_transferred, scope, scope_drift, approved_out_of_scope, diff_stats, base_ref, base_commit, report";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
     Ok(EdgeRow {
@@ -67,6 +73,9 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
         scope_drift: r.get(18)?,
         approved_out_of_scope: r.get(19)?,
         diff_stats: r.get(20)?,
+        base_ref: r.get(21)?,
+        base_commit: r.get(22)?,
+        report: r.get(23)?,
     })
 }
 
@@ -179,6 +188,31 @@ pub fn set_checkout(conn: &Connection, session_id: &str, path: &str) -> Result<(
     conn.execute(
         "UPDATE edge_sessions SET checkout_path = ?1, updated_at = datetime('now') WHERE session_id = ?2",
         params![path, session_id],
+    )?;
+    Ok(())
+}
+
+pub fn set_base_ref(conn: &Connection, session_id: &str, base_ref: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET base_ref = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![base_ref, session_id],
+    )?;
+    Ok(())
+}
+
+pub fn set_base_commit(conn: &Connection, session_id: &str, commit: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET base_commit = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![commit, session_id],
+    )?;
+    Ok(())
+}
+
+pub fn set_report(conn: &Connection, session_id: &str, report: &str) -> Result<()> {
+    let report: String = report.chars().take(MAX_TEXT_CHARS).collect();
+    conn.execute(
+        "UPDATE edge_sessions SET report = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![report, session_id],
     )?;
     Ok(())
 }
