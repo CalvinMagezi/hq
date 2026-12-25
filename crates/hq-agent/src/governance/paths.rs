@@ -1,5 +1,7 @@
 use std::borrow::Cow;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+pub(super) use hq_tool_api::util::resolve_for_check;
 
 const DEFAULT_SEARCH_ROOT: &str = ".";
 
@@ -146,38 +148,6 @@ pub(super) fn vault_loaded_folders() -> Vec<&'static str> {
     // `_agents` are older layouts. The comparison folds case, so these only document intent.
     folders.extend(["_agents"]);
     folders
-}
-
-/// Where `path` really points, for a policy check: the deepest ancestor that exists is resolved
-/// through every symlink, and the rest is appended with `.` and `..` applied lexically. Parts that
-/// do not exist cannot be links, so this is exact, unlike falling back to the raw path, which let
-/// `<allowed>/../secret` or a linked parent through for a file that does not exist yet.
-pub(super) fn resolve_for_check(path: &Path) -> PathBuf {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("/"))
-            .join(path)
-    };
-    let components: Vec<Component> = absolute.components().collect();
-    for split in (0..=components.len()).rev() {
-        let head: PathBuf = components[..split].iter().collect();
-        let Ok(mut resolved) = head.canonicalize() else {
-            continue;
-        };
-        for part in &components[split..] {
-            match part {
-                Component::ParentDir => {
-                    resolved.pop();
-                }
-                Component::Normal(name) => resolved.push(name),
-                _ => {}
-            }
-        }
-        return resolved;
-    }
-    absolute
 }
 
 /// The top folder of `resolved` inside `vault_root`, folded for comparison, or None outside it.

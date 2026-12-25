@@ -23,6 +23,7 @@ helper_catalog = 1
 skip_rules = 1
 inbox_clear = 1
 write_policy = 1
+secret_paths = 1
 note_index = 1
 vault_health = 1
 spawned_marker = 1

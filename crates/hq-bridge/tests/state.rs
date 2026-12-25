@@ -77,7 +77,7 @@ async fn a_named_peer_hears_how_the_phone_is_and_a_stranger_does_not() {
         let now = now.clone();
         Arc::new(move || *now.lock().unwrap()) as state::StateSource
     };
-    let listener = StateListener::serve(source).await.unwrap();
+    let listener = StateListener::serve(source);
 
     let note = Machine::new("note", None).await;
     let rogue = Machine::new("rogue", None).await;
@@ -114,9 +114,7 @@ async fn a_named_peer_hears_how_the_phone_is_and_a_stranger_does_not() {
 
 #[tokio::test]
 async fn an_empty_list_offers_nothing() {
-    let listener = StateListener::serve(Arc::new(State::unknown))
-        .await
-        .unwrap();
+    let listener = StateListener::serve(Arc::new(State::unknown));
     let mut services = Services::new(BTreeMap::new());
     listener.offer(&mut services, Default::default());
     assert!(services.targets.is_empty());

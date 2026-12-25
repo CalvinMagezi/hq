@@ -1,0 +1,1 @@
+**Idle connections no longer crowd HQ out.** The web server closes connections that say nothing, keeps a fixed share of the system's open files for its own work, and refuses chat frames over 4 MB. Files still upload as before.

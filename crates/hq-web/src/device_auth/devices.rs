@@ -6,6 +6,7 @@ use super::{DEVICE_SIGN_IN_SOURCE, no_store};
 use crate::WsState;
 use crate::auth::WebCredential;
 use crate::error::ApiError;
+use crate::sign_out_watch::SignOutWatch;
 use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -222,11 +223,18 @@ fn settle_every_sign_in_item(db: &hq_db::Database) {
 /// `POST /api/auth/rotate`: signs out every device and the configured token in one
 /// transaction, voids the pending sign-in code and open sockets, revokes connector grants and
 /// push subscriptions, and returns the one new token this device keeps.
-pub(crate) async fn rotate_handler(State(state): State<Arc<WsState>>) -> Response {
+pub(crate) async fn rotate_handler(
+    State(state): State<Arc<WsState>>,
+    sign_out: SignOutWatch,
+) -> Response {
     if let Some(refused) = sign_in_off(&state) {
         return refused;
     }
     let _serialized = state.auth_lock.lock().await;
+    // Another sign-out landed while this one waited, so the credential it came with may be gone.
+    if sign_out.is_over() {
+        return ApiError::Conflict("devices were signed out a moment ago".into()).into_response();
+    }
     state.device_codes.clear();
     let at = chrono::Utc::now();
     let minted = hq_db::web_auth::rotate(
@@ -246,7 +254,6 @@ pub(crate) async fn rotate_handler(State(state): State<Arc<WsState>>) -> Respons
     if state.configured_web_token().is_some() {
         state.mark_configured_signed_out();
     }
-    state.device_codes.clear();
     state.end_web_sessions();
     end_other_access(&state, at.timestamp());
     settle_every_sign_in_item(&state.db);

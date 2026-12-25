@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { AlertTriangle, KeyRound } from 'lucide-react'
 import { hasWebToken, needsSignIn, onSignInChange, saveWebToken, takeLinkCode, wasSignedOut } from '~/lib/hqAuth'
-import { signInWithCode } from '~/lib/deviceSignIn'
+import { codeInLink, signInWithCode } from '~/lib/deviceSignIn'
 import { isSharedComputer, setSharedComputer } from '~/lib/sharedComputer'
 import { t } from '~/strings'
 
@@ -18,7 +18,7 @@ function ErrorLine({ message }: { message: string | null }) {
   )
 }
 
-/** Trades a one-time code from a signed-in device for a device token; a code from a scanned QR link goes in by itself. */
+/** Trades a one-time code from a signed-in device for a device token; a code from a login link or a scanned QR code goes in by itself. */
 function CodeForm() {
   const [code, setCode] = useState('')
   const [fromQr, setFromQr] = useState(false)
@@ -94,12 +94,24 @@ function CodeForm() {
   )
 }
 
-/** Stores a pasted login link or bare web token. */
+/** Signs in with a pasted login link: one that carries a one-time code, or one with a token (or the bare token). */
 function TokenForm() {
   const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
+    if (codeInLink(token)) {
+      setBusy(true)
+      try {
+        await signInWithCode(token, isSharedComputer())
+        window.location.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t('signin_failed'))
+        setBusy(false)
+      }
+      return
+    }
     if (!saveWebToken(token)) {
       setError(token.trim() ? t('signin_blocked') : t('signin_link_empty'))
       return
@@ -125,7 +137,7 @@ function TokenForm() {
           spellCheck={false}
           className={INPUT_CLASS}
         />
-        <button type="submit" className={BUTTON_CLASS}>
+        <button type="submit" disabled={busy} className={BUTTON_CLASS}>
           {t('signin_link_use')}
         </button>
       </div>

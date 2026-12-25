@@ -148,6 +148,8 @@ pub(crate) fn move_note(
     require_md(to)?;
     let src = vault_path.join(from);
     let dst = vault_path.join(to);
+    require_safe_parent(vault_path, &src)?;
+    require_safe_parent(vault_path, &dst)?;
     if !src.is_file() {
         bail!("source note '{from}' does not exist");
     }
@@ -226,6 +228,8 @@ pub(crate) fn move_folder(
     }
     let src = vault_path.join(from);
     let dst = vault_path.join(to);
+    require_safe_parent(vault_path, &src)?;
+    require_safe_parent(vault_path, &dst)?;
     if !src.is_dir() {
         bail!("source folder '{from}' does not exist");
     }
@@ -281,6 +285,7 @@ pub(crate) fn trash_note(vault_path: &Path, rel: &str, dry_run: bool) -> Result<
     let rel = &guard_rel_path(rel)?;
     require_md(rel)?;
     let src = vault_path.join(rel);
+    require_safe_parent(vault_path, &src)?;
     if !src.is_file() {
         bail!("note '{rel}' does not exist");
     }
@@ -439,28 +444,25 @@ pub(crate) fn purge_trashed(vault_path: &Path, trash_rel: &str) -> Result<String
     Ok(original)
 }
 
-/// Refuses a destination whose real folder is outside the vault or in a protected one, however
-/// a symlink inside the vault spells it.
-fn require_safe_parent(vault_path: &Path, dest: &Path) -> Result<()> {
+/// Refuses a note whose real folder is outside the vault or in a protected one, however a symlink
+/// inside the vault spells it: where a move takes it from and where it, or a restore, puts it.
+fn require_safe_parent(vault_path: &Path, note: &Path) -> Result<()> {
     let root = vault_path.canonicalize()?;
-    let mut probe = dest
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("the destination has no folder"))?;
+    let no_folder = || anyhow::anyhow!("that path has no folder");
+    let mut probe = note.parent().ok_or_else(no_folder)?;
     while !probe.exists() {
-        probe = probe
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("the destination has no folder"))?;
+        probe = probe.parent().ok_or_else(no_folder)?;
     }
     let real = probe.canonicalize()?;
     let inside = real
         .strip_prefix(&root)
-        .map_err(|_| anyhow::anyhow!("the destination is outside the vault"))?;
+        .map_err(|_| anyhow::anyhow!("that folder leads outside the vault"))?;
     let top = inside
         .components()
         .next()
         .map(|c| c.as_os_str().to_string_lossy().to_lowercase());
     if top.is_some_and(|t| PROTECTED_FOLDERS.iter().any(|p| p.to_lowercase() == t)) {
-        bail!("the destination is in a protected folder");
+        bail!("that folder leads into a protected one");
     }
     Ok(())
 }
@@ -1027,6 +1029,27 @@ mod tests {
         .unwrap();
         assert!(read_trashed(tmp.path(), &planted).is_err());
         assert!(restore_note(tmp.path(), &planted).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_move_or_a_delete_does_not_follow_a_link_out_of_the_vault() {
+        let tmp = setup();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(outside.path().join("sub")).unwrap();
+        std::fs::write(outside.path().join("theirs.md"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), tmp.path().join("Notebooks/link")).unwrap();
+        write(tmp.path(), "Notebooks/mine.md", "x");
+        write(tmp.path(), "Notebooks/dir/n.md", "x");
+        let (root, theirs) = (tmp.path(), "Notebooks/link/theirs.md");
+        assert!(move_note(root, theirs, "Notebooks/got.md", false).is_err());
+        assert!(move_note(root, "Notebooks/mine.md", "Notebooks/link/new.md", false).is_err());
+        assert!(move_folder(root, "Notebooks/link/sub", "Notebooks/sub", false).is_err());
+        assert!(move_folder(root, "Notebooks/dir", "Notebooks/link/dir", false).is_err());
+        assert!(trash_note(root, theirs, false).is_err());
+        assert!(outside.path().join("theirs.md").exists());
+        assert!(!outside.path().join("new.md").exists() && !outside.path().join("dir").exists());
+        assert!(root.join("Notebooks/mine.md").exists());
     }
 
     #[test]

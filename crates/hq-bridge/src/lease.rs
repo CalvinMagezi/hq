@@ -2,13 +2,18 @@
 //! other voters and how it asks them.
 //!
 //! The home devices speak the lease to each other over the service protocol: this device runs a
-//! loopback listener that answers lease requests from its [`SharedVoter`], offers it to paired peers
+//! listener that answers lease requests from its [`SharedVoter`], offers it to paired peers
 //! as the service [`SERVICE`] (and only to the peers named, so a paired phone that is not a hub
 //! candidate cannot ask), and reaches the others through [`PeerVoter`]. The edge is the third
 //! voter and speaks the same lines on its own protocol (`hq/hub-lease/1`), reached by
 //! [`EdgeVoter`] with the edge this device registered with.
 
-use crate::{Bridge, DoorTarget, Services, join::target_from, open_service};
+use crate::{
+    Bridge, DoorTarget, Services,
+    door::{InProcessDoor, in_process},
+    join::target_from,
+    open_service,
+};
 use anyhow::{Context, Result, anyhow};
 use hq_db::{Database, bridge as peers, hub_term::DbVoterStore};
 use hq_lease::{
@@ -17,8 +22,8 @@ use hq_lease::{
     wire,
 };
 use iroh::{EndpointId, endpoint::Connection};
-use std::{collections::BTreeSet, future::Future, net::SocketAddr, pin::Pin, sync::Arc};
-use tokio::{net::TcpListener, sync::Semaphore, task::JoinHandle};
+use std::{collections::BTreeSet, future::Future, pin::Pin, sync::Arc};
+use tokio::{sync::Semaphore, task::JoinHandle};
 
 /// The name the lease is offered under to paired peers.
 pub const SERVICE: &str = "hub-lease";
@@ -32,26 +37,26 @@ pub fn open_voter(db: &Database) -> std::io::Result<Arc<SharedVoter>> {
     ))?))
 }
 
-/// Answers lease requests on a loopback port. Dropping it stops the listener.
+/// Answers lease requests from the paired peers it is offered to, in this process and on no port. Dropping it
+/// stops the listener.
 pub struct LeaseListener {
-    addr: SocketAddr,
+    door: InProcessDoor,
     task: JoinHandle<()>,
 }
 
 impl LeaseListener {
-    /// Binds an ephemeral loopback port and answers `voter` on it.
-    pub async fn serve(voter: Arc<SharedVoter>) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let addr = listener.local_addr()?;
+    /// Answers `voter` to the peers it is offered to.
+    pub fn serve(voter: Arc<SharedVoter>) -> Self {
+        let (door, mut listener) = in_process();
         let slots = Arc::new(Semaphore::new(MAX_STREAMS));
         let task = tokio::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
+            while let Some(stream) = listener.accept().await {
                 let Ok(slot) = slots.clone().try_acquire_owned() else {
                     continue;
                 };
                 let voter = voter.clone();
                 tokio::spawn(async move {
-                    let (recv, send) = tokio::io::split(tcp);
+                    let (recv, send) = tokio::io::split(stream);
                     if let Err(e) = wire::serve_stream(&voter, recv, send).await {
                         tracing::debug!("a lease stream was dropped: {e}");
                     }
@@ -59,18 +64,14 @@ impl LeaseListener {
                 });
             }
         });
-        Ok(Self { addr, task })
-    }
-
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
+        Self { door, task }
     }
 
     /// Adds the lease to `services` for exactly `peers`. Any other paired peer finds no such service.
     pub fn offer(&self, services: &mut Services, peers: BTreeSet<EndpointId>) {
         services
             .targets
-            .insert(SERVICE.into(), DoorTarget::Tcp(self.addr));
+            .insert(SERVICE.into(), DoorTarget::InProcess(self.door.clone()));
         services.peers.insert(SERVICE.into(), peers);
     }
 }

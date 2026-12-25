@@ -65,11 +65,11 @@ impl Machine {
 
 #[tokio::test]
 async fn a_paired_peer_votes_through_the_service_and_a_stranger_cannot() {
-    // The voting machine: its own database, a loopback listener, the service offered to `mac` only.
+    // The voting machine: its own database, its listener, the service offered to `mac` only.
     let mac = Machine::new("mac", None).await;
     let rogue = Machine::new("rogue", None).await;
     let voter = lease::open_voter(&Database::open_memory().unwrap()).unwrap();
-    let listener = LeaseListener::serve(voter.clone()).await.unwrap();
+    let listener = LeaseListener::serve(voter.clone());
     let mut services = Services::new(BTreeMap::new());
     listener.offer(&mut services, [mac.bridge.id()].into());
     let note = Machine::new("note", Some(services)).await;

@@ -1,0 +1,1 @@
+**Tools leave keys and HQ's own files alone.** Converting a document refuses files that hold sign-ins or keys, a task cannot be made from HQ's private data, a file is delivered only from a real work folder, and moving, deleting or writing a note never follows a link out of your notes.

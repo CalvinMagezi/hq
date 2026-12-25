@@ -143,11 +143,19 @@ fn in_private_dir(vault: &Path, abs: &Path) -> bool {
     PRIVATE_DIRS.iter().any(|d| abs.starts_with(vault.join(d)))
 }
 
+/// Whether the folder this process runs in is somebody's work. HQ started by the system runs in `/`
+/// or in the owner's home, and neither makes every file below it a session's own.
+fn is_work_folder(cwd: &Path, home: Option<&Path>) -> bool {
+    cwd.parent().is_some() && !home.is_some_and(|h| h.starts_with(cwd))
+}
+
 /// Whether `abs` sits in a place a session legitimately makes files: temp space or its own cwd.
 fn in_session_space(abs: &Path) -> bool {
     let mut roots: Vec<PathBuf> = SCRATCH_ROOTS.iter().map(PathBuf::from).collect();
     roots.push(std::env::temp_dir());
-    if let Ok(cwd) = std::env::current_dir() {
+    if let Ok(cwd) = std::env::current_dir()
+        && is_work_folder(&cwd, dirs::home_dir().as_deref())
+    {
         roots.push(cwd);
     }
     roots
@@ -324,6 +332,17 @@ mod tests {
 
     fn setup() -> (tempfile::TempDir, tempfile::TempDir) {
         (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap())
+    }
+
+    #[test]
+    fn the_root_and_the_home_folder_are_not_a_sessions_work() {
+        let home = Path::new("/srv/people/me");
+        for cwd in ["/", "/srv/people", "/srv/people/me"] {
+            assert!(!is_work_folder(Path::new(cwd), Some(home)), "{cwd}");
+        }
+        assert!(!is_work_folder(Path::new("/"), None));
+        assert!(is_work_folder(Path::new("/srv/people/me/app"), Some(home)));
+        assert!(is_work_folder(Path::new("/srv/app"), Some(home)));
     }
 
     #[test]

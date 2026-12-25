@@ -2,6 +2,7 @@
 
 use crate::WsState;
 use crate::chat_uploads::{self, ChatAttachment, ResolvedAttachment};
+use crate::sign_out_watch::SignOutWatch;
 use axum::extract::{
     Query, State,
     ws::{Message, WebSocket, WebSocketUpgrade},
@@ -164,21 +165,33 @@ enum ClientMsg {
     Other,
 }
 
+/// The most one frame from a client may hold. A message's files go through `/api/chat/uploads`, so
+/// a frame is typed or pasted words; the library's own cap (64 MB) lets a few sockets that never
+/// finish a frame fill a small server's memory.
+const MAX_CLIENT_FRAME_BYTES: usize = 4 * 1024 * 1024;
+
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     Query(query): Query<only::SocketQuery>,
     State(state): State<Arc<WsState>>,
+    sign_out: SignOutWatch,
 ) -> impl IntoResponse {
     let waiting_only = query.waiting_only();
-    ws.on_upgrade(move |socket| handle_ws(socket, state, waiting_only))
+    ws.max_message_size(MAX_CLIENT_FRAME_BYTES)
+        .max_frame_size(MAX_CLIENT_FRAME_BYTES)
+        .on_upgrade(move |socket| handle_ws(socket, state, sign_out, waiting_only))
 }
 
-async fn handle_ws(socket: WebSocket, state: Arc<WsState>, waiting_only: bool) {
+async fn handle_ws(
+    socket: WebSocket,
+    state: Arc<WsState>,
+    sign_out: SignOutWatch,
+    waiting_only: bool,
+) {
     // While a client is connected, another process's writes (the `hq` command line) are looked for
     // every couple of seconds, so its screen follows them. With none connected it is every 30 s.
     let _live = state.db.hold_fast_checks();
     let mut rx = state.tx.subscribe();
-    let mut signed_out = state.auth_epoch.subscribe();
     let (mut sender, mut receiver) = socket.split();
     // This socket's view of the app lock: a Private chat's frames reach it only once unlocked.
     let lock = Arc::new(crate::app_lock_gate::SocketLock::default());
@@ -244,7 +257,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>, waiting_only: bool) {
     tokio::select! {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
-        _ = signed_out.changed() => {
+        _ = sign_out.signed_out() => {
             send_task.abort();
             recv_task.abort();
         }

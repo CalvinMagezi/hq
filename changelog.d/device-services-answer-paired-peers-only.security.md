@@ -1,0 +1,1 @@
+**What your devices answer each other stays between them.** The small services a paired device answers itself (how the phone is, showing another device your HQ, handing HQ over, its facts and apps) no longer use a local port. Only the paired devices you named can reach them, and nothing needs pairing again.

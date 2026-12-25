@@ -72,7 +72,7 @@ async fn a_named_peer_gets_the_token_and_a_stranger_does_not() {
         let token = token.clone();
         Arc::new(move || token.lock().unwrap().clone()) as follow::TokenSource
     };
-    let listener = FollowListener::serve(source).await.unwrap();
+    let listener = FollowListener::serve(source);
 
     let note = Machine::new("note", None).await;
     let rogue = Machine::new("rogue", None).await;
@@ -115,9 +115,7 @@ async fn a_named_peer_gets_the_token_and_a_stranger_does_not() {
 
 #[tokio::test]
 async fn an_empty_list_offers_nothing() {
-    let listener = FollowListener::serve(Arc::new(|| Some("t".into())))
-        .await
-        .unwrap();
+    let listener = FollowListener::serve(Arc::new(|| Some("t".into())));
     let mut services = Services::new(BTreeMap::new());
     listener.offer(&mut services, Default::default());
     assert!(services.targets.is_empty());

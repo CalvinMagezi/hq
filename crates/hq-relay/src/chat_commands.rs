@@ -290,9 +290,12 @@ pub(crate) fn is_permission_command(text_lower: &str) -> bool {
     })
 }
 
-/// How the device token each bridge's `/login` mints shows in Settings, Devices.
+/// How the login link each bridge's `/login` makes shows in Settings, Devices while it waits.
 pub(crate) const TELEGRAM_LOGIN_LABEL: &str = "Telegram /login";
 pub(crate) const DISCORD_LOGIN_LABEL: &str = "Discord /login";
+
+/// Said under every login link, whichever chat it is in.
+pub(crate) const LOGIN_LINK_NOTE: &str = "This link signs in one device, once, in the next 15 minutes. Open it in the browser you use for HQ, or copy it into HQ's sign-in box.";
 
 /// Shown to an owner whose server can't build a link; the operator can still print one.
 pub(crate) const LOGIN_UNCONFIGURED_REPLY: &str = "HQ can't build your login link: it doesn't know its web address or has no web token. Ask whoever set up your HQ server for a new login link.";
@@ -311,7 +314,7 @@ pub(crate) enum LoginReply {
     Link(String),
 }
 
-/// The login link is an admin credential, so only the owner in a private chat
+/// The login link signs a device in as the owner, so only the owner in a private chat
 /// gets it. The private check runs first: in a shared channel the reply only
 /// says where to ask, whoever asked. `link` mints a credential, so it runs only
 /// once both checks pass.
@@ -329,8 +332,8 @@ pub(crate) fn login_reply(
     link().map_or(LoginReply::NotConfigured, LoginReply::Link)
 }
 
-/// A login link carrying a new device token labelled `label`, so the owner can later sign
-/// that one device out. `None` without a web address, or when the server asks for no sign-in
+/// A login link that signs in one device, once, within fifteen minutes, so an old one found in
+/// the chat later opens nothing. Settings, Devices lists it as `label` until then. `None` without a web address, or when the server asks for no sign-in
 /// at all: minting would turn sign-in on for a server that runs open on loopback.
 pub(crate) fn mint_login_link(cfg: &hq_core::config::HqConfig, label: &str) -> Option<String> {
     cfg.web_login_origin()?;
@@ -344,11 +347,11 @@ pub(crate) fn mint_login_link(cfg: &hq_core::config::HqConfig, label: &str) -> O
         return None;
     }
     let now = chrono::Utc::now().timestamp();
-    let minted = hq_db::web_auth::mint(&db, label, now, None)
-        .inspect_err(|e| tracing::warn!("relay: /login could not save a device token: {e}"))
+    let minted = hq_db::web_auth::mint_link_code(&db, label, now)
+        .inspect_err(|e| tracing::warn!("relay: /login could not save a login code: {e}"))
         .ok()?;
-    tracing::info!(device = %minted.id, label, "relay: /login minted a device token");
-    cfg.web_login_link(&minted.token)
+    tracing::info!(device = %minted.id, label, "relay: /login made a one-time link");
+    cfg.web_code_link(&minted.token)
 }
 
 /// The argument after the permission command, trimmed; `None` for the bare form.
@@ -478,7 +481,7 @@ mod tests {
         assert!(reply.is_none());
     }
 
-    const LINK: &str = "https://hq.example.ts.net:8443/vault#token=abc123";
+    const LINK: &str = "https://hq.example.ts.net:8443/vault#code=ABCDE23456";
 
     fn link() -> Option<String> {
         Some(LINK.into())
@@ -514,19 +517,21 @@ mod tests {
     }
 
     #[test]
-    fn login_mints_a_device_token_that_is_not_the_shared_one() {
+    fn login_hands_out_a_code_that_works_once_and_never_a_token() {
         let vault = tempfile::TempDir::new().unwrap();
         std::fs::create_dir_all(vault.path().join("_data")).unwrap();
         let cfg = login_config(vault.path(), Some("operator-env-token"));
         let link = mint_login_link(&cfg, TELEGRAM_LOGIN_LABEL).unwrap();
-        let token = link.split("#token=").nth(1).unwrap();
-        assert_ne!(token, "operator-env-token");
+        assert!(!link.contains("token"), "{link}");
+        let code = link.split("/vault#code=").nth(1).unwrap();
         let db = Database::open(&cfg.db_path()).unwrap();
         let now = chrono::Utc::now().timestamp();
-        assert!(hq_db::web_auth::verify(&db, token, now).unwrap().is_some());
+        assert!(hq_db::web_auth::verify(&db, code, now).unwrap().is_none());
         let devices = hq_db::web_auth::list(&db, now).unwrap();
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].label, TELEGRAM_LOGIN_LABEL);
+        assert!(hq_db::web_auth::spend_link_code(&db, code, now).unwrap());
+        assert!(!hq_db::web_auth::spend_link_code(&db, code, now).unwrap());
     }
 
     #[test]

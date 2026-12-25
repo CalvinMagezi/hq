@@ -230,7 +230,14 @@ impl Call {
                 Value::Null => json!({}),
                 a => a.clone(),
             };
-            (inner["tool"].as_str().unwrap_or_default().to_string(), args)
+            // Judged by the name the gateway will run, so an old name asks what the new one asks.
+            let tool = inner["tool"].as_str().unwrap_or_default();
+            let mut args = args;
+            if let Some(alias) = hq_tool_api::aliases::alias_for(tool) {
+                hq_tool_api::aliases::apply_preset(alias, &mut args);
+            }
+            let tool = hq_tool_api::aliases::canonical(tool).to_string();
+            (tool, args)
         } else {
             (outer.to_string(), params["arguments"].clone())
         };
@@ -322,17 +329,13 @@ async fn confirmation(
 }
 
 /// The tool's own check of the call, made before a card: the owner is not asked to approve a call
-/// the tool would then refuse. An old name's arguments are filled in by the gateway, so those are
-/// left to it.
+/// the tool would then refuse.
 async fn cannot_run(
     registry: &hq_tool_api::registry::ToolRegistry,
     grant: &GrantAccess,
     call: &Call,
 ) -> Option<Stop> {
     use hq_core::types::ValidationResult;
-    if hq_tool_api::aliases::alias_for(&call.tool).is_some() {
-        return None;
-    }
     let mut args = call.args.clone();
     if let Some(args) = args.as_object_mut() {
         args.insert("_hq_connector".into(), json!(grant.label));

@@ -153,11 +153,24 @@ fn file_to_read(given: &str, vault: &Path) -> Result<PathBuf> {
         anyhow::bail!("file not found: {}", path.display());
     }
     refuse_private_data(&path, vault)?;
+    // The owner's Skip permissions switch opens their own logins to the file tools, never HQ's.
+    let closed = if hq_tool_api::skip_permissions::on() {
+        crate::secret_paths::is_hqs_own(&path)
+    } else {
+        crate::secret_paths::classify_path(&path).is_some()
+    };
+    if closed {
+        anyhow::bail!(
+            "'{}' holds sign-ins or keys, which no tool reads out",
+            path.display()
+        );
+    }
     Ok(path)
 }
 
-/// `_data` holds HQ's database and keys and the owner's private records. A tool that reads a file
-/// by path must not open anything in it, however the path is spelled.
+/// `_data` holds HQ's database and keys and the owner's private records, and the hidden files in
+/// HQ's other private folders are its own state. A tool that reads a file by path must not open
+/// anything of either, however the path is spelled.
 fn refuse_private_data(path: &Path, vault: &Path) -> Result<()> {
     let (Ok(path), Ok(vault)) = (path.canonicalize(), vault.canonicalize()) else {
         return Ok(());
@@ -165,6 +178,14 @@ fn refuse_private_data(path: &Path, vault: &Path) -> Result<()> {
     if path.starts_with(vault.join("_data")) {
         anyhow::bail!(
             "'{}' is in the vault's _data folder, which no tool reads",
+            path.display()
+        );
+    }
+    if let Ok(inside) = path.strip_prefix(&vault)
+        && crate::write_policy::names_private_state(&inside.to_string_lossy())
+    {
+        anyhow::bail!(
+            "'{}' is HQ's own state, which no tool reads",
             path.display()
         );
     }
@@ -851,6 +872,35 @@ mod import_tests {
             let refused = picture.execute(json!({"path": path})).await.unwrap_err();
             assert!(refused.to_string().contains("no tool reads"), "{refused}");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_that_holds_keys_or_a_sign_in_is_not_converted() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["id_ed25519", ".env", "server.pem"] {
+            std::fs::write(dir.path().join(name), "made-up").unwrap();
+        }
+        std::os::unix::fs::symlink(dir.path().join(".env"), dir.path().join("a.txt")).unwrap();
+        std::fs::create_dir_all(dir.path().join("_system")).unwrap();
+        std::fs::write(dir.path().join("_system/.state.json"), "made-up").unwrap();
+        for name in [
+            "id_ed25519",
+            ".env",
+            "server.pem",
+            "a.txt",
+            "_system/.state.json",
+        ] {
+            let refused = tool(&dir).execute(json!({"path": name})).await.unwrap_err();
+            assert!(refused.to_string().contains("no tool reads"), "{refused}");
+        }
+        // The owner's Skip permissions switch opens their own files, never HQ's.
+        let own = json!({"path": "a.txt"});
+        let read = hq_tool_api::skip_permissions::scoped(true, tool(&dir).execute(own)).await;
+        assert!(read.is_ok(), "{read:?}");
+        let state = json!({"path": "_system/.state.json"});
+        let refused = hq_tool_api::skip_permissions::scoped(true, tool(&dir).execute(state)).await;
+        assert!(refused.unwrap_err().to_string().contains("no tool reads"));
     }
 
     #[tokio::test]

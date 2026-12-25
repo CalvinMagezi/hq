@@ -52,7 +52,7 @@ function tokenFromPaste(raw: string): string {
   return text.slice(at + marker.length).split('&')[0].trim()
 }
 
-/** Take a one-time sign-in code from a `#code=` link (the QR code in Settings, Devices) and drop it from the address bar. */
+/** Take a one-time sign-in code from a `#code=` link (the QR code in Settings, Devices, or /login in a chat) and drop it from the address bar. */
 function codeFromLink(url: URL): string | null {
   const hash = new URLSearchParams(url.hash.replace(/^#/, ''))
   const code = hash.get(CODE_PARAM)

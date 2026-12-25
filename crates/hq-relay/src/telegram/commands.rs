@@ -220,13 +220,13 @@ pub async fn handle_help(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
 }
 
 const LOGIN_NOT_PRIVATE_REPLY: &str = "Send /login to me in a private chat.";
-const LOGIN_LINK_WARNING: &str = "This link signs anyone on your Tailscale network in as you. Delete this message once you have used it.";
 
 /// `/login`: the owner's web login link, in a private chat only. Sent straight
-/// to the chat, never through the thread mirror, so the token stays out of the DB.
+/// to the chat, never through the thread mirror, so the link stays out of the DB.
 pub async fn handle_login(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
     use crate::chat_commands::{
-        LOGIN_UNCONFIGURED_REPLY, LoginReply, TELEGRAM_LOGIN_LABEL, login_reply, mint_login_link,
+        LOGIN_LINK_NOTE, LOGIN_UNCONFIGURED_REPLY, LoginReply, TELEGRAM_LOGIN_LABEL, login_reply,
+        mint_login_link,
     };
     use teloxide::prelude::Requester;
     if !crate::chat_commands::is_login_command(ctx.text_lower) {
@@ -239,9 +239,9 @@ pub async fn handle_login(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
         LoginReply::NotOwner => return Ok(false),
         LoginReply::NotPrivate => LOGIN_NOT_PRIVATE_REPLY.to_string(),
         LoginReply::NotConfigured => LOGIN_UNCONFIGURED_REPLY.to_string(),
-        LoginReply::Link(link) => format!("{link}\n\n{LOGIN_LINK_WARNING}"),
+        LoginReply::Link(link) => format!("{link}\n\n{LOGIN_LINK_NOTE}"),
     };
-    // No parse mode, so nothing in the token is read as markup.
+    // No parse mode, so nothing in the link is read as markup.
     ctx.bot
         .send_message(ctx.msg.chat.id, reply)
         .link_preview_options(super::send::no_link_preview())

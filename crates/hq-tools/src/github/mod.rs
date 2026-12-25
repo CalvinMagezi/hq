@@ -803,10 +803,10 @@ fn add_reading_map(reply: &mut Value, base: &tarball::Base) {
 }
 
 /// Where this tool keeps what it knows about each checkout (its base commit, the commits
-/// `github_write` pushed). File tools may not read or write here (`governance::secrets`), so a
+/// `github_write` pushed). File tools may not read or write here (`crate::secret_paths`), so a
 /// worker cannot rewrite the records its own pushes are checked against.
 pub fn records_root() -> PathBuf {
-    hq_core::config::HqConfig::hq_dir().join("github")
+    crate::secret_paths::github_records_root()
 }
 
 /// A read token for `repo` from the App. `None` when the App is absent or does not cover it, so

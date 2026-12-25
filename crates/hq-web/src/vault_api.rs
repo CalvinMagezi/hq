@@ -549,6 +549,9 @@ async fn note_export_response(
     if is_rejected_note_ref(&path_param) {
         return ApiError::bad_request("invalid path").into_response();
     }
+    if !state.path_allowed(&path_param) {
+        return ApiError::not_found().into_response();
+    }
     let format = match fixed_format {
         Some(f) => f,
         None => match params.get("format").filter(|f| !f.is_empty()) {
@@ -559,9 +562,12 @@ async fn note_export_response(
             None => hq_export::Format::Pdf,
         },
     };
-    let Some((abs, _rel)) = resolve_note_path(&state.vault_path, &path_param) else {
+    let Some((abs, rel)) = resolve_note_path(&state.vault_path, &path_param) else {
         return ApiError::not_found().into_response();
     };
+    if !state.path_allowed(&rel) || !state.resolved_allowed(&abs) {
+        return ApiError::not_found().into_response();
+    }
     let is_text_note = abs
         .extension()
         .and_then(|e| e.to_str())

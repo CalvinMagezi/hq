@@ -2,8 +2,8 @@
 //! names it and its redirect URIs. HQ fetches only from known hosts, so the client id cannot
 //! steer a request into the owner's network.
 
+use hq_core::public_ip::is_non_public_ip;
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -114,34 +114,10 @@ async fn resolve_public(url: &reqwest::Url) -> Result<(), &'static str> {
         .await
         .map_err(|_| "could not resolve the client's host")?
         .collect();
-    if addrs.is_empty() || addrs.iter().any(|a| internal(a.ip())) {
+    if addrs.is_empty() || addrs.iter().any(|a| is_non_public_ip(&a.ip())) {
         return Err("the client's host resolves to an internal address");
     }
     Ok(())
-}
-
-fn internal(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || (a == 100 && (64..128).contains(&b))
-        }
-        IpAddr::V6(v6) => {
-            let first = v6.segments()[0];
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
-                || v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| internal(IpAddr::V4(v4)))
-        }
-    }
 }
 
 /// The document's id must be the URL it came from, or a host could speak for another client.
@@ -190,29 +166,6 @@ mod tests {
             "https://10.0.0.1/x",
         ] {
             assert!(checked_client_url(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn internal_addresses_are_refused() {
-        for ip in [
-            "127.0.0.1",
-            "10.1.2.3",
-            "172.16.0.1",
-            "192.168.1.1",
-            "169.254.169.254",
-            "100.64.0.1",
-            "100.127.255.1",
-            "0.0.0.0",
-            "::1",
-            "fd00::1",
-            "fe80::1",
-            "::ffff:10.0.0.1",
-        ] {
-            assert!(internal(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in ["160.79.106.168", "8.8.8.8", "100.128.0.1", "2606:4700::1"] {
-            assert!(!internal(ip.parse().unwrap()), "{ip}");
         }
     }
 

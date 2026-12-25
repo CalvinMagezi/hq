@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import {
+  codeInLink,
   codeLink,
   exchangeCode,
   formatCountdown,
@@ -35,6 +36,16 @@ test('the QR link carries the one-time code in the fragment, never a token or th
   const link = codeLink('https://hq.example.ts.net:8443', 'abcde-fgh2j')
   expect(link).toBe('https://hq.example.ts.net:8443/vault#code=ABCDEFGH2J')
   expect(link).not.toContain('token')
+})
+
+test('a pasted login link signs in with the code it carries', async () => {
+  const link = 'https://hq.example.ts.net:8443/vault#code=ABCDEFGH2J'
+  expect(codeInLink(` ${link}\n`)).toBe('ABCDEFGH2J')
+  expect(codeInLink('https://hq.example.ts.net:8443/vault#token=abc')).toBeNull()
+  expect(codeInLink('ABCDE-FGH2J')).toBeNull()
+  const sent = serverAnswers(200, { token: 'hqw_new' })
+  expect(await exchangeCode(link)).toBe('hqw_new')
+  expect(JSON.parse(String(sent[0].init.body)).code).toBe('ABCDEFGH2J')
 })
 
 test('last use reads as a short relative time', () => {
@@ -89,13 +100,13 @@ test('a good code comes back as the token, sent without any Authorization header
 
 test('a short code is refused before it costs an attempt', async () => {
   const sent = serverAnswers(200, { token: 'web-token' })
-  await expect(exchangeCode('abc')).rejects.toThrow('That code did not work')
+  await expect(exchangeCode('abc')).rejects.toThrow('That code or link did not work')
   expect(sent).toHaveLength(0)
 })
 
 test('a wrong code and too many tries get their own messages', async () => {
   serverAnswers(401, { error: 'that code is not valid' })
-  await expect(exchangeCode('ABCDE-FGH2J')).rejects.toThrow('That code did not work')
+  await expect(exchangeCode('ABCDE-FGH2J')).rejects.toThrow('That code or link did not work')
   serverAnswers(429, { error: 'too many attempts' })
   await expect(exchangeCode('ABCDE-FGH2J')).rejects.toThrow('Too many tries')
 })
