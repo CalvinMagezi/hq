@@ -935,7 +935,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun copyText(text: String) {
         val cm = ctx().getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("AgentHQ", text))
+        cm.setPrimaryClip(example.hq.spike.data.Clip.of("AgentHQ", text))
         _state.update { it.copy(line = ctx().getString(R.string.copy_details_copied)) }
     }
 
@@ -1095,7 +1095,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private fun copyDiagnostics() {
         val s = _state.value
         val cm = ctx().getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("HQ diagnostics", SettingsWords.diagnostics(s.build, s.mode == "active", s.snap.health, HubService.PORT)))
+        cm.setPrimaryClip(example.hq.spike.data.Clip.of("HQ diagnostics", SettingsWords.diagnostics(s.build, s.mode == "active", s.snap.health, HubService.PORT)))
         _state.update { it.copy(line = ctx().getString(R.string.copy_details_copied)) }
     }
 

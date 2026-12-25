@@ -73,12 +73,9 @@ pub fn rewrite_claude_desktop(
     }
     let mut backup = config.as_os_str().to_owned();
     backup.push(format!(".bak-{today}"));
-    std::fs::write(&backup, &text).context("could not keep a backup of Claude Desktop's config")?;
-    let mut temp = config.as_os_str().to_owned();
-    temp.push(".tmp");
-    let temp = PathBuf::from(temp);
-    std::fs::write(&temp, serde_json::to_string_pretty(&doc)?)?;
-    std::fs::rename(&temp, config)?;
+    // The config may hold keys: the backup and the new file are as private as the file was.
+    std::fs::copy(config, &backup).context("could not keep a backup of Claude Desktop's config")?;
+    hq_core::fs_atomic::write_atomic(config, serde_json::to_string_pretty(&doc)?.as_bytes())?;
     Ok(changed)
 }
 
@@ -122,6 +119,22 @@ mod tests {
                 .join("claude_desktop_config.json.bak-2026-11-05")
                 .exists()
         );
+    }
+
+    /// The config can hold keys, so neither the new file nor the backup is looser than it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_config_and_its_backup_stay_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = config(dir.path());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        rewrite_claude_desktop(&path, Path::new(NEW), &hubs(), "d").unwrap();
+        for entry in std::fs::read_dir(dir.path()).unwrap() {
+            let meta = entry.as_ref().unwrap().metadata().unwrap();
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{entry:?}");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

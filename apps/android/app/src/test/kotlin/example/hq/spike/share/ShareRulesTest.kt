@@ -24,6 +24,9 @@ class ShareRulesTest {
         assertFalse(ShareRules.readable("content", me, me))
         assertFalse(ShareRules.readable("content", "$me.files", me))
         assertFalse(ShareRules.readable("content", "Example.HQ.Spike.files", me))
+        assertFalse("a user in front of the authority hides nothing", ShareRules.readable("content", "0@$me.files", me))
+        assertFalse(ShareRules.readable("content", "0@1@$me.files", me))
+        assertTrue(ShareRules.readable("content", "10@media", me))
         assertFalse(ShareRules.readable("content", "", me))
         assertTrue(ShareRules.readable("content", "example.hq.spikey", me))
     }

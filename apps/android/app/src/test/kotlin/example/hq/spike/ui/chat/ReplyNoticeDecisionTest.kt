@@ -90,4 +90,12 @@ class ReplyNoticeDecisionTest {
         assertEquals(null, replyNoticeText(null))
         assertEquals(null, replyNoticeText("   \n "))
     }
+
+    /** The notice is on the lock screen and a paired watch, so a key HQ was asked for is read in the app. */
+    @Test
+    fun aReplyThatHoldsAKeyKeepsTheGeneralWords() {
+        val key = "sk-" + "ant-" + "a1B2c3D4".repeat(6)
+        assertEquals(null, replyNoticeText("Here is the key you asked for: $key"))
+        assertNotNull(replyNoticeText("Here is the key you asked for. Open HQ to read it."))
+    }
 }

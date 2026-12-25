@@ -86,6 +86,7 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.shell.pressClick
 import example.hq.spike.ui.shell.pressFrame
+import example.hq.spike.ui.shell.HideOverlays
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
@@ -471,6 +472,7 @@ internal fun NeedCard(
     onMarkReviewed: (suspend (String, String) -> Unit)? = null,
     onRefreshThread: () -> Unit = {},
 ) {
+    HideOverlays()
     val shape = RoundedCornerShape(16.dp)
     val waiting = card.kind == CardKind.HelperAsks
     Column(
@@ -910,6 +912,7 @@ private fun Snack(line: InboxLine, actions: InboxActions, modifier: Modifier) {
 @Composable
 fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: InboxActions, starters: List<SandboxGrantProfile> = emptyList(), onTopic: (TopicRef) -> Unit = {}, onTakeLook: (InboxCard) -> Unit = { actions.onDetails(null) }) {
     BackHandler { actions.onDetails(null) }
+    HideOverlays()
     Column(Modifier.fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconAction(HqIcons.ArrowBack, "Back", iconSize = 24.dp) { actions.onDetails(null) }

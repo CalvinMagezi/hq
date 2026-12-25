@@ -374,9 +374,11 @@ pub fn set_for(agent: AgentKind, file: &Path, on: bool, hq: &Path) -> Result<()>
             std::fs::copy(file, &backup).context("could not keep a copy of the settings file")?;
         }
     }
-    let tmp = file.with_extension("json.hq-new");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&after)?)?;
-    std::fs::rename(&tmp, file).context("could not write the settings file")
+    // The agent may keep keys in this file, so it keeps its own mode and is never looser on the way.
+    // A link into a dotfiles folder stays a link.
+    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    hq_core::fs_atomic::write_atomic(&real, &serde_json::to_vec_pretty(&after)?)
+        .context("could not write the settings file")
 }
 
 /// Turns Claude Code's hooks on or off in `file`.
@@ -508,6 +510,26 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
         assert!(status(&file).problem.is_some());
         assert!(set(&file, true, Path::new("hq")).is_err());
+    }
+
+    /// The settings file can hold keys, so a switch leaves it, and the copy, as private as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_settings_file_stays_private_and_a_link_stays_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles.json");
+        std::fs::write(&real, serde_json::to_vec(&theirs()).unwrap()).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let file = dir.path().join("settings.json");
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        set(&file, true, Path::new("/x/hq")).unwrap();
+        assert!(status(&file).on);
+        assert!(file.symlink_metadata().unwrap().is_symlink());
+        for path in [real, file.with_extension("json.hq-backup")] {
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+        }
     }
 
     fn foreign_for(agent: AgentKind) -> Value {

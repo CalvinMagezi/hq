@@ -2,6 +2,7 @@ package example.hq.spike.safe
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -43,6 +44,7 @@ class SafeModeActivity : Activity() {
     private var counting = 0
     private var serverOnly = false
     private var note: String? = null
+    private var unlocked = false
 
     @Volatile private var cancel = false
 
@@ -132,8 +134,20 @@ class SafeModeActivity : Activity() {
         finish()
     }
 
+    /** The copy opens every note, so the phone's own lock is asked for first. A phone with no lock has nothing to ask. */
     private fun choose() {
         note = null
+        val ask = if (unlocked) null else confirmIntent()
+        if (ask == null) { pickPlace(); return }
+        // A phone that cannot show its lock screen still gets the copy: this screen is the way out when HQ is broken.
+        try { startActivityForResult(ask, UNLOCK) } catch (_: ActivityNotFoundException) { pickPlace() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun confirmIntent(): Intent? = getSystemService(KeyguardManager::class.java)?.takeIf { it.isDeviceSecure }
+        ?.createConfirmDeviceCredentialIntent(getString(R.string.safe_unlock_title), getString(R.string.safe_unlock_body))
+
+    private fun pickPlace() {
         val name = NotesCopy.fileName(LocalDateTime.now())
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE, name)
         try { startActivityForResult(i, PICK) } catch (_: ActivityNotFoundException) { fail(getString(R.string.safe_fail_place_gone), false) }
@@ -142,6 +156,11 @@ class SafeModeActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == UNLOCK) {
+            unlocked = resultCode == RESULT_OK
+            if (unlocked) pickPlace() else { note = getString(R.string.safe_unlock_needed); intro() }
+            return
+        }
         if (requestCode != PICK) return
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) { intro(); return }
@@ -346,6 +365,7 @@ class SafeModeActivity : Activity() {
 
     companion object {
         private const val PICK = 41
+        private const val UNLOCK = 42
 
         /** Opens the screen from another screen of the app. Nothing is passed in: the screen works out the rest itself. */
         fun open(c: Context) {

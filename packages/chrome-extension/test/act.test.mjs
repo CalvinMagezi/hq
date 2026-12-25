@@ -384,6 +384,33 @@ test("a screenshot masks secret fields in every frame and always unmasks", async
   assert.deepEqual(hq.sort(), ["shot_mask@0", "shot_mask@4", "shot_unmask@0", "shot_unmask@4"]);
 });
 
+test("a screenshot that waits its turn is taken with the secret fields masked", async () => {
+  let masked = false;
+  const seen = [];
+  const ext = boot({
+    onFrame: (req) => {
+      if (req.hq === "shot_mask") masked = true;
+      if (req.hq === "shot_unmask") masked = false;
+      return { ok: true };
+    },
+    onCdp: async (method) => {
+      if (method === "Page.getLayoutMetrics") {
+        return { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 800, clientHeight: 600 } };
+      }
+      if (method !== "Page.captureScreenshot") return {};
+      await settle(60);
+      seen.push(masked);
+      return { data: "AAAA" };
+    },
+  });
+  await settle();
+  ext.deliver({ type: "cmd", id: "one", op: "screenshot" });
+  ext.deliver({ type: "cmd", id: "two", op: "screenshot" });
+  await settle(500);
+  assert.deepEqual(seen, [true, true]);
+  assert.equal(masked, false, "the page is left as it was");
+});
+
 test("a trusted fill types nothing unless the page confirms the approved control has focus", async () => {
   for (const [label, handlers, code] of [
     ["focus lands elsewhere", { confirm_focus: () => ({ ok: false, code: "focus_mismatch", message: "no" }) }, "focus_mismatch"],
