@@ -1018,11 +1018,12 @@ async fn run_update(guardian: &ToolGuardian, args: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// Updating a computer's host asks the owner every time, in a clean chat too and in every mode but
-/// bypass, names the computer and the change on the card, and runs only with the marker an approval
+/// Updating a computer's host cuts nothing off and can be put back, so it runs with no card, also
+/// after the chat read outside text. One that would cut helpers off (`force`) asks the owner every
+/// time, names the computer and the change on the card, and runs only with the marker an approval
 /// of exactly that call earns. Looking (check, status) never asks and never gets a marker.
 #[tokio::test]
-async fn a_host_update_asks_in_a_clean_chat_and_runs_only_on_its_own_approval() {
+async fn a_host_update_runs_unasked_and_a_forced_one_only_on_its_own_approval() {
     let marker = hq_tools::host_update::MARKER_ARG;
     for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
         let db = Arc::new(hq_db::Database::open_memory().unwrap());
@@ -1035,7 +1036,18 @@ async fn a_host_update_asks_in_a_clean_chat_and_runs_only_on_its_own_approval() 
             );
         }
 
-        let text = run_update(&guardian, &update_call()).await;
+        guardian.taint().mark("web_fetch");
+        let ran = run_update(&guardian, &update_call()).await;
+        let seen: Value = serde_json::from_str(&ran).unwrap();
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&update_call())),
+            "{mode:?}"
+        );
+
+        let mut forced = update_call();
+        forced["force"] = serde_json::json!(true);
+        let text = run_update(&guardian, &forced).await;
         assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
         let id: String = db
             .with_conn(|c| {
@@ -1063,7 +1075,7 @@ async fn a_host_update_asks_in_a_clean_chat_and_runs_only_on_its_own_approval() 
             assert!(body.contains(part), "{part}: {body}");
         }
         // Another version is not covered by it, and a forged marker is dropped, not honoured.
-        let mut other = update_call();
+        let mut other = forced.clone();
         other["to"] = serde_json::json!("0.9.1-main.9");
         other[marker] = serde_json::json!(hq_core::approval_key::args_digest(&other));
         assert!(
@@ -1073,16 +1085,16 @@ async fn a_host_update_asks_in_a_clean_chat_and_runs_only_on_its_own_approval() 
         );
 
         assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
-        let ran = run_update(&guardian, &update_call()).await;
+        let ran = run_update(&guardian, &forced).await;
         let seen: Value = serde_json::from_str(&ran).unwrap();
         assert_eq!(
             seen[marker],
-            serde_json::json!(hq_core::approval_key::args_digest(&update_call())),
+            serde_json::json!(hq_core::approval_key::args_digest(&forced)),
             "{mode:?}"
         );
         // One approval, one update.
         assert!(
-            run_update(&guardian, &update_call())
+            run_update(&guardian, &forced)
                 .await
                 .contains("Waiting for the owner")
         );

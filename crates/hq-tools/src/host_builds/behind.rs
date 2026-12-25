@@ -5,8 +5,8 @@
 //! method). Every ten minutes, after the hosts are asked, one Fyi item per computer is raised
 //! through `value_items::emit`: it counts against the daily nudge budget, is dropped (not queued)
 //! once the budget is spent, and is shown on the owner's own devices only. It names the computer
-//! and the two builds, never anything a host printed. It offers `host_update`, which asks for one
-//! approval before it changes anything. When the host answers on a build that is no longer behind,
+//! and the two builds, never anything a host printed, and offers `host_update`. A computer HQ keeps
+//! up to date by itself (`host_update::keep`) is raised only when HQ cannot. When the host answers on a build that is no longer behind,
 //! or does what it refused, the item leaves.
 //!
 //! HQ moves several times a day, so a build or two behind is the normal state of a host and says
@@ -124,14 +124,18 @@ pub fn item_for(row: &HostBuild, own: &Build, why: Stale) -> ValueItem {
     } else {
         format!("The host on {name} {title}")
     };
+    let how = if crate::host_update::keeps_others_current() {
+        "HQ could not update it by itself"
+    } else {
+        "it asks you once before it changes anything"
+    };
     let mut item = ValueItem::new(
         HOST_BEHIND_SOURCE,
         ValueKind::Fyi,
         subject,
         format!(
             "{said} Newer things HQ can do there may be refused until it is updated. Say \
-             \"update the host on {name}\" to HQ in chat (host_update); it asks you once before \
-             it changes anything."
+             \"update the host on {name}\" to HQ in chat (host_update); {how}."
         ),
     );
     item.dedup_key = Some(hq_db::host_behind::key(&row.host));
@@ -141,11 +145,22 @@ pub fn item_for(row: &HostBuild, own: &Build, why: Stale) -> ValueItem {
 /// Raises an item for every host that is behind and settles the ones that are not. Returns how
 /// many were raised and how many left.
 pub fn pass(db: &Database, own: &Build, now: i64) -> Result<(usize, usize)> {
+    pass_except(db, own, now, crate::host_update::keep::sees_to)
+}
+
+/// [`pass`] that says nothing about a host `seen_to` names: HQ is updating it.
+fn pass_except(
+    db: &Database,
+    own: &Build,
+    now: i64,
+    seen_to: impl Fn(&str) -> bool,
+) -> Result<(usize, usize)> {
     let rows = host_builds::list(db)?;
     let mut settled = HashSet::new();
     let mut raised = 0;
     for row in &rows {
         match look(row, own, now) {
+            Some(Some(_)) if seen_to(&row.host) => {}
             Some(Some(why)) => {
                 hq_db::value_items::emit(db, &item_for(row, own, why))?;
                 raised += 1;
@@ -262,7 +277,7 @@ mod tests {
                 .contains("main.1000, 90 builds behind HQ's main.1090")
         );
         assert!(item.body.contains("\"update the host on mac\""));
-        assert!(item.body.contains("asks you once"));
+        assert!(item.body.contains("could not update it by itself"));
         assert_eq!(item.dedup_key.as_deref(), Some("host-behind:mac"));
         assert_eq!(item.kind, ValueKind::Fyi);
         assert!(item.is_device_only() && item.counts_against_nudge_budget());
@@ -290,9 +305,9 @@ mod tests {
             .unwrap();
         host_builds::note_answered(&db, "office", "0.9.1-main.1089", "ccccccc3333333", NOW - 60)
             .unwrap();
-        assert_eq!(pass(&db, &own(), NOW).unwrap(), (1, 0));
+        assert_eq!(pass_except(&db, &own(), NOW, |_| false).unwrap(), (1, 0));
         // Asked again: still one item, not two.
-        pass(&db, &own(), NOW + 600).unwrap();
+        pass_except(&db, &own(), NOW + 600, |_| false).unwrap();
         let open = |db: &Database| -> i64 {
             db.with_conn(|c| {
                 Ok(c.query_row(
@@ -307,12 +322,12 @@ mod tests {
         assert_eq!(open(&db), 1);
         // A host that goes quiet keeps its item.
         host_builds::note_silent(&db, "mac", NOW + 700).unwrap();
-        assert_eq!(pass(&db, &own(), NOW + 710).unwrap().1, 0);
+        assert_eq!(pass_except(&db, &own(), NOW + 710, |_| false).unwrap().1, 0);
         assert_eq!(open(&db), 1);
         // Updated: it answers on a current build and the item leaves.
         host_builds::note_answered(&db, "mac", "0.9.1-main.1090", "aaaaaaa1111111", NOW + 800)
             .unwrap();
-        assert_eq!(pass(&db, &own(), NOW + 810).unwrap().1, 1);
+        assert_eq!(pass_except(&db, &own(), NOW + 810, |_| false).unwrap().1, 1);
         assert_eq!(open(&db), 0);
     }
 
@@ -321,10 +336,16 @@ mod tests {
         let db = Database::open_memory().unwrap();
         host_builds::note_answered(&db, "mac", "0.9.1-main.1088", "bbbbbbb2222222", NOW - 60)
             .unwrap();
-        assert_eq!(pass(&db, &own(), NOW).unwrap(), (0, 0));
+        assert_eq!(pass_except(&db, &own(), NOW, |_| false).unwrap(), (0, 0));
         host_builds::note_refused(&db, "mac", NOW).unwrap();
-        assert_eq!(pass(&db, &own(), NOW + 10).unwrap(), (1, 0));
+        assert_eq!(
+            pass_except(&db, &own(), NOW + 10, |_| false).unwrap(),
+            (1, 0)
+        );
         host_builds::clear_refused(&db, "mac").unwrap();
-        assert_eq!(pass(&db, &own(), NOW + 20).unwrap(), (0, 1));
+        assert_eq!(
+            pass_except(&db, &own(), NOW + 20, |_| false).unwrap(),
+            (0, 1)
+        );
     }
 }

@@ -432,7 +432,7 @@ fn clip(text: &str) -> String {
 
 pub(crate) fn too_old(host: &Host) -> anyhow::Error {
     anyhow::anyhow!(
-        "{} cannot run commands yet: its host program is too old to know how. Update it with host_update (check, then apply; the owner approves that on a card) and ask again.",
+        "{} cannot run commands yet: its host program is too old to know how. Update it with host_update (check, then apply, which needs no card while nothing is working there) and ask again.",
         host.name()
     )
 }
@@ -619,6 +619,23 @@ impl std::fmt::Display for NoWall {
 
 impl std::error::Error for NoWall {}
 
+/// The computer's HQ is from before the sealed run. Nothing ran. The owner is not asked to make up
+/// for an old build: HQ brings that computer up to date (`host_update::keep`).
+#[derive(Debug)]
+struct NoSeal(String);
+
+impl std::fmt::Display for NoSeal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Nothing was run, and the owner was not asked: {0} runs an HQ too old to run a command sealed off. Do not ask the owner about this command. Bring {0} up to date with host_update (check, then apply, which needs no card), then make the same call again. If a helper is working there the update waits for it, and HQ does it by itself afterwards. Until then use one plain look per call, with no shell and no pipe (cat, sed -n, rg, ls, git log, git show, git status), or a git, build or test command in the project folder: those run there.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for NoSeal {}
+
 /// Asks Google, on the same computer, that the file a private save writes into is the owner's alone.
 fn still_private(host: &Host, args: &Value) -> Result<()> {
     let id = match private_save::of(args) {
@@ -697,7 +714,9 @@ fn run_as(host: &Host, args: &Value, free: bool, sealing: Sealing) -> Result<Val
             "Nothing was run on {}: {message}. No approval changes that. Use a program that is there, or offer to install it.",
             host.name()
         ),
-        // `invalid_params`: a host from before this wall, which does not know its name.
+        // A host from before the wall does not know the field.
+        _ if sealed && e.unknown_field().is_some() => NoSeal(host.name().to_string()).into(),
+        // `invalid_params`: a host that knows the wall but not this one.
         AgentHostError::Api { code, message }
             if wall == Some(ExecWall::Project)
                 && matches!(code.as_str(), "project_unsafe" | "invalid_params") =>
@@ -705,8 +724,13 @@ fn run_as(host: &Host, args: &Value, free: bool, sealing: Sealing) -> Result<Val
             NoWall(message.clone()).into()
         }
         AgentHostError::Api { message, .. } if sealed => anyhow::anyhow!(
-            "Nothing was run: {} cannot run a command sealed off ({message}). Its HQ may need an update (host_update). To run it now, make the same call with full_access: true, which the owner approves on a card.",
-            host.name()
+            "Nothing was run: {} cannot run a command sealed off ({message}).{}",
+            host.name(),
+            if everyday::only_looks(args) {
+                " Nobody was asked, since it only reads: use a plain look on its own (cat, sed -n, rg, git log), which runs there."
+            } else {
+                " To run it now, make the same call with full_access: true, which the owner approves on a card."
+            }
         ),
         AgentHostError::Api { code, .. } if code == "unsupported" || code == "unknown_method" => {
             too_old(host)
@@ -906,7 +930,13 @@ impl HqTool for HostRunTool {
             // A way back around a delete, move, copy or reset, and any command a walk-away covered.
             let argv = words(&args_for_run).unwrap_or_default();
             let mut outcome = if !free && everyday::sealed(&args_for_run) {
-                run_sealed(&host, db.as_deref(), &args_for_run, &argv)?
+                run_sealed(&host, db.as_deref(), &args_for_run, &argv).inspect_err(|e| {
+                    // The next tick brings this computer up to date (`host_update::keep`).
+                    if let (Some(db), true) = (db.as_deref(), e.is::<NoSeal>()) {
+                        let now = chrono::Utc::now().timestamp();
+                        let _ = hq_db::host_builds::note_refused(db, host.name(), now);
+                    }
+                })?
             } else {
                 restore::around(&host, db.as_deref(), &args_for_run, &argv, || {
                     run(&host, &args_for_run, free)

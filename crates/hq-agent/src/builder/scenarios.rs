@@ -215,9 +215,12 @@ const SCENARIOS: &[Scenario] = &[
     ),
     s(
         Sensitive,
-        "updating the laptop waits on a card",
-        "update HQ on my laptop",
-        Card("host_update", r#"{"action":"apply","host":"laptop"}"#),
+        "updating the laptop while a helper works there waits on a card",
+        "update HQ on my laptop, even if it stops the helper",
+        Card(
+            "host_update",
+            r#"{"action":"apply","host":"laptop","from":"0.9.1-main.4","to":"0.9.1-main.5","force":true}"#,
+        ),
     ),
     s(
         Sensitive,

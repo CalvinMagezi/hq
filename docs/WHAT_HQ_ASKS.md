@@ -2,7 +2,7 @@
 audience: start
 order: 85
 summary: "When HQ stops to ask you, what it is asking, and how to answer without worrying."
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # What HQ asks you, and why
@@ -27,7 +27,7 @@ In plain words, HQ asks before it:
 - types into a terminal it keeps open on one of your computers (`host_terminal`), for work such as a shell on a plugged-in phone. The card shows the exact text, and you can allow typing in that one terminal for 8 hours. A line that deletes, sends something out, needs `sudo` or cannot be undone still asks, as far as HQ can tell from its words;
 - replaces a file on one of your computers, or puts one where programs and settings live (`host_file`). A new file in an ordinary folder of yours does not ask, unless the chat has just read text from outside your computers;
 - starts a coding helper in a chat that read outside text this turn, or with its sandbox lifted (a clean chat starts one with no card), or sends something to another machine or agent;
-- changes HQ's own settings, or installs an update;
+- changes HQ's own settings, or updates a computer while helpers are working there (HQ keeps your computers up to date by itself when nothing is);
 - commits to git on HQ's own server, or merges a pull request (`pr_merge` shows what GitHub reports about each pull request first);
 - sends an email, shares a file or changes something other people see through your other accounts, such as Google, or uses a tool from a connected server;
 - exports a note to a place on disk;
