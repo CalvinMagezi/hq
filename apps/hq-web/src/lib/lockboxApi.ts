@@ -88,11 +88,19 @@ export interface NewKey {
   agents?: Chosen[]
 }
 
+/** Where the owner has a Google client already: the computer, and its name for the setup there. */
+export interface GooglePlace {
+  computer: string
+  setup: string
+}
+
 /** A Google sign-in to begin: a new one, or `again` with the name of one that is there. */
 export interface GoogleSignIn {
   again: string
   client_id: string
   client_secret: string
+  /** Use the client that is there, instead of one typed here. */
+  from?: GooglePlace
   reach: 'read' | 'read_and_save'
   agents?: Chosen[]
 }
@@ -156,6 +164,7 @@ export const lockboxApi = {
     hqJson<SignInRun>(`${item(name)}/sign-in`, 'POST', where ? { computer: where.computer, profile: where.profile } : {}),
   signInStatus: (id: string) => hqJson<SignInRun>(`/api/lockbox/sign-ins/${encodeURIComponent(id)}`),
   setShut: (shut: boolean) => hqJson<Lockbox>('/api/lockbox/shut', 'POST', { shut }),
+  googleFound: () => hqJson<{ found: GooglePlace[] }>('/api/lockbox/google/found').then((r) => r.found),
   /** The address at Google the owner signs in at. */
   connectGoogle: (s: GoogleSignIn) => hqJson<{ url: string }>('/api/lockbox/google/connect', 'POST', s).then((r) => r.url),
   finishGoogle: (address: string) => hqJson<Lockbox>('/api/lockbox/google/finish', 'POST', { address }),

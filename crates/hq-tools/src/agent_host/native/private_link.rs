@@ -27,12 +27,12 @@ const SSH_KEX: [&str; 3] = [
 ];
 const ASK_SSH: Duration = Duration::from_secs(5);
 
-/// The one host method whose answer is a login or key, on its way into the Lockbox.
-const TAKE: &str = "host.credential_take";
+/// The host methods whose answer is a login or key, on its way into the Lockbox.
+const TAKES: [&str; 2] = ["host.credential_take", "host.google_client_take"];
 
 /// Whether a call brings a login out of the Lockbox with it, or one back for it.
 pub(super) fn carries_a_login(method: &str, params: &serde_json::Value) -> bool {
-    if method == TAKE {
+    if TAKES.contains(&method) {
         return true;
     }
     params
@@ -313,10 +313,13 @@ mod tests {
             let host = ssh(dir.path(), kex, old_server);
             assert_eq!(host.takes_logins().unwrap_err().code(), Some(OLD_LINK_CODE));
             assert_eq!(lend(&host).unwrap_err().code(), Some(OLD_LINK_CODE));
-            let take = host.credential(TAKE, &serde_json::json!({}));
-            assert_eq!(take.unwrap_err().code(), Some(OLD_LINK_CODE));
+            for take in TAKES {
+                let taken = host.credential(take, &serde_json::json!({}));
+                assert_eq!(taken.unwrap_err().code(), Some(OLD_LINK_CODE));
+            }
             let log = std::fs::read_to_string(dir.path().join("log")).unwrap_or_default();
-            assert!(!log.contains("canary") && !log.contains(TAKE), "{log}");
+            assert!(!log.contains("canary"), "{log}");
+            assert!(!TAKES.iter().any(|t| log.contains(t)), "{log}");
         }
     }
 

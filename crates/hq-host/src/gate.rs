@@ -76,6 +76,9 @@ const ALLOWED: &[&str] = &[
     "host.credential_take",
     "host.credential_clean",
     "host.credential_sweep",
+    // The owner's own Google Cloud client to the Lockbox, from the one place `gws` keeps it.
+    "host.google_client_look",
+    "host.google_client_take",
     "host.tool_run",
     "host.tool_clear",
     "secret.deliver",
