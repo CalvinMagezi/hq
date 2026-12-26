@@ -919,6 +919,7 @@ mod tests {
                 screen: None,
                 shared: None,
                 new_stream: false,
+                talk: None,
             },
         )
         .await;

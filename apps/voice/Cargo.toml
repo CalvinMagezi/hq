@@ -1,0 +1,40 @@
+[package]
+name = "hq-voice"
+version = "0.9.2"
+edition = "2024"
+license = "MIT"
+description = "Hears and speaks for a live talk with HQ, on this computer only"
+publish = false
+
+# Its own workspace: it links a speech library that is downloaded as a built archive, which the
+# main workspace and its CI jobs should not have to do. What can be tested without sound is in
+# crates/hq-talk.
+[workspace]
+
+[[bin]]
+name = "hq-voice"
+path = "src/main.rs"
+
+[dependencies]
+hq-talk = { path = "../../crates/hq-talk", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+# Hearing, telling speech from noise, and the voice. The library inside is the same release.
+sherpa-onnx = "=2.0.4"
+# Runs the turn check on the ONNX Runtime that is already inside sherpa-onnx (`turn_check.rs`), so
+# nothing is downloaded or linked twice.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "alternative-backend", "api-17"] }
+ort-sys = { version = "=2.0.0-rc.15", default-features = false }
+realfft = "3"
+# Microphone and speaker.
+cpal = "=0.18.2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# The sound arithmetic is far too slow without optimisation to keep up with a microphone.
+[profile.dev]
+opt-level = 1

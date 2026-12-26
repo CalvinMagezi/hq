@@ -3,21 +3,26 @@
 //! commands in `commands.rs`) and HQ's web app through the app's loopback proxy, which has no way
 //! to call the app and nowhere to navigate but that proxy.
 //! A second small window, the desk bar (`deskbar.rs`), shows one page of that web app.
+//! A third, the talk window (`talk_window.rs`), shows a bundled page while the person talks with HQ.
 //! All logic lives in `hq-desktop`; this file only turns its calls into commands and windows.
 
 mod commands;
 mod deskbar;
+#[cfg(target_os = "macos")]
+mod hotkeys;
 mod menu;
 mod mod_commands;
 #[cfg(target_os = "macos")]
 mod native;
 mod notify;
+mod talk_window;
 mod terminal_commands;
 mod tray;
 mod update_commands;
 mod workspace;
 
 use hq_core::config::HqConfig;
+use hq_desktop::talk::Talks;
 use hq_desktop::terminals::app::{Action, App as Terminals};
 use hq_desktop::terminals::wire::wire;
 use hq_desktop::{Desktop, DesktopInit};
@@ -157,6 +162,7 @@ fn main() {
             .join(".hq")
             .join("desktop"),
     ));
+    let talks = talk_window::talks(&hq_core::config::HqConfig::hq_dir().join("desktop"));
     let updater = open_updater(&desktop);
     let updater_for_setup = updater.clone();
     let for_setup = desktop.clone();
@@ -171,6 +177,7 @@ fn main() {
         .manage(terminals.clone())
         .manage(mods)
         .manage(updater.clone())
+        .manage(talks.clone())
         .manage(startup)
         .manage(workspace::Current::default())
         .manage(workspace::Sidebar::default())
@@ -186,7 +193,7 @@ fn main() {
             start_handover(&terminals_for_setup, &for_setup, &updater_for_setup);
             workspace::build(app.handle())?;
             #[cfg(target_os = "macos")]
-            deskbar::hotkey::register(app.handle());
+            hotkeys::register(app.handle());
             notify::watch(app.handle().clone(), terminals_for_setup.clone());
             tauri::async_runtime::spawn(updater_for_setup.clone().run_forever());
             crate::update_commands::watch_when_idle(
@@ -307,7 +314,7 @@ fn main() {
         // On macOS, Cmd-Q and logout end the loop without asking first, so the request above never
         // comes. Close here too, with the windows already gone.
         RunEvent::Exit if phase.load(Ordering::SeqCst) != CLOSED => {
-            tauri::async_runtime::block_on(close_all(desktop.clone()));
+            tauri::async_runtime::block_on(close_all(desktop.clone(), talks.clone()));
         }
         _ => {}
     });
@@ -370,18 +377,21 @@ async fn open_link(app: tauri::AppHandle, desktop: Arc<Desktop>, url: tauri::Url
 }
 
 /// Closes everything the app opened; `Desktop::shutdown` is bounded.
-async fn close_all(desktop: Arc<Desktop>) {
+async fn close_all(desktop: Arc<Desktop>, talks: Arc<Talks>) {
+    // First, while this computer's own HQ still runs to save it.
+    talks.finish().await;
     desktop.shutdown().await;
 }
 
 /// Closes everything once, then ends the app. Later calls while it runs do nothing.
 async fn close_then_exit(app: tauri::AppHandle, desktop: Arc<Desktop>, phase: Arc<AtomicU8>) {
+    let talks = app.state::<Arc<Talks>>().inner().clone();
     if phase
         .compare_exchange(RUNNING, CLOSING, Ordering::SeqCst, Ordering::SeqCst)
         .is_ok()
     {
         // In a task of its own, so a panic inside cannot leave the phase at CLOSING for good.
-        let _ = tauri::async_runtime::spawn(close_all(desktop)).await;
+        let _ = tauri::async_runtime::spawn(close_all(desktop, talks)).await;
         phase.store(CLOSED, Ordering::SeqCst);
         app.exit(0);
     }

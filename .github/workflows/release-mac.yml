@@ -195,6 +195,11 @@ jobs:
           if [ "$TARGET" = "x86_64-apple-darwin" ]; then
             [ "$(lipo -archs "$app/Contents/MacOS/hq-desktop")" = x86_64 ]
           fi
+          # Talk with HQ. An app without it still works and says that talking comes with an update.
+          if ! ../../scripts/desktop/build-voice.sh "$app" "$TARGET"; then
+            echo "::warning::hq-voice did not build, so this app cannot talk"
+            rm -f "$app/Contents/MacOS/hq-voice"
+          fi
           codesign --force --deep --sign - "$app"
           codesign --verify --strict "$app"
           # A tarball keeps the bundle's symlinks and permissions through the artifact upload.

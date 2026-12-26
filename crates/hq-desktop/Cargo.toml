@@ -11,6 +11,7 @@ hq-db = { workspace = true }
 hq-bridge = { workspace = true }
 hq-host = { workspace = true }
 hq-mods = { workspace = true }
+hq-talk = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }
 reqwest = { workspace = true }
@@ -19,6 +20,7 @@ futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
+async-trait = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 hostname = { workspace = true }

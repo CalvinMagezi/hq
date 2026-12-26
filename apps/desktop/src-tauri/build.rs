@@ -1,5 +1,5 @@
 // Every command a window may call is listed here, and each one needs a permission in the
-// capability of the window that calls it (capabilities/control.json or terminals.json). With this manifest Tauri refuses any command that is not granted to
+// capability of the window that calls it (capabilities/control.json, terminals.json or talk.json). With this manifest Tauri refuses any command that is not granted to
 // the window asking, whatever page that window shows.
 const COMMANDS: &[&str] = &[
     "startup_warning",
@@ -63,6 +63,14 @@ const COMMANDS: &[&str] = &[
     "update_cancel_idle",
     "update_versions",
     "update_restart_host",
+    "talk_status",
+    "talk_fetch",
+    "talk_stop_fetching",
+    "talk_choose",
+    "talk_begin",
+    "talk_act",
+    "talk_forget",
+    "talk_open_hq",
 ];
 
 fn main() {

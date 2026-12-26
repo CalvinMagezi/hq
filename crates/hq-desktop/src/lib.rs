@@ -34,6 +34,7 @@ pub mod qr;
 pub mod rename;
 pub mod settings;
 pub mod share;
+pub mod talk;
 pub mod terminals;
 #[cfg(unix)]
 pub mod update;

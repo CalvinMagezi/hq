@@ -46,6 +46,7 @@ mod steer;
 mod stream;
 #[cfg(test)]
 mod stream_tests;
+mod talk;
 mod thread;
 mod topic_chat;
 #[cfg(test)]
@@ -57,6 +58,7 @@ mod topic_dispatch_tests;
 mod topic_tests;
 use record::SharedRecord;
 pub(crate) use record::TurnRecord;
+pub(crate) use request::TALK_KEY;
 #[cfg(test)]
 use request::stored_text;
 use request::{ChatRequest, app_via, spoken_source};
@@ -69,6 +71,9 @@ pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
 pub(crate) use stream::{
     report_after_restart as report_streams_after_restart, sweep as sweep_streams,
 };
+#[cfg(test)]
+pub(crate) use talk::with_talk;
+pub(crate) use talk::{Standing, TalkPart, hand as hand_from_talk, standing};
 pub(crate) use topic_dispatch::{
     Report, WebTopicSender, create as create_topic, report_after_restart, send as send_to_topic,
     sweep as sweep_topic_work, take_back as take_back_topic,
@@ -351,6 +356,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                         screen: request::ScreenShare::from_frame(screen),
                         shared: request::SharedShare::from_frame(shared),
                         new_stream,
+                        talk: None,
                     },
                 )
                 .await;
@@ -727,6 +733,12 @@ pub(crate) fn chats_waiting_for_owner(db: &hq_db::Database) -> std::collections:
         .filter_map(|key| hq_db::notification_chat::web_chat_of(key))
         .map(str::to_string)
         .collect()
+}
+
+/// Whether any request at all waits for the owner's answer.
+pub(crate) fn anything_waits(db: &hq_db::Database) -> bool {
+    !hq_db::charters::walking_away(db, chrono::Utc::now().timestamp())
+        && hq_db::value_items::count_waiting_with_prefix(db, "owner-approval:").is_ok_and(|n| n > 0)
 }
 
 /// Starts a reply the user did not type: the session driver's turn in a chat
@@ -1653,6 +1665,7 @@ mod tests {
             screen: None,
             shared: None,
             new_stream: false,
+            talk: None,
         }
     }
 

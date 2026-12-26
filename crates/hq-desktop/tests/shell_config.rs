@@ -146,14 +146,14 @@ fn capability(name: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands() {
+fn each_window_has_its_own_capability_and_together_they_grant_exactly_the_app_commands() {
     let dir = shell().join("src-tauri/capabilities");
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort();
-    assert_eq!(files, ["control.json", "terminals.json"]);
+    assert_eq!(files, ["control.json", "talk.json", "terminals.json"]);
 
     let control = capability("control");
     let terminals = capability("terminals");
@@ -216,7 +216,13 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
     );
 
     // The build manifest and the handler list say the same thing as the capabilities together.
-    let all: BTreeSet<String> = control.union(&terminals).cloned().collect();
+    let talk = capability("talk");
+    assert!(talk.is_disjoint(&control) && talk.is_disjoint(&terminals));
+    let all: BTreeSet<String> = [&control, &terminals, &talk]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
     let build = read(&shell().join("src-tauri/build.rs"));
     let manifest = build
         .split("const COMMANDS")
@@ -251,6 +257,13 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
         assert!(
             terminal_source.contains(&format!("pub async fn {command}(")),
             "{command} is not in terminal_commands.rs, mod_commands.rs or update_commands.rs"
+        );
+    }
+    let talk_source = read(&shell().join("src-tauri/src/talk_window.rs"));
+    for command in &talk {
+        assert!(
+            talk_source.contains(&format!("pub async fn {command}(")),
+            "{command} is not in talk_window.rs"
         );
     }
 }
@@ -420,6 +433,8 @@ fn programs_in_the_terminals_can_be_given_the_microphone() {
     assert!(entitlements.contains("com.apple.security.device.audio-input"));
     let sign = read(&scripts.join("sign-macos.sh"));
     assert!(sign.contains(r#"sign --entitlements "$entitlements" "$app""#));
+    // The program that hears for a talk opens the microphone itself.
+    assert!(sign.contains(r#"hq-voice) sign --entitlements "$entitlements" "$exe""#));
 }
 
 #[test]
@@ -482,7 +497,13 @@ fn the_desk_bar_window_can_call_nothing_shows_one_page_and_reads_no_other_key() 
     // It shows the same page the proxy serves with the same sign-in, built in `Desktop`.
     assert!(bar.contains("desk_bar_url"));
     // The key is Carbon's own-combination hotkey: no event tap, no Accessibility check, no key monitor.
-    assert!(bar.contains("RegisterEventHotKey"));
+    let keys = read(&shell().join("src-tauri/src/hotkeys.rs"));
+    assert!(keys.contains("RegisterEventHotKey"));
+    assert_eq!(
+        keys.matches("KEY_CODE_").count(),
+        2,
+        "one key, the space bar"
+    );
     for banned in [
         "CGEventTap",
         "CGEventTapCreate",
@@ -491,7 +512,10 @@ fn the_desk_bar_window_can_call_nothing_shows_one_page_and_reads_no_other_key() 
         "addLocalMonitorForEvents",
         "IOHIDManager",
     ] {
-        assert!(!bar.contains(banned), "{banned} reads more than one key");
+        assert!(
+            !bar.contains(banned) && !keys.contains(banned),
+            "{banned} reads more than one key"
+        );
     }
     // The bar is not a command or a plugin, and the menu item is wired to the model's constants.
     assert!(!bar.contains("#[tauri::command]"));
@@ -503,4 +527,48 @@ fn the_desk_bar_window_can_call_nothing_shows_one_page_and_reads_no_other_key() 
     ] {
         assert!(menu.contains(wired), "the menu does not use {wired}");
     }
+}
+
+#[test]
+fn the_talk_window_shows_only_the_bundled_page_and_ends_the_talk_when_it_closes() {
+    let ui = shell().join("ui");
+    for name in ["talk.html", "talk.css"] {
+        let text = read(&ui.join(name));
+        assert!(
+            !text.contains("http://") && !text.contains("https://") && !text.contains("@import"),
+            "{name} names something outside"
+        );
+        assert!(!text.contains(" style="), "{name} needs a CSP exception");
+    }
+    let html = read(&ui.join("talk.html"));
+    assert_eq!(html.matches("<script").count(), 1);
+    assert!(html.contains("src=\"talk.js\""));
+    // What was heard, and what a model wrote, is text.
+    for file in ["src/talk.ts", "src/talk/page.ts", "src/talk/state.ts"] {
+        let ts = read(&ui.join(file));
+        for banned in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "eval(",
+            "new Function",
+            "XMLHttpRequest",
+            "WebSocket",
+            "getUserMedia",
+        ] {
+            assert!(!ts.contains(banned), "{banned} in {file}");
+        }
+    }
+    let window = read(&shell().join("src-tauri/src/talk_window.rs"));
+    assert_eq!(window.matches("WebviewWindowBuilder::new").count(), 1);
+    assert_eq!(window.matches("WebviewUrl::App").count(), 1);
+    assert!(!window.contains("WebviewUrl::External"));
+    assert!(window.contains("app_page_allowed") && window.contains("NewWindowResponse::Deny"));
+    // Opening the window is not opening the microphone, and closing it closes that.
+    let open = window.split("pub fn open(").nth(1).unwrap();
+    let open = open.split("\n}\n").next().unwrap();
+    assert!(!open.contains(".begin("));
+    let close = window.split("fn close(").nth(1).unwrap();
+    let close = close.split("\n}\n").next().unwrap();
+    assert!(close.contains("act(Act::End)"));
 }

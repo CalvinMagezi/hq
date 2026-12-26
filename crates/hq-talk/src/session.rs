@@ -1,0 +1,1048 @@
+//! One talk, from the first word to the card it leaves in the chat.
+//!
+//! It hears through [`Event`]s, speaks through [`Command`]s, thinks with a [`FrontModel`] and
+//! reaches HQ through a [`Desk`]. It keeps no sound and opens no connection of its own.
+//!
+//! Nothing the person says is acted on until HQ's answer to it is heard: until then they may go on,
+//! and then it was not the end of what they had to say.
+
+use crate::front::{self, Message, Piece, Reader, Role, Summary};
+use crate::timing::Timing;
+use crate::wire::{Command, Event, Listening, OWN_REPLIES_FROM, Trouble, Waits};
+use crate::words::{Order, has_words, order};
+use anyhow::Result;
+use async_trait::async_trait;
+use futures::StreamExt;
+use futures::stream::BoxStream;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep_until, timeout};
+
+/// The quick model that talks. It must be one that runs on the person's own computers.
+#[async_trait]
+pub trait FrontModel: Send + Sync {
+    /// Writes an answer to `messages`, a little at a time.
+    async fn write(&self, messages: Vec<Message>) -> Result<BoxStream<'static, Result<String>>>;
+}
+
+/// HQ's own side of the talk: its record, what it knows, and the work it takes on. There is nothing
+/// here that answers something waiting for the person's yes, and there must not be.
+#[async_trait]
+pub trait Desk: Send + Sync {
+    /// Saves lines of the talk. A line that is already saved is left as it is.
+    async fn keep(&self, lines: Vec<Line>) -> Result<()>;
+    /// Reads what HQ has about `words`. Changes nothing.
+    async fn look(&self, words: &str) -> Result<String>;
+    /// Gives HQ the work asked for in line `line`, in the person's own words as saved.
+    async fn hand(&self, line: u64) -> Result<Job>;
+    /// Waits for something to tell about handed work.
+    async fn news(&self) -> Result<Vec<News>>;
+    /// Closes the record and leaves the card in the chat.
+    async fn close(&self, summary: Summary) -> Result<()>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Who {
+    Owner,
+    Hq,
+}
+
+/// One line of the talk as it is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Line {
+    /// Counts up from 1 in one talk.
+    pub n: u64,
+    pub who: Who,
+    pub text: String,
+    /// Milliseconds since the talk began.
+    pub at_ms: u64,
+}
+
+/// Work HQ has taken on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: String,
+    /// The person's words, shortened.
+    pub words: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Came {
+    Done,
+    Failed,
+    /// It waits for a yes that only a tap in HQ gives.
+    NeedsTap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct News {
+    pub job: String,
+    pub came: Came,
+    pub words: String,
+    /// What HQ wrote.
+    #[serde(default)]
+    pub text: String,
+}
+
+/// What the person does with their hands during a talk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case")]
+pub enum Act {
+    Type { text: String },
+    Quiet,
+    Mute { on: bool },
+    OffRecord { on: bool },
+    Listening { how: Listening },
+    End,
+}
+
+#[derive(Debug)]
+pub enum Input {
+    Voice(Event),
+    Act(Act),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Listening,
+    Thinking,
+    Speaking,
+}
+
+/// What the talk bar shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "show", rename_all = "snake_case")]
+pub enum Shown {
+    Ready {
+        microphone: String,
+        speaker: String,
+        earbuds: bool,
+    },
+    State {
+        state: State,
+    },
+    /// Words being said now, which can still change.
+    Partial {
+        text: String,
+    },
+    Level {
+        value: u8,
+    },
+    Line {
+        n: u64,
+        who: Who,
+        text: String,
+    },
+    /// More of the line HQ is saying.
+    Saying {
+        text: String,
+    },
+    Looking {
+        words: String,
+    },
+    Handed {
+        job: Job,
+    },
+    News {
+        job: String,
+        came: Came,
+    },
+    Muted {
+        on: bool,
+    },
+    OffRecord {
+        on: bool,
+    },
+    Waited {
+        waits: Waits,
+    },
+    /// The talk goes on, but something did not work.
+    Note {
+        note: Slip,
+    },
+    Closing,
+    Ended {
+        how: Ended,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Slip {
+    /// The quick model gave no answer.
+    NoAnswer,
+    /// HQ could not be reached to look or to save.
+    NoHq,
+    /// Work could not be handed over.
+    NotHanded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", content = "why", rename_all = "snake_case")]
+pub enum Ended {
+    /// The talk is in the chat.
+    Saved,
+    /// Nothing was said, or all of it was off the record.
+    Nothing,
+    /// It could not be saved in HQ.
+    NotSaved,
+    /// It could not hear or speak.
+    Failed(Trouble),
+}
+
+#[derive(Debug, Clone)]
+pub struct Setup {
+    /// What HQ's own side told about the person and the day.
+    pub known: String,
+    pub timing: Timing,
+    /// A microphone nobody speaks into is closed after this long.
+    pub silent_for: Duration,
+}
+
+/// Looks the front voice may make for one answer.
+const MOST_LOOKS: usize = 2;
+/// Letters of earlier lines the front voice is reminded of.
+const REMEMBERED: usize = 6_000;
+/// Letters kept of one thing that was found, or of what HQ wrote.
+const FOUND: usize = 3_000;
+/// How long a first word of an answer may take before the person is told.
+const ANSWER_WITHIN: Duration = Duration::from_secs(20);
+const LOOK_WITHIN: Duration = Duration::from_secs(12);
+const HAND_WITHIN: Duration = Duration::from_secs(20);
+const SUMMARY_WITHIN: Duration = Duration::from_secs(20);
+const SAVE_WITHIN: Duration = Duration::from_secs(20);
+/// Between two tries to hear news when HQ cannot be reached.
+const NEWS_AGAIN: Duration = Duration::from_secs(5);
+
+const LET_ME_LOOK: &str = "Let me look.";
+const ON_IT: &str = "I'm on it. I'll tell you when it's ready.";
+const NO_ANSWER: &str = "I didn't manage an answer. Say it again, or type it.";
+const NOT_FOUND: &str = "I can't reach HQ to look that up right now.";
+const NOT_HANDED: &str = "I couldn't pass that on. Please ask again in the chat.";
+const OFF_RECORD: &str =
+    "We're off the record, so I can't pass that on. Turn the record on and ask again.";
+const NEEDS_TAP: &str = "One of the things you asked for needs your tap. It's in HQ.";
+const NOT_BY_VOICE: &str = "A spoken yes doesn't count for that. It needs your tap in HQ.";
+const GOODBYE: &str = "Talk soon.";
+
+/// What comes back from the tasks at work.
+enum Back {
+    Part { reply: u64, text: String },
+    Looking { reply: u64, words: String },
+    Found { words: String, what: String },
+    Hand { reply: u64 },
+    Over { reply: u64, slip: Option<Slip> },
+    Handed { job: Result<Job> },
+    News(Vec<News>),
+    NotKept,
+}
+
+/// What the clerk does, one thing after another, so a line is saved before it is handed over.
+enum Errand {
+    Keep(Vec<Line>),
+    Hand(u64),
+}
+
+/// The answer being made or heard.
+struct Answer {
+    reply: u64,
+    /// What it answers. Nothing when HQ brings something up by itself.
+    asked: Option<String>,
+    written: String,
+    heard: bool,
+    over: bool,
+    /// Work to hand over once the answer is heard.
+    hand: bool,
+    /// The person's line, once it is saved.
+    line: Option<u64>,
+    news: Option<News>,
+    /// The person is speaking, so it is only shown.
+    silent: bool,
+    task: Option<JoinHandle<()>>,
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if let Some(task) = &self.task {
+            task.abort();
+        }
+    }
+}
+
+struct Talk {
+    setup: Setup,
+    model: Arc<dyn FrontModel>,
+    desk: Arc<dyn Desk>,
+    voice: UnboundedSender<Command>,
+    show: UnboundedSender<Shown>,
+    back: UnboundedSender<Back>,
+    errands: UnboundedSender<Errand>,
+    began: Instant,
+    /// What was said, as the front voice is reminded of it.
+    history: Vec<Message>,
+    /// What was saved, for the summary.
+    kept: Vec<Line>,
+    lines: u64,
+    found: VecDeque<(String, String)>,
+    jobs: Vec<Job>,
+    news: VecDeque<News>,
+    answer: Option<Answer>,
+    own: u64,
+    off_record: bool,
+    /// Since when nobody has said anything.
+    quiet_since: Instant,
+    /// Since when the person has not.
+    owner_quiet_since: Instant,
+    leaving: bool,
+}
+
+/// Runs a talk until the person ends it or it cannot go on, and leaves its card in the chat.
+pub async fn run(
+    setup: Setup,
+    model: Arc<dyn FrontModel>,
+    desk: Arc<dyn Desk>,
+    mut inputs: UnboundedReceiver<Input>,
+    voice: UnboundedSender<Command>,
+    show: UnboundedSender<Shown>,
+) -> Ended {
+    let (back, mut results) = unbounded_channel();
+    let (errands, todo) = unbounded_channel();
+    let clerk = tokio::spawn(clerk(desk.clone(), todo, back.clone()));
+    let listener = tokio::spawn(listen(desk.clone(), back.clone()));
+    let now = Instant::now();
+    let mut talk = Talk {
+        setup,
+        model,
+        desk,
+        voice,
+        show,
+        back,
+        errands,
+        began: now,
+        history: Vec::new(),
+        kept: Vec::new(),
+        lines: 0,
+        found: VecDeque::new(),
+        jobs: Vec::new(),
+        news: VecDeque::new(),
+        answer: None,
+        own: OWN_REPLIES_FROM,
+        off_record: false,
+        quiet_since: now,
+        owner_quiet_since: now,
+        leaving: false,
+    };
+    let failed = loop {
+        let settled = talk.quiet_since + Duration::from_millis(talk.setup.timing.settle_ms);
+        let tell_news = talk.answer.is_none() && !talk.news.is_empty();
+        let left_alone = talk.owner_quiet_since + talk.setup.silent_for;
+        let stop = tokio::select! {
+            input = inputs.recv() => match input {
+                Some(Input::Voice(Event::Failed { why, detail })) => {
+                    tracing::warn!(?why, detail, "the talk cannot hear or speak");
+                    break Some(why);
+                }
+                Some(Input::Voice(event)) => talk.hear(event),
+                Some(Input::Act(act)) => talk.act(act),
+                None => true,
+            },
+            Some(back) = results.recv() => {
+                talk.take(back);
+                false
+            }
+            () = sleep_until(settled), if tell_news => {
+                talk.bring_up();
+                false
+            }
+            () = sleep_until(left_alone) => true,
+        };
+        if stop {
+            break None;
+        }
+    };
+    listener.abort();
+    talk.end(clerk, failed).await
+}
+
+/// Saves and hands over, in order. A line that could not be saved is tried again with the next.
+async fn clerk(
+    desk: Arc<dyn Desk>,
+    mut todo: UnboundedReceiver<Errand>,
+    back: UnboundedSender<Back>,
+) -> Vec<Line> {
+    let mut unsaved: Vec<Line> = Vec::new();
+    while let Some(errand) = todo.recv().await {
+        let hand = match errand {
+            Errand::Keep(lines) => {
+                unsaved.extend(lines);
+                None
+            }
+            Errand::Hand(line) => Some(line),
+        };
+        if !unsaved.is_empty() {
+            match timeout(SAVE_WITHIN, desk.keep(unsaved.clone())).await {
+                Ok(Ok(())) => unsaved.clear(),
+                _ => {
+                    let _ = back.send(Back::NotKept);
+                }
+            }
+        }
+        if let Some(line) = hand {
+            let job = if unsaved.is_empty() {
+                timeout(HAND_WITHIN, desk.hand(line))
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("HQ took too long")))
+            } else {
+                Err(anyhow::anyhow!("the words were not saved"))
+            };
+            let _ = back.send(Back::Handed { job });
+        }
+    }
+    unsaved
+}
+
+async fn listen(desk: Arc<dyn Desk>, back: UnboundedSender<Back>) {
+    loop {
+        match desk.news().await {
+            Ok(news) if news.is_empty() => {}
+            Ok(news) => {
+                if back.send(Back::News(news)).is_err() {
+                    return;
+                }
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "no news of handed work");
+                tokio::time::sleep(NEWS_AGAIN).await;
+            }
+        }
+    }
+}
+
+impl Talk {
+    fn shown(&self, shown: Shown) {
+        let _ = self.show.send(shown);
+    }
+
+    fn state(&self, state: State) {
+        self.shown(Shown::State { state });
+    }
+
+    /// Says a fixed line as part of reply `reply`.
+    fn say(&mut self, reply: u64, text: &str) {
+        let Some(answer) = self.answer.as_mut().filter(|a| a.reply == reply) else {
+            return;
+        };
+        if !answer.written.is_empty() {
+            answer.written.push(' ');
+        }
+        answer.written.push_str(text);
+        if !answer.silent {
+            let _ = self.voice.send(Command::Say {
+                reply,
+                text: text.to_string(),
+            });
+        }
+        if answer.heard {
+            self.shown(Shown::Saying { text: text.into() });
+        }
+    }
+
+    fn save(&mut self, who: Who, text: &str) -> u64 {
+        self.lines += 1;
+        let line = Line {
+            n: self.lines,
+            who,
+            text: text.to_string(),
+            at_ms: self.began.elapsed().as_millis() as u64,
+        };
+        self.shown(Shown::Line {
+            n: line.n,
+            who,
+            text: line.text.clone(),
+        });
+        if !self.off_record {
+            self.kept.push(line.clone());
+            let _ = self.errands.send(Errand::Keep(vec![line]));
+        }
+        self.lines
+    }
+
+    /// The talk as the front voice reads it, newest lines first in line for room.
+    fn messages(&self) -> Vec<Message> {
+        let working: Vec<String> = self.jobs.iter().map(|j| j.words.clone()).collect();
+        let found: Vec<_> = self.found.iter().cloned().collect();
+        let mut room = REMEMBERED;
+        let mut recent: Vec<Message> = self
+            .history
+            .iter()
+            .rev()
+            .take_while(|m| {
+                let fits = room >= m.content.len();
+                room = room.saturating_sub(m.content.len());
+                fits
+            })
+            .cloned()
+            .collect();
+        recent.push(front::told(&self.setup.known, &found, &working));
+        recent.reverse();
+        recent
+    }
+
+    fn hear(&mut self, event: Event) -> bool {
+        match event {
+            Event::Ready {
+                microphone,
+                speaker,
+                earbuds,
+            }
+            | Event::Devices {
+                microphone,
+                speaker,
+                earbuds,
+            } => {
+                self.shown(Shown::Ready {
+                    microphone,
+                    speaker,
+                    earbuds,
+                });
+            }
+            Event::Level { value } => self.shown(Shown::Level { value }),
+            Event::Partial { text } => {
+                self.touched();
+                self.shown(Shown::Partial { text });
+            }
+            Event::Heard { turn, text } => {
+                self.touched();
+                return self.asked(turn, text);
+            }
+            Event::Resumed { turn } => {
+                self.touched();
+                if self.is_answering(turn) {
+                    self.answer = None;
+                }
+                self.state(State::Listening);
+            }
+            Event::Sounding { reply, waits } => {
+                self.sounding(reply);
+                if let Some(waits) = waits {
+                    self.shown(Shown::Waited { waits });
+                }
+            }
+            Event::CutIn { reply, heard } => {
+                self.touched();
+                if self.is_answering(reply) {
+                    self.answered(Some(&heard));
+                }
+                self.state(State::Listening);
+            }
+            Event::Spoken { reply } => {
+                if self.is_answering(reply) {
+                    self.answered(None);
+                }
+                self.quiet_since = Instant::now();
+                self.state(State::Listening);
+                return self.leaving;
+            }
+            Event::NotNow { reply } => {
+                if self.is_answering(reply) {
+                    self.not_now();
+                }
+                self.quiet_since = Instant::now();
+            }
+            Event::Failed { .. } => {}
+        }
+        false
+    }
+
+    /// The voice would not start: news waits, and an answer to typed words is only shown.
+    fn not_now(&mut self) {
+        let typed = self.answer.as_ref().is_some_and(|a| a.asked.is_some());
+        if !typed {
+            self.let_go();
+            return;
+        }
+        let reply = self.answer.as_ref().map_or(0, |a| a.reply);
+        self.sounding(reply);
+        if let Some(answer) = &mut self.answer {
+            answer.silent = true;
+            if answer.over {
+                self.answered(None);
+            }
+        }
+    }
+
+    /// Drops the answer under way. What was heard of it is kept, and news nobody heard waits again.
+    fn let_go(&mut self) {
+        if self.answer.as_ref().is_some_and(|a| a.heard) {
+            self.answered(None);
+        } else if let Some(mut answer) = self.answer.take()
+            && let Some(news) = answer.news.take()
+        {
+            self.news.push_front(news);
+        }
+    }
+
+    fn touched(&mut self) {
+        self.quiet_since = Instant::now();
+        self.owner_quiet_since = self.quiet_since;
+    }
+
+    fn is_answering(&self, reply: u64) -> bool {
+        self.answer.as_ref().is_some_and(|a| a.reply == reply)
+    }
+
+    /// The person has said something. True when the talk is over at once.
+    fn asked(&mut self, reply: u64, text: String) -> bool {
+        self.let_go();
+        match order(&text) {
+            Some(Order::Quiet) => {
+                let _ = self.voice.send(Command::Hush);
+                self.shown(Shown::Partial {
+                    text: String::new(),
+                });
+                self.state(State::Listening);
+                return false;
+            }
+            Some(Order::Approve) => {
+                self.begin(reply, Some(text), None);
+                self.say(reply, NOT_BY_VOICE);
+                self.over(reply);
+                return false;
+            }
+            Some(Order::Goodbye) => {
+                self.begin(reply, None, None);
+                self.say(reply, GOODBYE);
+                self.over(reply);
+                self.leaving = true;
+                return false;
+            }
+            None => {}
+        }
+        let mut messages = self.messages();
+        messages.push(Message::new(Role::User, text.clone()));
+        self.begin(reply, Some(text), None);
+        self.write(reply, messages, MOST_LOOKS);
+        false
+    }
+
+    fn begin(&mut self, reply: u64, asked: Option<String>, news: Option<News>) {
+        self.answer = Some(Answer {
+            reply,
+            asked,
+            written: String::new(),
+            heard: false,
+            over: false,
+            hand: false,
+            line: None,
+            news,
+            silent: false,
+            task: None,
+        });
+        self.state(State::Thinking);
+    }
+
+    /// Has the front voice write reply `reply`.
+    fn write(&mut self, reply: u64, messages: Vec<Message>, looks: usize) {
+        let task = tokio::spawn(write(
+            self.model.clone(),
+            self.desk.clone(),
+            self.back.clone(),
+            reply,
+            messages,
+            looks,
+            self.setup.timing.first_part_chars,
+        ));
+        if let Some(answer) = &mut self.answer {
+            answer.task = Some(task);
+        }
+    }
+
+    fn over(&mut self, reply: u64) {
+        if let Some(answer) = self.answer.as_mut().filter(|a| a.reply == reply) {
+            answer.over = true;
+            if answer.silent {
+                self.answered(None);
+            } else {
+                let _ = self.voice.send(Command::Said { reply });
+            }
+        }
+    }
+
+    /// HQ is heard, so what the person said was the end of it.
+    fn sounding(&mut self, reply: u64) {
+        let Some(answer) = self.answer.as_mut().filter(|a| a.reply == reply) else {
+            return;
+        };
+        answer.heard = true;
+        let (asked, hand, written) = (
+            answer.asked.clone(),
+            std::mem::take(&mut answer.hand),
+            answer.written.clone(),
+        );
+        self.state(State::Speaking);
+        let line = asked.map(|text| {
+            self.history.push(Message::new(Role::User, text.clone()));
+            self.save(Who::Owner, &text)
+        });
+        if let Some(answer) = &mut self.answer {
+            answer.line = line;
+        }
+        self.shown(Shown::Saying { text: written });
+        if hand {
+            self.hand(reply);
+        }
+    }
+
+    /// The answer was heard to its end, or up to `cut`.
+    fn answered(&mut self, cut: Option<&str>) {
+        let Some(mut answer) = self.answer.take() else {
+            return;
+        };
+        if !answer.heard {
+            // They stopped HQ before it spoke. What they said still counts.
+            if let Some(asked) = answer.asked.take() {
+                self.history.push(Message::new(Role::User, asked.clone()));
+                self.save(Who::Owner, &asked);
+            }
+            return;
+        }
+        let said = cut.map_or_else(|| std::mem::take(&mut answer.written), str::to_string);
+        // The goodbye itself is not part of the record.
+        if has_words(&said) && !self.leaving {
+            let mut content = said.clone();
+            if cut.is_some() {
+                content.push_str(" [They cut in here.]");
+            }
+            self.history.push(Message::new(Role::Assistant, content));
+            self.save(Who::Hq, &said);
+        }
+    }
+
+    fn hand(&mut self, reply: u64) {
+        let Some(answer) = self.answer.as_mut().filter(|a| a.reply == reply) else {
+            return;
+        };
+        if !answer.heard {
+            answer.hand = true;
+            return;
+        }
+        if let (Some(line), false) = (answer.line, self.off_record) {
+            let _ = self.errands.send(Errand::Hand(line));
+        }
+    }
+
+    fn take(&mut self, back: Back) {
+        match back {
+            Back::Part { reply, text } => self.say(reply, &text),
+            Back::Looking { reply, words } if self.is_answering(reply) => {
+                if self.answer.as_ref().is_some_and(|a| a.written.is_empty()) {
+                    self.say(reply, LET_ME_LOOK);
+                }
+                self.shown(Shown::Looking { words });
+            }
+            Back::Looking { .. } => {}
+            Back::Found { words, what } => {
+                self.found.push_back((words, what));
+                while self.found.len() > MOST_LOOKS {
+                    self.found.pop_front();
+                }
+            }
+            Back::Hand { reply } => {
+                if self.off_record && self.is_answering(reply) {
+                    self.say(reply, OFF_RECORD);
+                    if let Some(answer) = &mut self.answer
+                        && let Some(task) = answer.task.take()
+                    {
+                        task.abort();
+                    }
+                    self.over(reply);
+                } else {
+                    self.hand(reply);
+                }
+            }
+            Back::Over { reply, slip } => {
+                if let Some(note) = slip {
+                    self.shown(Shown::Note { note });
+                }
+                self.over(reply);
+            }
+            Back::Handed { job: Ok(job) } => {
+                self.shown(Shown::Handed { job: job.clone() });
+                self.jobs.push(job);
+            }
+            Back::Handed { job: Err(e) } => {
+                tracing::warn!(error = %e, "work was not handed over");
+                self.shown(Shown::Note {
+                    note: Slip::NotHanded,
+                });
+                self.news.push_back(News {
+                    job: String::new(),
+                    came: Came::Failed,
+                    words: String::new(),
+                    text: String::new(),
+                });
+            }
+            Back::News(news) => {
+                for item in news {
+                    self.shown(Shown::News {
+                        job: item.job.clone(),
+                        came: item.came,
+                    });
+                    if item.came != Came::NeedsTap {
+                        self.jobs.retain(|j| j.id != item.job);
+                    }
+                    self.news.push_back(item);
+                }
+            }
+            Back::NotKept => self.shown(Shown::Note { note: Slip::NoHq }),
+        }
+    }
+
+    /// Tells the next piece of news. The voice refuses it while the person is speaking, and then it
+    /// waits here again.
+    fn bring_up(&mut self) {
+        let Some(news) = self.news.pop_front() else {
+            return;
+        };
+        self.own += 1;
+        let reply = self.own;
+        self.begin(reply, None, Some(news.clone()));
+        let fixed = match news.came {
+            Came::NeedsTap => Some(NEEDS_TAP),
+            Came::Failed if news.job.is_empty() => Some(NOT_HANDED),
+            _ => None,
+        };
+        if let Some(text) = fixed {
+            self.say(reply, text);
+            self.over(reply);
+            return;
+        }
+        let result: String = news.text.chars().take(FOUND).collect();
+        self.found.push_back((news.words.clone(), result.clone()));
+        while self.found.len() > MOST_LOOKS {
+            self.found.pop_front();
+        }
+        let mut messages = self.messages();
+        messages.push(front::finished(
+            &news.words,
+            &result,
+            news.came == Came::Done,
+        ));
+        self.write(reply, messages, 0);
+    }
+
+    fn act(&mut self, act: Act) -> bool {
+        match act {
+            Act::Type { text } if has_words(&text) => {
+                self.touched();
+                self.stop_speaking();
+                self.own += 1;
+                return self.asked(self.own, text);
+            }
+            Act::Type { .. } => {}
+            Act::Quiet => {
+                self.touched();
+                self.stop_speaking();
+                self.state(State::Listening);
+            }
+            Act::Mute { on } => {
+                self.touched();
+                let _ = self.voice.send(Command::Mute { on });
+                self.shown(Shown::Muted { on });
+            }
+            Act::OffRecord { on } => {
+                self.off_record = on;
+                self.shown(Shown::OffRecord { on });
+            }
+            Act::Listening { how } => {
+                let _ = self.voice.send(Command::Listening { how });
+            }
+            Act::End => return true,
+        }
+        false
+    }
+
+    /// Stops HQ at once. What it had begun to say counts as said.
+    fn stop_speaking(&mut self) {
+        let _ = self.voice.send(Command::Hush);
+        self.answered(None);
+    }
+
+    async fn end(mut self, clerk: JoinHandle<Vec<Line>>, failed: Option<Trouble>) -> Ended {
+        // The microphone closes first. Nothing said from here on is heard.
+        let _ = self.voice.send(Command::End);
+        self.shown(Shown::Closing);
+        if let Some(answer) = &self.answer
+            && answer.heard
+        {
+            self.answered(None);
+        }
+        self.answer = None;
+        let (kept, desk, model) = (
+            std::mem::take(&mut self.kept),
+            self.desk.clone(),
+            self.model.clone(),
+        );
+        let show = self.show.clone();
+        // Lets the clerk finish what it has and stop.
+        drop(self);
+        let mut how = if kept.is_empty() {
+            clerk.abort();
+            Ended::Nothing
+        } else {
+            let (unsaved, summary) = tokio::join!(clerk, sum_up(model, &kept));
+            let unsaved = unsaved.unwrap_or_else(|_| kept.clone());
+            let close = async {
+                if !unsaved.is_empty() {
+                    desk.keep(unsaved).await?;
+                }
+                desk.close(summary).await
+            };
+            match timeout(SAVE_WITHIN, close).await {
+                Ok(Ok(())) => Ended::Saved,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "the talk was not saved");
+                    Ended::NotSaved
+                }
+                Err(_) => Ended::NotSaved,
+            }
+        };
+        if let Some(why) = failed {
+            how = Ended::Failed(why);
+        }
+        let _ = show.send(Shown::Ended { how });
+        how
+    }
+}
+
+/// Writes one answer: says its parts as they come, looks things up in between, and tells when the
+/// work is to be handed over.
+async fn write(
+    model: Arc<dyn FrontModel>,
+    desk: Arc<dyn Desk>,
+    back: UnboundedSender<Back>,
+    reply: u64,
+    mut messages: Vec<Message>,
+    looks: usize,
+    first_part_chars: usize,
+) {
+    let tell = |b: Back| {
+        let _ = back.send(b);
+    };
+    let part = |text: &str| Back::Part {
+        reply,
+        text: text.to_string(),
+    };
+    let (mut said, mut handed, mut slip) = (false, false, None);
+    for round in 0..=looks {
+        // Only the very first part may stop at a comma.
+        let mut reader = Reader::new(if said { usize::MAX } else { first_part_chars });
+        let mut look = None;
+        let asked = timeout(ANSWER_WITHIN, model.write(messages.clone())).await;
+        let Ok(Ok(mut stream)) = asked else {
+            slip = Some(Slip::NoAnswer);
+            break;
+        };
+        loop {
+            let (pieces, over) = match timeout(ANSWER_WITHIN, stream.next()).await {
+                Ok(Some(Ok(more))) => (reader.push(&more), false),
+                Ok(None) => (reader.finish(), true),
+                Ok(Some(Err(_))) | Err(_) => {
+                    slip = Some(Slip::NoAnswer);
+                    (reader.finish(), true)
+                }
+            };
+            for piece in pieces {
+                match piece {
+                    Piece::Say(text) => {
+                        said = true;
+                        tell(part(&text));
+                    }
+                    Piece::Hand if !handed => {
+                        handed = true;
+                        tell(Back::Hand { reply });
+                    }
+                    Piece::Hand => {}
+                    Piece::Look(words) => look = Some(words),
+                }
+            }
+            if over || look.is_some() {
+                break;
+            }
+        }
+        // A look is no use once there is no round left to answer in.
+        let Some(words) = look.filter(|_| round < looks) else {
+            break;
+        };
+        tell(Back::Looking {
+            reply,
+            words: words.clone(),
+        });
+        match timeout(LOOK_WITHIN, desk.look(&words)).await {
+            Ok(Ok(what)) => {
+                let what: String = what.chars().take(FOUND).collect();
+                messages.push(Message::new(Role::Assistant, format!("LOOK: {words}")));
+                messages.push(front::found(&words, &what));
+                tell(Back::Found { words, what });
+            }
+            _ => {
+                tell(part(NOT_FOUND));
+                tell(Back::Over {
+                    reply,
+                    slip: Some(Slip::NoHq),
+                });
+                return;
+            }
+        }
+        said = false;
+    }
+    if handed && !said {
+        tell(part(ON_IT));
+    } else if !said {
+        slip = Some(Slip::NoAnswer);
+        tell(part(NO_ANSWER));
+    }
+    tell(Back::Over { reply, slip });
+}
+
+async fn sum_up(model: Arc<dyn FrontModel>, kept: &[Line]) -> Summary {
+    // Hardly anything can have been decided in one line and its answer.
+    if kept.iter().filter(|l| l.who == Who::Owner).count() < 2 {
+        return Summary::default();
+    }
+    let lines: Vec<String> = kept
+        .iter()
+        .map(|l| {
+            let who = match l.who {
+                Who::Owner => "They",
+                Who::Hq => "HQ",
+            };
+            format!("{who}: {}", l.text)
+        })
+        .collect();
+    let write = async {
+        let mut stream = model
+            .write(front::ask_for_summary(&lines.join("\n")))
+            .await?;
+        let mut text = String::new();
+        while let Some(more) = stream.next().await {
+            text.push_str(&more?);
+        }
+        Ok::<_, anyhow::Error>(front::summary(&text))
+    };
+    match timeout(SUMMARY_WITHIN, write).await {
+        Ok(Ok(summary)) => summary,
+        _ => Summary::default(),
+    }
+}
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

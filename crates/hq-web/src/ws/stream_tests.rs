@@ -48,6 +48,7 @@ fn send(thread: &str, text: &str, client_id: &str) -> ChatRequest {
         screen: None,
         shared: None,
         new_stream: true,
+        talk: None,
     }
 }
 

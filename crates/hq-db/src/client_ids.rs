@@ -66,6 +66,18 @@ pub fn record(conn: &Connection, kind: &str, client_id: &str, item_id: &str) -> 
     Ok(())
 }
 
+/// What a claimed id made, if it made something.
+pub fn made(conn: &Connection, kind: &str, client_id: &str) -> Result<Option<String>> {
+    let item: Option<String> = conn
+        .query_row(
+            "SELECT item_id FROM client_ids WHERE kind = ?1 AND client_id = ?2",
+            params![kind, client_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(item.filter(|id| !id.is_empty()))
+}
+
 /// Gives a claim back when the item could not be made, so the next send tries again.
 pub fn release(conn: &Connection, kind: &str, client_id: &str) -> Result<()> {
     conn.execute(

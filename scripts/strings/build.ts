@@ -56,7 +56,7 @@ export function placeholders(s: string): string[] {
 }
 
 /** Where the web app and HQ Hub read their words; the web file carries only the keys these name. */
-const WEB_SOURCES = [join(ROOT, 'apps/hq-web/src'), join(ROOT, 'apps/desktop/ui/src'), join(ROOT, 'apps/desktop/ui/terminals.html')]
+const WEB_SOURCES = [join(ROOT, 'apps/hq-web/src'), join(ROOT, 'apps/desktop/ui/src'), join(ROOT, 'apps/desktop/ui/terminals.html'), join(ROOT, 'apps/desktop/ui/talk.html')]
 const SOURCE_FILE = /\.(ts|tsx|html)$/
 
 function sourceText(dirs: string[]): string {

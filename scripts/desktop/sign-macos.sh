@@ -89,7 +89,12 @@ shopt -s nullglob
 entitlements="$(dirname "${BASH_SOURCE[0]}")/entitlements.plist"
 main_exe=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
 for exe in "$app"/Contents/MacOS/*; do
-  [[ $(basename "$exe") == "$main_exe" ]] || sign "$exe"
+  case $(basename "$exe") in
+    "$main_exe") ;;
+    # It opens the microphone itself, so it needs the entitlement as the app does.
+    hq-voice) sign --entitlements "$entitlements" "$exe" ;;
+    *) sign "$exe" ;;
+  esac
 done
 sign --entitlements "$entitlements" "$app"
 codesign --verify --strict --verbose=2 "$app"

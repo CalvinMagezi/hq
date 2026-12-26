@@ -60,6 +60,7 @@ fn request(thread: &str, from: Option<&str>, topic: Option<&str>, confirm: bool)
         screen: None,
         shared: None,
         new_stream: false,
+        talk: None,
     }
 }
 
