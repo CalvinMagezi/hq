@@ -1,0 +1,1 @@
+**One website, several computers.** A name of your own on your forwarder can now list more than one computer. If the first is asleep, offline or has no certificate yet, visitors are served by the next, so a site can stay up when a laptop closes.

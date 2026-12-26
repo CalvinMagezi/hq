@@ -77,6 +77,7 @@ loopback port. These are public services: there is no sign-in in front of them.
 | T29 | A name of your own is sent to the wrong device | `edge.domains` is read from the forwarder's own config, names a device by label, and the label is still looked up in the registry, so a revoked device receives nothing | A typo in a label that matches another of your devices sends that name there; that device refuses a name it does not serve |
 | T30 | A bad `edge_apps` section takes the bridge down, and with it the way into the machine | The section is checked before the door is taken over; a mistake is printed and the bridge runs as it would without it | A misspelled app is simply not served |
 | T31 | An app's certificate key is read | Stored like the connector's, under `<vault>/_data/edge_apps_tls`, 0600 in a 0700 directory, which no notes route opens | Anything running as the same user can read it |
+| T32 | A name listing several devices sends a visitor to the wrong one | The list is the forwarder's own config, at most five labels, each looked up in the registry, so a revoked device receives nothing. A device moves a visitor on only by not answering or closing before its first byte: once it has answered, the connection is its own and nothing of it is replayed elsewhere | Every device listed holds a certificate for the name, so each one is as trusted as the only one was. A visitor's first flight can reach several devices, so none may enable 0-RTT |
 
 ## 4. Residual risks, stated plainly
 
@@ -164,6 +165,8 @@ introduced this document.
 | Removing a device closes the edge's connection and cuts its relay session | `a_removed_device_loses_its_edge_connection_and_its_relay_session` |
 | The edge grants a device no streams toward it | `a_device_cannot_open_streams_toward_the_edge` |
 | The hello is charged to the device's budget | `the_hello_is_charged_to_the_devices_byte_budget` |
+| A name with several devices: order, passing on a refusal, a dead path, a full device, and a device getting its place back | `chain::*` (`crates/hq-edge/tests/chain.rs`) |
+| Each device gets its own certificate through the forwarder, and the second serves when the first goes | `a_shared_name_is_served_by_the_second_computer_when_the_first_goes_away` (`hq-web`) |
 | Bytes sent with the hello arrive with it | `bytes_sent_with_the_hello_reach_the_device_with_it` |
 | Device accepts only the edge | `only_the_edge_may_open_streams_on_the_edge_protocol` |
 | List mode, owner, directory, symlink, collision, bad lines, final newline | `registry::tests::*` |

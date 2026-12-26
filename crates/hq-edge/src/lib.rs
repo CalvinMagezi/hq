@@ -21,7 +21,7 @@ mod registry;
 mod relay;
 mod server;
 
-pub use config::{EdgeConfig, HubConfig, LimitsConfig, RelayHostConfig};
+pub use config::{Devices, EdgeConfig, HubConfig, LimitsConfig, RelayHostConfig};
 pub use hello::{ClientHello, HelloError, MAX_HELLO_BYTES, read_client_hello};
 pub use hub::Leader;
 pub use identity::{edge_id, load_or_create_key};
