@@ -46,6 +46,19 @@ pub struct BridgeServicesConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub followers: Vec<String>,
 
+    /// Paired devices that may keep a live copy of this hub's vault and database, ready to take
+    /// over (`docs/plans/hub-follow-and-failover.md`, "Live copy"), as the service `hub-replica`.
+    /// The copy is readable on that device, so this is a list of its own and naming a follower is
+    /// not enough. Machine ids, as `hq bridge peers` lists them. Empty: nobody.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub standbys: Vec<String>,
+
+    /// On a computer: the hub whose vault this one keeps a live copy of, under
+    /// `<config folder>/standby-copy/`. The hub has to list this machine in its `standbys`. A
+    /// phone needs no setting: it keeps a copy of the hub it shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standby_of: Option<String>,
+
     /// Paired devices that may ask this device how it is (battery, storage, memory, heat, network),
     /// as the service `device-facts` (`docs/plans/host-state-tools.md`, slice S3). Numbers and fixed
     /// words only; no app list, no network name, no place. Machine ids, as `hq bridge peers` lists
@@ -291,6 +304,42 @@ impl BridgeServicesConfig {
             }
         }
         Ok(out)
+    }
+
+    /// The devices that may keep a live copy, checked like [`Self::followers`].
+    pub fn standbys(&self) -> Result<Vec<String>, String> {
+        if self.standbys.len() > MAX_FOLLOWERS {
+            return Err(format!(
+                "bridge.standbys: at most {MAX_FOLLOWERS} devices may keep a copy"
+            ));
+        }
+        let mut out: Vec<String> = Vec::new();
+        for p in &self.standbys {
+            let id = machine_id(p).ok_or_else(|| {
+                format!(
+                    "bridge.standbys: {p:?} is not a machine id (64 hex digits, `hq bridge peers`)"
+                )
+            })?;
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The hub this machine keeps a copy of, checked.
+    pub fn standby_of(&self) -> Result<Option<String>, String> {
+        self.standby_of
+            .as_deref()
+            .map(|p| {
+                machine_id(p).ok_or_else(|| {
+                    format!(
+                        "bridge.standby_of: {p:?} is not a machine id (64 hex digits, `hq bridge \
+                         peers`)"
+                    )
+                })
+            })
+            .transpose()
     }
 
     /// The devices that may ask for this device's facts, checked like [`Self::followers`].
@@ -640,6 +689,20 @@ mod tests {
     fn unknown_keys_are_refused() {
         assert!(serde_yaml::from_str::<BridgeServicesConfig>("servics: {}\n").is_err());
     }
+    #[test]
+    fn a_copy_is_named_apart_from_following() {
+        let id = "a".repeat(64);
+        let c = parse(&format!(
+            "standbys: [\"{id}\", \"{}\"]\nstandby_of: \"{id}\"\n",
+            id.to_uppercase()
+        ));
+        assert_eq!(c.standbys().unwrap(), vec![id.clone()]);
+        assert_eq!(c.standby_of().unwrap(), Some(id.clone()));
+        assert!(c.followers().unwrap().is_empty());
+        assert!(parse("standbys: [nope]\n").standbys().is_err());
+        assert!(parse("standby_of: nope\n").standby_of().is_err());
+    }
+
     #[test]
     fn followers_are_checked_machine_ids_without_repeats() {
         let id = "ab".repeat(32);

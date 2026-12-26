@@ -5,6 +5,8 @@
 //! passphrase (Argon2id) or read from a key file, and it lists its own contents with hashes.
 //! Nothing here touches the network or runs another program, so it works the same on a server, a
 //! laptop and a phone. See `docs/BACKUP.md`.
+//!
+//! [`mirror`] is the other kind of copy: one kept current on a standby machine, chunk by chunk.
 
 mod archive;
 mod crypto;
@@ -13,6 +15,7 @@ mod frame_guard;
 mod fsutil;
 pub mod health;
 mod key;
+pub mod mirror;
 pub mod object;
 mod phrase;
 #[cfg(test)]
