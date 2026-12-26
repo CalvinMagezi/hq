@@ -28,6 +28,19 @@ object ScreenContextRules {
         "agilebits", "dashlane", "authenticator", "proton.android.pass", "launcher", "systemui", "keyguard", "lockscreen",
     )
 
+    /** The words above that name parts of Android rather than somebody's secrets. A screen being driven has to pass through them. */
+    private val WAY_THROUGH = setOf("launcher", "systemui", "keyguard", "lockscreen")
+
+    /**
+     * Whether HQ is kept out of an app while it drives the screen: the money, password and code words, and HQ's own app and key
+     * store, where approvals and keys are. The same rule as a phone on a computer's cable (hq-host `phone_allow::drive_denied`).
+     */
+    fun deniedToDrive(pkg: String, own: String): Boolean {
+        val p = pkg.lowercase(Locale.ROOT)
+        val ours = listOf(own.lowercase(Locale.ROOT), "online.agenthq.app", "online.agenthq.keys")
+        return ours.any { p == it || p.startsWith("$it.") } || DENIED_WORDS.any { it !in WAY_THROUGH && it in p }
+    }
+
     /** Parameter names that make an address a key to something private (a reset link, a signed download). Such an address is not attached. */
     private val SECRET_PARAMS = listOf("token", "secret", "passw", "auth", "sig", "otp", "session", "access_key", "apikey", "api_key")
 

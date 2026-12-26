@@ -5435,6 +5435,7 @@ dependencies = [
  "hq-memory",
  "hq-mods",
  "hq-panics",
+ "hq-screen",
  "hq-syntax",
  "hq-tool-api",
  "hq-vault",

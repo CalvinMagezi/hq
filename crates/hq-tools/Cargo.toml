@@ -7,6 +7,7 @@ edition.workspace = true
 # A document export is a file: it lands in a folder of its own that is removed with it.
 tempfile = "3"
 hq-host = { workspace = true }
+hq-screen = { path = "../hq-screen" }
 hq-lease = { workspace = true }
 hq-mods = { workspace = true }
 hq-lockbox = { workspace = true }

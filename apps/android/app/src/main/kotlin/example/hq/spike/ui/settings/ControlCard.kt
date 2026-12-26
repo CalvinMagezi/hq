@@ -1,5 +1,6 @@
 package example.hq.spike.ui.settings
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,18 +37,20 @@ internal object ControlWords {
         Rung.Switches -> R.string.control_rung1_title
         Rung.Home -> R.string.control_rung2_title
         Rung.Shell -> R.string.control_rung3_title
-        Rung.Operator -> null
+        Rung.Operator -> R.string.control_rung4_title
     }
 
     fun detail(r: Rung): Int? = when (r) {
         Rung.Switches -> R.string.control_rung1_detail
         Rung.Home -> R.string.control_rung2_detail
         Rung.Shell -> R.string.control_rung3_detail
-        Rung.Operator -> null
+        Rung.Operator -> R.string.control_rung4_detail
     }
 
     /** The rungs that get a switch on this phone: the home screen one only once the HQ launcher is installed. */
-    fun shown(launcherInstalled: Boolean): List<Rung> = Rung.entries.filter { title(it) != null && (it != Rung.Home || launcherInstalled) }
+    fun shown(launcherInstalled: Boolean, sdk: Int = Build.VERSION.SDK_INT): List<Rung> = Rung.entries.filter {
+        title(it) != null && (it != Rung.Home || launcherInstalled) && (it != Rung.Operator || sdk >= 30)
+    }
 
     /** Whole minutes left, rounded up, for a rung that turns itself off; null when it does not. */
     fun minutesLeft(s: ControlState, r: Rung, now: Long): Int? = s.on[r]?.expiresAtMs?.let { ((it - now + 59_999) / 60_000).toInt().coerceAtLeast(1) }
@@ -97,6 +100,7 @@ internal fun ControlCard() {
                         ),
                     )
                 }
+                if (rung == Rung.Operator && on) ScreenAccessRow()
             }
             NotifListenerRow(rungOn = Rung.Switches in state.on)
         }

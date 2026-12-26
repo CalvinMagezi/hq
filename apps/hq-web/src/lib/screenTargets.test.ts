@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { screenTargets } from './screenTargets'
+import { screenTargets, THIS_PHONE } from './screenTargets'
 
 describe('screenTargets', () => {
   test('lists computers, then the ready phones on any of them', () => {
@@ -19,4 +19,9 @@ describe('screenTargets', () => {
     expect(found.map((t) => t.id)).toEqual(['desk', 'desk/A1', 'shed/C3'])
     expect(found[1]).toMatchObject({ host: 'desk', phone: 'A1', android: true, canAct: true })
   })
+})
+
+test('the phone HQ runs on is a phone, with no computer beside it', () => {
+  const [own] = screenTargets([{ host: THIS_PHONE, reachable: true, supported: true, platform: 'android' }])
+  expect(own).toMatchObject({ id: THIS_PHONE, host: THIS_PHONE, android: true, canAct: true })
 })

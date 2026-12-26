@@ -2,21 +2,24 @@ package example.hq.spike.control
 
 /**
  * The control ladder (docs/security/PHONE_CONTROL.md). Rung 0, opening things and handing off, needs no switch. Each rung
- * here has its own switch, off until the owner turns it on. Rungs 3 and 4 turn themselves off after 15 minutes and when the
- * screen goes off, so a forgotten switch never stays live.
+ * here has its own switch, off until the owner turns it on. Rung 3 turns itself off after 15 minutes and when the screen goes
+ * off. Rung 4, screen control, is for using the phone while away from it, so it outlives a dark screen and ends after 12 hours.
  */
-/** How long rungs 3 and 4 stay on: fifteen minutes. */
+/** How long rung 3 stays on: fifteen minutes. */
 const val AUTO_OFF_MS = 15 * 60_000L
 
-enum class Rung(val number: Int, val autoOffMs: Long?) {
+/** How long rung 4 stays on: a day away. */
+const val SCREEN_AUTO_OFF_MS = 12 * 60 * 60_000L
+
+enum class Rung(val number: Int, val autoOffMs: Long?, val endsWithScreen: Boolean = false) {
     /** Modes, notices and small switches. */
     Switches(1, null),
     /** Home control through the HQ launcher. */
     Home(2, null),
     /** Shell reach from the Mac over adb. */
-    Shell(3, AUTO_OFF_MS),
-    /** Operator mode. Nothing is built on it yet. */
-    Operator(4, AUTO_OFF_MS);
+    Shell(3, AUTO_OFF_MS, endsWithScreen = true),
+    /** Operator mode: the phone's screen is seen and used from HQ, through HQ's accessibility service. */
+    Operator(4, SCREEN_AUTO_OFF_MS);
 
     companion object {
         fun of(number: Int): Rung? = entries.firstOrNull { it.number == number }
@@ -71,9 +74,9 @@ object ControlCore {
         return over.fold(s) { acc, rung -> disable(acc, rung) }
     }
 
-    /** The screen went off: rungs 3 and 4 do not outlive it. */
+    /** The screen went off: rung 3 does not outlive it. */
     fun screenOff(s: ControlState): ControlState =
-        Rung.entries.filter { it.autoOffMs != null }.fold(s) { acc, rung -> disable(acc, rung) }
+        Rung.entries.filter { it.endsWithScreen }.fold(s) { acc, rung -> disable(acc, rung) }
 
     fun allows(s: ControlState, rung: Rung, now: Long): Boolean {
         val g = s.on[rung] ?: return false

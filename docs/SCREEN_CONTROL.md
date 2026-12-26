@@ -42,6 +42,18 @@ controlled this way.
 On a phone, tap taps, hold is a long press, and there are keys for Back, Home, Recent apps and Wake.
 Typing takes plain English characters only. A banking app and some lock screens picture black.
 
+## The phone HQ runs on, with no computer
+
+When HQ runs on an Android phone (Android 11 or newer), the HQ app can show and use that phone's own screen. Once:
+
+1. In AgentHQ, open **Permissions and privacy** and turn on **Screen control**.
+2. Tap **Accessibility settings** under it and turn on **AgentHQ screen control**. If Android says the setting is restricted
+   (13 and newer), open AgentHQ's app settings, choose **Allow restricted settings** from the menu at the top, and try again.
+
+It then shows on the Screen page and to HQ's chat as **This phone**. It stays on for 12 hours, also with the screen off, then
+turns itself off; turn it on again before you leave. Stop on the "HQ is acting" notice turns it off at once. Typing takes any
+language on Android 13 and newer. It cannot unlock a locked phone.
+
 ## From your phone or the web
 
 Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer.
@@ -92,7 +104,6 @@ The tool is only offered to HQ's own chat. Helpers and outside agents cannot use
 
 - A computer in lockdown refuses both looking and clicking.
 - No live video, no finding a button by its name, no voice yet.
-- A phone needs a computer next to it. Control with no computer, through the HQ app itself, is not
-  built.
+- A second phone, one HQ does not run on, still needs a computer next to it.
 - A locked Mac or a sleeping laptop lid can stop screen capture. The host keeps the display awake
   while you are looking, but it does not unlock the computer.

@@ -191,6 +191,60 @@ pub fn call_phone(
     run::call(&mut Phone::new(adb, serial, guard), method, params)
 }
 
+/// What a finger does, in screen pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gesture {
+    Tap((i32, i32)),
+    Hold((i32, i32), u32),
+    Drag((i32, i32), (i32, i32), u32),
+    Swipe((i32, i32), (i32, i32), u32),
+}
+
+/// A button going down or up, read as a finger: the gesture is known when it lifts.
+pub(crate) fn finger(
+    press: &mut Option<((i32, i32), Button)>,
+    at: (i32, i32),
+    button: Button,
+    down: bool,
+) -> Result<Option<Gesture>, Fail> {
+    if button == Button::Middle {
+        return Err(("invalid", "a phone has no middle button".into()));
+    }
+    if down {
+        *press = Some((at, button));
+        return Ok(None);
+    }
+    let Some((from, button)) = press.take() else {
+        return Ok(None);
+    };
+    Ok(Some(
+        if (at.0 - from.0).abs() > STILL || (at.1 - from.1).abs() > STILL {
+            Gesture::Drag(from, at, LONG_PRESS_MS)
+        } else if button == Button::Right {
+            Gesture::Hold(from, LONG_PRESS_MS)
+        } else {
+            Gesture::Tap(from)
+        },
+    ))
+}
+
+/// A scroll of `dx` and `dy` lines as a swipe. `None` when there is nowhere to go.
+pub(crate) fn scrolled(
+    at: (i32, i32),
+    dx: i32,
+    dy: i32,
+    (width, height): (u32, u32),
+) -> Option<Gesture> {
+    // One line is a thirtieth of the screen. Going down the page drags the finger up.
+    let line = (height / 30) as i32;
+    let keep = |v: i32, size: u32| v.clamp(1, (size as i32 - 2).max(1));
+    let to = (
+        keep(at.0.saturating_sub(dx.saturating_mul(line)), width),
+        keep(at.1.saturating_sub(dy.saturating_mul(line)), height),
+    );
+    (to != at).then_some(Gesture::Swipe(at, to, 300))
+}
+
 pub(crate) struct Phone<'a> {
     adb: &'a dyn Adb,
     serial: &'a str,
@@ -268,10 +322,19 @@ impl<'a> Phone<'a> {
         Ok(size)
     }
 
-    fn swipe(&self, from: (i32, i32), to: (i32, i32), millis: u32) -> Result<(), Fail> {
-        let (x, y, ex, ey) = (from.0, from.1, to.0, to.1);
-        self.shell(&format!("input swipe {x} {y} {ex} {ey} {millis}"))
-            .map(drop)
+    fn gesture(&self, gesture: Gesture) -> Result<(), Fail> {
+        let command = match gesture {
+            Gesture::Tap((x, y)) => format!("input tap {x} {y}"),
+            // A long press is a swipe that goes nowhere.
+            Gesture::Hold((x, y), millis) => format!("input swipe {x} {y} {x} {y} {millis}"),
+            Gesture::Drag((x, y), (ex, ey), millis) => {
+                format!("input draganddrop {x} {y} {ex} {ey} {millis}")
+            }
+            Gesture::Swipe((x, y), (ex, ey), millis) => {
+                format!("input swipe {x} {y} {ex} {ey} {millis}")
+            }
+        };
+        self.shell(&command).map(drop)
     }
 
     fn keyevent(&self, code: u32) -> Result<(), Fail> {
@@ -315,43 +378,18 @@ impl Screen for Phone<'_> {
     }
 
     fn button(&mut self, at: (i32, i32), button: Button, down: bool, _: u8) -> Result<(), Fail> {
-        if button == Button::Middle {
-            return Err(("invalid", "a phone has no middle button".into()));
-        }
-        if down {
-            self.press = Some((at, button));
-            return Ok(());
-        }
-        let Some((from, button)) = self.press.take() else {
-            return Ok(());
-        };
-        if (at.0 - from.0).abs() > STILL || (at.1 - from.1).abs() > STILL {
-            let (x, y, ex, ey) = (from.0, from.1, at.0, at.1);
-            self.shell(&format!(
-                "input draganddrop {x} {y} {ex} {ey} {LONG_PRESS_MS}"
-            ))
-            .map(drop)
-        } else if button == Button::Right {
-            self.swipe(from, from, LONG_PRESS_MS)
-        } else {
-            self.shell(&format!("input tap {} {}", from.0, from.1))
-                .map(drop)
+        match finger(&mut self.press, at, button, down)? {
+            Some(gesture) => self.gesture(gesture),
+            None => Ok(()),
         }
     }
 
     fn scroll(&mut self, at: (i32, i32), dx: i32, dy: i32) -> Result<(), Fail> {
-        let (width, height) = self.size()?;
-        // One line is a thirtieth of the screen. Going down the page drags the finger up.
-        let line = (height / 30) as i32;
-        let keep = |v: i32, size: u32| v.clamp(1, (size as i32 - 2).max(1));
-        let to = (
-            keep(at.0.saturating_sub(dx.saturating_mul(line)), width),
-            keep(at.1.saturating_sub(dy.saturating_mul(line)), height),
-        );
-        if to == at {
-            return Ok(());
+        let size = self.size()?;
+        match scrolled(at, dx, dy, size) {
+            Some(gesture) => self.gesture(gesture),
+            None => Ok(()),
         }
-        self.swipe(at, to, 300)
     }
 
     fn modifier(&mut self, modifier: Modifier, down: bool) -> Result<(), Fail> {

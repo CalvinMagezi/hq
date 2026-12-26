@@ -6522,6 +6522,15 @@
     <string name="control_rung3_title">Mac shell</string>
     <string name="control_rung3_detail">Lets HQ on your Mac grant permissions to this phone over a USB cable. It turns off by itself after 15 minutes or when the screen goes off.</string>
     <string name="control_rung_minutes_left">Turns off in %1$s min</string>
+    <string name="control_rung4_title">Screen control</string>
+    <string name="control_rung4_detail">Lets you see and use this phone\'s screen from HQ, and lets HQ do it after you say yes. It stays on for 12 hours, also while the screen is off.</string>
+    <string name="control_screen_needs_android">Android has not allowed this yet. Open Accessibility settings and turn on AgentHQ screen control.</string>
+    <string name="control_screen_open_settings">Accessibility settings</string>
+    <string name="control_screen_restricted">If Android says the setting is restricted, open AgentHQ in the phone\'s app settings, tap the menu at the top and choose Allow restricted settings.</string>
+    <string name="control_screen_app_info">App settings</string>
+    <string name="control_screen_too_old">Screen control needs Android 11 or newer.</string>
+    <string name="screen_service_label">AgentHQ screen control</string>
+    <string name="screen_service_description">Lets HQ see this phone\'s screen and tap and type on it: for you from the Screens page, and for HQ\'s chat after you say yes. It works only while Screen control is on in AgentHQ.</string>
     <string name="notifs_listener_label">HQ notifications on this phone</string>
     <string name="notifs_title">Notifications on this phone</string>
     <string name="notifs_detail">The HQ home screen can show your notifications, and you can reply there. They stay on this phone, in memory only.</string>
@@ -7049,6 +7058,7 @@
     <string name="screen_key_recents">Recent apps</string>
     <string name="screen_key_wake">Wake</string>
     <string name="screen_phone_on">%1$s on %2$s</string>
+    <string name="screen_this_phone">This phone</string>
     <string name="screen_phone_unauthorized">To use %1$s, unlock it and tap Allow on \"Allow USB debugging\" for %2$s.</string>
     <string name="screen_phone_offline">%1$s is listed on %2$s but not answering. Unplug it and plug it back in.</string>
     <string name="screen_help_phone">Tap to tap. Hold for a long press, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom.</string>

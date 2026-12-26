@@ -63,8 +63,10 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     screen.wake();
     screen.may(None)?;
     let display = pick(screen, params)?;
-    let captured = screen.capture(&display)?;
-    let shot = picture::picture(captured, max_width, quality, since)?;
+    let shot = match screen.encoded(&display, max_width, quality, since) {
+        Some(shot) => shot?,
+        None => picture::picture(screen.capture(&display)?, max_width, quality, since)?,
+    };
     let mut out = json!({
         "display": display.index,
         "width": shot.width,
