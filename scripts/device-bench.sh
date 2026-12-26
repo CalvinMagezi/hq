@@ -39,9 +39,11 @@ NEXTEST_VERSION="0.9.152"
 NEXTEST_SHA256="2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76"
 BUN_VERSION="1.3.14"
 BUN_SHA256_X64="3e35ad6f53971a9834bf9e6786e2adf72b5f1921cc9a9c5fde073d2972944076" # the baseline build
-CMDLINE_TOOLS_REV="17093898"
-CMDLINE_TOOLS_SHA1_X64="cb496b3939f2e07eb999cf766d5201641c485d2f"
-CMDLINE_TOOLS_SHA1_ARM="5b48dd166df0f8c1fd468a2420f1b763df069a9c"
+# 19.0 on purpose: newer releases hand sdkmanager over to a second tool that downloads itself unchecked,
+# writes outside this folder and reports usage.
+CMDLINE_TOOLS_VERSION="19.0"
+CMDLINE_TOOLS_REV="13114758"
+CMDLINE_TOOLS_SHA1="c3e06a1959762e89167d1cbaa988605f6f7c1d24"
 
 export RUSTUP_HOME="$BENCH/rustup"
 export CARGO_HOME="$BENCH/cargo"
@@ -125,23 +127,30 @@ setup_bun() {
   unzip -oqj "$TOOLS/bun.zip" 'bun-darwin-x64-baseline/bun' -d "$TOOLS" || die "could not unpack bun"
 }
 
+# Java tools write settings and caches under the home folder. Give them one inside the bench.
+in_bench_home() { # command...
+  mkdir -p "$BENCH/android-home"
+  HOME="$BENCH/android-home" JAVA_TOOL_OPTIONS="-Duser.home=$BENCH/android-home" \
+    ANDROID_USER_HOME="$BENCH/android-user" ANDROID_HOME="$ANDROID_SDK" GRADLE_USER_HOME="$BENCH/gradle" "$@"
+}
+
 # Only when a phone is plugged in: the Android tools are a large download.
 setup_android() {
-  local java arch sha
+  local java tools="$ANDROID_SDK/cmdline-tools/$CMDLINE_TOOLS_VERSION"
   java="$(jdk_home)" || { say "no JDK 17 here, so the phone test cannot be built"; return 1; }
-  if [ ! -x "$ANDROID_SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
-    case "$(uname -m)" in x86_64) arch=x86_64 sha="$CMDLINE_TOOLS_SHA1_X64" ;; *) arch=arm64 sha="$CMDLINE_TOOLS_SHA1_ARM" ;; esac
-    fetch "https://dl.google.com/android/repository/commandlinetools-mac_${arch}-${CMDLINE_TOOLS_REV}_latest.zip" \
+  if [ ! -x "$tools/bin/sdkmanager" ]; then
+    fetch "https://dl.google.com/android/repository/commandlinetools-mac-${CMDLINE_TOOLS_REV}_latest.zip" \
       "$TOOLS/cmdline-tools.zip" || die "could not download the Android tools"
-    check_sha 1 "$sha" "$TOOLS/cmdline-tools.zip"
-    rm -rf "$TOOLS/cmdline-tools" "$ANDROID_SDK/cmdline-tools/latest"
+    check_sha 1 "$CMDLINE_TOOLS_SHA1" "$TOOLS/cmdline-tools.zip"
+    rm -rf "$TOOLS/cmdline-tools" "$tools"
     unzip -oq "$TOOLS/cmdline-tools.zip" -d "$TOOLS" || die "could not unpack the Android tools"
     mkdir -p "$ANDROID_SDK/cmdline-tools"
-    mv "$TOOLS/cmdline-tools" "$ANDROID_SDK/cmdline-tools/latest"
+    mv "$TOOLS/cmdline-tools" "$tools"
   fi
   if [ ! -d "$ANDROID_SDK/platforms/android-36" ] || [ ! -d "$ANDROID_SDK/build-tools/36.0.0" ]; then
-    yes | JAVA_HOME="$java" "$ANDROID_SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK" --licenses >/dev/null 2>&1
-    JAVA_HOME="$java" "$ANDROID_SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK" \
+    # Accepts Google's Android SDK licences for the person running this.
+    yes | JAVA_HOME="$java" in_bench_home "$tools/bin/sdkmanager" --sdk_root="$ANDROID_SDK" --licenses >/dev/null 2>&1
+    JAVA_HOME="$java" in_bench_home "$tools/bin/sdkmanager" --sdk_root="$ANDROID_SDK" \
       "platforms;android-36" "build-tools;36.0.0" || die "the Android platform did not install"
   fi
 }
@@ -259,6 +268,26 @@ locked() {
   has 'mKeyguardShowing=true' S dumpsys activity activities || has 'showing=true' keyguard_policy
 }
 
+# How long since somebody touched the phone, in milliseconds. Empty when the phone does not say.
+idle_ms() {
+  S dumpsys power | grep -m1 -E ' lastUserActivityTime=' | sed -nE 's/.*\(([0-9]+) ms ago\).*/\1/p'
+}
+
+# Sets PHONE_BUSY to why the phone is somebody's right now, or returns 1 when it is free. Free: the screen is
+# off or locked (the lock is handled by the caller), or it shows home or our own copy, or nobody has touched
+# it for ten minutes, which covers a screen that stays on while charging.
+phone_busy() {
+  local front idle
+  screen_on || return 1
+  locked && return 1
+  front="$(front_app)"
+  [ -n "$front" ] && { [ "$front" = "$HOME_APP" ] || [ "$front" = "$PKG" ]; } && return 1
+  idle="$(idle_ms)"
+  [ -n "$idle" ] && [ "$idle" -ge "${HQ_BENCH_IDLE_MS:-600000}" ] && return 1
+  PHONE_BUSY="${front:-something} is open and it was touched in the last 10 minutes"
+  return 0
+}
+
 leave_phone_as_found() {
   [ "${TOUCHED:-0}" = 1 ] || return 0
   TOUCHED=0
@@ -285,13 +314,15 @@ run_phone() {
   1) SERIAL="$ready" ;;
   *) report "Not run: more than one phone. Name one in HQ_BENCH_PHONE."; return 3 ;;
   esac
+  # Asked before the long build too, so a busy phone does not cost half an hour.
+  HOME_APP="$(S cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -1 | cut -d/ -f1)"
+  if phone_busy; then report "Not run: the phone is in use ($PHONE_BUSY)."; return 3; fi
   setup_android || { report "Not run: no JDK 17 on this computer."; return 3; }
   [ "$(free_gb)" -ge 10 ] || { report "Not run: under 10 GB free."; return 3; }
 
   local java apk
   java="$(jdk_home)"
-  if ! (cd "$SRC/apps/android" && JAVA_HOME="$java" ANDROID_HOME="$ANDROID_SDK" GRADLE_USER_HOME="$BENCH/gradle" \
-    ANDROID_USER_HOME="$BENCH/android-user" nice -n 5 ./gradlew --no-daemon --max-workers="$JOBS" :app:assembleDebug \
+  if ! (cd "$SRC/apps/android" && JAVA_HOME="$java" in_bench_home nice -n 5 ./gradlew --no-daemon --max-workers="$JOBS" :app:assembleDebug \
     "-Phq.appId=$PKG" -Phq.port=5679) >"$OUT/android-build.log" 2>&1; then
     report "**Failed: the test copy did not build.** Log: $OUT/android-build.log"
     return 1
@@ -299,17 +330,12 @@ run_phone() {
   apk="$(find "$SRC/apps/android/app/build/outputs/apk/debug" -name '*.apk' 2>/dev/null | head -1)"
   [ -n "$apk" ] || { report "**Failed: the build left no APK.**"; return 1; }
 
-  # In use means: the screen is on and shows something other than the home screen or our own test copy.
-  local home front
-  home="$(S cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -1 | cut -d/ -f1)"
+  local front
+  if phone_busy; then report "Not run: the phone is in use ($PHONE_BUSY)."; return 3; fi
   WAS_ON=0
   screen_on && WAS_ON=1
-  front="$(front_app)"
-  if [ "$WAS_ON" = 1 ] && ! locked && [ "$front" != "$home" ] && [ "$front" != "$PKG" ]; then
-    report "Not run: the phone is in use ($front is open)."
-    return 3
-  fi
   S input keyevent KEYCODE_WAKEUP >/dev/null
+  S input keyevent KEYCODE_HOME >/dev/null
   sleep 2
   if locked; then
     [ "$WAS_ON" = 0 ] && S input keyevent KEYCODE_SLEEP >/dev/null
@@ -335,7 +361,7 @@ run_phone() {
     S input keyevent KEYCODE_WAKEUP >/dev/null
     S am force-stop "$PKG" >/dev/null
     front="$(front_app)"
-    if locked || { [ -n "$front" ] && [ "$front" != "$home" ] && [ "$front" != "$PKG" ]; }; then
+    if locked || { [ -n "$front" ] && [ "$front" != "$HOME_APP" ] && [ "$front" != "$PKG" ]; }; then
       stopped="Stopped before '$name': somebody took the phone (${front:-locked})."
       break
     fi
