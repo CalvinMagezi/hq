@@ -59,6 +59,8 @@ data class PairingUi(
     val planned: Boolean = false,
     /** Where a planned move has got to, in plain words, while it runs. */
     val moveStep: String? = null,
+    /** When the live copy this take-over would use was last current. Null: it uses a backup, which needs the words. */
+    val liveCopyAtMs: Long? = null,
 )
 
 /** A try that changed nothing leaves the dialog open with the reason in it; anything later closes it and says so on the screen. */
@@ -292,7 +294,11 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         home()
     }
 
-    fun askTakeOver(peer: BridgePeer?, planned: Boolean = false) = mutableUi.update { if (it.takingOver) it else it.copy(takeOverAsk = peer, planned = planned, moveStep = null, takeOverError = null) }
+    fun askTakeOver(peer: BridgePeer?, planned: Boolean = false) {
+        // A planned move asks the other phone to let go and takes its newest backup, so it needs the words.
+        val live = if (peer == null || planned) null else Takeover.liveCopyAt(getApplication())
+        mutableUi.update { if (it.takingOver) it else it.copy(takeOverAsk = peer, planned = planned, moveStep = null, takeOverError = null, liveCopyAtMs = live) }
+    }
 
     /** Moves HQ here from [peer] on purpose: it is asked to let go, then this phone becomes the HQ. */
     fun moveHere(words: String) {
@@ -310,12 +316,13 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Makes this phone the one that runs HQ, from the copy it holds. The words are used once and dropped; the result is said on the screen. */
+    /** Makes this phone the one that runs HQ, from the copy it holds. Words, when a backup needs them, are used once and dropped. */
     fun takeOver(words: String) {
         if (mutableUi.value.takingOver) return
+        val live = mutableUi.value.liveCopyAtMs != null
         mutableUi.update { it.copy(takingOver = true, takeOverError = null) }
         viewModelScope.launch {
-            val outcome = Takeover.run(getApplication(), words)
+            val outcome = if (live) Takeover.runLive(getApplication()) else Takeover.run(getApplication(), words)
             mutableUi.update {
                 when (outcome) {
                     TakeoverOutcome.Done -> it.copy(takingOver = false, takeOverAsk = null, screen = PairingScreen.Home, line = PairingWords.TAKEOVER_DONE, lineIsError = false)

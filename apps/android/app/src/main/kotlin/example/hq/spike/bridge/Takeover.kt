@@ -18,8 +18,9 @@ sealed interface TakeoverOutcome {
 }
 
 /**
- * Makes this phone the one that runs HQ, from the copy it holds of the HQ it was showing: opens the newest copy with the backup
- * words the owner just typed, puts it in place of this phone's own vault, stops showing the other phone and starts HQ in full.
+ * Makes this phone the one that runs HQ, from a copy it holds of the HQ it was showing. There are two: the live copy, kept
+ * about a minute behind on a phone that HQ lists in `bridge.standbys`, which needs nothing typed ([runLive]); and the newest
+ * encrypted backup, which is opened with the backup words the owner just typed ([run]). Either way it puts the copy in place of this phone's own vault, stops showing the other phone and starts HQ in full.
  * The words are used once and not kept (`docs/plans/hub-follow-and-failover.md`: keeping them in the Keystore needs a way to read a sealed
  * value back, which the key vault deliberately has not got). A failed restore leaves this phone's vault and the follow as they were.
  *
@@ -29,15 +30,37 @@ sealed interface TakeoverOutcome {
  */
 object Takeover {
     private const val WARM = "warm"
+    private const val LIVE = "standby-copy"
     private const val BACKUP_SUFFIX = ".hqbak"
     private const val VERIFY_WAIT_MINUTES = 10L
     private const val CLAIM_WAIT_MINUTES = 2L
     private const val WRONG_SECRET_EXIT = 3
 
     /** The newest held copy, or null when none has arrived. */
-    fun newestCopy(context: Context): File? =
-        File(File(context.filesDir, "hqhome"), WARM).listFiles { f -> f.isFile && f.name.endsWith(BACKUP_SUFFIX) }
-            ?.maxByOrNull { it.lastModified() }
+    fun newestCopy(context: Context): File? = newestIn(File(context.filesDir, "hqhome"))
+
+    private fun newestIn(home: File): File? =
+        File(home, WARM).listFiles { f -> f.isFile && f.name.endsWith(BACKUP_SUFFIX) }?.maxByOrNull { it.lastModified() }
+
+    /** When the live copy to take over from was last current, in milliseconds, or null to take over from a backup. */
+    fun liveCopyAt(context: Context): Long? =
+        liveAt(File(context.filesDir, "hqhome"), BridgeSupervisor.followTarget(context.applicationContext))
+
+    /**
+     * The live copy under [home] counts when it is a whole copy of [hub], the phone being shown, and no older than the newest
+     * backup held. The engine writes `hub` and `as-of` beside it and takes `as-of` away while the copy is another phone's.
+     */
+    internal fun liveAt(home: File, hub: String?): Long? {
+        if (hub == null) return null
+        val dir = File(home, LIVE)
+        fun line(name: String) = runCatching { File(dir, name).readText().trim() }.getOrNull()
+        if (line("hub")?.equals(hub, ignoreCase = true) != true) return null
+        val at = line("as-of")?.toLongOrNull() ?: return null
+        return at.takeIf { it >= (newestIn(home)?.lastModified() ?: 0L) }
+    }
+
+    /** The command that writes the live copy out as a new vault at [into]. It checks every part of it first. */
+    internal fun exportArgs(lib: String, into: String): List<String> = listOf(lib, "bridge", "standby", "--export", into)
 
     /** Plain words for how old a copy is, from the time the hub wrote it. */
     fun ageWordsFor(modifiedSec: Long, nowMs: Long): String = ageWords(modifiedSec, nowMs)
@@ -129,18 +152,28 @@ object Takeover {
         val copy = newestCopy(context) ?: return TakeoverOutcome.Failed("No copy of that HQ has arrived on this phone yet.")
         val app = context.applicationContext
         val hub = BridgeSupervisor.followTarget(app)
-        return when (val r = Restore.run(context, Uri.fromFile(copy), BackupSecret.Words(words)) { restored -> claim(app, restored, hub) }) {
-            is RestoreOutcome.Failed -> TakeoverOutcome.Failed(r.reason, unchanged = true)
-            RestoreOutcome.Done -> {
-                BridgeSupervisor.stopFollowing(context)
-                // The bridge still has the replaced database open.
-                BridgeSupervisor.restartBridge()
-                try {
-                    HubService.switchMode(context, true)
-                    TakeoverOutcome.Done
-                } catch (e: IOException) {
-                    TakeoverOutcome.Failed("The copy is in place, but HQ could not be started in full. Turn HQ on from Settings.")
-                }
+        return finish(context, Restore.run(context, Uri.fromFile(copy), BackupSecret.Words(words)) { restored -> claim(app, restored, hub) })
+    }
+
+    /** Takes over from the live copy, with nothing to type. */
+    suspend fun runLive(context: Context): TakeoverOutcome {
+        val app = context.applicationContext
+        val hub = BridgeSupervisor.followTarget(app)
+        if (liveCopyAt(app) == null) return TakeoverOutcome.Failed("There is no live copy to take over from any more.", unchanged = true)
+        return finish(context, Restore.fromLiveCopy(context, ::exportArgs) { restored -> claim(app, restored, hub) })
+    }
+
+    private fun finish(context: Context, restore: RestoreOutcome): TakeoverOutcome = when (restore) {
+        is RestoreOutcome.Failed -> TakeoverOutcome.Failed(restore.reason, unchanged = true)
+        RestoreOutcome.Done -> {
+            BridgeSupervisor.stopFollowing(context)
+            // The bridge still has the replaced database open.
+            BridgeSupervisor.restartBridge()
+            try {
+                HubService.switchMode(context, true)
+                TakeoverOutcome.Done
+            } catch (e: IOException) {
+                TakeoverOutcome.Failed("The copy is in place, but HQ could not be started in full. Turn HQ on from Settings.")
             }
         }
     }

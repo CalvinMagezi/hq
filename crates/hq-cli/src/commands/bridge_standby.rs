@@ -166,7 +166,10 @@ async fn once(bridge: &Bridge, peer: &str, with_manifest: bool) -> Result<Outcom
     }
     let guard = COPY.clone().lock_owned().await;
     let device = bridge.id().to_string();
+    let hub = peer.to_string();
     let (mut standby, request, guard) = tokio::task::spawn_blocking(move || {
+        // So a take-over never mistakes another hub's copy for this one's.
+        mirror::copy_of(&beside_config(DIR), &hub)?;
         let standby = Standby::open(&beside_config(DIR))?;
         let request = standby.request(&device, with_manifest);
         anyhow::Ok((standby, request, guard))
@@ -250,6 +253,18 @@ fn age(at_ms: i64) -> String {
         7200..172_800 => format!("{} h", secs / 3600),
         _ => format!("{} days", secs / 86_400),
     }
+}
+
+/// `hq bridge standby --export <folder>`: writes the copy out as a vault, for a take-over, and
+/// says when it was current and whose it is.
+pub(crate) fn export(into: &Path) -> Result<()> {
+    let dir = beside_config(DIR);
+    let as_of_ms = mirror::export(&dir, into)?;
+    println!(
+        "{}",
+        serde_json::json!({ "as_of_ms": as_of_ms, "hub": mirror::hub_of(&dir) })
+    );
+    Ok(())
 }
 
 /// `hq bridge standby`: how old the copy kept here is, and whose copies this hub has seen current.

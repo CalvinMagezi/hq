@@ -252,37 +252,20 @@ object Restore {
             val lib = example.hq.spike.engine.HqBinary.current(app)
             val args = RestoreLogic.args(lib.path, File(work, ARCHIVE).path, into.path, secretFile.path, kindOf(secret))
             val output = File(work, OUTPUT)
-            val pb = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(output)
-            pb.environment().apply {
-                clear()
-                putAll(RestoreLogic.env(home.path, app.cacheDir.path, File(home, "config.yaml").path, System.getenv("ANDROID_ROOT"), System.getenv("ANDROID_DATA")))
-            }
-            val child = pb.start()
-            child.outputStream.close()
-            if (!child.waitFor(WAIT_MINUTES, TimeUnit.MINUTES)) {
-                child.destroyForcibly()
-                // The sweep below must not run while the dying child can still write.
-                child.waitFor(KILL_WAIT_SECONDS, TimeUnit.SECONDS)
+            val exit = runChild(app, home, args, output)
+            if (exit == null) {
                 wipe(into)
                 return@withContext RestoreOutcome.Failed("It took too long.")
             }
-            if (child.exitValue() != 0) {
+            if (exit != 0) {
                 val reason = RestoreLogic.reason(output.readLines().takeLast(OUTPUT_TAIL))
                 wipe(into)
-                return@withContext RestoreOutcome.Failed(when (val f = RestoreLogic.failureFor(child.exitValue(), kindOf(secret), reason)) {
+                return@withContext RestoreOutcome.Failed(when (val f = RestoreLogic.failureFor(exit, kindOf(secret), reason)) {
                     is RestoreFailure.Sentence -> app.getString(f.id)
                     is RestoreFailure.Reason -> f.text
                 })
             }
-            beforeSwap(into)?.let { reason ->
-                wipe(into)
-                return@withContext RestoreOutcome.Failed(reason)
-            }
-            if (!swap(home, into)) {
-                wipe(into)
-                return@withContext RestoreOutcome.Failed("The restored files could not be put in place.")
-            }
-            RestoreOutcome.Done
+            putInPlace(home, into, beforeSwap)
         } catch (e: IOException) {
             wipe(into)
             RestoreOutcome.Failed("A file could not be read or written.")
@@ -295,6 +278,69 @@ object Restore {
             if (held) HubService.releaseHq()
             running.decrementAndGet()
         }
+    }
+
+    /**
+     * Like [run], but the new vault is written out by [command] (given `hq` and the folder to make) from a copy this phone
+     * keeps current, so there is nothing to open and no secret. A failure leaves the live vault as it was.
+     */
+    suspend fun fromLiveCopy(context: Context, command: (String, String) -> List<String>, beforeSwap: (File) -> String?): RestoreOutcome = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val work = File(app.cacheDir, WORK)
+        val home = File(app.filesDir, "hqhome")
+        val into = File(home, ".vault-restoring")
+        val held = HubService.holdHq()
+        running.incrementAndGet()
+        try {
+            if (!held) return@withContext RestoreOutcome.Failed("HQ would not stop. Try again in a minute.")
+            wipe(work)
+            work.mkdirs()
+            wipe(into)
+            val lib = example.hq.spike.engine.HqBinary.current(app)
+            val output = File(work, OUTPUT)
+            val exit = runChild(app, home, command(lib.path, into.path), output)
+            if (exit != 0) {
+                val reason = if (exit == null) "It took too long." else RestoreLogic.reason(output.readLines().takeLast(OUTPUT_TAIL))
+                wipe(into)
+                return@withContext RestoreOutcome.Failed(reason)
+            }
+            putInPlace(home, into, beforeSwap)
+        } catch (e: IOException) {
+            wipe(into)
+            RestoreOutcome.Failed("A file could not be read or written.")
+        } finally {
+            wipe(work)
+            if (held) HubService.releaseHq()
+            running.decrementAndGet()
+        }
+    }
+
+    /** Runs `hq` with [args], its words going to [output]. Its exit code, or null when it had to be stopped. */
+    private fun runChild(app: Context, home: File, args: List<String>, output: File): Int? {
+        val pb = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(output)
+        pb.environment().apply {
+            clear()
+            putAll(RestoreLogic.env(home.path, app.cacheDir.path, File(home, "config.yaml").path, System.getenv("ANDROID_ROOT"), System.getenv("ANDROID_DATA")))
+        }
+        val child = pb.start()
+        child.outputStream.close()
+        if (child.waitFor(WAIT_MINUTES, TimeUnit.MINUTES)) return child.exitValue()
+        child.destroyForcibly()
+        // Nothing may be swept while the dying child can still write.
+        child.waitFor(KILL_WAIT_SECONDS, TimeUnit.SECONDS)
+        return null
+    }
+
+    private fun putInPlace(home: File, into: File, beforeSwap: (File) -> String?): RestoreOutcome {
+        beforeSwap(into)?.let { reason ->
+            wipe(into)
+            return RestoreOutcome.Failed(reason)
+        }
+        if (!swap(home, into)) {
+            wipe(into)
+            return RestoreOutcome.Failed("The restored files could not be put in place.")
+        }
+        return RestoreOutcome.Done
     }
 
     private fun kindOf(secret: BackupSecret) = when (secret) {

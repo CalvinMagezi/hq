@@ -118,7 +118,13 @@ The warm copy is a whole backup, so it moves rarely. A named standby also keeps 
 Measured on an x86 build machine with a 205 MB database and 3,000 notes: the first copy is 26
 rounds in 7 seconds of work, an idle ask takes 30 ms, and one new row sends 6 KB.
 
-Nothing takes over from a live copy yet. That is the next slice.
+**Taking over from it (a phone).** "Make this phone the HQ" uses the live copy when it is a whole
+copy of the phone being shown and no older than the newest backup held. No words are typed. The
+engine writes it out as a new vault (`hq bridge standby --export <folder>`), checking every chunk
+against what the hub sent and the database's integrity, and refusing a database from a newer HQ.
+Then the same steps as before: keep this phone's pairings, claim the next term, put the vault in
+place. A planned move still asks the old phone to let go and uses its backup, with the words.
+A computer can write its copy out the same way, but nothing on it starts HQ from there yet.
 
 ## 4. How failover decides
 
@@ -154,7 +160,7 @@ change is still a prerequisite for the first two rows.
 Everything else is automatic. Four approvals, each once:
 
 1. Pair the phones (exists) and approve "follow" on the hub (one card).
-2. Type the backup words on the standby (once).
+2. Type the backup words on the standby (once). Not needed on a standby with a live copy.
 3. Turn on "take over by itself" on the standby (a switch, off until the owner turns it on; "ask
    me first" is the default). The owner's own take-over tap and "move HQ to the Note" always work.
 4. The relay. Phones on one Wi-Fi reach each other direct. Away from home they need a relay, and
@@ -195,12 +201,14 @@ that was taken over from steps aside (`bridge_moved.rs`).
 
 The live copy (section 3) is built: `bridge.standbys`, `bridge.standby_of`, `hq bridge standby`.
 
-Not built: taking over from the live copy, the lease loop on phones, the Mac or edge as tie-breaker, "take over by itself", the chat
+Taking over from the live copy is built for phones (2026-12-26), unit and loopback tested.
+
+Not built: the lease loop on phones, the Mac or edge as tie-breaker, "take over by itself", the chat
 tool, and re-pairing the computers (they are paired with the old hub, so after a move they reach the
 new one only once paired with it). The lease loop was left out on purpose for two phones: it steps a
 leader down when it cannot reach two voters, which would stop a lone phone's helpers, against
-section 4. "Take over by itself" needs the backup words kept on the standby
-(`docs/techdebt/takeover-words-not-kept.md`).
+section 4. "Take over by itself" needs no words on a standby with a live copy; without one it needs them kept
+there (`docs/techdebt/takeover-words-not-kept.md`).
 
 Slices 3 and 4 alone deliver goal 1. Slices 5 to 8 deliver goals 2 and 3.
 
@@ -218,7 +226,9 @@ None of these can run in the cloud. Each says what to do and what should happen.
 4. **Planned move and back.** On the Note, "Move HQ to this phone". The Note becomes the hub and the
    A32 shows it. No note written before the move is missing. Then move it back from the A32.
 5. **Power off.** Switch the A32 off. Within about 3 minutes the Note says it has not answered. Tap
-   the notice, "Make this phone the HQ", type the words. HQ runs on the Note.
+   the notice, "Make this phone the HQ". With the Note listed in the A32's `bridge.standbys` it asks
+   for no words and says the copy is a minute or so old; otherwise type the words. HQ runs on the
+   Note.
 6. **Comes back.** Turn the A32 on. Within about 2 minutes it says HQ now runs on the other phone,
    turns its own HQ down and shows the Note's. No reminder arrives twice after that.
 7. **Low battery.** Unplug the hub and drain it to 15%. The other phone says to move HQ.
