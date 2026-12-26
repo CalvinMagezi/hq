@@ -2,7 +2,7 @@
 audience: build
 order: 33
 summary: "Browser tests from chat: HQ, a helper or an outside agent tests one of your own web apps, signed in, and never sees a password."
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Browser tests (`e2e` and `test_browser`)
@@ -21,11 +21,30 @@ Design and reasons: `docs/plans/e2e-browser-testing-and-desktop.md` (the study) 
    eight hours the same test, on the same addresses with the same logins, starts without a card. The yes is
    kept in memory: a restart or Stop everything ends it.
 3. `sign_in` does the whole sign-in: HQ finds the form, types the login and says how it went.
-4. HQ reads a page with `look` (roles, names and reference codes, not pixels), acts by those codes,
+4. HQ reads a page with `look` (roles, names and reference codes, not pixels) or sees it with
+   `screenshot`, acts by those codes,
    and ends with `finish` (`passed`, `failed` or `stopped`).
 5. The desktop app's Browser tests panel shows each lane while it runs (`~/.hq/desktop/lanes/<id>.json`)
    and for 24 hours after it ends. The run's event log (visited addresses with queries removed, no
    page text) is saved under `~/.hq/browser/runs/<id>/`.
+
+## A phone screen, and pictures
+
+`start` takes `device: phone`: a small Android phone's size, touch, pixel ratio and user agent, from
+Playwright's own list. It runs on Chromium, and the card says so. A host too old for it says to update
+rather than testing at desktop size.
+
+`screenshot` hands the tester a picture of the page to look at (`reference` scrolls to an element first,
+on Chromium). It works on both engines, and a saved login is kept out of it:
+
+- **Chromium** paints grey over password boxes and over fields and text that show a login, then checks
+  that nothing new showed one while the picture was taken. It does not read what a page draws itself: a
+  canvas, an image, a stylesheet's own words or a closed shadow root.
+- **Ekyuma** draws saved logins as dots, and takes no picture while one shows somewhere it cannot
+  cover.
+
+Pictures are kept as other browser screenshots are: owner-only, under `~/.hq/browser/shots`, removed
+after six hours. Looking at one taints the chat, like reading the page.
 
 ## Testing a staging site
 
@@ -38,7 +57,8 @@ Once, for a site with a sign-in:
 Then ask HQ to test it, or ask HQ to have a helper test it. You approve one card, and the tester signs in
 and carries on. If a site and its sign-in page are on different addresses, both are on the card.
 
-`sign_in` answers with one word:
+`sign_in` works on both engines. A run with a login uses Chromium unless you ask for `engine: ekyuma`,
+and then a page that draws its own form needs `scripts: true`. `sign_in` answers with one word:
 
 | Outcome | What it means |
 |---|---|

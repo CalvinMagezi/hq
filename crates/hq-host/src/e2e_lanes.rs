@@ -43,7 +43,10 @@ const HELLO_WAIT: Duration = Duration::from_secs(10);
 /// An ended lane's file stays this long so the owner sees how it ended.
 const ENDED_KEEP_SECS: u64 = 24 * 60 * 60;
 const MAX_TEXT: usize = 120;
-const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
+/// The most one line from a worker may be. An engine's picture is a whole PNG.
+const MAX_REPLY_BYTES: usize = 8 * 1024 * 1024;
+/// The largest picture passed on: HQ reads a reply from this host as one line of at most 1 MiB.
+const MAX_PICTURE_B64: usize = 900 * 1024;
 const PROTOCOL: u64 = 1;
 /// Lanes one tester that is not HQ's own chat may have open, so it cannot take them all.
 const MAX_PER_HOLDER: usize = 3;
@@ -188,6 +191,15 @@ impl Lane {
     fn kill(&mut self) {
         self.worker.kill();
     }
+}
+
+/// A reply with a picture too large to pass on, turned into a refusal.
+fn fitted(reply: Value) -> Value {
+    let size = |key: &str| reply["result"][key].as_str().map_or(0, str::len);
+    if size("png").max(size("data_b64")) <= MAX_PICTURE_B64 {
+        return reply;
+    }
+    json!({ "id": reply["id"], "ok": false, "error": { "code": "too_large", "message": "the picture of this page is too large to send" } })
 }
 
 /// A login out of HQ's Lockbox, in the form a lane takes one. It lives as long as the lane.
@@ -432,6 +444,16 @@ impl Lanes {
         if engine != "ekyuma" && engine != "chromium" {
             return Err(("unsupported", format!("there is no {engine} engine")));
         }
+        let device = p.get("device").and_then(Value::as_str).unwrap_or("desktop");
+        if device != "desktop" && device != "phone" {
+            return Err(("unsupported", "device is desktop or phone".into()));
+        }
+        if device == "phone" && engine != "chromium" {
+            return Err((
+                "unsupported",
+                "a run as a phone needs the chromium engine".into(),
+            ));
+        }
         let target = p.get("target").and_then(Value::as_str).unwrap_or("");
         let target = origin_of(target).ok_or((
             "bad_target",
@@ -568,6 +590,7 @@ impl Lanes {
         if engine == "chromium" {
             policy["services"] = json!(on("services"));
             policy["target"] = json!(target);
+            policy["device"] = json!(device);
         }
         let init = json!({ "op": "init", "policy": policy, "profiles": profiles });
         let reply = match lane.ask(&init) {
@@ -592,11 +615,11 @@ impl Lanes {
         self.write_meta(&lane.meta);
         self.lock().insert(id.clone(), lane);
         Ok(
-            json!({ "lane": id, "engine": engine, "target": target, "holder": holder, "profiles": reply["result"]["profiles"] }),
+            json!({ "lane": id, "engine": engine, "device": device, "target": target, "holder": holder, "profiles": reply["result"]["profiles"] }),
         )
     }
 
-    /// `e2e.call`: one request to a lane (`open`, `snapshot`, `diff`, `act`, `sign_in`, `log`). Returns the
+    /// `e2e.call`: one request to a lane (`open`, `snapshot`, `diff`, `act`, `sign_in`, `screenshot`, `log`). Returns the
     /// worker's reply as it is: it already scrubs every secret.
     pub fn call(&self, p: &Value) -> Result<Value, Failure> {
         self.tidy();
@@ -613,11 +636,11 @@ impl Lanes {
             .to_string();
         if !matches!(
             op.as_str(),
-            "open" | "snapshot" | "diff" | "act" | "sign_in" | "wait" | "log"
+            "open" | "snapshot" | "diff" | "act" | "sign_in" | "screenshot" | "wait" | "log"
         ) {
             return Err((
                 "bad_request",
-                "a lane takes open, snapshot, diff, act, sign_in, wait or log".into(),
+                "a lane takes open, snapshot, diff, act, sign_in, screenshot, wait or log".into(),
             ));
         }
         // The host chooses the request id; nothing but the op's own fields passes through.
@@ -626,7 +649,15 @@ impl Lanes {
             o.remove("id");
         }
         let mut lane = self.take(p, false)?;
-        let result = lane.ask(&clean);
+        // Our own engine has no way to scroll to an element, and would refuse the word.
+        let scrolls = op == "screenshot" && clean.get("reference").is_some();
+        let result = if scrolls && lane.meta["engine"] == json!("ekyuma") {
+            Ok(
+                json!({ "ok": false, "error": { "code": "unsupported", "message": "an ekyuma run cannot scroll to an element: ask without reference" } }),
+            )
+        } else {
+            lane.ask(&clean).map(fitted)
+        };
         match result {
             Ok(reply) => {
                 let done = lane.meta["steps_done"].as_u64().unwrap_or(0) + 1;
@@ -649,6 +680,7 @@ impl Lanes {
                             .collect::<String>()
                     ),
                     "sign_in" => "sign in".to_string(),
+                    "screenshot" => "take a picture".to_string(),
                     other => other.to_string(),
                 };
                 lane.set("step", json!(short(&step)));

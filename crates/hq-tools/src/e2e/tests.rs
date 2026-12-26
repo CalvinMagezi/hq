@@ -375,3 +375,49 @@ fn a_login_that_is_nowhere_is_noticed_before_the_card() {
     assert!(!nowhere("demo", &json!({"profiles": ["demo"]})));
     assert!(!nowhere("demo", &json!({"lanes": []})), "an older host");
 }
+
+#[test]
+fn a_phone_means_a_real_browser_and_a_picture_reference_is_checked() {
+    let phone =
+        json!({"action":"start","target":"http://localhost:3000","title":"t","device":"phone"});
+    assert!(refusal(&phone).is_none());
+    assert_eq!(engine_of(&phone), "chromium");
+    assert!(describe(&phone).unwrap().contains("Android phone"));
+    for bad in [
+        json!({"action":"start","target":"http://localhost:3000","title":"t","device":"watch"}),
+        json!({"action":"start","target":"http://localhost:3000","title":"t","device":"phone","engine":"ekyuma"}),
+        json!({"action":"screenshot","lane":"l1-1","reference":"../x"}),
+    ] {
+        assert!(refusal(&bad).is_some(), "{bad}");
+    }
+    assert!(refusal(&json!({"action":"screenshot","lane":"l1-1"})).is_none());
+    assert!(output_taints(&json!({"action":"screenshot"})));
+    assert!(!changes_computer(&json!({"action":"screenshot"})));
+}
+
+#[test]
+fn a_host_too_old_for_phones_ends_the_run_it_opened_at_desktop_size() {
+    let calls = Mutex::new(Vec::new());
+    let ask = |method: &str, _: Value| -> Result<Value> {
+        calls.lock().unwrap().push(method.to_string());
+        Ok(json!({"lane":"l1-1","target":"http://localhost:3000"}))
+    };
+    let args =
+        json!({"action":"start","target":"http://localhost:3000","title":"t","device":"phone"});
+    let err = act(&ask, "macbook", "start", &args, Map::new()).unwrap_err();
+    assert!(err.to_string().contains("host_update"), "{err}");
+    assert_eq!(*calls.lock().unwrap(), vec!["e2e.open", "e2e.close"]);
+}
+
+#[test]
+fn a_lane_that_cannot_take_pictures_says_what_to_do() {
+    let args = json!({"action":"screenshot","lane":"l1-1"});
+    let engine = |_: &str, _: Value| -> Result<Value> {
+        Ok(json!({"ok":false,"error":{"code":"bad_request","message":"no"}}))
+    };
+    let host = |_: &str, _: Value| -> Result<Value> { bail!("bad_request: a lane takes open") };
+    for ask in [&engine as Ask, &host as Ask] {
+        let err = act(ask, "macbook", "screenshot", &args, Map::new()).unwrap_err();
+        assert!(err.to_string().contains("host_update"), "{err}");
+    }
+}

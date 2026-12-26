@@ -18,6 +18,7 @@
 const readline = require('readline');
 const { openDoor, publicAddress } = require('./door.cjs');
 const { signIn } = require('./sign_in.cjs');
+const { takePicture } = require('./picture.cjs');
 
 const PROTOCOL = 1;
 const MAX_LINE = 1 << 20;
@@ -48,6 +49,7 @@ let page = null;
 let allowed = new Set();
 let allowedPrivate = new Set();
 let services = false;
+let phone = false; // the run is as a phone: its screen size, touch and user agent
 let target = ''; // the app's own address
 let sentElsewhere = null; // the origin a page tried to move the tab to, off the list
 let stopped = new Set(); // origins a page asked for and did not get, since the last reply
@@ -58,8 +60,11 @@ let lastSnapshot = null;
 let log = [];
 let lastStatus = null;
 
-function out(obj) {
-  process.stdout.write(scrub(JSON.stringify(obj)) + '\n');
+// `picture` is base64 that goes in where `obj` says `__picture__`. It is kept out of the scrub, which
+// reads text: a short login could match by chance inside it and break the picture.
+function out(obj, picture) {
+  const line = scrub(JSON.stringify(obj));
+  process.stdout.write((picture ? line.replace('__picture__', () => picture) : line) + '\n');
 }
 
 function forms(value) {
@@ -158,13 +163,16 @@ async function launch() {
 async function ensureBrowser() {
   if (browser) return;
   browser = await launch();
+  // Playwright's own description of a small Android phone: size, touch, pixel ratio and user agent.
+  const device = phone ? playwright.devices['Pixel 7'] : { viewport: { width: 1280, height: 800 } };
   context = await browser.newContext({
+    ...device,
     acceptDownloads: false,
     serviceWorkers: 'block',
     permissions: [],
     javaScriptEnabled: true,
-    viewport: { width: 1280, height: 800 },
   });
+  note({ kind: 'screen', device: phone ? 'phone' : 'desktop', width: device.viewport.width, height: device.viewport.height });
   await context.route('**/*', async (route) => {
     const url = route.request().url();
     if (url.startsWith('data:') || url.startsWith('about:')) return route.continue();
@@ -372,6 +380,7 @@ async function handle(req) {
       allowed = new Set((pol.allow || []).map(originOf).filter(Boolean));
       allowedPrivate = new Set((pol.allow_private || []).map(originOf).filter(Boolean));
       services = pol.services === true;
+      phone = pol.device === 'phone';
       target = String(pol.target || '');
       profiles = new Map();
       for (const p of req.profiles || []) {
@@ -410,6 +419,15 @@ async function handle(req) {
       case 'act':
         if (!page.url() || page.url() === 'about:blank') return fail('no_page', 'no page is open');
         return ok(await doAct(req.action || {}));
+      case 'screenshot': {
+        if (!page.url() || page.url() === 'about:blank') return fail('no_page', 'no page is open');
+        onList();
+        const element = req.reference ? await resolve(String(req.reference)) : null;
+        const shot = await takePicture(page, { element, secrets: secrets.map((s) => s.value), Refusal });
+        onList();
+        note({ kind: 'screenshot', width: shot.width, height: shot.height, covered: shot.covered });
+        return out({ id, ok: true, result: { data_b64: '__picture__', width: shot.width, height: shot.height, covered: shot.covered, url: redact(page.url()) } }, shot.data);
+      }
       case 'wait': {
         if (!page.url() || page.url() === 'about:blank') return fail('no_page', 'no page is open');
         const ms = Math.min(30000, Math.max(0, Number(req.ms) || 0));
