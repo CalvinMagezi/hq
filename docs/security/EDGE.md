@@ -78,6 +78,7 @@ loopback port. These are public services: there is no sign-in in front of them.
 | T30 | A bad `edge_apps` section takes the bridge down, and with it the way into the machine | The section is checked before the door is taken over; a mistake is printed and the bridge runs as it would without it | A misspelled app is simply not served |
 | T31 | An app's certificate key is read | Stored like the connector's, under `<vault>/_data/edge_apps_tls`, 0600 in a 0700 directory, which no notes route opens | Anything running as the same user can read it |
 | T32 | A name listing several devices sends a visitor to the wrong one | The list is the forwarder's own config, at most five labels, each looked up in the registry, so a revoked device receives nothing. A device moves a visitor on only by not answering or closing before its first byte: once it has answered, the connection is its own and nothing of it is replayed elsewhere | Every device listed holds a certificate for the name, so each one is as trusted as the only one was. A visitor's first flight can reach several devices, so none may enable 0-RTT |
+| T33 | A chat or a paired device publishes a port of the phone to the internet | On a phone only the app's own child channel writes `edge_apps` (`site_serve`), after a dialog that says anyone can then open it; `config_edit` still refuses the key. The same port refusals as for a hand-written app apply | A program that later takes that port is published in its place |
 
 ## 4. Residual risks, stated plainly
 

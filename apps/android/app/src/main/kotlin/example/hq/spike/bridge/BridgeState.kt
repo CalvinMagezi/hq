@@ -77,6 +77,9 @@ sealed interface EdgeState {
 /** The edge this phone is registered with. [hostname] is the public name the phone is reached at. */
 data class EdgeInfo(val domain: String, val hostname: String, val relay: String?)
 
+/** A website this phone serves at [domain] from [port] on itself. */
+data class SiteInfo(val domain: String, val port: Int)
+
 /** Where the Claude connector stands this session. Not remembered: the app asks again after a restart. */
 data class ConnectorInfo(val publicUrl: String?, val armedUntilMs: Long?, val grants: List<ConnectorGrant>) {
     fun armed(now: Long): Boolean = armedUntilMs != null && armedUntilMs > now
@@ -126,6 +129,8 @@ data class BridgeState(
     val edge: EdgeState = EdgeState.Idle,
     /** Null until the bridge has said, or when no edge is recorded. */
     val edgeInfo: EdgeInfo? = null,
+    /** Null until the bridge has said, or when no website is served. */
+    val site: SiteInfo? = null,
     val connector: ConnectorInfo? = null,
     val follow: FollowState = FollowState.Idle,
     /** The paired phones the owner let show this HQ, as this phone last asked for. */
@@ -221,6 +226,7 @@ object BridgeReducer {
         is BridgeEvent.ConnectorRevoked -> s.copy(connector = s.connector?.let { c -> c.copy(grants = c.grants.filterNot { it.id == e.id }) })
         is BridgeEvent.ConnectorOff -> s.copy(connector = s.connector?.copy(armedUntilMs = null, grants = emptyList()))
         is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
+        is BridgeEvent.Site -> s.copy(site = if (e.on) SiteInfo(e.domain, e.port) else null, line = null, lineIsError = false)
         is BridgeEvent.FollowAllowed -> s.copy(followers = if (e.allow) s.followers + e.id else s.followers - e.id)
         is BridgeEvent.StandbyAllowed -> s.copy(peers = s.peers?.map { if (it.id.equals(e.id, ignoreCase = true)) it.copy(keepsCopy = e.allow) else it })
         is BridgeEvent.FactsAllowed -> s.copy(factsPeers = if (e.allow) s.factsPeers + e.id else s.factsPeers - e.id)

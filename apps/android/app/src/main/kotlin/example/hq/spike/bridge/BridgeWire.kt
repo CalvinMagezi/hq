@@ -81,6 +81,8 @@ sealed interface BridgeEvent {
     data class EdgeStatus(val registered: Boolean, val domain: String, val hostname: String, val relay: String?) : BridgeEvent
     data class EdgeFailed(val why: String) : BridgeEvent
     data class EdgeForgotten(val changed: Boolean) : BridgeEvent
+    /** The website this phone serves behind its edge. [restart]: it changed, and the bridge reads it only when it starts. */
+    data class Site(val on: Boolean, val domain: String, val port: Int, val restart: Boolean) : BridgeEvent
     /** The connector settings are written; HQ reads them when it starts, so the app restarts it. */
     data class ConnectorEnabled(val publicUrl: String, val consentUrl: String) : BridgeEvent
     data object ConnectorDisabled : BridgeEvent
@@ -161,6 +163,7 @@ object BridgeWire {
             "connector_revoked" -> BridgeEvent.ConnectorRevoked(o.optString("id"), o.optBoolean("changed"))
             "connector_off" -> BridgeEvent.ConnectorOff(o.optInt("revoked"))
             "edge_forgotten" -> BridgeEvent.EdgeForgotten(o.optBoolean("changed"))
+            "site" -> BridgeEvent.Site(o.optBoolean("on"), o.optString("domain"), o.optInt("port"), o.optBoolean("restart"))
             "follow_allowed" -> BridgeEvent.FollowAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "standby_allowed" -> BridgeEvent.StandbyAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "facts_allowed" -> BridgeEvent.FactsAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
@@ -210,6 +213,10 @@ object BridgeWire {
     fun edgeRegister(link: String, replace: Boolean = false) = line("edge_register") { put("link", link); if (replace) put("replace", true) }
     fun edgeStatus() = line("edge_status")
     fun edgeForget() = line("edge_forget")
+    /** Serves [domain] from [port] on this phone; [agreeToCaTerms] is the owner's yes to the certificate authority's agreement. */
+    fun siteServe(domain: String, port: Int, agreeToCaTerms: Boolean) = line("site_serve") { put("domain", domain); put("port", port); put("agree_to_ca_terms", agreeToCaTerms) }
+    fun siteStop() = line("site_stop")
+    fun siteStatus() = line("site_status")
     /** [agreeToCaTerms] is the owner's yes to the certificate authority's subscriber agreement. */
     fun connectorEnable(agreeToCaTerms: Boolean) = line("connector_enable") { put("agree_to_ca_terms", agreeToCaTerms) }
     fun connectorDisable() = line("connector_disable")

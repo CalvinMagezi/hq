@@ -137,6 +137,11 @@ speaks HTTP on a local port. Each gets its own name and its own certificate. TLS
 computer, so the forwarder sees names and byte counts and nothing inside. It is off until you list an
 app.
 
+On a phone there is no file to edit: open the pairing screen and, under Public address, choose
+**Serve a website**. The app asks for a name of your own and the port your program listens on, and
+writes one app, `site`, with `step_aside: true`. The program itself (a web server on the phone, for
+example in Termux) is yours to run, and the name is served only while paired devices are on.
+
 On the computer that runs the app, add to `config.yaml`:
 
 ```yaml

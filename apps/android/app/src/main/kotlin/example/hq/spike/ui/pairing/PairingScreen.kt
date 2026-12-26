@@ -76,6 +76,7 @@ import example.hq.spike.bridge.BridgePeer
 import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.BridgeState
 import example.hq.spike.bridge.EdgeState
+import example.hq.spike.bridge.SiteInfo
 import example.hq.spike.bridge.FollowState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.ui.chat.blocks.IconAction
@@ -247,6 +248,7 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
             Spacer(Modifier.height(12.dp))
             ForgetEdge(vm::forgetEdge)
             ConnectorRow(vm, bridge)
+            SiteRow(bridge.site, onServe = vm::serveSite, onStop = vm::stopSite)
         }
         Label("Paired with this phone")
         val peers = bridge.peers
@@ -320,6 +322,57 @@ private fun RelayDialog(current: String, onSave: (String?) -> Boolean, onClose: 
         },
         confirmButton = { TextButton(onClick = { if (onSave(text.trim().ifEmpty { null })) onClose() else bad = true }) { Text(PairingWords.RELAY_SAVE, style = HqType.BodyBold, color = Mts.BrandBlue) } },
         dismissButton = { TextButton(onClick = leave) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
+        containerColor = Mts.Surface100,
+    )
+}
+
+/** Serving a website behind the registered edge, after the owner has read that anyone can then open it. */
+@Composable
+internal fun SiteRow(site: SiteInfo?, onServe: (String, Int) -> Unit, onStop: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    Spacer(Modifier.height(12.dp))
+    if (site == null) {
+        PillButton(PairingWords.SITE_ON, primary = false, tag = "site-on") { asking = true }
+    } else {
+        Body(PairingWords.siteLine(site), Modifier.testTag("site-line"))
+        Spacer(Modifier.height(12.dp))
+        PillButton(PairingWords.SITE_STOP, primary = false, tag = "site-stop", onClick = onStop)
+    }
+    if (asking) SiteDialog(onServe = { name, port -> asking = false; onServe(name, port) }, onClose = { asking = false })
+}
+
+@Composable
+private fun SiteDialog(onServe: (String, Int) -> Unit, onClose: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf(PairingWords.SITE_DEFAULT_PORT) }
+    val leave = rememberLeaveTyped(name.isNotBlank(), busy = false, onClose)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = leave,
+        title = { Text(PairingWords.SITE_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
+        text = {
+            Column {
+                Text(PairingWords.SITE_HELP, style = HqType.BodySm, color = Mts.InkMuted)
+                androidx.compose.material3.OutlinedTextField(
+                    value = name, onValueChange = { name = it.take(PairingWords.SITE_MAX_CHARS) }, singleLine = true,
+                    placeholder = { Text(PairingWords.SITE_NAME_HINT) }, keyboardOptions = HqKeyboard.Address,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("site-name"),
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = port, onValueChange = { port = it.take(5) }, singleLine = true,
+                    placeholder = { Text(PairingWords.SITE_PORT_HINT) }, keyboardOptions = HqKeyboard.Number,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("site-port"),
+                )
+                Text(PairingWords.SITE_TERMS, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(top = 12.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = PairingWords.siteReady(name, port),
+                onClick = { PairingWords.sitePort(port)?.let { onServe(name.trim(), it) } },
+                modifier = Modifier.testTag("site-yes"),
+            ) { Text(PairingWords.SITE_YES, style = HqType.BodyBold, color = Mts.BrandBlue) }
+        },
+        dismissButton = { TextButton(onClick = leave) { Text(PairingWords.SITE_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
         containerColor = Mts.Surface100,
     )
 }

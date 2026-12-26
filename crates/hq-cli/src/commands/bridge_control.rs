@@ -33,6 +33,8 @@ mod hubwatch;
 mod moved;
 #[path = "bridge_provision.rs"]
 mod provision;
+#[path = "bridge_site.rs"]
+mod site;
 #[path = "bridge_warm.rs"]
 mod warm;
 pub(crate) use handover::{Hook as HandoverHook, responder as handover_responder};
@@ -158,6 +160,15 @@ enum Command {
     },
     /// Disconnect every client and close the window.
     ConnectorOff,
+    /// Serve a name of the owner's own from a port on this device, behind the registered edge
+    /// (`bridge_site.rs`). Takes effect when the bridge restarts, which the app does.
+    SiteServe {
+        domain: String,
+        port: u16,
+        agree_to_ca_terms: bool,
+    },
+    SiteStop,
+    SiteStatus,
     /// Let a paired phone show this HQ, or stop (`bridge_follow.rs`). Takes effect when HQ restarts.
     FollowAllow {
         id: String,
@@ -452,6 +463,13 @@ impl Control {
             Command::ConnectorDisarm => self.connector_disarm().await,
             Command::ConnectorRevoke { id } => self.connector_revoke(id).await,
             Command::ConnectorOff => self.connector_off().await,
+            Command::SiteServe {
+                domain,
+                port,
+                agree_to_ca_terms,
+            } => self.site_serve(&domain, port, agree_to_ca_terms).await,
+            Command::SiteStop => self.site_stop().await,
+            Command::SiteStatus => self.site_event(false).await,
             Command::FollowAllow { id, allow } => self.follow_allow(id, allow).await,
             Command::StandbyAllow { id, allow } => self.standby_allow(id, allow).await,
             Command::FactsAllow { id, allow } => self.facts_allow(id, allow).await,
@@ -1709,6 +1727,24 @@ mod tests {
         fn accept(&self, _: &hq_bridge::Joiner) -> Result<Option<Value>> {
             Err(anyhow!("not under test"))
         }
+    }
+
+    #[tokio::test]
+    async fn a_site_needs_the_terms_accepted_and_an_edge() {
+        let mut phone = Side::new("phone").await;
+        let serve = |agree: bool| {
+            json!({
+                "cmd": "site_serve", "domain": "example.org", "port": 8080,
+                "agree_to_ca_terms": agree,
+            })
+        };
+        phone.send(serve(false)).await;
+        let refused = phone.until("error").await;
+        assert_eq!(refused["cmd"], "site_serve");
+        assert!(refused["message"].as_str().unwrap().contains("terms"));
+        phone.send(serve(true)).await;
+        let refused = phone.until("error").await;
+        assert!(refused["message"].as_str().unwrap().contains("edge"));
     }
 
     /// A registration link as `hq edge invite` shows it, from a machine that is not the phone.
