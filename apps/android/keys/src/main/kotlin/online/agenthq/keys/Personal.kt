@@ -13,6 +13,7 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
     private val words = LinkedHashMap<String, Word>()
     private val pairs = LinkedHashMap<Pair<String, String>, Int>()
     private val followers = HashMap<String, HashMap<String, Int>>()
+    private val kept = LinkedHashSet<String>()
 
     /** There is something here that has not been saved. */
     var changed = false
@@ -20,6 +21,9 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
 
     /** True for a word of one's own: it is left alone, however unlike English it is. */
     fun knows(word: String): Boolean = (words[word.lowercase()]?.uses ?: 0) >= OWN_AFTER
+
+    /** True when a correction of [word] was taken back, or it was picked as typed: it is meant, whatever the lists say. */
+    fun meant(word: String): Boolean = word.lowercase() in kept
 
     /**
      * [word] was finished, after [previous] in the same sentence. [midSentence] says its capitals were meant;
@@ -37,7 +41,10 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
     /** A correction of [word] was taken back: it was meant. */
     fun keep(word: String, midSentence: Boolean) {
         val key = word.lowercase()
-        if (learnable(key)) count(key, word, midSentence, OWN_AFTER)
+        if (!learnable(key)) return
+        kept.add(key)
+        if (kept.size > MAX_WORDS) kept.remove(kept.first())
+        count(key, word, midSentence, OWN_AFTER)
     }
 
     /** What has followed [previous] at least twice, most often first. */
@@ -56,6 +63,7 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
         words.clear()
         pairs.clear()
         followers.clear()
+        kept.clear()
     }
 
     private fun shown(key: String) = words[key]?.shown ?: if (key == "i") "I" else key
@@ -89,12 +97,14 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
         changed = false
         for ((key, word) in words) append("w ").append(key).append(' ').append(word.shown).append(' ').append(word.uses).append('\n')
         for ((pair, times) in pairs) append("p ").append(pair.first).append(' ').append(pair.second).append(' ').append(times).append('\n')
+        for (word in kept) append("k ").append(word).append('\n')
     }
 
     fun load(saved: String) {
         forget()
         for (line in saved.lineSequence()) {
             val parts = line.split(' ')
+            if (parts.size == 2 && parts[0] == "k") kept.add(parts[1])
             if (parts.size != 4) continue
             val number = parts[3].toIntOrNull() ?: continue
             if (parts[0] == "w") words[parts[1]] = Word(parts[2], number)
