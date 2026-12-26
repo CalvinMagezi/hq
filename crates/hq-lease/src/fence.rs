@@ -23,6 +23,7 @@ pub fn is_fenced_method(method: &str) -> bool {
             | "host.exec"
             | "host.terminal_open"
             | "host.file_write"
+            | "host.credential_clean"
             | "host.tool_run"
             | "host.clean_apply"
             | "host.ops_apply"
@@ -162,6 +163,7 @@ mod tests {
             "screen.phone_act",
             "host.terminal_open",
             "host.file_write",
+            "host.credential_clean",
             "phone.run",
             "phone.start",
             "phone.stop",

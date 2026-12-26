@@ -98,6 +98,17 @@ fn reply_in(dir: &Path, r: &Value) -> Result<Value> {
     Ok(out)
 }
 
+/// Keeps a picture of a test browser's page the same way: scaled, private, swept, and named under
+/// the key that shows it to the model.
+pub(crate) fn kept(data_b64: &str) -> Result<PathBuf> {
+    if data_b64.is_empty() || data_b64.len() > MAX_IMAGE_B64 {
+        bail!("the picture was empty or too large");
+    }
+    let dir = dir();
+    sweep(&dir);
+    keep(&dir, data_b64).map(|(path, _, _)| path)
+}
+
 pub(super) fn reply(r: &Value) -> Value {
     reply_in(&dir(), r).unwrap_or_else(|why| json!({ "error": why.to_string() }))
 }

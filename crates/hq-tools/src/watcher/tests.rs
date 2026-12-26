@@ -372,3 +372,80 @@ async fn new_mail_fires_once_for_what_was_not_there_before() {
     let due = watches::get(&db, &w.id).unwrap().unwrap().next_check_at;
     assert_eq!(sweep(&db, &senses, due).unwrap().fired, 1);
 }
+
+#[tokio::test]
+async fn a_passwords_watch_speaks_once_of_a_file_that_newly_holds_one() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (ssh, answer) = (dir.path().join("ssh"), dir.path().join("answer"));
+    let script = format!("#!/bin/sh\ncat > /dev/null\ncat {}\n", answer.display());
+    std::fs::write(&ssh, script).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (old, new) = ("00000000000000aa", "ffffffffffffffbb");
+    let holds = |marks: &[(&str, u32)], finished: bool| {
+        let reply = json!({ "result": { "files": [], "marks": marks, "finished": finished } });
+        std::fs::write(&answer, format!("{reply}\n")).unwrap();
+    };
+    let db = Arc::new(Database::open_memory().unwrap());
+    let senses = Arc::new(Senses {
+        web: Arc::new(FakeWeb::default()),
+        vault: dir.path().to_path_buf(),
+        resolve: Arc::new(move |_| {
+            Ok(
+                Arc::new(crate::agent_host::NativeBackend::remote_with_program(
+                    "laptop",
+                    "me@example.com",
+                    None,
+                    None,
+                    "hq host gate",
+                    None,
+                    ssh.to_str().unwrap(),
+                )) as _,
+            )
+        }),
+    });
+    let tool = WatcherTool {
+        db: db.clone(),
+        senses: senses.clone(),
+    };
+    let create =
+        json!({ "action": "create", "kind": "passwords", "path": "~/Documents", "host": "laptop" });
+    // A first look cut short would make old files news later.
+    holds(&[(old, 1)], false);
+    let refused = tool.execute(create.clone()).await.unwrap_err().to_string();
+    assert!(refused.contains("too large"), "{refused}");
+    holds(&[(old, 1)], true);
+    let made = tool.execute(create).await.unwrap();
+    assert!(
+        made["already_there"]
+            .as_str()
+            .unwrap()
+            .contains("today: 1."),
+        "{made}"
+    );
+    assert_eq!(
+        (&made["repeats"], &made["checks_every_minutes"]),
+        (&json!(true), &json!(1440))
+    );
+
+    let pass = || {
+        let w = watches::open(&db).unwrap().remove(0);
+        sweep(&db, &senses, w.next_check_at).unwrap().fired
+    };
+    assert_eq!(pass(), 0, "what was there is not news");
+    holds(&[(new, 1), (old, 2)], true);
+    assert_eq!(pass(), 1);
+    assert_eq!(pass(), 0, "said once");
+    // A look cut short does not make the files it missed new again, and does not pass for a whole one.
+    holds(&[], false);
+    assert_eq!(pass(), 0);
+    let trouble = watches::open(&db).unwrap().remove(0).last_error;
+    assert!(trouble.unwrap().contains("too large"));
+    holds(&[(new, 1), (old, 1)], true);
+    assert_eq!(pass(), 0);
+    let said: String = db
+        .with_conn(|c| Ok(c.query_row("SELECT title || body FROM value_items", [], |r| r.get(0))?))
+        .unwrap();
+    assert!(said.contains("2 files with a new password"), "{said}");
+}

@@ -34,9 +34,32 @@ fn a_key_arrives_whole_over_the_socket_and_nothing_does_after_a_lockdown() {
     let taken = client.call("host.credential_take", ask.clone()).unwrap();
     assert!(taken["value"] == json!(key), "the key did not arrive whole");
 
+    // Which files hold one, then the marker in its place: neither reply has the key.
+    let found = client
+        .call(
+            "host.credential_sweep",
+            json!({ "folders": ["~/Documents"] }),
+        )
+        .unwrap();
+    assert_eq!(found["files"][0]["lines"], json!([2]), "{found}");
+    let mut clean = ask.clone();
+    clean["item"] = json!("acme");
+    let cleaned = client.call("host.credential_clean", clean).unwrap();
+    assert!(!format!("{found}{cleaned}").contains(&key));
+    assert_eq!(
+        std::fs::read_to_string(home.join("Documents/notes.md")).unwrap(),
+        "# acme\nAPI key: [in-hq-lockbox:acme]\n"
+    );
+
     host.lockdown("test", "test");
-    let refused = client.call("host.credential_take", ask);
-    assert!(matches!(refused, Err(ClientError::Remote { code, .. }) if code == "locked_down"));
+    for (method, ask) in [
+        ("host.credential_take", ask.clone()),
+        ("host.credential_clean", ask),
+        ("host.credential_sweep", json!({ "folders": ["~"] })),
+    ] {
+        let refused = client.call(method, ask);
+        assert!(matches!(refused, Err(ClientError::Remote { code, .. }) if code == "locked_down"));
+    }
     stop.stop();
     thread.join().unwrap();
 }

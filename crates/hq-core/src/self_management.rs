@@ -98,6 +98,15 @@ pub const TOOLS: &[Entry] = &[
         in_chat: true,
         instead: "ask in the main chat to sign it",
     },
+    // Says where the owner's passwords stand in their files, and files cards in HQ's own name. Helpers
+    // and outside agents have a narrower one over MCP, whose cards name them.
+    Entry {
+        tool: "lockbox_from_file",
+        class: Class::Read,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to look for passwords in files",
+    },
     Entry {
         tool: "task_lifecycle_set",
         class: Class::Change,

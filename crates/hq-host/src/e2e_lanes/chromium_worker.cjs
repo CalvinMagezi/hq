@@ -11,17 +11,26 @@
 //   for is held to that list too: scripts, images, fetches, websockets. With it on, the page may load
 //   what it is built on from public https addresses, and never from this computer or its network.
 //   Every connection goes through `door.cjs`, which holds redirects to the same rule.
-// - Downloads, popups, permissions and service workers are off.
+// - Downloads, popups and permissions are off. Service workers are on only in a run that tests a
+//   network (`network` in `init`), so an app that works offline can keep its copy of itself.
 // - stdout carries protocol lines only. Page text appears only inside `snapshot` and `diff` results.
 // - The event log holds origins and paths with queries removed, never page text.
 'use strict';
 const readline = require('readline');
 const { openDoor, publicAddress } = require('./door.cjs');
+const { createLink, NETWORKS } = require('./link.cjs');
 const { signIn } = require('./sign_in.cjs');
+const { takePicture } = require('./picture.cjs');
 
 const PROTOCOL = 1;
 const MAX_LINE = 1 << 20;
 const DEFAULT_CHARS = 12000;
+// A whole sign-in answers within this, inside the 60 s the host waits for any reply.
+const SIGN_IN_MS = 52000;
+// How much slower than this computer the processor of a weak phone is taken to be.
+const WEAK_CPU = 6;
+// A small cheap Android phone: the narrow screen, not the flagship's.
+const WEAK_SCREEN = { viewport: { width: 360, height: 800 }, deviceScaleFactor: 2 };
 
 // The owner's own Playwright first, then the driver HQ fetched.
 let playwright;
@@ -48,6 +57,10 @@ let page = null;
 let allowed = new Set();
 let allowedPrivate = new Set();
 let services = false;
+let device = 'desktop'; // or 'phone', or 'weak_phone': its screen size, touch and user agent
+let network = null; // the run's connection, one of NETWORKS, when the run tests one
+const link = createLink();
+let requests = 0; // counted on a flaky network, to fail every fourth
 let target = ''; // the app's own address
 let sentElsewhere = null; // the origin a page tried to move the tab to, off the list
 let stopped = new Set(); // origins a page asked for and did not get, since the last reply
@@ -58,8 +71,11 @@ let lastSnapshot = null;
 let log = [];
 let lastStatus = null;
 
-function out(obj) {
-  process.stdout.write(scrub(JSON.stringify(obj)) + '\n');
+// `picture` is base64 that goes in where `obj` says `__picture__`. It is kept out of the scrub, which
+// reads text: a short login could match by chance inside it and break the picture.
+function out(obj, picture) {
+  const line = scrub(JSON.stringify(obj));
+  process.stdout.write((picture ? line.replace('__picture__', () => picture) : line) + '\n');
 }
 
 function forms(value) {
@@ -144,7 +160,7 @@ async function launch() {
   // Loopback too goes through the door, and nothing goes round it.
   const args = ['--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
   if (process.env.HQ_E2E_NO_SANDBOX) args.push('--no-sandbox');
-  const proxy = await openDoor({ listed: [...allowed, ...allowedPrivate], services });
+  const proxy = await openDoor({ listed: [...allowed, ...allowedPrivate], services, link });
   for (const channel of [undefined, 'chrome', 'msedge']) {
     try {
       return await playwright.chromium.launch({ headless: true, args, channel, proxy });
@@ -158,13 +174,18 @@ async function launch() {
 async function ensureBrowser() {
   if (browser) return;
   browser = await launch();
+  // Playwright's own description of an Android phone: size, touch, pixel ratio and user agent.
+  const pixel = playwright.devices['Pixel 7'];
+  const screen = device === 'desktop' ? { viewport: { width: 1280, height: 800 } }
+    : device === 'phone' ? pixel : { ...pixel, ...WEAK_SCREEN };
   context = await browser.newContext({
+    ...screen,
     acceptDownloads: false,
-    serviceWorkers: 'block',
+    serviceWorkers: network ? 'allow' : 'block',
     permissions: [],
     javaScriptEnabled: true,
-    viewport: { width: 1280, height: 800 },
   });
+  note({ kind: 'screen', device, width: screen.viewport.width, height: screen.viewport.height });
   await context.route('**/*', async (route) => {
     const url = route.request().url();
     if (url.startsWith('data:') || url.startsWith('about:')) return route.continue();
@@ -172,6 +193,10 @@ async function ensureBrowser() {
     // The tab itself goes only to a listed origin, whatever a page asks for.
     const moves = request.isNavigationRequest() && !request.frame().parentFrame();
     if (moves ? isAllowed(url) : await mayLoad(url)) {
+      if (link.mode === 'flaky' && ++requests % 4 === 0) {
+        note({ kind: 'dropped', url: redact(url) });
+        return route.abort('connectionreset');
+      }
       note({ kind: 'request', method: request.method(), url: redact(url) });
       return route.continue();
     }
@@ -190,6 +215,14 @@ async function ensureBrowser() {
     if (opener) { note({ kind: 'refused', url: 'popup' }); await p.close().catch(() => {}); }
   });
   page = await context.newPage();
+  if (device === 'weak_phone') {
+    const cdp = await context.newCDPSession(page);
+    const slow = () => cdp.send('Emulation.setCPUThrottlingRate', { rate: WEAK_CPU });
+    await slow();
+    // A move to another process forgets it.
+    page.on('framenavigated', (f) => { if (!f.parentFrame()) slow().catch(() => {}); });
+  }
+  if (network) await setNetwork(network);
   // A redirect is followed without the route above: a tab that ended up off the list is emptied.
   page.on('framenavigated', (f) => {
     const url = f.url();
@@ -215,6 +248,20 @@ function onList() {
   if (originOf(page.url()) !== null && !isAllowed(page.url())) throw new Refusal('sent_elsewhere', 'the browser is not on one of this run\'s addresses');
 }
 
+// Changes the connection mid-run. The page is told when it goes and comes back, as on a phone.
+async function setNetwork(mode) {
+  link.set(mode);
+  requests = 0;
+  await context.setOffline(mode === 'offline');
+  note({ kind: 'network', network: mode });
+}
+
+// How long a page gets to arrive, and to fall quiet after an action.
+const slowed = () => link.mode !== 'online' && link.mode !== 'offline';
+
+// What the run has sent and received so far, in KB: what it would cost on mobile data.
+const dataKb = () => Math.ceil(link.bytes() / 1024);
+
 async function takeSnapshot(maxChars) {
   onList();
   const body = await page.locator('body').ariaSnapshot({ mode: 'ai' });
@@ -238,7 +285,7 @@ function diffLines(before, after) {
 
 async function afterAction() {
   await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
-  await page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: slowed() ? 10000 : 2000 }).catch(() => {});
 }
 
 function locatorFor(reference) {
@@ -258,7 +305,9 @@ async function doAct(a) {
   const before = page.url();
   switch (a.type) {
     case 'back':
-      await page.goBack({ timeout: 10000 }).catch(() => { throw new Refusal('no_history', 'there is no earlier page'); });
+      await page.goBack({ waitUntil: 'domcontentloaded', timeout: slowed() ? 30000 : 10000 }).catch((e) => {
+        throw loadFailure(e, 30) || new Refusal('no_history', 'there is no earlier page');
+      });
       break;
     case 'click': {
       const el = await resolve(a.reference);
@@ -314,7 +363,22 @@ async function doAct(a) {
   }
   await afterAction();
   onList();
-  return withStopped({ navigated: page.url() !== before, status: lastStatus, url: redact(page.url()) });
+  // The browser's own error page: the action was taken, and the page it led to never arrived.
+  if (page.url().startsWith('chrome-error:')) {
+    if (link.offline) throw new Refusal('offline', 'the run is offline and the app kept no copy of the page that action leads to');
+    throw new Refusal('no_answer', 'the page that action leads to did not load: the connection failed or nothing answers there');
+  }
+  return withStopped({ navigated: page.url() !== before, status: lastStatus, url: redact(page.url()), data_kb: dataKb() });
+}
+
+// What a page that did not arrive means on this run's connection, or nothing when it is not that.
+function loadFailure(e, waited) {
+  const message = String(e && e.message);
+  if (link.offline) return new Refusal('offline', 'the run is offline and the app kept no copy of this page to show');
+  if (slowed() && e && e.name === 'TimeoutError') return new Refusal('too_slow', 'the page had not arrived after ' + waited + ' s on this network. It is still loading: wait, then look again');
+  if (link.mode === 'flaky' && /ERR_CONNECTION_RESET/.test(message)) return new Refusal('dropped', 'the connection dropped while the page was loading, as it does on this network: open it again');
+  if (/ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|ERR_TUNNEL|ERR_ADDRESS/.test(message)) return new Refusal('no_answer', 'nothing answers at that address from this computer');
+  return null;
 }
 
 async function goTo(url) {
@@ -322,19 +386,45 @@ async function goTo(url) {
   sentElsewhere = null;
   try {
     // Not `load`: one slow picture or tracker would hold the page back for half a minute.
-    const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: slowed() ? 45000 : 30000 });
     lastStatus = resp ? resp.status() : null;
   } catch (e) {
     onList();
-    if (/ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|ERR_TUNNEL|ERR_ADDRESS/.test(String(e && e.message))) throw new Refusal('no_answer', 'nothing answers at that address from this computer');
-    throw e;
+    throw loadFailure(e, 45) || e;
   }
   await page.waitForLoadState('load', { timeout: 5000 }).catch(() => {});
   onList();
 }
 
 // `sign_in`: the whole form in one step. The reply is one word and an address, nothing the page wrote.
+// Watches what the page sends once a login is on its way: the form's own post, or the page it opens.
+function watchSending() {
+  const open = new Set();
+  let failed = false;
+  let on = false;
+  // A lost picture says nothing about the login; a lost post or page does.
+  const matters = (r) => on && (r.method() !== 'GET' || r.isNavigationRequest());
+  // Anything the page still waits for may be the answer on its way. A stream never ends.
+  const sent = (r) => { if (on && r.resourceType() !== 'eventsource') open.add(r); };
+  const done = (r) => open.delete(r);
+  const lost = (r) => {
+    open.delete(r);
+    // Refused by this worker (`BLOCKED_BY_CLIENT`) or given up by the page (`ABORTED`) is not the link.
+    if (matters(r) && /DISCONNECTED|CONNECTION|EMPTY_RESPONSE|TUNNEL|TIMED_OUT|NOT_RESOLVED|UNREACHABLE|ERR_FAILED/.test(r.failure()?.errorText || '')) failed = true;
+  };
+  page.on('request', sent);
+  page.on('requestfinished', done);
+  page.on('requestfailed', lost);
+  return {
+    sending: () => { on = true; },
+    failed: () => failed,
+    waiting: () => open.size > 0,
+    stop: () => { page.off('request', sent); page.off('requestfinished', done); page.off('requestfailed', lost); },
+  };
+}
+
 async function doSignIn(req) {
+  const until = Date.now() + SIGN_IN_MS;
   const names = [...profiles.keys()];
   const name = req.profile ? String(req.profile) : names.length === 1 ? names[0] : '';
   const profile = profiles.get(name);
@@ -345,8 +435,14 @@ async function doSignIn(req) {
   const url = req.url ? String(req.url) : page.url() === 'about:blank' ? target : '';
   if (url) await goTo(url);
   sentElsewhere = null;
+  const watch = watchSending();
   const outcome = await signIn(page, name, { user, pass }, {
     Refusal,
+    until,
+    slow: slowed,
+    sending: watch.sending,
+    failed: watch.failed,
+    waiting: watch.waiting,
     checkSite: (url) => {
       const o = originOf(url);
       if (!o || !profile.origins.includes(o)) throw new Refusal('secret_origin', 'this page is not on a site the login is for');
@@ -355,10 +451,10 @@ async function doSignIn(req) {
       const o = originOf(url);
       if (!o || !(profile.origins.includes(o) || isAllowed(url))) throw new Refusal('secret_origin', 'the form on this page sends what is typed to another site');
     },
-  });
+  }).finally(watch.stop);
   onList();
   note({ kind: 'action', verb: 'sign_in', target: name, outcome });
-  return withStopped({ outcome, login: name, url: redact(page.url()) });
+  return withStopped({ outcome, login: name, url: redact(page.url()), data_kb: dataKb() });
 }
 
 async function handle(req) {
@@ -372,6 +468,8 @@ async function handle(req) {
       allowed = new Set((pol.allow || []).map(originOf).filter(Boolean));
       allowedPrivate = new Set((pol.allow_private || []).map(originOf).filter(Boolean));
       services = pol.services === true;
+      device = ['phone', 'weak_phone'].includes(pol.device) ? pol.device : 'desktop';
+      network = Object.prototype.hasOwnProperty.call(NETWORKS, pol.network) ? pol.network : null;
       target = String(pol.target || '');
       profiles = new Map();
       for (const p of req.profiles || []) {
@@ -392,7 +490,7 @@ async function handle(req) {
           return fail('refused_origin_not_allowed', 'that origin is not on this lane\'s list');
         }
         await goTo(url);
-        return ok(withStopped({ navigated: true, status: lastStatus, url: redact(page.url()) }));
+        return ok(withStopped({ navigated: true, status: lastStatus, url: redact(page.url()), data_kb: dataKb() }));
       }
       case 'sign_in':
         if (req.url && !isAllowed(String(req.url))) return fail('refused_origin_not_allowed', 'that origin is not on this lane\'s list');
@@ -410,17 +508,31 @@ async function handle(req) {
       case 'act':
         if (!page.url() || page.url() === 'about:blank') return fail('no_page', 'no page is open');
         return ok(await doAct(req.action || {}));
+      case 'screenshot': {
+        if (!page.url() || page.url() === 'about:blank') return fail('no_page', 'no page is open');
+        onList();
+        const element = req.reference ? await resolve(String(req.reference)) : null;
+        const shot = await takePicture(page, { element, secrets: secrets.map((s) => s.value), Refusal });
+        onList();
+        note({ kind: 'screenshot', width: shot.width, height: shot.height, covered: shot.covered });
+        return out({ id, ok: true, result: { data_b64: '__picture__', width: shot.width, height: shot.height, covered: shot.covered, url: redact(page.url()) } }, shot.data);
+      }
       case 'wait': {
         if (!page.url() || page.url() === 'about:blank') return fail('no_page', 'no page is open');
         const ms = Math.min(30000, Math.max(0, Number(req.ms) || 0));
         const t0 = Date.now();
         await page.waitForTimeout(ms);
-        return ok({ changed: false, waited_ms: Date.now() - t0 });
+        return ok({ changed: false, waited_ms: Date.now() - t0, data_kb: dataKb() });
       }
+      case 'network':
+        if (!network) return fail('bad_request', 'this run was not started to test a network: start one with `network`');
+        if (!Object.prototype.hasOwnProperty.call(NETWORKS, req.network)) return fail('bad_request', 'network is ' + Object.keys(NETWORKS).join(', '));
+        await setNetwork(req.network);
+        return ok({ network: req.network, data_kb: dataKb() });
       case 'log':
         return ok({ events: log.slice(Math.max(0, Number(req.since) || 0)) });
       case 'close':
-        ok({});
+        ok({ data_kb: dataKb() });
         await browser.close().catch(() => {});
         process.exit(0);
         return;
