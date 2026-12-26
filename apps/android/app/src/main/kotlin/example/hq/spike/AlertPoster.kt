@@ -11,6 +11,8 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.widget.RemoteViews
+import example.hq.spike.data.AskSignIn
 import example.hq.spike.data.HqClient.InboxItem
 import example.hq.spike.data.ReachFacts
 import example.hq.spike.measure.Counter
@@ -604,6 +606,7 @@ object AlertPoster {
      * screen); with that off, general words. The watch's switch gives the plain one-line form. Buttons: see [askActions].
      */
     private fun buildAsk(c: Context, card: InboxCard, quiet: Boolean): Notification {
+        card.ask?.signIn?.let { return buildSignIn(c, card, it, quiet) }
         // Words shaped like a key or a password never go on the lock screen, whatever the switch says.
         val secret = holdsSecret(card)
         val showText = showReplyText(c) && !secret
@@ -618,6 +621,38 @@ object AlertPoster {
             // A reminder says so, in fixed words: HQ is still waiting, and the last one says it is the last.
             .also { b -> card.ask?.nudgeTry?.let { b.setSubText(c.getString(if (card.ask.nudgeLast) R.string.ask_notice_last else R.string.ask_notice_again)) } }
             .build()
+    }
+
+    /**
+     * A sign-in HQ is driving that waits for this phone. The number is drawn large, on the unlocked phone only: a locked screen gets
+     * the general words whatever the owner's switches say, and a notice with a number stays off the watch. Its buttons ask the page
+     * again or give up, and both want the unlock. Neither approves anything: that happens in the authenticator app.
+     */
+    private fun buildSignIn(c: Context, card: InboxCard, signIn: AskSignIn, quiet: Boolean): Notification {
+        val words = NoticeWords.signIn(c, card, signIn)
+        val b = Notification.Builder(c, NEEDS).setSmallIcon(HubService.statIcon(c)).setContentTitle(words.title).setContentText(words.body)
+            .setContentIntent(tapFor(c, card)).setAutoCancel(true).setOnlyAlertOnce(quiet).setCategory(Notification.CATEGORY_MESSAGE)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion(c, NEEDS))
+        val number = signIn.number
+        if (number == null) {
+            b.setStyle(Notification.BigTextStyle().bigText(words.body))
+        } else {
+            val large = RemoteViews(c.packageName, R.layout.notice_sign_in)
+            large.setTextViewText(R.id.notice_sign_in_number, number)
+            large.setTextViewText(R.id.notice_sign_in_title, c.getString(R.string.sign_in_notice_site, signIn.site))
+            large.setTextViewText(R.id.notice_sign_in_body, words.body)
+            b.setStyle(Notification.DecoratedCustomViewStyle()).setCustomContentView(large).setCustomBigContentView(large).setLocalOnly(true)
+        }
+        card.ask?.quick?.let { quick ->
+            val icon = Icon.createWithResource(c, HubService.statIcon(c))
+            quick.options.take(ASK_QUICK_BUTTONS).forEach { o ->
+                b.addAction(
+                    Notification.Action.Builder(icon, NoticeWords.buttonLabel(o.label), AnswerReceiver.askIntent(c, card, quick.questionId, o.id))
+                        .unlockFirst(true).build(),
+                )
+            }
+        }
+        return b.build()
     }
 
     /** Whether the words a question would put on the lock screen hold something shaped like a key or a password. */

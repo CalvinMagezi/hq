@@ -24,6 +24,12 @@ data class AskQuestion(
 data class AskQuick(val questionId: String, val options: List<AskOption>)
 
 /**
+ * A sign-in HQ is driving that waits for this phone (`ask.sign_in`): who it is with, and the number to enter in the authenticator app
+ * when the page shows one. The number is on the card while it waits and nowhere else.
+ */
+data class AskSignIn(val site: String, val number: String?)
+
+/**
  * The structured question HQ asked the owner (`ask_owner`), as the server sends it in an item's `metadata.ask`. [risk] is `R0` to `R3`
  * and is worked out by HQ from the options, never by the model. Such an item carries no approval, so it is never answered with Allow.
  */
@@ -44,6 +50,8 @@ data class AskFacts(
     val nudgeTry: Int? = null,
     /** True on the third and last reminder. */
     val nudgeLast: Boolean = false,
+    /** Set when the question is about a sign-in that waits for this phone. */
+    val signIn: AskSignIn? = null,
 ) {
     /** Still waiting on the owner: a put-off ask is open too, it only came back later. */
     val open: Boolean get() = status != "answered" && status != "declined" && status != "expired"
@@ -72,10 +80,17 @@ data class AskFacts(
                 quick = quick(a.optJSONObject("quick")),
                 nudgeTry = a.optJSONObject("nudge")?.optInt("try", 0)?.takeIf { it >= 2 },
                 nudgeLast = a.optJSONObject("nudge")?.optBoolean("last", false) ?: false,
+                signIn = signIn(a.optJSONObject("sign_in")),
             )
         }
 
         private val TIERS = setOf("R0", "R1", "R2", "R3")
+
+        /** The sign-in facts, keeping the number only when it is one a person can type into an authenticator: one to three digits. */
+        private fun signIn(o: JSONObject?): AskSignIn? {
+            val site = o?.let { text(it, "site") } ?: return null
+            return AskSignIn(site, text(o, "number")?.takeIf { n -> n.length <= 3 && n.all(Char::isDigit) })
+        }
 
         private fun text(o: JSONObject, key: String): String? = if (o.isNull(key)) null else o.optString(key, "").trim().ifBlank { null }
 

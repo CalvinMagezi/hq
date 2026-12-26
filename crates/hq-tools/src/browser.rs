@@ -948,7 +948,14 @@ impl HqTool for BrowserTool {
                 }
             }
             host.browser(&method, &params)
-                .map(|r| shape(&action, r))
+                .map(|r| {
+                    let mut reply = shape(&action, r.clone());
+                    if matches!(action.as_str(), "look" | "changes" | "act" | "act_batch") {
+                        let site = params[PINNED_ORIGIN_ARG].as_str().unwrap_or("");
+                        phone_approval::hint(&r, site, &mut reply);
+                    }
+                    reply
+                })
                 .map_err(|e| call_error(&host, &action, &e))
         })
         .await?
@@ -959,6 +966,8 @@ mod from_lockbox;
 mod helper;
 pub use helper::HelperBrowserTool;
 pub mod owner_sign_in;
+mod phone_approval;
+pub use phone_approval::{Seen, look_at_sign_in};
 
 #[cfg(test)]
 mod tests;

@@ -5924,6 +5924,8 @@
     <string name="ask_notice_other">Other</string>
     <string name="ask_notice_again">Still waiting for your answer</string>
     <string name="ask_notice_last">Last reminder</string>
+    <string name="sign_in_notice_enter">Enter %1$s to sign in to %2$s</string>
+    <string name="sign_in_notice_site">%1$s sign-in</string>
     <string name="ask_notice_sent_title">Answer sent</string>
     <string name="ask_notice_sent_body">HQ is carrying on.</string>
     <string name="ask_answered_not_sent">Answered, but your message did not go to HQ</string>

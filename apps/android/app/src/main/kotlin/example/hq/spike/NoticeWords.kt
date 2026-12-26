@@ -1,6 +1,7 @@
 package example.hq.spike
 
 import android.content.Context
+import example.hq.spike.data.AskSignIn
 import example.hq.spike.ui.helpers.AnswerWords
 import example.hq.spike.ui.inbox.CardKind
 import example.hq.spike.ui.inbox.InboxCard
@@ -110,6 +111,18 @@ object NoticeWords {
             return Words(card.title, body.ifBlank { c.getString(R.string.notice_open_to_see_body) })
         }
         return Words(c.getString(R.string.ask_notice_title), c.getString(R.string.notice_open_to_see_body))
+    }
+
+    /**
+     * The words of a sign-in that waits for this phone. The title carries the number to enter; the body is HQ's line and why it is
+     * signing in. They only ever show on an unlocked phone ([AlertPoster.buildSignIn]), so the owner's text switches do not hide them.
+     */
+    fun signIn(c: Context, card: InboxCard, signIn: AskSignIn): Words {
+        val title = signIn.number?.let { c.getString(R.string.sign_in_notice_enter, it, signIn.site) }
+            ?: card.title.ifBlank { c.getString(R.string.ask_notice_title) }
+        val question = card.ask?.questions?.firstOrNull()?.question?.takeIf { signIn.number == null }
+        val body = listOfNotNull(question, card.ask?.context).filter { it.isNotBlank() }.joinToString("\n")
+        return Words(title, body.let { if (it.length > MAX_BODY) it.take(MAX_BODY) + "…" else it })
     }
 
     /** The general title with the card's own body; a task's or an update's own title is never a notification title. */

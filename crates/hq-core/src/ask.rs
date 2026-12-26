@@ -112,7 +112,28 @@ pub struct AskQuestion {
     #[serde(default)]
     pub multi: bool,
     pub options: Vec<AskOption>,
+    /// Set only by HQ, from a sign-in page it read. [`AskSpec::parse`] never takes it from the
+    /// model's arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignIn>,
 }
+
+/// A sign-in that waits for the owner's phone, as the apps show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignIn {
+    /// The identity provider, from HQ's own list.
+    pub site: String,
+    /// The number to enter or tap on the phone. Only the question's card carries it: never a
+    /// title, a context line or anything a push, a watch or a lock screen shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+}
+
+/// The option that asks the page for a new request.
+pub const SIGN_IN_AGAIN: &str = "again";
+/// The option that leaves the sign-in unfinished.
+pub const SIGN_IN_STOP: &str = "stop";
+const MAX_WHY_CHARS: usize = 200;
 
 /// What HQ does by itself when the owner never answers (brief decision 3). Only for an ask whose
 /// every option is R0, so the default can always be undone.
@@ -264,6 +285,7 @@ impl AskSpec {
                 question,
                 multi,
                 options,
+                sign_in: None,
             });
         }
         let urgency = match text_of(args, "urgency") {
@@ -348,6 +370,76 @@ impl AskSpec {
             option: option.to_string(),
             after: after.to_string(),
         }))
+    }
+
+    /// The card of a sign-in that waits for the owner's phone. `why` is what HQ is signing in
+    /// for.
+    pub fn sign_in_waiting(site: &str, number: Option<&str>, why: &str) -> Self {
+        let question = match number {
+            Some(_) => "Enter the number in your authenticator app. HQ carries on by itself.",
+            None => "Approve the sign-in on your phone. HQ carries on by itself.",
+        };
+        Self::sign_in_card(
+            format!("{site} sign-in is waiting for you"),
+            question,
+            ("Send a new one", "Stop"),
+            why,
+            SignIn {
+                site: site.to_string(),
+                number: number.map(str::to_string),
+            },
+        )
+    }
+
+    /// The card left behind when a sign-in was not finished: it carries no number.
+    pub fn sign_in_unfinished(site: &str, why: &str) -> Self {
+        Self::sign_in_card(
+            format!("{site} sign-in was not finished"),
+            "Try the sign-in again?",
+            ("Try again", "Leave it"),
+            why,
+            SignIn {
+                site: site.to_string(),
+                number: None,
+            },
+        )
+    }
+
+    fn sign_in_card(
+        title: String,
+        question: &str,
+        (again, stop): (&str, &str),
+        why: &str,
+        sign_in: SignIn,
+    ) -> Self {
+        let option = |id: &str, label: &str| AskOption {
+            id: id.into(),
+            label: label.into(),
+            recommended: false,
+            description: None,
+            consequence: None,
+        };
+        let why: String = one_line(why).chars().take(MAX_WHY_CHARS).collect();
+        let context = format!("{why} Only approve a sign-in you expected.");
+        Self {
+            title: title.chars().take(MAX_TITLE_CHARS).collect(),
+            context: context.trim().to_string(),
+            task_id: None,
+            initiative_id: None,
+            urgency: Urgency::Now,
+            // Either option only asks a page again or gives up.
+            risk: Risk::R1,
+            questions: vec![AskQuestion {
+                id: "sign_in".into(),
+                header: "Sign-in".into(),
+                question: question.into(),
+                multi: false,
+                options: vec![option(SIGN_IN_AGAIN, again), option(SIGN_IN_STOP, stop)],
+                sign_in: Some(sign_in),
+            }],
+            default_after: None,
+            confidence: None,
+        }
     }
 
     /// See [`quick`].

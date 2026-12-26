@@ -1,5 +1,6 @@
 use super::*;
 use hq_agent::governance::{AskOwnerTool, OwnerApproval, TaintTracker};
+use hq_core::ask::AskSpec;
 use hq_core::types::ValueState;
 
 fn private_key_dir() {
@@ -298,4 +299,23 @@ async fn an_urgent_ask_with_a_serious_risk_still_gets_through_at_night() {
     mild["urgency"] = json!("now");
     let id = ask(&state, "t2", &mild).await;
     assert!(held_at(&state, &id, Some("21:00-07:00"), 23));
+}
+
+#[tokio::test]
+async fn a_sign_in_number_is_on_the_card_and_nowhere_else() {
+    let state = new_state();
+    let approval = OwnerApproval::new(Arc::new(state.db.clone()), "web:t1".to_string());
+    let spec = AskSpec::sign_in_waiting("Microsoft", Some("42"), "Azure login.");
+    let (ask, _, _) = AskOwnerTool::new(approval, TaintTracker::new())
+        .ask(&spec, Some(0))
+        .await
+        .unwrap();
+    let n = listed(&state, &ask.id);
+    assert!(!format!("{} {:?}", n.title, n.notice_words).contains("42"));
+    let card = n.metadata.ask.unwrap();
+    assert_eq!(card["sign_in"]["number"], "42");
+    assert_eq!(card["sign_in"]["site"], "Microsoft");
+    assert!(card["questions"][0].get("sign_in").is_none());
+    assert_eq!(card["quick"]["options"][0]["id"], "again");
+    assert!(!ask.title.contains("42") && !ask.context.contains("42"));
 }
