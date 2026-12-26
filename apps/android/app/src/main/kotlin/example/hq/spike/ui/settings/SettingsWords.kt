@@ -501,7 +501,6 @@ object SettingsWords {
                 countRow(w.s(R.string.settings_section_computers), host.arr("hosts")?.length() ?: 0, SettingsPage.Computers),
                 FactRow(w.s(R.string.settings_helper_safe_box), sandbox(w, host.text("sandbox_mode").orEmpty())),
                 FactRow(w.s(R.string.settings_helper_idle), host?.optInt("idle_reap_hours")?.let { if (it <= 0) w.s(R.string.sheet_never) else w.s(R.string.settings_hours_n, it) } ?: w.s(R.string.sheet_never)),
-                FactRow(w.s(R.string.settings_safety_say_yes), yesNo(w, host?.optBoolean("drive_new_watches") == true)),
                 FactRow(w.s(R.string.settings_helper_checkin), host?.optInt("driver_checkin_minutes")?.let { w.s(R.string.settings_minutes_n, it) } ?: w.s(R.string.settings_key_not_set)),
                 FactRow(w.s(R.string.settings_helper_budget), "${host?.optInt("driver_nudge_budget") ?: 0}"),
                 FactRow(w.s(R.string.settings_helper_no_progress), (host?.optInt("driver_no_progress_limit") ?: 0).let { n -> w.n(R.plurals.settings_no_progress_after, n, n) }, w.s(R.string.settings_helper_no_progress_text)),
