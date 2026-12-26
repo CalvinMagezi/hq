@@ -4,6 +4,7 @@ use super::{
     PrChecks, PrChecksAsk, PromptOutcome, PublishAsk, PublishOutcome, WorktreeBase, WorktreeInfo,
     WorktreeRemoved, WorktreeStatus,
 };
+use hq_core::grants::SandboxDelta;
 use hq_core::quota::LaneQuota;
 use serde::Serialize;
 use std::sync::Arc;
@@ -97,6 +98,9 @@ pub struct CommandRun {
     /// What the host is told about who started it and why (`spawned_by_kind`, `purpose`,
     /// `label`), shown by a window that lists the host's agents. Display only.
     pub meta: Vec<(String, String)>,
+    /// `Some`: the strict helper sandbox with these additions and the logins hidden, whatever
+    /// the host's configured profile is (`work_pass`). A host with no strict plan refuses.
+    pub confine: Option<SandboxDelta>,
 }
 
 /// One step of updating a host's own build (`host_update`). The host does the work and answers;

@@ -140,6 +140,7 @@ pub mod vault_reorg;
 pub mod vault_repair;
 pub mod wake;
 pub mod watcher;
+pub mod work_pass;
 pub mod write_policy;
 
 pub use external_runner::run_external_cli_harness_strict;

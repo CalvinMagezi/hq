@@ -40,7 +40,7 @@ const MAX_NAME_CHARS: usize = 60;
 /// What a caller HQ cannot name is told.
 const NO_DOOR: &str = "Screens are used through HQ's own server (its /mcp address), where the owner can approve you and take the control back. This connection is a local one, so it cannot use a screen.";
 
-fn one_line(text: &str, max: usize) -> String {
+pub(crate) fn one_line(text: &str, max: usize) -> String {
     let flat: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -55,7 +55,7 @@ fn one_line(text: &str, max: usize) -> String {
 }
 
 /// The caller in words, from what the gateway proved, never from what the caller sent.
-fn name_of(db: &Database, who: &str, args: &Value) -> String {
+pub(crate) fn name_of(db: &Database, who: &str, args: &Value) -> String {
     let named = |id: &str| one_line(id, MAX_NAME_CHARS);
     match actors::kind_of(who) {
         Some(Caller::Grant) => {

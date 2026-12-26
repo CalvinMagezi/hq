@@ -62,6 +62,8 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("computer_screen", Surfaces::Chat, computer_screen),
     // The same screen for outside agents, who ask the owner with a card of their own.
     spec("outside_screen", Surfaces::Mcp, outside_screen).db(),
+    // Outside agents only: HQ's own chat runs commands with `host_run`.
+    spec("work_pass", Surfaces::Mcp, work_pass).db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("test_browser", Surfaces::Mcp, test_browser).db(),
     spec("lockbox_request", Surfaces::Mcp, lockbox_request).db(),
@@ -149,6 +151,10 @@ fn look_at_image(s: &ToolServices) -> Tools {
 /// and nothing outside the owner's own chat may drive their computer.
 fn computer_screen(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::computer_screen::ComputerScreenTool)]
+}
+
+fn work_pass(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::work_pass::WorkPassTool::new(s.db()))]
 }
 
 fn outside_screen(s: &ToolServices) -> Tools {
