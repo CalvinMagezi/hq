@@ -26,7 +26,8 @@ lands in your main chat and on your phone. No model is called while it waits, so
 | `battery` | low battery, charger in or out | as it changes | the phone |
 
 A watch fires once unless you ask it to repeat (a site or passwords watch repeats). It ends after 30 days unless you say
-otherwise (180 at most, which is what a passwords watch gets), and HQ says when one ends without happening. "By Friday at 16:00" also tells you if it has not happened by then. A
+otherwise (180 at most, which is what a passwords watch gets), and HQ says when one ends without happening. A passwords watch needs a folder it can go
+through in one look (about half a minute): a larger one is refused, and one that grows too large is said. "By Friday at 16:00" also tells you if it has not happened by then. A
 page or site HQ could not check for a day is said once.
 
 A plain ring at a time is a [reminder](REMINDERS.md). Waiting for CI is `pr_watch`. A prompt the model runs on a schedule is a

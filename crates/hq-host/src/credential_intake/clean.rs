@@ -3,18 +3,19 @@
 //!
 //! HQ calls this only on the owner's signed yes, once it has seen that the Lockbox holds exactly this
 //! value (`hq_tools::lockbox::door::from_file`). The new text takes the old one's place in one step, so
-//! a crash leaves one or the other whole. No copy of the old file is kept.
+//! a crash leaves one or the other whole. No copy of the old file is kept. A value that may not be
+//! exactly the password stays: the Lockbox would then hold something else than the owner lost.
 
 use std::fs::File;
+use std::io::{Seek, Write};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use hq_core::credential_finder as finder;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
-use super::{changed, err, places, read};
+use super::{KEY, Opened, changed, err, places, read};
 use crate::proto::ErrorBody;
 
 const OWNER_WRITES: u32 = 0o200;
@@ -23,7 +24,7 @@ const OWNER_WRITES: u32 = 0o200;
 #[serde(deny_unknown_fields)]
 pub(super) struct Params {
     path: String,
-    /// SHA-256 of the file the look read.
+    /// What the look called this state of the file: a keyed hash.
     sha256: String,
     id: String,
     /// The Lockbox item that holds the value now.
@@ -50,6 +51,105 @@ fn replaceable(file: &File) -> Result<(), ErrorBody> {
     Ok(())
 }
 
+/// A new file beside the one it will replace. Gone again unless it took that place.
+struct Beside {
+    path: PathBuf,
+    kept: bool,
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        if !self.kept {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// An empty file with the mode, group, access list and tags of `old`. A Mac's own copying brings all of
+/// them along.
+#[cfg(target_vendor = "apple")]
+fn twin(_old: &File, real: &Path, at: &Path) -> std::io::Result<File> {
+    std::fs::copy(real, at)?;
+    let new = File::options().write(true).open(at)?;
+    new.set_len(0)?;
+    Ok(new)
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn twin(old: &File, _real: &Path, at: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let new = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(at)?;
+    let meta = old.metadata()?;
+    if new.metadata()?.gid() != meta.gid() {
+        std::os::unix::fs::fchown(&new, None, Some(meta.gid()))?;
+    }
+    new.set_permissions(meta.permissions())?;
+    copy_tags(old, &new)?;
+    Ok(new)
+}
+
+/// Extended attributes, an access list among them.
+#[cfg(not(target_vendor = "apple"))]
+fn copy_tags(old: &File, new: &File) -> std::io::Result<()> {
+    use rustix::fs::{XattrFlags, fgetxattr, flistxattr, fsetxattr};
+    const MOST: usize = 64 * 1024;
+    let mut names = vec![0; MOST];
+    let length = match flistxattr(old, &mut names[..]) {
+        // A file system without them.
+        Err(rustix::io::Errno::NOTSUP) => return Ok(()),
+        other => other?,
+    };
+    let mut value = vec![0; MOST];
+    for name in names[..length].split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        // The system sets these itself.
+        if name.starts_with(b"security.") || name.starts_with(b"trusted.") {
+            continue;
+        }
+        let length = fgetxattr(old, name, &mut value[..])?;
+        fsetxattr(new, name, &value[..length], XattrFlags::empty())?;
+    }
+    Ok(())
+}
+
+/// Puts `text` in the file's place. The whole of it is on disk before the file is looked at once more,
+/// so there is next to no time in which somebody's edit could be lost.
+fn replace(home: &Path, seen: &Opened, sha256: &str, text: &str) -> Result<(), ErrorBody> {
+    let unwritten = |_| err("io", "the file could not be written, so it is as it was");
+    let folder = seen.real.parent().ok_or_else(changed)?;
+    let mut beside = Beside {
+        path: folder.join(format!(".hqtmp-{:016x}", rand::random::<u64>())),
+        kept: false,
+    };
+    let mut new = twin(&seen.file, &seen.real, &beside.path).map_err(|_| {
+        err(
+            "not_changed",
+            "HQ cannot give a new file here the same group, access list and tags. Change it by hand",
+        )
+    })?;
+    new.rewind().map_err(unwritten)?;
+    new.write_all(text.as_bytes()).map_err(unwritten)?;
+    new.sync_all().map_err(unwritten)?;
+    // Somebody may have saved the file, or put another in its place, since the first look.
+    let now = read(home, &seen.real)?;
+    let same_file = |a: &File, b: &File| -> std::io::Result<bool> {
+        let (a, b) = (a.metadata()?, b.metadata()?);
+        Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
+    };
+    if now.sha256 != sha256 || !same_file(&seen.file, &now.file).unwrap_or(false) {
+        return Err(changed());
+    }
+    std::fs::rename(&beside.path, &seen.real).map_err(unwritten)?;
+    beside.kept = true;
+    if let Err(e) = File::open(folder).and_then(|f| f.sync_all()) {
+        eprintln!("hq host: a cleaned file's folder could not be flushed: {e}");
+    }
+    Ok(())
+}
+
 pub(super) fn clean(home: &Path, p: &Params) -> Result<Value, ErrorBody> {
     let marker =
         finder::marker(&p.item).ok_or_else(|| err("invalid_params", "that is no item's name"))?;
@@ -65,16 +165,16 @@ pub(super) fn clean(home: &Path, p: &Params) -> Result<Value, ErrorBody> {
         return Err(changed());
     }
     replaceable(&seen.file)?;
-    let out = finder::take_out(&seen.text, &p.id, &marker).ok_or_else(changed)?;
-    // Right before the new text goes in: somebody may have saved the file since.
-    if read(home, &seen.real)?.sha256 != p.sha256 {
-        return Err(changed());
-    }
-    hq_core::fs_atomic::write_atomic(&seen.real, out.text.as_bytes())
-        .map_err(|_| err("io", "the file could not be written, so it is as it was"))?;
+    let out = finder::take_out(&seen.text, &p.id, &marker, &KEY).map_err(|why| match why {
+        finder::NotTakenOut::Gone => changed(),
+        finder::NotTakenOut::Doubtful => err(
+            "doubtful",
+            "that value may be only part of the password, or hold more than it. Change it by hand",
+        ),
+    })?;
+    replace(home, &seen, &p.sha256, &out.text)?;
     Ok(json!({
         "path": seen.real.to_string_lossy(),
-        "sha256": hex::encode(Sha256::digest(&out.text)),
         "lines": out.lines,
         "left": out.left,
     }))
@@ -85,8 +185,8 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
+    use super::super::call_in;
     use super::super::tests::{home, look_at, planted};
-    use super::super::{call_in, read};
     use super::*;
 
     const NOTE: &str = "~/Documents/notes.md";
@@ -134,8 +234,6 @@ mod tests {
         assert_eq!(mode & 0o777, 0o640);
         let names = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
         assert_eq!(names, 1, "no copy stays");
-        let place = file.canonicalize().unwrap();
-        assert_eq!(done["sha256"], json!(read(&home, &place).unwrap().sha256));
         // The same call again finds another file than the one it was for.
         let again = call(&home, &ask(NOTE, &seen)).unwrap_err();
         assert_eq!(again.code, "changed");
@@ -174,5 +272,49 @@ mod tests {
 
         std::fs::write(&file, note() + "one more line\n").unwrap();
         refused(&home, NOTE, &ask(NOTE, &seen), "changed");
+
+        std::fs::write(&file, format!("Password: **{}**\n", planted())).unwrap();
+        let seen = look_at(&home, NOTE).unwrap();
+        refused(&home, NOTE, &ask(NOTE, &seen), "doubtful");
+    }
+
+    #[test]
+    fn an_edit_made_while_the_new_text_was_written_is_kept() {
+        let (_tmp, home, file) = with_note();
+        let place = file.canonicalize().unwrap();
+        let home = home.canonicalize().unwrap();
+        let seen = read(&home, &place).unwrap();
+        let edited = note() + "one more line\n";
+        std::fs::write(&file, &edited).unwrap();
+        let refused = replace(&home, &seen, &seen.sha256, "cleaned").unwrap_err();
+        assert_eq!(refused.code, "changed");
+        // Another file with the same words, as an editor saves it.
+        let seen = read(&home, &place).unwrap();
+        std::fs::write(home.join("Documents/new"), &edited).unwrap();
+        std::fs::rename(home.join("Documents/new"), &file).unwrap();
+        let refused = replace(&home, &seen, &seen.sha256, "cleaned").unwrap_err();
+        assert_eq!(refused.code, "changed");
+        assert!(std::fs::read_to_string(&file).unwrap() == edited);
+        let names = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
+        assert_eq!(names, 1, "nothing stays beside it");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tag_and_a_group_stay_on_the_file() {
+        use rustix::fs::{XattrFlags, getxattr, setxattr};
+        let (_tmp, home, file) = with_note();
+        let tagged = setxattr(&file, "user.color", b"green", XattrFlags::empty()).is_ok();
+        // Only root may give a file to a group it is not in.
+        let grouped = std::os::unix::fs::chown(&file, None, Some(1234)).is_ok();
+        let group = std::fs::metadata(&file).unwrap().gid();
+        call(&home, &ask(NOTE, &look_at(&home, NOTE).unwrap())).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().gid(), group);
+        assert!(!grouped || group == 1234);
+        if tagged {
+            let mut value = [0; 16];
+            let length = getxattr(&file, "user.color", &mut value[..]).unwrap();
+            assert_eq!(&value[..length], b"green");
+        }
     }
 }

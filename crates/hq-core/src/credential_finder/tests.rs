@@ -3,6 +3,19 @@ use rand::{Rng, RngCore, SeedableRng, rngs::StdRng};
 use std::time::{Duration, Instant};
 
 const ALICE: &str = "alice@example.com";
+const KEY: LookKey = [7; 32];
+
+fn look(text: &str) -> Vec<Finding> {
+    super::look(text, &KEY)
+}
+
+fn take<'a>(text: &'a str, id: &str) -> Option<Taken<'a>> {
+    super::take(text, id, &KEY)
+}
+
+fn take_out(text: &str, id: &str, marker: &str) -> Option<TakenOut> {
+    super::take_out(text, id, marker, &KEY).ok()
+}
 
 fn planted(parts: &[&str]) -> String {
     parts.concat()
@@ -479,11 +492,12 @@ fn a_value_that_may_not_be_exact_is_marked() {
         "Password: moonlight\"",
         "https://alice:p%40ss@example.com",
         "https://alice:moon@light@example.com",
+        "https://alice:moon@li/ght#1@example.com",
         r#"{"private_key":"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"}"#,
     ] {
         assert!(look(text)[0].doubtful, "{text}");
     }
-    assert!(!look("https://alice:moonlight@example.com/a@b")[0].doubtful);
+    assert!(!look("https://alice:moonlight@example.com/a?b#c")[0].doubtful);
 }
 
 #[test]
@@ -587,4 +601,178 @@ fn a_manual_or_a_template_is_not_likely_to_hold_a_password() {
     ]);
     assert!(spots(&key).iter().all(|s| s.likely && s.line == 1));
     assert!(!format!("{:?}", spots(&text)).contains(&real));
+}
+
+#[test]
+fn a_value_with_marks_around_it_or_cut_short_is_marked() {
+    let pem = planted(&["-----BEGIN ", "PRIVATE KEY-----"]);
+    let tail = "a1B2c3D4".repeat(5);
+    let marked = [
+        "Password: **hunter22**".to_string(),
+        "Password: _hunter22_".into(),
+        "Password: ==hunter22==".into(),
+        "**Password: hunter22**".into(),
+        "Password: <hunter22>".into(),
+        "Password: hunter22<br>".into(),
+        "Password: \u{201c}hunter22\u{201d}".into(),
+        "Password: \u{2018}hunter22\u{2019}".into(),
+        "Password: \u{2022}hunter22".into(),
+        "Password: hunter22\u{2026}".into(),
+        "Password: hunter22\u{200b}".into(),
+        "Password: hunter22,".into(),
+        "Password: hunter22.".into(),
+        "(password: hunter22)".into(),
+        "Password: hunter&amp;22".into(),
+        format!("key whsec_{tail}/zzTAIL99+x="),
+        format!("key sk-{tail}/more"),
+        format!("key sk-{tail}.more"),
+        format!("key {}EFGH4567ABCD", "AKIAABCD0123"),
+        format!("Authorization: Bearer {tail}%2Fmore"),
+        format!("{pem}\nAAAA\n"),
+    ];
+    for text in &marked {
+        let found = look(text);
+        assert!(!found.is_empty(), "{text}");
+        for finding in &found {
+            assert!(finding.doubtful, "{text}");
+            let out = super::take_out(text, &finding.id, "[in-hq-lockbox:acme]", &KEY);
+            assert_eq!(out.err(), Some(NotTakenOut::Doubtful), "{text}");
+        }
+    }
+    let whole = [
+        "Password: hunter22".to_string(),
+        "Password: hunter22!".into(),
+        "**Password:** hunter22".into(),
+        "Password: \x60**hunter22**\x60".into(),
+        "Password: aHVudGVyMjI=".into(),
+        "| User | Password |\n|---|---|\n| alice | hunter22 |\n".into(),
+        r#"{"password":"hunter22","user":"alice"}"#.into(),
+        format!("key sk-{tail}, then more"),
+        format!("the key is sk-{tail}."),
+        format!("OPENAI_API_KEY=sk-{tail}\n"),
+        format!("Authorization: Bearer {tail}"),
+        "https://alice:hunter22@example.com".into(),
+        format!("{pem}\nAAAA\n-----END PRIVATE KEY-----"),
+    ];
+    for text in &whole {
+        let found = look(text);
+        assert!(!found.is_empty(), "{text}");
+        assert!(found.iter().all(|f| !f.doubtful), "{text}");
+    }
+}
+
+#[test]
+fn another_password_that_begins_the_same_stays_whole() {
+    let value = planted(&["hunter", "22"]);
+    let text = format!("Password: '{value}'\nOther password: '{value}'s end'\n");
+    let found = look(&text);
+    let out = take_out(&text, &found[0].id, "[in-hq-lockbox:acme]").unwrap();
+    assert_eq!(out.lines, [1]);
+    assert_eq!(out.left, 1);
+    assert!(
+        out.text
+            .ends_with(&format!("Other password: '{value}'s end'\n"))
+    );
+}
+
+#[test]
+fn an_id_and_a_fingerprint_say_nothing_to_whoever_has_no_key() {
+    let text = "Password: hunter22\n";
+    let other: LookKey = [8; 32];
+    assert_eq!(
+        super::fingerprint(text, &KEY),
+        super::fingerprint(text, &KEY)
+    );
+    assert_ne!(
+        super::fingerprint(text, &KEY),
+        super::fingerprint(text, &other)
+    );
+    assert_ne!(
+        super::fingerprint(text, &KEY),
+        hex::encode(Sha256::digest(text))
+    );
+    assert_ne!(look(text)[0].id, super::look(text, &other)[0].id);
+}
+
+/// Every way of writing it down, with every password: what is called exact is exact.
+#[test]
+fn no_value_is_called_exact_when_it_is_not() {
+    let body = "a1B2c3D4".repeat(5);
+    let mut passwords: Vec<String> = [
+        "hunter22",
+        "Hunt3r!22",
+        "p@ssw0rd#1",
+        "aHVudGVyMjI=",
+        "22*hunter",
+        "hunter22*",
+        "_lead22",
+        "a;b2c3d4",
+        "a,b2c3d4",
+        "tick\x60 22ab",
+        "q'uote22",
+        "q\"uote22",
+        "back\\22ab",
+        "amp&22ab",
+        "a<b22cdef",
+        "par(22)ab",
+        "100%sure22",
+        "new:pass22",
+        "slash/22/ab",
+        "dot.22.ab",
+        "é22界☃ab",
+        "two words22",
+    ]
+    .map(String::from)
+    .to_vec();
+    passwords.extend(["sk-", "ghp_", "whsec_"].map(|start| format!("{start}{body}")));
+    // {} is the password.
+    let written = [
+        "Password: {}",
+        "Password: \x60{}\x60",
+        "Password: \"{}\"",
+        "Password: '{}'",
+        "**Password:** {}",
+        "**Password: {}**",
+        "Password: **{}**",
+        "Password: *{}*",
+        "Password: __{}__",
+        "Password: ~~{}~~",
+        "Password: =={}==",
+        "Password: {}, ask alice",
+        "Password: {}.",
+        "Password: {} (staging)",
+        "Password: {}; Pin: 12",
+        "Password: <code>{}</code>",
+        "| User | Password |\n|---|---|\n| al | {} |",
+        "| User | Password |\n|---|---|\n| al | **{}** |",
+        "{\"password\":\"{}\"}",
+        "password: {}",
+        "export DB_PASSWORD='{}'",
+        "login alice / password {}",
+        "Password:\n\n\x60\x60\x60\n{}\n\x60\x60\x60",
+        "postgres://al:{}@db.example.com/x",
+        "Authorization: Bearer {}",
+        "username,password\nal,{}\n",
+        "Password: [{}](x)",
+        "Password: \u{201c}{}\u{201d}",
+        "Password: \u{2018}{}\u{2019}",
+        "Password: \u{ab}{}\u{bb}",
+        "Password: \u{2022}{}",
+        "Password: {}\u{200b}",
+        "Password: {}\u{2026}",
+        "Password: ({})",
+        "Password: {}\\",
+    ];
+    let mut exact = 0;
+    for way in written {
+        for password in &passwords {
+            let text = way.replace("{}", password);
+            for finding in look(&text).iter().filter(|f| !f.doubtful) {
+                let value = take(&text, &finding.id).unwrap().value;
+                assert_eq!(value, password, "{way}");
+                exact += 1;
+            }
+        }
+    }
+    assert!(exact > 150, "{exact}");
 }

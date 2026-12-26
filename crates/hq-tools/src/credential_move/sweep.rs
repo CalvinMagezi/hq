@@ -4,7 +4,9 @@
 //! The computer goes through the folders itself (`hq_host`'s `credential_intake/sweep.rs`) and answers
 //! with paths, lines and counts. Nothing is moved or changed by it.
 
-use anyhow::{Result, anyhow};
+use std::collections::BTreeMap;
+
+use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -18,7 +20,11 @@ const MAX_SHOWN: usize = 60;
 
 #[derive(Deserialize)]
 pub(crate) struct Sweep {
-    pub files: Vec<File>,
+    files: Vec<File>,
+    /// Every file as a number for its place, with how many values it holds. Only when asked for, and
+    /// missing when they are too many to say.
+    #[serde(default)]
+    marks: Option<Vec<(String, u32)>>,
     #[serde(default)]
     total: usize,
     #[serde(default)]
@@ -28,6 +34,8 @@ pub(crate) struct Sweep {
     #[serde(default)]
     unread: usize,
     #[serde(default)]
+    away: usize,
+    #[serde(default)]
     too_large: usize,
     #[serde(default)]
     env_files: Vec<String>,
@@ -35,16 +43,14 @@ pub(crate) struct Sweep {
     env_total: usize,
     /// Whether every folder was gone through in the time there is.
     #[serde(default)]
-    pub finished: bool,
+    finished: bool,
     #[serde(default)]
     exposure_checked: bool,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct File {
-    pub path: String,
-    #[serde(default)]
-    pub count: u32,
+struct File {
+    path: String,
     #[serde(default)]
     lines: Vec<u64>,
     #[serde(default)]
@@ -53,16 +59,38 @@ pub(crate) struct File {
     note: bool,
 }
 
-/// Goes through `folders` on one computer. Blocks for up to a minute.
-pub(crate) fn on(host: &Host, folders: &[String]) -> Result<Sweep> {
+/// What a watch compares: every file that holds one, by its mark, and whether the whole folder was gone
+/// through. Blocks for up to a minute.
+pub(crate) fn marks(host: &Host, folder: &str) -> Result<(BTreeMap<u64, u32>, bool)> {
     let ask = |method: &str, params: Value| host.credential(method, &params);
-    sweep(host.name(), &ask, folders)
+    let seen = asked(
+        host.name(),
+        &ask,
+        json!({ "folders": [folder], "marks": true }),
+    )?;
+    let Some(marks) = seen.marks else {
+        bail!("too many files there hold a password to watch them all; choose a smaller folder");
+    };
+    let mark = |(mark, count): (String, u32)| {
+        let mark = u64::from_str_radix(&mark, 16);
+        mark.map(|m| (m, count))
+            .map_err(|_| unreadable(host.name()))
+    };
+    let marks: Result<_> = marks.into_iter().map(mark).collect();
+    Ok((marks?, seen.finished))
 }
 
 pub(super) fn sweep(name: &str, ask: &Ask<'_>, folders: &[String]) -> Result<Sweep> {
-    let seen =
-        ask(SWEEP, json!({ "folders": folders })).map_err(|e: AgentHostError| failed(name, &e))?;
-    serde_json::from_value(seen).map_err(|_| anyhow!("{name} answered in a way HQ cannot read"))
+    asked(name, ask, json!({ "folders": folders }))
+}
+
+fn asked(name: &str, ask: &Ask<'_>, params: Value) -> Result<Sweep> {
+    let seen = ask(SWEEP, params).map_err(|e: AgentHostError| failed(name, &e))?;
+    serde_json::from_value(seen).map_err(|_| unreadable(name))
+}
+
+fn unreadable(name: &str) -> anyhow::Error {
+    anyhow!("{name} answered in a way HQ cannot read")
 }
 
 /// A path as the chat may read it: whoever made a file chose its name.
@@ -104,6 +132,10 @@ impl Sweep {
         say(
             self.unread,
             "files or folders could not be opened (permissions, or a macOS privacy setting for hq).",
+        );
+        say(
+            self.away,
+            "files are only in a cloud folder and not on that computer, and were not fetched.",
         );
         say(
             self.env_total,

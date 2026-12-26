@@ -5,8 +5,8 @@ use crate::lockbox::{logins, test_logins};
 use hq_core::credential_finder as finder;
 use hq_db::value_items;
 use hq_lockbox::{Access, field, installed};
-use sha2::{Digest, Sha256};
 
+const KEY: finder::LookKey = [7; 32];
 const SITE: &str = "https://app.example.com";
 const PATH: &str = "/home/alice/notes.md";
 
@@ -20,19 +20,19 @@ struct Computer {
 impl Computer {
     fn answer(&self, method: &str, p: &Value) -> std::result::Result<Value, AgentHostError> {
         let text = self.file.lock().unwrap().clone();
-        let sha256 = hex::encode(Sha256::digest(&text));
+        let sha256 = finder::fingerprint(&text, &KEY);
         if method == LOOK {
             return Ok(json!({ "path": PATH, "sha256": sha256,
-                "findings": finder::look(&text), "accounts": finder::accounts(&text) }));
+                "findings": finder::look(&text, &KEY), "accounts": finder::accounts(&text) }));
         }
         if method == CLEAN {
             let mark = finder::marker(p["item"].as_str().unwrap()).unwrap();
-            let out = finder::take_out(&text, p["id"].as_str().unwrap(), &mark).unwrap();
+            let out = finder::take_out(&text, p["id"].as_str().unwrap(), &mark, &KEY).unwrap();
             assert_eq!(p["sha256"], json!(sha256));
             *self.file.lock().unwrap() = out.text;
             return Ok(json!({ "path": PATH, "lines": out.lines, "left": out.left }));
         }
-        let taken = finder::take(&text, p["id"].as_str().unwrap());
+        let taken = finder::take(&text, p["id"].as_str().unwrap(), &KEY);
         match taken.filter(|_| p["sha256"] == json!(sha256)) {
             Some(t) => {
                 *self.taken.lock().unwrap() += 1;
@@ -523,4 +523,16 @@ async fn in_the_owners_chat_a_move_still_waits_for_a_card() {
     assert!(body.starts_with("HQ asks to take the value"), "{body}");
     r.approve(0);
     assert_eq!(run().await.unwrap()["status"], "saved");
+}
+
+#[test]
+fn in_hqs_own_chat_it_is_for_a_turn_the_owner_typed() {
+    use hq_core::self_management::{Provenance, is_withheld};
+    let db = Arc::new(Database::open_memory().unwrap());
+    assert!(LockboxFromFileTool::for_chat(db.clone()).requires_live_user_turn());
+    assert!(!LockboxFromFileTool::new(db).requires_live_user_turn());
+    for turn in [Provenance::Ask, Provenance::Automated, Provenance::SubAgent] {
+        assert!(is_withheld(TOOL, turn), "{turn:?}");
+    }
+    assert!(scans(&json!({ "action": "sweep" })) && !scans(&json!({ "action": "look" })));
 }

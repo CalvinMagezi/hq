@@ -17,6 +17,7 @@ const MIN_VALUE_CHARS: usize = 4;
 const MAX_DISPLAY_BYTES: usize = 512;
 const MAX_ACCOUNTS: usize = 100;
 const PEM_START: &str = "-----BEGIN";
+const PEM_END: &str = "-----END";
 
 const EMAIL: &str =
     r"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}";
@@ -113,7 +114,8 @@ pub struct Finding {
     pub accounts: Vec<Account>,
     /// Whether the declaration applies to multiple distinct accounts.
     pub shared: bool,
-    /// The value holds a space, a quote or an escape, or ends early: it may not be the password exactly.
+    /// The value holds a space, a quote or an escape, has marks around it or ends early: it may not be
+    /// the password exactly.
     pub doubtful: bool,
     wire: Option<Value>,
 }
@@ -218,14 +220,32 @@ struct Scan<'a> {
     escaped_value: bool,
 }
 
+/// A secret of whoever looks, kept from everybody who hears what was found. Without it an ID, or a
+/// hash of a file, would let them try guesses for the one part of the file they were not shown.
+pub type LookKey = [u8; 32];
+
+/// What a text is told apart by, without saying anything about it to somebody without `key`.
+pub fn fingerprint(text: &str, key: &LookKey) -> String {
+    hex::encode(keyed(text, key))
+}
+
+fn keyed(text: &str, key: &LookKey) -> [u8; 32] {
+    let inner = Sha256::new()
+        .chain_update(key)
+        .chain_update(text)
+        .finalize();
+    let outer = Sha256::new().chain_update(key).chain_update(inner);
+    outer.finalize().into()
+}
+
 /// Find values in source order, returning only masked descriptions.
-pub fn look(text: &str) -> Vec<Finding> {
+pub fn look(text: &str, key: &LookKey) -> Vec<Finding> {
     let scan = scan(text);
     if scan.hits.is_empty() {
         return Vec::new();
     }
     let guard = Guard::new(text, &scan);
-    let Some(ids) = Ids::new(text, &guard) else {
+    let Some(ids) = Ids::new(text, &guard, key) else {
         return Vec::new();
     };
     let mut masked = vec![None; scan.lines.len()];
@@ -297,17 +317,13 @@ pub fn accounts(text: &str) -> Vec<Account> {
 }
 
 /// Resolve an ID against the exact text that produced it.
-pub fn take<'a>(text: &'a str, id: &str) -> Option<Taken<'a>> {
+pub fn take<'a>(text: &'a str, id: &str, key: &LookKey) -> Option<Taken<'a>> {
     let scan = scan(text);
-    let guard = Guard::new(text, &scan);
-    let ids = Ids::new(text, &guard)?;
-    scan.hits
-        .iter()
-        .find(|hit| ids.get(hit, scan.line_at(hit.span.start)) == id)
-        .map(|hit| Taken {
-            value: &text[hit.span.clone()],
-            span: hit.span.clone(),
-        })
+    let hit = scan.hit(text, id, key)?;
+    Some(Taken {
+        value: &text[hit.span.clone()],
+        span: hit.span.clone(),
+    })
 }
 
 /// One credential in a text, for code that goes through many files and must not show it.
@@ -399,15 +415,33 @@ pub struct TakenOut {
     pub left: usize,
 }
 
+/// Why nothing was taken out.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotTakenOut {
+    /// The text holds no such credential.
+    Gone,
+    /// The value may be only part of the password, or hold more than it.
+    Doubtful,
+}
+
 /// Puts `marker` in place of the credential behind `id`, and of every other credential in the text
-/// with the same value. `None` when the text holds no such credential.
-pub fn take_out(text: &str, id: &str, marker: &str) -> Option<TakenOut> {
-    let value = take(text, id)?.value;
+/// with the same value. One that may not be exactly the password is never touched.
+pub fn take_out(
+    text: &str,
+    id: &str,
+    marker: &str,
+    key: &LookKey,
+) -> Result<TakenOut, NotTakenOut> {
     let scan = scan(text);
+    let named = scan.hit(text, id, key).ok_or(NotTakenOut::Gone)?;
+    if is_doubtful(text, named) {
+        return Err(NotTakenOut::Doubtful);
+    }
+    let value = &text[named.span.clone()];
     let mut out = String::with_capacity(text.len());
     let (mut lines, mut left, mut done) = (Vec::new(), 0, 0);
     for hit in &scan.hits {
-        if &text[hit.span.clone()] != value {
+        if &text[hit.span.clone()] != value || is_doubtful(text, hit) {
             continue;
         }
         let before = &text[done..hit.span.start];
@@ -420,7 +454,7 @@ pub fn take_out(text: &str, id: &str, marker: &str) -> Option<TakenOut> {
     left += text[done..].matches(value).count();
     out.push_str(&text[done..]);
     lines.dedup();
-    Some(TakenOut {
+    Ok(TakenOut {
         text: out,
         lines,
         left,
@@ -428,6 +462,14 @@ pub fn take_out(text: &str, id: &str, marker: &str) -> Option<TakenOut> {
 }
 
 impl Scan<'_> {
+    fn hit(&self, text: &str, id: &str, key: &LookKey) -> Option<&Hit> {
+        let guard = Guard::new(text, self);
+        let ids = Ids::new(text, &guard, key)?;
+        self.hits
+            .iter()
+            .find(|hit| ids.get(hit, self.line_at(hit.span.start)) == id)
+    }
+
     fn line_at(&self, offset: usize) -> usize {
         self.lines.partition_point(|line| line.start <= offset) - 1
     }
@@ -528,8 +570,8 @@ fn stands_alone(text: &str, address: Range<usize>) -> bool {
 fn goes_on(text: &str, hit: &Hit) -> bool {
     let rest = &text[hit.span.end..];
     if hit.kind == Kind::UrlPassword {
-        // The first @ may be part of the password.
-        let end = rest.find(|c: char| c.is_whitespace() || "/?#\"'<>".contains(c));
+        // The first @ may be part of the password, and so may a / or # after it.
+        let end = rest.find(|c: char| c.is_whitespace() || "\"'<>".contains(c));
         return rest[..end.unwrap_or(rest.len())].matches('@').count() > 1;
     }
     let behind = rest.trim_start_matches(['\'', '"', '\x60']);
@@ -540,6 +582,56 @@ fn goes_on(text: &str, hit: &Hit) -> bool {
             .is_some_and(|c| !c.is_whitespace() && !",;.|)]}*".contains(c))
 }
 
+const QUOTES: &[char] = &['"', '\'', '\x60'];
+/// What a note, a page or a sentence puts around a word, and a password seldom begins with.
+const OPENS: &[char] = &['*', '_', '~', '=', '<', '>', '(', '[', '{', '|'];
+/// The same at its end. A key may end in `=`, so that says nothing alone.
+const CLOSES: &[char] = &[
+    '*', '_', '~', '<', '>', ')', ']', '}', '|', ',', ';', '.', ':',
+];
+/// A page's own way to write a sign.
+const ESCAPED_SIGNS: &[&str] = &["&amp;", "&lt;", "&gt;", "&quot;", "&#", "<br", "</"];
+
+/// Whether what stands around the value, or marks at its own ends, say that it was not read whole or
+/// was read with something that is no part of it. In quotes of its own it was read whole.
+fn is_ragged(text: &str, hit: &Hit) -> bool {
+    let value = &text[hit.span.clone()];
+    if hit.kind == Kind::PrivateKey {
+        return !value.contains(PEM_END);
+    }
+    let before = text[..hit.span.start].chars().next_back();
+    let rest = &text[hit.span.end..];
+    let after = rest.chars().next();
+    if let Some(quote) = before.filter(|c| after == Some(*c) && QUOTES.contains(c)) {
+        // One more of them further on: the first may be a sign of the password.
+        let behind = rest[1..].lines().next().unwrap_or_default();
+        return behind.matches(quote).count() % 2 == 1;
+    }
+    // Curly quotes, bullets, an ellipsis, a space nobody sees.
+    let typeset = |c: char| !c.is_ascii() && !c.is_alphanumeric();
+    let decorated = value.starts_with(OPENS)
+        || value.ends_with(CLOSES)
+        || value.starts_with(typeset)
+        || value.ends_with(typeset)
+        || ESCAPED_SIGNS.iter().any(|sign| value.contains(sign));
+    // The ends of a password in an address are its own signs.
+    if decorated || hit.kind == Kind::UrlPassword {
+        return decorated;
+    }
+    let begins = before
+        .is_none_or(|c| c.is_whitespace() || QUOTES.contains(&c) || "([{<>|=:,;*".contains(c));
+    let ends = match after {
+        None => true,
+        // The end of a sentence or of an entry, and not the middle of a longer key.
+        Some(',' | ';' | '.') => rest[1..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || QUOTES.contains(&c)),
+        Some(c) => c.is_whitespace() || QUOTES.contains(&c) || ")]}>|<*".contains(c),
+    };
+    !(begins && ends)
+}
+
 /// Whether the value may not be the password exactly.
 fn is_doubtful(text: &str, hit: &Hit) -> bool {
     let value = &text[hit.span.clone()];
@@ -548,7 +640,7 @@ fn is_doubtful(text: &str, hit: &Hit) -> bool {
         Kind::UrlPassword => c == '%' || c == '\\',
         _ => c.is_whitespace() || "\\\"'\x60".contains(c),
     };
-    value.contains(odd) || goes_on(text, hit)
+    value.contains(odd) || goes_on(text, hit) || is_ragged(text, hit)
 }
 
 fn push_mask(parts: &mut Vec<String>) {
@@ -702,7 +794,7 @@ struct Ids {
 }
 
 impl Ids {
-    fn new(text: &str, guard: &Guard<'_>) -> Option<Self> {
+    fn new(text: &str, guard: &Guard<'_>, key: &LookKey) -> Option<Self> {
         const HEX: &str = "0123456789abcdef";
         let needs_alternate = guard
             .prefixes
@@ -726,7 +818,7 @@ impl Ids {
             None
         };
         Some(Self {
-            text_hash: Sha256::digest(text).into(),
+            text_hash: keyed(text, key),
             alternate,
         })
     }

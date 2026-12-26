@@ -41,7 +41,7 @@ pub(crate) struct Move {
     pub sha256: String,
     pub id: String,
     pub line: u64,
-    /// The value may hold a note or an escape too.
+    /// The value may hold a note, marks or an escape too, or miss its end.
     pub doubtful: bool,
     pub target: LockboxTarget,
     /// For each of the target's items, in order.
@@ -112,14 +112,15 @@ impl Move {
         };
         let doubtful = if self.doubtful {
             " The value there may not be the password exactly: it holds a space, a quote or an \
-             escape, or ends early, so part of it may be a note."
+             escape, has marks such as * around it, or ends early, so part of it may be a note or \
+             missing. HQ will not take it out of the file later."
         } else {
             ""
         };
         format!(
             "{} take the value on line {} of {} on {} and keep it in the Lockbox as: {}. \
-             {use_of} {}.{doubtful} It never sees the value. The file stays as it is, with the value \
-             still in it. The reason given: \"{reason}\". If you did not ask for this, dismiss it.",
+             {use_of} {}. It never sees the value. The file stays as it is, with the value \
+             still in it.{doubtful} The reason given: \"{reason}\". If you did not ask for this, dismiss it.",
             asks(who),
             self.line,
             self.path,

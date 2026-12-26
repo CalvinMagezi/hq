@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 use hq_core::credential_finder as finder;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{MAX_BYTES, err, places, read};
 use crate::proto::ErrorBody;
@@ -26,6 +27,7 @@ use crate::proto::ErrorBody;
 const WALK_FOR: Duration = Duration::from_secs(30);
 const GIT_FOR: Duration = Duration::from_secs(8);
 const TRANSCRIPTS_FOR: Duration = Duration::from_secs(12);
+const COMPARE_FOR: Duration = Duration::from_secs(3);
 const MAX_FOLDERS: usize = 10;
 /// Files the answer names, and lines of each. The answer is one line on the control socket.
 const MAX_FILES: usize = 200;
@@ -33,6 +35,13 @@ const MAX_LINES: usize = 10;
 const MAX_ENV_FILES: usize = 50;
 /// A shorter value stands in a transcript by chance.
 const MIN_TRACED_CHARS: usize = 8;
+/// Values looked for in transcripts. More than this are not the owner's own.
+const MAX_TRACED: usize = 5_000;
+/// Files the short list for a watch has room for.
+const MAX_MARKS: usize = 10_000;
+const MARK_BYTES: usize = 8;
+/// Stands in a path where the file's own name holds the value.
+const HIDDEN: &str = "[hidden]";
 const CHUNK: usize = 1024 * 1024;
 
 /// Kinds of files people, agents and programs write logins in.
@@ -86,6 +95,9 @@ const SYNCED: &[&str] = &[
 #[serde(deny_unknown_fields)]
 pub(super) struct Params {
     folders: Vec<String>,
+    /// Also a mark and a count for every file, for a watch that compares two looks.
+    #[serde(default)]
+    marks: bool,
 }
 
 /// Why a value has to be changed where it is used, also once it is out of the file.
@@ -113,6 +125,8 @@ struct Found {
     lines: Vec<usize>,
     likely: usize,
     exposed: BTreeSet<Exposed>,
+    /// The path to say, when the real one holds a value.
+    said: Option<String>,
 }
 
 #[derive(Default)]
@@ -123,6 +137,8 @@ struct Walk {
     env_files: Vec<PathBuf>,
     read: usize,
     unread: usize,
+    /// Files a cloud folder keeps elsewhere. Reading one would fetch it.
+    away: usize,
     /// Files where only ordinary words stand behind a label such as `password`.
     maybe: usize,
     too_large: usize,
@@ -165,6 +181,30 @@ fn is_env_file(name: &str) -> bool {
     (name == ".env" || name.starts_with(".env.")) && !sample.iter().any(|end| name.ends_with(end))
 }
 
+/// Whether the file's bytes are not on this computer, as with "Optimize Mac Storage".
+#[cfg(target_os = "macos")]
+fn is_away(meta: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    const SF_DATALESS: u32 = 0x4000_0000;
+    meta.st_flags() & SF_DATALESS != 0
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_away(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// The path without any of the file's own values, if it holds one.
+fn without_values<'a>(path: &Path, values: impl Iterator<Item = &'a str>) -> Option<String> {
+    let real = path.to_string_lossy();
+    let mut values: Vec<&str> = values.filter(|v| real.contains(v)).collect();
+    values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    let said = values
+        .iter()
+        .fold(real.to_string(), |said, v| said.replace(v, HIDDEN));
+    (!values.is_empty()).then_some(said)
+}
+
 impl Walk {
     fn folder(&mut self, home: &Path, root: PathBuf, until: Instant) {
         let mut waiting = vec![root];
@@ -203,7 +243,12 @@ impl Walk {
         if places::allowed(home, &path).is_err() {
             return;
         }
-        if path.metadata().is_ok_and(|m| m.len() > MAX_BYTES) {
+        let meta = path.metadata();
+        if meta.as_ref().is_ok_and(is_away) {
+            self.away += 1;
+            return;
+        }
+        if meta.is_ok_and(|m| m.len() > MAX_BYTES) {
             self.too_large += 1;
             return;
         }
@@ -237,6 +282,7 @@ impl Walk {
             lines,
             likely: likely.len(),
             exposed: BTreeSet::new(),
+            said: without_values(&path, spots.iter().map(|s| s.value)),
         };
         self.found.insert(path, found);
     }
@@ -258,17 +304,22 @@ impl Walk {
                     .push(path.clone());
             }
         }
+        let mut all_asked = true;
         for (folder, files) in by_folder {
             if Instant::now() >= until {
                 return false;
             }
-            for path in kept_in_git(&folder, &files) {
+            let Some(kept) = kept_in_git(&folder, &files) else {
+                all_asked = false;
+                continue;
+            };
+            for path in kept {
                 if let Some(found) = self.found.get_mut(&path) {
                     found.exposed.insert(Exposed::Git);
                 }
             }
         }
-        true
+        all_asked
     }
 
     /// Marks the files whose value also stands in what an agent kept of a session: then a model's
@@ -277,15 +328,26 @@ impl Walk {
         if self.values.is_empty() {
             return true;
         }
-        let longest = self.values.keys().map(Vec::len).max().unwrap_or_default();
+        if self.values.len() > MAX_TRACED {
+            return false;
+        }
+        // A transcript is JSON, and tools quote JSON in it once more, so a sign may stand behind
+        // backslashes.
+        let mut written: HashMap<String, &[u8]> = HashMap::new();
+        for value in self.values.keys() {
+            let Ok(text) = std::str::from_utf8(value) else {
+                continue;
+            };
+            let once = in_json(text);
+            for form in [in_json(&once), once, text.to_string()] {
+                written.insert(form, value);
+            }
+        }
+        let longest = written.keys().map(String::len).max().unwrap_or_default();
         // The longest first: where one value begins another, the whole of it is what stands there.
-        let mut any: Vec<&str> = self
-            .values
-            .keys()
-            .filter_map(|v| std::str::from_utf8(v).ok())
-            .collect();
+        let mut any: Vec<&String> = written.keys().collect();
         any.sort_by_key(|v| std::cmp::Reverse(v.len()));
-        let any: Vec<String> = any.into_iter().map(regex::escape).collect();
+        let any: Vec<String> = any.into_iter().map(|v| regex::escape(v)).collect();
         let Ok(any) = regex::bytes::RegexBuilder::new(&any.join("|"))
             .size_limit(64 * 1024 * 1024)
             .build()
@@ -294,7 +356,10 @@ impl Walk {
         };
         let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
         let mut all_read = true;
-        for path in transcripts(home) {
+        let compare_until = until + COMPARE_FOR;
+        let (paths, all_listed) = transcripts(home, until);
+        all_read &= all_listed;
+        for path in paths {
             let done = File::open(&path).is_ok_and(|mut file| {
                 let mut buffer = Vec::with_capacity(CHUNK + longest);
                 loop {
@@ -316,14 +381,24 @@ impl Walk {
             all_read &= done;
         }
         let holds = |whole: &[u8], part: &[u8]| whole.windows(part.len()).any(|w| w == part);
-        for (value, files) in &self.values {
-            if !seen.iter().any(|s| holds(s, value)) {
+        let mut said: BTreeSet<&[u8]> = BTreeSet::new();
+        for (form, value) in &written {
+            if said.contains(value) {
                 continue;
             }
-            for path in files {
-                if let Some(found) = self.found.get_mut(path) {
-                    found.exposed.insert(Exposed::Transcript);
-                }
+            // Most stand there alone. Only the others are looked for inside longer ones.
+            let form = form.as_bytes();
+            if seen.contains(form) || seen.iter().any(|s| s.len() > form.len() && holds(s, form)) {
+                said.insert(value);
+            }
+            if Instant::now() >= compare_until {
+                all_read = false;
+                break;
+            }
+        }
+        for path in said.iter().filter_map(|v| self.values.get(*v)).flatten() {
+            if let Some(found) = self.found.get_mut(path) {
+                found.exposed.insert(Exposed::Transcript);
             }
         }
         all_read
@@ -352,34 +427,42 @@ fn is_synced(path: &Path, home: &Path) -> bool {
         })
 }
 
-/// Those of `files` in `folder` that git keeps, so older versions hold what they held.
-fn kept_in_git(folder: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+/// A text as it stands between the quotes of a JSON string.
+fn in_json(text: &str) -> String {
+    let quoted = Value::from(text).to_string();
+    quoted[1..quoted.len() - 1].to_string()
+}
+
+/// Those of `files` in `folder` that git keeps, so older versions hold what they held. `None` when git
+/// could not say.
+fn kept_in_git(folder: &Path, files: &[PathBuf]) -> Option<Vec<PathBuf>> {
     let in_a_repository = folder.ancestors().any(|at| at.join(".git").exists());
     if !in_a_repository {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let Some(mut git) = crate::host_git::command(folder) else {
-        return Vec::new();
-    };
+    let mut git = crate::host_git::command(folder)?;
     git.arg("--literal-pathspecs")
         .args(["ls-files", "-z", "--"]);
     git.args(files.iter().filter_map(|f| f.file_name()));
-    let Ok(out) = git.output() else {
-        return Vec::new();
-    };
+    let out = git.output().ok().filter(|out| out.status.success())?;
     let kept: BTreeSet<&[u8]> = out.stdout.split(|b| *b == 0).collect();
     let is_kept = |f: &&PathBuf| {
         f.file_name()
             .is_some_and(|name| kept.contains(name.as_encoded_bytes()))
     };
-    files.iter().filter(is_kept).cloned().collect()
+    Some(files.iter().filter(is_kept).cloned().collect())
 }
 
-/// Every transcript, newest first.
-fn transcripts(home: &Path) -> Vec<PathBuf> {
+/// Every transcript, newest first, and whether the time was enough to list them all.
+fn transcripts(home: &Path, until: Instant) -> (Vec<PathBuf>, bool) {
     let mut waiting: Vec<PathBuf> = TRANSCRIPTS.iter().map(|at| home.join(at)).collect();
     let mut out: Vec<(SystemTime, PathBuf)> = Vec::new();
+    let mut all = true;
     while let Some(at) = waiting.pop() {
+        if Instant::now() >= until {
+            all = false;
+            break;
+        }
         for entry in std::fs::read_dir(at).into_iter().flatten().flatten() {
             let Ok(kind) = entry.file_type() else {
                 continue;
@@ -394,7 +477,7 @@ fn transcripts(home: &Path) -> Vec<PathBuf> {
         }
     }
     out.sort_by(|a, b| b.cmp(a));
-    out.into_iter().map(|(_, path)| path).collect()
+    (out.into_iter().map(|(_, path)| path).collect(), all)
 }
 
 pub(super) fn sweep(home: &Path, p: &Params) -> Result<Value, ErrorBody> {
@@ -422,7 +505,22 @@ pub(super) fn sweep(home: &Path, p: &Params) -> Result<Value, ErrorBody> {
     }
     let marked = walk.mark(home, Instant::now() + GIT_FOR);
     let traced = walk.trace(home, Instant::now() + TRANSCRIPTS_FOR) && marked;
-    Ok(answer(walk, traced))
+    let marks = p.marks.then(|| marks(&walk));
+    let mut said = answer(walk, traced);
+    if let Some(marks) = marks {
+        said["marks"] = json!(marks);
+    }
+    Ok(said)
+}
+
+/// Every file as a number made of its place, with how many values it holds. None at all when they are
+/// too many for one answer: part of a list would make a watch take old files for new ones.
+fn marks(walk: &Walk) -> Option<Vec<(String, usize)>> {
+    let mark = |path: &Path| {
+        hex::encode(&Sha256::digest(path.as_os_str().as_encoded_bytes())[..MARK_BYTES])
+    };
+    let all = walk.found.iter().map(|(path, f)| (mark(path), f.likely));
+    (walk.found.len() <= MAX_MARKS).then(|| all.collect())
 }
 
 fn answer(mut walk: Walk, traced: bool) -> Value {
@@ -435,11 +533,12 @@ fn answer(mut walk: Walk, traced: bool) -> Value {
         .iter()
         .map(|(path, found)| {
             json!({
-                "path": path.to_string_lossy(),
+                "path": found.said.clone().unwrap_or_else(|| path.to_string_lossy().into()),
                 "count": found.likely,
                 "lines": found.lines.iter().take(MAX_LINES).collect::<Vec<_>>(),
                 "exposed": found.exposed.iter().map(|e| e.word()).collect::<Vec<_>>(),
-                "note": places::is_note(path),
+                // One whose name is not said cannot be asked for by it.
+                "note": places::is_note(path) && found.said.is_none(),
             })
         })
         .collect();
@@ -453,6 +552,7 @@ fn answer(mut walk: Walk, traced: bool) -> Value {
         "read": walk.read,
         "maybe": walk.maybe,
         "unread": walk.unread,
+        "away": walk.away,
         "too_large": walk.too_large,
         "env_files": env_shown,
         "env_total": env_files,
@@ -537,6 +637,74 @@ mod tests {
             .map(|f| &f["note"])
             .collect();
         assert_eq!(notes, [&json!(true), &json!(false)]);
+    }
+
+    #[test]
+    fn a_name_that_holds_the_value_is_not_said() {
+        let (_tmp, home) = home();
+        write(&home, &format!("Documents/wifi {}.md", planted()), &note());
+        let seen = sweep_of(&home, &["~"]);
+        assert!(!seen.to_string().contains(&planted()));
+        let path = seen["files"][0]["path"].as_str().unwrap();
+        assert!(path.ends_with("Documents/wifi [hidden].md"), "{path}");
+        assert_eq!(seen["files"][0]["note"], false);
+    }
+
+    #[test]
+    fn a_watch_hears_of_every_file_and_nothing_of_its_name() {
+        let (_tmp, home) = home();
+        for n in 0..MAX_FILES + 5 {
+            write(&home, &format!("Documents/n{n}.md"), &note());
+        }
+        let asked = |marks| json!({ "folders": ["~"], "marks": marks });
+        let call = |marks| call_in(&home, "host.credential_sweep", &asked(marks)).unwrap();
+        let seen = call(true);
+        assert_eq!(seen["files"].as_array().unwrap().len(), MAX_FILES);
+        let marks: BTreeSet<String> = seen["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m[0].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(marks.len(), MAX_FILES + 5);
+        assert!(marks.iter().all(|m| m.len() == 2 * MARK_BYTES));
+        assert!(call(false).get("marks").is_none());
+    }
+
+    #[test]
+    fn git_that_cannot_answer_is_not_taken_for_a_no() {
+        let (_tmp, home) = home();
+        write(&home, "repo/kept.md", &note());
+        write(&home, "repo/.git/HEAD", "nothing git can read");
+        assert_eq!(sweep_of(&home, &["~"])["exposure_checked"], false);
+    }
+
+    #[test]
+    fn a_value_with_a_quote_in_it_is_found_in_a_transcript() {
+        let (_tmp, home) = home();
+        let value = ["br\"avo\\", "4567"].concat();
+        write(&home, "Documents/a.md", &format!("Password: `{value}`\n"));
+        let line = json!({ "text": format!("it is {value}") }).to_string();
+        write(&home, ".claude/projects/-app/one.jsonl", &line);
+        let found = files(&home, &sweep_of(&home, &["~/Documents"]));
+        assert_eq!(found["Documents/a.md"], ["transcript"]);
+    }
+
+    #[test]
+    fn many_values_in_one_file_do_not_hold_the_host_up() {
+        let (_tmp, home) = home();
+        let many = |n: usize| -> String {
+            let line = |i| format!("Password: brav{i:05}x{}\n", i * 7);
+            (0..n).map(line).collect()
+        };
+        write(&home, "Documents/a.md", &many(MAX_TRACED - 1));
+        write(&home, ".claude/projects/-app/one.jsonl", &many(MAX_TRACED));
+        let began = Instant::now();
+        sweep_of(&home, &["~/Documents"]);
+        assert!(began.elapsed() < Duration::from_secs(40));
+        write(&home, "Documents/a.md", &many(MAX_TRACED + 1));
+        let seen = sweep_of(&home, &["~/Documents"]);
+        assert_eq!(seen["exposure_checked"], false);
     }
 
     #[test]

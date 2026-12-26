@@ -165,14 +165,9 @@ pub fn look(spec: &Spec, state: &mut State, senses: &Senses) -> Result<Seen, Str
         Spec::Note { path } => Ok(note(fingerprint(&senses.vault, path)?, state)),
         Spec::Passwords { path, host } => {
             let computer = (senses.resolve)(host.as_deref()).map_err(|e| e.to_string())?;
-            let seen = credential_move::sweep::on(&computer, std::slice::from_ref(path))
-                .map_err(|e| e.to_string())?;
-            let files = seen
-                .files
-                .iter()
-                .map(|f| (fnv(f.path.as_bytes()), f.count))
-                .collect();
-            Ok(passwords(files, seen.finished, state))
+            let (files, finished) =
+                credential_move::sweep::marks(&computer, path).map_err(|e| e.to_string())?;
+            passwords(files, finished, state)
         }
         Spec::Sms { .. } | Spec::Notification { .. } | Spec::Battery { .. } => {
             Err("only the phone can see this".into())
@@ -410,12 +405,19 @@ fn mail(ids: Vec<String>, state: &mut State) -> Seen {
     })
 }
 
-/// Files that hold one now and did not, or hold more than they did. A look that ran out of time says
-/// nothing about the files it did not come to, so those stay known.
-fn passwords(now: BTreeMap<u64, u32>, finished: bool, state: &mut State) -> Seen {
+/// Files that hold one now and did not, or hold more than they did. The first look has to come to the
+/// end, or old files would be news later. A later one that ran out of time says nothing about the files
+/// it did not come to, so those stay known, and with nothing new it counts as a look that failed: a
+/// folder that never gets done must not pass for one with nothing in it.
+fn passwords(now: BTreeMap<u64, u32>, finished: bool, state: &mut State) -> Result<Seen, String> {
+    const UNFINISHED: &str =
+        "that folder is too large to go through in the time there is; choose a smaller one";
     let Some(mut known) = state.passwords.take() else {
+        if !finished {
+            return Err(UNFINISHED.into());
+        }
         state.passwords = Some(now);
-        return Seen::default();
+        return Ok(Seen::default());
     };
     let more = |(file, count): &(&u64, &u32)| known.get(file).is_none_or(|k| k < count);
     let new = now.iter().filter(more).count();
@@ -426,11 +428,12 @@ fn passwords(now: BTreeMap<u64, u32>, finished: bool, state: &mut State) -> Seen
     }
     state.passwords = Some(known);
     match new {
-        0 => Seen::default(),
-        n => fired(format!(
+        0 if !finished => Err(UNFINISHED.into()),
+        0 => Ok(Seen::default()),
+        n => Ok(fired(format!(
             "{} with a new password or key in it. Ask me which, and I can move it to the Lockbox",
             count(n, "file")
-        )),
+        ))),
     }
 }
 

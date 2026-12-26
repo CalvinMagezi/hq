@@ -55,6 +55,11 @@ const NOT_OUTSIDE: &str = "Only HQ's own chat goes through whole folders, since 
     where the owner's passwords are. Look at one file, or tell the owner to ask HQ.";
 const MAX_FOLDERS: usize = 10;
 
+/// Whether a call goes through whole folders.
+pub fn scans(args: &Value) -> bool {
+    args.get("action").and_then(Value::as_str) == Some("sweep")
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, tag = "action", rename_all = "snake_case")]
 enum Call {
@@ -504,6 +509,11 @@ impl HqTool for LockboxFromFileTool {
     /// What changes anything waits for a signed card of its own.
     fn is_destructive(&self) -> bool {
         false
+    }
+    /// In HQ's own chat this is for the owner alone: the answer is a map of where their passwords are,
+    /// and the cards say that HQ asks.
+    fn requires_live_user_turn(&self) -> bool {
+        self.in_chat
     }
     async fn validate(&self, args: &Value) -> ValidationResult {
         ValidationResult::unless(Call::read(args).err().map(|e| e.to_string()))

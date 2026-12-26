@@ -3,7 +3,9 @@
 //!
 //! A look reads one file and answers with where a credential stands and a masked line, never a value
 //! (`hq_core::credential_finder`). A take gives HQ one value, by an id from a look of exactly these
-//! bytes: a file that changed since gives nothing. HQ asks for it only on the owner's signed yes to
+//! bytes: a file that changed since gives nothing. The ids, and the hash that tells one state of the
+//! file from another, are keyed with a secret that never leaves this process, so nobody who hears
+//! them can try guesses against them. A restart ends them like a change to the file does. HQ asks for it only on the owner's signed yes to
 //! that item (`hq_tools::lockbox::door::from_file`). Neither changes the file: that is
 //! `host.credential_clean`, on a yes of its own (`clean`).
 //!
@@ -15,11 +17,11 @@ use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 use hq_core::credential_finder as finder;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::proto::ErrorBody;
 
@@ -32,6 +34,8 @@ const MAX_BYTES: u64 = 1024 * 1024;
 /// Findings one look says; the reply is one line on the control socket.
 const MAX_FINDINGS: usize = 200;
 
+static KEY: LazyLock<finder::LookKey> = LazyLock::new(rand::random);
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LookParams {
@@ -42,7 +46,7 @@ struct LookParams {
 #[serde(deny_unknown_fields)]
 struct TakeParams {
     path: String,
-    /// SHA-256 of the file the look read.
+    /// What the look called this state of the file: a keyed hash.
     sha256: String,
     id: String,
 }
@@ -126,6 +130,7 @@ struct Opened {
     /// Where it really is.
     real: PathBuf,
     text: String,
+    /// A keyed hash of the text. Its name is from before it was keyed.
     sha256: String,
 }
 
@@ -168,8 +173,8 @@ fn read(home: &Path, path: &Path) -> Result<Opened, ErrorBody> {
             format!("only files up to {MAX_BYTES} bytes are read"),
         ));
     }
-    let sha256 = hex::encode(Sha256::digest(&bytes));
     let text = String::from_utf8(bytes).map_err(|_| err("not_text", "that file is not text"))?;
+    let sha256 = finder::fingerprint(&text, &KEY);
     Ok(Opened {
         file,
         real,
@@ -181,7 +186,7 @@ fn read(home: &Path, path: &Path) -> Result<Opened, ErrorBody> {
 fn look(home: &Path, p: &LookParams) -> Result<Value, ErrorBody> {
     let path = place(home, &p.path)?;
     let Opened { text, sha256, .. } = read(home, &path)?;
-    let mut findings = finder::look(&text);
+    let mut findings = finder::look(&text, &KEY);
     let left_out = findings.len().saturating_sub(MAX_FINDINGS);
     findings.truncate(MAX_FINDINGS);
     Ok(json!({
@@ -198,7 +203,7 @@ fn take(home: &Path, p: &TakeParams) -> Result<Value, ErrorBody> {
     if sha256 != p.sha256 {
         return Err(changed());
     }
-    let taken = finder::take(&text, &p.id).ok_or_else(changed)?;
+    let taken = finder::take(&text, &p.id, &KEY).ok_or_else(changed)?;
     Ok(json!({ "value": taken.value }))
 }
 

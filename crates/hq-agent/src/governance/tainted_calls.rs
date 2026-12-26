@@ -203,6 +203,12 @@ pub(super) fn tainted_reason_for(
         hq_tools::watcher::TOOL if hq_tools::watcher::sets_up_an_action(args) => {
             Some("would set up something HQ does on its own when a watch fires".into())
         }
+        // The answer is a map of where the owner's passwords are: words from outside must not ask for it.
+        hq_tools::credential_move::TOOL
+            if hq_tools::credential_move::scans(args) && taint.read_beyond_own_computers() =>
+        {
+            Some("would list which of the owner's files hold passwords".into())
+        }
         // A tool the owner allowed to read or write folders may carry what the injected text
         // chose in its input; one with no folders can only turn input into output.
         hq_tools::my_tool::TOOL if hq_tools::my_tool::run_touches_folders(args) => {

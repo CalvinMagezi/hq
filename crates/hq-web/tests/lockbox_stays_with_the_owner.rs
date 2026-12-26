@@ -161,6 +161,7 @@ fn a_file_loses_a_value_only_on_a_signed_yes_and_when_the_lockbox_holds_it() {
             "hq-host/src/credential_intake/clean.rs",
             "hq-host/src/gate.rs",
             "hq-host/src/server.rs",
+            "hq-lease/src/fence.rs",
             "hq-tools/src/agent_host/native.rs",
             "hq-tools/src/credential_move.rs",
         ]
