@@ -27,6 +27,7 @@ pub mod limits;
 pub mod provision;
 pub mod qr;
 pub mod quantum;
+pub mod replica;
 mod seen;
 pub mod services;
 pub mod setup;

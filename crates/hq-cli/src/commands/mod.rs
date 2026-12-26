@@ -74,6 +74,8 @@ pub mod bridge_doctor;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge_setup;
 #[cfg(all(unix, feature = "bridge"))]
+pub mod bridge_standby;
+#[cfg(all(unix, feature = "bridge"))]
 pub mod claude;
 pub mod connector;
 pub mod github;

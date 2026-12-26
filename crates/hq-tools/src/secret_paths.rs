@@ -42,6 +42,9 @@ pub const HOME_SECRET_PATHS: &[&str] = &[
     ".hq/desktop/terminals",
     // This device's pairing identity: whoever holds it is this device to every paired machine.
     ".hq/bridge",
+    // The live copy of the hub's vault and database a standby machine keeps: an agent here would
+    // read through it what the hub only tells it under its own rules.
+    ".hq/standby-copy",
     // The Lockbox, and on Linux the key that opens it.
     ".hq/lockbox",
     ".hq/secrets",

@@ -369,6 +369,7 @@ mod tests {
             ".hq/desktop/terminals/operator.token",
             ".hq/run/ssh/mux-laptop",
             ".hq/bridge/bridge.key",
+            ".hq/standby-copy/vault/_data/vault.db",
             ".netrc",
         ] {
             assert_eq!(

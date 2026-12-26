@@ -35,9 +35,14 @@ const HQ_KEY_FILES: &[&str] = &[
 /// Directories a command may not see into at all, because what they hold acts as HQ: the built-in
 /// host's `operator.token`, `host.sock` and `agent.sock` (`run/host`; a connection there starts any
 /// process outside this sandbox), the ssh multiplex sockets to other machines (`run/ssh`, each an
-/// open login), and this device's pairing identity (`bridge`). Bubblewrap mounts an empty tmpfs
-/// over each; Seatbelt denies reading them and connecting to the sockets inside.
-const HQ_HIDDEN_DIRS: &[&str] = &[".hq/run", ".hq/bridge", ".hq/desktop/terminals"];
+/// open login), this device's pairing identity (`bridge`) and a standby's copy of the hub's vault
+/// (`standby-copy`). Bubblewrap mounts an empty tmpfs over each; Seatbelt denies reading them and connecting to the sockets inside.
+const HQ_HIDDEN_DIRS: &[&str] = &[
+    ".hq/run",
+    ".hq/bridge",
+    ".hq/desktop/terminals",
+    ".hq/standby-copy",
+];
 
 /// Directories whose contents decide who the machine trusts on the private plane (the hub's
 /// devices, the tunnel's hub and its serve and reach maps). A command may read them but not change

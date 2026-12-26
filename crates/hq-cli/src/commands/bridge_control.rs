@@ -239,6 +239,8 @@ struct Slots {
     watch: Option<JoinHandle<()>>,
     /// The pull of the warm copy, while one runs (`bridge_warm.rs`).
     warm: Option<JoinHandle<()>>,
+    /// Keeps the live copy of the hub being shown current (`bridge_standby.rs`).
+    standby: Option<JoinHandle<()>>,
     /// The answer a follower's ask is waiting for (`bridge_handover.rs`).
     handover: Option<tokio::sync::oneshot::Sender<hq_bridge::handover::Reply>>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.

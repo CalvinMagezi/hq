@@ -10,6 +10,7 @@ hq-db = { workspace = true }
 # Memory-hard key derivation for passphrases. The only new crate: its own dependencies (blake2,
 # base64ct) are already in the tree. Pure Rust, so it builds for Android with no C toolchain.
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+blake3 = { workspace = true }
 chrono = { workspace = true }
 flate2 = { workspace = true }
 hex = { workspace = true }

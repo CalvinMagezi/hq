@@ -93,6 +93,33 @@ The pieces exist: `hq-backup` (sealed, checked, restorable on a phone) and `hq b
   hub that hears nothing keeps running. The take-over also puts the new hub's own pairings back
   into the restored database, without which the two phones would no longer know each other.
 
+### Live copy
+
+The warm copy is a whole backup, so it moves rarely. A named standby also keeps a **live copy**
+(2026-12-26): a plain folder laid out as a vault, refreshed every minute with only what changed.
+
+- **Who.** `bridge.standbys` on the hub lists the devices that may keep one. The copy can be read on
+  that device without the backup words, so following is not enough to be listed. A computer also
+  sets `bridge.standby_of` to the hub's id; a phone keeps a copy of whichever hub it shows.
+- **What.** The vault's files (the same ones a backup takes) and the database, in 4 KiB chunks. The
+  hub reads the database's pages inside one read transaction (`sqlite_dbpage`), so the copy is a
+  database that existed, including what still sits in its log. Config, keys and sign-ins are not
+  copied.
+- **How.** The standby sends the id of what it holds; the hub answers with the chunks that differ,
+  at most 8 MiB a round (`hq_backup::mirror`, carried as the service `hub-replica`). Rounds are set
+  aside until one says it is complete, so a cut connection leaves the last whole copy.
+- **Data.** A hub on mobile data sends nothing unless `backup.warm_mobile_hours` is above 0, and
+  then one catch-up that often.
+- **Where.** `standby-copy/` beside the config file, closed to HQ's agents on that machine.
+  `hq bridge standby` says how old it is, on either end.
+- **Ending it.** Taking a device off the list stops new copies. What it already holds stays until
+  the folder is deleted there, so a lost device is covered by its screen lock and disk encryption.
+
+Measured on an x86 build machine with a 205 MB database and 3,000 notes: the first copy is 26
+rounds in 7 seconds of work, an idle ask takes 30 ms, and one new row sends 6 KB.
+
+Nothing takes over from a live copy yet. That is the next slice.
+
 ## 4. How failover decides
 
 Inputs are what already exists: the lease (`hq-lease`: term, 90 second lease, voters), and the
@@ -166,7 +193,9 @@ Built so far (unit tested only, nothing run on the two phones except slices 3 an
 every 20 seconds and notifies the owner when a move is called for (`bridge_watch.rs`), and a phone
 that was taken over from steps aside (`bridge_moved.rs`).
 
-Not built: the lease loop on phones, the Mac or edge as tie-breaker, "take over by itself", the chat
+The live copy (section 3) is built: `bridge.standbys`, `bridge.standby_of`, `hq bridge standby`.
+
+Not built: taking over from the live copy, the lease loop on phones, the Mac or edge as tie-breaker, "take over by itself", the chat
 tool, and re-pairing the computers (they are paired with the old hub, so after a move they reach the
 new one only once paired with it). The lease loop was left out on purpose for two phones: it steps a
 leader down when it cannot reach two voters, which would stop a lone phone's helpers, against

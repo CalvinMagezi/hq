@@ -157,6 +157,9 @@ pub enum BridgeAction {
         #[command(flatten)]
         net: NetArgs,
     },
+    /// How old the standby copy of the vault is: the one kept here, and the ones other devices
+    /// keep of this HQ
+    Standby,
     /// Connect to a paired peer by its key and time a few round trips
     Ping {
         /// The peer's id, from `hq bridge peers`
@@ -459,6 +462,11 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         None
     };
     let hook = Arc::new(super::bridge_control::HandoverHook::default());
+    let replica = if serve && setup == Some(Role::Hub) {
+        super::bridge_standby::offer(config.as_ref(), &mut services)?
+    } else {
+        None
+    };
     let lease = if serve && setup == Some(Role::Hub) {
         offer_lease(config.as_ref(), &mut services, db.clone()).await?
     } else {
@@ -496,6 +504,9 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         cleanup_learned_revoke(&db, peer)
     }));
     if let Some(listener) = follow {
+        bridge.hold(listener);
+    }
+    if let Some(listener) = replica {
         bridge.hold(listener);
     }
     if let Some(listener) = state {
@@ -792,6 +803,7 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
             Ok(())
         }
         BridgeAction::Peers { all, json } => list(&db, all, json),
+        BridgeAction::Standby => super::bridge_standby::status(&db),
         BridgeAction::Revoke { id } => revoke(&db, &id),
     }
 }
@@ -1089,7 +1101,18 @@ async fn serve(net: &NetArgs, db: Database) -> Result<()> {
     start_set_up(&bridge, role).await?;
     keep_holder_record();
     println!("Serving paired peers as {}; ctrl-c to stop.", bridge.id());
-    tokio::signal::ctrl_c().await?;
+    let standby_of = HqConfig::load()
+        .ok()
+        .map(|c| c.bridge.standby_of().map_err(|e| anyhow!(e)))
+        .transpose()?
+        .flatten();
+    match standby_of {
+        Some(peer) => tokio::select! {
+            stopped = tokio::signal::ctrl_c() => stopped?,
+            () = super::bridge_standby::keep(&bridge, peer) => {}
+        },
+        None => tokio::signal::ctrl_c().await?,
+    }
     hq_bridge::holder::remove_own(&HqConfig::hq_dir());
     bridge.shutdown().await;
     Ok(())
