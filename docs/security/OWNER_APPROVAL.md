@@ -175,6 +175,28 @@ Inbox, and its questions and answers live in `owner_asks` (`sql/230_owner_asks.s
 options `yes` and `no` and keeps its old reply (`answer`: yes, no, waiting, expired), reading a
 dismissal as no.
 
+## A sign-in that waits for your phone (`sign_in_wait`)
+
+Work HQ drives in the owner's Chrome can reach a two-factor step: a number to type into an
+authenticator app, or a Yes to tap. `sign_in_wait` (registered only where the chat has the browser
+and can put cards up) reads that number from the page, puts it on an `ask_owner` card with "Send a
+new one" and "Stop", watches the page and returns when it moves on, so the job carries on by itself.
+
+- **Nothing is approved in HQ.** The sign-in is approved in the authenticator. HQ presses nothing to
+  get there, and it never sends a new request unless the owner taps for one (repeated prompts are how
+  people are talked into approving a sign-in that is not theirs). A request that was turned down or
+  ran out leaves a parked card with "Try again".
+- **Only known sign-in pages.** The number is read from Microsoft, Google and GitHub sign-in
+  addresses (`hq_core::sign_in_prompt`), so another page cannot put a number on the owner's phone
+  under one of those names. Any other site uses `ask_owner`.
+- **Where the number goes.** Only into the card (`metadata.ask.sign_in.number`): never a title, a
+  notification line, web push, a relay or the model's reply. On the phone the notice is private (the
+  lock screen shows general words), stays off the watch, and its buttons ask for the unlock. Any app
+  the owner gave notification access to can read it, as it can read any notice.
+- **It does not outlive the moment.** The card is withdrawn when the page moves on, the number
+  changes, the request ends or the reply is stopped, and lapses by itself a few minutes later.
+- **Quiet hours.** This card buzzes through them: it belongs to a sign-in HQ is making right now.
+
 ## HQ closing a card it no longer needs
 
 A card leaves Needs you without the owner touching it in two cases (`governance/card_close.rs`,

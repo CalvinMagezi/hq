@@ -35,6 +35,7 @@ const NEVER_A_STEP: &[&str] = &[
     "ask_owner",
     "owner_ask",
     "request_secret",
+    "sign_in_wait",
 ];
 
 /// The tools whose ask one card for several steps may answer. Every other ask keeps its own

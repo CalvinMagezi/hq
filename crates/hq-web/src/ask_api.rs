@@ -43,6 +43,14 @@ fn status_word(ask: &Ask, state: AskState, parked: bool, now: i64) -> &'static s
     }
 }
 
+/// A question as the apps get it: the sign-in facts are sent once, as `ask.sign_in`.
+fn without_sign_in(q: &AskQuestion) -> AskQuestion {
+    AskQuestion {
+        sign_in: None,
+        ..q.clone()
+    }
+}
+
 /// `metadata.ask` of an Inbox item.
 ///
 /// `nudge` is how often the pulse has put the waiting questions to the owner again (try 2 or 3, and
@@ -64,7 +72,7 @@ pub(crate) fn card(
         "urgency": ask.urgency,
         "risk": ask.risk,
         "status": status_word(ask, state, parked, now),
-        "questions": questions,
+        "questions": questions.iter().map(without_sign_in).collect::<Vec<_>>(),
     });
     let put = |v: &mut Value, key: &str, val: Option<Value>| {
         if let Some(val) = val {
@@ -78,6 +86,18 @@ pub(crate) fn card(
         ask.initiative_id.clone().map(Value::from),
     );
     put(&mut v, "confidence", ask.confidence.map(Value::from));
+    put(
+        &mut v,
+        "sign_in",
+        questions
+            .first()
+            .and_then(|q| q.sign_in.as_ref())
+            // A settled card has no use for the number.
+            .map(|s| match state {
+                AskState::Waiting => json!(s),
+                _ => json!({ "site": s.site }),
+            }),
+    );
     put(
         &mut v,
         "default_after",

@@ -57,6 +57,8 @@ export interface AskMeta {
   questions: AskQuestion[]
   /** Present once answered, so a card read later shows what was chosen. */
   answers?: AskAnswers | null
+  /** A sign-in HQ is driving that waits for the owner's phone; `number` is what to type into the authenticator app. */
+  sign_in?: { site: string; number?: string | null } | null
   /** Set only for a one-question, single-choice ask at low risk: the two buttons a lock screen may carry. */
   quick?: AskQuick | null
 }

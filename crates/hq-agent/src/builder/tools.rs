@@ -249,6 +249,10 @@ impl SessionBuilder {
         if let Some(thread) = self.identity.as_ref().and_then(|i| i.web_thread()) {
             guardian.set_job_scope(Some(format!("web:{thread}")));
         }
+        let mut tools = tools;
+        if let Some(approval) = &self.owner_approval {
+            crate::governance::add_sign_in_wait(&mut tools, approval, &taint);
+        }
         guardian.set_taint(taint);
         guardian.set_egress_gate(self.egress_gate.clone());
 

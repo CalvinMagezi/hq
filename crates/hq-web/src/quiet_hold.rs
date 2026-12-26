@@ -6,7 +6,8 @@
 //! held item is in Needs you the whole time and counts as it did.
 //!
 //! Two things still reach the owner at night: a reminder they set for a time, and an urgent ask
-//! (`urgency: now` with a risk HQ itself rated R2 or R3: money, security, data loss, access), once.
+//! (`urgency: now` with a risk HQ itself rated R2 or R3: money, security, data loss, access, or a
+//! sign-in waiting on their phone), once.
 
 use chrono::{DateTime, Utc};
 
@@ -92,7 +93,9 @@ fn gets_through(item: &NotificationItem) -> bool {
 fn urgent_ask(ask: Option<&serde_json::Value>) -> bool {
     let Some(ask) = ask else { return false };
     let text = |key: &str| ask.get(key).and_then(|v| v.as_str()).unwrap_or("");
-    text("urgency") == "now" && matches!(text("risk"), "R2" | "R3")
+    // A sign-in waiting on the phone was started for the owner just now and runs out in minutes.
+    text("urgency") == "now"
+        && (matches!(text("risk"), "R2" | "R3") || ask.get("sign_in").is_some())
 }
 
 #[cfg(test)]
@@ -109,5 +112,8 @@ mod tests {
             &json!({"urgency": "today", "risk": "R3"})
         )));
         assert!(!urgent_ask(None));
+        assert!(urgent_ask(Some(
+            &json!({"urgency": "now", "risk": "R1", "sign_in": {"site": "Microsoft"}})
+        )));
     }
 }

@@ -42,6 +42,9 @@ import java.time.format.DateTimeFormatter
 
 private val Small = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
+/** The number to type into an authenticator: read across a desk, so much larger than anything else on the card. */
+private val SignInNumber = HqType.Caption.copy(fontSize = 56.sp, lineHeight = 64.sp)
+
 /** The string for the risk tier HQ worked out for an ask: the same plain words a notice uses. */
 internal fun askTierRes(tier: String): Int = when (tier) {
     "R0" -> R.string.notice_tier_r0
@@ -69,6 +72,9 @@ internal fun AskAnswerRow(card: InboxCard, sending: Boolean, offline: Boolean, a
     val ready = AskDrafts.ready(questions, draft)
     val enabled = !sending && !offline
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ask.signIn?.number?.let { number ->
+            Text(number, style = SignInNumber, color = Mts.Ink, modifier = Modifier.testTag("ask-sign-in-number"))
+        }
         Text(stringResource(askTierRes(ask.risk)), style = Small, color = Mts.InkMuted)
         askBackAt(ask.snoozedUntil)?.let { time -> Text(stringResource(R.string.ask_back_at, time), style = Small, color = Mts.InkMuted, modifier = Modifier.testTag("ask-snoozed")) }
         questions.forEach { q ->

@@ -140,7 +140,11 @@ impl AskOwnerTool {
 
     /// Makes the card and the `owner_asks` row. The chat's waiting cap is checked first, so a
     /// looping model cannot pile cards up.
-    fn raise(&self, spec: &AskSpec) -> Result<Ask, String> {
+    fn raise(
+        &self,
+        spec: &AskSpec,
+        until: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<Ask, String> {
         let db = &self.approval.db;
         let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
         let waiting = self
@@ -163,7 +167,7 @@ impl AskOwnerTool {
         )
         .with_dedup_key(key.clone())
         .owner_only(true);
-        let expires = self.approval.lasts_until();
+        let expires = until.unwrap_or_else(|| self.approval.lasts_until());
         item.expires_at = Some(expires);
         let now = chrono::Utc::now().timestamp();
         let ask = Ask {
@@ -197,7 +201,7 @@ impl AskOwnerTool {
         Ok(ask)
     }
 
-    fn read(&self, id: &str) -> Result<(Ask, AskState), String> {
+    pub(super) fn read(&self, id: &str) -> Result<(Ask, AskState), String> {
         let db = &self.approval.db;
         let ask = owner_asks::get(db, id)
             .map_err(|_| unreadable())?
@@ -234,7 +238,7 @@ impl AskOwnerTool {
         wait_secs: Option<u64>,
     ) -> Result<(Ask, AskState, Value), String> {
         let spec_json = serde_json::to_value(spec).map_err(|_| unreadable())?;
-        let ask = self.raise_reserved(spec, &spec_json)?;
+        let ask = self.raise_reserved(spec, &spec_json, None)?;
         let away = self.approval.walking_away().is_some();
         let limit = if away || self.taint.is_unattended() {
             Duration::ZERO
@@ -274,11 +278,17 @@ impl AskOwnerTool {
     }
 
     /// Takes the chat's parked slot, then makes the card. The slot is given back when the card
-    /// cannot be made.
-    fn raise_reserved(&self, spec: &AskSpec, spec_json: &Value) -> Result<Ask, String> {
+    /// cannot be made. `until` is for a card that is only true for a while (`sign_in_wait`); left
+    /// out, it lasts as long as any request of this chat.
+    pub(super) fn raise_reserved(
+        &self,
+        spec: &AskSpec,
+        spec_json: &Value,
+        until: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<Ask, String> {
         // The card's id decides the key the slot is held under, so the card is made first and the
         // slot taken right after; a chat at its bound loses the card again.
-        let ask = self.raise(spec)?;
+        let ask = self.raise(spec, until)?;
         if let Err(refusal) = super::parked::reserve(
             &self.approval,
             ASK_OWNER_TOOL,
@@ -304,6 +314,10 @@ impl AskOwnerTool {
             let _ = value_items::dismiss_by_id(&self.approval.db, item);
         }
         let _ = owner_asks::remove(&self.approval.db, &ask.id);
+    }
+
+    pub(super) fn approval(&self) -> &Arc<OwnerApproval> {
+        &self.approval
     }
 
     /// The tool's work, with the reply as JSON.

@@ -53,6 +53,7 @@ mod ready;
 mod secret_request;
 pub(crate) mod secrets;
 pub mod seen_urls;
+mod sign_in_wait;
 mod skip_permissions;
 mod taint;
 mod tainted_calls;
@@ -70,6 +71,8 @@ pub use paths::system_temp_paths;
 use paths::{expand_with_canonical_forms, sensitive_denied_paths};
 pub use secret_request::{SECRET_REQUEST_TOOL, SecretCreatedCallback, SecretRequestTool};
 pub use secrets::{SecretTier, always_denied_roots, classify_path};
+pub(crate) use sign_in_wait::add_to as add_sign_in_wait;
+pub use sign_in_wait::{SIGN_IN_WAIT_TOOL, SignInPages, SignInWaitTool, Timing as SignInTiming};
 pub use taint::{
     AutoFixRoundTracker, INTERNAL_CI_FAILURE_SOURCE, INTERNAL_REVIEW_VERDICT_SOURCE,
     InternalRepoEvent, MAX_AUTO_FIX_ROUNDS, SOFT_SOURCE, TaintProvenance, TaintSink, TaintTracker,

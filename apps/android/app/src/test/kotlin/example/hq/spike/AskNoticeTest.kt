@@ -133,4 +133,34 @@ class AskNoticeTest {
     @Test fun anAskStillCountsAsNeedingTheOwner() {
         assertTrue(AlertPoster.needsYou(item()))
     }
+
+    private fun signIn(number: String?): JSONObject {
+        val o = item(risk = "R1", quick = false)
+        val ask = o.getJSONObject("metadata").getJSONObject("ask")
+        ask.put("title", "Microsoft sign-in is waiting for you").put("context", "Azure login. Only approve a sign-in you expected.")
+        ask.put("sign_in", JSONObject().put("site", "Microsoft").apply { if (number != null) put("number", number) })
+        ask.put("quick", JSONObject("""{"question_id":"q1","options":[{"id":"again","label":"Send a new one"},{"id":"stop","label":"Stop"}]}"""))
+        return o.put("title", "Microsoft sign-in is waiting for you")
+    }
+
+    /** The number is for the person holding the unlocked phone: not the lock screen, not the watch, whatever the switches say. */
+    @Test fun aSignInNumberIsLargeAndStaysOnTheUnlockedPhone() {
+        AlertPoster.setWristMode(c, true)
+        val n = build(signIn("42"))
+        assertEquals("Enter 42 to sign in to Microsoft", title(n))
+        assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
+        assertFalse(title(n.publicVersion).contains("42"))
+        assertFalse(text(n.publicVersion).contains("42"))
+        assertTrue(n.flags and Notification.FLAG_LOCAL_ONLY != 0)
+        assertNotNull(n.bigContentView)
+        assertEquals(listOf("Send a new one", "Stop"), buttons(n))
+        assertEquals(listOf(true, true), n.actions.map { it.isAuthenticationRequired })
+    }
+
+    @Test fun aSignInWithNoNumberSaysWhatToDo() {
+        val n = build(signIn(null))
+        assertEquals("Microsoft sign-in is waiting for you", title(n))
+        assertTrue(text(n).contains("Azure login."))
+        assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
+    }
 }

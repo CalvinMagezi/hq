@@ -68,6 +68,11 @@ export function AskCard({ ask, busy, error, defaultDraft, onSend, onNotNow, onDi
           )}
         </div>
       )}
+      {ask.sign_in?.number && (
+        <p className="a-display" data-testid="ask-sign-in-number">
+          {ask.sign_in.number}
+        </p>
+      )}
       {ask.context && (
         <p className="a-body-sm" data-testid="ask-context">
           {ask.context}
