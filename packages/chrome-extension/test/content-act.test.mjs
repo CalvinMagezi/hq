@@ -509,3 +509,61 @@ test("a long page is read in parts, and a part does not become the baseline", ()
   assert.equal(ask("changes").first, false);
   assert.deepEqual(ask("changes", { reader: "helper-1" }).first, true, "each reader has its own baseline");
 });
+
+// ---- The sign-in boxes, for the "Sign in" button on a Lockbox login -----------------------------
+
+function findForm(nodes, at = {}) {
+  const made = page(nodes, at);
+  made.document.querySelectorAll = (selector) => {
+    const tags = selector.split(",").map((s) => s.trim().toUpperCase());
+    return nodes.filter((n) => tags.includes(n.tagName));
+  };
+  return (allow = ["https://example.com"]) => made.ask("login_form", { allow });
+}
+
+const box = (type, attrs = {}, form = null) => Object.assign(el("input", { type, ...attrs }), { form });
+const button = (name, attrs = {}, form = null) => Object.assign(el("button", attrs, name), { form });
+
+test("a sign-in form gives the two boxes and the button that sends them, never a value", () => {
+  const form = {};
+  const search = box("search");
+  const email = box("email", {}, form);
+  const password = box("password", {}, form);
+  const show = button("Show", { type: "button" }, form);
+  const send = button("Sign in", {}, form);
+  email._v = "someone@example.com";
+  const found = findForm([search, email, password, show, send])();
+  assert.deepEqual(Object.keys(found).sort(), ["ok", "password", "submit", "username"]);
+  assert.ok(!JSON.stringify(found).includes("someone@example.com"));
+  assert.equal(new Set([found.username, found.password, found.submit]).size, 3);
+});
+
+test("nothing is offered on another site, on a sign-up, or for a newsletter box", () => {
+  const form = {};
+  const password = box("password", {}, form);
+  assert.deepEqual(findForm([password])(["https://other.example.com"]), { ok: true });
+  const twice = findForm([password, box("password", {}, form)])();
+  assert.equal(twice.problem, "not_a_sign_in");
+  assert.equal(findForm([box("password", { autocomplete: "new-password" }, form)])().problem, "not_a_sign_in");
+  const newsletter = findForm([box("email")], { pathname: "/", href: "https://example.com/" })();
+  assert.deepEqual(newsletter, { ok: true });
+});
+
+test("a first step that asks only for the account name is found when it says so", () => {
+  const form = {};
+  const email = box("email", {}, form);
+  const next = button("Next", {}, form);
+  const found = findForm([email, next], { pathname: "/login" })();
+  assert.ok(found.username && found.submit && !found.password);
+  const said = findForm([box("text", { autocomplete: "username" }, form)], { pathname: "/" })();
+  assert.ok(said.username);
+});
+
+test("a button named like a payment is never pressed for a sign-in", () => {
+  const form = {};
+  const password = box("password", {}, form);
+  const pay = button("Pay now", {}, form);
+  const found = findForm([password, pay])();
+  assert.ok(found.password);
+  assert.equal(found.submit, undefined);
+});

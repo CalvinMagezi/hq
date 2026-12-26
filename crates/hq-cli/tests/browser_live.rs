@@ -8,7 +8,9 @@
 #![cfg(target_os = "linux")]
 
 use hq_host::browser_logins::{Logins, NewLogin, default_index_path};
+use hq_lockbox::{FileKey, Kind, Lockbox, NewItem, Secret, SendAs, field};
 use hq_tools::HqTool;
+use hq_tools::browser::owner_sign_in::{self, Place};
 use hq_tools::browser::{BrowserTool, MARKER_ARG, SESSION_ARG, pin_target};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,6 +22,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const PASSWORD: &str = "canary-Pw-7Qx9z2";
+/// The password of the login kept in the Lockbox, for the button on the Lockbox screen.
+const BOXED_PASSWORD: &str = "canary-Pw-boxed-4Kd8";
 const USERNAME: &str = "canary-user@example.com";
 const EXTENSION_ID: &str = "jddbookhelkaogbnogonmockhfhafpbn";
 const CHILD_ENV: &str = "HQ_BROWSER_LIVE_DIR";
@@ -60,6 +64,23 @@ fn agent_page() -> String {
     ))
 }
 
+/// A sign-in that asks for the account name first and the password on the next page.
+fn name_first() -> String {
+    page(
+        r#"<h1>Step one</h1><form method="post" action="/two/next">
+<label>Email <input type="email" name="email" autocomplete="username"></label>
+<button type="submit">Next</button></form>"#,
+    )
+}
+
+fn password_next() -> String {
+    page(
+        r#"<h1>Step two</h1><form method="post" action="/session">
+<label>Password <input type="password" name="password" autocomplete="current-password"></label>
+<button type="submit">Sign in</button></form>"#,
+    )
+}
+
 /// A site that echoes what it was sent back into the page and the console: the worst a
 /// registered page can do with a password it rightly received.
 fn serve(listener: TcpListener, received: Received) {
@@ -89,7 +110,10 @@ fn serve(listener: TcpListener, received: Received) {
             let body = String::from_utf8_lossy(&body).into_owned();
             let mut words = first.split_whitespace();
             let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
-            let html = if method == "POST" {
+            let html = if method == "POST" && path == "/two/next" {
+                received.lock().unwrap().push((path.into(), body.clone()));
+                password_next()
+            } else if method == "POST" {
                 received.lock().unwrap().push((path.into(), body.clone()));
                 let fields: Vec<(String, String)> = url::form_urlencoded::parse(body.as_bytes())
                     .into_owned()
@@ -104,6 +128,8 @@ fn serve(listener: TcpListener, received: Received) {
                 page(
                     "<h1>Second page</h1><button>One</button><button>Two</button><button>Three</button>",
                 )
+            } else if path == "/two" {
+                name_first()
             } else if path == "/agent" {
                 agent_page()
             } else if path.starts_with("/leaks") {
@@ -446,6 +472,13 @@ async fn drive(dir: &Path) {
     );
 
     drive_agent_page(&mut chat, &base).await;
+    drive_lockbox_button(
+        &mut chat,
+        dir,
+        &format!("http://localhost:{port}"),
+        &received,
+    )
+    .await;
 
     let mut searched = chat.said.clone();
     let mut files = Vec::new();
@@ -462,7 +495,7 @@ async fn drive(dir: &Path) {
     }
     for (i, text) in searched.iter().enumerate() {
         assert!(
-            !text.contains(PASSWORD),
+            !text.contains(PASSWORD) && !text.contains(BOXED_PASSWORD),
             "the password is in item {i}: {text}"
         );
         assert!(
@@ -471,6 +504,119 @@ async fn drive(dir: &Path) {
         );
     }
     eprintln!("searched {} replies and files", searched.len());
+}
+
+/// A run of the "Sign in" button, watched until it is over.
+async fn pressed(db: &hq_db::Database, chat: &mut Chat) -> (bool, Value) {
+    let run = owner_sign_in::begin(db.clone(), "boxed".into(), Place::default())
+        .await
+        .map(|run| serde_json::to_value(run).unwrap())
+        .map_err(|e| e.to_string());
+    let mut run = match run {
+        Ok(run) => run,
+        Err(e) => return (false, json!({ "state": "refused", "message": e })),
+    };
+    chat.said.push(run.to_string());
+    let asked = run["state"] == "waiting";
+    if asked {
+        // A second press finds the same question instead of raising another.
+        let again = owner_sign_in::begin(db.clone(), "boxed".into(), Place::default())
+            .await
+            .unwrap();
+        assert_eq!(again.id, run["id"].as_str().unwrap());
+        eprintln!(
+            "--- the owner's card ---\n{}\n{}\n---",
+            run["title"].as_str().unwrap(),
+            run["text"].as_str().unwrap()
+        );
+        assert!(hq_db::value_items::approve_by_id(db, run["card"].as_str().unwrap()).unwrap());
+    }
+    let id = run["id"].as_str().unwrap().to_string();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while matches!(run["state"].as_str(), Some("waiting" | "signing_in")) {
+        assert!(Instant::now() < deadline, "the sign-in never ended: {run}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        run = serde_json::to_value(owner_sign_in::status(&id).unwrap()).unwrap();
+        chat.said.push(run.to_string());
+    }
+    (asked, run)
+}
+
+/// The owner's button on a Lockbox login, on the real extension: the card, the typing, the second
+/// press that asks nothing, and a sign-in on two pages.
+async fn drive_lockbox_button(chat: &mut Chat, dir: &Path, site: &str, received: &Received) {
+    let lockbox = Lockbox::new(
+        dir.join("lockbox"),
+        Arc::new(FileKey(dir.join("home/lockbox.key"))),
+    );
+    let item = NewItem {
+        name: "boxed".into(),
+        label: "Boxed account".into(),
+        kind: Kind::WebsiteLogin,
+        origins: vec![site.to_string()],
+        send_as: SendAs::Nowhere,
+        on: true,
+    };
+    let secret = Secret::new()
+        .with(field::USERNAME, "boxed@example.com".to_string())
+        .and_then(|s| s.with(field::PASSWORD, BOXED_PASSWORD.to_string()))
+        .unwrap();
+    lockbox.put(&item, &secret, false).unwrap();
+    hq_lockbox::install(lockbox);
+    let db = hq_db::Database::open(&dir.join("cards.db")).unwrap();
+    let sent = || {
+        let all = received.lock().unwrap();
+        all.iter()
+            .map(|(path, body)| {
+                let fields: Vec<(String, String)> = url::form_urlencoded::parse(body.as_bytes())
+                    .into_owned()
+                    .collect();
+                (path.clone(), fields)
+            })
+            .collect::<Vec<_>>()
+    };
+    let field = |name: &str, value: &str| (name.to_string(), value.to_string());
+    let before = sent().len();
+
+    // A tab on the login's site shows the sign-in page already: the button uses it and asks once.
+    let (asked, run) = pressed(&db, chat).await;
+    assert!(asked, "the first use of a login asks: {run}");
+    assert_eq!(run["state"], "done", "{run}");
+    settled().await;
+    let got = sent();
+    assert_eq!(got.len(), before + 1, "{got:?}");
+    assert_eq!(got[before].0, "/session");
+    for want in [
+        field("email", "boxed@example.com"),
+        field("password", BOXED_PASSWORD),
+    ] {
+        assert!(got[before].1.contains(&want), "{got:?}");
+    }
+
+    // The tab now says welcome: nothing to type into, and the owner is told so.
+    let (_, run) = pressed(&db, chat).await;
+    assert!(
+        run["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("no sign-in boxes")),
+        "{run}"
+    );
+
+    // Two pages, the same day: no card, the name, the next page, then the password.
+    chat.ok(json!({ "action": "open", "url": format!("{site}/two") }))
+        .await;
+    settled().await;
+    let before = sent().len();
+    let (asked, run) = pressed(&db, chat).await;
+    assert!(!asked, "the yes covers the login for the day: {run}");
+    assert_eq!(run["state"], "done", "{run}");
+    settled().await;
+    let got = sent();
+    assert_eq!(got.len(), before + 2, "{got:?} {run}");
+    assert_eq!(got[before].0, "/two/next");
+    assert_eq!(got[before].1, [field("email", "boxed@example.com")]);
+    assert_eq!(got[before + 1].0, "/session");
+    assert_eq!(got[before + 1].1, [field("password", BOXED_PASSWORD)]);
 }
 
 /// The model is handed a picture file, scaled down, and no image bytes as text.

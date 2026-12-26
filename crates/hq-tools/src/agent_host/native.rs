@@ -60,10 +60,11 @@ const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(40);
 const SCREEN_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 const PHONE_CALL_TIMEOUT: Duration = Duration::from_secs(300);
 const PHONE_LOOK_TIMEOUT: Duration = Duration::from_secs(60);
-const BROWSER_METHODS: [&str; 24] = [
+const BROWSER_METHODS: [&str; 25] = [
     "browser.challenge",
     "browser.logins",
     "browser.describe",
+    "browser.login_form",
     "browser.profiles",
     "browser.tabs",
     "browser.focus",

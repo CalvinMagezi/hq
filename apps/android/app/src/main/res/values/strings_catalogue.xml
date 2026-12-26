@@ -6418,6 +6418,17 @@
     <string name="lockbox_logins">Website logins</string>
     <string name="lockbox_logins_body">Ask HQ to sign in somewhere and it types these for you. It asks you the first time each day. The ones you bring in start turned off.</string>
     <string name="lockbox_find">Find a site</string>
+    <string name="lockbox_sign_in">Sign in on Chrome</string>
+    <string name="lockbox_sign_in_one">Sign in with %1$s on Chrome</string>
+    <string name="lockbox_sign_in_looking">Opening the site in Chrome</string>
+    <string name="lockbox_signing_in">Signing in</string>
+    <string name="lockbox_sign_in_yes">Allow</string>
+    <string name="lockbox_sign_in_no">Not now</string>
+    <string name="lockbox_sign_in_declined">Not signed in. You said no.</string>
+    <string name="lockbox_sign_in_expired">Not signed in. The question ran out, so press Sign in again.</string>
+    <string name="lockbox_sign_in_choose">Which browser\?</string>
+    <string name="lockbox_sign_in_browser">%1$s on %2$s</string>
+    <string name="lockbox_sign_in_close">Close</string>
     <string name="lockbox_find_more">%1$s more. Search to find one.</string>
     <string name="lockbox_import">Bring in from a password manager</string>
     <string name="lockbox_import_body">Pick the file your password manager exported (CSV). Banks, mobile money and your Google account are left out.</string>
