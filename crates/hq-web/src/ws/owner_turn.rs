@@ -84,7 +84,7 @@ pub(super) async fn start(
         offer: Some(crate::offers_api::OfferContext {
             asked_at,
             text: stored_text(&req),
-            registry: state.registry.clone(),
+            registry: state.registry(),
             voice: req.source.is_some()
                 || hq_tools::capabilities::offers::is_voice_client_id(req.client_id.as_deref()),
         }),

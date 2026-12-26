@@ -357,15 +357,26 @@ pub(crate) fn build_web_state(
     let state = hq_web::WsState::new(vault_path, Some(static_dir)).with_profile(config.profile);
     // The registry is built from the state's own pending-secret store: a card `lockbox_request` files
     // is then one this server's owner-only route can fulfil. A stdio server has no such store.
-    let registry = Arc::new(hq_mcp::registry::create_registry_with(
+    let skills_dir = hq_core::skills_dir(&config.vault_path);
+    let agents_dir = config.vault_path.join("Agents");
+    let registry = hq_mcp::registry::create_registry_with(
         vault.clone(),
         db.clone(),
-        hq_core::skills_dir(&config.vault_path),
-        config.vault_path.join("Agents"),
+        skills_dir.clone(),
+        agents_dir.clone(),
         Some(config),
         Some(state.secret_intake()),
-    ));
-    let mut state = state.with_registry(registry);
+    );
+    // A tool connected while the server runs reaches outside agents without a restart.
+    let registry = hq_mcp::registry::LiveRegistry::following_config(
+        registry,
+        vault.clone(),
+        db.clone(),
+        skills_dir,
+        agents_dir,
+        config.profile,
+    );
+    let mut state = state.with_live_registry(registry);
     state.web_auth_token = web_auth_token;
     // `hq web --lan` overrides the configured bind, and /mcp's dev switch must follow the real one.
     state.web_bind_is_loopback = hq_web::auth::bind_is_loopback(bind);

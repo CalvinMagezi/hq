@@ -189,8 +189,7 @@ impl Ops for HostOps<'_> {
     async fn call(&self, tool: &str, args: Value) -> anyhow::Result<Value> {
         let registry = self
             .0
-            .registry
-            .as_ref()
+            .registry()
             .ok_or_else(|| anyhow::anyhow!("no tool registry is loaded"))?;
         let tool = registry
             .get(tool)

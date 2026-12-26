@@ -326,14 +326,14 @@ async fn handle_mcp(
     let reply = match method {
         "initialize" => rpc_ok(
             id,
-            initialize_result(state.registry.as_deref(), allowed, &reach, &body),
+            initialize_result(state.registry().as_deref(), allowed, &reach, &body),
         ),
         // Only an approval a connector call waits on becomes a task, so only a grant is offered
         // them.
         "server/discover" if current => rpc_ok(
             id,
             mcp_modern::discover_result(
-                instructions(state.registry.as_deref(), allowed, &reach),
+                instructions(state.registry().as_deref(), allowed, &reach),
                 grant.is_some(),
             ),
         ),
@@ -351,11 +351,10 @@ async fn handle_mcp(
         m if m.starts_with("notifications/") => rpc_ok(id, json!({})),
         "tools/list" => {
             let tools = state
-                .registry
-                .as_ref()
+                .registry()
                 .and_then(|r| {
                     serde_json::to_value(hq_mcp::gateway::create_gateway_tools_for(
-                        r, allowed, &reach,
+                        &r, allowed, &reach,
                     ))
                     .ok()
                 })
@@ -594,7 +593,7 @@ pub(crate) async fn call_tool(
         Some(session) => hq_mcp::gateway::mark_spawned_session(arguments.as_ref(), session),
         None => arguments,
     };
-    let Some(registry) = &state.registry else {
+    let Some(registry) = state.registry() else {
         return rpc_err(id, -32603, "MCP registry not initialized");
     };
     // What the call says about itself. A client that sent no session handle is given one, and
@@ -606,7 +605,7 @@ pub(crate) async fn call_tool(
         handle
     });
     let result = hq_mcp::gateway::dispatch_for(
-        registry,
+        &registry,
         tool_name,
         arguments.as_ref(),
         &state.db,

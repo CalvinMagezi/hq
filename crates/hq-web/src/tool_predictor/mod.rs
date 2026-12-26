@@ -58,7 +58,7 @@ pub(crate) async fn report_handler(
 }
 
 fn make_report(state: &WsState, history: &History, vectors: Option<&[Vec<f32>]>) -> Report {
-    let keyword = state.registry.as_ref().map(|registry| {
+    let keyword = state.registry().map(|registry| {
         let mobile = state
             .hq_config
             .as_ref()

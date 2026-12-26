@@ -1,12 +1,13 @@
 //! MCP tool registry setup: asks the one tool catalogue for the MCP surface.
 
-use hq_core::config::HqConfig;
+use hq_core::config::{HqConfig, Profile};
 use hq_db::Database;
 use hq_tool_api::registry::ToolRegistry;
 use hq_tool_catalogue::ToolServices;
+use hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY;
 use hq_vault::VaultClient;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Create the default tool registry with all built-in tools.
 ///
@@ -43,15 +44,122 @@ pub fn create_registry_with(
         registry.register(tool);
     }
     if let Some(profile) = config.map(|c| c.profile) {
-        if profile.is_lite() {
-            registry.retain(|t| LITE_CATEGORIES.contains(&t.category()));
-        } else {
-            // Mobile drops git and the self-updater; the other editions drop nothing here. The
-            // chat agent's own builder asks the same question (`Profile::drops_tool_category`).
-            registry.retain(|t| !profile.drops_tool_category(t.category()));
-        }
+        // Mobile drops git and the self-updater; lite keeps tasks only; the other editions drop
+        // nothing here. The chat agent's own builder asks the same question
+        // (`Profile::drops_tool_category`).
+        registry.retain(|t| keeps(profile, t.category()));
     }
     registry
+}
+
+/// Reads the settings in force. `HqConfig::load_cached`, except in tests.
+type ReadConfig = Box<dyn Fn() -> anyhow::Result<HqConfig> + Send + Sync>;
+
+/// The registry a long-running server hands out. A connected tool (`remote_mcp:`) can be added or
+/// removed while it runs (Settings, Lockbox, or `remote_mcp_add`), so that part is built again when
+/// the list changes. Every other tool is built once and kept, with whatever it holds.
+pub struct LiveRegistry {
+    current: Mutex<(String, Arc<ToolRegistry>)>,
+    refresh: Option<Refresh>,
+}
+
+/// The registry again, with the connected tools as this config has them.
+type Rebuild = Box<dyn Fn(&ToolRegistry, &HqConfig) -> ToolRegistry + Send + Sync>;
+
+struct Refresh {
+    read: ReadConfig,
+    build: Rebuild,
+}
+
+impl LiveRegistry {
+    /// A registry that never changes.
+    pub fn fixed(registry: Arc<ToolRegistry>) -> Self {
+        Self {
+            current: Mutex::new((String::new(), registry)),
+            refresh: None,
+        }
+    }
+
+    /// `registry`, as `create_registry_with` built it from these, kept in step with `config.yaml`.
+    pub fn following_config(
+        registry: ToolRegistry,
+        vault_client: Arc<VaultClient>,
+        db: Arc<Database>,
+        skills_dir: PathBuf,
+        agents_dir: PathBuf,
+        profile: Profile,
+    ) -> Self {
+        Self::following(
+            registry,
+            vault_client,
+            db,
+            skills_dir,
+            agents_dir,
+            profile,
+            Box::new(HqConfig::load_cached),
+        )
+    }
+
+    fn following(
+        registry: ToolRegistry,
+        vault_client: Arc<VaultClient>,
+        db: Arc<Database>,
+        skills_dir: PathBuf,
+        agents_dir: PathBuf,
+        profile: Profile,
+        read: ReadConfig,
+    ) -> Self {
+        let seen = read().map(|c| connected_key(&c)).unwrap_or_default();
+        let refresh = Refresh {
+            read,
+            build: Box::new(move |old, config| {
+                let services = ToolServices::mcp(
+                    vault_client.clone(),
+                    db.clone(),
+                    skills_dir.clone(),
+                    agents_dir.clone(),
+                    Some(config),
+                );
+                let mut tools = hq_tool_catalogue::build_group(REMOTE_MCP_CATEGORY, &services);
+                tools.retain(|t| keeps(profile, t.category()));
+                old.with_category(REMOTE_MCP_CATEGORY, tools)
+            }),
+        };
+        Self {
+            current: Mutex::new((seen, Arc::new(registry))),
+            refresh: Some(refresh),
+        }
+    }
+
+    /// The registry as the settings have it now. A config that cannot be read changes nothing.
+    pub fn current(&self) -> Arc<ToolRegistry> {
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(refresh) = &self.refresh
+            && let Ok(config) = (refresh.read)()
+        {
+            let key = connected_key(&config);
+            if key != current.0 {
+                let next = (refresh.build)(&current.1, &config);
+                *current = (key, Arc::new(next));
+            }
+        }
+        current.1.clone()
+    }
+}
+
+/// What the connected tools are built from, as one comparable word.
+fn connected_key(config: &HqConfig) -> String {
+    serde_json::to_string(&(&config.remote_mcp, config.governance.remote_mcp_ask))
+        .unwrap_or_default()
+}
+
+/// Whether `profile` registers tools of `category`.
+fn keeps(profile: Profile, category: &str) -> bool {
+    if profile.is_lite() {
+        LITE_CATEGORIES.contains(&category)
+    } else {
+        !profile.drops_tool_category(category)
+    }
 }
 
 /// The tool categories `profile: lite` keeps: tasks only. The note tools are out too, since they
@@ -64,6 +172,50 @@ pub const LITE_CATEGORIES: &[&str] = &["tasks"];
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hq_core::config::RemoteMcpServer;
+
+    /// A tool connected while the server runs is there on the next ask, and a removed one is gone.
+    #[test]
+    fn the_connected_tools_follow_the_config() {
+        let vault = tempfile::TempDir::new().unwrap();
+        let vault_path = vault.path().to_path_buf();
+        let client = Arc::new(VaultClient::new(vault_path.clone()).unwrap());
+        let db = Arc::new(Database::open_memory().unwrap());
+        let config = Arc::new(Mutex::new(HqConfig::default()));
+        let seen = config.clone();
+        let live = LiveRegistry::following(
+            create_default_registry(
+                client.clone(),
+                db.clone(),
+                vault_path.join("skills"),
+                vault_path.join("agents"),
+                Some(&HqConfig::default()),
+            ),
+            client,
+            db,
+            vault_path.join("skills"),
+            vault_path.join("agents"),
+            Profile::Full,
+            Box::new(move || Ok(seen.lock().unwrap().clone())),
+        );
+        let before = live.current();
+        assert!(before.get("wiki_call").is_none());
+
+        config.lock().unwrap().remote_mcp = vec![RemoteMcpServer {
+            name: "wiki".into(),
+            url: "https://example.com/mcp".into(),
+            api_key: None,
+            live_user_turn_only: true,
+        }];
+        let with = live.current();
+        assert!(with.get("wiki_call").is_some() && with.get("wiki_discover").is_some());
+        assert_eq!(with.len(), before.len() + 2);
+
+        config.lock().unwrap().remote_mcp.clear();
+        let after = live.current();
+        assert!(after.get("wiki_call").is_none());
+        assert_eq!(after.len(), before.len());
+    }
 
     fn real_registry(vault: &tempfile::TempDir) -> ToolRegistry {
         let vault_path = vault.path().to_path_buf();
