@@ -54,11 +54,17 @@ class EdgeActionReceiver : BroadcastReceiver() {
                 val feedback = NotificationCompat.Builder(context, AlertPoster.EDGE_PROGRESS)
                     .setSmallIcon(HubService.statIcon(context))
                     .setContentTitle(context.getString(messageRes))
+                    .setContentIntent(AlertPoster.open(context, "hq://helpers/$sessionId"))
                     .setAutoCancel(true)
                     .setOnlyAlertOnce(true)
-                    .setTimeoutAfter(FEEDBACK_TIMEOUT_MS)
-                    .build()
-                nm?.notify(EdgeProgressNotification.feedbackId(sessionId), feedback)
+                if (ok) {
+                    feedback.setTimeoutAfter(FEEDBACK_TIMEOUT_MS)
+                } else if (action == ACTION_STEER) {
+                    // The reply field is gone, so this is the only place the typed words still are.
+                    val words = context.getString(R.string.ask_notice_you_wrote, steerText.orEmpty())
+                    feedback.setContentText(words).setStyle(NotificationCompat.BigTextStyle().bigText(words))
+                }
+                nm?.notify(EdgeProgressNotification.feedbackId(sessionId), feedback.build())
                 // Posting the live notification again ends the reply field's spinner.
                 val liveId = EdgeProgressNotification.notificationId(sessionId)
                 if (action == ACTION_STEER) {

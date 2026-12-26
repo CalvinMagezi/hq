@@ -29,7 +29,8 @@ internal object WatchNotices {
         val button = Notification.Action.Builder(null, c.getString(R.string.watches_turn_on), arm)
         if (Build.VERSION.SDK_INT >= 31) button.setAuthenticationRequired(true)
         val body = c.getString(R.string.watch_turn_on_body, w.title, w.waitingFor)
-        manager(c).notify(ASK, w.key.hashCode(), builder(c, c.getString(R.string.watch_turn_on_title), body).addAction(button.build()).build())
+        val title = c.getString(R.string.watch_turn_on_title)
+        manager(c).notify(ASK, w.key.hashCode(), builder(c, title, body, hiddenTitle = title).addAction(button.build()).build())
     }
 
     /** [detail] is what the phone saw, which may be a message's words: hidden on a locked phone, and never sent anywhere. */
@@ -39,8 +40,9 @@ internal object WatchNotices {
 
     fun withdrawAsk(c: Context, key: String) = manager(c).cancel(ASK, key.hashCode())
 
-    private fun builder(c: Context, title: String, body: String): Notification.Builder {
-        val hidden = Notification.Builder(c, AlertPoster.WATCHES).setSmallIcon(HubService.statIcon(c)).setContentTitle(c.getString(R.string.watch_fired_public)).build()
+    /** [hiddenTitle] is what a locked phone says when the owner hides sensitive content: it must not say that a watch happened when one only asks to start. */
+    private fun builder(c: Context, title: String, body: String, hiddenTitle: String = c.getString(R.string.watch_fired_public)): Notification.Builder {
+        val hidden = Notification.Builder(c, AlertPoster.WATCHES).setSmallIcon(HubService.statIcon(c)).setContentTitle(hiddenTitle).build()
         return Notification.Builder(c, AlertPoster.WATCHES).setSmallIcon(HubService.statIcon(c)).setContentTitle(title).setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(AlertPoster.open(c, LINK)).setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden)

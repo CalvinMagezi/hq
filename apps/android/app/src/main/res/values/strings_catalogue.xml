@@ -99,7 +99,10 @@
     </plurals>
     <string name="needs_folded">%1$s more waiting for you</string>
     <string name="needs_folded_body">Open HQ to see them.</string>
-    <string name="updates_folded">%1$s updates from HQ</string>
+    <plurals name="updates_folded">
+        <item quantity="one">%1$s update from HQ</item>
+        <item quantity="other">%1$s updates from HQ</item>
+    </plurals>
     <string name="updates_folded_body">Tap to read.</string>
     <string name="shared_computer_label">This is a shared computer</string>
     <string name="signin_title">Sign in to HQ</string>
@@ -5931,6 +5934,7 @@
     <string name="ask_answered_not_sent">Answered, but your message did not go to HQ</string>
     <string name="ask_notice_line_not_sent_body">Answered. Open HQ to send your message.</string>
     <string name="ask_notice_not_sent_body">Open HQ to answer it.</string>
+    <string name="ask_notice_you_wrote">You wrote: %1$s</string>
     <string name="chat_approval_approved">Approved</string>
     <string name="chat_approval_denied">Declined</string>
     <string name="chat_stub_open">Open %1$s in Needs you</string>
@@ -6699,13 +6703,13 @@
     <string name="edge_diff_not_listed">Files not listed: %1$s</string>
     <string name="edge_phase_paused_offline">Paused (offline)</string>
     <string name="edge_action_steer">Steer</string>
-    <string name="edge_action_steer_hint">Tell the worker what to do next</string>
+    <string name="edge_action_steer_hint">Tell the helper what to do next</string>
     <string name="edge_action_stop">Stop</string>
     <string name="edge_action_review_diff">Review Diff</string>
     <string name="edge_action_open_chat">Open Chat</string>
-    <string name="edge_steer_sent">Sent to worker</string>
-    <string name="edge_stop_sent">Worker stopped</string>
-    <string name="edge_action_failed">Couldn\'t reach worker</string>
+    <string name="edge_steer_sent">Sent to the helper</string>
+    <string name="edge_stop_sent">Helper stopped</string>
+    <string name="edge_action_failed">Couldn\'t reach the helper</string>
     <string name="edge_diff_title">Changes</string>
     <string name="edge_diff_empty">No file changes recorded yet.</string>
     <string name="edge_diff_out_of_scope">Out of scope</string>

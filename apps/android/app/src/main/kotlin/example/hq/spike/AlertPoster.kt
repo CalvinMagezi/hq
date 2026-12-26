@@ -70,6 +70,7 @@ object AlertPoster {
     private const val HOUR_MS = 3_600_000L
     private const val UPD_START = "updates_window_start"
     private const val UPD_COUNT = "updates_window_count"
+    private const val UPD_FOLDED = "updates_folded_count"
     /** Asks that carry the watch's line may have their own notice this many times an hour, and this many from one poll; the rest fold into one line. */
     internal const val WRIST_PER_HOUR = 6
     internal const val WRIST_BURST = 3
@@ -362,7 +363,13 @@ object AlertPoster {
             Counters.get(c).apply { bump(Counter.NoticePosted); if (ServerHq.isServer(card.id)) bump(Counter.NoticeServerTapped, 1) }
         }
         if (folded > 0) {
-            nm.notify(NoticeIds.UPDATES_FOLDED, simple(c, UPDATES, c.getString(R.string.updates_folded, folded.toString()), c.getString(R.string.updates_folded_body), open(c)))
+            // One line stands for every update folded since it went up, not only for the last handful.
+            val prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val shownAlready = if (nm.activeNotifications.any { it.id == NoticeIds.UPDATES_FOLDED }) prefs.getInt(UPD_FOLDED, 0) else 0
+            val total = shownAlready + folded
+            prefs.edit().putInt(UPD_FOLDED, total).apply()
+            val title = c.resources.getQuantityString(R.plurals.updates_folded, total, total.toString())
+            nm.notify(NoticeIds.UPDATES_FOLDED, simple(c, UPDATES, title, c.getString(R.string.updates_folded_body), open(c)))
         }
         recordUpdates(c, postedUpdates)
         recordWrist(c, wristPosted)

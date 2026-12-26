@@ -84,4 +84,14 @@ class ClipboardTest {
         repeat(30) { history.offer("note number $it here", start + it, start + it) }
         assertEquals(ClipHistory.MAX_RECENT, history.list(start + 40).size)
     }
+
+    @Test
+    fun aPastedCopyIsNotOfferedAgainButANewOneIs() {
+        history.offer("first", start, start)
+        history.pasted(start)
+        assertNull(history.fresh(start + 1))
+        assertEquals(listOf("first"), texts(start + 1))
+        history.offer("second", start + 2, start + 2)
+        assertEquals("second", history.fresh(start + 3)?.text)
+    }
 }

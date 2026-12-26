@@ -90,7 +90,7 @@ export const en = {
   updates_cleared: {"one":"{n} update cleared","other":"{n} updates cleared"},
   needs_folded: "{n} more waiting for you",
   needs_folded_body: "Open HQ to see them.",
-  updates_folded: "{n} updates from HQ",
+  updates_folded: {"one":"{n} update from HQ","other":"{n} updates from HQ"},
   updates_folded_body: "Tap to read.",
   shared_computer_label: "This is a shared computer",
   signin_title: "Sign in to HQ",

@@ -1,7 +1,7 @@
 // Folding pushes so a busy HQ never buries the lock screen (docs/plans/ux-run/web/wave-0/01-live-bugs.md
 // rule 13). Pure, so `bun test` can drive it; the service worker feeds it what is showing.
 
-import { t } from '../strings'
+import { t, tn } from '../strings'
 
 export type PushKind = 'needs' | 'updates'
 
@@ -52,7 +52,7 @@ const needsFold = (n: number): ToShow => ({
 })
 
 const updatesFold = (n: number): ToShow => ({
-  title: t('updates_folded', { n }),
+  title: tn('updates_folded', n),
   body: t('updates_folded_body'),
   url: INBOX_URL,
   tag: UPDATES_FOLD_TAG,

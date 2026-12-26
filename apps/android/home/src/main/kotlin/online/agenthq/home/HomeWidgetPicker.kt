@@ -82,7 +82,8 @@ private fun WidgetPickerRow(choice: WidgetChoice, choose: () -> Unit) {
     // Read off the main thread: each picture comes out of another app, and there is one for every row scrolled to.
     val image by produceState<ImageBitmap?>(null, choice, pixels, density) {
         value = withContext(Dispatchers.IO) {
-            runCatching { choice.info.loadPreviewImage(context, density)?.fitted(pixels) }.getOrNull()
+            // A widget with no picture of itself shows its icon, not an empty square.
+            runCatching { (choice.info.loadPreviewImage(context, density) ?: choice.info.loadIcon(context, density))?.fitted(pixels) }.getOrNull()
         }
     }
     Row(
