@@ -147,7 +147,7 @@ async fn looks_around_a_computer_raise_no_card_from_any_folder() {
                 vec!["sh", "-c", "ls -la /usr/local/bin/tool; id; uname -m"],
             ),
             ("/", vec!["cat", "/etc/os-release"]),
-            ("/home/alice", vec!["sh", "-c", "ps aux | grep tool"]),
+            ("/home/alice", vec!["sh", "-c", "ps -A | grep tool"]),
             (
                 "/etc",
                 vec!["cat", "/data/data/com.termux/files/home/example/start"],

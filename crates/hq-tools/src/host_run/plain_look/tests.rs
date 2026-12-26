@@ -21,10 +21,10 @@ fn a_line_of_looks_never_asks_whatever_the_folder() {
     for text in [
         "ls -la /usr/local/bin/tool; id; uname -m",
         "cat /etc/os-release && uptime && free -h",
-        "ps aux | grep -i tool | head -20",
-        "ps -eo pid,ppid,etime,args | grep tool",
+        "ps -A | grep -i tool | head -20; pgrep -l tool",
+        "ps -eo pid=,ppid,etime,comm | grep tool",
         "cat /proc/cpuinfo | head -5; nproc",
-        "cat /proc/12/cmdline",
+        "cat /proc/12/status",
         "command -v bwrap proot; test -x /usr/bin/bwrap && echo yes || echo no",
         "cat /data/data/com.termux/files/home/example/start-here",
         "ls -la ~/ 2>/dev/null; tail -n 20 ~/build.log",
@@ -87,6 +87,13 @@ fn anything_that_is_not_a_look_or_reads_what_it_may_not_is_left_to_the_other_rul
         "cat /usr/local/etc/tool.conf",
         "cat /proc/self/environ",
         "cat /proc/12/environ",
+        // The words a program was started with can hold a key.
+        "cat /proc/12/cmdline",
+        "ps aux",
+        "ps -ef",
+        "ps -eo pid,args",
+        "ps -eo pid,command",
+        "pgrep -af tool",
         "ps auxe",
         "ps -E",
         "ps -eo pid,environ",
@@ -128,7 +135,7 @@ fn every_file_a_step_may_read_is_named_in_full() {
         paths(&line("/", "cat usr/share/x; ls")),
         ["/", "/usr/share/x"]
     );
-    assert!(paths(&line("/", "id; ps aux | wc -l")).is_empty());
+    assert!(paths(&line("/", "id; ps -A | wc -l")).is_empty());
     // A relative name that is fine here and not there is not fine.
     assert_eq!(of(&line("/home/alice/app", "cd /etc; cat tool.conf")), None);
 }

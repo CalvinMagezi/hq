@@ -90,10 +90,9 @@ pub fn system_path(path: &str) -> bool {
                         | "uptime"
                         | "version"
                 ),
-                // Never `environ`, where a login can be.
+                // Never `environ` or `cmdline`, where a login can be.
                 ["proc", pid, what] => {
-                    process(pid)
-                        && matches!(*what, "cmdline" | "comm" | "mounts" | "stat" | "status")
+                    process(pid) && matches!(*what, "comm" | "mounts" | "stat" | "status")
                 }
                 // What is in `class` leads into `devices`.
                 ["sys", "class" | "devices", ..] => true,

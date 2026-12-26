@@ -181,15 +181,12 @@ fn prints(argv: &[&str]) -> bool {
         "uname" => rest
             .iter()
             .all(|w| w.starts_with('-') && w[1..].chars().all(|c| "amnoprsv".contains(c))),
-        // Never the switch that also prints each program's settings (`e`, `-E`), logins among them.
+        // Names only: a key can be among the words a program was started with.
         "ps" => processes(rest),
         "pgrep" => {
             let (flags, names): (Vec<&str>, Vec<&str>) =
                 rest.iter().copied().partition(|w| w.starts_with('-'));
-            names.len() == 1
-                && flags
-                    .iter()
-                    .all(|w| matches!(*w, "-a" | "-f" | "-l" | "-x" | "-af" | "-fa" | "-fl"))
+            names.len() == 1 && flags.iter().all(|w| matches!(*w, "-l" | "-x" | "-lx"))
         }
         "command" => matches!(rest, ["-v" | "-V", names @ ..]
             if !names.is_empty() && names.iter().all(|w| probe::program_name(w))),
@@ -198,18 +195,19 @@ fn prints(argv: &[&str]) -> bool {
     }
 }
 
+/// `ps -A`, or `ps -eo pid,etime,comm`: which programs run, without the words they were started with
+/// (`aux`, `-f`, the column `args`) or their settings (`e`, `-E`).
 fn processes(rest: &[&str]) -> bool {
     let mut words = rest.iter();
     while let Some(word) = words.next() {
         let fine = match *word {
-            "aux" | "auxw" | "auxww" | "ax" | "axww" | "-A" | "-a" | "-e" | "-f" | "-ef" | "-w"
-            | "-ww" | "-efww" | "--no-headers" => true,
-            "-o" | "-eo" | "-Ao" | "-axo" => words.next().is_some_and(|columns| {
+            "-A" | "-e" | "--no-headers" => true,
+            "-o" | "-eo" | "-Ao" => words.next().is_some_and(|columns| {
                 columns
-                    .split([',', '='])
-                    .all(|c| c.is_empty() || COLUMNS.contains(&c))
+                    .split(',')
+                    .all(|c| COLUMNS.contains(&c.trim_end_matches('=')))
             }),
-            "-p" | "-u" | "-C" => words
+            "-p" | "-u" => words
                 .next()
                 .is_some_and(|w| probe::plain(w) && !w.starts_with('-')),
             _ => false,
@@ -222,8 +220,8 @@ fn processes(rest: &[&str]) -> bool {
 }
 
 const COLUMNS: &[&str] = &[
-    "pid", "ppid", "pgid", "user", "uid", "comm", "args", "command", "cmd", "etime", "lstart",
-    "start", "time", "stat", "state", "tty", "tt", "pcpu", "%cpu", "pmem", "%mem", "rss", "vsz",
+    "pid", "ppid", "pgid", "user", "uid", "comm", "etime", "lstart", "start", "time", "stat",
+    "state", "tty", "tt", "pcpu", "%cpu", "pmem", "%mem", "rss", "vsz",
 ];
 
 /// The paths of a step that says where a file is, whether it is there, or its fingerprint.
