@@ -331,6 +331,7 @@ pub async fn rig_with(
                 hostname: RELAY_NAME.into(),
                 tls: RelayTls::PlainHttp,
                 quic_bind: None,
+                also_admit: Vec::new(),
             },
             registry.clone(),
             edge_id,

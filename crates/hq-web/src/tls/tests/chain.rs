@@ -129,6 +129,7 @@ pub(super) async fn forwarder_sharing(shared: Option<&str>) -> Forwarder {
             hostname: RELAY_HOSTNAME.into(),
             tls: RelayTls::PlainHttp,
             quic_bind: None,
+            also_admit: Vec::new(),
         },
         registry.clone(),
         edge_id,

@@ -53,6 +53,10 @@ object PairingWords {
     const val EDGE_DIGITS_HELP = "Type these six digits on the edge machine. It registers this phone only if they match."
     const val EDGE_NOT_LINK = "That is not an edge invitation link."
     const val EDGE_NOT_FORGOTTEN = "Could not remove it. Pairing is off. Switch it on and try again."
+    const val EDGE_ADD = "Add a second edge"
+    const val EDGE_ADDED = "Added. If one edge stops, this phone's website is still reached through the other."
+    const val MAX_FURTHER_EDGES = 2
+    fun edgeAlsoLine(hostname: String): String = "Also reached at $hostname."
     const val SITE_ON = "Serve a website"
     const val SITE_STOP = "Stop serving the website"
     const val SITE_TITLE = "Serve a website from this phone?"

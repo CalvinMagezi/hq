@@ -149,9 +149,9 @@ object BridgeSupervisor {
     fun refreshPeers(): Boolean = send(BridgeWire.peers())
 
     /** Registers this phone with an edge from the link its `hq edge invite` shows; the digits come back in [BridgeState.edge]. */
-    fun registerEdge(link: String, replace: Boolean = false): Boolean {
+    fun registerEdge(link: String, replace: Boolean = false, also: Boolean = false): Boolean {
         flow.update { it.copy(edge = EdgeState.Connecting) }
-        val sent = send(BridgeWire.edgeRegister(link, replace))
+        val sent = send(BridgeWire.edgeRegister(link, replace, also))
         if (!sent) flow.update { it.copy(edge = EdgeState.Failed(BridgeReducer.BRIDGE_STOPPED)) }
         return sent
     }
@@ -382,6 +382,8 @@ object BridgeSupervisor {
         // Only the bridge offers the facts, so only the bridge starts again (HQ keeps running).
         if (event is BridgeEvent.FactsAllowed && event.restart) restartBridge()
         if (event is BridgeEvent.AppsAllowed && event.restart) restartBridge()
+        // The bridge reads which relays to stay on when it starts.
+        if (event is BridgeEvent.EdgeAdded) restartBridge()
         // Only the bridge serves the website.
         if (event is BridgeEvent.Site && event.restart) restartBridge()
         if (event is BridgeEvent.Ready) {

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 impl Control {
-    pub(super) fn edge_register(self: &Arc<Self>, link: String, replace: bool) {
+    pub(super) fn edge_register(self: &Arc<Self>, link: String, replace: bool, also: bool) {
         let mut slots = self.slots.lock().unwrap();
         if slots.edge.as_ref().is_some_and(|t| !t.is_finished()) {
             drop(slots);
@@ -23,37 +23,45 @@ impl Control {
                 "message": "a registration is already in progress",
             }));
         }
-        slots.edge = Some(tokio::spawn(self.clone().run_edge_register(link, replace)));
+        slots.edge = Some(tokio::spawn(
+            self.clone().run_edge_register(link, replace, also),
+        ));
     }
 
-    async fn run_edge_register(self: Arc<Self>, link: String, replace: bool) {
+    async fn run_edge_register(self: Arc<Self>, link: String, replace: bool, mut also: bool) {
         let ticket = match Ticket::parse(&link) {
             Ok(ticket) => ticket,
             Err(e) => return self.edge_failed(format!("{e:#}")).await,
         };
         match peers::edge_get(self.bridge.db()) {
             // A pasted link must not swap the real edge for another one by accident.
-            Ok(Some(_)) if !replace => {
+            Ok(Some(_)) if !replace && !also => {
                 return self
                     .edge_failed("this phone is already registered with an edge".into())
                     .await;
             }
+            // With none yet, a further edge is simply the first.
+            Ok(None) => also = false,
             Ok(_) => {}
             Err(e) => return self.edge_failed(format!("{e:#}")).await,
         }
-        let result = self
-            .bridge
-            .register(&ticket, &Tuning::default(), |sas| {
-                // Queued with a wait: without the digits the person at the edge has nothing to
-                // compare and the registration times out.
-                let events = self.events.clone();
-                let digits = json!({"event": "edge_digits", "value": sas});
-                tokio::spawn(async move {
-                    let _ = events.send(digits).await;
-                });
-            })
-            .await;
+        let show = |sas: &str| {
+            // Queued with a wait: without the digits the person at the edge has nothing to
+            // compare and the registration times out.
+            let events = self.events.clone();
+            let digits = json!({"event": "edge_digits", "value": sas});
+            tokio::spawn(async move {
+                let _ = events.send(digits).await;
+            });
+        };
+        let tuning = Tuning::default();
+        let result = if also {
+            self.bridge.register_also(&ticket, &tuning, show).await
+        } else {
+            self.bridge.register(&ticket, &tuning, show).await
+        };
         match result {
+            Ok(JoinResult::Paired(joined)) if also => self.edge_added(&joined.card.id).await,
             Ok(JoinResult::Paired(_)) => self.edge_registered().await,
             Ok(JoinResult::Refused(why)) => self.edge_failed(why).await,
             Ok(JoinResult::Declined { .. }) => {
@@ -75,6 +83,21 @@ impl Control {
         }
     }
 
+    async fn edge_added(&self, id: &str) {
+        match peers::edges(self.bridge.db()) {
+            Ok(edges) => match edges.iter().find(|e| e.id == id) {
+                Some(edge) => self.emit(edge_event("edge_added", edge)).await,
+                None => {
+                    self.edge_failed(
+                        "the edge accepted but the registration is not recorded".into(),
+                    )
+                    .await
+                }
+            },
+            Err(e) => self.edge_failed(format!("{e:#}")).await,
+        }
+    }
+
     async fn edge_failed(&self, why: String) {
         self.emit(json!({
             "event": "edge_failed", "why": printable(&why, SHOWN_ERROR_CHARS),
@@ -83,12 +106,21 @@ impl Control {
     }
 
     pub(super) async fn edge_status(&self) {
-        match peers::edge_get(self.bridge.db()) {
-            Ok(Some(edge)) => self.emit(edge_event("edge_status", &edge)).await,
-            Ok(None) => {
-                self.emit(json!({"event": "edge_status", "registered": false}))
-                    .await
-            }
+        match peers::edges(self.bridge.db()) {
+            Ok(edges) => match edges.split_first() {
+                Some((first, rest)) => {
+                    let mut status = edge_event("edge_status", first);
+                    status["also"] = rest
+                        .iter()
+                        .map(|e| Value::from(printable(&e.hostname, SHOWN_CHARS)))
+                        .collect();
+                    self.emit(status).await
+                }
+                None => {
+                    self.emit(json!({"event": "edge_status", "registered": false}))
+                        .await
+                }
+            },
             Err(e) => self.fail("edge_status", format!("{e:#}")).await,
         }
     }

@@ -950,18 +950,51 @@ impl Bridge {
     }
 
     /// Registers this device with the `hq edge` that shows `ticket` and records it as this
-    /// device's edge. The edge tells the device the name it is reached at; that name must be the
-    /// one this device's key gives it under the edge's domain, so an edge cannot hand over
-    /// another device's name or an unrelated one. Nothing is recorded unless the person at the
-    /// edge typed the right digits and the answer checks out.
+    /// device's first edge, in place of the one it had. The edge tells the device the name it is
+    /// reached at; that name must be the one this device's key gives it under the edge's domain,
+    /// so an edge cannot hand over another device's name or an unrelated one. Nothing is
+    /// recorded unless the person at the edge typed the right digits and the answer checks out.
     pub async fn register(
         &self,
         ticket: &Ticket,
         tuning: &Tuning,
         show_sas: impl FnOnce(&str),
     ) -> Result<JoinResult> {
+        self.register_with(ticket, tuning, false, show_sas).await
+    }
+
+    /// Registers with a further edge and keeps the ones this device has, up to
+    /// [`peers::MAX_EDGES`], so that one forwarder stopping does not take its names down.
+    pub async fn register_also(
+        &self,
+        ticket: &Ticket,
+        tuning: &Tuning,
+        show_sas: impl FnOnce(&str),
+    ) -> Result<JoinResult> {
+        self.register_with(ticket, tuning, true, show_sas).await
+    }
+
+    async fn register_with(
+        &self,
+        ticket: &Ticket,
+        tuning: &Tuning,
+        also: bool,
+        show_sas: impl FnOnce(&str),
+    ) -> Result<JoinResult> {
         if ticket.k != Purpose::Register {
             bail!("this ticket is not for an edge; it does not register a device with an edge");
+        }
+        // Said before the edge records this device: it would otherwise be registered there with
+        // no place to record the edge here.
+        if also {
+            let db = self.db.clone();
+            let held = tokio::task::spawn_blocking(move || peers::edges(&db)).await??;
+            if held.len() >= peers::MAX_EDGES {
+                bail!(
+                    "this device is already registered with {} edges",
+                    peers::MAX_EDGES
+                );
+            }
         }
         // The edge dials this device through a relay it can see in its own list; the addresses
         // are left out, since the edge sees the one this connection came from anyway.
@@ -973,7 +1006,12 @@ impl Bridge {
             let record = edge_record(&self.id(), &joined.card, joined.info.as_ref())?;
             let db = self.db.clone();
             tokio::task::spawn_blocking(move || {
-                peers::edge_set(
+                let record_edge = if also {
+                    peers::edge_add
+                } else {
+                    peers::edge_set
+                };
+                record_edge(
                     &db,
                     &record.id,
                     &record.domain,
@@ -983,8 +1021,10 @@ impl Bridge {
             })
             .await
             .context("recording the edge")??;
-            // A device has one edge: the connections of the one this replaced are closed.
-            self.edge_live.close_every();
+            // The connections of an edge this one replaced are closed.
+            if !also {
+                self.edge_live.close_every();
+            }
         }
         Ok(result)
     }

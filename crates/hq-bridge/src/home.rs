@@ -4,12 +4,13 @@
 //! know the protocol is not an error worth more than a log line, and the device keeps working
 //! as before.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use hq_db::{Database, bridge as peers};
 use hq_lease::home::{HOME_ALPN, REPLY_RECORDED, encode};
 use iroh::{Endpoint, EndpointAddr, EndpointId, Watcher};
+use tokio::task::JoinSet;
 
 use crate::join::target_from;
 
@@ -25,29 +26,41 @@ const MIN_GAP: Duration = Duration::from_secs(30);
 /// restored or re-added with a stale line is repaired.
 const REFRESH: Duration = Duration::from_secs(10 * 60);
 
-/// Runs until the endpoint closes. Spawned once per bridge.
+/// Runs until the endpoint closes. Spawned once per bridge. Every registered edge is told, each
+/// on its own record, so that one that is not answering does not stand for the others.
 pub(crate) async fn keep_edge_told(endpoint: Endpoint, db: Database) {
     let mut addr = endpoint.watch_addr();
     let closed = endpoint.closed();
     tokio::pin!(closed);
-    // What the edge last accepted: the edge's id and the relay, and when.
-    let mut told: Option<((String, String), tokio::time::Instant)> = None;
+    // What each edge last accepted, by edge id: the relay, and when.
+    let mut told: HashMap<String, (String, tokio::time::Instant)> = HashMap::new();
     loop {
         let started = tokio::time::Instant::now();
-        if told.as_ref().is_some_and(|(_, at)| at.elapsed() >= REFRESH) {
-            told = None;
-        }
+        told.retain(|_, (_, at)| at.elapsed() < REFRESH);
         let relay = addr.get().relay_urls().next().map(ToString::to_string);
         if let Some(relay) = relay {
-            let current = told.as_ref().map(|(key, _)| key.clone());
-            match note(&endpoint, &db, &relay, &current).await {
-                Ok(Some(done)) => told = Some((done, tokio::time::Instant::now())),
-                Ok(None) => {}
-                Err(e) => tracing::debug!("the edge was not told this device's relay: {e:#}"),
+            match unheard(&db, &relay, &told).await {
+                Ok(edges) => {
+                    let mut notes = JoinSet::new();
+                    for edge in edges {
+                        notes.spawn(note(endpoint.clone(), edge, relay.clone()));
+                    }
+                    while let Some(Ok((id, result))) = notes.join_next().await {
+                        match result {
+                            Ok(()) => {
+                                told.insert(id, (relay.clone(), tokio::time::Instant::now()));
+                            }
+                            Err(e) => {
+                                tracing::debug!("an edge was not told this device's relay: {e:#}")
+                            }
+                        }
+                    }
+                }
+                Err(e) => tracing::debug!("the edges could not be read: {e:#}"),
             }
         }
         // Woken by a relay change, and otherwise by the clock: that is also how an edge
-        // registered after start, or a failed note, is picked up (one row read per round).
+        // registered after start, or a failed note, is picked up (one read per round).
         let alive = tokio::select! {
             r = addr.updated() => r.is_ok(),
             () = tokio::time::sleep(RETRY) => true,
@@ -64,30 +77,29 @@ pub(crate) async fn keep_edge_told(endpoint: Endpoint, db: Database) {
     }
 }
 
-/// Sends the note unless the edge already has it. `Ok(Some(..))` is what was accepted,
-/// `Ok(None)` is nothing to do (no edge registered, or no change).
-async fn note(
-    endpoint: &Endpoint,
+/// The registered edges that do not have `relay` yet.
+async fn unheard(
     db: &Database,
     relay: &str,
-    told: &Option<(String, String)>,
-) -> Result<Option<(String, String)>> {
+    told: &HashMap<String, (String, tokio::time::Instant)>,
+) -> Result<Vec<peers::EdgeRecord>> {
     let db = db.clone();
-    let Some(edge) = tokio::task::spawn_blocking(move || peers::edge_get(&db)).await?? else {
-        return Ok(None);
-    };
-    let key = (edge.id.clone(), relay.to_owned());
-    if told.as_ref() == Some(&key) {
-        return Ok(None);
+    let mut edges = tokio::task::spawn_blocking(move || peers::edges(&db)).await??;
+    edges.retain(|edge| told.get(&edge.id).is_none_or(|(last, _)| last != relay));
+    Ok(edges)
+}
+
+/// Sends one edge the note, and says which edge it was.
+async fn note(endpoint: Endpoint, edge: peers::EdgeRecord, relay: String) -> (String, Result<()>) {
+    let result = async {
+        let body = encode(&relay).ok_or_else(|| anyhow!("the relay URL is too long to send"))?;
+        let id: EndpointId = edge.id.parse().map_err(|_| anyhow!("bad edge id"))?;
+        let relays: Vec<String> = edge.relay.into_iter().collect();
+        let target = target_from(id, &relays, &[])?;
+        ask(&endpoint, target, body).await
     }
-    let Some(body) = encode(relay) else {
-        return Ok(None);
-    };
-    let id: EndpointId = edge.id.parse().map_err(|_| anyhow!("bad edge id"))?;
-    let relays: Vec<String> = edge.relay.into_iter().collect();
-    let target = target_from(id, &relays, &[])?;
-    ask(endpoint, target, body).await?;
-    Ok(Some(key))
+    .await;
+    (edge.id, result)
 }
 
 /// One note to `target`: connect, send the URL, read the verdict.

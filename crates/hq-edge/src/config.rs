@@ -58,6 +58,10 @@ pub struct EdgeConfig {
     /// only a relay named here is recorded; any other is ignored and the device is dialed through
     /// the edge's own relay. Empty by default.
     pub device_relays: Vec<String>,
+    /// The owner's other forwarders, by the id `hq edge id` prints on each. The co-hosted relay
+    /// lets them connect, so that each can reach a device whose home relay is this one. List each
+    /// one's relay in `device_relays` too. Empty by default.
+    pub other_edges: Vec<String>,
     /// Where `hq edge invite` listens while an invitation is open (UDP). The edge's own relay
     /// admits only registered devices, so the device that scans the QR code reaches the
     /// invitation directly: open this port in the firewall while inviting, or leave it at port 0
@@ -189,6 +193,7 @@ impl Default for EdgeConfig {
             relay_url: None,
             relay: RelayHostConfig::default(),
             device_relays: Vec::new(),
+            other_edges: Vec::new(),
             invite_bind: SocketAddr::from(([0, 0, 0, 0], 0)),
             invite_advertise: Vec::new(),
             domains: BTreeMap::new(),
@@ -285,6 +290,18 @@ impl EdgeConfig {
         self.dir.join("relay-acme")
     }
 
+    /// `edge.other_edges` as endpoint ids.
+    pub fn other_edge_ids(&self) -> Result<Vec<iroh::EndpointId>> {
+        self.other_edges
+            .iter()
+            .map(|id| {
+                id.trim()
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("edge.other_edges: {id} is not an edge id"))
+            })
+            .collect()
+    }
+
     /// Checks the settings `enabled: true` depends on. The listener never starts on a config this
     /// refuses.
     pub fn validate(&self) -> Result<()> {
@@ -336,6 +353,7 @@ impl EdgeConfig {
             }
         }
         self.validate_domains(&domain)?;
+        self.other_edge_ids()?;
         for url in &self.device_relays {
             url.parse::<iroh::RelayUrl>()
                 .with_context(|| format!("edge.device_relays: {url} is not a relay URL"))?;

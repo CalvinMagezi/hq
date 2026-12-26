@@ -247,6 +247,7 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
         if (bridge.edgeInfo != null) {
             Spacer(Modifier.height(12.dp))
             ForgetEdge(vm::forgetEdge)
+            AlsoEdges(bridge.edgeAlso, vm::addEdge)
             ConnectorRow(vm, bridge)
             SiteRow(bridge.site, onServe = vm::serveSite, onStop = vm::stopSite)
         }
@@ -324,6 +325,16 @@ private fun RelayDialog(current: String, onSave: (String?) -> Boolean, onClose: 
         dismissButton = { TextButton(onClick = leave) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
         containerColor = Mts.Surface100,
     )
+}
+
+/** The further edges, and the way to add one so that one edge stopping does not take the phone's names down. */
+@Composable
+internal fun AlsoEdges(hostnames: List<String>, onAdd: () -> Unit) {
+    hostnames.forEach { Body(PairingWords.edgeAlsoLine(it), Modifier.testTag("edge-also")) }
+    if (hostnames.size < PairingWords.MAX_FURTHER_EDGES) {
+        Spacer(Modifier.height(12.dp))
+        PillButton(PairingWords.EDGE_ADD, primary = false, tag = "edge-add", onClick = onAdd)
+    }
 }
 
 /** Serving a website behind the registered edge, after the owner has read that anyone can then open it. */
@@ -786,7 +797,7 @@ private fun Edge(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
     Page {
         when (val edge = bridge.edge) {
             EdgeState.Idle -> if (registering && bridge.edgeInfo != null) {
-                Body(PairingWords.edgeDone(bridge.edgeInfo), Modifier.testTag("edge-done"))
+                Body(if (ui.addingEdge) PairingWords.EDGE_ADDED else PairingWords.edgeDone(bridge.edgeInfo), Modifier.testTag("edge-done"))
                 Spacer(Modifier.height(16.dp))
                 PillButton("Done", tag = "edge-done-button") { vm.home() }
             } else EdgeForm(vm, ui)

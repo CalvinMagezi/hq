@@ -242,6 +242,37 @@ computer that did not answer goes to the back of the line, is dialed again every
 - The forwarder is still one machine. If it stops, the name is unreachable however many computers
   are listed.
 
+## A second forwarder
+
+One forwarder is one machine: while it is down, nothing behind it is reachable. A device can be
+registered with up to three, so that a name of your own keeps working when one stops.
+
+Run the second on another machine, with a domain of its own (`edge.example.net` here), and tell
+each about the other:
+
+```yaml
+edge:
+  other_edges: ["<the other's id, as hq edge id prints it>"]   # may use this edge's relay
+  device_relays: ["https://relay.edge.example.net"]            # the other's relay
+  domains:
+    example.org: ["0123456789abcdef"]                          # the same on both
+```
+
+Restart both. Then, on each device, register with the second as well and restart its bridge:
+
+```
+hq bridge register <the second edge's link> --also
+```
+
+On a phone, the pairing screen has **Add a second edge**. Last, give your own name an address
+record for each forwarder. A visitor's browser tries the other address when one does not answer;
+how quickly is the browser's choice, and it is not instant.
+
+What the second forwarder carries is visitors to names of your own. The names under the first
+forwarder's domain, the Claude connector's public name, the hub's lease voter and its stable name
+stay with the first. `hq bridge edge` lists what a device is registered with, and `hq bridge
+forget-edge <id>` takes one off.
+
 ## Limits
 
 All defaults are in `edge.limits`; a connection that breaks a limit is closed, never queued.

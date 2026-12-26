@@ -78,7 +78,9 @@ sealed interface BridgeEvent {
     /** The edge accepted this phone. [hostname] is the public name it is reached at; [relay] is the edge's own relay, if it hosts one. */
     data class EdgeRegistered(val id: String, val domain: String, val hostname: String, val relay: String?) : BridgeEvent
     /** [registered] false means no edge is recorded; the other fields are then empty. */
-    data class EdgeStatus(val registered: Boolean, val domain: String, val hostname: String, val relay: String?) : BridgeEvent
+    data class EdgeStatus(val registered: Boolean, val domain: String, val hostname: String, val relay: String?, val also: List<String> = emptyList()) : BridgeEvent
+    /** A further edge accepted this phone; the bridge uses its relay once it starts again. */
+    data class EdgeAdded(val hostname: String) : BridgeEvent
     data class EdgeFailed(val why: String) : BridgeEvent
     data class EdgeForgotten(val changed: Boolean) : BridgeEvent
     /** The website this phone serves behind its edge. [restart]: it changed, and the bridge reads it only when it starts. */
@@ -153,7 +155,8 @@ object BridgeWire {
             "copilot_failed" -> BridgeEvent.CopilotFailed(o.optString("reason"), o.optString("message"), o.optString("next"))
             "edge_digits" -> BridgeEvent.EdgeDigits(o.optString("value"))
             "edge_registered" -> BridgeEvent.EdgeRegistered(o.optString("id"), o.optString("domain"), o.optString("hostname"), o.stringOrNull("relay"))
-            "edge_status" -> BridgeEvent.EdgeStatus(o.optBoolean("registered"), o.optString("domain"), o.optString("hostname"), o.stringOrNull("relay"))
+            "edge_status" -> BridgeEvent.EdgeStatus(o.optBoolean("registered"), o.optString("domain"), o.optString("hostname"), o.stringOrNull("relay"), strings(o.optJSONArray("also")))
+            "edge_added" -> BridgeEvent.EdgeAdded(o.optString("hostname"))
             "edge_failed" -> BridgeEvent.EdgeFailed(o.optString("why"))
             "connector_enabled" -> BridgeEvent.ConnectorEnabled(o.optString("public_url"), o.optString("consent_url"))
             "connector_disabled" -> BridgeEvent.ConnectorDisabled
@@ -185,6 +188,8 @@ object BridgeWire {
         BridgePeer(p.optString("id"), p.optString("name"), p.optLong("paired_at"), p.longOrNull("last_seen_at"), p.longOrNull("revoked_at"), p.opt("quantum_safe") as? Boolean, p.optBoolean("keeps_copy"))
     }
 
+    private fun strings(a: JSONArray?): List<String> = (0 until (a?.length() ?: 0)).mapNotNull { a?.optString(it)?.takeIf(String::isNotBlank) }
+
     private fun grants(a: JSONArray?): List<ConnectorGrant> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
         val g = a?.optJSONObject(i) ?: return@mapNotNull null
         ConnectorGrant(g.optString("id"), g.optString("label"), g.optString("client"), g.optString("scope"), g.longOrNull("last_used_at"))
@@ -210,7 +215,7 @@ object BridgeWire {
     fun copilotSignin(host: String? = null) = line("copilot_signin") { if (!host.isNullOrBlank()) put("host", host.trim()) }
     fun copilotSaved() = line("copilot_saved")
     fun copilotCancel() = line("copilot_cancel")
-    fun edgeRegister(link: String, replace: Boolean = false) = line("edge_register") { put("link", link); if (replace) put("replace", true) }
+    fun edgeRegister(link: String, replace: Boolean = false, also: Boolean = false) = line("edge_register") { put("link", link); if (replace) put("replace", true); if (also) put("also", true) }
     fun edgeStatus() = line("edge_status")
     fun edgeForget() = line("edge_forget")
     /** Serves [domain] from [port] on this phone; [agreeToCaTerms] is the owner's yes to the certificate authority's agreement. */

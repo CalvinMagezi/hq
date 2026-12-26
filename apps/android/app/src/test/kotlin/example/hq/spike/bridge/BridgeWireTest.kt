@@ -52,6 +52,13 @@ class BridgeWireTest {
         assertNull(parse(""))
     }
 
+    @Test fun furtherEdgesAreToldAndAskedFor() {
+        assertEquals(BridgeEvent.EdgeAdded("x.edge.example.net"), parse("""{"event":"edge_added","hostname":"x.edge.example.net"}"""))
+        val status = parse("""{"event":"edge_status","registered":true,"domain":"edge.example.com","hostname":"x.edge.example.com","also":["x.edge.example.net"]}""") as BridgeEvent.EdgeStatus
+        assertEquals(listOf("x.edge.example.net"), status.also)
+        assertEquals(true, org.json.JSONObject(BridgeWire.edgeRegister("hqpair://ticket/abc", also = true)).getBoolean("also"))
+    }
+
     @Test fun theServedWebsiteIsToldAndAskedFor() {
         assertEquals(BridgeEvent.Site(true, "www.example.com", 8080, true), parse("""{"event":"site","on":true,"domain":"www.example.com","port":8080,"restart":true}"""))
         val ask = org.json.JSONObject(BridgeWire.siteServe("www.example.com", 8080, agreeToCaTerms = true))
