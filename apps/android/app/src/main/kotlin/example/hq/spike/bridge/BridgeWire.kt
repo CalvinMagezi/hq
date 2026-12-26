@@ -13,6 +13,8 @@ data class BridgePeer(
     val revokedAt: Long?,
     /** Whether the newest connection agreed quantum-safe keys; null before there was one. */
     val quantumSafe: Boolean? = null,
+    /** Whether this phone lets it keep a live copy of its HQ (`bridge.standbys`). */
+    val keepsCopy: Boolean = false,
 ) {
     val active: Boolean get() = revokedAt == null
 }
@@ -92,6 +94,7 @@ sealed interface BridgeEvent {
     data class FollowAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
 
     /** A paired device was let ask how this phone is (`bridge.facts_peers`), or stopped. The bridge offers it again when it starts. */
+    data class StandbyAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
     data class FactsAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
     data class AppsAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
     /**
@@ -159,6 +162,7 @@ object BridgeWire {
             "connector_off" -> BridgeEvent.ConnectorOff(o.optInt("revoked"))
             "edge_forgotten" -> BridgeEvent.EdgeForgotten(o.optBoolean("changed"))
             "follow_allowed" -> BridgeEvent.FollowAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
+            "standby_allowed" -> BridgeEvent.StandbyAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "facts_allowed" -> BridgeEvent.FactsAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "apps_allowed" -> BridgeEvent.AppsAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "follow_given" -> BridgeEvent.FollowGiven(o.optInt("port"), o.optString("token"))
@@ -175,7 +179,7 @@ object BridgeWire {
 
     private fun peers(a: JSONArray?): List<BridgePeer> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
         val p = a?.optJSONObject(i) ?: return@mapNotNull null
-        BridgePeer(p.optString("id"), p.optString("name"), p.optLong("paired_at"), p.longOrNull("last_seen_at"), p.longOrNull("revoked_at"), p.opt("quantum_safe") as? Boolean)
+        BridgePeer(p.optString("id"), p.optString("name"), p.optLong("paired_at"), p.longOrNull("last_seen_at"), p.longOrNull("revoked_at"), p.opt("quantum_safe") as? Boolean, p.optBoolean("keeps_copy"))
     }
 
     private fun grants(a: JSONArray?): List<ConnectorGrant> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
@@ -218,6 +222,7 @@ object BridgeWire {
     fun followAllow(id: String, allow: Boolean) = line("follow_allow") { put("id", id); put("allow", allow) }
 
     /** Lets a paired device ask how this phone is (battery, storage, memory, heat, network), or stops it. */
+    fun standbyAllow(id: String, allow: Boolean) = line("standby_allow") { put("id", id); put("allow", allow) }
     fun factsAllow(id: String, allow: Boolean) = line("facts_allow") { put("id", id); put("allow", allow) }
     fun appsAllow(id: String, allow: Boolean) = line("apps_allow") { put("id", id); put("allow", allow) }
     /** On the phone that shows another's HQ: ask the paired hub [id] for its sign-in and a port to its web app. */
