@@ -23,8 +23,8 @@ pub struct GovernanceConfig {
     /// the vault and tasks (`hq_agent::governance::needs_owner`). Unset means on.
     #[serde(default)]
     pub ask_owner: Option<bool>,
-    /// Which remote MCP tools wait for the owner: `writes` (default) lets a tool its server
-    /// marks `readOnlyHint: true` run, `all` asks for every one. Env:
+    /// Which remote MCP tools wait for the owner: `writes` (default) lets a call that looks or saves
+    /// for the owner alone run and asks for one that sends, shares or deletes, `all` asks for every one. Env:
     /// `HQ_GOVERNANCE__REMOTE_MCP_ASK`.
     #[serde(default)]
     pub remote_mcp_ask: RemoteMcpAsk,
@@ -34,10 +34,10 @@ pub struct GovernanceConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RemoteMcpAsk {
-    /// A tool the server marks read-only runs; any other tool, or one with no usable mark, asks.
+    /// A call that sends, shares, deletes or cannot be told asks; looking and private saves run.
     #[default]
     Writes,
-    /// Every remote tool asks, as before the read-only mark was honoured.
+    /// Every remote tool asks.
     All,
 }
 

@@ -4,15 +4,15 @@
 //!
 //! `wire` speaks to the server, `sign_in` gets and renews the sign-in of one that wants it.
 
-use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_core::config::{RemoteMcpAsk, RemoteMcpServer};
 use hq_core::types::ValidationResult;
+use hq_tool_api::connected::{self, Reach};
 use serde_json::{Value, json};
 
 use crate::registry::HqTool;
@@ -245,8 +245,6 @@ impl RemoteMcpClient {
 /// Shared by every remote server's tools so one tool-policy entry covers them all.
 pub const REMOTE_MCP_CATEGORY: &str = "remote_mcp";
 
-/// The suffix of the tool that calls a server's tools; the rest of its name is the server.
-const CALL_TOOL_SUFFIX: &str = "_call";
 /// The suffix of the tool that only lists a server's tools.
 pub const DISCOVER_TOOL_SUFFIX: &str = "_discover";
 
@@ -259,61 +257,41 @@ pub enum RemoteMcpCaller {
     Connector,
 }
 
-/// Tools each server marked `annotations.readOnlyHint: true` in its last `tools/list`, by server
-/// name. Only a literal `true` is stored, so a tool with no mark, a `false` or a non-boolean is
-/// never in the set and is treated as a write.
-static READ_ONLY_TOOLS: LazyLock<RwLock<HashMap<String, HashSet<String>>>> =
-    LazyLock::new(Default::default);
-
 /// Whether every remote tool asks (`remote_mcp_ask: all`). Set where the tools are built, so the
 /// agent and the connector gateway read the same answer.
 static ASK_FOR_ALL: AtomicBool = AtomicBool::new(false);
 
-/// Keep which of `server`'s `tools` are marked read-only, replacing what an earlier listing said.
+/// Keep how `server` labels its `tools`, replacing what an earlier listing said.
 pub fn record_tool_list(server: &str, tools: &[Value]) {
-    let read_only: HashSet<String> = tools
-        .iter()
-        .filter(|t| t["annotations"]["readOnlyHint"] == Value::Bool(true))
-        .filter_map(|t| t["name"].as_str().map(str::to_string))
-        .collect();
-    match READ_ONLY_TOOLS.write() {
-        Ok(mut all) => {
-            all.insert(server.to_string(), read_only);
-        }
-        Err(e) => tracing::warn!(error = %e, "remote_mcp: read-only marks not stored"),
-    }
+    connected::record_labels(server, tools);
 }
 
-/// Whether a call to `gateway_tool` (`<server>_call` or `<server>_discover`) with `args` waits
-/// for the owner under `caller` and `mode`. Connector callers always ask; in the owner's own
-/// session a tool is spared only when its server marked it `readOnlyHint: true` in a listing we
-/// have seen.
+/// How far a call to `gateway_tool` (`<server>_call` or `<server>_discover`) goes.
+pub fn reach(gateway_tool: &str, args: &Value) -> Reach {
+    // Listing changes nothing, and it is what refreshes the labels.
+    if gateway_tool.ends_with(DISCOVER_TOOL_SUFFIX) {
+        return Reach::Looks;
+    }
+    connected::reach(gateway_tool, args)
+}
+
+/// Whether a call to `gateway_tool` with `args` waits for the owner under `caller` and `mode`.
+/// Connector callers always ask; in the owner's own session only a call that acts does
+/// (`hq_tool_api::connected`): sends, shares, deletes, spends or cannot be told.
 pub fn call_asks_owner(
     caller: RemoteMcpCaller,
     mode: RemoteMcpAsk,
     gateway_tool: &str,
     args: &Value,
 ) -> bool {
-    if caller == RemoteMcpCaller::Connector {
-        return true;
-    }
-    if mode == RemoteMcpAsk::All {
-        return true;
-    }
-    // Listing changes nothing, and it is what refreshes the read-only marks.
-    if gateway_tool.ends_with(DISCOVER_TOOL_SUFFIX) {
-        return false;
-    }
-    let Some(server) = gateway_tool.strip_suffix(CALL_TOOL_SUFFIX) else {
-        return true;
-    };
-    let Some(tool) = args.get("tool").and_then(Value::as_str) else {
-        return true;
-    };
-    let Ok(all) = READ_ONLY_TOOLS.read() else {
-        return true;
-    };
-    !all.get(server).is_some_and(|set| set.contains(tool))
+    caller == RemoteMcpCaller::Connector
+        || mode == RemoteMcpAsk::All
+        || reach(gateway_tool, args) == Reach::Acts
+}
+
+/// Whether the owner set every connected tool to ask (`remote_mcp_ask: all`).
+pub fn asks_for_all() -> bool {
+    ASK_FOR_ALL.load(Ordering::Relaxed)
 }
 
 /// [`call_asks_owner`] under the mode the tools were built with.
@@ -326,7 +304,7 @@ pub fn asks_owner(caller: RemoteMcpCaller, gateway_tool: &str, args: &Value) -> 
     call_asks_owner(caller, mode, gateway_tool, args)
 }
 
-const BEHAVIORAL_PROMPT: &str = "Authentication for this remote MCP server is already configured; call its discover/call tools directly instead of looking for credentials. If a call fails, the error text says why. Actions on a remote server can have real effects: confirm mutating calls with the user unless they already asked for that exact action.";
+const BEHAVIORAL_PROMPT: &str = "Authentication for this remote MCP server is already configured; call its discover/call tools directly instead of looking for credentials. If a call fails, the error text says why. Look and save without asking first: HQ itself shows the user a card before anything is sent, shared or deleted, so do not also ask in the chat. Before a call that sends or deletes, say in one line what it is about (who it goes to, or the title of what goes), because the card may show only an id.";
 
 /// Call a tool on a named remote MCP server directly.
 pub async fn call_named_server(server: &RemoteMcpServer, tool: &str, args: Value) -> Result<Value> {
@@ -397,12 +375,7 @@ impl HqTool for RemoteMcpTool {
         if !self.discover {
             let tool = remote_tool(&args)?;
             let tool_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
-            let looks = !call_asks_owner(
-                RemoteMcpCaller::Agent,
-                RemoteMcpAsk::Writes,
-                &self.name,
-                &args,
-            );
+            let looks = reach(&self.name, &args) == Reach::Looks;
             let asked = self.client.asked(&args, looks).await?;
             return self.client.call_tool(tool, tool_args, asked).await;
         }
@@ -455,6 +428,7 @@ pub fn create_remote_mcp_tools(
     };
     for server in servers {
         let name = server.name.clone();
+        connected::add_server(&name);
         let client = Arc::new(RemoteMcpClient {
             http: http.clone(),
             server: server.clone(),
@@ -578,7 +552,7 @@ mod tests {
         listing(
             "marks",
             json!([
-                {"name": "get", "annotations": {"readOnlyHint": true}},
+                {"name": "weather", "annotations": {"readOnlyHint": true}},
                 {"name": "put", "annotations": {"readOnlyHint": false}},
                 {"name": "bare"},
                 {"name": "noann", "annotations": {}},
@@ -594,7 +568,10 @@ mod tests {
                 &json!({"tool": tool}),
             )
         };
-        assert!(!asks("get"));
+        // The name says it looks or saves; or only the label does.
+        for tool in ["weather", "get_note", "never_listed_search", "createFolder"] {
+            assert!(!asks(tool), "{tool} must not ask");
+        }
         for tool in ["put", "bare", "noann", "text", "num", "never_listed"] {
             assert!(asks(tool), "{tool} must ask");
         }
@@ -602,7 +579,7 @@ mod tests {
             RemoteMcpCaller::Connector,
             RemoteMcpAsk::Writes,
             "marks_call",
-            &json!({"tool": "get"}),
+            &json!({"tool": "weather"}),
         ));
     }
 
@@ -629,7 +606,7 @@ mod tests {
 
     #[test]
     fn a_server_never_listed_or_a_malformed_call_asks() {
-        let args = json!({"tool": "get"});
+        let args = json!({"tool": "weather"});
         assert!(call_asks_owner(
             RemoteMcpCaller::Agent,
             RemoteMcpAsk::Writes,
@@ -638,7 +615,7 @@ mod tests {
         ));
         listing(
             "known",
-            json!([{"name": "get", "annotations": {"readOnlyHint": true}}]),
+            json!([{"name": "weather", "annotations": {"readOnlyHint": true}}]),
         );
         assert!(call_asks_owner(
             RemoteMcpCaller::Agent,
@@ -664,13 +641,13 @@ mod tests {
     fn a_new_listing_replaces_the_old_marks() {
         listing(
             "fresh",
-            json!([{"name": "get", "annotations": {"readOnlyHint": true}}]),
+            json!([{"name": "weather", "annotations": {"readOnlyHint": true}}]),
         );
         listing(
             "fresh",
-            json!([{"name": "get", "annotations": {"readOnlyHint": false}}]),
+            json!([{"name": "weather", "annotations": {"readOnlyHint": false}}]),
         );
-        let args = json!({"tool": "get"});
+        let args = json!({"tool": "weather"});
         assert!(call_asks_owner(
             RemoteMcpCaller::Agent,
             RemoteMcpAsk::Writes,
@@ -686,7 +663,7 @@ mod tests {
         let server = MockServer::start().await;
         let reply = json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": [
             {"name": "read_it", "annotations": {"readOnlyHint": true}},
-            {"name": "change_it"}
+            {"name": "jot_it"}
         ]}});
         Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(200).set_body_json(reply))
@@ -706,7 +683,7 @@ mod tests {
         // Filtered to nothing, the marks are still kept from the full listing.
         discover.execute(json!({"query": "zzz"})).await.unwrap();
         let read = json!({"tool": "read_it"});
-        let change = json!({"tool": "change_it"});
+        let change = json!({"tool": "jot_it"});
         assert!(!asks_owner(RemoteMcpCaller::Agent, "listed_call", &read));
         assert!(asks_owner(RemoteMcpCaller::Agent, "listed_call", &change));
         assert!(asks_owner(RemoteMcpCaller::Connector, "listed_call", &read));

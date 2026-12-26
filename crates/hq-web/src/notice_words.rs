@@ -93,6 +93,9 @@ fn tool_label(tool: &str) -> &'static str {
         "helper_setup" => "Install coding helpers",
         "harness_session_spawn" => "Start a helper",
         "run_steps" => "Run several steps",
+        t if hq_tool_api::connected::server_of(t).is_some() => {
+            "Send, share or delete in a connected tool"
+        }
         _ => "A tool call",
     }
 }

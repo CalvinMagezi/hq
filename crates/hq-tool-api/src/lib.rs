@@ -8,6 +8,7 @@
 
 pub mod aliases;
 pub mod arg_check;
+pub mod connected;
 pub mod files;
 pub mod office;
 pub mod office_qa;
