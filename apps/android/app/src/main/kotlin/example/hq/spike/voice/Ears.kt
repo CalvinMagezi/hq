@@ -48,6 +48,19 @@ class Ears(app: Context) {
     /** Loads the model, on the calling thread; takes seconds on a budget phone. */
     fun load() = loadLock.withLock { if (recognizer == null) recognizer = OnlineRecognizer(null, config(models.stt)) }
 
+    /** Runs [block] with the model and the one microphone, on the calling thread: a live talk, which reads the microphone itself. Throws [Busy] when another request listens. */
+    fun <T> lent(block: (OnlineRecognizer) -> T): T {
+        if (!micLock.tryLock()) throw Busy()
+        synchronized(use) { users++ }
+        try {
+            load()
+            return block(recognizer ?: throw IllegalStateException("recogniser did not load"))
+        } finally {
+            synchronized(use) { users-- }
+            micLock.unlock()
+        }
+    }
+
     /** Gives the model's memory back. False, and nothing changes, while someone listens or it is loading. */
     fun unload(): Boolean = synchronized(use) {
         if (users > 0 || !loadLock.tryLock()) return false
@@ -204,8 +217,8 @@ class Ears(app: Context) {
         return mic.activeRecordingConfiguration?.isClientSilenced == true
     }
 
-    private companion object {
-        const val RATE = 16_000
+    internal companion object {
+        private const val RATE = 16_000
         const val CHUNK = RATE / 10
         const val PCM_SCALE = 32_768f
         /** Ten seconds of 16-bit audio, so decoding what waited for the model never makes Android drop what is said meanwhile. */

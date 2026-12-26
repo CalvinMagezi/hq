@@ -449,3 +449,9 @@ Shift Space or from the app menu. Its key is registered like the desk bar's and 
   code for it, and "yes, approve it" gets the answer that it needs your tap. Work handed over in a talk asks
   for the same approvals as work typed in the chat.
 - **Off the record** lines never leave the app's memory, and nothing can be handed over from them.
+- **Lending the model to the phone is a switch, off at first** ("Talks on your phone" in the talk
+  window). While it is on and the app is open, the bridge passes one connection at a time from this
+  Mac's own hub, and from no other peer, to the app (`hq_bridge::share`). The hub can ask for words
+  and nothing else: it does not pick the model, list others, or reach Ollama
+  (`hq_talk::loan`). The app keeps nothing of what it is asked. Turning it off ends a talk under way
+  that uses it. This is apart from `bridge.share_model`, which it neither needs nor turns on.

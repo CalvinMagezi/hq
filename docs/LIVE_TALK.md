@@ -1,16 +1,16 @@
 ---
 audience: owner
 order: 18
-summary: "Talk with HQ out loud on your Mac: how to start, what it can do in a talk, and what stays on the Mac."
+summary: "Talk with HQ out loud on your Mac or your phone: how to start, what it can do in a talk, and what stays on your devices."
 updated: 2026-12-27
 ---
 
 # Talk with HQ
 
-Speak to HQ on your Mac and it speaks back. It answers small things at once and passes real work to
+Speak to HQ on your Mac or your phone and it speaks back. It answers small things at once and passes real work to
 the HQ you already use, which works on it while the two of you go on talking.
 
-## The first time
+## The first time, on the Mac
 
 1. Press **Option Shift Space**, or choose **Talk with HQ** in the AgentHQ menu.
 2. The window lists what is missing:
@@ -41,7 +41,39 @@ the HQ you already use, which works on it while the two of you go on talking.
 Afterwards there is one card in your chat: how long you talked, what was decided, what HQ is doing
 and what is still open. **Forget the words** removes the written talk from HQ and keeps the card.
 
-## What stays on the Mac
+## On the phone
+
+The phone hears and speaks by itself. It is too slow to also think at talking speed, so your Mac's
+quick model does that, and HQ on the phone runs the talk.
+
+1. On the Mac, open **Talk with HQ** and set **Talks on your phone** to **Think with this Mac**. It
+   is off until you do, and AgentHQ has to be open there. The Mac must be paired with the phone.
+2. On the phone, hold Home to open HQ and tap **Talk with HQ**.
+3. The first time, it gets what is missing: the speech model of about 57 MB if dictation has not
+   fetched it yet, HQ's voice of about 129 MB, and a small part that tells speech from noise.
+4. Press **Start talking**.
+
+A talk goes as it does on the Mac, with these differences:
+
+- **It ends when you leave the screen**, and is saved then. The microphone is never open behind
+  another app or a locked screen.
+- **Cutting in needs earbuds.** On the phone's speaker, tap **Stop speaking**. Android does not tell
+  earbuds from a Bluetooth speaker, so HQ goes by the name and takes one it does not know for a speaker.
+- **One talk at a time.** The Mac thinks for the phone or for its own window, not for both.
+- **Without the Mac there is no talk** for now. The screen says so at once. Holding Home still
+  answers in text.
+
+## What stays on your devices
+
+On the phone:
+
+- **Sound never leaves it**, and is kept nowhere.
+- **Words go to HQ on the phone**, which asks your Mac's quick model over the paired, encrypted
+  connection. The Mac gets what the front voice needs to answer (the last lines of the talk and what
+  HQ looked up for it) and keeps none of it.
+
+On the Mac:
+
 
 - **Sound never leaves it.** A small program inside AgentHQ (`hq-voice`) hears and speaks. It opens
   no network connection, writes no file, and runs only during a talk.
@@ -52,7 +84,8 @@ and what is still open. **Forget the words** removes the written talk from HQ an
 
 ## How quick it is
 
-The window tells how long answers took lately. Each part of the wait is kept as numbers, without any
+The window tells how long answers took lately, and so does the phone's talk screen, from the totals
+of its last 200 answers. On the Mac each part of the wait is kept as numbers, without any
 words, in `~/.hq/desktop/talk/waits.json`: `turn` (noticing that you have finished), `words` (the
 last of them), `think` (the model) and `voice` (the first sound), in milliseconds.
 
@@ -74,6 +107,7 @@ after which it answers whatever the check says.
 | The first answer is slow, the rest are not | The model was not loaded yet. It stays loaded for 15 minutes after a talk |
 | HQ answers itself | Choose **Speaker** under "Sound comes from" |
 | HQ interrupts you | Raise `pause_ms`, see above |
+| The phone says no computer is lending its quick model | On the Mac, turn on **Think with this Mac** and leave AgentHQ open |
 | This build came without HQ's voice | Update AgentHQ. An app you built yourself needs `scripts/desktop/build-voice.sh` |
 
 ## For whoever works on it
@@ -84,8 +118,11 @@ after which it answers whatever the check says.
 | `apps/voice` | `hq-voice`: microphone, speech to words, end of a turn, voice. Lines of JSON in and out |
 | `crates/hq-desktop/src/talk` | Fetching the parts, Ollama, HQ's side over HTTP, and running one talk |
 | `apps/desktop/src-tauri/src/talk_window.rs`, `apps/desktop/ui/src/talk` | The window |
+| `crates/hq-talk/src/loan.rs`, `crates/hq-desktop/src/talk/lend.rs` | The Mac's quick model, lent for one talk through the bridge |
+| `crates/hq-web/src/talk_api/live.rs` | `/api/talk/live`: a talk run by HQ for a phone that hears and speaks |
+| `apps/android/.../talk` | The phone's ears, voice, turns and screen |
 | `crates/hq-web/src/talk_api.rs`, `ws/talk.rs` | `/api/talk`: the record, looking up, handing over, news and the card |
 
 `cargo test -p hq-desktop --test live_talk -- --ignored` runs a whole talk from recordings; what it
-needs is at the top of the file. The safety rules are in `docs/security/DESKTOP.md`, "The talk
+needs is at the top of the file. `TalkLiveTest` in the Android app does the same for the phone. The safety rules are in `docs/security/DESKTOP.md`, "The talk
 window".

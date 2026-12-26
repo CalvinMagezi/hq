@@ -1,9 +1,6 @@
 package example.hq.spike.voice
 
 import android.Manifest
-import android.app.KeyguardManager
-import example.hq.spike.measure.Counter
-import example.hq.spike.measure.Counters
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
@@ -74,7 +71,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import example.hq.spike.data.AppLock
 import example.hq.spike.data.HqServices
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.theme.HqType
@@ -87,9 +83,7 @@ import example.hq.spike.ui.theme.HqKeyboard
  */
 class VoiceActivity : ComponentActivity() {
     private lateinit var session: VoiceSession
-    private val unlocked = androidx.compose.runtime.mutableStateOf(false)
-    /** The unlock prompt is up; the sheet stays while it is, since the prompt itself hides the sheet. */
-    private var dismissing = false
+    private val lock = SheetLock(this)
     /** A press (the first open or a new intent) waits for onResume to start. */
     private var askOnResume = false
 
@@ -131,7 +125,7 @@ class VoiceActivity : ComponentActivity() {
                     if (state.handover && chat != null) openChat(chat)
                 }
                 val item = remember { VoiceModels(applicationContext).item() }
-                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onShareText = session::shareText, onDropText = session::dropText, onScreenHint = ::openAssistSettings, onSend = session::send, onDropPicture = session::dropPicture, onEdit = session::edit, onUndo = session::undo, onStartOver = session::startOver)
+                if (lock.open.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onShareText = session::shareText, onDropText = session::dropText, onScreenHint = ::openAssistSettings, onSend = session::send, onDropPicture = session::dropPicture, onEdit = session::edit, onUndo = session::undo, onStartOver = session::startOver, onTalk = ::talk)
             }
         }
         askOnResume = true
@@ -149,13 +143,13 @@ class VoiceActivity : ComponentActivity() {
         if (awayToSettings) {
             awayToSettings = false
             // Settings may have been open for a while: the sheet asks for the unlock again if one is due, as it does for a fresh press.
-            unlockThen { if (AssistantRole.micAllowed(this)) session.listen() else session.micBlocked(still = true) }
+            lock.openThen { if (AssistantRole.micAllowed(this)) session.listen() else session.micBlocked(still = true) }
             return
         }
-        if (!askOnResume || dismissing) return
+        if (!askOnResume || lock.asking) return
         askOnResume = false
         // Words left unsent come back and wait; only an empty sheet listens at once.
-        unlockThen { if (!session.restore()) micPressed() }
+        lock.openThen { if (!session.restore()) micPressed() }
     }
 
     override fun onStop() {
@@ -163,7 +157,7 @@ class VoiceActivity : ComponentActivity() {
         // Nothing listens once the sheet is gone: the microphone is only ever open in front of the owner.
         session.quiet()
         if (!isChangingConfigurations) VoiceEngines.speechReady(this).left()
-        if (!isChangingConfigurations && !dismissing && !awayToSettings) finish()
+        if (!isChangingConfigurations && !lock.asking && !awayToSettings) finish()
     }
 
     override fun onDestroy() {
@@ -210,53 +204,18 @@ class VoiceActivity : ComponentActivity() {
         }
     }
 
+    /** A live talk: the sheet gives up the microphone and steps aside for the talk's own screen. */
+    private fun talk() {
+        session.quiet()
+        startActivity(example.hq.spike.talk.TalkActivity.intent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        finish()
+    }
+
     /** Type instead: the sheet closes and Chat opens with the keyboard up. The microphone is never opened for it. */
     private fun typeInstead() {
         startActivity(Intent(this, example.hq.spike.ShellActivity::class.java).setData(Uri.parse("hq://chat?compose=1")).putExtra(Links.EXTRA, "hq://chat?compose=1").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
     }
-
-    /** HQ's notes and tasks are never shown or heard over the lock screen: the owner unlocks first. */
-    private fun unlockThen(then: () -> Unit) {
-        val keyguard = getSystemService(KeyguardManager::class.java)
-        if (!keyguard.isKeyguardLocked) {
-            if (!appLockAllows()) return toLock()
-            unlocked.value = true
-            return then()
-        }
-        unlocked.value = false
-        dismissing = true
-        keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() {
-                dismissing = false
-                Counters.get(this@VoiceActivity).bump(Counter.LockedUnlocked)
-                if (!appLockAllows()) return toLock()
-                unlocked.value = true
-                then()
-            }
-
-            override fun onDismissCancelled() = gaveUp()
-
-            override fun onDismissError() = gaveUp()
-        })
-    }
-
-    /** The sheet shows HQ's replies, so with a PIN set it opens only under a live unlock, like every other screen of the app. */
-    private fun appLockAllows(): Boolean =
-        AppLock.mayOpenSheet(AppLock.wasSet(this), AppLock.token != null, AppLock.leftAt, System.currentTimeMillis(), AppLock.awayMinutes)
-
-    /** The PIN is asked for in the app: the sheet steps aside and the shell shows the lock. The microphone was never opened. */
-    private fun toLock() {
-        startActivity(Intent(this, example.hq.spike.ShellActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        finish()
-    }
-
-    private fun gaveUp() {
-        Counters.get(this).bump(Counter.LockedCancelled)
-        dismissing = false
-        finish()
-    }
-
 
     companion object {
         fun intent(context: Context): Intent = Intent(context, VoiceActivity::class.java)
@@ -266,7 +225,7 @@ class VoiceActivity : ComponentActivity() {
 
 /** The sheet. While there is no model on the phone the shared download row and its asks sit where the round button does. */
 @Composable
-internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onShareText: () -> Unit = {}, onDropText: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}, onDropPicture: () -> Unit = {}, onEdit: (String, Int, Int) -> Unit = { _, _, _ -> }, onUndo: () -> Unit = {}, onStartOver: () -> Unit = {}) {
+internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onShareText: () -> Unit = {}, onDropText: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}, onDropPicture: () -> Unit = {}, onEdit: (String, Int, Int) -> Unit = { _, _, _ -> }, onUndo: () -> Unit = {}, onStartOver: () -> Unit = {}, onTalk: () -> Unit = {}) {
     val w = rememberWords()
     val haptic = rememberHaptic()
     val undoCd = w.s(R.string.voice_undo_cd)
@@ -356,6 +315,8 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
                 }
                 val offerType = state.phase == VoicePhase.MicNeeded || state.phase == VoicePhase.MicBlocked || state.silent >= 2
                 if (offerType) SheetButton(w.s(R.string.voice_type_instead), onClick = onType)
+                // Only while nothing has been said here yet: a question on its way keeps the sheet to itself.
+                if (state.phase in TALK_PHASES && state.draft.isBlank() && state.heard.isBlank()) SheetButton(w.s(R.string.talk_title), onClick = onTalk)
             }
         }
     }
@@ -459,6 +420,7 @@ private val TYPING_PHASES = setOf(VoicePhase.Idle, VoicePhase.ModelReady, VoiceP
 private val LISTENING_PHASES = setOf(VoicePhase.Preparing, VoicePhase.Listening)
 /** Phases where the words live in the box, not in a line above it. */
 private val COMPOSING = setOf(VoicePhase.Checking) + LISTENING_PHASES
+private val TALK_PHASES = setOf(VoicePhase.Preparing, VoicePhase.Listening, VoicePhase.Idle, VoicePhase.ModelReady, VoicePhase.Stopped)
 private const val STACK_FONT_SCALE = 1.5f
 private val WORKING_PHASES = setOf(VoicePhase.Thinking, VoicePhase.LookingUp, VoicePhase.Answering)
 private const val SCREEN_ON_MS = 30_000L

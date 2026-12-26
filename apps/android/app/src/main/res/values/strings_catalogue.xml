@@ -7288,6 +7288,22 @@
     <string name="talk_fail_silent">The microphone gives only silence. Allow AgentHQ under System Settings, Privacy and Security, Microphone.</string>
     <string name="talk_fail_speaker">HQ found no speaker.</string>
     <string name="talk_fail_voice">HQ\'s voice stopped. Start again.</string>
+    <string name="talk_phone_intro">Speak, and HQ speaks back. Sound stays on this phone and is never kept. The words go to your HQ, and to the quick model on your computer.</string>
+    <string name="talk_phone_need">Before the first talk, this phone gets HQ\'s voice. It is kept here and works without Google.</string>
+    <string name="talk_phone_left">Then one more: %1$s</string>
+    <string name="talk_phone_unpacking">Getting ready</string>
+    <string name="talk_phone_detector">A small part that tells speech from noise</string>
+    <string name="talk_phone_leave">The talk ends and is saved when you leave this screen.</string>
+    <string name="talk_phone_cut_in">With earbuds you can cut in while HQ speaks. On the phone\'s speaker, HQ finishes first or you tap Stop speaking.</string>
+    <string name="talk_phone_no_lender">No computer is lending its quick model. On your Mac, open Talk with HQ and set Talks on your phone to Think with this Mac. Keep AgentHQ open there.</string>
+    <string name="talk_phone_busy">Your computer is in a talk already. End that one first.</string>
+    <string name="talk_phone_no_model">Your computer has no quick model yet. Talk with HQ on the Mac says which one to get.</string>
+    <string name="talk_phone_version">AgentHQ on your computer is too old or too new for this phone. Update both.</string>
+    <string name="talk_phone_no_hq">HQ on this phone doesn\'t answer. Try again in a moment.</string>
+    <string name="talk_phone_broke_off">The line to HQ broke off. What was said until then is in your chat.</string>
+    <string name="talk_phone_fail_microphone">The microphone is in use or didn\'t open. Close the other app and try again.</string>
+    <string name="talk_phone_fail_silent">The microphone gives only silence. Check that the microphone switch in Android\'s quick settings is on.</string>
+    <string name="talk_phone_fail_speaker">The phone\'s speaker didn\'t open. Try again.</string>
     <string name="talk_no_going">A talk is going on already.</string>
     <string name="talk_no_old_hq">Your HQ is from before talks. Update it, then try again.</string>
 </resources>

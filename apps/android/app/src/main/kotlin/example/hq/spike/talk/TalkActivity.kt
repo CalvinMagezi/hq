@@ -1,0 +1,172 @@
+package example.hq.spike.talk
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.lifecycleScope
+import example.hq.spike.R
+import example.hq.spike.ShellActivity
+import example.hq.spike.data.Clip
+import example.hq.spike.data.HqServices
+import example.hq.spike.data.HqUnavailable
+import example.hq.spike.download.DlState
+import example.hq.spike.download.Downloads
+import example.hq.spike.download.Item
+import example.hq.spike.download.Op
+import example.hq.spike.download.perform
+import example.hq.spike.ui.shell.Links
+import example.hq.spike.ui.shell.Words
+import example.hq.spike.ui.theme.HqTheme
+import example.hq.spike.voice.AssistantRole
+import example.hq.spike.voice.SheetLock
+import example.hq.spike.voice.VoiceEngines
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The live talk. The microphone is open only while this screen is in front: leaving it ends the talk, which HQ then saves. */
+class TalkActivity : ComponentActivity() {
+    private val lock = SheetLock(this)
+    private val session by lazy { Talks.session(this) }
+    /** What is still to download, or null while the phone is being looked at. */
+    private val missing = mutableStateOf<List<Item>?>(null)
+    private val voice = mutableStateOf(0)
+    private val usual = mutableStateOf<TalkUsual.Usual?>(null)
+    private val micOff = mutableStateOf(false)
+    private val note = mutableStateOf<String?>(null)
+    private var beginOnResume = false
+
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micOff.value = !granted
+        if (granted) begin()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        HqServices.ensureHubRunning(this)
+        voice.value = Talks.voice(this)
+        session.clear()
+        setContent {
+            HqTheme {
+                val state by session.state.collectAsState()
+                val downloads by Downloads.states.collectAsState()
+                val live = state.phase == TalkPhase.Opening || state.phase == TalkPhase.On || state.phase == TalkPhase.Closing
+                LaunchedEffect(live) {
+                    if (live) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                LaunchedEffect(state.phase) {
+                    if (state.phase == TalkPhase.Over) usual.value = Talks.usual(this@TalkActivity)
+                }
+                // A part has arrived: put it in place and ask for the next one.
+                val arrived = downloads.filterKeys { it in TalkParts.IDS }.filterValues { it is DlState.Done }.keys
+                LaunchedEffect(arrived) { if (arrived.isNotEmpty()) look(goOn = true) }
+                if (lock.open.value) TalkScreen(
+                    state, TalkSetup(missing.value, missing.value?.firstOrNull()?.let { downloads[it.id] } ?: DlState.Ready, voice.value, usual.value, micOff.value), note.value,
+                    TalkActions(
+                        onClose = ::finish, onStart = ::startPressed, onOp = ::download, onVoice = { Talks.setVoice(this, it); voice.value = it }, onAct = session::act, onEnd = session::end,
+                        onOpenChat = { openChat("hq://chat") }, onWaiting = { openChat("hq://inbox") }, onForget = ::forget, onCopy = ::copy, onAppInfo = ::appInfo,
+                    ),
+                )
+            }
+        }
+        beginOnResume = true
+        usual.value = Talks.usual(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        beginOnResume = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (lock.asking) return
+        lock.openThen {
+            if (AssistantRole.micAllowed(this)) micOff.value = false
+            val begin = beginOnResume
+            beginOnResume = false
+            lifecycleScope.launch {
+                look()
+                // Opened to talk: with everything here there is nothing to press first.
+                if (begin && missing.value?.isEmpty() == true && AssistantRole.micAllowed(this@TalkActivity)) begin()
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) session.end()
+        VoiceEngines.speechReady(this).left()
+    }
+
+    /** Looks at what is on the phone, and puts in place what has arrived. With [goOn] the next download starts: the owner asked for all of it. */
+    private suspend fun look(goOn: Boolean = false) {
+        val app = applicationContext
+        missing.value = withContext(Dispatchers.IO) { TalkParts(app).let { it.finish(); it.missing() } }
+        if (goOn && !TalkParts.busy(Downloads.states.value)) missing.value?.firstOrNull()?.let { download(it, Op.Download) }
+    }
+
+    private fun download(item: Item, op: Op) = Downloads.engine(this, item).perform(op)
+
+    private fun startPressed() {
+        if (AssistantRole.micAllowed(this)) return begin()
+        if (micOff.value && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) return appInfo()
+        AssistantRole.markMicAsked(this)
+        askMic.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun begin() {
+        note.value = null
+        session.begin()
+    }
+
+    private fun openChat(link: String) {
+        startActivity(Intent(this, ShellActivity::class.java).setData(Uri.parse(link)).putExtra(Links.EXTRA, link).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
+    }
+
+    private fun appInfo() {
+        try {
+            startActivity(AssistantRole.appInfo(this))
+        } catch (_: ActivityNotFoundException) {
+            // The screen already says where to go.
+        }
+    }
+
+    private fun forget() {
+        val id = session.state.value.id ?: return
+        lifecycleScope.launch {
+            note.value = try {
+                HqServices.get(applicationContext).client.forgetTalk(id)
+                getString(R.string.talk_over_forgotten)
+            } catch (_: HqUnavailable) {
+                getString(R.string.talk_phone_no_hq)
+            }
+        }
+    }
+
+    private fun copy() {
+        val words = TalkWords.plain(Words.of(this), session.state.value.lines)
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(Clip.of(getString(R.string.talk_title), words))
+        note.value = getString(R.string.talk_over_copied)
+    }
+
+    companion object {
+        fun intent(context: Context): Intent = Intent(context, TalkActivity::class.java)
+    }
+}
