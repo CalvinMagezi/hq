@@ -22,7 +22,13 @@ sha2 = { workspace = true }
 x11rb = { version = "0.14", default-features = false, features = ["randr", "xtest"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+    "CFNumber",
+    "CFArray",
+    "CFString",
+] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std",
     "CGDirectDisplay",
@@ -32,5 +38,13 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGEventTypes",
     "CGRemoteOperation",
     "CGWindow",
+] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "libc",
+    "HIServices",
+    "AXError",
+    "AXUIElement",
+    "AXValue",
 ] }
 tempfile = { workspace = true }

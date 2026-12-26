@@ -806,8 +806,10 @@ impl HostBackend for NativeBackend {
                 method,
                 "screen.status"
                     | "screen.look"
+                    | "screen.ui"
                     | "screen.act"
                     | "screen.phone_look"
+                    | "screen.phone_ui"
                     | "screen.phone_act"
             )
         {

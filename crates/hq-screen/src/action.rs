@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::Fail;
+use crate::{Fail, Named};
 
 /// Most actions one call carries.
 pub(crate) const MAX_ACTIONS: usize = 32;
@@ -134,6 +134,15 @@ pub enum Action {
         key: Key,
         mods: Vec<Modifier>,
     },
+    /// Press the thing called that, wherever it is.
+    Press {
+        what: Named,
+    },
+    /// Replace what a field called that holds.
+    Fill {
+        what: Named,
+        text: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -156,6 +165,9 @@ struct Raw {
     mods: Vec<Modifier>,
     text: Option<String>,
     key: Option<String>,
+    name: Option<String>,
+    role: Option<String>,
+    nth: Option<usize>,
 }
 
 fn bad(message: impl Into<String>) -> Fail {
@@ -168,6 +180,40 @@ fn place(x: Option<f64>, y: Option<f64>) -> Result<Place, Fail> {
         (Some(x), Some(y)) if within(x) && within(y) => Ok(Place { x, y }),
         _ => Err(bad("x and y must both be between 0 and 1")),
     }
+}
+
+/// Text to put somewhere, counted against the call's limit.
+fn words(text: Option<String>, kind: &str, typed: &mut usize) -> Result<String, Fail> {
+    let text = text.ok_or_else(|| bad(format!("{kind} needs text")))?;
+    *typed += text.chars().count();
+    if *typed > MAX_TEXT_CHARS {
+        return Err(bad(format!(
+            "at most {MAX_TEXT_CHARS} characters in one call"
+        )));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
+    {
+        return Err(bad("text cannot hold control characters"));
+    }
+    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+fn named(
+    name: Option<String>,
+    role: Option<String>,
+    nth: Option<usize>,
+    kind: &str,
+) -> Result<Named, Fail> {
+    let name = name
+        .filter(|n| !n.trim().is_empty())
+        .ok_or_else(|| bad(format!("{kind} needs the name of the thing")))?;
+    Ok(Named {
+        name,
+        role: role.filter(|r| !r.is_empty()),
+        nth,
+    })
 }
 
 /// Reads and checks the `actions` of a `screen.act` call. One bad action refuses them all.
@@ -208,25 +254,16 @@ pub(crate) fn parse(params: &Value) -> Result<Vec<Action>, Fail> {
                 dx: raw.dx.clamp(-MAX_SCROLL, MAX_SCROLL),
                 dy: raw.dy.clamp(-MAX_SCROLL, MAX_SCROLL),
             },
-            "type" => {
-                let text = raw.text.filter(|t| !t.is_empty());
-                let text = text.ok_or_else(|| bad("type needs text"))?;
-                typed += text.chars().count();
-                if typed > MAX_TEXT_CHARS {
-                    return Err(bad(format!(
-                        "at most {MAX_TEXT_CHARS} characters in one call"
-                    )));
-                }
-                if text
-                    .chars()
-                    .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
-                {
-                    return Err(bad("text cannot hold control characters"));
-                }
-                Action::Type {
-                    text: text.replace("\r\n", "\n").replace('\r', "\n"),
-                }
-            }
+            "type" => Action::Type {
+                text: words(raw.text.filter(|t| !t.is_empty()), "type", &mut typed)?,
+            },
+            "press" => Action::Press {
+                what: named(raw.name, raw.role, raw.nth, "press")?,
+            },
+            "fill" => Action::Fill {
+                what: named(raw.name, raw.role, raw.nth, "fill")?,
+                text: words(raw.text, "fill", &mut typed)?,
+            },
             "key" => Action::Key {
                 key: raw
                     .key

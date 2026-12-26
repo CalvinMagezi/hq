@@ -23,8 +23,9 @@ const LOOK_PARAMS: &[&str] = &["display", "max_width", "quality", "since"];
 const ACT_PARAMS: &[&str] = &["display", "actions"];
 
 /// What goes to the host for one look or act: the computer's own screen, or a phone plugged into
-/// it when the page names one. These routes are the owner's, which a phone is told, except while
-/// HQ is at a screen: it could be HQ looking through this page, so the phone keeps its guard.
+/// it when the page names one. These routes are the owner's, which the host is told (a phone lets
+/// them into every app, a computer does not count them as HQ's), except while HQ is at a screen:
+/// it could be HQ looking through this page.
 fn route(body: &Value, act: bool, hq_driving: bool) -> (&'static str, Value) {
     let keys = if act { ACT_PARAMS } else { LOOK_PARAMS };
     let mut params = only(body, keys);
@@ -40,6 +41,8 @@ fn route(body: &Value, act: bool, hq_driving: bool) -> (&'static str, Value) {
     };
     if !phone.is_empty() {
         params["phone"] = json!(phone);
+    }
+    if act || !phone.is_empty() {
         params["owner"] = json!(!hq_driving);
     }
     (method, params)
@@ -68,6 +71,7 @@ fn host_error(e: AgentHostError) -> ApiError {
             | "phone_gone"
             | "phone_unauthorized"
             | "screen_denied"
+            | "taken_over"
             | "not_leader"
             | "screen_failed"
             | "capture_failed"
@@ -201,7 +205,11 @@ mod tests {
     #[test]
     fn a_named_phone_goes_to_the_phone_methods_as_the_owner() {
         let (method, params) = route(&json!({"display": 1, "owner": true, "x": 1}), true, false);
-        assert_eq!((method, params), ("screen.act", json!({"display": 1})));
+        // The page cannot set the mark itself: the server does.
+        assert_eq!(
+            (method, params),
+            ("screen.act", json!({"display": 1, "owner": true}))
+        );
         let (method, params) = route(&json!({"phone": "R58AB12", "max_width": 800}), false, false);
         assert_eq!(method, "screen.phone_look");
         assert_eq!(

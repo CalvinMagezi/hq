@@ -12,7 +12,7 @@ use image::RgbImage;
 use serde_json::{Value, json};
 
 use crate::action::{Action, Button, Key, Modifier};
-use crate::{Display, Fail, Screen, TURN, run};
+use crate::{Display, Element, Fail, Screen, TURN, phone_ui, run};
 
 /// How `adb` is run. The real one is [`AdbProgram`]; tests put a fake in its place.
 pub trait Adb {
@@ -45,6 +45,12 @@ const PASS_ENV: &[&str] = &[
 const STILL: i32 = 12;
 /// A press this long is a long press, and starts a drag.
 const LONG_PRESS_MS: u32 = 700;
+/// How long a tapped field gets to bring up the keyboard.
+const KEYBOARD_MILLIS: u64 = 400;
+/// Most characters deleted from a field before it is typed into again.
+const MAX_CLEARED: usize = 500;
+/// Deleted from a password field, which does not say how much it holds.
+const UNKNOWN_HELD: usize = 64;
 
 /// The `adb` program on this computer.
 pub struct AdbProgram(pub PathBuf);
@@ -173,7 +179,7 @@ pub fn phones(adb: &dyn Adb) -> Vec<Value> {
         .collect()
 }
 
-/// Answers `screen.phone_look` and `screen.phone_act` for one phone. The caller has checked that
+/// Answers `screen.phone_look`, `screen.phone_ui` and `screen.phone_act` for one phone. The caller has checked that
 /// `serial` is a plain serial. With a `guard`, some apps are kept out of reach.
 pub fn call_phone(
     adb: &dyn Adb,
@@ -183,6 +189,7 @@ pub fn call_phone(
     guard: Option<Guard<'_>>,
 ) -> Result<Value, Fail> {
     let method = match method {
+        "screen.phone_ui" => "screen.ui",
         "screen.phone_look" => "screen.look",
         "screen.phone_act" => "screen.act",
         other => return Err(("unknown_method", format!("no method {other:?}"))),
@@ -370,6 +377,47 @@ impl Screen for Phone<'_> {
         image::load_from_memory_with_format(&png, image::ImageFormat::Png)
             .map(|i| i.to_rgb8())
             .map_err(|_| ("capture_failed", "the phone sent no picture".into()))
+    }
+
+    fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
+        let dump = self.adb.run(&[
+            "-s",
+            self.serial,
+            "exec-out",
+            "uiautomator",
+            "dump",
+            "/dev/tty",
+        ])?;
+        let dump = String::from_utf8_lossy(&dump);
+        if !dump.contains("<hierarchy") {
+            return Err((
+                "screen_failed",
+                "the phone would not list this screen: look at the picture instead".into(),
+            ));
+        }
+        Ok(phone_ui::parse(&dump))
+    }
+
+    fn fill(&mut self, _: usize, element: &Element, text: &str) -> Result<bool, Fail> {
+        let (x, y) = element.middle();
+        self.gesture(Gesture::Tap((x, y)))?;
+        self.pause(KEYBOARD_MILLIS);
+        // To the end, then delete what it held.
+        self.keyevent(123)?;
+        let held = match element.value.chars().count() {
+            0 => UNKNOWN_HELD,
+            n => n.min(MAX_CLEARED),
+        };
+        self.shell(&format!("input keyevent{}", " 67".repeat(held)))?;
+        for (at, line) in text.split('\n').enumerate() {
+            if at > 0 {
+                self.keyevent(66)?;
+            }
+            if !line.is_empty() {
+                self.text(line)?;
+            }
+        }
+        Ok(true)
     }
 
     fn pointer(&mut self, _: (i32, i32), _: Option<Button>) -> Result<(), Fail> {

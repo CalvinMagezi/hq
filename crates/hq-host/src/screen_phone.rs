@@ -1,5 +1,5 @@
-//! The phones this computer reaches through `adb`, as screens: `screen.phone_look` and
-//! `screen.phone_act`, and the `phones` list in `screen.status`. The work is `hq_screen`'s; this
+//! The phones this computer reaches through `adb`, as screens: `screen.phone_look`,
+//! `screen.phone_ui` and `screen.phone_act`, and the `phones` list in `screen.status`. The work is `hq_screen`'s; this
 //! finds `adb`, checks the serial and decides which apps HQ is kept out of.
 
 use std::path::PathBuf;
