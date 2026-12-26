@@ -1,0 +1,1 @@
+**A phone can serve your website.** On the pairing screen, a phone registered with your edge now has "Serve a website": give it a name of your own and the port your program listens on. Listed beside a computer at the edge, the phone takes over when the computer closes.

@@ -165,6 +165,9 @@ object BridgeSupervisor {
     /** Disconnects every client, then switches the connector off in the config. */
     fun turnConnectorOff(): Boolean = send(BridgeWire.connectorOff()) && send(BridgeWire.connectorDisable())
     fun refreshEdge(): Boolean = send(BridgeWire.edgeStatus())
+    fun serveSite(domain: String, port: Int): Boolean = send(BridgeWire.siteServe(domain, port, agreeToCaTerms = true))
+    fun stopSite(): Boolean = send(BridgeWire.siteStop())
+    fun refreshSite(): Boolean = send(BridgeWire.siteStatus())
     fun dropEdgeResult() = flow.update(BridgeReducer::resetEdge)
     fun revoke(id: String): Boolean = send(BridgeWire.revoke(id))
     fun ping(id: String): Boolean = send(BridgeWire.ping(id))
@@ -379,6 +382,8 @@ object BridgeSupervisor {
         // Only the bridge offers the facts, so only the bridge starts again (HQ keeps running).
         if (event is BridgeEvent.FactsAllowed && event.restart) restartBridge()
         if (event is BridgeEvent.AppsAllowed && event.restart) restartBridge()
+        // Only the bridge serves the website.
+        if (event is BridgeEvent.Site && event.restart) restartBridge()
         if (event is BridgeEvent.Ready) {
             followTarget(context)?.let { id ->
                 flow.update { it.copy(follow = FollowState.Asking(id)) }
@@ -387,6 +392,7 @@ object BridgeSupervisor {
             refreshPeers()
             refreshEdge()
             refreshConnector()
+            refreshSite()
             pendingCopilot?.let { line -> pendingCopilot = null; send(line) }
         }
         if (event is BridgeEvent.Joined || (event is BridgeEvent.Decision && event.result == "paired")) {

@@ -52,6 +52,15 @@ class BridgeWireTest {
         assertNull(parse(""))
     }
 
+    @Test fun theServedWebsiteIsToldAndAskedFor() {
+        assertEquals(BridgeEvent.Site(true, "www.example.com", 8080, true), parse("""{"event":"site","on":true,"domain":"www.example.com","port":8080,"restart":true}"""))
+        val ask = org.json.JSONObject(BridgeWire.siteServe("www.example.com", 8080, agreeToCaTerms = true))
+        assertEquals("site_serve", ask.getString("cmd"))
+        assertEquals("www.example.com", ask.getString("domain"))
+        assertEquals(8080, ask.getInt("port"))
+        assertEquals(true, ask.getBoolean("agree_to_ca_terms"))
+    }
+
     @Test fun errorsKeepTheCommandThatFailed() {
         assertEquals(BridgeEvent.Failed("digits", "no device is waiting for digits"), parse("""{"event":"error","cmd":"digits","message":"no device is waiting for digits"}"""))
     }

@@ -245,6 +245,14 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (!BridgeSupervisor.turnConnectorOff()) mutableUi.update { it.copy(line = PairingWords.CONNECTOR_NOT_SENT, lineIsError = true) }
     }
 
+    fun serveSite(domain: String, port: Int) {
+        if (!BridgeSupervisor.serveSite(domain, port)) mutableUi.update { it.copy(line = PairingWords.CONNECTOR_NOT_SENT, lineIsError = true) }
+    }
+
+    fun stopSite() {
+        if (!BridgeSupervisor.stopSite()) mutableUi.update { it.copy(line = PairingWords.CONNECTOR_NOT_SENT, lineIsError = true) }
+    }
+
     fun forgetEdge() {
         if (!BridgeSupervisor.forgetEdge()) mutableUi.update { it.copy(line = PairingWords.EDGE_NOT_FORGOTTEN, lineIsError = true) }
     }
@@ -379,6 +387,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         BridgeSupervisor.refreshPeers()
         BridgeSupervisor.refreshConnector()
+        BridgeSupervisor.refreshSite()
     }
 
     internal fun dismissLine(source: NoticeSource? = null) {

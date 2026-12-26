@@ -53,6 +53,27 @@ object PairingWords {
     const val EDGE_DIGITS_HELP = "Type these six digits on the edge machine. It registers this phone only if they match."
     const val EDGE_NOT_LINK = "That is not an edge invitation link."
     const val EDGE_NOT_FORGOTTEN = "Could not remove it. Pairing is off. Switch it on and try again."
+    const val SITE_ON = "Serve a website"
+    const val SITE_STOP = "Stop serving the website"
+    const val SITE_TITLE = "Serve a website from this phone?"
+    const val SITE_HELP = "Give the name people will type and the port your website's program uses on this phone. The name must point at your edge, and the edge must list this phone for it."
+    const val SITE_NAME_HINT = "www.example.com"
+    const val SITE_PORT_HINT = "Port, such as 8080"
+    const val SITE_DEFAULT_PORT = "8080"
+    const val SITE_TERMS = "Anyone on the internet can then open it. This phone gets a certificate for the name from Let's Encrypt, which accepts the Let's Encrypt subscriber agreement for you."
+    const val SITE_YES = "Serve it"
+    const val SITE_CANCEL = "Cancel"
+    const val SITE_MAX_CHARS = 253
+    private const val MAX_PORT = 65535
+
+    fun siteLine(site: example.hq.spike.bridge.SiteInfo): String = "Serving ${site.domain} from port ${site.port} on this phone, while paired devices are on."
+
+    /** The port the text names, or null. */
+    fun sitePort(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it in 1..MAX_PORT }
+
+    /** True when there is a name to serve and a port to serve it from; HQ checks both properly. */
+    fun siteReady(name: String, port: String): Boolean = '.' in name.trim() && sitePort(port) != null
+
     const val CONNECTOR_ON = "Let Claude connect here"
     const val CONNECTOR_OFF = "Turn the Claude connector off"
     const val CONNECTOR_TITLE = "Let Claude connect to this phone?"
