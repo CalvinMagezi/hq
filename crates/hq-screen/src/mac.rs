@@ -2,6 +2,7 @@
 //! both once in System Settings, Privacy and Security: Screen Recording and Accessibility.
 
 use std::process::{Command, Stdio};
+use std::sync::Once;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,15 @@ pub(crate) struct Mac {
     flags: CGEventFlags,
     /// The elements of the last read, to press by.
     handles: Vec<mac_ax::Handle>,
+}
+
+/// Puts hq in the list in System Settings. Once per run, since a page that polls the status would
+/// otherwise bring the dialog back each time.
+fn ask_for_screen_recording() {
+    static ASKED: Once = Once::new();
+    ASKED.call_once(|| {
+        CGRequestScreenCaptureAccess();
+    });
 }
 
 fn failed(what: &str) -> Fail {
@@ -266,6 +276,7 @@ impl Screen for Mac {
     fn missing(&mut self) -> Vec<&'static str> {
         let mut missing = Vec::new();
         if !CGPreflightScreenCaptureAccess() {
+            ask_for_screen_recording();
             missing.push("screen_recording");
         }
         if !CGPreflightPostEventAccess() {
@@ -278,11 +289,11 @@ impl Screen for Mac {
 
     fn capture(&mut self, display: &Display) -> Result<RgbImage, Fail> {
         if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess();
+            ask_for_screen_recording();
             return Err((
                 "screen_recording_permission",
                 "HQ is not allowed to see this screen yet. On the Mac: System Settings, Privacy \
-                 and Security, Screen Recording, then turn on hq and restart it."
+                 and Security, Screen Recording, then turn on hq and restart the HQ host."
                     .into(),
             ));
         }
@@ -326,7 +337,7 @@ impl Screen for Mac {
             return Err((
                 "accessibility_permission",
                 "HQ is not allowed to read this screen by name yet. On the Mac: System Settings, \
-                 Privacy and Security, Accessibility, then turn on hq."
+                 Privacy and Security, Accessibility, then turn on hq and restart the HQ host."
                     .into(),
             ));
         }

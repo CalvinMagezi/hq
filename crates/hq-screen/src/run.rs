@@ -199,7 +199,7 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         return Err((
             "accessibility_permission",
             "HQ is not allowed to control this computer yet. On the Mac: System Settings, Privacy \
-             and Security, Accessibility, then turn on hq."
+             and Security, Accessibility, then turn on hq and restart the HQ host."
                 .into(),
         ));
     }
