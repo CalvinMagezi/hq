@@ -965,3 +965,30 @@ fn reading_since_a_cursor_returns_only_what_scrolled_off_after_it() {
     assert!(lost.reset && lost.lines.len() == 5, "{lost:?}");
     host.kill("scroll").unwrap();
 }
+
+/// bubblewrap's `--die-with-parent` is tied by Linux to the parent *thread*. A helper or a
+/// background command started from a request's thread was killed when that request ended, and was
+/// reported as failed while what it had started ran on.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_tied_to_its_parent_outlives_the_thread_that_started_it() {
+    let host = std::sync::Arc::new(Host::new());
+    let request = host.clone();
+    std::thread::spawn(move || {
+        let tied = ["setpriv", "--pdeathsig", "KILL", "sleep", "30"];
+        request
+            .spawn(SpawnSpec::new(
+                "tied",
+                tied.map(String::from).to_vec(),
+                std::env::temp_dir(),
+            ))
+            .unwrap();
+        // Long enough for `setpriv` to have asked for the signal before this thread ends.
+        std::thread::sleep(Duration::from_millis(300));
+    })
+    .join()
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(host.info("tied").unwrap().status, PaneStatus::Running);
+    host.kill("tied").unwrap();
+}
