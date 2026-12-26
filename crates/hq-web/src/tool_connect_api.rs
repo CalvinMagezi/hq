@@ -44,6 +44,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("Todoist", "https://ai.todoist.net/mcp"),
     ("Supabase", "https://mcp.supabase.com/mcp"),
     ("Canva", "https://mcp.canva.com/mcp"),
+    ("Trello", "https://mcp.trello.com/v1"),
 ];
 
 pub(crate) fn known_tools() -> Vec<Value> {
