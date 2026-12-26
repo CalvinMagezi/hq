@@ -68,8 +68,24 @@ Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer
 | Pinch with two fingers | zoom your view (nothing is sent) |
 
 Type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab, Escape,
-Backspace, copy, paste and the arrows. The picture refreshes by itself and stops while the page is
-hidden. It is a series of still pictures, not video.
+Backspace, copy, paste and the arrows.
+
+## The live view, and data
+
+The picture follows the screen by itself and stops while the page is hidden. The computer holds each
+request until something changes (up to five seconds), then sends only the squares that did, so a still
+screen costs close to nothing and a line of typing costs a few kilobytes. It is not video: a screen
+where everything moves, such as a film, shows as a few pictures a second, held to about 400 KB a second.
+
+**Use less data** asks for a smaller, rougher picture and fewer of them (about 60 KB a second at most).
+It starts on when your browser says you are saving data, and is remembered. The line beside it counts
+the picture data received since you opened that screen. Zooming asks for a sharper picture.
+
+Measured on a test Linux computer with a 1280 by 800 screen, browser and computer on one machine: a
+full picture of a page of text was 180 KB (95 KB saving data), a typed line 4 to 7 KB, a still screen
+three or four tiny requests in twenty seconds, and a press showed on the page in about a quarter of a
+second. Your link adds its own delay. Nothing has been measured on a Mac or a phone, where taking the
+picture is slower.
 
 ## By name
 
@@ -126,7 +142,7 @@ The tool is only offered to HQ's own chat. Helpers and outside agents cannot use
 ## Limits
 
 - A computer in lockdown refuses both looking and clicking.
-- No live video and no voice yet. Linux computers cannot list names.
+- No video codec and no voice yet. Linux computers cannot list names.
 - A second phone, one HQ does not run on, still needs a computer next to it.
 - A locked Mac or a sleeping laptop lid can stop screen capture. The host keeps the display awake
   while you are looking, but it does not unlock the computer.

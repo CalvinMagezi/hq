@@ -19,7 +19,14 @@ use crate::error::ApiError;
 const UNKNOWN_HOST: &str = "no such computer";
 const TOO_OLD: &str = "HQ on that computer is too old to show its screen. Update HQ there.";
 /// The only things a page may pass on to a host.
-const LOOK_PARAMS: &[&str] = &["display", "max_width", "quality", "since"];
+const LOOK_PARAMS: &[&str] = &[
+    "display",
+    "max_width",
+    "quality",
+    "since",
+    "patches",
+    "wait_ms",
+];
 const ACT_PARAMS: &[&str] = &["display", "actions"];
 
 /// What goes to the host for one look or act: the computer's own screen, or a phone plugged into

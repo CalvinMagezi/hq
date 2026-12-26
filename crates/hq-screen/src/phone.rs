@@ -12,7 +12,7 @@ use image::RgbImage;
 use serde_json::{Value, json};
 
 use crate::action::{Action, Button, Key, Modifier};
-use crate::{Display, Element, Fail, Screen, TURN, phone_ui, run};
+use crate::{Display, Element, Fail, Screen, TURN, live, phone_ui, run};
 
 /// How `adb` is run. The real one is [`AdbProgram`]; tests put a fake in its place.
 pub trait Adb {
@@ -194,8 +194,10 @@ pub fn call_phone(
         "screen.phone_act" => "screen.act",
         other => return Err(("unknown_method", format!("no method {other:?}"))),
     };
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    run::call(&mut Phone::new(adb, serial, guard), method, params)
+    live::waiting(method, params, || {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        run::call(&mut Phone::new(adb, serial, guard), method, params)
+    })
 }
 
 /// What a finger does, in screen pixels.

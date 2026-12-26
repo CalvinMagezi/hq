@@ -17,6 +17,7 @@
 mod action;
 mod app;
 mod elements;
+mod live;
 mod phone;
 mod phone_ui;
 mod picture;
@@ -142,6 +143,10 @@ static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Answers a `screen.*` method.
 pub fn call(method: &str, params: &Value) -> Result<Value, Fail> {
+    live::waiting(method, params, || call_once(method, params))
+}
+
+fn call_once(method: &str, params: &Value) -> Result<Value, Fail> {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     match open() {
         Ok(mut screen) => run::call(&mut screen, method, params),
