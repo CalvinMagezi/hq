@@ -21,8 +21,11 @@ use axum::{
 fn is_a_yes(method: &Method, path: &str) -> bool {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     if method == Method::DELETE {
-        // A key removed is gone for good.
-        return matches!(parts[..], ["api", "lockbox", "items", _]);
+        // A key removed and the words of a talk forgotten are gone for good.
+        return matches!(
+            parts[..],
+            ["api", "lockbox", "items", _] | ["api", "talk", _]
+        );
     }
     if method == Method::PUT {
         return matches!(
