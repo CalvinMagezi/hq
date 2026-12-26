@@ -101,16 +101,8 @@ fn a_test_run_opens_a_login_only_on_its_own_signed_yes() {
     }
 }
 
-/// A value leaves a file only on the owner's signed yes to that move, read again right above, and
-/// nothing else asks a computer for one.
-#[test]
-fn a_file_gives_up_a_value_only_on_a_signed_yes() {
-    let door = text_of("hq-tools/src/lockbox/door/from_file.rs");
-    let yes = "if standing(db, &key)? != Some(Answer::Yes) {\n        bail!(";
-    assert!(right_above(&door, "fetch()?", yes, 200));
-    for word in [".allow(", ".unfreeze(", ".set_on(", "Ok(Answer::Yes)"] {
-        assert!(!door.contains(word), "{word}");
-    }
+/// Every file of the workspace, tests aside, that has one of `words` in it.
+fn files_that_say(words: &[&str]) -> Vec<String> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
     rust_files(&crates, &mut files);
@@ -119,13 +111,27 @@ fn a_file_gives_up_a_value_only_on_a_signed_yes() {
         .filter(|p| !is_test(p))
         .filter(|p| {
             let text = std::fs::read_to_string(p).unwrap();
-            text.contains("\"host.credential_take\"") || text.contains("from_file::store(")
+            words.iter().any(|w| text.contains(w))
         })
         .map(|p| p.strip_prefix(&crates).unwrap().display().to_string())
         .collect();
     naming.sort();
+    naming
+}
+
+/// A value leaves a file only on the owner's signed yes to that move, read again right above, and
+/// nothing else asks a computer for one.
+#[test]
+fn a_file_gives_up_a_value_only_on_a_signed_yes() {
+    let door = text_of("hq-tools/src/lockbox/door/from_file.rs");
+    let yes = "if standing(db, &key)? != Some(Answer::Yes) {\n        bail!(";
+    let store = &door[..door.find("pub(crate) struct Clean").unwrap()];
+    assert!(right_above(store, "fetch()?", yes, 200));
+    for word in [".allow(", ".unfreeze(", ".set_on(", "Ok(Answer::Yes)"] {
+        assert!(!door.contains(word), "{word}");
+    }
     assert_eq!(
-        naming,
+        files_that_say(&["\"host.credential_take\"", "from_file::store("]),
         [
             "hq-host/src/credential_intake.rs",
             "hq-host/src/gate.rs",
@@ -135,6 +141,33 @@ fn a_file_gives_up_a_value_only_on_a_signed_yes() {
             "hq-tools/src/agent_host/native/private_link.rs",
             "hq-tools/src/credential_move.rs",
         ]
+    );
+}
+
+/// A value goes out of a file only on a signed yes of its own, and only once the Lockbox was seen to
+/// hold exactly that value. Nothing else asks a computer to do it.
+#[test]
+fn a_file_loses_a_value_only_on_a_signed_yes_and_when_the_lockbox_holds_it() {
+    let door = text_of("hq-tools/src/lockbox/door/from_file.rs");
+    let clean = &door[door.find("pub(crate) fn clean<T>(").unwrap()..];
+    let yes = "if standing(db, &key)? != Some(Answer::Yes) {\n        bail!(";
+    assert!(right_above(clean, "fetch()?", yes, 200));
+    let holds = "if !lockbox.holds(&clean.item.name, who, &value)? {\n        bail!(";
+    assert!(right_above(clean, "\n    remove()\n", holds, 300));
+    assert_eq!(
+        files_that_say(&["\"host.credential_clean\"", "from_file::clean("]),
+        [
+            "hq-host/src/credential_intake.rs",
+            "hq-host/src/gate.rs",
+            "hq-host/src/server.rs",
+            "hq-tools/src/agent_host/native.rs",
+            "hq-tools/src/credential_move.rs",
+        ]
+    );
+    // Whether an item holds a value would answer a guess, so nobody else may ask.
+    assert_eq!(
+        files_that_say(&["lockbox.holds("]),
+        ["hq-tools/src/lockbox/door/from_file.rs"]
     );
 }
 

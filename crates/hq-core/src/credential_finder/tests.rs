@@ -521,3 +521,48 @@ fn a_password_in_a_heading_is_not_under_the_heading_before() {
             .is_some_and(|s| !s.contains("moonlight"))
     );
 }
+
+#[test]
+fn a_value_is_taken_out_wherever_it_stands_as_a_credential() {
+    let value = planted(&["ac", "me-", "0123"]);
+    let other = planted(&["hun", "ter2"]);
+    let text = format!(
+        "# acme\r\nPassword: `{value}`\r\n\r\nwe said {value} aloud\r\n\r\n\
+         | user | password |\r\n|---|---|\r\n| {ALICE} | {value} |\r\n\r\nPassword: {other}\r\n"
+    );
+    let findings = look(&text);
+    let mark = marker("acme-staging").unwrap();
+    let out = take_out(&text, &findings[0].id, &mark).unwrap();
+    assert_eq!(out.lines, [2, 8]);
+    assert_eq!(out.left, 1);
+    let expected = format!(
+        "# acme\r\nPassword: `{mark}`\r\n\r\nwe said {value} aloud\r\n\r\n\
+         | user | password |\r\n|---|---|\r\n| {ALICE} | {mark} |\r\n\r\nPassword: {other}\r\n"
+    );
+    assert!(out.text == expected);
+    // What is left to find is the other one, and an old id finds nothing.
+    let after = look(&out.text);
+    assert_eq!(after.len(), 1);
+    assert_take(&out.text, &after[0], &other);
+    assert!(take_out(&out.text, &findings[0].id, &mark).is_none());
+}
+
+#[test]
+fn a_marker_is_no_credential_and_words_beside_it_still_are() {
+    let mark = marker("acme_api-1").unwrap();
+    for text in [
+        format!("Password: {mark}"),
+        format!("ACME_API_KEY={mark}"),
+        format!("https://alice:{mark}@example.com/x"),
+        format!("- **Shared password:** `{mark}`\n- {ALICE}"),
+    ] {
+        assert!(look(&text).is_empty(), "{text}");
+    }
+    let value = planted(&["ac", "me-", "0123"]);
+    let beside = format!("Password: {mark} {value}");
+    assert_eq!(look(&beside).len(), 1);
+    assert_hidden(&look(&beside), &[&value]);
+    for name in ["", "a b", "x]", "A", &"a".repeat(49)] {
+        assert!(marker(name).is_none(), "{name}");
+    }
+}

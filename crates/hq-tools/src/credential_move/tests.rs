@@ -25,6 +25,13 @@ impl Computer {
             return Ok(json!({ "path": PATH, "sha256": sha256,
                 "findings": finder::look(&text), "accounts": finder::accounts(&text) }));
         }
+        if method == CLEAN {
+            let mark = finder::marker(p["item"].as_str().unwrap()).unwrap();
+            let out = finder::take_out(&text, p["id"].as_str().unwrap(), &mark).unwrap();
+            assert_eq!(p["sha256"], json!(sha256));
+            *self.file.lock().unwrap() = out.text;
+            return Ok(json!({ "path": PATH, "lines": out.lines, "left": out.left }));
+        }
         let taken = finder::take(&text, p["id"].as_str().unwrap());
         match taken.filter(|_| p["sha256"] == json!(sha256)) {
             Some(t) => {
@@ -359,4 +366,100 @@ async fn over_an_older_link_nothing_is_taken_and_the_owner_is_not_asked() {
     let e = r.tool.on(host, call, Some(&actor)).await.unwrap_err();
     assert!(e.to_string().contains("quantum-safe link"), "{e}");
     assert!(r.cards().is_empty());
+}
+
+impl Rig {
+    /// Puts the file's value in the Lockbox as `name`, on the owner's yes.
+    async fn put_away(&self, name: &str) {
+        let args = self.take_args(&[(name, "alice@example.com")]).await;
+        self.call(args.clone()).await.unwrap();
+        self.approve(self.cards().len() - 1);
+        assert_eq!(self.call(args).await.unwrap()["status"], "saved");
+    }
+
+    async fn clean_args(&self, item: &str) -> Value {
+        let seen = self.look().await;
+        json!({ "action": "clean", "path": PATH, "sha256": seen["sha256"],
+            "id": seen["findings"][0]["id"], "item": item, "reason": "It is in the Lockbox" })
+    }
+
+    fn file(&self) -> String {
+        self.computer.file.lock().unwrap().clone()
+    }
+}
+
+#[tokio::test]
+async fn a_value_goes_out_of_the_file_only_on_a_card_of_its_own() {
+    let r = rig();
+    let name = unique("acme");
+    r.put_away(&name).await;
+    let before = r.file();
+    assert!(before.contains(&r.value), "taking leaves the file alone");
+
+    let args = r.clean_args(&name).await;
+    assert_eq!(r.call(args.clone()).await.unwrap()["status"], "waiting");
+    assert!(r.file() == before && r.handed_over() == 1);
+    let (_, title, body) = r.cards().pop().unwrap();
+    assert!(title.contains("out of notes.md"), "{title}");
+    for part in [
+        "line 2 out of /home/alice/notes.md on air",
+        &name,
+        "cannot be undone",
+        "not in the vault backup",
+        "bot",
+    ] {
+        assert!(body.contains(part), "{part}: {body}");
+    }
+
+    r.approve(1);
+    let done = r.call(args.clone()).await.unwrap();
+    assert_eq!(done["status"], "cleaned");
+    assert_eq!(done["lines"], json!([2]));
+    let expected = before.replace(&r.value, &format!("[in-hq-lockbox:{name}]"));
+    assert!(r.file() == expected);
+    for said in [title, body, done.to_string()] {
+        assert!(!said.contains(&r.value));
+    }
+    let again = r.call(args).await.unwrap_err().to_string();
+    assert!(again.contains("look again"), "{again}");
+    assert_eq!(r.cards().len(), 2);
+}
+
+#[tokio::test]
+async fn an_item_that_holds_something_else_leaves_the_file_and_uses_up_the_yes() {
+    let r = rig();
+    let name = unique("acme");
+    r.put_away(&name).await;
+    // Somebody writes a guess where the password stood, to hear whether the item holds it.
+    *r.computer.file.lock().unwrap() = format!("Password: {}\n", unique("guess"));
+    let before = r.file();
+    let args = r.clean_args(&name).await;
+    r.call(args.clone()).await.unwrap();
+    r.approve(1);
+    let e = r.call(args.clone()).await.unwrap_err().to_string();
+    assert!(e.contains("does not hold this value"), "{e}");
+    assert!(r.file() == before);
+    assert_eq!(
+        r.call(args).await.unwrap()["status"],
+        "waiting",
+        "asked anew"
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_asked_about_an_item_that_is_not_there_or_a_value_that_may_be_cut_short() {
+    let r = rig();
+    let name = unique("acme");
+    let args = r.clean_args(&name).await;
+    assert!(r.call(args).await.is_err());
+    assert!(r.cards().is_empty());
+
+    r.put_away(&name).await;
+    *r.computer.file.lock().unwrap() = format!("Password: {} (staging)\n", r.value);
+    let e = r.call(r.clean_args(&name).await).await.unwrap_err();
+    assert!(e.to_string().contains("by hand"), "{e}");
+    let mut bad = r.clean_args(&name).await;
+    bad["value"] = json!("x");
+    assert!(r.call(bad).await.is_err());
+    assert_eq!(r.cards().len(), 1);
 }

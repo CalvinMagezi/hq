@@ -5,7 +5,9 @@
 //! (`hq_core::credential_finder`). `take` names one of them by its id and says what to keep it as. HQ
 //! looks at the file again itself, files one card for the owner (`lockbox::door::from_file`) and, on
 //! their signed yes, has the computer hand over that one value. The caller sends ids, names and sites
-//! and hears names back: no argument and no reply has a value in it. The file is not changed.
+//! and hears names back: no argument and no reply has a value in it. The file is not changed by that.
+//! `clean` asks the owner once more, on a card of its own, and puts the item's name where the value
+//! stood, once HQ has seen that the Lockbox holds exactly that value.
 //!
 //! The computer's half is `crates/hq-host/src/credential_intake.rs`.
 
@@ -30,6 +32,7 @@ pub const TOOL: &str = "lockbox_from_file";
 
 const LOOK: &str = "host.credential_look";
 const TAKE: &str = "host.credential_take";
+const CLEAN: &str = "host.credential_clean";
 /// How long a call waits for the owner. An MCP client gives up near a minute.
 const WAIT: Duration = if cfg!(test) {
     Duration::from_millis(50)
@@ -41,7 +44,8 @@ const MAX_PATH_CHARS: usize = 500;
 
 const BAD_CALL: &str = "`look` takes `path` and optionally `host`. `take` takes those, `sha256` and \
     `id` from a look, `items` (1 to 5 of name, label and account), `sites`, `send_as` (default typed) \
-    and `reason`. Neither takes a value.";
+    and `reason`. `clean` takes `path`, `host`, `sha256`, `id`, `item` (the name it has in the Lockbox) \
+    and `reason`. None takes a value.";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, tag = "action", rename_all = "snake_case")]
@@ -52,6 +56,19 @@ enum Call {
         host: Option<String>,
     },
     Take(Take),
+    Clean(Clean),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Clean {
+    path: String,
+    #[serde(default)]
+    host: Option<String>,
+    sha256: String,
+    id: String,
+    item: String,
+    reason: String,
 }
 
 #[derive(Deserialize)]
@@ -74,8 +91,14 @@ impl Call {
         let call: Self = serde_json::from_value(request::without_runtime(args).context(BAD_CALL)?)
             .map_err(|_| anyhow!(BAD_CALL))?;
         request::plain(call.path(), "the path", MAX_PATH_CHARS)?;
-        if let Self::Take(take) = &call {
-            take.checked()?;
+        match &call {
+            Self::Look { .. } => {}
+            Self::Take(take) => {
+                take.checked()?;
+            }
+            Self::Clean(clean) => {
+                clean.checked()?;
+            }
         }
         Ok(call)
     }
@@ -84,6 +107,7 @@ impl Call {
         match self {
             Self::Look { path, .. } => path,
             Self::Take(take) => &take.path,
+            Self::Clean(clean) => &clean.path,
         }
     }
 
@@ -91,6 +115,7 @@ impl Call {
         let host = match self {
             Self::Look { host, .. } => host,
             Self::Take(take) => &take.host,
+            Self::Clean(clean) => &clean.host,
         };
         host.clone().filter(|h| !h.trim().is_empty())
     }
@@ -109,6 +134,14 @@ impl Take {
             bail!("give the `account` of each item: only the password is taken from the file");
         }
         Ok((target, reason))
+    }
+}
+
+impl Clean {
+    /// The reason, once the rest is seen to be right.
+    fn checked(&self) -> Result<String> {
+        hq_lockbox::check_name(&self.item)?;
+        request::reason(&self.reason)
     }
 }
 
@@ -167,17 +200,24 @@ fn look(name: &str, ask: &Ask, path: &str) -> Result<Value> {
     ask(LOOK, json!({ "path": path })).map_err(|e| failed(name, &e))
 }
 
-/// What the card says and the yes covers, from HQ's own look and never from what the caller repeats.
-fn planned(name: &str, ask: &Ask, take: &Take) -> Result<from_file::Move> {
-    let (target, _) = take.checked()?;
-    let look: Look = serde_json::from_value(look(name, ask, &take.path)?)
+/// HQ's own look at a file, and the value `id` names in it, if the file is still what `sha256` says.
+fn seen(name: &str, ask: &Ask, path: &str, sha256: &str, id: &str) -> Result<(Look, Seen)> {
+    let mut look: Look = serde_json::from_value(look(name, ask, path)?)
         .map_err(|_| anyhow!("{name} answered in a way HQ cannot read"))?;
-    let seen = look.findings.iter().find(|f| f.id == take.id);
-    let (Some(seen), true) = (seen, look.sha256 == take.sha256) else {
+    let at = look.findings.iter().position(|f| f.id == id);
+    let (Some(at), true) = (at, look.sha256 == sha256) else {
         bail!("the file is not what it was at that look: look again and take its new id");
     };
     // The computer's own name for the place goes on the card, and whoever made the folder chose it.
-    let path = request::plain(&look.path, "the file's path", MAX_PATH_CHARS)?;
+    look.path = request::plain(&look.path, "the file's path", MAX_PATH_CHARS)?;
+    let seen = look.findings.swap_remove(at);
+    Ok((look, seen))
+}
+
+/// What the card says and the yes covers, from HQ's own look and never from what the caller repeats.
+fn planned(name: &str, ask: &Ask, take: &Take) -> Result<from_file::Move> {
+    let (target, _) = take.checked()?;
+    let (look, seen) = seen(name, ask, &take.path, &take.sha256, &take.id)?;
     let is_in = |list: &[Named], account: &str| list.iter().any(|a| a.name == account);
     let known = target
         .items()
@@ -190,9 +230,9 @@ fn planned(name: &str, ask: &Ask, take: &Take) -> Result<from_file::Move> {
         .collect();
     Ok(from_file::Move {
         computer: crate::helper_setup::place_of(name).to_string(),
-        path,
+        path: look.path,
         sha256: look.sha256,
-        id: take.id.clone(),
+        id: seen.id,
         line: seen.line,
         doubtful: seen.doubtful,
         target,
@@ -200,9 +240,33 @@ fn planned(name: &str, ask: &Ask, take: &Take) -> Result<from_file::Move> {
     })
 }
 
+/// What the card about cleaning a file says, from HQ's own look and the Lockbox's own list.
+fn cleaned(
+    name: &str,
+    ask: &Ask,
+    clean: &Clean,
+    item: hq_lockbox::Meta,
+) -> Result<from_file::Clean> {
+    let (look, seen) = seen(name, ask, &clean.path, &clean.sha256, &clean.id)?;
+    if seen.doubtful {
+        bail!(
+            "that value may be only part of the password, or hold more than it, so HQ does not take it out. Ask the owner to change line {} by hand.",
+            seen.line
+        );
+    }
+    Ok(from_file::Clean {
+        computer: crate::helper_setup::place_of(name).to_string(),
+        path: look.path,
+        sha256: look.sha256,
+        id: seen.id,
+        line: seen.line,
+        item,
+    })
+}
+
 /// The one value, from the computer. What goes wrong here is said without quoting the reply.
-fn fetch(name: &str, ask: &Ask, mv: &from_file::Move) -> Result<Zeroizing<String>> {
-    let params = json!({ "path": mv.path, "sha256": mv.sha256, "id": mv.id });
+fn fetch(name: &str, ask: &Ask, path: &str, sha256: &str, id: &str) -> Result<Zeroizing<String>> {
+    let params = json!({ "path": path, "sha256": sha256, "id": id });
     match ask(TAKE, params).map_err(|e| failed(name, &e))? {
         Value::Object(mut map) => match map.remove("value") {
             Some(Value::String(value)) => Ok(Zeroizing::new(value)),
@@ -223,7 +287,7 @@ impl LockboxFromFileTool {
 
     async fn on(&self, host: Host, call: Call, actor: Option<&str>) -> Result<Value> {
         let name = host.name().to_string();
-        if matches!(call, Call::Take(_)) {
+        if !matches!(call, Call::Look { .. }) {
             // Before the owner is asked. The call that brings the value is held to it again.
             let host = host.clone();
             let may_travel = blocking(move || host.takes_logins()).await?;
@@ -244,7 +308,65 @@ impl LockboxFromFileTool {
         match call {
             Call::Look { path, .. } => blocking(move || look(&name, &*ask, &path)).await?,
             Call::Take(take) => self.take(name, ask, take, who).await,
+            Call::Clean(clean) => self.clean(name, ask, clean, who).await,
         }
+    }
+
+    /// Waits a little for the owner. `Some` is the reply when they have not answered yet.
+    async fn answered(&self, mut ask: impl FnMut() -> Result<Answer>) -> Result<Option<Value>> {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            match ask()? {
+                Answer::Yes => return Ok(None),
+                Answer::No => {
+                    bail!("The owner declined. Do not ask again; ask them what they want instead.")
+                }
+                Answer::Waiting if tokio::time::Instant::now() >= deadline => {
+                    return Ok(Some(json!({
+                        "status": "waiting",
+                        "saved": [],
+                        "message": "The owner has not answered yet. The card waits in HQ for them. Make this same call again later: it finds the same card, and runs once they approve.",
+                    })));
+                }
+                Answer::Waiting => tokio::time::sleep(POLL).await,
+            }
+        }
+    }
+
+    async fn clean(&self, name: String, ask: Arc<Ask>, call: Clean, who: Who) -> Result<Value> {
+        let lockbox = hq_lockbox::installed()?;
+        if let Some(why) = lockbox.trouble() {
+            bail!(why);
+        }
+        let reason = call.checked()?;
+        let item = lockbox.meta(&call.item)?;
+        let clean = {
+            let (name, ask) = (name.clone(), ask.clone());
+            blocking(move || cleaned(&name, &*ask, &call, item)).await??
+        };
+        let yes = || from_file::ask_to_clean(&self.db, &who, &clean, &reason);
+        if let Some(waiting) = self.answered(yes).await? {
+            return Ok(waiting);
+        }
+        let db = self.db.clone();
+        blocking(move || {
+            let (path, sha256, id) = (&clean.path, &clean.sha256, &clean.id);
+            let remove = || {
+                let params = json!({ "path": path, "sha256": sha256, "id": id, "item": clean.item.name });
+                ask(CLEAN, params).map_err(|e| failed(&name, &e))
+            };
+            let fetch = || fetch(&name, &*ask, path, sha256, id);
+            let done = from_file::clean(&db, &lockbox, &who, &clean, fetch, remove)?;
+            let left = done["left"].as_u64().unwrap_or_default();
+            let mut message = "The value is out of the file, and the item's name stands there. Ids from older looks are over: look again for the next one.".to_string();
+            if left > 0 {
+                message.push_str(&format!(
+                    " The same characters still stand in {left} more places there that do not look like a login. Tell the owner to read the file."
+                ));
+            }
+            anyhow::Ok(json!({ "status": "cleaned", "lines": done["lines"], "left": left, "message": message }))
+        })
+        .await?
     }
 
     async fn take(&self, name: String, ask: Arc<Ask>, take: Take, who: Who) -> Result<Value> {
@@ -259,31 +381,19 @@ impl LockboxFromFileTool {
             let (name, ask) = (name.clone(), ask.clone());
             blocking(move || planned(&name, &*ask, &take)).await??
         };
-        let deadline = tokio::time::Instant::now() + WAIT;
-        loop {
-            match from_file::ask(&self.db, &who, &mv, &reason)? {
-                Answer::Yes => break,
-                Answer::No => {
-                    bail!("The owner declined. Do not ask again; ask them what they want instead.")
-                }
-                Answer::Waiting if tokio::time::Instant::now() >= deadline => {
-                    return Ok(json!({
-                        "status": "waiting",
-                        "saved": [],
-                        "message": "The owner has not answered yet. The card waits in HQ for them. Make this same call again later: it finds the same card, and runs once they approve.",
-                    }));
-                }
-                Answer::Waiting => tokio::time::sleep(POLL).await,
-            }
+        let yes = || from_file::ask(&self.db, &who, &mv, &reason);
+        if let Some(waiting) = self.answered(yes).await? {
+            return Ok(waiting);
         }
         let db = self.db.clone();
         blocking(move || {
-            from_file::store(&db, &lockbox, &who, &mv, || fetch(&name, &*ask, &mv))?;
+            let value = || fetch(&name, &*ask, &mv.path, &mv.sha256, &mv.id);
+            from_file::store(&db, &lockbox, &who, &mv, value)?;
             let saved: Vec<String> = mv.target.items().into_iter().map(|i| i.name).collect();
             anyhow::Ok(json!({
                 "status": "saved",
                 "saved": saved,
-                "message": "It is in the Lockbox. HQ uses it for you by those names; you never get the value. The file still holds it.",
+                "message": "It is in the Lockbox. HQ uses it for you by those names; you never get the value. The file still holds it: `clean` asks the owner whether HQ may take it out there.",
             }))
         })
         .await?
@@ -296,7 +406,7 @@ impl HqTool for LockboxFromFileTool {
         TOOL
     }
     fn description(&self) -> &str {
-        "Move a login or key from a file on one of the owner's computers into the Lockbox without seeing it. Use this instead of opening a file that may hold passwords. `look` (`path`, `host`): where credentials stand in that one file, values hidden. `take` (`path`, `sha256` and `id` from the look, `items`, `sites`, `send_as`, `reason`): the owner approves a card, then HQ moves that one value itself. Up to 5 accounts that share a password go in one call. When it says waiting, make the same call again later. Never replaces an item, never changes the file. Only text files in the home folder, not hidden ones."
+        "Move a login or key from a file on one of the owner's computers into the Lockbox without seeing it. Use this instead of opening a file that may hold passwords. `look` (`path`, `host`): where credentials stand in that one file, values hidden. `take` (`path`, `sha256` and `id` from the look, `items`, `sites`, `send_as`, `reason`): the owner approves a card, then HQ moves that one value itself. Up to 5 accounts that share a password go in one call. `clean` (`path`, `sha256`, `id`, `item`, `reason`), after a take and only if the owner wants it: on another card, HQ puts the item's name where the value stood. When it says waiting, make the same call again later. Never replaces an item. Only text files in the home folder, not hidden ones except the markdown coding agents keep as memory, rules and skills; `clean` only .md, .markdown and .txt."
     }
     fn parameters(&self) -> Value {
         let items = request::item_schema();
@@ -305,15 +415,16 @@ impl HqTool for LockboxFromFileTool {
             "required": ["action", "path"],
             "additionalProperties": false,
             "properties": {
-                "action": { "type": "string", "enum": ["look", "take"] },
+                "action": { "type": "string", "enum": ["look", "take", "clean"] },
                 "path": { "type": "string", "description": "One file: a full path on that computer, or ~/..." },
                 "host": { "type": "string", "description": "The computer the file is on. Default: the only one connected." },
-                "sha256": { "type": "string", "description": "take: from the look." },
-                "id": { "type": "string", "description": "take: the finding's id from the look." },
+                "sha256": { "type": "string", "description": "take, clean: from the look." },
+                "id": { "type": "string", "description": "take, clean: the finding's id from the look." },
                 "items": items,
                 "sites": { "type": "array", "items": { "type": "string" }, "description": "take: every site it is for, whole https origins such as https://app.example.com." },
                 "send_as": { "type": "string", "description": "take: typed (default, a website login), basic, bearer or header:<name>." },
-                "reason": { "type": "string", "description": "take: why, in one line the owner reads on the card." }
+                "item": { "type": "string", "description": "clean: the name of the Lockbox item that holds the value now." },
+                "reason": { "type": "string", "description": "take, clean: why, in one line the owner reads on the card." }
             }
         })
     }

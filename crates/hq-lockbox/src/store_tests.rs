@@ -491,3 +491,26 @@ fn a_login_has_a_name_the_browser_tool_takes() {
         assert_eq!(item.check(0).is_ok(), ok, "{name}");
     }
 }
+
+#[test]
+fn an_item_says_whether_it_holds_a_value_and_only_while_the_lockbox_is_open() {
+    let r = rig();
+    let b = &r.lockbox;
+    b.put(&new_key("acme"), &value(VALUE), false).unwrap();
+    assert!(b.holds("acme", &agent(), VALUE).unwrap());
+    assert!(!b.holds("acme", &agent(), &VALUE[1..]).unwrap());
+    assert!(!b.holds("acme", &agent(), "").unwrap());
+    assert!(b.holds("none", &agent(), VALUE).is_err());
+    // Each comparison is on the record, without the value.
+    let uses = b.uses(10);
+    assert!(
+        uses.iter()
+            .any(|u| u.what == "compared with a file" && u.ok)
+    );
+    assert!(uses.iter().all(|u| !u.what.contains(VALUE)));
+    b.freeze().unwrap();
+    assert!(matches!(
+        b.holds("acme", &agent(), VALUE),
+        Err(LockboxError::Frozen)
+    ));
+}

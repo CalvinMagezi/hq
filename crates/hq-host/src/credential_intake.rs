@@ -4,10 +4,10 @@
 //! A look reads one file and answers with where a credential stands and a masked line, never a value
 //! (`hq_core::credential_finder`). A take gives HQ one value, by an id from a look of exactly these
 //! bytes: a file that changed since gives nothing. HQ asks for it only on the owner's signed yes to
-//! that item (`hq_tools::lockbox::door::from_file`). Neither changes the file.
+//! that item (`hq_tools::lockbox::door::from_file`). Neither changes the file: that is
+//! `host.credential_clean`, on a yes of its own (`clean`).
 //!
-//! The file is an ordinary one under the owner's home. Hidden places and `Library` hold what programs
-//! use themselves (`.env`, `.ssh`, `.aws`), so they are refused, and so is a link in the file's place.
+//! Which files are read is in `places`. A link in the file's place is refused.
 
 use std::fs::File;
 use std::io::{ErrorKind, Read};
@@ -20,6 +20,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::proto::ErrorBody;
+
+mod clean;
+mod places;
 
 /// Notes with logins in them are small. This is also what the finder reads in well under a second.
 const MAX_BYTES: u64 = 1024 * 1024;
@@ -48,7 +51,14 @@ fn err(code: &str, message: impl Into<String>) -> ErrorBody {
     }
 }
 
-/// The two calls. The server has already refused them on a locked-down host.
+fn changed() -> ErrorBody {
+    err(
+        "changed",
+        "the file is not what it was at the look; look again",
+    )
+}
+
+/// The three calls. The server has already refused them on a locked-down host.
 pub(crate) fn call(method: &str, params: &Value) -> Result<Value, ErrorBody> {
     let home = crate::workspace::home_dir()
         .ok_or_else(|| err("not_found", "this user has no home folder"))?;
@@ -62,6 +72,7 @@ fn call_in(home: &Path, method: &str, params: &Value) -> Result<Value, ErrorBody
     match method {
         "host.credential_look" => look(home, &parse::<LookParams>(params)?),
         "host.credential_take" => take(home, &parse::<TakeParams>(params)?),
+        "host.credential_clean" => clean::clean(home, &parse(params)?),
         other => Err(err("unknown_method", format!("unknown method {other}"))),
     }
 }
@@ -85,30 +96,8 @@ fn place(home: &Path, path: &str) -> Result<PathBuf, ErrorBody> {
     };
     let gone = |_| err("not_found", "there is no such folder on this computer");
     let real = folder.canonicalize().map_err(gone)?.join(name);
-    allowed(home, &real)?;
+    places::allowed(home, &real)?;
     Ok(real)
-}
-
-/// Whether the real place `path` is one files are read from.
-fn allowed(home: &Path, path: &Path) -> Result<(), ErrorBody> {
-    let elsewhere = || err("not_here", "only files in the owner's home folder are read");
-    let home = home.canonicalize().map_err(|_| elsewhere())?;
-    let inside = path.strip_prefix(&home).map_err(|_| elsewhere())?;
-    let parts: Vec<String> = inside
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    // A Mac's disk reads `library` as `Library`.
-    let library = parts
-        .first()
-        .is_some_and(|p| p.eq_ignore_ascii_case("Library"));
-    if library || parts.iter().any(|p| p.starts_with('.')) {
-        return Err(err(
-            "not_here",
-            "hidden places and Library hold what programs use themselves, so nothing is moved from there",
-        ));
-    }
-    Ok(())
 }
 
 /// Where an open file really is, from the system and not from the path that opened it.
@@ -127,8 +116,16 @@ fn opened_at(file: &File) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
 }
 
-/// The file's text and its SHA-256, both from one open handle.
-fn text_of(home: &Path, path: &Path) -> Result<(String, String), ErrorBody> {
+/// One file, all of it from one open handle.
+struct Opened {
+    file: File,
+    /// Where it really is.
+    real: PathBuf,
+    text: String,
+    sha256: String,
+}
+
+fn read(home: &Path, path: &Path) -> Result<Opened, ErrorBody> {
     let not_a_file = || {
         err(
             "not_a_file",
@@ -154,9 +151,11 @@ fn text_of(home: &Path, path: &Path) -> Result<(String, String), ErrorBody> {
         return Err(not_a_file());
     }
     // A folder on the way may have become a link between the check and the opening.
-    allowed(home, &opened_at(&file).ok_or_else(not_a_file)?)?;
+    let real = opened_at(&file).ok_or_else(not_a_file)?;
+    places::allowed(home, &real)?;
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1)
+    (&file)
+        .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| err("io", "the file could not be read"))?;
     if bytes.len() as u64 > MAX_BYTES {
@@ -167,12 +166,17 @@ fn text_of(home: &Path, path: &Path) -> Result<(String, String), ErrorBody> {
     }
     let sha256 = hex::encode(Sha256::digest(&bytes));
     let text = String::from_utf8(bytes).map_err(|_| err("not_text", "that file is not text"))?;
-    Ok((text, sha256))
+    Ok(Opened {
+        file,
+        real,
+        text,
+        sha256,
+    })
 }
 
 fn look(home: &Path, p: &LookParams) -> Result<Value, ErrorBody> {
     let path = place(home, &p.path)?;
-    let (text, sha256) = text_of(home, &path)?;
+    let Opened { text, sha256, .. } = read(home, &path)?;
     let mut findings = finder::look(&text);
     let left_out = findings.len().saturating_sub(MAX_FINDINGS);
     findings.truncate(MAX_FINDINGS);
@@ -186,13 +190,7 @@ fn look(home: &Path, p: &LookParams) -> Result<Value, ErrorBody> {
 }
 
 fn take(home: &Path, p: &TakeParams) -> Result<Value, ErrorBody> {
-    let changed = || {
-        err(
-            "changed",
-            "the file is not what it was at the look; look again",
-        )
-    };
-    let (text, sha256) = text_of(home, &place(home, &p.path)?)?;
+    let Opened { text, sha256, .. } = read(home, &place(home, &p.path)?)?;
     if sha256 != p.sha256 {
         return Err(changed());
     }
@@ -204,11 +202,11 @@ fn take(home: &Path, p: &TakeParams) -> Result<Value, ErrorBody> {
 mod tests {
     use super::*;
 
-    fn planted() -> String {
+    pub(super) fn planted() -> String {
         ["acme", "-0123"].concat()
     }
 
-    fn home() -> (tempfile::TempDir, PathBuf) {
+    pub(super) fn home() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(home.join("Documents")).unwrap();
@@ -222,7 +220,7 @@ mod tests {
         )
     }
 
-    fn look_at(home: &Path, path: &str) -> Result<Value, ErrorBody> {
+    pub(super) fn look_at(home: &Path, path: &str) -> Result<Value, ErrorBody> {
         call_in(home, "host.credential_look", &json!({ "path": path }))
     }
 
@@ -314,7 +312,7 @@ mod tests {
         let checked = place(&home, "~/Documents/notes.md").unwrap();
         std::fs::remove_dir_all(home.join("Documents")).unwrap();
         std::os::unix::fs::symlink(home.join(".keys"), home.join("Documents")).unwrap();
-        assert_eq!(text_of(&home, &checked).unwrap_err().code, "not_here");
+        assert_eq!(read(&home, &checked).err().unwrap().code, "not_here");
     }
 
     #[test]

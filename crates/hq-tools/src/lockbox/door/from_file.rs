@@ -4,6 +4,8 @@
 //! One card names who asks, the file and line, every item and account, and the site. The signed yes is
 //! for exactly that: the file as it was, that value in it and those items. HQ reads the value only
 //! after the yes, and one yes puts it away once. The value is in no card and no reply.
+//!
+//! Taking it out of the file afterwards ([`Clean`]) is a card of its own, never part of the first.
 
 use hq_lockbox::SendAs;
 use sha2::{Digest, Sha256};
@@ -154,4 +156,87 @@ pub(crate) fn store(
     };
     mv.target.store(lockbox, &[(field, value.as_str())])?;
     Ok(())
+}
+
+/// One value that goes out of a file, now that the Lockbox has it.
+pub(crate) struct Clean {
+    pub computer: String,
+    /// The file's real place, its SHA-256 and the value's id, from HQ's own look at it.
+    pub path: String,
+    pub sha256: String,
+    pub id: String,
+    pub line: u64,
+    /// The item that is said to hold it.
+    pub item: Meta,
+}
+
+impl Clean {
+    fn key(&self, who: &Who) -> Result<String> {
+        let all = serde_json::to_vec(&(
+            (&self.computer, &self.path, &self.sha256, &self.id),
+            (&self.item.name, self.item.created_at, self.item.updated_at),
+        ))?;
+        let digest = hex::encode(Sha256::digest(all));
+        Ok(format!("{}clean{KEY_SEP}{digest}", prefix(who)))
+    }
+
+    fn title(&self) -> String {
+        let name = self.path.rsplit('/').next().unwrap_or(&self.path);
+        format!(
+            "Take \"{}\" out of {name}, now that the Lockbox has it?",
+            self.item.label
+        )
+    }
+
+    fn words(&self, who: &Who, reason: &str) -> String {
+        format!(
+            "{who} asks HQ to take the value on line {} out of {} on {}, and wherever else in that file \
+             the same value stands as a login or key. The name of the item, {}, would stand there instead. \
+             HQ first compares the value with \"{}\" in the Lockbox, and changes nothing if they differ. \
+             This cannot be undone: HQ keeps no copy of the file, and the Lockbox is not in the vault \
+             backup, so it may then hold the only copy. Keep one in a password manager first. Older copies, \
+             such as backups, git or chats, keep the value. Its reason: \"{reason}\". If you did not ask \
+             for this, dismiss it.",
+            self.line, self.path, self.computer, self.item.name, self.item.label
+        )
+    }
+}
+
+/// Whether the owner said yes to `clean`, filing a card when nobody has asked yet.
+pub(crate) fn ask_to_clean(
+    db: &Database,
+    who: &Who,
+    clean: &Clean,
+    reason: &str,
+) -> Result<Answer> {
+    let key = clean.key(who)?;
+    match standing(db, &key)? {
+        Some(answer) => Ok(answer),
+        None => file(db, who, key, clean.title(), clean.words(who, reason)),
+    }
+}
+
+/// Reads the value once more, compares it with the item, and only then has `remove` take it out. The
+/// yes is used up by the comparing, so an item cannot be used to guess what another file holds.
+pub(crate) fn clean<T>(
+    db: &Database,
+    lockbox: &Lockbox,
+    who: &Who,
+    clean: &Clean,
+    fetch: impl FnOnce() -> Result<Zeroizing<String>>,
+    remove: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let key = clean.key(who)?;
+    if standing(db, &key)? != Some(Answer::Yes) {
+        bail!("the owner's yes to this is over: ask again");
+    }
+    let value = fetch()?;
+    spend(db, &key)?;
+    if !lockbox.holds(&clean.item.name, who, &value)? {
+        bail!(
+            "{} in the Lockbox does not hold this value, so the file stays as it is. Tell the owner.",
+            clean.item.name
+        );
+    }
+    remove()
 }

@@ -916,8 +916,9 @@ impl Conn {
                 }
                 crate::owner_files::call(method, &params)
             }
-            // A login or key in a file of the owner's, on its way to the Lockbox.
-            "host.credential_look" | "host.credential_take" => {
+            // A login or key in a file of the owner's, on its way to the Lockbox, and out of the
+            // file once it is there.
+            "host.credential_look" | "host.credential_take" | "host.credential_clean" => {
                 if let Some(lock) = self.host.lockdown_status() {
                     return Err(body(
                         "locked_down",

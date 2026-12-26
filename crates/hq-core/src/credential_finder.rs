@@ -59,6 +59,9 @@ static JSON_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#""(?:[^"\\]|\\.)*"|[{}\[\]:,]|[^\s{}\[\]:,"]+"#)
         .expect("static JSON token pattern")
 });
+static MARKER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[in-hq-lockbox:[a-z0-9_-]{1,48}\]").expect("static marker pattern")
+});
 static TABLE_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\\.|[\x60]+|\|").expect("static table token pattern"));
 
@@ -304,6 +307,51 @@ pub fn take<'a>(text: &'a str, id: &str) -> Option<Taken<'a>> {
             value: &text[hit.span.clone()],
             span: hit.span.clone(),
         })
+}
+
+/// What stands in a file in place of a value that is in the Lockbox now: whoever reads the file sees
+/// which item to ask HQ for. `None` for a name no item can have.
+pub fn marker(item: &str) -> Option<String> {
+    let marker = format!("[in-hq-lockbox:{item}]");
+    let whole = MARKER.find(&marker)?;
+    (whole.len() == marker.len()).then_some(marker)
+}
+
+/// A text without one of its credentials.
+pub struct TakenOut {
+    pub text: String,
+    /// One-based lines of the original text on which the value stood as a credential.
+    pub lines: Vec<usize>,
+    /// Places where the same characters stand and do not look like a credential. They are untouched.
+    pub left: usize,
+}
+
+/// Puts `marker` in place of the credential behind `id`, and of every other credential in the text
+/// with the same value. `None` when the text holds no such credential.
+pub fn take_out(text: &str, id: &str, marker: &str) -> Option<TakenOut> {
+    let value = take(text, id)?.value;
+    let scan = scan(text);
+    let mut out = String::with_capacity(text.len());
+    let (mut lines, mut left, mut done) = (Vec::new(), 0, 0);
+    for hit in &scan.hits {
+        if &text[hit.span.clone()] != value {
+            continue;
+        }
+        let before = &text[done..hit.span.start];
+        left += before.matches(value).count();
+        out.push_str(before);
+        out.push_str(marker);
+        lines.push(scan.line_at(hit.span.start) + 1);
+        done = hit.span.end;
+    }
+    left += text[done..].matches(value).count();
+    out.push_str(&text[done..]);
+    lines.dedup();
+    Some(TakenOut {
+        text: out,
+        lines,
+        left,
+    })
 }
 
 impl Scan<'_> {
@@ -642,10 +690,28 @@ fn scan(text: &str) -> Scan<'_> {
             suspect: false,
         })
         .collect();
+    let markers: Vec<_> = MARKER.find_iter(text).map(|m| m.range()).collect();
+    // Also with the quotes or backticks around it, but not with a word beside it.
+    let is_a_marker = |hit: &Hit| {
+        let next = markers.partition_point(|m| m.end <= hit.span.start);
+        markers.get(next).is_some_and(|m| {
+            let around = [
+                hit.span.start..m.start.min(hit.span.end),
+                m.end..hit.span.end,
+            ];
+            m.start < hit.span.end
+                && around
+                    .into_iter()
+                    .filter_map(|r| text.get(r))
+                    .all(|rest| !rest.contains(char::is_alphanumeric))
+        })
+    };
     let mut hits = structured_hits(text, &mut lines);
+    hits.retain(|hit| !is_a_marker(hit));
     hits.sort_by_key(|hit| hit.span.start);
     mark_suspects(&mut lines, &hits);
-    let shaped = shaped_hits(text);
+    let mut shaped = shaped_hits(text);
+    shaped.retain(|hit| !is_a_marker(hit));
     expand_private_keys(&mut hits, &shaped);
     let covered = merge_ranges(
         hits.iter()
