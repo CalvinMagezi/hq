@@ -136,3 +136,37 @@ fn a_long_history_keeps_the_newest_and_says_so() {
     assert!(cut(&long).ends_with("END"));
     assert!(cut(&long).chars().count() < 1_000);
 }
+
+#[test]
+fn another_topic_and_its_chat_never_reach_a_topic_chat() {
+    let s = seeded();
+    s.say("user", "which host for the shop?", json!({}), true);
+    let other_chat =
+        s.db.with_conn(|c| {
+            let other = store::create(c, &s.main, "School", NameSource::Owner, None)?.id;
+            let m = hq_db::chat::add_message(c, &s.main, "user", "fees are due friday")?;
+            filing::file(c, &m.message_id, &other, filing::Source::Composer)?;
+            let chat = topic_chats::open(c, &other)?.unwrap().thread_id;
+            hq_db::chat::add_message(c, &chat, "user", "draft the letter to the head teacher")?;
+            Ok(chat)
+        })
+        .unwrap();
+    let all = |thread: &str| {
+        let h = s.history(thread);
+        h.messages
+            .iter()
+            .map(|m| m.content.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let website = all(&s.chat);
+    assert!(website.contains("which host"), "{website}");
+    assert!(
+        !website.contains("fees") && !website.contains("head teacher"),
+        "{website}"
+    );
+    let school = all(&other_chat);
+    assert!(school.contains("fees are due friday"), "{school}");
+    assert!(school.contains("head teacher"), "{school}");
+    assert!(!school.contains("which host"), "{school}");
+}
