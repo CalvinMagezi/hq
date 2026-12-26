@@ -38,7 +38,7 @@ mod site;
 #[path = "bridge_warm.rs"]
 mod warm;
 pub(crate) use handover::{Hook as HandoverHook, responder as handover_responder};
-pub(crate) use moved::take_over;
+pub(crate) use moved::{OldHub, take_over};
 pub use provision::ProvisionSetup;
 
 use anyhow::{Result, anyhow};
