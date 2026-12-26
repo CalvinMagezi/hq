@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 87
+summary: "HQ notices crashes, page errors, slower pages and filling disks after an update, tells you once and changes nothing by itself."
+updated: 2026-12-26
+---
+
 # HQ watching itself
 
 HQ looks at how it has been running every quarter hour, without a model, and says when something
