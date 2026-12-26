@@ -129,6 +129,15 @@ the model. A name has to match as a whole. When two things share it, HQ has to s
 Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list only when
 asked, so the first read of a page may come back short. Linux computers have pictures and positions only.
 
+## Waiting
+
+HQ can put waits between its steps, so a whole flow, such as a sign-in that loads a second page, is one call and not one
+look after each step. It can wait until some words show on the screen or go away (where it can read by name), until the
+screen stops changing (any computer), or for a few seconds. If what it waits for does not happen in time, the steps after
+it do not run, and HQ gets a picture of where things stand. One wait is 15 seconds unless HQ says otherwise, and the
+waits of one call add up to 90 seconds at most. **Stop**, **Stop everything** and taking over end a wait at once. Moving
+the mouse on the computer is noticed when HQ next clicks or types.
+
 ## Taking over
 
 Your input comes before HQ's.
