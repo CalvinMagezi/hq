@@ -331,7 +331,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     /** Off the main thread: the names come from the Keystore. */
     fun lookForModelKey() {
         viewModelScope.launch {
-            val has = withContext(Dispatchers.IO) { KeyVault.hasModelKey(getApplication()) }
+            val has = withContext(Dispatchers.IO) { KeyVault.hasModelKey(getApplication<Application>()) }
             mutableUi.update { it.copy(hasModelKey = has) }
         }
     }
