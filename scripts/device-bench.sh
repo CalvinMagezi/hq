@@ -156,10 +156,16 @@ setup() {
 
 checkout() {
   [ -n "$REPO_URL" ] || die "run it from a checkout, or name the repository in HQ_BENCH_REPO"
-  if [ ! -d "$SRC/.git" ]; then
-    git clone --filter=blob:none "$REPO_URL" "$SRC" || die "could not clone $REPO_URL"
-  fi
-  git -C "$SRC" fetch --quiet origin "$REF" || die "could not fetch $REF"
+  # Only the newest commit: the history is most of the download, and a slow link drops it halfway.
+  [ -d "$SRC/.git" ] || git init --quiet "$SRC" || die "cannot make $SRC"
+  git -C "$SRC" remote remove origin 2>/dev/null
+  git -C "$SRC" remote add origin "$REPO_URL"
+  local try
+  for try in 1 2 3; do
+    git -C "$SRC" fetch --quiet --depth 1 origin "$REF" && break
+    [ "$try" = 3 ] && die "could not fetch $REF from $REPO_URL"
+    sleep 20
+  done
   git -C "$SRC" checkout --quiet --force --detach FETCH_HEAD || die "could not check out $REF"
 }
 
