@@ -7,16 +7,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use image::RgbImage;
-use objc2_core_foundation::{CFRetained, CGPoint};
+use objc2_core_foundation::{
+    CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect,
+};
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGError, CGEvent, CGEventField, CGEventFlags,
     CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType, CGGetActiveDisplayList,
     CGGetOnlineDisplayList, CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess,
-    CGPreflightScreenCaptureAccess, CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
-    CGScrollEventUnit, CGSessionCopyCurrentDictionary,
+    CGPreflightScreenCaptureAccess, CGRectMakeWithDictionaryRepresentation,
+    CGRequestPostEventAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
+    CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo, CGWindowListOption,
+    kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerName,
 };
 
-use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax};
+use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax, private};
 
 const MAX_DISPLAYS: usize = 16;
 const CAPTURE_LIMIT: Duration = Duration::from_secs(10);
@@ -113,6 +117,46 @@ fn bounds(id: CGDirectDisplayID, index: usize, main: CGDirectDisplayID) -> Displ
         height: rect.size.height.max(0.0) as u32,
         main: id == main,
     }
+}
+
+/// One entry of the system's window list. Bounds are in the same points as the displays.
+fn window(entry: &CFDictionary<CFString, CFType>) -> Option<private::Window> {
+    // SAFETY: these are constant strings of CoreGraphics, set before the process starts.
+    let (owner, bounds, layer, alpha) = unsafe {
+        (
+            kCGWindowOwnerName,
+            kCGWindowBounds,
+            kCGWindowLayer,
+            kCGWindowAlpha,
+        )
+    };
+    let number = |key: &CFString| {
+        entry
+            .get(key)
+            .and_then(|v| v.downcast_ref::<CFNumber>().and_then(CFNumber::as_f64))
+    };
+    let at = entry.get(bounds)?;
+    let mut rect = CGRect::default();
+    // SAFETY: the dictionary is the one the list gives for a window's bounds, and `rect` is a
+    // place for one rectangle.
+    let read = unsafe {
+        CGRectMakeWithDictionaryRepresentation(at.downcast_ref::<CFDictionary>(), &mut rect)
+    };
+    if !read {
+        return None;
+    }
+    Some(private::Window {
+        app: entry
+            .get(owner)
+            .and_then(|v| v.downcast_ref::<CFString>().map(|s| s.to_string()))
+            .unwrap_or_default(),
+        x: rect.origin.x.floor() as i32,
+        y: rect.origin.y.floor() as i32,
+        width: rect.size.width.ceil().max(0.0) as u32,
+        height: rect.size.height.ceil().max(0.0) as u32,
+        solid: number(layer) == Some(0.0) && number(alpha).is_some_and(|a| a >= 0.99),
+        focused: false,
+    })
 }
 
 /// Virtual key codes of the US (ANSI) layout, for shortcuts such as Command V.
@@ -285,6 +329,21 @@ impl Screen for Mac {
             missing.push("accessibility");
         }
         missing
+    }
+
+    fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {
+        // Front to back. Owner names need no permission beyond the one for pictures.
+        let list = CGWindowListCopyWindowInfo(
+            CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+            kCGNullWindowID,
+        )
+        .ok_or_else(|| failed("list the windows"))?;
+        // SAFETY: the window list holds dictionaries with CFString keys and CF values.
+        let list: &CFArray<CFDictionary<CFString, CFType>> = unsafe { list.cast_unchecked() };
+        Ok((0..list.len())
+            .filter_map(|i| list.get(i))
+            .filter_map(|entry| window(&entry))
+            .collect())
     }
 
     fn capture(&mut self, display: &Display) -> Result<RgbImage, Fail> {

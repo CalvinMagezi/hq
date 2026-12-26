@@ -700,6 +700,74 @@ async fn a_rule_row_takes_a_tap_an_undo_and_refuses_a_stale_card() {
     assert_eq!(now_rule.status, hq_db::standing_rules::Status::Kept);
 }
 
+/// A newer note that may replace an older one is a row: a tap replaces, and Undo brings the older
+/// note back.
+#[tokio::test]
+async fn a_changed_note_row_retires_the_old_note_only_on_a_tap() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = WsState::new(dir.path().join("vault"), None);
+    let add = |text: &str| -> i64 {
+        state
+            .db
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO memories (content, summary, source, created_at, origin)
+                     VALUES (?1, ?1, 'chat-turn', '2026-12-01T00:00:00+00:00', 'owner')",
+                    [text],
+                )?;
+                Ok(c.last_insert_rowid())
+            })
+            .unwrap()
+    };
+    let old = add("Delivery is on Thursdays");
+    let new = add("Delivery is on Fridays");
+    state
+        .db
+        .with_conn(|c| hq_db::memory_changes::ask(c, new, old))
+        .unwrap();
+    let status = || -> String {
+        state
+            .db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT status FROM memories WHERE id = ?1", [old], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap()
+    };
+
+    let key = format!("change:{new}:{old}");
+    let card = view_of(&state, Card::Memory).await.unwrap();
+    let row = card.row(&key).unwrap();
+    assert_eq!(row.label, "Delivery is on Fridays");
+    assert!(
+        row.detail
+            .as_deref()
+            .unwrap()
+            .contains("Delivery is on Thursdays")
+    );
+    assert_eq!(row.value, json!("asked"));
+    assert_eq!(status(), "active", "showing the question changes nothing");
+
+    let done = ok(apply_to(
+        &state,
+        Card::Memory,
+        change(&key, json!("replaced"), Some(json!("asked"))),
+    )
+    .await);
+    assert_eq!(status(), "superseded");
+    let undo = done.undo.expect("replacing can be undone");
+    ok(apply_to(
+        &state,
+        Card::Memory,
+        change(&undo.key, undo.value, Some(undo.expect)),
+    )
+    .await);
+    assert_eq!(status(), "active");
+}
+
 #[test]
 fn the_model_card_offers_a_background_model_and_its_switches_only_once_one_is_set() {
     let mut cfg = config(

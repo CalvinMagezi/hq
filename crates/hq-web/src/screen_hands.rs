@@ -61,6 +61,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "walk-away", "extend"]
             | ["api", "watches", _, "arm"]
             | ["api", "memory", _, "standing"]
+            | ["api", "memory", "changes", _, _]
             | ["api", "fetch-sites"]
             | ["api", "sandbox-grants", "profile"]
             | ["api", "settings", "cards", _]

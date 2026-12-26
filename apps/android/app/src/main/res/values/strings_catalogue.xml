@@ -1444,7 +1444,7 @@
     <string name="settings_find_none_line">Settings holds the choices HQ asks you to make, not your notes.</string>
     <string name="settings_find_vault">Search the Vault for “%1$s”</string>
     <string name="settings_find_results">Settings results</string>
-    <string name="sethint_notifications">Needs you and Updates, and a test notification</string>
+    <string name="sethint_notifications">Needs you and Updates, quiet hours, and a test notification</string>
     <string name="sethint_time">Used for the clock, dates and the times of watches</string>
     <string name="sethint_version">Install HQ as an app, and the version you have</string>
     <string name="sethint_data">What this browser used this month, and the saved copy</string>
@@ -1533,6 +1533,9 @@
     <string name="notif_shared_title">Not on a shared computer</string>
     <string name="notif_shared_body">You chose \"This is a shared computer\" at sign-in. HQ sends nothing to this browser.</string>
     <string name="notif_server_off">Notifications are not set up on this HQ.</string>
+    <string name="notif_server_off_how">To set them up, add these two lines to HQ\'s config file, ~/.hq/config.yaml:</string>
+    <string name="notif_server_off_then">Then restart HQ and turn them on here. Notices travel encrypted through your browser maker\'s push service.</string>
+    <string name="notif_server_off_lite">This is a lite HQ, so also add web-push to lite.allow_egress. It will not start without that.</string>
     <string name="notif_load_failed">HQ did not answer, so this page cannot tell whether notifications are on.</string>
     <string name="notif_unsupported">This browser can\'t show notifications from HQ.</string>
     <string name="notif_failed">That didn\'t work. Try again.</string>
@@ -3839,14 +3842,12 @@
     </plurals>
     <string name="spend_no_services">No AI service is set up.</string>
     <string name="spend_load_failed">Couldn\'t load your limits and spending.</string>
-    <string name="spend_load_failed_body">HQ didn\'t answer in time. Try again.</string>
     <string name="spend_try_again">Try again</string>
     <string name="settings_needs_hq_unreachable">Changing this needs HQ. Your HQ can\'t be reached.</string>
     <string name="settings_needs_hq_key">Changing a key needs HQ. Your HQ can\'t be reached.</string>
     <string name="settings_loading_messaging">Asking HQ for your messaging apps</string>
     <string name="settings_failed_messaging">Couldn\'t load your messaging apps.</string>
     <string name="settings_failed_safety">Couldn\'t load Safety and limits.</string>
-    <string name="settings_failed_body">HQ didn\'t answer in time. Try again.</string>
     <string name="page_down">HQ can\'t be reached, so this page cannot open yet. It opens by itself when HQ is back.</string>
     <string name="page_broken">This page could not be shown.</string>
     <string name="page_broken_details">What went wrong</string>
@@ -5745,6 +5746,12 @@
     <string name="chat_saved_forget_label">Forget what HQ saved from this reply</string>
     <string name="chat_saved_forgotten">Forgotten. HQ will not save this again.</string>
     <string name="chat_saved_failed">Couldn\'t forget that. Try again in a moment.</string>
+    <string name="chat_replace_ask">Does “%1$s” replace “%2$s”\?</string>
+    <string name="chat_replace_yes">Replace</string>
+    <string name="chat_replace_keep">Keep both</string>
+    <string name="chat_replace_done">Replaced. The old note is kept as out of date.</string>
+    <string name="chat_replace_kept">Kept both notes.</string>
+    <string name="chat_replace_failed">Couldn\'t save that answer. Try again in a moment.</string>
     <string name="chat_remembered_label">What HQ remembered for this reply</string>
     <string name="chat_remembered_gone">HQ no longer has this note.</string>
     <string name="chat_remembered_manage">Look at all your notes</string>
@@ -6007,7 +6014,6 @@
         <item quantity="other">%1$s helpers</item>
     </plurals>
     <string name="topic_where_it_stands">Where it stands</string>
-    <string name="topic_edit_off">Edit and regenerate are off inside a topic.</string>
     <string name="topic_composer_label">Message about %1$s</string>
     <string name="topic_chat_composer">Message #%1$s</string>
     <string name="topic_chat_failed">Couldn\'t open this topic\'s chat. Your words are still in the box. Try again.</string>

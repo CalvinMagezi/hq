@@ -533,3 +533,60 @@ fn a_list_gives_a_phones_id_only_when_its_name_is_not_enough() {
     let two = plain_list(&json!({ "phones": [of("Pixel 9", "AAA1"), of("Pixel 9", "BBB2")] }));
     assert_eq!(two["phones"][1]["id"], "BBB2");
 }
+
+fn on_this_phone() -> Value {
+    json!({
+        "action": "start", "target": "https://example.com", "title": "a page", "host": "this-device",
+        "profiles": ["demo"]
+    })
+}
+
+#[test]
+fn a_run_on_this_phone_is_on_our_own_engine_and_the_card_says_where() {
+    // With a login a computer would get Chromium. The phone has none.
+    assert_eq!(engine_of(&on_this_phone()), "ekyuma");
+    assert!(refusal(&on_this_phone()).is_none());
+    let card = describe(&on_this_phone()).unwrap();
+    for needle in ["on this phone", "Ekyuma", "saved login demo"] {
+        assert!(card.contains(needle), "{needle} in {card}");
+    }
+    assert!(!card.contains("your computer"), "{card}");
+    assert!(!card.contains("desktop's"), "{card}");
+}
+
+#[test]
+fn a_run_on_this_phone_refuses_what_needs_a_computer() {
+    for (key, value) in [
+        ("engine", "chromium"),
+        ("device", "phone"),
+        ("device", "weak_phone"),
+        ("phone", "pixel"),
+    ] {
+        let mut args = on_this_phone();
+        args[key] = json!(value);
+        assert!(refusal(&args).is_some(), "{key} {value}");
+    }
+    // A HQ that is not on a phone has no lanes of its own.
+    assert!(here::mistake(&on_this_phone(), false).is_some());
+    assert!(here::mistake(&start(), false).is_none());
+}
+
+#[test]
+fn a_lane_named_on_a_start_does_not_move_the_run() {
+    let args = json!({ "action": "start", "lane": "l1-1" });
+    assert_eq!(here::lane_of(&args, "start"), "");
+    assert_eq!(here::lane_of(&args, "look"), "l1-1");
+}
+
+#[test]
+fn a_yes_for_a_computer_does_not_cover_this_phone() {
+    let elsewhere = json!({
+        "action": "start", "target": "https://phone-yes.example", "title": "a page",
+        "host": "macbook", "profiles": []
+    });
+    let mut here_args = elsewhere.clone();
+    here_args["host"] = json!("this-device");
+    yes::remember(&elsewhere, "macbook");
+    assert!(yes::covers(&elsewhere));
+    assert!(!yes::covers(&here_args));
+}

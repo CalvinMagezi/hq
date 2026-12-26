@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { LoadFailed } from '~/components/settings/LoadFailed'
 import { SettingsSkeleton } from '~/components/settings/SettingsSkeleton'
 import { useHqAnswers } from '~/lib/connection'
 import { finishedSince, type UnderWay } from '~/lib/lockboxLevels'
@@ -126,13 +127,7 @@ export function LockboxSection() {
   }
 
   const waiting = box.error ? (
-    <div className="a-card" role="status">
-      <b>{t('lockbox_load_failed')}</b>
-      <span className="a-muted">{t('settings_failed_body')}</span>
-      <button type="button" className="a-btn secondary" onClick={() => void box.refetch()}>
-        {t('settings_try_again')}
-      </button>
-    </div>
+    <LoadFailed words="lockbox_load_failed" error={box.error} onRetry={() => void box.refetch()} />
   ) : (
     <SettingsSkeleton label={t('settings_loading')} />
   )
