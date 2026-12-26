@@ -184,7 +184,8 @@ Things to know before you publish:
 - **Everyone can reach it.** The app does its own sign-in if it needs one. It sees every visitor as
   `127.0.0.1`, so an app that trusts local callers (many developer tools and local model servers do)
   is open to the whole internet once listed. HQ refuses to publish its own ports, the host gate,
-  forwarded ports and a few well-known local services; it cannot know about yours.
+  forwarded ports, a phone's SSH (Termux, 8022) and network debugging (5555) ports and a few other
+  well-known local services; it cannot know about yours.
 - **The port is what is published.** If your app is stopped and another program takes the port, that
   program is what visitors reach.
 - **Room is shared and small.** The forwarder allows one computer 16 connections and 2 MiB a second
