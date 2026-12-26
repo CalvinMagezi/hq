@@ -204,7 +204,10 @@ fn session_history(s: &ToolServices) -> Tools {
     let db = s.db();
     // Fold blocks and spill notes name these tools. They read every thread.
     let mut tools: Tools = vec![
-        Box::new(hq_tools::session_search::SessionSearchTool::new(db.clone())),
+        Box::new(hq_tools::session_search::SessionSearchTool::in_chat(
+            db.clone(),
+            s.web_thread(),
+        )),
         Box::new(hq_tools::session_search::HistoryRestoreTool::new(
             db.clone(),
         )),
@@ -680,5 +683,5 @@ fn reminders(s: &ToolServices) -> Tools {
 /// Lightweight wrappers for weak sessions, registered before the profile filter so they have
 /// tools.
 fn shortcuts(s: &ToolServices) -> Tools {
-    hq_tools::shortcuts::create_shortcut_tools(s.vault_path.clone(), s.db())
+    hq_tools::shortcuts::create_shortcut_tools_in_chat(s.vault_path.clone(), s.db(), s.web_thread())
 }

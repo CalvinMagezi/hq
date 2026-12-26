@@ -69,6 +69,8 @@ pub fn history_from(db: &Database, thread_id: &str, view: Result<ThreadView>) ->
             )
         });
     let mut history = history_of(&view, legacy);
+    // A topic's own chat starts with what was said about the topic elsewhere.
+    super::topic_elsewhere::prepend(&mut history, db, thread_id);
     // The main chat's topic list goes last, so a change in topics never rewrites what came before.
     super::topic_index::append(&mut history, db, thread_id);
     history
@@ -208,6 +210,7 @@ pub fn owners_own_words(content: &str) -> Option<&str> {
         UNTRUSTED_OPEN,
         PASSED_ON_OPEN,
         super::streams::SPLIT_OPEN,
+        super::topic_elsewhere::OPEN,
     ];
     if not_theirs.iter().any(|open| content.starts_with(open)) {
         return None;

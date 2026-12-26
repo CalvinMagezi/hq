@@ -1654,6 +1654,29 @@ fn a_task(db: &Database) -> String {
     .unwrap()
 }
 
+#[test]
+fn a_handoff_reports_to_the_topic_chat_that_asked_and_otherwise_to_the_main_chat() {
+    let db = Database::open_memory().unwrap();
+    let (main, topic_chat) = db
+        .with_conn(|c| {
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            let topic = hq_db::topics::store::create(
+                c,
+                &main,
+                "Website",
+                hq_db::topics::store::NameSource::Owner,
+                None,
+            )?;
+            let chat = hq_db::topics::chat::open(c, &topic.id)?.unwrap().thread_id;
+            Ok((main, chat))
+        })
+        .unwrap();
+    let to = |asked: Option<&str>| db.with_conn(|c| handoff::report_thread(c, asked)).unwrap();
+    assert_eq!(to(Some(&topic_chat)), topic_chat);
+    assert_eq!(to(Some("some-other-chat")), main);
+    assert_eq!(to(None), main);
+}
+
 pub(super) fn spawn_req<'a>(
     harness: &'a str,
     purpose: Option<Purpose>,

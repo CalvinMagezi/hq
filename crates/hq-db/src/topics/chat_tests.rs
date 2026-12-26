@@ -130,6 +130,17 @@ fn the_topic_page_shows_both_and_the_main_list_shows_nothing_of_the_topic_chat()
 }
 
 #[test]
+fn a_lookup_takes_its_topic_from_a_topic_chat_and_otherwise_from_the_main_chat() {
+    let conn = migrated();
+    let (main, id) = topic(&conn);
+    let chat = open(&conn, &id).unwrap().unwrap().thread_id;
+    let front = |from: Option<&str>| super::front_thread(&conn, from).unwrap();
+    assert_eq!(front(Some(&chat)), Some(chat.clone()));
+    assert_eq!(front(Some("another-chat")), Some(main.clone()));
+    assert_eq!(front(None), Some(main));
+}
+
+#[test]
 fn work_started_there_belongs_to_the_topic_and_the_model_is_told_which_it_is() {
     let conn = migrated();
     let (main, id) = topic(&conn);
@@ -138,10 +149,7 @@ fn work_started_there_belongs_to_the_topic_and_the_model_is_told_which_it_is() {
     assert_eq!(front.map(|t| t.id), Some(id.clone()));
     let brief = card::for_topic_chat(&conn, &chat).unwrap().unwrap();
     assert!(brief.contains("\"Website\" (#website)"), "{brief}");
-    assert!(
-        brief.contains("does not see the main chat's history"),
-        "{brief}"
-    );
+    assert!(brief.contains("Keep to this topic"), "{brief}");
     assert_eq!(card::for_topic_chat(&conn, &main).unwrap(), None);
     let helper = card::for_helper(&conn, &chat).unwrap();
     assert!(helper.is_none_or(|h| h.contains("#website")));

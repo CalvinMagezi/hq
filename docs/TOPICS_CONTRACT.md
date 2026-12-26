@@ -444,8 +444,11 @@ archived, and is not listed by `GET /api/threads`.
 * **Frames.** `turn_start` and `turn_end` of a topic chat carry `topic_chat { id, tag, name }`.
   (`topic` on `turn_start` keeps its meaning: the topic a sent message was filed in.)
 * **What the model sees.** The chat's own history, plus a short brief about the topic: its name,
-  where it stands, open tasks, reminders and notes. Not the main chat's history. `topic_read` reads
-  what was said about the topic elsewhere.
+  where it stands, open tasks, reminders and notes. In front of the history, one message with what
+  was said about the topic elsewhere (mostly the main chat), the newest 16 messages at most: the
+  owner's words and HQ's replies that read nothing from outside. Replies that did are counted and
+  left to `topic_read`, so opening a topic chat never taints it. Nothing else of the main chat.
+  Work started from a topic chat (a helper handed a task) reports into that chat.
 * **Allows.** Folder, command and site allows given in the main chat or a topic chat apply to all of
   them, and they share one cap on waiting requests. Every other rule stays per chat, including what a
   chat has read from outside: a topic chat that reads a web page does not mark the main chat.
