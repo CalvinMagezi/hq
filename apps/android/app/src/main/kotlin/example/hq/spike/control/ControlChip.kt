@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import example.hq.spike.AlertPoster
 import example.hq.spike.HubService
 import example.hq.spike.R
 
@@ -42,6 +43,8 @@ object ControlChip {
             .setContentTitle(c.getString(R.string.control_acting_title))
             .setContentText(c.getString(R.string.control_acting_text))
             .setOngoing(true)
+            // A tap goes to the switches that say what HQ may do on this phone.
+            .setContentIntent(AlertPoster.open(c, "hq://settings/privacy"))
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(action)
             .build()

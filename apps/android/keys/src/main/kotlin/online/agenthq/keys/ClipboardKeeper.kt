@@ -62,6 +62,8 @@ internal class ClipboardKeeper(
 
     fun fresh(): Clip? = history.fresh(now())
 
+    fun pasted(clip: Clip) = history.pasted(clip.copiedAt)
+
     fun togglePin(text: String) {
         history.togglePin(text, now())
         changed()

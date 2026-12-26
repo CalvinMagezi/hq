@@ -71,7 +71,7 @@ class AnswerReceiver : BroadcastReceiver() {
         if ((wrist || lock) && answer == "approve" && !AlertPoster.wristFresh(intent.getStringExtra(ASKED), java.time.Instant.now())) {
             context.getSystemService(NotificationManager::class.java).notify(
                 AlertPoster.notificationId(id),
-                say(context, AnswerWords.Say(context.getString(R.string.notice_wrist_old_title), context.getString(R.string.notice_wrist_old_body)), null),
+                say(context, AnswerWords.Say(context.getString(R.string.notice_wrist_old_title), context.getString(R.string.notice_wrist_old_body)), null, stays = true),
             )
             return
         }
@@ -93,7 +93,7 @@ class AnswerReceiver : BroadcastReceiver() {
                 // Read here, off the main thread: a token is opened with the Keystore key.
                 val target = Hq.of(context, id)
                 if (target == null) {
-                    nm.notify(nid, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null))
+                    nm.notify(nid, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null, stays = true))
                     return@Thread
                 }
                 if (reminder) {
@@ -131,7 +131,7 @@ class AnswerReceiver : BroadcastReceiver() {
                     val lines = screen.optJSONArray("lines")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
                     val check = HelperWords.checkAnswer(HelperWords.blocked(excerpt), lines, key, screen.optString("source") == "live")
                     if (check != AnswerCheck.Ok) {
-                        nm.notify(nid, say(context, AnswerWords.Say("Not sent", HelperWords.checkWords(w, check)), null))
+                        nm.notify(nid, say(context, AnswerWords.Say("Not sent", HelperWords.checkWords(w, check)), null, stays = true))
                         return@Thread
                     }
                     // Counted as sent once the request has gone out: an answer that then timed out may still have reached the helper, and a retry would press the key again.
@@ -147,9 +147,9 @@ class AnswerReceiver : BroadcastReceiver() {
                 nm.notify(nid, say(context, AnswerWords.answered(w, helper, answer == "approve", AnswerWords.asker(title), at), null))
             } catch (e: Exception) {
                 // Once the key is in, a retry must not send it again: it would land on whatever the helper asks next.
-                if (keySent) nm.notify(nid, say(context, AnswerWords.sentNotRecorded(w), null))
+                if (keySent) nm.notify(nid, say(context, AnswerWords.sentNotRecorded(w), null, stays = true))
                 // HQ said this one needs a look at the phone: that is not a failure to try again, it is Open.
-                else if ((lock || intent.getStringExtra(FROM) != null) && answer == "approve" && e.message == "status 403") nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.notice_lock_look_title), context.getString(R.string.notice_lock_look_body)), null))
+                else if ((lock || intent.getStringExtra(FROM) != null) && answer == "approve" && e.message == "status 403") nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.notice_lock_look_title), context.getString(R.string.notice_lock_look_body)), null, stays = true))
                 else nm.notify(nid, say(context, failure(context, e), intent))
             } finally {
                 AlertPoster.answeredNow(id)
@@ -180,7 +180,7 @@ class AnswerReceiver : BroadcastReceiver() {
                 nm.notify(NoticeIds.LOCK_BATCH, say(context, AnswerWords.sending(w), null))
                 val target = Hq.of(context, ids.first())
                 if (target == null) {
-                    nm.notify(NoticeIds.LOCK_BATCH, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null))
+                    nm.notify(NoticeIds.LOCK_BATCH, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null, stays = true))
                     return@Thread
                 }
                 val body = JSONObject().put("ids", JSONArray(ids.map { ServerHq.rawId(it) })).put("from", "lock")
@@ -190,9 +190,9 @@ class AnswerReceiver : BroadcastReceiver() {
                 val allowed = out.optJSONArray("approved")?.length() ?: 0
                 val left = out.optJSONArray("skipped")?.length() ?: 0
                 val words = AnswerWords.Say(context.getString(R.string.notice_lock_batch_done_title, allowed.toString()), if (left > 0) context.getString(R.string.notice_lock_batch_done_left, left.toString()) else null)
-                nm.notify(NoticeIds.LOCK_BATCH, say(context, words, null))
+                nm.notify(NoticeIds.LOCK_BATCH, say(context, words, null, stays = left > 0))
             } catch (e: Exception) {
-                nm.notify(NoticeIds.LOCK_BATCH, say(context, failure(context, e), null))
+                nm.notify(NoticeIds.LOCK_BATCH, say(context, failure(context, e), null, stays = true))
             } finally {
                 AlertPoster.answeredNow(BATCH)
                 inFlight.remove(BATCH)
@@ -224,7 +224,7 @@ class AnswerReceiver : BroadcastReceiver() {
                 nm.notify(nid, say(context, AnswerWords.sending(w), null))
                 val target = Hq.of(context, id)
                 if (target == null) {
-                    nm.notify(nid, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null))
+                    nm.notify(nid, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null, stays = true))
                     return@Thread
                 }
                 val (status, reply) = postStatusBody("/api/asks/" + java.net.URLEncoder.encode(askId, "UTF-8") + "/answer", JSONObject().put("answers", answers), target, deadline)
@@ -239,13 +239,18 @@ class AnswerReceiver : BroadcastReceiver() {
                             runBlocking { AskLine.deliver(context, askId, line) }
                         }
                         val said = AnswerWords.askSaid(sent, line.refused, context.getString(R.string.ask_notice_sent_title), context.getString(R.string.ask_notice_sent_body), context.getString(R.string.ask_notice_line_not_sent_body))
-                        nm.notify(nid, say(context, said, null))
+                        nm.notify(nid, say(context, said, null, stays = sent == AskLine.Sent.Refused || sent == AskLine.Sent.NotSent))
                     }
                     409 -> nm.notify(nid, say(context, AnswerWords.alreadyAnswered(w), null))
                     else -> throw java.io.IOException("ask answer refused")
                 }
             } catch (e: Exception) {
-                nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.fail_send_answer_title), context.getString(R.string.ask_notice_not_sent_body)), null))
+                // Typed words are not kept anywhere else, so the notice holds them until the owner is done with them.
+                val body = listOfNotNull(
+                    context.getString(R.string.ask_notice_not_sent_body),
+                    typed?.trim()?.takeIf { option == null && it.isNotEmpty() }?.let { context.getString(R.string.ask_notice_you_wrote, it) },
+                ).joinToString("\n")
+                nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.fail_send_answer_title), body), null, stays = true))
             } finally {
                 AlertPoster.answeredNow(id)
                 inFlight.remove(id)
@@ -364,14 +369,18 @@ class AnswerReceiver : BroadcastReceiver() {
     /** Milliseconds left of the deadline an answer has, from the tap (a connect can add up to two seconds more); none left means the answer failed. */
     private fun left(deadline: Long): Int = (deadline - SystemClock.elapsedRealtime()).toInt().also { if (it <= 0) throw java.io.IOException("no time left") }
 
-    /** The notification that replaces the asking card: the words, and for a failure Try again (the same tap again) and Open. */
-    private fun say(c: Context, words: AnswerWords.Say, retry: Intent?): Notification {
+    /**
+     * The notification that replaces the asking card: the words, and for a failure Try again (the same tap again) and Open.
+     * News of an answer that went through clears itself. [stays] is for words that ask something more of the owner: the question
+     * may still be waiting and this card is all the shade has of it, so it stays until dismissed or HQ says it is settled.
+     */
+    private fun say(c: Context, words: AnswerWords.Say, retry: Intent?, stays: Boolean = false): Notification {
         val icon = android.graphics.drawable.Icon.createWithResource(c, HubService.statIcon(c))
         val b = Notification.Builder(c, AlertPoster.NEEDS).setSmallIcon(HubService.statIcon(c)).setContentTitle(words.title).setAutoCancel(true).setOnlyAlertOnce(true)
             .setContentIntent(AlertPoster.open(c)).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(AlertPoster.publicVersion(c, AlertPoster.NEEDS))
-        words.body?.let { b.setContentText(it) }
+        words.body?.let { b.setContentText(it).setStyle(Notification.BigTextStyle().bigText(it)) }
         if (words == AnswerWords.sending(Words.of(c))) b.setProgress(0, 0, true).setTimeoutAfter(SENDING_STUCK_MS)
-        else if (retry == null) b.setTimeoutAfter(CLEAR_AFTER_MS)
+        else if (retry == null) { if (!stays) b.setTimeoutAfter(CLEAR_AFTER_MS) }
         else {
             val again = Notification.Action.Builder(icon, c.getString(R.string.notice_action_try_again), PendingIntent.getBroadcast(c, retry.getStringExtra(ID).hashCode(), Intent(retry), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             // Allowing asks for the phone to be unlocked, so trying it again does too.

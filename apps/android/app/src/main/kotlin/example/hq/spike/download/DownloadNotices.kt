@@ -9,6 +9,7 @@ import example.hq.spike.AlertPoster
 import example.hq.spike.HubService
 import example.hq.spike.R
 import example.hq.spike.ui.shell.Words
+import example.hq.spike.update.UpdateNotices
 
 /** The Downloads notices: silent, ongoing while a download runs, one per download, with the buttons its state has. */
 object DownloadNotices {
@@ -22,6 +23,7 @@ object DownloadNotices {
     private const val ID_BASE = 7_000
     private const val ID_SPAN = 900
     private const val MIN_GAP_MS = 1_000L
+    private const val SPEECH_LINK = "hq://settings/speech"
 
     private val last = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Int>>()
 
@@ -62,6 +64,8 @@ object DownloadNotices {
         }
         val b = Notification.Builder(c, AlertPoster.DOWNLOADS).setSmallIcon(HubService.statIcon(c)).setContentTitle(spec.title)
             .setOngoing(spec.ongoing).setOnlyAlertOnce(true).setAutoCancel(!spec.ongoing)
+            // A tap opens the page with the download's row, where it can be resumed or looked at.
+            .setContentIntent(AlertPoster.open(c, if (item.speech) SPEECH_LINK else UpdateNotices.LINK))
         spec.body?.let { b.setContentText(it) }
         spec.progress?.let { b.setProgress(100, it, false) }
         for ((op, label) in spec.ops) {

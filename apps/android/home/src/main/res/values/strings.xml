@@ -120,17 +120,18 @@
   <string name="icon_style_squircle">Squircle</string>
   <string name="icon_style_themed">Themed</string>
   <string name="icon_style_hq">HQ</string>
-  <string name="icon_style_save_failed">Could not save icon style</string>
+  <string name="icon_style_save_failed">Couldn\'t save the icon style</string>
   <string name="widget_approvals">Approvals</string>
   <string name="widget_running_helpers">Running helpers</string>
   <string name="widget_recent_vault">Recent vault</string>
   <string name="widget_calendar">Calendar</string>
   <string name="widget_suggested">Suggested apps</string>
+  <string name="widget_helper">Helper</string>
   <string name="widget_asks">Questions from HQ</string>
   <string name="widget_ask_open">Open HQ</string>
-  <string name="widget_approve">Approve</string>
-  <string name="widget_deny">Deny</string>
-  <string name="widget_pending">Pending</string>
+  <string name="widget_approve">Allow once</string>
+  <string name="widget_deny">Decline</string>
+  <string name="widget_pending">Sending…</string>
   <string name="widget_approval_failed">Couldn\'t send. Try again.</string>
   <string name="widget_save_failed">Couldn\'t save widget settings</string>
   <string name="widget_tasks_line">%1$s · %2$s</string>
@@ -146,4 +147,5 @@
   <string name="event_now">Now</string>
   <string name="calendar_all_day">All day</string>
   <string name="calendar_tomorrow">Tomorrow %1$s</string>
+  <string name="calendar_tomorrow_all_day">Tomorrow</string>
 </resources>

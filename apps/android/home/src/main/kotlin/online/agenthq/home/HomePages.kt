@@ -177,6 +177,9 @@ private fun HomeToday(
         noAnswer = true
     }
     val failApproval = { id: String, verdict: ApprovalVerdict ->
+        // A new tap is a new try: what the last one said no longer stands.
+        sendFailed = false
+        noAnswer = false
         pendingApprovalId = id
         if (!context.sendApprovalVerdict(id, verdict)) {
             pendingApprovalId = null
@@ -184,6 +187,8 @@ private fun HomeToday(
         }
     }
     val sendAsk = { id: String, optionId: String ->
+        sendFailed = false
+        noAnswer = false
         pendingApprovalId = id
         if (!context.sendAskChoice(id, optionId)) {
             pendingApprovalId = null
@@ -204,6 +209,7 @@ private fun HomeToday(
                 onOpenVault = { context.openHqLink("hq://vault") },
                 onOpenHelper = { id -> context.openHqLink(helperHqLink(id)) },
                 onOpenCalendar = { context.openCalendarApp() },
+                onOpenTasks = { context.openHq(HqDestination.TASKS) },
             )
         }
     } else null
