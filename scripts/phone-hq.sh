@@ -5,6 +5,7 @@
 #   scripts/phone-hq.sh signin <code>          # once: the code from Settings, Devices on the phone
 #   scripts/phone-hq.sh adoption               # what `hq adoption --json` prints, from the phone
 #   scripts/phone-hq.sh offers replay [--days 56]
+#   scripts/phone-hq.sh tool-predictor         # counts from the hub's shadow evaluation
 #   scripts/phone-hq.sh signout                # forget the device token on this machine
 #
 # A release build of the app is not debuggable, so `adb run-as` cannot reach its files. This
@@ -21,7 +22,7 @@ URL="${HQ_PHONE_URL:-http://127.0.0.1:47480}"
 TOKEN_FILE="${HQ_PHONE_TOKEN_FILE:-$HOME/.hq/phone-report-token}"
 
 usage() {
-  sed -n '5,8p' "$0" | sed 's/^# //' >&2
+  sed -n '5,9p' "$0" | sed 's/^# //' >&2
   exit 2
 }
 
@@ -64,6 +65,10 @@ case "$1" in
     ;;
   adoption)
     get /api/adoption
+    ;;
+  tool-predictor)
+    [ "$#" -eq 1 ] || usage
+    get /api/tool-predictor/report
     ;;
   offers)
     [ "${2:-}" = "replay" ] || usage

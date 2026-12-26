@@ -133,7 +133,7 @@ fun ChatScreen(
                 val topicPage = state.topics.page
                 // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
                 Box(if (topicPage != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) if (topicChat != null) EmptyTopicChat(state.topics.chatDetail, rememberBlockActions(state, actions), actions.onSay) { at -> actions.onOpenTopic(topicChat, at) } else EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions, onMarkReviewed, onRefreshThread) }
+                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null && !TopicThread.shows(state.topics.chatPast)) if (topicChat != null) EmptyTopicChat(state.topics.chatDetail, rememberBlockActions(state, actions), actions.onSay) { at -> actions.onOpenTopic(topicChat, at) } else EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions, onMarkReviewed, onRefreshThread) }
                 }
                 if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
             }
@@ -281,17 +281,22 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
     val waitingFirst = remember(state.messages) { state.messages.filter { it.queued && it.topic == null }.asReversed() }
     // Helper lines of one piece of work fold into one row; everything else is a bubble. With topics on, the server's cards and markers stand in the list too.
     val folds = remember(state.topics.items, state.topics.away) { state.topics.away?.let { TopicAway.folds(state.topics.items, it.leftAt, it.now) } }
-    val newestFirst = remember(state.messages, state.topics.items, folds) { ChatDays.mark(TopicItems.build(state.messages.filterNot { it.queued }, state.topics.items, folds = folds)).asReversed() }
+    // In a topic's chat, what was said about the topic elsewhere stands among its own messages.
+    val past = state.topics.chatPast?.takeIf { it.topicId == state.topics.chat?.id }
+    val shown = remember(state.messages, past, state.hasOlder, state.hasNewer) { TopicThread.merge(state.messages, past, state.hasOlder, state.hasNewer) }
+    val newestFirst = remember(shown, state.topics.items, folds) { ChatDays.mark(TopicItems.build(shown.filterNot { it.queued }, state.topics.items, folds = folds)).asReversed() }
     val opened = remember { mutableStateMapOf<String, Boolean>() }
     val blocks = rememberBlockActions(state, actions)
     // What a row reads of the chat besides its message: the same object while the draft or the streamed words change, so a row is not drawn again for them.
-    val ctx = remember(state.messages, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread) {
-        MessageContext(state.messages, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread)
+    val ctx = remember(shown, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread) {
+        MessageContext(shown, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread)
     }
     // The rows below the newest message: those waiting on the phone, and a reply that failed or is being written.
     // An idle topic chat ends with what the owner may want to say next, until something is said.
-    val starters = remember(state.topics.chatDetail, state.messages, state.running, state.live != null, state.failed, waitingFirst) { TopicStart.under(state) }
-    val below = waitingFirst.size + (if (state.failed || state.live != null) 1 else 0) + (if (starters.isNotEmpty()) 1 else 0)
+    val starters = remember(state.topics.chatDetail, past, state.messages, state.running, state.live != null, state.failed, waitingFirst) { TopicStart.under(state) }
+    // With the conversation on screen the top of it is out of view, so what is still open is said again beside the box.
+    val stillOpen = TopicStart.open(state)
+    val below = waitingFirst.size + (if (state.failed || state.live != null) 1 else 0) + (if (starters.isNotEmpty()) 1 else 0) + (if (stillOpen.isNotEmpty()) 1 else 0)
     val chat = state.threadId.orEmpty()
     val back = remember { ReadingPlace.of(chat, newestFirst) }
     val list = rememberLazyListState(back?.let { it.first + below } ?: 0, back?.second ?: 0)
@@ -354,6 +359,10 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
     val foldingBusy = state.topics.away?.busy == true
     val topicIntro = state.topics.chat?.takeIf { !state.hasOlder }
     val topicDetail = state.topics.chatDetail
+    val topicShown = TopicThread.shows(past)
+    val moreBefore = past?.older == true
+    // What was said elsewhere arrives after the chat's own messages: a reader at the bottom stays at the bottom.
+    LaunchedEffect(topicShown) { if (topicShown && list.firstVisibleItemIndex <= LATEST_AFTER + below) list.scrollToItem(0) }
     // The way back to the latest sits in its own row under the list, so it never lies over a message.
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -366,6 +375,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
             if (failed && live == null) item(key = "failed", contentType = "failed") { FailedCard(actions.onRetry) }
             live?.let { item(key = "live", contentType = "live") { LiveReplyBubble(it, blocks) } }
             if (starters.isNotEmpty()) item(key = "topic-starters", contentType = "topic-starters") { TopicStarterRow(starters, actions.onSay) }
+            if (stillOpen.isNotEmpty()) item(key = "topic-open", contentType = "topic-open") { OpenWorkBeside(stillOpen, actions.onSay) }
             // A row is reused for a row of its own kind, so scrolling back through a long chat does not rebuild a reply as a day label.
             items(newestFirst, key = { it.key }, contentType = { ChatItems.contentType(it) }) { entry ->
                 when (entry) {
@@ -382,7 +392,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
                 }
             }
             // The first thing in a topic's chat is where the topic stands: what came before this chat is one tap away.
-            topicIntro?.let { ref -> item(key = "topic-intro", contentType = "topic-intro") { TopicChatIntro(topicDetail, blocks, actions.onSay) { at -> actions.onOpenTopic(ref, at) } } }
+            topicIntro?.let { ref -> item(key = "topic-intro", contentType = "topic-intro") { TopicChatIntro(topicDetail, blocks, actions.onSay, topicShown, moreBefore) { at -> actions.onOpenTopic(ref, at) } } }
         }
         // Reading old history: the day the top of the screen is on, so a long scroll back keeps its bearings.
         if (state.topics.on) {
@@ -412,7 +422,7 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
     // Reply and star need the server's id, which a message still on its way does not have yet.
     val saved = !m.id.startsWith("local-") && !m.sending && !m.queued
     Column(
-        Modifier.then(if (lit) Modifier.clip(RoundedCornerShape(12.dp)).background(Mts.Surface200) else Modifier).swipeToReply(saved && ctx.editing == null) { actions.onReply(m.id) }.combinedClickable(
+        Modifier.then(if (lit) Modifier.clip(RoundedCornerShape(12.dp)).background(Mts.Surface200) else Modifier).swipeToReply(saved && !m.elsewhere && ctx.editing == null) { actions.onReply(m.id) }.combinedClickable(
             interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = null,
             onLongClickLabel = "Message actions", onClick = {}, onLongClick = { if (!m.sending && !m.queued) actions.onLongPress(m.id) },
         ),
@@ -469,8 +479,8 @@ internal object LatestLabel {
 
 /** The message a row stands for when the reader's place is kept; a card or marker has none. */
 private fun anchorOf(item: ChatItem?): String? = when (item) {
-    is ChatItem.Bubble -> item.message.id.takeUnless { item.message.queued }
-    is ChatItem.Work -> item.messages.firstOrNull()?.id
+    is ChatItem.Bubble -> item.message.id.takeUnless { item.message.queued || item.message.elsewhere }
+    is ChatItem.Work -> item.messages.firstOrNull { !it.elsewhere }?.id
     else -> null
 }
 private const val OLDER_AHEAD = 3

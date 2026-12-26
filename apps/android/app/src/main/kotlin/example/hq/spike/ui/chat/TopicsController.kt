@@ -127,7 +127,15 @@ class TopicsController(
         scope.launch {
             if (feeds(id)) loadLatest(id)
             refreshPage()
+            state.value.topics.chat?.let { readPast(it) }
         }
+    }
+
+    /** What was said about the topic of the open chat. When HQ does not answer, what is already shown stays. */
+    suspend fun readPast(ref: TopicRef) {
+        val view = try { client.topicMessages(ref.id) } catch (e: HqUnavailable) { return }
+        val past = TopicPast(ref.id, strip(view.messages.map(toUi)).map(TopicThread::elsewhere), older = view.older != null)
+        state.update { if (it.topics.chat?.id == ref.id) it.copy(topics = it.topics.copy(chatPast = past)) else it }
     }
 
     fun openGroup(itemId: String) = state.update { it.copy(topics = it.topics.copy(groupOpen = itemId)) }
