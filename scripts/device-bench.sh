@@ -48,6 +48,7 @@ CMDLINE_TOOLS_SHA1="c3e06a1959762e89167d1cbaa988605f6f7c1d24"
 export RUSTUP_HOME="$BENCH/rustup"
 export CARGO_HOME="$BENCH/cargo"
 export CARGO_TARGET_DIR="$BENCH/target"
+export BUN_INSTALL_CACHE_DIR="$BENCH/bun-cache"
 export PATH="$CARGO_HOME/bin:$TOOLS:$PATH"
 ANDROID_SDK="$BENCH/android-sdk"
 
@@ -255,6 +256,18 @@ A() { "$ADB" -s "$SERIAL" "$@"; }
 # `</dev/null`: adb shell would otherwise swallow the list of screens the loop is reading.
 S() { "$ADB" -s "$SERIAL" shell "$@" </dev/null 2>/dev/null | tr -d '\r'; }
 
+# Screens that now open more than 30% and 500 ms slower than when last measured. A debug build takes about
+# two seconds to start cold, so a fixed limit would flag every screen or none.
+slower_than_last() { # last now
+  awk -F'\t' 'FNR==NR { last[$1]=$3; next }
+    $2=="shown" && ($1 in last) && last[$1]+0>0 && $3-last[$1]>500 && $3>last[$1]*1.3 {
+      printf "- %s: %s ms, was %s ms\n", $1, $3, last[$1] }' "$1" "$2"
+}
+
+median_ms() { # screens
+  awk -F'\t' '$2=="shown" && $3+0>0 {print $3}' "$1" | sort -n | awk '{v[NR]=$1} END {if (NR) print v[int((NR+1)/2)]}'
+}
+
 front_app() {
   S dumpsys activity activities | grep -m1 -E 'mResumedActivity|topResumedActivity' | grep -oE ' [A-Za-z0-9_.]+/' | head -1 | tr -d ' /'
 }
@@ -354,7 +367,7 @@ run_phone() {
   fi
 
   mkdir -p "$OUT/shots"
-  local name since started ms shown=0 bad=0 slow=0 total=0 stopped=""
+  local name since started ms shown=0 bad=0 total=0 stopped=""
   : >"$OUT/screens.tsv"
   for name in $(fixture_names); do
     total=$((total + 1))
@@ -380,18 +393,29 @@ run_phone() {
       shown=$((shown + 1))
       printf '%s\tshown\t%s\n' "$name" "${ms:-?}" >>"$OUT/screens.tsv"
       A exec-out screencap -p >"$OUT/shots/$name.png" 2>/dev/null </dev/null
-      [ "${ms:-0}" -gt 1500 ] && slow=$((slow + 1))
     fi
   done
   leave_phone_as_found
 
-  report "$shown of $total screens shown, $bad crashed or did not appear, $slow took over 1.5 s to open."
+  local median slower="" last="$BENCH/screens-last.tsv"
+  median="$(median_ms "$OUT/screens.tsv")"
+  [ -s "$last" ] && slower="$(slower_than_last "$last" "$OUT/screens.tsv")"
+  report "$shown of $total screens shown, $bad crashed or did not appear.${median:+ Typical time to open: $median ms.}"
   report "Phone: $model."
   [ -n "$stopped" ] && report "$stopped"
   if [ "$bad" -gt 0 ]; then
     report ""
     awk -F'\t' '$2!="shown" {printf "- %s: %s\n", $1, $2}' "$OUT/screens.tsv" >>"$OUT/report.md"
   fi
+  if [ -n "$slower" ]; then
+    report ""
+    report "Much slower than the last run:"
+    report "$slower"
+  fi
+  # Each screen keeps its newest measured time, so a run that stopped early does not lose the rest.
+  touch "$last"
+  awk -F'\t' '$2=="shown" {row[$1]=$0} END {for (n in row) print row[n]}' "$last" "$OUT/screens.tsv" >"$last.new" &&
+    mv "$last.new" "$last"
   report ""
   report "Slowest to open:"
   sort -t"$(printf '\t')" -k3,3 -rn "$OUT/screens.tsv" | head -5 | awk -F'\t' '{printf "- %s: %s ms\n", $1, $3}' >>"$OUT/report.md"
