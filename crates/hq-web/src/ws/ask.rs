@@ -57,6 +57,12 @@ impl AskTurn {
         self.untrusted.then(|| UNTRUSTED_ASK_SOURCE.to_string())
     }
 
+    /// Whether the reply's own calls go to the owner on cards, as in a chat they typed in. A
+    /// connected app's full question does; the owner's own key can make any call directly.
+    pub(super) fn asks_as_it_goes(&self) -> bool {
+        self.scope == AskScope::Connector && self.mode == AskMode::Full
+    }
+
     pub(super) fn is_live_user_turn(&self) -> bool {
         policy(self.mode).1
     }
@@ -65,8 +71,8 @@ impl AskTurn {
     /// not rewrite HQ's settings, switch its model or update it.
     ///
     /// A read-only connector ask loses the handoff list and every tool a connector may call only
-    /// once the owner approves it (`connector_confirm_tools()`): owner approval is off in ask
-    /// turns, so otherwise a question would read terminal panes or host files the connector
+    /// once the owner approves it (`connector_confirm_tools()`): owner approval is off in a read-only
+    /// ask turn, so otherwise a question would read terminal panes or host files the connector
     /// cannot read directly. A full-mode connector ask already waited for the owner's approval
     /// at the gateway, so it keeps what a web chat turn has.
     pub(super) fn denied_tool_prefixes(&self) -> Vec<String> {
@@ -445,6 +451,25 @@ mod tests {
                     .map(String::from)
                     .collect::<Vec<_>>()
             );
+        }
+    }
+
+    #[test]
+    fn only_a_connected_apps_full_question_asks_as_it_goes() {
+        for (scope, mode, asks_owner) in [
+            (AskScope::Connector, AskMode::Full, true),
+            (AskScope::Connector, AskMode::ReadOnly, false),
+            (AskScope::Full, AskMode::Full, false),
+            (AskScope::Handoff, AskMode::ReadOnly, false),
+        ] {
+            let turn = AskTurn {
+                ask_id: "a".into(),
+                mode,
+                scope,
+                untrusted: false,
+                model: None,
+            };
+            assert_eq!(turn.asks_as_it_goes(), asks_owner, "{scope:?} {mode:?}");
         }
     }
 

@@ -1277,14 +1277,16 @@ impl ChatTurn {
         }
     }
 
-    /// Owner turns ask before calls that need the owner; an `hq_ask` turn is someone else's
-    /// question, already approved or limited by the connector. Driver and follow-up turns are
-    /// HQ's own and never ask (the caller leaves them out).
+    /// Owner turns ask before calls that need the owner, and so does a connected app's full
+    /// question: its one card showed the question, not what the reply would go on to do. Other
+    /// `hq_ask` turns are limited before they start. Driver and follow-up turns are HQ's own and
+    /// never ask (the caller leaves them out).
     fn owner_approval(
         &self,
         config: &hq_core::config::HqConfig,
     ) -> Option<Arc<hq_agent::governance::OwnerApproval>> {
-        if self.ask.is_some() || !config.governance.asks_owner() {
+        let limited_ahead = self.ask.as_ref().is_some_and(|a| !a.asks_as_it_goes());
+        if limited_ahead || !config.governance.asks_owner() {
             return None;
         }
         let scope = format!("web:{}", self.tid.as_deref().unwrap_or("new"));
