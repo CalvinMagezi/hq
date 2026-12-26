@@ -281,3 +281,143 @@ fn a_login_kept_on_the_computer_is_for_hqs_own_chat() {
     assert_eq!(e.0, "no_profile");
     assert!(e.1.contains("to use"), "{}", e.1);
 }
+
+/// The worker against a stand-in for a phone: `adb`, its server and the browser there. It signs in
+/// through the phone's own way out, `adb` is told nothing of the login, another app gets none of it, and
+/// the phone is left as it was, also when the worker was killed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lane_on_a_phone_signs_in_and_leaves_the_phone_as_it_was() {
+    let driver = std::process::Command::new("node")
+        .args(["-e", "require('playwright')"])
+        .stderr(Stdio::null())
+        .status();
+    if !driver.is_ok_and(|s| s.success()) {
+        eprintln!("skipped: node with playwright is not installed here");
+        return;
+    }
+    let (l, dir) = lanes_with(FAKE);
+    let l = l.with_node("node");
+    l.chromium_command().unwrap();
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let out = std::process::Command::new("node")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/phone_lane/stand_in.cjs"
+        ))
+        .args([dir.path().join("browser/chromium"), state.clone()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let said: Value = serde_json::from_str(text.trim()).unwrap_or_else(|_| panic!("{text}"));
+
+    let run = said["signedIn"].as_array().unwrap();
+    assert_eq!(run[1]["result"]["outcome"], "signed_in", "{said}");
+    assert!(
+        run[3]["result"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Welcome")
+    );
+    assert_eq!(run[4]["error"]["code"], "refused_origin_not_allowed");
+    assert!(run[6]["result"]["width"].as_u64() > Some(0), "{}", run[6]);
+    assert!(said["sent"].as_str().unwrap().contains("CANARY-pass"));
+    for told in ["signedIn", "calls"] {
+        assert!(!said[told].to_string().contains("CANARY"), "{told}");
+    }
+    let calls = said["calls"].to_string();
+    assert!(!calls.contains("com.android.chrome"), "{calls}");
+    assert_eq!(said["packets"], 0, "a page went round the door");
+    let as_it_was = json!({ "flags": null, "debugged": "com.example.mine", "browser": null });
+    assert_eq!(said["left"], as_it_was);
+
+    for (case, code) in [
+        ("stranger", "phone_failed"),
+        ("other", "phone_failed"),
+        ("old", "needs_setup"),
+        ("lived_in", "phone_in_use"),
+        ("busy", "phone_busy"),
+    ] {
+        assert_eq!(said[case]["error"]["code"], code, "{case}");
+    }
+    assert_eq!(said["visits"], json!([]), "the app's own tabs went out");
+    assert_eq!(said["leftAfter"], as_it_was);
+    assert_eq!(said["theirs"], "_ --theirs");
+    assert_eq!(said["relay"], json!(["", "HTTP/1.1 101 In", ""]));
+    let stayed_left_said_more = json!([true, false, false, true, false, false]);
+    assert_eq!(said["guests"], stayed_left_said_more);
+
+    assert_eq!(said["killed"], json!([]));
+    assert_eq!(said["leftKilled"]["debugged"], "com.chrome.dev");
+    let there = |name: &str| std::fs::read_to_string(state.join(name)).ok();
+    assert!(there("flags").is_some() && there("browser").is_some());
+    let adb = Some(state.join("adb"));
+    let phone = phone::Phone::find(adb, "PHONE1", "com.chrome.dev", &state);
+    assert!(phone.is_ok(), "{:?}", phone.err());
+    assert_eq!(there("debugged").as_deref(), Some("com.example.mine"));
+    assert_eq!(there("flags"), None);
+    assert_eq!(there("browser"), None);
+    assert_eq!(there("PHONE1.json"), None);
+}
+
+/// An `adb` with two phones on it: one that is open, one that is locked. Only they have a test browser.
+fn two_phones() -> Option<PathBuf> {
+    Some(std::env::temp_dir().join(format!("hq-two-phones-{}", std::process::id())))
+}
+
+#[test]
+fn a_phone_is_found_by_its_id_for_one_lane_at_a_time_and_only_when_it_is_unlocked() {
+    use std::os::unix::fs::PermissionsExt;
+    let adb = two_phones().unwrap();
+    let script = "#!/bin/sh\ncase \"$*\" in\n\
+        'devices -l') printf 'List of devices attached\\nAAA1 device model:Pixel_9\\nBBB2 device model:Galaxy\\nCCC3 unauthorized\\nDDD4 device model:Bare\\n';;\n\
+        '-s DDD4 shell pm list packages -e -U') printf 'package:com.android.chrome uid:10100\\npackage:com.chrome.dev.other uid:10101\\n';;\n\
+        *'pm list packages -e -U') printf 'package:com.android.chrome uid:10100\\npackage:com.chrome.canary uid:10102,1010102\\n';;\n\
+        *'dumpsys power') echo 'mWakefulness=Awake';;\n\
+        '-s AAA1 shell dumpsys window policy') echo '  showing=false';;\n\
+        *'dumpsys window policy') echo '  showing=true';;\nesac\n";
+    std::fs::write(&adb, script).unwrap();
+    std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let notes = tempfile::tempdir().unwrap();
+    let find =
+        |id: &str, app: &str| phone::Phone::find(two_phones(), id, app, &notes.path().join("n"));
+    let canary = "com.chrome.canary";
+    let held = find("AAA1", canary).ok().unwrap();
+    assert_eq!(held.name, "Pixel 9");
+    assert_eq!(held.for_worker()["uid"], 10102);
+    assert_eq!(find("AAA1", canary).err().unwrap().0, "phone_busy");
+    drop(held);
+    assert!(find("AAA1", canary).is_ok(), "free again");
+    for _ in 0..2 {
+        assert_eq!(find("BBB2", canary).err().unwrap().0, "phone_locked");
+    }
+    for (id, app) in [
+        ("CCC3", canary),
+        ("Pixel 9", canary),
+        ("-s", canary),
+        ("AAA1", "com.android.chrome"),
+        ("AAA1", "com.chrome.dev"),
+        ("AAA1", ""),
+        ("DDD4", "com.chrome.dev"),
+    ] {
+        assert_eq!(find(id, app).err().unwrap().0, "no_phone", "{id} {app}");
+    }
+    let none = phone::Phone::find(None, "AAA1", canary, notes.path());
+    assert_eq!(none.err().unwrap().0, "adb_missing");
+
+    let (l, _d) = lanes_with(FAKE);
+    let l = l.with_adb(two_phones);
+    assert_eq!(l.list(&json!({}))["phones"], Value::Null);
+    let there = l.list(&json!({ "phones": true, "holder": "helper:x" }));
+    assert_eq!(
+        there["phones"][0],
+        json!({ "name": "Pixel 9", "id": "AAA1", "browser": { "app": canary, "name": "Chrome Canary" } })
+    );
+    assert_eq!(there["phones"].as_array().unwrap().len(), 3);
+    assert_eq!(there["phones"][2]["browser"], Value::Null);
+    // Our own engine draws no page on a phone, so it never opens one here in its place.
+    let ours = l.open(&json!({ "target": "http://localhost:3000", "phone": "AAA1" }));
+    assert_eq!(ours.unwrap_err().0, "unsupported");
+    std::fs::remove_file(adb).unwrap();
+}

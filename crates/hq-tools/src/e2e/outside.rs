@@ -160,6 +160,7 @@ impl HqTool for TestBrowserTool {
                 "reference": { "type": "string", "description": "screenshot: an element to scroll to first." },
                 "services": { "type": "boolean", "description": "start: pages may load what they are built on from other public addresses (default true)." },
                 "host": { "type": "string", "description": "The computer to test on. Default: the one you run on." },
+                "phone": { "type": "string", "description": "start: test on this real Android phone, plugged into that computer (`list` names them)." },
                 "lane": { "type": "string", "description": "The id start returned, for every action after it." },
                 "login": { "type": "string", "description": "sign_in: which of the run's logins, when it has more than one." },
                 "url": { "type": "string", "description": "open: a full address. sign_in: the sign-in page, when it is not the target." },
@@ -223,17 +224,21 @@ impl TestBrowserTool {
             }
             let (asked, holder) = (host.clone(), holder.clone());
             let names = list_of(&args, "profiles");
-            if let Some(why) = blocking(move || {
+            let wanted = args.clone();
+            let on_phone = blocking(move || {
                 crate::host_ready::blocked_on(&asked, crate::host_ready::Needs::Unlocked)
                     .or_else(|| cannot_hold(&asked, &holder))
                     .or_else(|| kept_here(&asked, &names))
+                    .map_or_else(|| phone::find(&asked, &wanted), Err)
             })
             .await?
-            {
-                bail!(why);
-            }
+            .map_err(anyhow::Error::msg)?;
             let asked = test_run::Run {
-                computer: crate::helper_setup::place_of(host.name()).to_string(),
+                computer: phone::place(
+                    &word(&args, "phone"),
+                    crate::helper_setup::place_of(host.name()),
+                ),
+                phone: on_phone,
                 addresses: addresses(&args),
                 services: services_on(&args),
                 network: network_run(&args),
@@ -249,12 +254,14 @@ impl TestBrowserTool {
         }
         let db = self.db.clone();
         blocking(move || {
+            let mut on_phone = None;
             let lent = match &run {
                 Some(run) => {
                     let names: Vec<String> = run.logins.iter().map(|m| m.name.clone()).collect();
                     if let Some(why) = kept_here(&host, &names) {
                         bail!(why);
                     }
+                    on_phone = phone::same(&host, &args, run.phone.as_ref())?;
                     lockbox::logins::lend_with(names, &run.addresses, |meta, what| {
                         test_run::open(&db, &who, run, &meta.name, what)
                     })?
@@ -266,7 +273,7 @@ impl TestBrowserTool {
                 host.lane(method, &params)
                     .map_err(|e| host_error(&host, &e))
             };
-            act(&ask, host.name(), &action, &args, lent)
+            act(&ask, host.name(), &action, &args, lent, on_phone.as_ref())
         })
         .await?
     }
