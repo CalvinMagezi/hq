@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, Loader2 } from 'lucide-react'
+import { LoadFailed } from '~/components/settings/LoadFailed'
 import { useHqAnswers } from '~/lib/connection'
 import { Dialog } from '~/components/ui/Dialog'
 import { SettingsSkeleton } from './SettingsSkeleton'
@@ -412,17 +413,11 @@ function ChatAppCard({ platform, data, restarter }: CardProps) {
 
 /** Connect a Telegram or Discord bot and pair its owner, with no shell on the server. */
 export function ChatAppsSection() {
-  const { data, isError, refetch } = useQuery({ queryKey: CHAT_APPS_QUERY_KEY, queryFn: fetchChatApps })
+  const { data, error: loadError, isError, refetch } = useQuery({ queryKey: CHAT_APPS_QUERY_KEY, queryFn: fetchChatApps })
   const restarter = useRestarter(data?.started_at)
   if (!data) {
     return isError ? (
-      <div className="a-card" role="status">
-        <b>{t('settings_failed_messaging')}</b>
-        <span className="a-muted">{t('settings_failed_body')}</span>
-        <button type="button" className="a-btn secondary" onClick={() => void refetch()}>
-          {t('settings_try_again')}
-        </button>
-      </div>
+      <LoadFailed words="settings_failed_messaging" error={loadError} onRetry={() => void refetch()} />
     ) : (
       <SettingsSkeleton label={t('settings_loading_messaging')} />
     )
