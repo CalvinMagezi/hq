@@ -439,6 +439,9 @@ archived, and is not listed by `GET /api/threads`.
 * **Reading** is `GET /api/threads/{thread_id}/messages`, the flat list. The topic's own page
   (`GET /api/topics/{id}/messages`) shows what was filed from the main chat and what its chat holds,
   in time order. The main chat's list shows nothing of a topic chat.
+  An app opens a topic on that whole conversation, at its newest message, with the box under it:
+  what was said in the main chat stands among the chat's own messages, and edit and regenerate stay
+  off for it.
 * **Filing.** Everything written in a topic chat is filed in its topic, except messages off the
   record.
 * **Frames.** `turn_start` and `turn_end` of a topic chat carry `topic_chat { id, tag, name }`.

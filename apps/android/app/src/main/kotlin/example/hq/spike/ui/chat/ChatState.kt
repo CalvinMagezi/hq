@@ -26,6 +26,8 @@ data class UiMessage(
     val notSent: Boolean = false,
     /** Server-saved copy of the client id sent by this phone, used to deduplicate on reconnect. */
     val clientId: String? = null,
+    /** Shown in a topic's chat but said in another one (read from the topic's page): edit, regenerate and reply belong there. */
+    val elsewhere: Boolean = false,
     /** When the server saved it; blank for a reply that just finished in this session. */
     val createdAt: String = "",
     val files: List<Attachment> = emptyList(),
@@ -229,11 +231,15 @@ data class ChatUiState(
     val beside: Boolean get() = canBeside && (besideChosen ?: !asksOwner)
 
     /** A message by id, from the chat or from the page of the open topic (which can hold messages the chat's window does not). */
-    fun findMessage(id: String): UiMessage? = messages.firstOrNull { it.id == id } ?: topics.page?.messages?.firstOrNull { it.id == id }
+    fun findMessage(id: String): UiMessage? = messages.firstOrNull { it.id == id }
+        ?: topics.page?.messages?.firstOrNull { it.id == id } ?: topics.chatPast?.messages?.firstOrNull { it.id == id }
 
     /** Applies [f] to every message held, in the chat and on the open topic page, so a star shows wherever the message is drawn. */
     fun mapMessages(f: (UiMessage) -> UiMessage): ChatUiState =
-        copy(messages = messages.map(f), topics = topics.page?.let { p -> topics.copy(page = p.copy(messages = p.messages.map(f))) } ?: topics)
+        copy(
+            messages = messages.map(f),
+            topics = topics.copy(page = topics.page?.let { p -> p.copy(messages = p.messages.map(f)) }, chatPast = topics.chatPast?.let { p -> p.copy(messages = p.messages.map(f)) }),
+        )
 
     /** The newest message when it is a finished reply carrying an offer that is still open. */
     val offered: UiMessage? get() = messages.lastOrNull()?.takeIf { it.speaker == Speaker.Reply && it.offer != null && live == null && !failed }
