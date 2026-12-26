@@ -252,6 +252,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.Duplicate -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { loadMessages(id) } }
             // Answered on another device, or a new one was made.
             is ChatEvent.BriefsChanged -> viewModelScope.launch { refreshBrief() }
+            is ChatEvent.ScreenChanged -> services.screenChanged()
             is ChatEvent.TopicsSync -> {
                 topics.onSync(event)
                 topicChats.refresh()

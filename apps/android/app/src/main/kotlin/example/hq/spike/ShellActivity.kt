@@ -138,6 +138,7 @@ class ShellActivity : ComponentActivity() {
     private val usage: UsageViewModel by viewModels()
     private val search: SearchViewModel by viewModels()
     private val skipPermissions: example.hq.spike.ui.skippermissions.SkipPermissionsViewModel by viewModels()
+    private val screenWatch: example.hq.spike.ui.screenwatch.ScreenWatchViewModel by viewModels()
 
     /** The lists a search matches, read when it opens; set from the composition that owns the states. */
     private var searchSources: () -> example.hq.spike.ui.search.SearchSources = { example.hq.spike.ui.search.SearchSources() }
@@ -354,6 +355,8 @@ class ShellActivity : ComponentActivity() {
 
     /** The web page shown in the host screen over everything, or null. */
     private var web by mutableStateOf<WebPage?>(null)
+    /** Where inside [web] to start, when it is not its front: the screen just taken over. */
+    private var webEntry by mutableStateOf<String?>(null)
 
     /** True while the app opens on another phone's HQ (`FollowFront`): at launch when a follow target is set, and when first run adds this phone to one. */
     private var followFront by mutableStateOf(false)
@@ -582,6 +585,7 @@ class ShellActivity : ComponentActivity() {
             val settingsState by settings.state.collectAsStateWithLifecycle()
             val searchState by search.state.collectAsStateWithLifecycle()
             val skipPermissionsUi by skipPermissions.ui.collectAsStateWithLifecycle()
+            val screenWatchUi by screenWatch.ui.collectAsStateWithLifecycle()
             val balance by usage.chip.collectAsStateWithLifecycle()
             val activeModel by usage.model.collectAsStateWithLifecycle()
             val usageLine by usage.line.collectAsStateWithLifecycle()
@@ -691,7 +695,7 @@ class ShellActivity : ComponentActivity() {
                     postReplyNotifOpen = true
                 }
             }
-            HqTheme { CompositionLocalProvider(example.hq.spike.ui.shell.LocalWhatsNew provides whatsNew.doc, example.hq.spike.ui.usage.LocalBalance provides (if (shown !is Connection.Connected) null else balance), example.hq.spike.ui.usage.LocalModel provides (if (shown !is Connection.Connected) null else activeModel), example.hq.spike.ui.usage.LocalOnBalance provides { target -> settings.actions.onOpen(); settings.actions.onPage(if (target == ChipTarget.Spending) SettingsPage.Spending else SettingsPage.Keys) }, LocalOpenWeb provides { page -> web = page }, LocalNotif provides notifUi, example.hq.spike.ui.shell.LocalReselectAtTop provides atTop) {
+            HqTheme { CompositionLocalProvider(example.hq.spike.ui.shell.LocalWhatsNew provides whatsNew.doc, example.hq.spike.ui.usage.LocalBalance provides (if (shown !is Connection.Connected) null else balance), example.hq.spike.ui.usage.LocalModel provides (if (shown !is Connection.Connected) null else activeModel), example.hq.spike.ui.usage.LocalOnBalance provides { target -> settings.actions.onOpen(); settings.actions.onPage(if (target == ChipTarget.Spending) SettingsPage.Spending else SettingsPage.Keys) }, LocalOpenWeb provides { page -> webEntry = null; web = page }, LocalNotif provides notifUi, example.hq.spike.ui.shell.LocalReselectAtTop provides atTop) {
                 LaunchedEffect(firstRunUi.openHub) { if (firstRunUi.openHub) { followFront = true; firstRun.hubOpened() } }
                 if (firstRunUi.step != null) FirstRunHost(firstRunUi, firstRun.actions)
                 else if (followFront || firstRunUi.openHub) example.hq.spike.ui.pairing.FollowFront(onClose = { followFront = false })
@@ -701,6 +705,13 @@ class ShellActivity : ComponentActivity() {
                     strip = { place ->
                         val server = shown is Connection.ServerUnreachable || shown is Connection.ServerSignedOut
                         if (!inChat(place) && (!server || place == Place.Inbox)) example.hq.spike.ui.connection.OfflineStrip(shown, savedAt, { connectionOpen = true }, ::tryStartAgain)
+                        // On every place: HQ at a screen is never out of sight, and Stop is one tap away.
+                        example.hq.spike.ui.screenwatch.ScreenWatchStrip(
+                            screenWatchUi,
+                            onToggle = screenWatch::toggle,
+                            onStop = { screenWatch.stop() },
+                            onTakeOver = { screenWatch.stop { id -> webEntry = example.hq.spike.ui.webhost.WebHost.screenEntry(id); web = WebPage.Screen } },
+                        )
                         // A new version is said on every place, not only inside Settings.
                         example.hq.spike.ui.settings.UpdateLine(
                             settingsState,
@@ -743,7 +754,7 @@ class ShellActivity : ComponentActivity() {
                         )
                     }),
                     trayCovered = trayCovered,
-                    overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState) { trayAt = null }; if (skipPermissionsUi.sheetOpen) example.hq.spike.ui.skippermissions.SkipPermissionsSheet(skipPermissionsUi, onTurnOn = skipPermissions::turnOn, onTurnOff = skipPermissions::turnOff, onClose = skipPermissions::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
+                    overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState) { trayAt = null }; if (skipPermissionsUi.sheetOpen) example.hq.spike.ui.skippermissions.SkipPermissionsSheet(skipPermissionsUi, onTurnOn = skipPermissions::turnOn, onTurnOff = skipPermissions::turnOff, onClose = skipPermissions::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, entry = webEntry.takeIf { page == WebPage.Screen }, onClose = { web = null; webEntry = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place

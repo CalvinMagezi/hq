@@ -407,6 +407,7 @@ impl WsState {
 /// pending, then installs the runner that starts replies in this server's chat.
 /// Call once, after the state is shared.
 pub fn install_ask_runner(state: &Arc<WsState>) {
+    screen_api::announce_activity(state.clone());
     let failed = ws::reconcile_asks_after_restart(&state.db);
     if failed > 0 {
         tracing::info!(

@@ -74,5 +74,26 @@ export const copiedOnScreen = (host: string) => hqJson<{ text: string; cut: bool
 
 export const unlockScreen = (host: string) => hqJson<{ was_locked: boolean }>(`${at(host)}/unlock`, 'POST', {})
 
+/** A screen HQ or an agent is using now (screen_api.rs, hq_tools::computer_screen::Watched). */
+export interface WatchedScreen {
+  /** What the Screen page is opened on: the computer, or the computer and the phone. */
+  id: string
+  host: string
+  phone?: string
+  who: string
+  step: string
+  before?: string
+  /** Where the last click landed, as fractions of the picture. */
+  click?: [number, number]
+  display?: number
+  seq: number
+  /** How long until this is over if nothing else happens. */
+  quiet_in_ms: number
+}
+
+export const fetchScreenActivity = () => hqJson<{ screens: WatchedScreen[] }>('/api/screen/activity')
+
+export const stopScreen = (host: string) => hqJson<{ stopped: boolean }>(`${at(host)}/stop`, 'POST', {})
+
 export const actOnScreen = (host: string, display: number | undefined, actions: ScreenAction[], phone?: string) =>
   hqJson<{ done: number }>(`${at(host)}/act`, 'POST', { phone, display, actions })

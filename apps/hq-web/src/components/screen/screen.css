@@ -14,3 +14,17 @@
 .hq-screen-keys{display:flex;flex:none;gap:8px;overflow-x:auto;padding-bottom:2px}
 .hq-screen-type{display:flex;gap:8px}
 .hq-screen-type input{flex:1;min-width:0;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-000);color:var(--ink);font-size:16px}
+/* The card that watches HQ use a screen: over the page, under the sheets, out of the way of the composer. */
+.hq-watch{position:fixed;z-index:40;top:calc(env(safe-area-inset-top) + 56px);right:12px;width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 140px);overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:12px;border:2px solid var(--action-border);border-radius:16px;background:var(--surface-000);color:var(--ink);box-shadow:0 8px 24px rgb(0 0 0 / .24)}
+.hq-watch p,.hq-watch h2{margin:0}
+.hq-watch-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hq-watch-head h2{font-weight:600}
+.hq-watch-stage{flex:none;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--surface-100)}
+.hq-watch-stage>p{padding:24px 12px;text-align:center}
+.hq-watch-picture{position:relative;margin:0 auto}
+.hq-watch-picture canvas{display:block;width:100%;height:auto}
+.hq-watch-picture canvas[hidden]{display:none}
+.hq-watch-ring{position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;border:2px solid var(--action-border);border-radius:50%;background:color-mix(in srgb,var(--action-border) 25%,transparent);pointer-events:none}
+.hq-watch-before{display:block;color:var(--ink-muted)}
+.hq-watch-buttons{display:flex;gap:8px}
+.hq-watch-buttons .a-btn{flex:1;min-height:44px;justify-content:center}

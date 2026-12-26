@@ -39,6 +39,9 @@ object WebHost {
     fun url(page: WebPage, origin: String = ORIGIN): String =
         if (!page.embed) origin + page.path else origin + page.path + (if ('?' in page.path) "&" else "?") + EMBED
 
+    /** The Screen page opened on one computer or phone ([id] as `GET /api/screen/activity` names it). */
+    fun screenEntry(id: String): String = WebPage.Screen.path + "?on=" + java.net.URLEncoder.encode(id, "UTF-8") + "&" + EMBED
+
     private const val AUTHORIZE_PATH = "/oauth/authorize"
 
     /**

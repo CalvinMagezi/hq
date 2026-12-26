@@ -4238,5 +4238,13 @@ export const en = {
   screen_copied_hide: "Hide",
   screen_data_saver: "Use less data",
   screen_data_used: "{mb} MB received",
+  screen_watch_title: "{who} is using {name}",
+  screen_watch_title_here: "{who} is using the computer HQ runs on",
+  screen_watch_title_phone: "{who} is using this phone",
+  screen_watch_before: "Before that: {step}",
+  screen_watch_stop: "Stop",
+  screen_watch_take_over: "Take over",
+  screen_watch_show: "Show the screen",
+  screen_watch_hide: "Hide the screen",
   screen_help: "Tap to click. Hold for a right click, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom.",
 } as const

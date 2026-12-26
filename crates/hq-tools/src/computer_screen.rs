@@ -31,7 +31,9 @@ use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
 mod outside;
+mod watch;
 pub use outside::OutsideScreenTool;
+pub use watch::{Watched, on_change, watching};
 
 pub const TOOL: &str = "computer_screen";
 
@@ -100,22 +102,33 @@ impl Drop for Hands {
 /// How long HQ stays off the screens after the owner took over.
 const HANDS_OFF: Duration = Duration::from_secs(60);
 
-/// The computer HQ last clicked on, and until when the owner has asked it to stay away.
-static TAKEN: Mutex<(String, Option<Instant>)> = Mutex::new((String::new(), None));
+/// The computer HQ last clicked on.
+static LAST: Mutex<String> = Mutex::new(String::new());
+/// The computers the owner has asked to be left alone, and until when.
+static HELD: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
-fn taken() -> std::sync::MutexGuard<'static, (String, Option<Instant>)> {
-    TAKEN.lock().unwrap_or_else(|e| e.into_inner())
+fn last_driven() -> std::sync::MutexGuard<'static, String> {
+    LAST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn held() -> std::sync::MutexGuard<'static, HashMap<String, Instant>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The owner clicked on `host`'s screen from the Screen page while HQ was using it: HQ's control
 /// of it ends, and it stays off for a minute.
 pub fn take_over(host: &str) {
-    let mut taken = taken();
-    if taken.0 != host {
-        return;
+    if *last_driven() == host || watch::in_use(host) {
+        stop_screen(host);
     }
-    taken.1 = Some(Instant::now() + HANDS_OFF);
+}
+
+/// The owner's Stop for one computer and the phones on it: every control of it ends, HQ's and an
+/// agent's, and nothing is done there for a minute. Steps already sent to it are not called back.
+pub fn stop_screen(host: &str) {
+    held().insert(host.to_string(), Instant::now() + HANDS_OFF);
     close(host);
+    watch::forget(|_, w| w.host == host);
 }
 
 /// Ends the control of one computer and every phone on it.
@@ -126,10 +139,11 @@ fn close(host: &str) {
 
 /// Why HQ may not click or type on `host` just now, or `None`.
 fn held_off(host: &str) -> Option<&'static str> {
-    let taken = taken();
-    let held = taken.0 == host && taken.1.is_some_and(|until| until > Instant::now());
+    let held = held()
+        .get(host)
+        .is_some_and(|until| *until > Instant::now());
     held.then_some(
-        "The owner took over that screen. Do not carry on by yourself: tell them, and continue when they say so.",
+        "The owner stopped you or took over that screen. Do not carry on by yourself: tell them, and continue when they say so.",
     )
 }
 
@@ -147,6 +161,8 @@ pub fn end_all() -> usize {
         .filter(|until| **until > Instant::now())
         .count();
     grants.clear();
+    drop(grants);
+    watch::forget(|_, _| true);
     open
 }
 
@@ -597,32 +613,38 @@ fn run(args: &Value, approved: bool, skipping: bool, dir: &Path) -> Result<Value
         let phone = seat(args);
         if name.is_empty() {
             grants.clear();
+            drop(grants);
+            watch::forget(|_, _| true);
         } else if phone == name {
             drop(grants);
             close(&name);
+            watch::forget(|_, w| w.host == name);
         } else {
             grants.retain(|(_, held), _| *held != phone);
+            drop(grants);
+            watch::forget(|_, w| w.id == phone);
         }
         return Ok(json!({ "stopped": true }));
     }
     let target = Target::of(&name)?;
-    if action == "look" {
-        return look(&target, args, dir);
-    }
-    if action == "read" {
-        return read(&target, args);
-    }
     if let Some(why) = held_off(&name) {
         bail!(why);
     }
-    permit(args, approved, skipping)?;
-    drive(&target, args, dir)
+    if drives(args) {
+        permit(args, approved, skipping)?;
+    }
+    watch::note(OWN, "HQ", &seat(args), args);
+    match action.as_str() {
+        "look" => look(&target, args, dir),
+        "read" => read(&target, args),
+        _ => drive(&target, args, dir),
+    }
 }
 
 /// The clicks and typing of a call that was let through, and a picture of what came of them.
 fn drive(target: &Target, args: &Value, dir: &Path) -> Result<Value> {
     let _hands = Hands::on();
-    taken().0 = host_of(args);
+    *last_driven() = host_of(args);
     let (method, ask) = ask(args, Kind::Act, json!({ "actions": args["actions"] }));
     target.screen(&seat(args), method, &ask)?;
     std::thread::sleep(SETTLE);
@@ -798,12 +820,29 @@ mod tests {
         // Only the screen HQ is on.
         take_over("grabbed");
         assert!(!needs_owner_card(&act("grabbed")));
-        taken().0 = "grabbed".into();
+        *last_driven() = "grabbed".into();
         take_over("grabbed");
         assert!(needs_owner_card(&act("grabbed")));
         assert!(!live(OWN, "grabbed/R1"));
         assert!(held_off("grabbed").is_some());
         assert!(held_off("elsewhere").is_none());
+    }
+
+    #[test]
+    fn stop_ends_every_control_of_a_computer_and_keeps_hq_off_it() {
+        let _turn = my_turn();
+        open(OWN, "halted");
+        open("an-agent", "halted/R1");
+        watch::note(OWN, "HQ", "halted", &act("halted"));
+        stop_screen("halted");
+        assert!(!live(OWN, "halted"));
+        assert!(!live("an-agent", "halted/R1"));
+        assert!(watching().iter().all(|w| w.host != "halted"));
+        // Looking is refused too, before anything reaches the computer.
+        assert!(held_off("halted").is_some());
+        // Stopping another computer does not let HQ back on this one.
+        stop_screen("halted-too");
+        assert!(held_off("halted").is_some());
     }
 
     #[test]
