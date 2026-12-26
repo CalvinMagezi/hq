@@ -283,6 +283,16 @@ fn sign_in_does_the_whole_form_in_one_step() {
     if !chromium_is_here() {
         return;
     }
+    sign_in_on_a_two_step_app("chromium");
+}
+
+/// Our own engine gets through the same two-step, script-drawn form in one call.
+#[test]
+fn an_ekyuma_run_signs_in_in_one_step_too() {
+    sign_in_on_a_two_step_app("ekyuma");
+}
+
+fn sign_in_on_a_two_step_app(engine: &str) {
     let app = site(|request| {
         if request.starts_with("POST /session") {
             let good = request.ends_with(&format!("{CANARY_USER}|{CANARY_PASS}"));
@@ -310,11 +320,12 @@ setTimeout(() => ask('email', 'Email'), 200);
     let lanes = Lanes::new(
         dir.path().join("lanes"),
         dir.path().join("browser"),
-        Vec::new(),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
     );
     let opened = lanes
         .open(&json!({
-            "target": app, "engine": "chromium", "holder": "helper:one", "profiles": ["staging"],
+            "target": app, "engine": engine, "scripts": true, "holder": "helper:one",
+            "profiles": ["staging"],
             hq_host::browser_policy::LENT_LOGINS: {"staging": {
                 "origins": [app], "username": CANARY_USER, "password": CANARY_PASS
             }},

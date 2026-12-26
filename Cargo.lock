@@ -1532,7 +1532,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2358,7 +2358,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2544,8 +2544,8 @@ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
 
 [[package]]
 name = "ekyuma-act"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
@@ -2559,8 +2559,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-connect"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "ekyuma-net",
  "httparse",
@@ -2571,8 +2571,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-core"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "serde",
  "serde_json",
@@ -2580,8 +2580,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-dom"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
@@ -2593,24 +2593,24 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-fixtures"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "ekyuma-connect",
 ]
 
 [[package]]
 name = "ekyuma-net"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "url",
 ]
 
 [[package]]
 name = "ekyuma-render"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2627,8 +2627,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-script"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "boa_engine",
  "ekyuma-dom",
@@ -2637,8 +2637,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-snapshot"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "ekyuma-dom",
  "ekyuma-net",
@@ -2647,8 +2647,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-tool"
-version = "0.1.6"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.6#91069934e1afc4e4426a2ab33ad514c2e4143021"
+version = "0.1.7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
 dependencies = [
  "base64 0.22.1",
  "ekyuma-act",
@@ -2761,7 +2761,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8150,7 +8150,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -9365,7 +9365,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10057,7 +10057,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10150,7 +10150,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10171,7 +10171,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -11672,7 +11672,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -13711,7 +13711,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -14032,7 +14032,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -57,7 +57,8 @@ Once, for a site with a sign-in:
 Then ask HQ to test it, or ask HQ to have a helper test it. You approve one card, and the tester signs in
 and carries on. If a site and its sign-in page are on different addresses, both are on the card.
 
-`sign_in` answers with one word:
+`sign_in` works on both engines. A run with a login uses Chromium unless you ask for `engine: ekyuma`,
+and then a page that draws its own form needs `scripts: true`. `sign_in` answers with one word:
 
 | Outcome | What it means |
 |---|---|

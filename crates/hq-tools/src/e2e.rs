@@ -574,7 +574,7 @@ fn act(
                     "{computer} cannot run a test as a phone yet: its host program is too old. Update it with host_update, then ask again."
                 );
             }
-            let sign_in = if list_of(args, "profiles").is_empty() || engine_of(args) != "chromium" {
+            let sign_in = if list_of(args, "profiles").is_empty() {
                 ""
             } else if r["holder"].is_null() {
                 " This computer's host program is too old for sign_in: update it with host_update."
@@ -618,8 +618,9 @@ fn act(
                 }
                 Ok(out)
             } else if action == "sign_in" && reply["error"]["code"] == json!("bad_request") {
+                // Only our own engine answers so: one built before it could sign in.
                 bail!(
-                    "sign_in needs a run on the chromium engine: start one with `engine` chromium"
+                    "{computer}'s host program cannot sign in on the ekyuma engine yet: update it with host_update, or start a run with `engine` chromium"
                 );
             } else {
                 // The engine writes these words itself, never from a page.
