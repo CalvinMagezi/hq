@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Controls which session profiles can see a tool.
 ///
@@ -497,7 +498,7 @@ pub fn did_you_mean(wanted: &str, tools: &[(&str, &Value)]) -> String {
 
 /// Central registry of all available tools.
 pub struct ToolRegistry {
-    tools: HashMap<String, Box<dyn HqTool>>,
+    tools: HashMap<String, Arc<dyn HqTool>>,
 }
 
 impl ToolRegistry {
@@ -510,7 +511,7 @@ impl ToolRegistry {
     /// Register a tool. Overwrites any existing tool with the same name.
     pub fn register(&mut self, tool: Box<dyn HqTool>) {
         let name = tool.name().to_string();
-        self.tools.insert(name, tool);
+        self.tools.insert(name, Arc::from(tool));
     }
 
     /// Look up a tool by name.
@@ -554,6 +555,23 @@ impl ToolRegistry {
     /// Drop every tool `keep` rejects.
     pub fn retain(&mut self, keep: impl Fn(&dyn HqTool) -> bool) {
         self.tools.retain(|_, t| keep(t.as_ref()));
+    }
+
+    /// A copy with the tools of `category` replaced by `tools`. Every other tool is the same one,
+    /// with whatever it holds. For a long-running server whose connected tools change.
+    pub fn with_category(&self, category: &str, tools: Vec<Box<dyn HqTool>>) -> Self {
+        let mut out = Self {
+            tools: self
+                .tools
+                .iter()
+                .filter(|(_, t)| t.category() != category)
+                .map(|(name, t)| (name.clone(), t.clone()))
+                .collect(),
+        };
+        for tool in tools {
+            out.register(tool);
+        }
+        out
     }
 
     /// Return the total number of registered tools.

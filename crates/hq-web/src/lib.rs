@@ -146,6 +146,7 @@ pub use ws::save_running_replies;
 
 #[cfg(test)]
 use axum::Router;
+use hq_mcp::registry::LiveRegistry;
 use hq_tool_api::registry::ToolRegistry;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -168,7 +169,7 @@ pub struct WsState {
     /// opening a fresh connection pool per request.
     pub(crate) db: hq_db::Database,
     pub(crate) static_dir: Option<PathBuf>,
-    pub(crate) registry: Option<Arc<ToolRegistry>>,
+    pub(crate) registry: Option<Arc<LiveRegistry>>,
     pub(crate) hq_config: Option<Arc<hq_core::config::HqConfig>>,
     /// The configured web token for /ws and /api (see `auth::web_auth_middleware`). Set by the
     /// caller from the same config its bind check used. Device tokens live in the database;
@@ -349,9 +350,19 @@ impl WsState {
         self
     }
 
-    pub fn with_registry(mut self, registry: Arc<ToolRegistry>) -> Self {
-        self.registry = Some(registry);
+    pub fn with_registry(self, registry: Arc<ToolRegistry>) -> Self {
+        self.with_live_registry(LiveRegistry::fixed(registry))
+    }
+
+    /// The same, for a registry whose connected tools change while the server runs.
+    pub fn with_live_registry(mut self, registry: LiveRegistry) -> Self {
+        self.registry = Some(Arc::new(registry));
         self
+    }
+
+    /// The tools as they are now. Ask again for each request; do not keep it.
+    pub(crate) fn registry(&self) -> Option<Arc<ToolRegistry>> {
+        self.registry.as_ref().map(|r| r.current())
     }
 
     /// Turns the claude.ai connector on when `cfg` asks for it and is valid. Call after

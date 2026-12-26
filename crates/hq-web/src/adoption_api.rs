@@ -31,7 +31,7 @@ async fn offers(state: &Arc<WsState>) -> Result<Vec<Offer>, ApiError> {
         .await
         .map_err(ApiError::internal)?
         .map_err(|e| ApiError::internal(format!("could not read the HQ config: {e}")))?;
-    let (db, registry) = (state.db.clone(), state.registry.clone());
+    let (db, registry) = (state.db.clone(), state.registry());
     tokio::task::spawn_blocking(move || {
         let has_tool = |name: &str| registry.as_ref().is_none_or(|r| r.get(name).is_some());
         let install = Install::detect(&config).assuming_model();
