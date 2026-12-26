@@ -38,7 +38,7 @@ RUST_VERSION="1.98.1"
 NEXTEST_VERSION="0.9.152"
 NEXTEST_SHA256="2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76"
 BUN_VERSION="1.3.14"
-BUN_SHA256_X64="4183df3374623e5bab315c547cfa0974533cd457d86b73b639f7a87974cd6633"
+BUN_SHA256_X64="3e35ad6f53971a9834bf9e6786e2adf72b5f1921cc9a9c5fde073d2972944076" # the baseline build
 CMDLINE_TOOLS_REV="17093898"
 CMDLINE_TOOLS_SHA1_X64="cb496b3939f2e07eb999cf766d5201641c485d2f"
 CMDLINE_TOOLS_SHA1_ARM="5b48dd166df0f8c1fd468a2420f1b763df069a9c"
@@ -120,9 +120,9 @@ setup_bun() {
     command -v bun >/dev/null 2>&1 || die "install bun first (only the Intel download is pinned here)"
     return 0
   fi
-  fetch "https://github.com/oven-sh/bun/releases/download/bun-v$BUN_VERSION/bun-darwin-x64.zip" "$TOOLS/bun.zip" || die "could not download bun"
+  fetch "https://github.com/oven-sh/bun/releases/download/bun-v$BUN_VERSION/bun-darwin-x64-baseline.zip" "$TOOLS/bun.zip" || die "could not download bun"
   check_sha 256 "$BUN_SHA256_X64" "$TOOLS/bun.zip"
-  unzip -oqj "$TOOLS/bun.zip" 'bun-darwin-x64/bun' -d "$TOOLS" || die "could not unpack bun"
+  unzip -oqj "$TOOLS/bun.zip" 'bun-darwin-x64-baseline/bun' -d "$TOOLS" || die "could not unpack bun"
 }
 
 # Only when a phone is plugged in: the Android tools are a large download.
