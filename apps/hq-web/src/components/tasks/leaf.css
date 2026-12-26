@@ -25,7 +25,8 @@
 .l-dashed{border-style:dashed}
 .l-dotted{border-style:dotted}
 .l-work{width:8px;height:8px;border-radius:50%;background:var(--brand-blue);flex:none}
-.l-choice{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 16px;border:1px solid var(--line);border-radius:var(--radius-md);cursor:pointer}
+.l-choice{display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 16px;border:1px solid var(--line);border-radius:var(--radius-md);cursor:pointer}
+fieldset.l-stack>legend{margin-bottom:8px}
 .l-choice.is-on{border-color:var(--ink)}
 .l-choice input{accent-color:var(--ink);width:20px;height:20px}
 /* The number to type into an authenticator is read across a desk, so it is far larger than anything else on its card. */
