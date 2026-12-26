@@ -1,12 +1,13 @@
-# The live standby copy is kept but not yet used, and is not shown in the app
+# The live standby copy has limits
 
-**Reason skipped:** the first slice is the copy itself; taking over from it changes the take-over
-path and the phone app, which needs its own change.
+**Reason skipped:** the first slices are the copy and taking over from it by hand on a phone.
 **Date:** 2026-12-26
-**Where:** `crates/hq-backup/src/mirror/`, `crates/hq-cli/src/commands/bridge_standby.rs`
+**Where:** `crates/hq-backup/src/mirror/`, `crates/hq-cli/src/commands/bridge_standby.rs`,
+`apps/android/.../bridge/Takeover.kt`
 
-- "Make this phone the HQ" still restores the pulled backup, not the live copy.
-- A phone's copy age shows only on the hub (`hq bridge standby`), not in the app.
+- A computer can write its copy out (`hq bridge standby --export`) but has no step that starts HQ
+  from it.
+- A planned move ("Move HQ to this phone") still uses the backup and the seven words.
 - Only the hub's mobile data is guarded. A standby on a phone hotspot downloads all the same.
 - On a disk that does not tell `Note.md` from `note.md` (macOS by default), two such notes share
   one file in the copy.

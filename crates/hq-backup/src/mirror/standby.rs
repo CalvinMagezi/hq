@@ -5,6 +5,8 @@
 //! <dir>/state.json         what the copy holds
 //! <dir>/incoming/*.seg     rounds received and not yet written in
 //! <dir>/as-of              when the hub last said the copy was whole
+//! <dir>/hub                the machine the copy is of
+//! <dir>/lock               held while the copy is written or read whole
 //! ```
 //!
 //! What a hub sends is checked before it is kept: paths stay inside the copy, sizes are bounded
@@ -24,6 +26,8 @@ use crate::fsutil;
 
 const STATE_FILE: &str = "state.json";
 const AS_OF_FILE: &str = "as-of";
+const HUB_FILE: &str = "hub";
+const LOCK_FILE: &str = "lock";
 const INCOMING: &str = "incoming";
 const VAULT: &str = "vault";
 const SEGMENT_EXTENSION: &str = "seg";
@@ -65,6 +69,71 @@ pub fn as_of_ms(dir: &Path) -> Option<i64> {
         .trim()
         .parse()
         .ok()
+}
+
+/// Which hub the copy in `dir` is of. Reads only.
+pub fn hub_of(dir: &Path) -> Option<String> {
+    let id = fs::read_to_string(dir.join(HUB_FILE)).ok()?;
+    Some(id.trim().to_string()).filter(|id| !id.is_empty())
+}
+
+/// Says the copy in `dir` is of `hub` from here on. A copy of another hub stays on the disk as
+/// the base for this one, but it no longer counts as current until this hub has said so.
+pub fn copy_of(dir: &Path, hub: &str) -> Result<()> {
+    if hub_of(dir).as_deref() == Some(hub) {
+        return Ok(());
+    }
+    fsutil::create_private_dir(dir)?;
+    let _lock = lock(dir)?;
+    gone(fs::remove_file(dir.join(AS_OF_FILE)))?;
+    write_whole(&dir.join(HUB_FILE), hub.as_bytes())
+}
+
+/// One process at a time, also between the bridge that writes the copy and a take-over that reads
+/// it. Held until the returned file is dropped.
+fn lock(dir: &Path) -> Result<File> {
+    let file = open_private(&dir.join(LOCK_FILE))?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: flock on a descriptor this function owns.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+    }
+    Ok(file)
+}
+
+/// Writes the copy in `dir` out as a new vault at `into`, for a take-over. Every chunk is checked
+/// against what the hub said it holds, and the database must be sound and not from a newer HQ.
+/// Returns when the copy was current, in unix milliseconds. Leaves nothing at `into` on failure.
+pub fn export(dir: &Path, into: &Path) -> Result<i64> {
+    let none = "no whole copy of the hub is kept here yet";
+    if fs::symlink_metadata(into).is_ok() {
+        return refused(format!("{} is already there", into.display()));
+    }
+    if as_of_ms(dir).is_none() {
+        return refused(none);
+    }
+    let _lock = lock(dir)?;
+    let standby = Standby::open_locked(dir)?;
+    let Some(as_of) = as_of_ms(dir) else {
+        return refused(none);
+    };
+    if !standby.written.files.contains_key(DB_RELATIVE) {
+        return refused(none);
+    }
+    let need: u64 = standby.written.files.values().map(|f| f.size).sum();
+    let parent = into.parent().unwrap_or(into);
+    if crate::free_bytes(parent).is_some_and(|free| free < need + FREE_MARGIN) {
+        return refused("not enough free space for the copy");
+    }
+    fsutil::create_private_dir_new(into)?;
+    let done = standby.write_out(into);
+    if done.is_err() {
+        let _ = fs::remove_dir_all(into);
+    }
+    done.map(|()| as_of)
 }
 
 fn safe_path(path: &str) -> bool {
@@ -178,6 +247,12 @@ impl Standby {
     /// Opens the copy in `dir`, making it if it is new, and finishes a write that was cut short.
     pub fn open(dir: &Path) -> Result<Self> {
         fsutil::create_private_dir(dir)?;
+        let _lock = lock(dir)?;
+        Self::open_locked(dir)
+    }
+
+    /// [`Self::open`] for a caller that already holds the lock.
+    fn open_locked(dir: &Path) -> Result<Self> {
         fsutil::create_private_dir(&dir.join(VAULT))?;
         fsutil::create_private_dir(&dir.join(INCOMING))?;
         let written: Manifest = match fs::read(dir.join(STATE_FILE)) {
@@ -247,6 +322,7 @@ impl Standby {
             Reply::Held { why } => Ok(Outcome::Held(why)),
             Reply::Error { why } => refused(format!("the hub could not copy: {why}")),
             Reply::Same => {
+                let _lock = lock(&self.dir)?;
                 if !self.segments.is_empty() {
                     self.write_in()?;
                 }
@@ -262,6 +338,7 @@ impl Standby {
                 if free.is_some_and(|free| free < bytes.len() as u64 + FREE_MARGIN) {
                     return refused("not enough free space for the copy");
                 }
+                let _lock = lock(&self.dir)?;
                 self.set_aside(&delta, body)?;
                 if !delta.complete {
                     return Ok(Outcome::More);
@@ -293,6 +370,42 @@ impl Standby {
         write_whole(&path, &segment)?;
         self.promised.apply(delta);
         self.segments.push(path);
+        Ok(())
+    }
+
+    /// Copies what is written in, file by file, into the empty folder `into`, and checks it.
+    fn write_out(&self, into: &Path) -> Result<()> {
+        for dir in &self.written.dirs {
+            fsutil::create_private_dir(&into.join(dir))?;
+        }
+        let mut chunk = vec![0u8; CHUNK];
+        for (path, state) in &self.written.files {
+            let target = into.join(path);
+            if let Some(parent) = target.parent() {
+                fsutil::create_private_dir(parent)?;
+            }
+            let mut from = File::open(self.vault().join(path))?;
+            let mut to = fsutil::create_private_file(&target)?;
+            for (index, hash) in state.chunks.iter().enumerate() {
+                let index = u32::try_from(index).unwrap_or(u32::MAX);
+                let part = &mut chunk[..chunk_len(state.size, index)];
+                from.read_exact(part)?;
+                if chunk_hash(part) != *hash {
+                    return corrupt(format!("{path} in the copy is not what the hub sent"));
+                }
+                to.write_all(part)?;
+            }
+            to.sync_all()?;
+        }
+        let db = into.join(DB_RELATIVE);
+        crate::snapshot::check_integrity(&db)?;
+        let newer = crate::snapshot::newer_migrations(&db)?;
+        if !newer.is_empty() {
+            return Err(BackupError::Newer(format!(
+                "the copy's database is from a newer HQ (it has {}); update HQ first",
+                newer.join(", ")
+            )));
+        }
         Ok(())
     }
 

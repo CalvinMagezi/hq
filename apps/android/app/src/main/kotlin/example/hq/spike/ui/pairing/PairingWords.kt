@@ -93,6 +93,15 @@ object PairingWords {
     const val TAKEOVER_TITLE = "Make this phone the HQ?"
     const val TAKEOVER_WARNING = "This replaces what is on this phone with the last copy it holds of that HQ, and then runs HQ here. Anything written there after that copy stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Type the seven backup words to open the copy. They are used once and not kept."
     const val TAKEOVER_HINT = "Seven backup words"
+
+    /** The take-over dialog when this phone keeps a live copy: nothing to type. */
+    fun liveTakeOverWarning(atMs: Long, nowMs: Long): String =
+        "This replaces what is on this phone with the live copy it keeps of that HQ, ${liveAge(atMs, nowMs)}, and then runs HQ here. Anything written there after that stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one."
+
+    /** How old the live copy is, in the same words as a backup's age. */
+    fun liveAge(atMs: Long, nowMs: Long): String = example.hq.spike.bridge.Takeover.ageWordsFor(atMs / 1000, nowMs)
+
+    fun liveLine(atMs: Long, nowMs: Long): String = "Live copy of that HQ kept here: ${liveAge(atMs, nowMs)}."
     const val TAKEOVER_GO = "Make it the HQ"
     const val TAKEOVER_WORKING = "Opening the copy. This can take a minute."
     const val TAKEOVER_DONE = "This phone is the HQ now."

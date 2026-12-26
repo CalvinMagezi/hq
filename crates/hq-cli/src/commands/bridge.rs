@@ -159,7 +159,11 @@ pub enum BridgeAction {
     },
     /// How old the standby copy of the vault is: the one kept here, and the ones other devices
     /// keep of this HQ
-    Standby,
+    Standby {
+        /// Write the copy kept here out as a vault in this new folder, to take over from it
+        #[arg(long)]
+        export: Option<PathBuf>,
+    },
     /// Connect to a paired peer by its key and time a few round trips
     Ping {
         /// The peer's id, from `hq bridge peers`
@@ -744,6 +748,10 @@ async fn offer_handover(
 }
 
 pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
+    // Writing the copy out needs no database: this device's own is about to be replaced.
+    if let BridgeAction::Standby { export: Some(into) } = &action {
+        return super::bridge_standby::export(into);
+    }
     let db = Database::open(&config.db_path())?;
     match action {
         BridgeAction::Pair {
@@ -811,7 +819,7 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
             Ok(())
         }
         BridgeAction::Peers { all, json } => list(&db, all, json),
-        BridgeAction::Standby => super::bridge_standby::status(&db),
+        BridgeAction::Standby { .. } => super::bridge_standby::status(&db),
         BridgeAction::Revoke { id } => revoke(&db, &id),
     }
 }

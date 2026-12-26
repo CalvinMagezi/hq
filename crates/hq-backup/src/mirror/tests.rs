@@ -282,3 +282,61 @@ fn a_reply_that_reaches_outside_the_copy_or_was_altered_is_refused() {
     assert!(standby.accept(&reply, 0).is_err());
     assert!(!standby.vault().join("a").exists());
 }
+
+#[test]
+fn a_take_over_gets_the_whole_copy_and_nothing_before_there_is_one() {
+    let mut hub = Hub::new();
+    hub.row("first");
+    hub.note("Notebooks/a.md", b"a note");
+    let dir = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let into = out.path().join("vault");
+    copy_of(dir.path(), "hub-one").unwrap();
+    assert!(export(dir.path(), &into).is_err(), "nothing has arrived");
+    assert!(!into.exists());
+
+    let mut standby = Standby::open(dir.path()).unwrap();
+    sync(&mut hub, &mut standby);
+    assert_eq!(export(dir.path(), &into).unwrap(), 1_000);
+    assert_eq!(rows(&into), ["first"]);
+    assert_eq!(fs::read(into.join("Notebooks/a.md")).unwrap(), b"a note");
+    assert!(
+        export(dir.path(), &into).is_err(),
+        "nothing is written over"
+    );
+}
+
+#[test]
+fn a_copy_of_another_hub_does_not_count_until_this_one_has_sent_it() {
+    let mut hub = Hub::new();
+    hub.row("theirs");
+    let dir = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    copy_of(dir.path(), "hub-one").unwrap();
+    let mut standby = Standby::open(dir.path()).unwrap();
+    sync(&mut hub, &mut standby);
+    drop(standby);
+    copy_of(dir.path(), "hub-one").unwrap();
+    assert!(
+        as_of_ms(dir.path()).is_some(),
+        "the same hub changes nothing"
+    );
+
+    copy_of(dir.path(), "hub-two").unwrap();
+    assert_eq!(hub_of(dir.path()).as_deref(), Some("hub-two"));
+    assert!(export(dir.path(), &out.path().join("vault")).is_err());
+}
+
+#[test]
+fn a_copy_that_was_changed_on_this_disk_is_not_taken_over() {
+    let mut hub = Hub::new();
+    hub.note("Notebooks/a.md", b"a note");
+    let dir = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let into = out.path().join("vault");
+    let mut standby = Standby::open(dir.path()).unwrap();
+    sync(&mut hub, &mut standby);
+    fs::write(standby.vault().join("Notebooks/a.md"), b"A note").unwrap();
+    assert!(export(dir.path(), &into).is_err());
+    assert!(!into.exists(), "nothing half made is left");
+}

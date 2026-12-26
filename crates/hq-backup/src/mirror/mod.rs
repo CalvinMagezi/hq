@@ -16,7 +16,7 @@ mod standby;
 mod tests;
 
 pub use source::{Answer, Source};
-pub use standby::{Outcome, Standby, as_of_ms};
+pub use standby::{Outcome, Standby, as_of_ms, copy_of, export, hub_of};
 
 use std::collections::{BTreeMap, BTreeSet};
 
