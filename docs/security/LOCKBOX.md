@@ -71,6 +71,13 @@ Settings, Lockbox, **Connect Google** signs HQ in with the owner's own Google Cl
 3. Continue to Google and allow what it asks. The browser comes back to HQ on this machine. From
    another device it stops at an address starting `http://127.0.0.1`: copy that into HQ.
 
+An owner who already made that client for the Google command (`gws`) on one of their computers skips 1 and
+2. The page asks each paired computer whether `~/.config/gws` (or a `~/.config/gws-<name>` beside it) holds
+one, says only which computer does, and offers it. On the owner's press HQ takes the client from there itself
+(`host.google_client_take`), by the rule of "Travelling to another computer". Nothing on that computer
+changes, the sign-in `gws` made with it is never read, no tool can start this, and no agent hears of it. Code:
+`crates/hq-tools/src/google/found.rs`, `crates/hq-host/src/credential_intake/google.rs`.
+
 What is kept is one item. HQ makes a pass from it that lasts an hour and stays in memory. The `google`
 tool calls any method of those services, spelled as Google spells it, from Google's own published
 descriptions, so nothing else has to be installed and it works the same on a phone.
@@ -327,7 +334,8 @@ check and link rule apply. With Skip permissions on it asks nothing, as for HQ's
 ## Travelling to another computer
 
 The Lockbox stays on one device. A website login leaves it only inside the one call that has another
-computer type it, and one moved from a file arrives in the answer to one call (`host.credential_take`).
+computer type it, and one moved from a file arrives in the answer to one call (`host.credential_take`, or
+`host.google_client_take` for the owner's Google client).
 What crosses a network can be recorded today and opened years later by a quantum computer. So a login
 travels only over a link such a computer cannot open:
 
@@ -340,7 +348,7 @@ Anything else is refused: a paired device whose HQ is older, an address on a tun
 network (this process cannot see what keys carry it), an ssh too old on either side. HQ says which
 computer needs the update, before the owner's card where there is one and again before the login is
 opened. `NativeBackend::call_within` holds every call that carries `lent_logins`, and
-`host.credential_take`, to the same rule, so a new caller cannot forget it (`crates/hq-tools/src/agent_host/native/private_link.rs`). A computer typing
+those two, to the same rule, so a new caller cannot forget it (`crates/hq-tools/src/agent_host/native/private_link.rs`). A computer typing
 a login into its own browser sends it nowhere and is not asked.
 
 A pass is not held to this: it ends within the hour, so a recording opened years later holds nothing.

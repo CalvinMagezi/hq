@@ -231,7 +231,7 @@ async fn an_app_name_and_a_name_of_the_owners_own_reach_the_device() {
     let rig = rig(&[key.public()], |config| {
         config
             .domains
-            .insert("Site.Example.Org".into(), label.clone());
+            .insert("Site.Example.Org".into(), label.clone().into());
     })
     .await;
     let (acceptor, _) = tls_pair(&app, &[]);

@@ -77,6 +77,8 @@ pub enum Routed {
 struct Site {
     app: String,
     port: u16,
+    /// Say nothing when the app is not there, so the forwarder tries another computer.
+    step_aside: bool,
     keeper: CertKeeper,
     web: Arc<ServerConfig>,
     validation: Arc<ServerConfig>,
@@ -135,6 +137,7 @@ impl AppDoor {
                 let site = Site {
                     app: app.name.clone(),
                     port: app.port,
+                    step_aside: app.step_aside && app.domains.contains(&host),
                     keeper,
                     web,
                     validation,
@@ -243,6 +246,15 @@ impl AppDoor {
             (&self.connections, &site.web, TIMEOUTS.handshake)
         };
         let _slot = pool.try_acquire().map_err(|_| TlsError::Busy)?;
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, site.port));
+        // Before a byte goes back: once the handshake is answered the visitor is this computer's.
+        let mut ready = None;
+        if site.step_aside && !challenge {
+            match tokio::time::timeout(TIMEOUTS.connect, TcpStream::connect(addr)).await {
+                Ok(Ok(app)) => ready = Some(app),
+                _ => return Err(TlsError::Refused("the app is not running here")),
+            }
+        }
         let mut tls = tokio::time::timeout(limit, hello.into_stream(config.clone()))
             .await
             .map_err(|_| TlsError::Timeout("the TLS handshake"))?
@@ -252,14 +264,20 @@ impl AppDoor {
             return Ok(Routed::Challenge);
         }
 
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, site.port));
-        match tokio::time::timeout(TIMEOUTS.connect, TcpStream::connect(addr)).await {
-            Ok(Ok(app)) => {
+        let app = match ready {
+            Some(app) => Some(app),
+            None => tokio::time::timeout(TIMEOUTS.connect, TcpStream::connect(addr))
+                .await
+                .ok()
+                .and_then(Result::ok),
+        };
+        match app {
+            Some(app) => {
                 let _ = app.set_nodelay(true);
                 copy_both(tls, app, TIMEOUTS.idle).await;
                 Ok(Routed::App)
             }
-            _ => {
+            None => {
                 tracing::debug!(app = %site.app, port = site.port, "edge apps: the app is not there");
                 let _ = tokio::time::timeout(TIMEOUTS.connect, say_not_running(&mut tls)).await;
                 Ok(Routed::AppDown)
