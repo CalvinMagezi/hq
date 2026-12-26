@@ -7202,7 +7202,7 @@
     <string name="watch_turn_on_title">Turn on a watch\?</string>
     <string name="watch_turn_on_body">%1$s: this phone will watch until %2$s. Message words stay on this phone.</string>
     <string name="watch_fired_public">A watch you set happened</string>
-    <string name="watch_fired_battery">Battery at %1$s%</string>
+    <string name="watch_fired_battery">Battery at %1$s%%</string>
     <string name="watch_fired_plugged">Charger plugged in</string>
     <string name="watch_fired_unplugged">Charger unplugged</string>
 </resources>

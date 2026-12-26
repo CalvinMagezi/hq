@@ -107,7 +107,7 @@ internal fun AppDrawer(
         HqMatches(
             hqSearchRows(state, locked, query),
             noteSearchRows(state, locked, query),
-            eventSearchRows(state, locked, query),
+            eventSearchRows(state, locked, query, System.currentTimeMillis()),
         )
     }
     val ask = query.trim().takeIf { it.isNotEmpty() && apps.any { app -> app.packageName == HQ_PACKAGE } }
@@ -208,6 +208,10 @@ private fun DrawerSearchResults(
         overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
         flingBehavior = if (reduceMotion) NoScrollFling else ScrollableDefaults.flingBehavior(),
     ) {
+        // With HQ installed the last row always offers to ask it; without, say so rather than show a blank screen.
+        val nothing = quick.action == null && apps.isEmpty() && quick.screens.isEmpty() && ask == null &&
+            found.rows.isEmpty() && found.notes.isEmpty() && found.events.isEmpty()
+        if (nothing) item { SearchHeading(stringResource(R.string.search_nothing)) }
         quick.action?.let { action ->
             item {
                 when (action) {
