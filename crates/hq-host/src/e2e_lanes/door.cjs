@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const dns = require('dns');
 const http = require('http');
 const net = require('net');
+const { createLink } = require('./link.cjs');
 
 function isPrivateIp(ip) {
   if (net.isIPv6(ip)) {
@@ -40,7 +41,8 @@ function portOf(u) {
 }
 
 // `listed`: origins that may be reached wherever they are. `services`: also public addresses over https.
-function openDoor({ listed, services }) {
+// `link` is the connection the run is tested over (`link.cjs`).
+function openDoor({ listed, services, link = createLink() }) {
   const known = new Set([...listed].map((o) => new URL(o)).map((u) => bare(u.hostname) + ' ' + portOf(u)));
   const user = 'lane';
   const pass = crypto.randomBytes(24).toString('hex');
@@ -59,16 +61,22 @@ function openDoor({ listed, services }) {
     try { u = new URL(req.url); } catch { return no(400); }
     const host = u.protocol === 'http:' ? await addressFor(u.hostname, portOf(u)) : null;
     if (!host) return no(403);
+    await link.delay();
+    // Given up while it waited: its `close` has passed, so nothing would end the request upstream.
+    if (res.destroyed || req.socket.destroyed) return;
+    if (link.offline) return req.socket.destroy();
     const headers = { ...req.headers };
     delete headers['proxy-authorization'];
     delete headers['proxy-connection'];
+    link.add(req.rawHeaders.join('').length);
     const out = http.request({ host, port: portOf(u), method: req.method, path: u.pathname + u.search, headers }, (back) => {
+      link.add(back.rawHeaders.join('').length);
       res.writeHead(back.statusCode, back.headers);
-      back.pipe(res);
+      back.pipe(link.pass('down', false)).pipe(res);
     });
     out.on('error', () => (res.headersSent ? res.destroy() : no(502)));
     res.on('close', () => out.destroy());
-    req.pipe(out);
+    req.pipe(link.pass('up', false)).pipe(out);
   });
   server.on('connect', async (req, socket, head) => {
     socket.on('error', () => {});
@@ -78,15 +86,20 @@ function openDoor({ listed, services }) {
     const port = Number(req.url.slice(at + 1));
     const host = await addressFor(req.url.slice(0, at), port);
     if (!host) return no('403 Forbidden');
+    await link.delay();
+    if (link.offline || socket.destroyed) return socket.destroy();
     const out = net.connect({ host, port }, () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      out.write(head);
-      out.pipe(socket);
-      socket.pipe(out);
+      const up = link.pass('up', true);
+      up.pipe(out);
+      up.write(head);
+      out.pipe(link.pass('down', true)).pipe(socket);
+      socket.pipe(up);
     });
     out.on('error', () => socket.destroy());
     socket.on('close', () => out.destroy());
   });
+  server.on('connection', (socket) => link.track(socket));
   server.on('clientError', (_, socket) => socket.destroy());
   return new Promise((resolve, reject) => {
     server.on('error', reject);

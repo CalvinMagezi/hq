@@ -35,6 +35,7 @@ fn rig() -> (Database, hq_lockbox::Who, test_run::Run) {
         computer: "macbook".into(),
         addresses: vec![TARGET.into()],
         services: true,
+        network: false,
         logins: Vec::new(),
     };
     (db, who, run)
