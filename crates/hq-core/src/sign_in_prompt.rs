@@ -4,10 +4,12 @@
 //! Pure. The input is the text `browser look` returns, one `role "words"` line at a time. Only
 //! pages of the identity providers listed in [`provider_of`] are ever read this way, because the
 //! number is what the owner acts on: a page anyone can write could show a number from a sign-in
-//! that is not theirs.
+//! that is not theirs. Other people's words do reach some pages of these providers (an app asking
+//! for access, a company's own sign-in branding), so the address is narrowed where it can be and
+//! [`read`] reads nothing from a page that asks for anything besides the phone.
 
-/// The identity provider whose own sign-in page `url` is, by scheme and exact host.
-pub fn provider_of(url: &str) -> Option<&'static str> {
+/// The provider `url` is on, by scheme and exact host, and the path there.
+fn on_provider(url: &str) -> Option<(&'static str, &str)> {
     let rest = url.strip_prefix("https://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, path) = rest.split_at(end);
@@ -19,18 +21,36 @@ pub fn provider_of(url: &str) -> Option<&'static str> {
         .strip_suffix(":443")
         .unwrap_or(authority)
         .to_ascii_lowercase();
-    match host.as_str() {
+    let path = &path[..path.find(['?', '#']).unwrap_or(path.len())];
+    let site = match host.as_str() {
         "login.microsoftonline.com"
         | "login.microsoft.com"
         | "login.live.com"
-        | "login.microsoftonline.us" => Some("Microsoft"),
-        "accounts.google.com" => Some("Google"),
-        // The rest of github.com shows words other people wrote.
-        "github.com" if path.starts_with("/login") || path.starts_with("/sessions") => {
-            Some("GitHub")
-        }
-        _ => None,
-    }
+        | "login.microsoftonline.us" => "Microsoft",
+        "accounts.google.com" => "Google",
+        "github.com" => "GitHub",
+        _ => return None,
+    };
+    Some((site, path))
+}
+
+/// The provider whose host `url` is on, whatever the page there. Enough to suggest a look, never
+/// to read a number: that takes [`provider_of`].
+pub fn provider_host(url: &str) -> Option<&'static str> {
+    on_provider(url).map(|(site, _)| site)
+}
+
+/// The identity provider whose own page for a second step `url` is.
+pub fn provider_of(url: &str) -> Option<&'static str> {
+    let (site, path) = on_provider(url)?;
+    let own = match site {
+        // Its consent pages show the name of whoever's app is asking.
+        "Google" => path.contains("/challenge/"),
+        // The rest of github.com, its `/login` pages for apps too, shows words others wrote.
+        "GitHub" => path.starts_with("/sessions/"),
+        _ => true,
+    };
+    own.then_some(site)
 }
 
 /// The address the first line of a `look` or `changes` reply names: `page <url> "<title>"`.
@@ -96,9 +116,17 @@ const APPROVE: [&str; 9] = [
     "open github mobile",
 ];
 
-/// The words of the `text` and `heading` lines. Buttons and links are left out: a "send another
-/// request" link sits on a page that is still waiting.
-fn words(page: &str) -> Vec<String> {
+/// Words of a page that asks for access to be given, or for an account to be chosen.
+const ASKS_MORE: [&str; 5] = [
+    "permissions requested",
+    "wants access to",
+    "wants to access",
+    "would like permission",
+    "pick an account",
+];
+
+/// Each line of the page itself as its role and what stands in quotes.
+fn parts(page: &str) -> impl Iterator<Item = (&str, &str)> {
     page.lines()
         // What is in a frame may be another site's: only the page itself is read.
         .take_while(|line| !line.starts_with("frame "))
@@ -112,14 +140,29 @@ fn words(page: &str) -> Vec<String> {
                 None => line,
             };
             let (role, quoted) = line.split_once(' ')?;
-            if role != "text" && !role.starts_with("heading") {
-                return None;
-            }
             let inner = quoted.strip_prefix('"')?;
-            let inner = &inner[..inner.rfind('"')?];
-            Some(inner.replace('’', "'").trim().to_string())
+            Some((role, &inner[..inner.rfind('"')?]))
         })
+}
+
+/// The words of the `text` and `heading` lines. Buttons and links are left out: a "send another
+/// request" link sits on a page that is still waiting.
+fn words(page: &str) -> Vec<String> {
+    parts(page)
+        .filter(|(role, _)| *role == "text" || role.starts_with("heading"))
+        .map(|(_, inner)| inner.replace('’', "'").trim().to_string())
         .collect()
+}
+
+/// Whether the page wants something typed or granted. A page that waits for the phone does not.
+fn asks_for_more(page: &str, joined: &str) -> bool {
+    let grants = |name: &str| {
+        let name = name.to_lowercase();
+        matches!(name.as_str(), "accept" | "allow" | "authorize" | "grant")
+            || name.starts_with("authorize ")
+    };
+    parts(page).any(|(role, name)| role == "textbox" || (role == "button" && grants(name)))
+        || ASKS_MORE.iter().any(|p| joined.contains(p))
 }
 
 fn is_number(word: &str) -> bool {
@@ -159,6 +202,9 @@ pub fn read(page: &str) -> PageSignIn {
     if FAILED.iter().any(|p| joined.contains(p)) {
         return PageSignIn::Failed;
     }
+    if asks_for_more(page, &joined) {
+        return PageSignIn::Nothing;
+    }
     let tap_on_phone = joined.contains("on your phone")
         && joined
             .split_whitespace()
@@ -192,7 +238,7 @@ mod tests {
             Some("Microsoft")
         );
         assert_eq!(
-            provider_of("https://accounts.google.com:443/signin"),
+            provider_of("https://accounts.google.com:443/v3/signin/challenge/dp?x=1"),
             Some("Google")
         );
         assert_eq!(
@@ -209,6 +255,39 @@ mod tests {
         ] {
             assert_eq!(provider_of(other), None, "{other}");
         }
+    }
+
+    /// Pages of a provider where someone else chose the words, so a number there may be theirs.
+    #[test]
+    fn a_page_others_can_write_on_shows_no_number() {
+        for url in [
+            "https://github.com/login/oauth/authorize?client_id=x",
+            "https://github.com/login?return_to=/sessions/x",
+            "https://accounts.google.com/o/oauth2/v2/auth?next=/challenge/",
+            "https://accounts.google.com/signin/oauth/consent",
+        ] {
+            assert_eq!(provider_of(url), None, "{url}");
+            assert!(provider_host(url).is_some(), "{url}");
+        }
+        let words = "text \"Open your Authenticator app, and enter the number shown to sign in.\"\n\
+                     text \"57\"\n";
+        for more in [
+            "[e1] textbox \"Email, phone, or Skype\"",
+            "[e1] button \"Accept\"",
+            "[e1] button \"Authorize example\"",
+            "[e1] heading1 \"Permissions requested\"",
+            "[e1] heading \"Pick an account\"",
+        ] {
+            assert_eq!(
+                read(&format!("{words}{more}")),
+                PageSignIn::Nothing,
+                "{more}"
+            );
+        }
+        // What a waiting page does have: a box to tick and a way out.
+        let waiting_page =
+            format!("{words}[e1] checkbox \"Don't ask again for 90 days\"\n[e2] button \"Cancel\"");
+        assert_eq!(read(&waiting_page), waiting("57"));
     }
 
     #[test]
