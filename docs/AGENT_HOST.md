@@ -763,18 +763,25 @@ is ignored and reported. A file that does not parse is moved to
 
 ### A computer with no service manager
 
-A host updates itself only when something will start it again afterwards: launchd, systemd,
-or your own loop that sets `HQ_HOST_SUPERVISED=1` (Ubuntu under PRoot on a phone has neither
-service manager). The loop must restart the host when it exits:
+A host updates itself however it was started: by launchd or systemd, by a script, or by you in a
+terminal. It becomes the new build in place (see below), so nothing has to start it again.
 
-```sh
-while true; do HQ_HOST_SUPERVISED=1 hq host serve; sleep 5; done
-```
+What a service manager adds is a way back from a new build that dies. Without one, the host asks
+the new build whether it can take over before putting it in place, and leaves a guard behind: the
+kept old build, waiting. If the new host is gone or hung before HQ confirmed it, the guard puts the
+old file back and serves as the old build, with the same arguments. Stopping the host yourself
+(`hq host stop`, Ctrl-C) sends the guard home too. A machine that reboots in the middle starts
+whatever your script starts.
 
-Keep the flags you already start it with. Without a sandbox program such a computer also needs
-`--allow-unsandboxed`, and a helper there starts only with `sandbox: "none"`: approved in HQ's own
-chat, or from your connector once you list the computer in `agent_host.unsandboxed.trusted_hosts`
-(see "Starting a helper unsandboxed" in `AGENT_SESSIONS.md`).
+A build from before this needs one reinstall and one restart; `host_update check` says how.
+
+If your own loop restarts the host when it exits, `HQ_HOST_SUPERVISED=1` tells the host so, and it
+then leaves the way back to the loop.
+
+Without a sandbox program such a computer also needs `--allow-unsandboxed`, and a helper there
+starts only with `sandbox: "none"`: approved in HQ's own chat, or from your connector once you list
+the computer in `agent_host.unsandboxed.trusted_hosts` (see "Starting a helper unsandboxed" in
+`AGENT_SESSIONS.md`).
 
 ### Reloading without stopping terminals
 
@@ -941,15 +948,15 @@ update asked for in chat then waits for a card.
 3. If a helper is working, waiting for an answer or running a command, it stops here and says so,
    unless the call said `force`. It checks again after the download.
 4. It keeps the running build at `<run dir>/update/hq.previous`, writes `update.json` (0600), renames
-   the staged file over its own, and exits with code 75. launchd (`KeepAlive`) or systemd
-   (`Restart=on-failure`) starts the new build. A host started by hand has nothing to start it again,
-   so it refuses.
+   the staged file over its own, and becomes the new build in place (see Reloading). Where it
+   cannot, it exits with code 75 and launchd (`KeepAlive`) or systemd (`Restart=on-failure`) starts
+   it. A host started by hand has no such thing, so it takes only a build that says it can take over,
+   and leaves a guard (see "A computer with no service manager").
 5. The new build counts its starts. HQ confirms it (`host.update_confirm`) only after it answers
    ordinary calls. More than three unconfirmed starts, or no confirmation inside
    `agent_host.update.confirm_secs` (300 by default), and the host puts the old build back and
    restarts itself. This runs in the host, so a phone that goes offline mid-update changes nothing.
-   Where the new build can take over, the host reloads instead of exiting and its terminals keep
-   running (see Reloading). The busy check in step 3 still applies.
+   The busy check in step 3 still applies.
 6. HQ resumes the helpers the restart stopped (the same path as any host restart) and leaves an inbox
    note: updated, went back (with the reason), not updated (with the reason), or no answer.
 
@@ -968,10 +975,12 @@ build the moment an update is confirmed, so the line does not call a host behind
 host with `agent_host.update.enabled: false`, or one run as root, cannot either). Such a host answers
 `update_unavailable` with the reason and the file it runs from, and `host.status` carries the same as
 `update_off`. `host_update check` turns that into one `host_run` command: the signed installer
-(`https://agent-hq.online/install.sh --channel main --prefix <dir of that file> --no-web`) and, for a
-host a launchd job runs, a detached restart a few seconds later. It goes through `host_run`, so the
+(`https://agent-hq.online/install.sh --channel main --prefix <dir of that file> --no-web`) and a
+detached `hq host reload` a few seconds later (a restart through launchd for a build too old to
+reload). It goes through `host_run`, so the
 owner approves that exact command on a card, in a chat that read outside text too (the card says so).
-HQ then checks the version again. A host started by hand gets no restart step, and HQ says so.
+HQ then checks the version again. A host that can neither reload nor be restarted by launchd gets no
+restart step, and HQ says so.
 
 **Who may ask.** Only the owner's own chat, in its normal permission mode. A forced `apply` is in the
 always-ask class, so it waits for a card in a clean chat and in a chat that has read outside text.
@@ -980,8 +989,7 @@ governance layer sets `_hq_native_host_update` to the digest of the exact argume
 versions, `force`) it let through or the owner approved, and the tool refuses without it.
 A helper, a team and a connector cannot ask at all. Over a bridge the host's gate allows only
 `host.update_check`, `host.update_apply` and `host.update_confirm` for this, and the host itself
-checks that the machine is service managed, that no update is waiting, and that the version asked for
-is the one the channel offers.
+checks that no update is waiting and that the version asked for is the one the channel offers.
 
 **Nothing new leaves the machine.** The host downloads the release it would download for
 `hq update`, from the same release host. The phone sends a version number and receives status.
@@ -995,8 +1003,9 @@ is the one the channel offers.
 - A source build counts as newer than every release of its line, so it is told to install a release
   once. After that it follows the channel.
 - A new build that starts and answers but misbehaves is confirmed, so it is not rolled back; a new
-  build that cannot even run is rolled back by the boot count only if the service manager keeps
-  restarting it. `hq host update rollback` puts the previous file back by hand.
+  build that cannot even run is rolled back by the boot count where a service manager keeps
+  restarting it, and by the guard otherwise. `hq host update rollback` puts the previous file back by
+  hand.
 - A laptop that sleeps during an update finishes it when it wakes; HQ follows for twenty minutes, and
   the host's own rollback does not depend on HQ.
 

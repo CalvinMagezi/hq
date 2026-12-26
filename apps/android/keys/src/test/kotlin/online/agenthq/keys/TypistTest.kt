@@ -280,4 +280,45 @@ class TypistTest {
         type(" ")
         assertEquals("So abc ", box.toString())
     }
+
+    @Test
+    fun theSmallSlipsOfAChatArePutRightAsItIsTyped() {
+        open()
+        type("howre you? i think its a good day, ill be there on monday. ")
+        assertEquals("How're you? I think it's a good day, I'll be there on Monday. ", box.toString())
+    }
+
+    @Test
+    fun oneBackspaceUndoesAFixToTheWordBeforeAndItStaysUndone() {
+        open()
+        type("i know its a ")
+        assertEquals("I know it's a ", box.toString())
+        press(KeyAction.BACKSPACE)
+        assertEquals("I know its a", box.toString())
+        type(" ")
+        assertEquals("I know its a ", box.toString())
+    }
+
+    @Test
+    fun aWordAndItsNeighbourFixedAtOnceBothComeBack() {
+        open()
+        type("i know its teh ")
+        assertEquals("I know it's the ", box.toString())
+        press(KeyAction.BACKSPACE)
+        assertEquals("I know its teh", box.toString())
+        type(" ")
+        assertEquals("I know its teh ", box.toString())
+    }
+
+    @Test
+    fun aSlipLeftInASearchBoxIsNotLearned() {
+        repeat(3) {
+            open(type = InputType.TYPE_CLASS_TEXT, options = EditorInfo.IME_ACTION_SEARCH)
+            type("teh ")
+        }
+        assertFalse(personal.knows("teh"))
+        open()
+        type("teh ")
+        assertEquals("The ", box.toString())
+    }
 }

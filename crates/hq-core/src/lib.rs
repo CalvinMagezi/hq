@@ -6,6 +6,7 @@ pub mod ask;
 pub mod brief_words;
 pub mod briefs;
 pub mod build_info;
+pub mod cargo_test;
 pub mod charter;
 pub mod command_policy;
 pub mod config;

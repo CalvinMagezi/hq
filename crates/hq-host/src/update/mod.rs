@@ -5,7 +5,13 @@
 //! address or a command. The host fetches the signed release from the project's own release
 //! source through an [`Updater`] (the `hq` binary supplies one built on `hq-update`, which checks
 //! the signed channel pointer and manifest, the platform's SHA-256 and the staged `--version`),
-//! swaps the new file over its own, and exits so the service manager starts the new one.
+//! swaps the new file over its own, and becomes it: in place with its terminals kept, or, where
+//! that cannot be done, by exiting so the service manager starts the new one.
+//!
+//! How the host was started does not matter. One that a service manager runs has it as the way
+//! back from a new build that dies. One somebody started by hand has nothing like that, so it
+//! takes a build only if that build says it can take the terminals over, and leaves the kept old
+//! build behind as a [`guard`] until the update is confirmed.
 //!
 //! The swap is undone by the host itself, with no process left behind to do it. Before the swap
 //! the old file is copied to `<run dir>/update/hq.previous` and a journal (`update.json`) says an
@@ -22,6 +28,8 @@
 //! signature), because nothing of it ever runs. The staged file is run once with `--version`
 //! before the swap to catch exactly that, and `hq host update --rollback` on the machine undoes
 //! the swap by hand.
+
+pub mod guard;
 
 use crate::proto::ErrorBody;
 use serde::{Deserialize, Serialize};
@@ -77,6 +85,9 @@ pub struct Pending {
     pub swapped_at: i64,
     /// Starts of the new build so far.
     pub boots: u32,
+    /// The host was stopped on purpose since the swap, so a [`guard`] leaves it stopped.
+    #[serde(default)]
+    pub stopped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +186,7 @@ pub fn begin(dir: &Path, exe: &Path, staged: &Path, from: Build, to: Build) -> s
         backup,
         swapped_at: now(),
         boots: 0,
+        stopped: false,
     });
     journal.save(dir)?;
     let swap = fs::set_permissions(staged, fs::Permissions::from_mode(0o755))
@@ -235,6 +247,15 @@ pub fn on_boot(dir: &Path, running: &Build, max_boots: u32) -> Boot {
         ))
     } else {
         Boot::Probation
+    }
+}
+
+/// Notes that the host was stopped on purpose while an update waits, so no guard starts it again.
+pub fn stood_down(dir: &Path) {
+    let mut journal = Journal::load(dir);
+    if let Some(pending) = journal.pending.as_mut() {
+        pending.stopped = true;
+        let _ = journal.save(dir);
     }
 }
 
@@ -356,7 +377,7 @@ pub trait Updater: Send + Sync {
 pub const SUPERVISED_ENV: &str = "HQ_HOST_SUPERVISED";
 
 /// Whether something will start this host again after it exits. A host run by hand would simply
-/// end, so the update then stays a manual step. `launchd_label` is the label `hq host install`
+/// end, so an update there needs a [`guard`]. `launchd_label` is the label `hq host install`
 /// writes.
 pub fn service_managed(env: &dyn Fn(&str) -> Option<String>, launchd_label: &str) -> bool {
     let set = |k: &str| env(k).filter(|v| !v.is_empty());
@@ -417,13 +438,13 @@ impl Off {
     /// The message of `update_unavailable`: the reason, where it runs from and the way out.
     pub fn message(&self) -> String {
         format!(
-            "this host cannot update itself: {}. It runs from {} ({}). It can be moved to a release build once by installing one over that file and restarting the host; after that it updates from chat.",
+            "this host cannot update itself: {}. It runs from {} ({}). It can be moved to a release build once by installing one over that file and restarting or reloading the host; after that it updates from chat.",
             self.why,
             self.exe.display(),
             if self.service_managed {
                 "started by its service manager"
             } else {
-                "started by hand, so nothing would restart it"
+                "started by hand"
             }
         )
     }
@@ -544,11 +565,6 @@ impl State {
 
     /// Why an update that exists cannot be applied by this host, or `None`.
     fn blocker(&self, found: &Available) -> Option<String> {
-        if !self.support.service_managed {
-            return Some(
-                "this host was started by hand, so nothing would start it again after the update. Run it as a service (hq host install)".into(),
-            );
-        }
         if !found.platform_published && found.update_available {
             return Some(format!(
                 "the {} release has no build for this machine yet",
@@ -579,12 +595,6 @@ impl State {
     ) -> Result<Value, ErrorBody> {
         let p: ApplyParams = serde_json::from_value(params.clone())
             .map_err(|e| err("invalid_params", e.to_string()))?;
-        if !self.support.service_managed {
-            return Err(err(
-                "not_service_managed",
-                "this host was started by hand, so nothing would start it again after the update",
-            ));
-        }
         if let Some(from) = &p.from
             && *from != self.support.running.version
         {
@@ -673,6 +683,20 @@ impl State {
                 ),
             );
         }
+        // Nothing would start a host somebody ran by hand, so the new build has to be able to
+        // take over from this one. Asking it also shows that it runs on this machine.
+        let by_hand = !self.support.service_managed;
+        if by_hand {
+            let _ = fs::set_permissions(&staged.path, fs::Permissions::from_mode(0o755));
+            if !crate::handoff::supports(&staged.path) {
+                (staged.finish)(Fate::Dropped);
+                let _ = fs::remove_file(&staged.path);
+                return self.fail(
+                    &p.to,
+                    "the new build cannot take over from this one, and nothing else would start it, so nothing was changed".into(),
+                );
+            }
+        }
         self.set("swapping", &p.to);
         let swapped = begin(
             &self.support.dir,
@@ -688,6 +712,13 @@ impl State {
                 let _ = fs::remove_file(&staged.path);
                 return self.fail(&p.to, format!("could not put the new build in place: {e}"));
             }
+        }
+        if by_hand && let Err(e) = guard::leave(&self.support.dir, self.support.confirm_window) {
+            let why = format!("nothing could be left to bring the old build back: {e}");
+            if let Err(undo) = roll_back(&self.support.dir, &why) {
+                return self.fail(&p.to, format!("{why}; and putting it back failed: {undo}"));
+            }
+            return self.fail(&p.to, why);
         }
         self.set("restarting", &p.to);
         // Long enough for a status call in flight to be answered.

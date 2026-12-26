@@ -39,6 +39,7 @@ internal class Typist(
     // Held in memory only, for the word just fixed and the word the person took back. Never stored.
     private var lastAuto: AutoCorrection? = null
     private var rejected: String? = null
+    private var rejectedPhrase: String? = null
     private var suggested: Pair<String, Suggestions>? = null
     /** The space before the cursor came with a picked suggestion, not from the space bar. */
     private var spaceIsOurs = false
@@ -80,6 +81,7 @@ internal class Typist(
     private fun forgetLast() {
         lastAuto = null
         rejected = null
+        rejectedPhrase = null
         suggested = null
         spaceIsOurs = false
         lastShiftAt = 0L
@@ -220,28 +222,45 @@ internal class Typist(
         learn(separated = true)
         lastAuto = null
         rejected = null
+        rejectedPhrase = null
         spaceIsOurs = true
         lastSpaceAt = 0L
         refresh()
     }
 
-    // Replaces the word before the cursor with its clear correction, if it has one. Run before a separator goes
-    // in. Returns what it did so a backspace can take it back.
+    // Puts right what stands before the cursor: the word just finished, then what only shows beside its
+    // neighbour. Run before a separator goes in. Returns what it did so a backspace can take it back.
     private fun autoCorrect(): AutoCorrection? {
         if (!corrects) return null
         val words = dictionary() ?: return null
+        val word = fixWord(words)
+        val phrase = fixPhrase()
+        if (phrase == null) return word
+        if (word == null) return AutoCorrection(phrase.old, phrase.new, " ", phrase = phrase.old)
+        // Both at once: one backspace puts back what was typed.
+        val both = phrase.old.removeSuffix(word.corrected) + word.typed
+        return AutoCorrection(both, phrase.new, " ", word = word.word, phrase = both)
+    }
+
+    private fun fixWord(words: WordList): AutoCorrection? {
         val word = wordAtCursor() ?: return null
         if (word.text == rejected) return null
         val fix = suggestionsFor(word, words).autoCorrect ?: return null
-        return if (box.replace(word.text, fix)) AutoCorrection(word.text, fix, " ") else null
+        return if (box.replace(word.text, fix)) AutoCorrection(word.text, fix, " ", word = word.text) else null
     }
 
-    // Backspace right after an autocorrection puts the typed word back, without its separator.
+    private fun fixPhrase(): PhraseFix? {
+        if (!box.atWordEnd()) return null
+        val fix = phraseFix(box.before())?.takeIf { it.old != rejectedPhrase } ?: return null
+        return fix.takeIf { box.replace(it.old, it.new) }
+    }
+
+    // Backspace right after an autocorrection puts the typed text back, without its separator.
     private fun revert(fixed: AutoCorrection): Boolean {
         if (!box.replace(fixed.corrected + fixed.separator, fixed.typed)) return false
-        rejected = fixed.typed
-        // Two spaces taken back are not a word.
-        if (learns) personal()?.keep(fixed.typed.trim(), midSentence = false)
+        rejected = fixed.word
+        rejectedPhrase = fixed.phrase
+        if (learns) fixed.word?.let { personal()?.keep(it, midSentence = false) }
         suggested = null
         refresh()
         return true
@@ -253,7 +272,10 @@ internal class Typist(
         val own = personal() ?: return
         val before = if (separated) box.before().dropLast(1) else box.before()
         val (word, start) = lastWord(before) ?: return
-        own.learn(previousWord(before.substring(0, start)), word, midSentence = typedWordBefore(before)?.atSentenceStart == false)
+        // A slip left as typed (in a box that does not correct) is not taken for a word of one's own.
+        val typed = typedWordBefore(before)
+        if (typed != null && !own.meant(word) && dictionary()?.let { suggestionsFor(typed, it).autoCorrect } != null) return
+        own.learn(previousWord(before.substring(0, start)), word, midSentence = typed?.atSentenceStart == false)
         suggested = null
     }
 
@@ -291,7 +313,7 @@ internal class Typist(
     private fun nextWords(): List<Candidate> {
         if (!box.atWordEnd()) return emptyList()
         val previous = previousWord(box.before()) ?: return emptyList()
-        return personal()?.next(previous, 3).orEmpty().map { Candidate(it, typed = false, next = true) }
+        return personal()?.next(previous, 3).orEmpty().filter { alwaysMeans(it) == null }.map { Candidate(it, typed = false, next = true) }
     }
 
     // A key press and the correction that follows it ask about the same word, so it is looked up once.
@@ -307,4 +329,11 @@ private const val DOUBLE_SPACE_MS = 1_100L
 /** Marks that sit against the word before them. */
 private const val CLOSING = ".,!?;:)]}"
 
-private data class AutoCorrection(val typed: String, val corrected: String, val separator: String)
+/** [word] is the single word that was changed, [phrase] the typed words that a neighbour changed. */
+private data class AutoCorrection(
+    val typed: String,
+    val corrected: String,
+    val separator: String,
+    val word: String? = null,
+    val phrase: String? = null,
+)
