@@ -400,7 +400,14 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
     return (
       <div>
         <p className="text-xs font-semibold px-1 pb-1">
-          {item.title} · <span style={{ color: 'var(--warn)' }}>{t('chat_approval_state')}</span>
+          {item.title}
+          {/* A question asks for an answer, not an OK; a sign-in's title already says what it waits for. */}
+          {!ask.sign_in && (
+            <>
+              {' '}
+              · <span style={{ color: 'var(--warn)' }}>{t('helpers_line_waiting')}</span>
+            </>
+          )}
         </p>
         <AskAnswer notification={item} ask={ask} onAnswered={() => onAskAnswered?.()} onDismiss={() => onAnswer('dismiss')} />
       </div>

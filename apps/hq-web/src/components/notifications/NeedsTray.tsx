@@ -87,12 +87,13 @@ export function NeedsTray({ pathname }: { pathname: string }) {
             <b className="a-body-sm-b">{lead.title}</b>
             <span className="a-cap a-muted hq-needs-tray-line">{trayLine(lead)}</span>
             {failed && <span role="alert" className="a-cap a-warn-t">{t('approval_banner_failed')}</span>}
+            {/* Under the words, not beside them: on a narrow screen a third thing in the row squeezes them to nothing. */}
+            {held > 1 && (
+              <button type="button" className="a-btn quiet compact hq-needs-tray-more" onClick={() => setOpenId(lead.id)}>
+                {t('approval_banner_more', { n: held - 1 })}
+              </button>
+            )}
           </span>
-          {held > 1 && (
-            <button type="button" className="a-btn quiet compact hq-needs-tray-more" onClick={() => setOpenId(lead.id)}>
-              {t('approval_banner_more', { n: held - 1 })}
-            </button>
-          )}
           {stripCanDraw(lead.waiting) ? (
             <WaitingButtons buttons={lead.waiting.buttons} disabled={busy !== null} onCall={(call) => void onStrip(lead, call)} />
           ) : (

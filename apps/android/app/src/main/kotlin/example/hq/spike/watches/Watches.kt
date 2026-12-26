@@ -205,7 +205,13 @@ object Watches {
         }
 
         fun arm(key: String, spec: String) {
-            val w = store.watches().firstOrNull { it.key == key && it.spec == spec } ?: return
+            val w = store.watches().firstOrNull { it.key == key && it.spec == spec }
+            if (w == null) {
+                // The rule changed since the notice was shown: ask again with the new one, rather than a tap that does nothing.
+                val now = store.watches().firstOrNull { it.key == key }
+                if (now != null) WatchNotices.askToTurnOn(app, now) else WatchNotices.withdrawAsk(app, key)
+                return
+            }
             store.arm(w)
             WatchNotices.withdrawAsk(app, key)
             apply()

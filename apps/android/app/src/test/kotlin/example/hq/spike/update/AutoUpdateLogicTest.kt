@@ -53,9 +53,11 @@ class AutoUpdateLogicTest {
         assertEquals(1 * hour, UpdateLogic.autoRetryIn(AutoWait.TooSoon, 0, now, now - 5 * hour))
     }
 
-    @Test fun onlyAFreeNetworkDownloadsByItself() {
-        assertTrue(UpdateLogic.autoDownloadOk(NetKind.Free))
-        for (n in listOf(NetKind.None, NetKind.Mobile, NetKind.Roaming, NetKind.PaidWifi, NetKind.UnknownWifi)) assertFalse(n.name, UpdateLogic.autoDownloadOk(n))
+    @Test fun anUpdateDownloadsByItselfOnAnyNetworkButRoaming() {
+        for (n in listOf(NetKind.Free, NetKind.Mobile, NetKind.PaidWifi, NetKind.UnknownWifi)) assertTrue(n.name, UpdateLogic.autoDownloadOk(n))
+        for (n in listOf(NetKind.None, NetKind.Roaming)) assertFalse(n.name, UpdateLogic.autoDownloadOk(n))
+        assertTrue(UpdateLogic.autoDownloadOk(NetKind.Free, askAnyNetwork = true))
+        assertFalse(UpdateLogic.autoDownloadOk(NetKind.Mobile, askAnyNetwork = true))
     }
 
     @Test fun theSignedManifestMayTurnItOffAndDefaultsToOn() {

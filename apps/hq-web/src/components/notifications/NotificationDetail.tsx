@@ -161,8 +161,9 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
           {server && <p className="a-body-sm a-muted">{server}</p>}
           <p className="a-h2">{n.title}</p>
           <InTopic topic={n.chat_topic} />
+          {/* A question's card, below, says its own context: no need to print it twice. */}
           {detailBody ??
-            (approval ? (
+            (ask?.context ? null : approval ? (
               <>
                 {approval.summary?.length ? (
                   <>

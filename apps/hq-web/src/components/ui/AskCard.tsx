@@ -46,7 +46,8 @@ export interface AskCardProps {
 /**
  * One structured question from HQ: radio or checkbox rows, HQ's pick preselected and starred, a line on what each
  * option does, Other with the owner's own words, then Not now and Send. Sits next to `ApprovalCard`, which answers a
- * yes or no to one exact call; this answers a choice HQ cannot make alone.
+ * yes or no to one exact call; this answers a choice HQ cannot make alone. A sign-in waiting for the owner's phone
+ * is drawn as its number and two buttons instead.
  */
 export function AskCard({ ask, busy, error, defaultDraft, onSend, onNotNow, onDismiss }: AskCardProps) {
   const questions = ask.questions.slice(0, WEB_MAX_QUESTIONS)
@@ -57,21 +58,15 @@ export function AskCard({ ask, busy, error, defaultDraft, onSend, onNotNow, onDi
     if (busy || !ready) return
     onSend(buildAnswers({ questions }, draft))
   }
+  if (ask.sign_in) {
+    return <SignInCard ask={ask} busy={busy} error={error} onSend={onSend} />
+  }
   return (
     <section className="a-card is-ask" aria-label={ask.title} data-testid="ask-card">
-      {(risk || ask.context) && (
-        <div className="a-card-head">
-          {risk && (
-            <span className="a-cap a-muted" data-testid="ask-risk">
-              {risk}
-            </span>
-          )}
-        </div>
-      )}
-      {ask.sign_in?.number && (
-        <p className="a-display" data-testid="ask-sign-in-number">
-          {ask.sign_in.number}
-        </p>
+      {risk && (
+        <span className="a-cap a-muted" data-testid="ask-risk">
+          {risk}
+        </span>
       )}
       {ask.context && (
         <p className="a-body-sm" data-testid="ask-context">
@@ -86,27 +81,53 @@ export function AskCard({ ask, busy, error, defaultDraft, onSend, onNotNow, onDi
           {t('ask_confidence', { percent: Math.round(Math.max(0, Math.min(1, ask.confidence)) * 100) })}
         </p>
       )}
-      <div className="a-dlg-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div className="a-card-actions">
         {onNotNow && (
-          <button type="button" className="a-btn safe" disabled={busy} data-testid="ask-not-now" onClick={onNotNow}>
+          <button type="button" className="a-btn secondary" disabled={busy} data-testid="ask-not-now" onClick={onNotNow}>
             {t('ask_not_now')}
           </button>
         )}
+        <button type="button" className="a-btn" disabled={busy || !ready} aria-busy={busy || undefined} data-testid="ask-send" onClick={send}>
+          {busy ? t('ask_sending') : t('ask_send')}
+        </button>
         {onDismiss && (
           <button type="button" className="a-btn quiet compact" disabled={busy} data-testid="ask-dismiss" onClick={onDismiss}>
             {t('ask_dismiss')}
           </button>
         )}
-        <button
-          type="button"
-          className="a-btn secondary"
-          disabled={busy || !ready}
-          aria-busy={busy || undefined}
-          data-testid="ask-send"
-          onClick={send}
-        >
-          {busy ? t('ask_sending') : t('ask_send')}
-        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  )
+}
+
+/**
+ * A sign-in HQ is driving that waits for the owner's phone: what to do, the number to type, and the two things HQ can
+ * do about it, each one tap. Approving happens in the authenticator app, never here, so there is nothing to send.
+ */
+function SignInCard({ ask, busy, error, onSend }: Pick<AskCardProps, 'ask' | 'busy' | 'error' | 'onSend'>) {
+  const q = ask.questions[0]
+  if (!q) return null
+  const tap = (option: string) => onSend(buildAnswers({ questions: [q] }, pickOption(initialDraft({ questions: [q] }), q, option)))
+  return (
+    <section className="a-card is-ask" aria-label={ask.title} data-testid="ask-card">
+      <p className="a-body hq-signin-do">{q.question}</p>
+      {ask.sign_in?.number && (
+        <p className="a-display" data-testid="ask-sign-in-number">
+          {ask.sign_in.number}
+        </p>
+      )}
+      {ask.context && (
+        <p className="a-body-sm a-muted" data-testid="ask-context">
+          {ask.context}
+        </p>
+      )}
+      <div className="a-card-actions" role="group" aria-busy={busy || undefined}>
+        {q.options.map((o) => (
+          <button key={o.id} type="button" className="a-btn secondary" disabled={busy} data-testid={`ask-tap-${o.id}`} onClick={() => tap(o.id)}>
+            {o.label}
+          </button>
+        ))}
       </div>
       {error && <p role="alert">{error}</p>}
     </section>
@@ -147,10 +168,9 @@ function AskQuestionBlock({
             <span className="a-body-sm">
               {o.label}
               {o.recommended && (
-                <span className="a-cap" data-testid="ask-recommended">
-                  {' '}
+                <small className="a-cap block" data-testid="ask-recommended">
                   <span aria-hidden="true">★</span> {t('ask_recommended')}
-                </span>
+                </small>
               )}
               {o.description && <small className="a-cap a-muted block">{o.description}</small>}
               {o.consequence && (

@@ -279,6 +279,7 @@ fn state(m: &Machine, managed: bool) -> (Arc<State>, Arc<FakeUpdater>) {
         running: build("0.9.0", "aaaaaaa1111"),
         service_managed: managed,
         confirm_window: Duration::from_millis(300),
+        bring_others: false,
     }));
     (state, updater)
 }
@@ -563,6 +564,7 @@ fn confirming_through_the_host_ends_the_probation() {
         running,
         service_managed: true,
         confirm_window: Duration::from_millis(400),
+        bring_others: false,
     }));
     assert_eq!(
         on_boot(&m.run(), &state.support.running, 3),
@@ -593,6 +595,7 @@ fn a_new_build_nobody_confirms_is_replaced_by_the_old_one() {
         running: build("0.9.1", "bbbbbbb2222"),
         service_managed: true,
         confirm_window: Duration::from_millis(300),
+        bring_others: false,
     }));
     let restarted = Arc::new(AtomicBool::new(false));
     let flag = restarted.clone();
