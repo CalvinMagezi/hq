@@ -27,11 +27,11 @@ const BY_HAND: &str = "the helper host was started by hand and cannot replace it
 /// One installed service.
 pub(super) struct Found {
     pub id: &'static str,
-    unit: &'static str,
-    system: bool,
+    pub unit: &'static str,
+    pub system: bool,
     /// Known to the service manager now (a launch agent can be installed and not loaded).
     loaded: bool,
-    running: bool,
+    pub running: bool,
     pub pid: Option<u32>,
 }
 
@@ -207,6 +207,30 @@ pub(super) fn view(env: &Env, machine: &dyn Machine, found: &[Found]) -> Vec<Ser
     out
 }
 
+/// The fixed command that restarts one of HQ's own services.
+pub(super) fn restart_argv(env: &Env, service: &Found) -> Vec<String> {
+    match env.platform {
+        Platform::Mac if service.loaded => vec![
+            "launchctl".into(),
+            "kickstart".into(),
+            "-k".into(),
+            format!("{}/{}", mac_domain(env), service.unit),
+        ],
+        Platform::Mac => vec![
+            "launchctl".into(),
+            "bootstrap".into(),
+            mac_domain(env),
+            plist(env, service.unit).to_string_lossy().into_owned(),
+        ],
+        _ => vec![
+            "systemctl".into(),
+            "--user".into(),
+            "restart".into(),
+            service.unit.into(),
+        ],
+    }
+}
+
 pub(super) fn restart(
     env: &Env,
     machine: &dyn Machine,
@@ -241,26 +265,7 @@ pub(super) fn restart(
         machine.restart_host();
         return result(id, Outcome::Scheduled, "");
     }
-    let argv: Vec<String> = match env.platform {
-        Platform::Mac if service.loaded => vec![
-            "launchctl".into(),
-            "kickstart".into(),
-            "-k".into(),
-            format!("{}/{}", mac_domain(env), service.unit),
-        ],
-        Platform::Mac => vec![
-            "launchctl".into(),
-            "bootstrap".into(),
-            mac_domain(env),
-            plist(env, service.unit).to_string_lossy().into_owned(),
-        ],
-        _ => vec![
-            "systemctl".into(),
-            "--user".into(),
-            "restart".into(),
-            service.unit.into(),
-        ],
-    };
+    let argv = restart_argv(env, service);
     // HQ may be reaching this computer through the very service it restarts, or running in it.
     machine.later(argv);
     result(id, Outcome::Scheduled, "")

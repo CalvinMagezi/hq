@@ -372,6 +372,9 @@ pub trait Updater: Send + Sync {
     fn prepare(&self, expect_version: &str) -> Result<Staged, String>;
 }
 
+/// How long a host waits before it looks at the other services, and between looks.
+const BRING_ALONG_AFTER: Duration = Duration::from_secs(30);
+
 /// Set by a script that starts the host again when it exits, on a machine with no service
 /// manager (Ubuntu under PRoot on a phone).
 pub const SUPERVISED_ENV: &str = "HQ_HOST_SUPERVISED";
@@ -476,6 +479,9 @@ pub struct Support {
     pub running: Build,
     pub service_managed: bool,
     pub confirm_window: Duration,
+    /// Bring this computer's other HQ services onto the host's build once it is confirmed.
+    /// Only `hq host serve` sets it.
+    pub bring_others: bool,
 }
 
 /// Shared by every connection of one host.
@@ -538,7 +544,35 @@ impl State {
         v["to"] = json!(to);
         v["error"] = json!(error);
         v["service_managed"] = json!(self.support.service_managed);
+        v["others"] = json!(crate::ops::follow::last(&self.support.dir).map(|r| r.services));
         v
+    }
+
+    /// Once this build is past its probation and no plain command is running (a restarted bridge
+    /// would lose its answer), moves the computer's other HQ services onto it.
+    pub(crate) fn bring_along(self: &Arc<Self>, host: &Arc<crate::host::Host>) {
+        if !self.support.bring_others {
+            return;
+        }
+        let (state, host) = (Arc::clone(self), Arc::clone(host));
+        let _ = std::thread::Builder::new()
+            .name("host-update-others".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(BRING_ALONG_AFTER);
+                    let waiting = Journal::load(&state.support.dir).pending.is_some();
+                    if !waiting && crate::server::busy_of(&host).commands == 0 {
+                        break;
+                    }
+                }
+                let support = &state.support;
+                let host = crate::ops::follow::Host {
+                    exe: &support.exe,
+                    version: &support.running.version,
+                    sha: &support.running.git_sha,
+                };
+                crate::ops::follow_host(&host, &support.dir);
+            });
     }
 
     pub fn check(&self, busy: Busy) -> Result<Value, ErrorBody> {

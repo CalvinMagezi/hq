@@ -958,6 +958,20 @@ own channel has nothing newer for it. A computer that has not answered for a day
 you, because nothing can repair it from here; a laptop asleep overnight says nothing. `host_overview`
 says under `kept` whether the result holds, what does not, since when and what HQ is doing about it.
 
+**The computer's other HQ services follow** (`hq-host` `ops/follow.rs`). An update replaces the host's
+own file, but a computer also runs the bridge and often the daemon. Half a minute after the new host
+starts, once its build is confirmed and no plain command is running:
+
+- a service that runs the host's file is restarted;
+- a service that runs its own `hq` or `hq-bridge` file is given the host's build first, when that file
+  is an older release of the same channel, belongs to you and sits under your home folder. The old file
+  stays beside it as `<name>.previous`;
+- a source build, a newer build, a system install or a wrapper script is left alone, with the reason in
+  `host.status` under `update.others`.
+
+This happens after any start of a release host, so a host updated by hand brings the rest along too.
+The desktop app window is not covered: it updates from its own button.
+
 **What happens on the host**, in order:
 
 1. The host looks again at the signed channel pointer (replay protected), then the signed manifest

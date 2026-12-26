@@ -84,9 +84,10 @@ class HomeSearchTest {
             ),
         )
         assertEquals(listOf("Phone theme plan"), noteSearchRows(phone, false, "plan phone").map(::noteTitle))
-        assertEquals(listOf("Phone plan", "Plan review"), eventSearchRows(phone, false, "plan").map { it.title })
+        assertEquals(listOf("Phone plan", "Plan review"), eventSearchRows(phone, false, "plan", 0).map { it.title })
+        assertEquals("an ended event is not found", listOf("Plan review"), eventSearchRows(phone, false, "plan", 1_600).map { it.title })
         assertTrue(noteSearchRows(phone, true, "plan").isEmpty())
-        assertTrue(eventSearchRows(phone, true, "plan").isEmpty())
+        assertTrue(eventSearchRows(phone, true, "plan", 0).isEmpty())
     }
 
     @Test fun lockedHidesAllHqRows() {

@@ -287,10 +287,10 @@ object UpdateLogic {
      * under a thumb; the engine waits until HQ is doing nothing, and no more often than the app restarts itself.
      */
     fun secondaryAutoOk(
-        pkg: SecondaryPackage, allowed: Boolean, sdk: Int, installedByUs: Boolean, freeNetwork: Boolean,
+        pkg: SecondaryPackage, allowed: Boolean, sdk: Int, installedByUs: Boolean, networkOk: Boolean,
         visible: Boolean, hiddenSince: Long, screenOn: Boolean, hubBusy: Boolean, lastAutoAt: Long, now: Long,
     ): Boolean {
-        if (!allowed || sdk < 31 || !installedByUs || !freeNetwork) return false
+        if (!allowed || sdk < 31 || !installedByUs || !networkOk) return false
         if (visible || (hiddenSince in 1..now && now - hiddenSince < AUTO_AWAY_MS)) return false
         return if (pkg == SecondaryPackage.Engine) !hubBusy && !(lastAutoAt in 1..now && now - lastAutoAt < AUTO_GAP_MS) else !screenOn
     }
@@ -426,8 +426,15 @@ object UpdateLogic {
         else -> 0
     }
 
-    /** A download by itself only where it costs the owner nothing: a network known to be free. */
-    fun autoDownloadOk(net: example.hq.spike.download.NetKind): Boolean = net == example.hq.spike.download.NetKind.Free
+    /**
+     * Whether an update is fetched by itself on this network: any but roaming, mobile data included, as the owner asked. An owner
+     * who wants to be asked about every network only gets it unasked where it costs nothing.
+     */
+    fun autoDownloadOk(net: example.hq.spike.download.NetKind, askAnyNetwork: Boolean = false): Boolean = when (net) {
+        example.hq.spike.download.NetKind.None, example.hq.spike.download.NetKind.Roaming -> false
+        example.hq.spike.download.NetKind.Free -> true
+        else -> !askAnyNetwork
+    }
 
     /** The Android release name for an API level, because owners know "Android 10", not "29". */
     fun androidName(sdk: Int): String = androidNumber(sdk)?.let { "Android $it" } ?: "a newer Android"

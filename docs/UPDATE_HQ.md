@@ -2,7 +2,7 @@
 audience: owner
 order: 25
 summary: "Update HQ on your phone, a computer or a server, and what to do before you do."
-updated: 2026-11-19
+updated: 2026-12-26
 ---
 
 # Update HQ
@@ -11,10 +11,12 @@ Each way of running HQ updates in its own way. Your Vault and settings are never
 
 ## On an Android phone
 
-1. HQ tells you when a new version is ready: a notification, and a dot on Settings.
-2. Open **Settings**, then **Updates**, or tap the dot on the gear. The Updates page shows the version on your phone, the new version, how big the download is, and what is new.
-3. If you are on mobile data, HQ asks before it uses any. On Wi-Fi it does not.
-4. Tap **Update**, then confirm when Android asks. HQ checks the download first.
+HQ updates itself. It downloads a new version on Wi-Fi or mobile data (about 70 MB, not while roaming), and installs it once you have been out of the app for 10 minutes and nothing is running, at most once in 6 hours. Turn that off with the switch in **Settings**, **Updates**.
+
+To update by hand, or when HQ tells you instead (with the switch off, or while roaming):
+
+1. Open **Settings**, then **Updates**, or tap the dot on the gear. The page shows the version on your phone, the new version, how big the download is, and what is new.
+2. Tap **Update**, then confirm if Android asks. HQ checks the download first. If you are on mobile data it asks before it uses any.
 
 To look for one yourself, open **Settings**, then **Updates**, and tap **Check for updates**. Before a big change it is wise to **Save a copy of my Vault**, which the update card offers. [Backup and restore](BACKUP.md) covers backups from a computer.
 

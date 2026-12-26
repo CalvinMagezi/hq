@@ -763,14 +763,15 @@ object Updater {
 
     private fun autoAllowed(context: Context, m: ChannelManifest): Boolean = UpdateLogic.enabled() && m.switches.autoInstall && autoOn(context) && !snoozed(context, m)
 
-    /** True when the update will go on by itself (download on a free network, install while away); false leaves the owner's notice to speak. */
+    /** True when the update will go on by itself (download unless roaming, install while away); false leaves the owner's notice to speak. */
     private fun autoStart(context: Context, m: ChannelManifest, state: UpdateState): Boolean {
         if (!autoAllowed(context, m) || !canInstall(context) || m.size <= 0) return false
         if (state is UpdateState.Downloaded) { scheduleAuto(context, 0); return true }
-        if (!UpdateLogic.autoDownloadOk(example.hq.spike.download.AndroidDownloadEnv(context).net())) return false
+        val env = example.hq.spike.download.AndroidDownloadEnv(context)
+        if (!UpdateLogic.autoDownloadOk(env.net(), env.askAnyNetwork())) return false
         autoDownload = true
         set(context, UpdateState.Downloading)
-        Downloads.engine(context, itemOf(m)).request()
+        Downloads.engine(context, itemOf(m)).requestByItself()
         return true
     }
 

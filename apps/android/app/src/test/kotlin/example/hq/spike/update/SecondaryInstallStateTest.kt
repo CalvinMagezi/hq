@@ -26,7 +26,7 @@ class SecondaryInstallStateTest {
     @Before fun offered() {
         UpdateLogic.repo = "example/hq"
         shadowOf(c.packageManager).setCanRequestPackageInstalls(true)
-        engine.request = { _, _ -> }
+        engine.request = { _, _, _ -> }
         engine.clearOffer()
         engine.onResult(c, PackageInstaller.STATUS_FAILURE_ABORTED, null, null)
         engine.consider(c, ChannelManifest("1.0", 1, "https://example.com/app.apk", "a".repeat(64), 26, secondary = mapOf(SecondaryPackage.Engine to entry)), 35, 0, true)

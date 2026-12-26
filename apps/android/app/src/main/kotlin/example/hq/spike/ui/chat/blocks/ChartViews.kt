@@ -304,9 +304,8 @@ fun DonutBody(spec: ChartSpec) {
     val values = spec.series[0].values
     val total = values.sum()
     val unit = spec.yLabel
-    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        DonutCanvas(spec, Modifier.size(120.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val legend: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             spec.labels.forEachIndexed { i, label ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.padding(top = 3.dp).size(12.dp).background(seriesColor(i), RoundedCornerShape(3.dp)))
@@ -318,7 +317,17 @@ fun DonutBody(spec: ChartSpec) {
             }
         }
     }
+    if (LocalDensity.current.fontScale >= LEGEND_BELOW) Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        DonutCanvas(spec, Modifier.size(120.dp))
+        legend(Modifier.fillMaxWidth())
+    } else Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        DonutCanvas(spec, Modifier.size(120.dp))
+        legend(Modifier.weight(1f))
+    }
 }
+
+/** The text size from which a donut's legend no longer fits beside the ring. */
+private const val LEGEND_BELOW = 1.3f
 
 @Composable
 fun DonutCanvas(spec: ChartSpec, modifier: Modifier) {
