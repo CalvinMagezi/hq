@@ -123,6 +123,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
                 PairingScreen.Follow -> Follow(vm, bridge)
             }
         }
+        ui.copyAsk?.let { peer -> KeepCopyDialog(onGo = { vm.letItKeepCopy(peer, true) }, onClose = { vm.askKeepCopy(null) }) }
         if (ui.takeOverAsk != null) TakeOverDialog(ui.takingOver, ui.planned, ui.moveStep, ui.takeOverError, ui.liveCopyAtMs, onGo = { words -> if (ui.planned) vm.moveHere(words) else vm.takeOver(words) }, onClose = { vm.askTakeOver(null) })
         ui.askRemove?.let { peer -> ConfirmDialog(ConfirmCopy.removeDevice(androidx.compose.ui.platform.LocalContext.current, peer.name.ifBlank { "Unnamed device" }), { vm.askRemove(null) }, vm::confirmRemove, error = ui.removeError) }
         pickPairingNotice(ui, bridge)?.let { notice ->
@@ -420,6 +421,10 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
             }
         }
         if (allowed) Body(PairingWords.FOLLOW_ALLOWED_LINE, Modifier.testTag("follow-allowed-line-$tag"))
+        TextButton(onClick = { if (peer.keepsCopy) vm.letItKeepCopy(peer, false) else vm.askKeepCopy(peer) }, modifier = Modifier.testTag("copy-allow-$tag")) {
+            Text(if (peer.keepsCopy) PairingWords.COPY_ALLOWED_STOP else PairingWords.COPY_ALLOW, color = Mts.Ink, style = HqType.BodySmBold)
+        }
+        if (peer.keepsCopy) Body(PairingWords.COPY_ALLOWED_LINE, Modifier.testTag("copy-allowed-line-$tag"))
         TextButton(onClick = { vm.letItSee(peer, !seen) }, modifier = Modifier.testTag("facts-allow-$tag")) {
             Text(if (seen) PairingWords.FACTS_ALLOWED_STOP else PairingWords.FACTS_ALLOW, color = Mts.Ink, style = HqType.BodySmBold)
         }
@@ -441,6 +446,18 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
             TextButton(onClick = { vm.askTakeOver(peer) }, modifier = Modifier.testTag("takeover-$tag")) { Text(PairingWords.TAKEOVER_BUTTON, color = Mts.Ink, style = HqType.BodySmBold) }
         }
     }
+}
+
+@Composable
+private fun KeepCopyDialog(onGo: () -> Unit, onClose: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(PairingWords.COPY_ASK_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
+        text = { Text(PairingWords.COPY_ASK_BODY, style = HqType.BodySm, color = Mts.InkMuted) },
+        confirmButton = { TextButton(onClick = onGo, modifier = Modifier.testTag("copy-go")) { Text(PairingWords.COPY_ASK_GO, style = HqType.BodyBold, color = Mts.BrandBlue) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
+        containerColor = Mts.Surface100,
+    )
 }
 
 /**
