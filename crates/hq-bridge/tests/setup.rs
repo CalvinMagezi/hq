@@ -357,6 +357,27 @@ async fn pairing_again_after_a_one_sided_revoke_gets_a_fresh_key() {
     assert!(machine.gate_lines().contains(&gate_label(&hub.id())));
 }
 
+/// The phone's "Pair it again" for a computer it has no key for (a restored or moved phone): pairing
+/// over an existing pairing drops both setup rows, so setup runs again and makes the missing key,
+/// under the same host name.
+#[tokio::test]
+async fn pairing_again_makes_a_lost_gate_key_again() {
+    let (hub, machine, _) = paired_and_set_up().await;
+    let path = hub.dir.path().join("gate/laptop.key");
+    std::fs::remove_file(&path).unwrap();
+
+    pair(&hub, &machine).await;
+    // `hq bridge serve` and `pair --setup` run this on the computer.
+    let outcome = with_timeout(machine.bridge.set_up(&hub.id()))
+        .await
+        .unwrap();
+    assert!(outcome.sent, "the computer asks to be set up again");
+
+    assert_eq!(hub.row(&machine).unwrap().peer_name, "laptop");
+    let key = hq_gate::ClientKey::load(&path).unwrap().public_key();
+    assert!(eventually(|| machine.gate_lines().contains(&key)).await);
+}
+
 #[tokio::test]
 async fn revoking_on_the_machine_undoes_its_side() {
     let (hub, machine, mine) = paired_and_set_up().await;

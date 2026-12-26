@@ -951,6 +951,8 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     tasks_watch::spawn_tasks_watcher(state.clone());
     routine_runner::spawn_routine_runner(state.clone());
     watcher_api::spawn_watcher_turns(state.clone());
+    let route_times = Arc::new(self_watch_api::RouteTimes::default());
+    self_watch_api::spawn_flush(route_times.clone(), state.db.clone());
     owner_resume::spawn_owner_resume(state.clone());
     parked_work_wake::spawn_parked_work_wake(state.clone());
     // Both act on coding-agent sessions and sub-agent runs, which Lite does not have.
@@ -965,6 +967,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     let finance = finance_api::routes(tool_connect_api::routes(lockbox));
     let router = device_actions_api::routes(oauth::routes(finance, &state));
     let router = watcher_api::routes(router);
+    let router = self_watch_api::routes(router);
     let router = core_routes(router);
     let router = note_routes(router);
     let router = settings_routes(router);
@@ -1001,6 +1004,12 @@ pub fn create_router(state: Arc<WsState>) -> Router {
                 .fallback(ServeFile::new(static_dir.join("index.html"))),
         )
         .layer(axum::middleware::from_fn(no_cache_shell))
+        // How long HQ's own reads take, so a release that slows a screen is noticed. Innermost,
+        // so it counts only what was let in.
+        .layer(axum::middleware::from_fn_with_state(
+            route_times,
+            self_watch_api::time,
+        ))
         // Slow mobile links: gzip/brotli the PWA's JS and CSS and every JSON response.
         .layer(tower_http::compression::CompressionLayer::new())
         // No yes is taken while HQ's own hands are on a screen.

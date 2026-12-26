@@ -51,6 +51,8 @@ data class HelperCard(
     val said: String? = null,
     /** The choices it said it was unsure about, joined; null when none. */
     val unsure: String? = null,
+    /** HQ has no key for the computer it ran on, so the page offers to pair it again. */
+    val noKey: Boolean = false,
 )
 
 /** The words the Helpers board uses, kept out of the screens so they can be tested. */
@@ -88,9 +90,16 @@ object HelperWords {
 
     /** Why a computer cannot be reached, in the owner's words. The server's own text names a missing key file and a command to run. */
     fun hostProblem(w: Words, name: String, error: String?): String = when {
-        error?.contains("no gate key", ignoreCase = true) == true -> w.s(R.string.helpers_host_no_key, placeName(w, name))
+        needsPairingAgain(error) -> w.s(R.string.helpers_host_no_key, placeName(w, name))
         else -> w.s(R.string.helpers_host_unreachable, placeName(w, name))
     }
+
+    /** HQ has lost the key for this computer, which only pairing it again makes. */
+    fun needsPairingAgain(error: String?): Boolean = error?.contains("no gate key", ignoreCase = true) == true
+
+    /** The computer to pair again from the start sheet: the one [noComputer] names, when its key is what is missing. */
+    fun pairAgain(hosts: List<HqClient.HelperHost>?): String? =
+        hosts?.firstOrNull { it.name !in THIS_PHONE }?.takeIf { needsPairingAgain(it.error) }?.name
 
     /**
      * The start sheet's Where line when no computer answers. A phone runs no helper itself, so when this phone is the only place
@@ -115,6 +124,9 @@ object HelperWords {
      * phone scans. A build published from another repository changes this line along with the script's address.
      */
     const val PAIR_COMMAND = "curl -fsSL https://agent-hq.online/install.sh | bash -s -- --pair"
+
+    /** What the owner runs on a computer that already has HQ, to pair it with this phone again. */
+    const val PAIR_AGAIN_COMMAND = "hq bridge pair --setup"
 
     fun title(w: Words, row: HelperRow): String {
         val job = listOf(row.label, row.goal, row.taskTitle).firstOrNull { !it.isNullOrBlank() }?.trim()?.lineSequence()?.first()?.trim()
@@ -387,7 +399,7 @@ object HelperWords {
             HelperState.Stopped -> w.s(R.string.helpers_line_stopped, ago(w, lastSeen(row), now)).trim()
         }
         val time = if (state == HelperState.Working || state == HelperState.NeedsOk) span(w, row.createdAt, now).orEmpty() else ago(w, lastSeen(row), now)
-        return HelperCard(row.id, title(w, row), agent, where, state, line, time, ask.takeIf { state == HelperState.NeedsOk }, row.id, isGeneric(row), folderOf(row.cwd), unsandboxed = row.unsandboxed, said = said(w, row, state), unsure = unsure(w, row, state))
+        return HelperCard(row.id, title(w, row), agent, where, state, line, time, ask.takeIf { state == HelperState.NeedsOk }, row.id, isGeneric(row), folderOf(row.cwd), unsandboxed = row.unsandboxed, said = said(w, row, state), unsure = unsure(w, row, state), noKey = state == HelperState.Offline && needsPairingAgain(row.detail))
     }
 
     private const val SAID_CHARS = 160

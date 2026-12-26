@@ -4000,6 +4000,7 @@
     <string name="helpers_your_host">your %1$s</string>
     <string name="helpers_host_no_key">This phone has no key to reach %1$s yet.</string>
     <string name="helpers_host_unreachable">HQ cannot reach %1$s right now.</string>
+    <string name="helpers_repair_body">Pair it again to make a new key. On %1$s, open Terminal and run this line. It shows a code.</string>
     <string name="helpers_default_title">%1$s helper</string>
     <string name="helpers_state_working">Working on it</string>
     <string name="helpers_state_offline">Computer offline</string>

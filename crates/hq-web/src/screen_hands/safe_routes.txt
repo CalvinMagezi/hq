@@ -25,6 +25,7 @@ post /api/desktop/pairing-pending
 post /api/device-actions/{action_id}/ack
 post /api/device-actions/{action_id}/result
 delete /api/fetch-sites/{host}
+post /api/faults
 post /api/finance/auto-import
 post /api/finance/import/{action_id}
 post /api/finance/review
