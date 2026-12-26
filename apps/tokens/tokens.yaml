@@ -28,6 +28,17 @@ dark:
   mark-ground: "#0A0A0F" # behind the HQ mark only
   snack-action: "#00668F" # Undo on the inverted toast
   scrim: "rgba(0,0,0,.62)"
+  # Behind the white letter of a tool or an app in the Lockbox, at least 7:1. Gemini uses brand-indigo.
+  tool-google: "#1F3B6B"
+  tool-todoist: "#6B2A25"
+  tool-notion: "#3A3A3A"
+  tool-linear: "#34367A"
+  tool-canva: "#0F5C66"
+  tool-supabase: "#17573B"
+  tool-github: "#2B3138"
+  tool-trello: "#164C82"
+  app-claude: "#7A3B22"
+  app-chatgpt: "#0E5A47"
 
 # Drawn by the web under [data-theme="light"]; not used by default.
 light:

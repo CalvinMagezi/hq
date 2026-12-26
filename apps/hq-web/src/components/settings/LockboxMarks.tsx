@@ -4,19 +4,19 @@ import { t, type StringKey } from '~/strings'
 
 /** A tool's own ground, under white letters in both themes. */
 const TOOL_GROUND: Record<string, string> = {
-  google: '#1F3B6B',
-  todoist: '#6B2A25',
-  notion: '#3A3A3A',
-  linear: '#34367A',
-  canva: '#0F5C66',
-  supabase: '#17573B',
-  github: '#2B3138',
-  trello: '#164C82',
+  google: 'var(--tool-google)',
+  todoist: 'var(--tool-todoist)',
+  notion: 'var(--tool-notion)',
+  linear: 'var(--tool-linear)',
+  canva: 'var(--tool-canva)',
+  supabase: 'var(--tool-supabase)',
+  github: 'var(--tool-github)',
+  trello: 'var(--tool-trello)',
 }
 const APP_GROUND: [RegExp, string, string?][] = [
-  [/claude/i, '#7A3B22'],
-  [/chatgpt|openai/i, '#0E5A47', 'GPT'],
-  [/gemini/i, '#2E3191'],
+  [/claude/i, 'var(--app-claude)'],
+  [/chatgpt|openai/i, 'var(--app-chatgpt)', 'GPT'],
+  [/gemini/i, 'var(--brand-indigo)'],
 ]
 
 /** The square that stands for a tool: its first letter, or a sign for a key and for "another". */
