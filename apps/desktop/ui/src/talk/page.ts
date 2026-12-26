@@ -263,7 +263,7 @@ export function startPage(app: Backend) {
     const box = $('words')
     // Follows the talk unless the person has scrolled up to read.
     const follows = box.scrollHeight - box.scrollTop - box.clientHeight < 40
-    const rows = now.lines.map((l) => el('p', `talk-line is-${l.who}`, l.text))
+    const rows = now.lines.map((l) => el('p', 'talk-line is-' + l.who, l.text))
     if (now.partial) rows.push(el('p', 'talk-line is-owner is-now', now.partial))
     if (now.saying) rows.push(el('p', 'talk-line is-hq is-now', now.saying))
     if (now.looking) rows.push(el('p', 'talk-note', t('talk_looking', { words: now.looking })))
