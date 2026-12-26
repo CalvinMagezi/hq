@@ -87,8 +87,8 @@ jobs:
       - name: Voice (fmt, clippy, tests)
         working-directory: apps/voice
         run: |
-          SHERPA_ONNX_ARCHIVE_DIR=$(../../scripts/desktop/fetch-voice-lib.sh osx-arm64 libs)
-          export SHERPA_ONNX_ARCHIVE_DIR
+          SHERPA_ONNX_LIB_DIR=$(../../scripts/desktop/fetch-voice-lib.sh osx-arm64 libs)
+          export SHERPA_ONNX_LIB_DIR
           cargo fmt --check
           cargo clippy --locked --release --all-targets -- -D warnings
           cargo test --locked --release

@@ -17,8 +17,8 @@ case ${target:-$(uname -m)} in
   x86_64-apple-darwin | x86_64) platform=osx-x64 ;;
   *) echo "hq-voice is not built for $target" >&2; exit 1 ;;
 esac
-SHERPA_ONNX_ARCHIVE_DIR=$("$root/scripts/desktop/fetch-voice-lib.sh" "$platform" "$root/apps/voice/libs")
-export SHERPA_ONNX_ARCHIVE_DIR
+SHERPA_ONNX_LIB_DIR=$("$root/scripts/desktop/fetch-voice-lib.sh" "$platform" "$root/apps/voice/libs")
+export SHERPA_ONNX_LIB_DIR
 # As the app itself (tauri.conf.json, minimumSystemVersion).
 export MACOSX_DEPLOYMENT_TARGET=12.0
 

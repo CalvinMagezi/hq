@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Downloads the speech library hq-voice links (apps/voice) and checks it, so its build fetches
-# nothing by itself. Prints the folder, for SHERPA_ONNX_ARCHIVE_DIR.
+# Downloads the speech library hq-voice links (apps/voice), checks and unpacks it, so its build
+# fetches nothing by itself. Prints the folder of the libraries, for SHERPA_ONNX_LIB_DIR.
+#
+# The library's own build script can unpack too, but into target/, next to the profiles. A build
+# cache (CI's) keeps only the profiles, so the next build finds "already unpacked" and no library.
 #
 # Usage: fetch-voice-lib.sh <linux-x64|osx-arm64|osx-x64> <folder>
 set -euo pipefail
@@ -17,7 +20,8 @@ case $platform in
   *) echo "no speech library for $platform" >&2; exit 2 ;;
 esac
 
-name="sherpa-onnx-v$VERSION-$platform-static-lib.tar.bz2"
+stem="sherpa-onnx-v$VERSION-$platform-static-lib"
+name="$stem.tar.bz2"
 mkdir -p "$dir"
 dir=$(cd "$dir" && pwd)
 if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
@@ -33,5 +37,14 @@ if ! matches "$dir/$name"; then
     exit 1
   fi
   mv "$dir/$name.part" "$dir/$name"
+  rm -rf "${dir:?}/$stem"
 fi
-echo "$dir"
+if [[ ! -d $dir/$stem/lib ]]; then
+  # Into a folder of its own first, so an unpacking that breaks off is not taken for a whole one.
+  rm -rf "$dir/unpacking"
+  mkdir "$dir/unpacking"
+  tar -xjf "$dir/$name" -C "$dir/unpacking"
+  mv "$dir/unpacking/$stem" "$dir/$stem"
+  rmdir "$dir/unpacking"
+fi
+echo "$dir/$stem/lib"
