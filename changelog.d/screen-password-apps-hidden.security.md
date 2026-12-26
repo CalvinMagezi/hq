@@ -1,0 +1,1 @@
+**HQ does not see password managers on a computer.** Their windows, and authenticator apps, are now blacked out of every picture HQ or an agent takes on a Mac or a Linux desktop, and HQ cannot click or type into them, as it already could not on a phone. Your own Screen page shows them as before. Computers need the new version.

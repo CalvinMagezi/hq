@@ -142,6 +142,14 @@ A click by position is chosen from a picture, and a page can move before the cli
 that points at a place, HQ looks again, and if that spot has changed it clicks nothing and chooses again from the new
 picture. An unchanged screen sends no picture for this check.
 
+## Password apps on a computer
+
+On a Mac, and on a Linux computer with X11, the windows of password managers and authenticator apps (1Password,
+Bitwarden, KeePassXC, Keychain Access, Passwords, Proton Pass, Dashlane, LastPass, Authy and the like) are blacked out in
+every picture HQ or an agent takes. HQ cannot click into them, and while one is in front it cannot type or read the screen
+by name. It can still switch away from it or close its popup with Escape. Your own Screen page shows them. This covers
+the app's windows, not a browser extension's popup or a password page inside a browser.
+
 ## Taking over
 
 Your input comes before HQ's.
