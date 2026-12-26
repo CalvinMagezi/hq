@@ -163,9 +163,12 @@ pub(super) fn classify(plan: &PublishOutcome, cfg: &PrePrReviewConfig) -> Tier {
         under_tier2_path(p, &cfg.tier2_paths)
             || (!hq_core::publish_check::is_doc_path(p) && names_sensitive_area(p))
     });
-    // A diff the host did not send whole (binary, mode or oversized changes) is not a small
-    // change, whatever its counted lines say.
-    let readable = plan.diff.is_some();
+    // An oversized diff, or one with a binary file or a mode change the line count says nothing
+    // about, is not a small change, whatever its counted lines say.
+    let readable = plan
+        .diff
+        .as_deref()
+        .is_some_and(shows_every_change_as_lines);
     match (
         sensitive,
         plan.docs_or_comments_only,
@@ -175,6 +178,20 @@ pub(super) fn classify(plan: &PublishOutcome, cfg: &PrePrReviewConfig) -> Tier {
         (false, true, _) | (false, false, true) => Tier::Small,
         (false, false, false) => Tier::Code,
     }
+}
+
+/// False when the patch holds a change that is not lines: a binary file or a mode change.
+fn shows_every_change_as_lines(diff: &str) -> bool {
+    !diff.lines().any(|l| {
+        [
+            "Binary files ",
+            "GIT binary patch",
+            "old mode ",
+            "new mode ",
+        ]
+        .iter()
+        .any(|mark| l.starts_with(mark))
+    })
 }
 
 /// What one reviewer concluded.
@@ -310,15 +327,18 @@ impl Job {
 
     async fn run(&self, reviewers: &dyn Reviewers) -> Round {
         let brief = self.brief();
+        // A reviewer runs no commands, so without the patch it cannot see what was deleted or
+        // had its mode changed, and must not approve it.
+        if self.plan.diff.is_none() {
+            return Err(
+                "the change is too large to show a reviewer whole; split it into smaller pull \
+                 requests"
+                    .into(),
+            );
+        }
         if self.tier == Tier::Small {
             // A small change costs the advisor's one call, never a helper's session: with no
-            // diff to read, or no answer, the review is unavailable, not escalated to a helper.
-            if self.plan.diff.is_none() {
-                return Err(
-                    "the change is too large or not plain text for the advisor to read whole"
-                        .into(),
-                );
-            }
+            // answer, the review is unavailable, not escalated to a helper.
             return match reviewers
                 .advise(&self.session, &self.author_family, &brief)
                 .await
@@ -652,18 +672,18 @@ fn fence_safe(text: &str) -> String {
 fn helper_prompt(brief: &Brief<'_>) -> String {
     let p = brief.plan;
     // A reviewer runs under a policy that allows no command, so the patch comes in the prompt.
-    // A patch too large to send whole is read from the files it names, in the checkout.
-    let patch = match p.diff.as_deref() {
-        Some(d) => format!(
-            "The patch (`git diff {merge_base} HEAD` with no context lines; a removed line that \
-             looked like a credential is withheld):\n<<<PATCH\n{d}\nPATCH>>>\n",
-            merge_base = p.merge_base,
-            d = d.replace("PATCH>>>", "PATCH> >>"),
-        ),
-        None => "The patch is too large or not plain text to include: read the files it touches \
-                 in the checkout.\n"
-            .to_string(),
-    };
+    // A change without one never gets this far (see `Job::run`).
+    let patch = format!(
+        "The patch (`git diff {merge_base} HEAD` with no context lines; a removed line that \
+         looked like a credential is withheld; a binary file shows only that it differs, so \
+         open it in the checkout):\n<<<PATCH\n{d}\nPATCH>>>\n",
+        merge_base = p.merge_base,
+        d = p
+            .diff
+            .as_deref()
+            .unwrap_or_default()
+            .replace("PATCH>>>", "PATCH> >>"),
+    );
     format!(
         "You are the reviewer of one branch before its pull request is opened. Your working folder \
          is a read-only checkout of commit {head}; you cannot run shell commands, so everything you \
@@ -1067,6 +1087,8 @@ impl Reviewers for Live {
                 .review
                 .push(SENSITIVE_LANE.to_string());
         }
+        // A reviewer or checkout an earlier call left behind goes before a new one starts.
+        super::review_run::stop_stale(&self.db).await;
         let lanes = super::review_run::review_lanes_on(&self.db, &cfg, Some(host)).await?;
         Ok(lanes
             .into_iter()

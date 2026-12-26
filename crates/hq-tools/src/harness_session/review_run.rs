@@ -13,13 +13,14 @@
 use super::choose::{Lane, lanes_for};
 use super::launch::{SpawnRequest, spawn_on};
 use super::origin::GoalText;
-use super::{Purpose, control, cwd::workspace_start_dir, resolve_in};
+use super::{Purpose, checkout, control, cwd::workspace_start_dir, resolve_in};
 use crate::agent_host::{self, AgentStatus, HostBackend};
 use anyhow::{Result, bail};
 use hq_core::command_policy;
 use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::settle::review_verdict_of;
+use hq_db::harness_sessions_registry::{self as registry, HarnessSessionRow};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -100,39 +101,78 @@ const PRE_PR_LABEL: &str = "pre-PR review";
 /// How long a pre-PR reviewer may live before the sweep counts it abandoned: the longest wait for
 /// a verdict plus time to stop it.
 const PRE_PR_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+/// The event HQ records on a pre-PR reviewer it started itself. Anyone can give a session the
+/// same label, so the sweep acts on this and not on the label alone.
+const PRE_PR_MARK: &str = "pre_pr_reviewer";
 
 /// Stops review sessions still running from an earlier pass: the daemon restarted mid-review, so
 /// nothing waits on them and nothing would stop them. Only a session with this label, no task and
-/// no parent is touched. Call it before a pass starts any of its own.
+/// no parent is touched, and a pre-PR one only when HQ marked it as its own. It also tries again
+/// to remove a pre-PR checkout an earlier stop left behind. Call it before a pass starts any of
+/// its own.
 pub async fn stop_stale(db: &Arc<Database>) {
     let db = db.clone();
     let _ = agent_host::blocking(move || {
-        let rows = db
-            .with_conn(|c| {
-                hq_db::harness_sessions_registry::list(
-                    c,
-                    Some(hq_db::harness_sessions_registry::STATUS_RUNNING),
-                    500,
-                )
-            })
-            .unwrap_or_default();
-        for row in rows.iter().filter(|r| is_stale_review(r)) {
+        let with_status = |status: &str| {
+            db.with_conn(|c| registry::list(c, Some(status), 500))
+                .unwrap_or_default()
+        };
+        for row in with_status(registry::STATUS_RUNNING)
+            .iter()
+            .filter(|r| is_stale_review(&db, r))
+        {
             tracing::info!(session = %row.id, "stopping a review session left by an earlier pass");
-            let _ = control::stop(&db, &row.id);
+            if let Err(error) = control::stop(&db, &row.id) {
+                tracing::warn!(session = %row.id, %error, "could not stop a stale review session");
+            }
+        }
+        for status in [registry::STATUS_STOPPED, registry::STATUS_EXITED] {
+            for row in with_status(status)
+                .iter()
+                .filter(|r| has_checkout_left(&db, r))
+            {
+                match agent_host::host(Some(&row.host)) {
+                    Ok(host) => {
+                        checkout::release(&db, &host, &row.id);
+                    }
+                    Err(error) => {
+                        tracing::warn!(session = %row.id, %error, "review checkout not removed yet");
+                    }
+                }
+            }
         }
     })
     .await;
 }
 
-fn is_stale_review(row: &hq_db::harness_sessions_registry::HarnessSessionRow) -> bool {
+fn is_stale_review(db: &Database, row: &HarnessSessionRow) -> bool {
     let ours = row.mission_id.is_none()
         && row.parent_session_id.is_none()
         && row.purpose == Purpose::Review.as_str();
     match row.label.as_str() {
         LABEL => ours,
-        PRE_PR_LABEL => ours && older_than(&row.created_at, PRE_PR_MAX_AGE),
+        PRE_PR_LABEL => {
+            ours && older_than(&row.created_at, PRE_PR_MAX_AGE) && is_marked(db, &row.id)
+        }
         _ => false,
     }
+}
+
+/// Whether HQ started this session as a pre-PR reviewer.
+fn is_marked(db: &Database, id: &str) -> bool {
+    db.with_conn(|c| registry::count_events(c, id, PRE_PR_MARK))
+        .is_ok_and(|n| n > 0)
+}
+
+/// Whether a finished pre-PR reviewer of ours still has its checkout on disk.
+fn has_checkout_left(db: &Database, row: &HarnessSessionRow) -> bool {
+    row.label == PRE_PR_LABEL
+        && is_marked(db, &row.id)
+        && db
+            .with_conn(|c| hq_db::session_checkouts::get(c, &row.id))
+            .ok()
+            .flatten()
+            .is_some_and(|c| c.worktree.is_some() && c.removed_at.is_none())
 }
 
 /// Whether a stored timestamp (RFC 3339, or SQLite's `YYYY-MM-DD HH:MM:SS` in UTC) is older than
@@ -235,33 +275,55 @@ pub async fn run_in(
     };
     let pre_pr_commit = checkout.as_ref().map(|c| c.commit.to_string());
     let base = checkout.map(|c| agent_host::WorktreeBase::Detached(c.commit.to_string()));
-    let report = spawn_on(db, host, review_request(lane, prompt, &dir, base)).await?;
+    let report = spawn_on(db, host.clone(), review_request(lane, prompt, &dir, base)).await?;
     let id = report["session_id"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("the review session reported no id"))?
         .to_string();
     let harness = report["harness"].as_str().unwrap_or(lane).to_string();
     let mut stop = StopOnDrop(db.clone(), Some(id.clone()));
-    let mut result = wait_for_verdict(db, &id, harness, timeout).await;
-    if let Some(commit) = pre_pr_commit {
-        // A reviewer that changed the checkout or moved its HEAD reviewed something else than
-        // the commit that would be pushed: its verdict does not stand.
-        if result.is_ok() {
-            result = untouched_checkout(db, &id, host_name, &commit).and(result);
-        }
+    if pre_pr_commit.is_some() {
+        db.with_conn(|c| registry::record_event(c, &id, PRE_PR_MARK, "hq", None))?;
+    }
+    let result = wait_for_verdict(db, &id, harness, timeout).await;
+    let Some(commit) = pre_pr_commit else {
+        return result;
+    };
+    // The reviewer is stopped before its checkout is looked at, so it cannot write afterwards.
+    // One that cannot be stopped may still be writing: its verdict does not stand.
+    let stopped = {
         let (db, id) = (db.clone(), id.clone());
-        let stopped = agent_host::blocking(move || control::stop(&db, &id)).await;
-        if let Ok(Ok(report)) = stopped {
-            stop.1 = None;
-            // A checkout the stop left behind is not a clean cleanup.
-            if let Some(kept) = report["worktree"]["kept"].as_str() {
-                result = Err(anyhow::anyhow!(
-                    "the review checkout was kept at {kept}, so the review is not clean"
-                ));
-            }
+        agent_host::blocking(move || stop_keeping_checkout(&db, &id)).await
+    };
+    match stopped {
+        Ok(Ok(_)) => stop.1 = None,
+        Ok(Err(e)) | Err(e) => {
+            bail!("the reviewer could not be stopped, so its verdict does not stand: {e}")
         }
     }
+    // A reviewer that changed the checkout or moved its HEAD reviewed something else than the
+    // commit that would be pushed: its verdict does not stand.
+    let result = match result {
+        Ok(ran) => untouched_checkout(db, &id, host_name, &commit).map(|()| ran),
+        failed => failed,
+    };
+    let released = {
+        let (db, id) = (db.clone(), id.clone());
+        agent_host::blocking(move || checkout::release(&db, &host, &id)).await?
+    };
+    // A checkout left behind is not a clean cleanup. The sweep tries it again.
+    if let Some(kept) = released.as_ref().and_then(|r| r["kept"].as_str()) {
+        bail!("the review checkout was kept at {kept}, so the review is not clean");
+    }
     result
+}
+
+/// `control::stop`, leaving the worktree where it is, so it can be looked at once the agent is
+/// gone and then released.
+fn stop_keeping_checkout(db: &Arc<Database>, id: &str) -> Result<serde_json::Value> {
+    let row = control::get_row_to_act(db, id)?;
+    let (host, agent) = control::locate(&row)?;
+    control::stop_on_with_checkout(db, &host, &row, agent, true, registry::STOP_OWNER)
 }
 
 /// Fails unless the review checkout still sits at `commit` with nothing changed in it.
@@ -372,14 +434,83 @@ mod tests {
         mk("hs-other-label", "my review", None, "review");
         mk("hs-code", LABEL, None, "code");
         mk("hs-pre-pr", PRE_PR_LABEL, None, "review");
-        let stale: Vec<String> = db
+        mk("hs-hand-made", PRE_PR_LABEL, None, "review");
+        db.with_conn(|c| {
+            registry::record_event(c, "hs-pre-pr", PRE_PR_MARK, "hq", None)?;
+            c.execute(
+                "UPDATE harness_sessions SET created_at = '2000-01-01 00:00:00' WHERE id LIKE 'hs-%'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let mut stale: Vec<String> = db
             .with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 50))
             .unwrap()
             .iter()
-            .filter(|r| is_stale_review(r))
+            .filter(|r| is_stale_review(&db, r))
             .map(|r| r.id.clone())
             .collect();
-        assert_eq!(stale, ["hs-stale"]);
+        stale.sort();
+        // The one with the same label that HQ never marked is someone's own, however old.
+        assert_eq!(stale, ["hs-pre-pr", "hs-stale"]);
+    }
+
+    #[test]
+    fn only_a_marked_pre_pr_reviewer_with_its_checkout_still_there_is_cleaned_up() {
+        use hq_db::harness_sessions_registry::{NewSession, Placement};
+        use hq_db::session_checkouts::{self as checkouts, NewCheckout};
+        let db = Database::open_memory().unwrap();
+        for id in ["hs-left", "hs-removed", "hs-hand-made"] {
+            db.with_conn(|c| {
+                registry::insert(
+                    c,
+                    &NewSession {
+                        id,
+                        harness: "codex",
+                        label: PRE_PR_LABEL,
+                        cwd: "/t",
+                        mission_id: None,
+                        placement: Placement {
+                            host: "native",
+                            agent_name: id,
+                            workspace_id: id,
+                            pane_id: id,
+                        },
+                        purpose: Some("review"),
+                    },
+                )?;
+                checkouts::record(
+                    c,
+                    &NewCheckout {
+                        session_id: id,
+                        folder: "/t/w",
+                        worktree: Some("/t/w"),
+                        repo: Some("/t"),
+                        branch: None,
+                        detached: Some("abc"),
+                        owns: &[],
+                        head: None,
+                    },
+                )?;
+                if id != "hs-hand-made" {
+                    registry::record_event(c, id, PRE_PR_MARK, "hq", None)?;
+                }
+                if id == "hs-removed" {
+                    checkouts::mark_removed(c, id)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        let left: Vec<String> = db
+            .with_conn(|c| registry::list(c, None, 50))
+            .unwrap()
+            .iter()
+            .filter(|r| has_checkout_left(&db, r))
+            .map(|r| r.id.clone())
+            .collect();
+        assert_eq!(left, ["hs-left"]);
     }
 
     #[test]

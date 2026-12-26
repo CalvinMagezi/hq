@@ -459,6 +459,10 @@ pub struct SandboxSpec {
     /// When set, the agent may connect to any loopback port except these (macOS only).
     #[serde(default)]
     pub loopback_except: Option<Vec<u16>>,
+    /// The agent may read its working directory and not write it, nor the repository a linked
+    /// worktree shares. For a reviewer, whose verdict is about the files as they were.
+    #[serde(default)]
+    pub read_only_project: bool,
 }
 
 impl SandboxSpec {
@@ -473,6 +477,7 @@ impl SandboxSpec {
             agent_readable: BTreeMap::new(),
             loopback_ports: Vec::new(),
             loopback_except: None,
+            read_only_project: false,
         }
     }
 }
@@ -790,13 +795,19 @@ fn policy(
     bridge: Option<&Bridge>,
 ) -> Result<AgentSandbox, HostError> {
     let wall = wall(spec, t, bridge)?;
-    match (spec.profile, port) {
-        (Profile::Open, _) => Ok(open_policy(t, wall)),
-        (Profile::Strict, Some(port)) => strict_policy(spec, t, wall, port, bridge),
-        (Profile::Strict, None) => Err(HostError::Sandbox(
-            "the strict profile needs an egress listener".into(),
-        )),
+    let mut built = match (spec.profile, port) {
+        (Profile::Open, _) => open_policy(t, wall),
+        (Profile::Strict, Some(port)) => strict_policy(spec, t, wall, port, bridge)?,
+        (Profile::Strict, None) => {
+            return Err(HostError::Sandbox(
+                "the strict profile needs an egress listener".into(),
+            ));
+        }
+    };
+    if spec.read_only_project {
+        crate::linked_git::close_project(&mut built);
     }
+    Ok(built)
 }
 
 fn strict_policy(
@@ -1899,6 +1910,28 @@ mod tests {
         // The units' env files are named whether or not they exist.
         for name in UNIT_ENV_FILES {
             assert!(f.hq.env_files.contains(&f.config_dir.join(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_read_only_project_is_closed_to_writes_under_both_profiles() {
+        let f = fixture();
+        let claude = f.claude();
+        for (profile, port) in [(Profile::Open, None), (Profile::Strict, Some(18080))] {
+            for bwrap in [true, false] {
+                let mut spec = spec_with(profile);
+                let open = policy(&spec, &f.target(&claude, bwrap), port, None).unwrap();
+                assert!(!open.readonly_project);
+                assert!(!open.readonly_subpaths.contains(&open.project));
+                spec.read_only_project = true;
+                let shut = policy(&spec, &f.target(&claude, bwrap), port, None).unwrap();
+                assert!(shut.readonly_project, "{profile:?}");
+                // The list is what holds under the open profile, where every other write is allowed.
+                assert!(
+                    shut.readonly_subpaths.contains(&shut.project),
+                    "{profile:?}"
+                );
+            }
         }
     }
 
