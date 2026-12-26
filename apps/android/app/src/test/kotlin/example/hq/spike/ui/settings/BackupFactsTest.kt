@@ -71,7 +71,7 @@ class BackupFactsTest {
         assertEquals(BackupWords.Tone.Warn, c.tone)
         assertEquals("Backups are only on this phone", c.title)
         assertTrue(c.actions.contains(BackupWords.Action.SaveCopy))
-        assertEquals("Save a copy now makes a file with no password. Anyone with it can read your Vault. Your keys are not in it.", c.lock)
+        assertEquals("\"Save a copy now\" makes a file with no password. Anyone with it can read your Vault. Your keys are not in it.", c.lock)
         assertEquals("Your Vault is only on this phone. If you lose the phone, you lose it. Turn on backups and HQ saves a locked copy to your folder every day.", c.body)
     }
 

@@ -5,6 +5,7 @@ import example.hq.spike.ui.shell.AttentionOrInline
 import example.hq.spike.ui.shell.SnackbarRow
 import example.hq.spike.ui.shell.rememberAttentionKey
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
@@ -148,8 +149,13 @@ private fun HelperCardView(c: HelperCard, actions: HelpersActions) {
             .clickable(role = Role.Button, onClickLabel = stringResource(R.string.inbox_open_helper)) { actions.onOpen(c.id) }.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-            Text(c.title, style = HqType.BodyBold.copy(fontSize = 17.sp), color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        val title: @Composable (Modifier, Int) -> Unit = { modifier, lines -> Text(c.title, style = HqType.BodyBold.copy(fontSize = 17.sp), color = Mts.Ink, maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = modifier) }
+        // Beside the title the pill takes half the card at a large text size, so it goes above.
+        if (LocalDensity.current.fontScale >= LARGE_TEXT) {
+            StatePill(c.state)
+            title(Modifier.fillMaxWidth(), 3)
+        } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+            title(Modifier.weight(1f), 2)
             StatePill(c.state)
         }
         Text(listOf(stringResource(R.string.helpers_agent_where, c.agent, c.where), c.time).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
@@ -184,6 +190,7 @@ private fun WorkingBar() {
 }
 
 private const val SWEEP_MS = 1_600
+private const val LARGE_TEXT = 1.3f
 private const val SWEEP_SHARE = 0.4f
 
 @Composable

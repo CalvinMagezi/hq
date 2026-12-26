@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import example.hq.spike.R
+import example.hq.spike.data.AskFacts
 import example.hq.spike.data.AskOption
 import example.hq.spike.data.AskQuestion
 import example.hq.spike.ui.theme.HqKeyboard
@@ -67,14 +68,16 @@ internal fun askBackAt(snoozedUntil: Long?, nowSeconds: Long = System.currentTim
 @Composable
 internal fun AskAnswerRow(card: InboxCard, sending: Boolean, offline: Boolean, actions: InboxActions, modifier: Modifier = Modifier) {
     val ask = card.ask ?: return
+    // A sign-in waiting for this phone is not a question to weigh: it has its own, shorter face.
+    if (ask.signIn != null) {
+        SignInAnswer(card, ask, sending, offline, actions, modifier)
+        return
+    }
     val questions = remember(ask.askId) { AskDrafts.shown(ask) }
     var draft by remember(ask.askId) { mutableStateOf(AskDrafts.initial(questions)) }
     val ready = AskDrafts.ready(questions, draft)
     val enabled = !sending && !offline
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ask.signIn?.number?.let { number ->
-            Text(number, style = SignInNumber, color = Mts.Ink, modifier = Modifier.testTag("ask-sign-in-number"))
-        }
         Text(stringResource(askTierRes(ask.risk)), style = Small, color = Mts.InkMuted)
         askBackAt(ask.snoozedUntil)?.let { time -> Text(stringResource(R.string.ask_back_at, time), style = Small, color = Mts.InkMuted, modifier = Modifier.testTag("ask-snoozed")) }
         questions.forEach { q ->
@@ -99,6 +102,35 @@ internal fun AskAnswerRow(card: InboxCard, sending: Boolean, offline: Boolean, a
             ) { actions.onAskAnswer(card, AskDrafts.answers(questions, draft), AskDrafts.words(questions, draft)) }
         }
         TextButton(stringResource(R.string.ask_dismiss), enabled = enabled) { actions.onClear(card) }
+    }
+}
+
+/**
+ * The card of a sign-in HQ is driving: what to do, the number for the authenticator, and one button for each thing HQ offers, sent
+ * on the tap. The sign-in itself is approved in the authenticator, so there is nothing to pick first, no risk word and no Send.
+ */
+@Composable
+private fun SignInAnswer(card: InboxCard, ask: AskFacts, sending: Boolean, offline: Boolean, actions: InboxActions, modifier: Modifier) {
+    val question = ask.questions.firstOrNull() ?: return
+    var tapped by remember(ask.askId) { mutableStateOf<String?>(null) }
+    val questions = listOf(question)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(question.question, style = HqType.BodyBold, color = Mts.Ink)
+        ask.signIn?.number?.let { number ->
+            Text(number, style = SignInNumber, color = Mts.Ink, modifier = Modifier.testTag("ask-sign-in-number"))
+        }
+        askBackAt(ask.snoozedUntil)?.let { time -> Text(stringResource(R.string.ask_back_at, time), style = Small, color = Mts.InkMuted, modifier = Modifier.testTag("ask-snoozed")) }
+        question.options.forEach { option ->
+            val going = sending && tapped == option.id
+            example.hq.spike.ui.helpers.OutlineButton(
+                if (going) stringResource(R.string.ask_sending) else option.label,
+                Modifier.fillMaxWidth().testTag("ask-option-${option.id}"), enabled = !sending && !offline, maxLines = Int.MAX_VALUE,
+            ) {
+                tapped = option.id
+                val draft = mapOf(question.id to AskPick(listOf(option.id)))
+                actions.onAskAnswer(card, AskDrafts.answers(questions, draft), option.label)
+            }
+        }
     }
 }
 

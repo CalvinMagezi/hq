@@ -8,6 +8,7 @@
 //! along until it reaches the device that asked.
 
 use std::{
+    net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -65,6 +66,7 @@ impl Shared {
     pub(super) async fn forward_to_chain(
         self: &Arc<Self>,
         mut tcp: TcpStream,
+        peer: SocketAddr,
         hello: Vec<u8>,
         devices: Vec<Registered>,
     ) {
@@ -86,7 +88,7 @@ impl Shared {
         order.sort_by_cached_key(|(_, state)| state.is_down());
 
         for (at, (device, state)) in order.iter().enumerate() {
-            let Ok(_slot) = state.slots.clone().try_acquire_owned() else {
+            let Some(_slot) = state.public.connections.try_enter(peer.ip()) else {
                 inc(&self.stats.device_busy);
                 continue;
             };
@@ -100,8 +102,11 @@ impl Shared {
                 self.limits.dial_timeout()
             };
             let label = device_label(&device.id);
-            let answer =
-                tokio::time::timeout(budget, self.reach_device(state, device, &hello)).await;
+            let answer = tokio::time::timeout(
+                budget,
+                self.reach_device(state, &state.public, device, &hello),
+            )
+            .await;
             let Ok(Ok(reached)) = answer else {
                 inc(&self.stats.dial_failed);
                 state.mark_down(Instant::now(), probe_every);
@@ -124,7 +129,8 @@ impl Shared {
                 inc(&self.stats.failed_over);
             }
             let Reached { send, recv, .. } = reached;
-            self.carry(tcp, send, recv, state, &label, None).await;
+            self.carry(tcp, send, recv, &state.public, &label, None)
+                .await;
             return;
         }
     }

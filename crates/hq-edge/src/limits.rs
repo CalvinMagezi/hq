@@ -65,8 +65,9 @@ struct PendingState {
     per_source: HashMap<IpAddr, usize>,
 }
 
-/// Counts connections that have not finished their ClientHello. A new one is refused when the
-/// total or its source's count is at the cap.
+/// Counts open connections of one kind (those that have not finished their ClientHello, a
+/// device's forwarded ones, the relay's). A new one is refused when the total or its source's count
+/// is at the cap.
 pub struct PendingLimiter {
     max_total: usize,
     max_per_source: usize,

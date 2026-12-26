@@ -18,7 +18,8 @@ object Suggestions {
     private const val MIN_WORD_CUT = 20
 
     val Fallback = listOf(
-        Suggestion("notes", "Summarise this note", "Summarise this note"),
+        // The empty chat has no note open, so this asks about the week's notes, as the web does.
+        Suggestion("notes", "Summarise this week's notes", "Summarise this week's notes"),
         Suggestion("tasks", "What needs me today?", "What needs me today?"),
         Suggestion("notes", "Save a thought as a note", "Save a thought as a note"),
     )
