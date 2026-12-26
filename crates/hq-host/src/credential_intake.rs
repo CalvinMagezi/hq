@@ -11,6 +11,9 @@
 //!
 //! `host.credential_sweep` goes through whole folders and says only which files hold one (`sweep`).
 //!
+//! `host.google_client_look` and `host.google_client_take` do the same for one thing in a fixed place
+//! (`google`).
+//!
 //! Which files are read is in `places`. A link in the file's place is refused.
 
 use std::fs::File;
@@ -26,6 +29,7 @@ use serde_json::{Value, json};
 use crate::proto::ErrorBody;
 
 mod clean;
+mod google;
 mod places;
 mod sweep;
 
@@ -65,7 +69,7 @@ fn changed() -> ErrorBody {
     )
 }
 
-/// The four calls. The server has already refused them on a locked-down host.
+/// The calls. The server has already refused them on a locked-down host.
 pub(crate) fn call(method: &str, params: &Value) -> Result<Value, ErrorBody> {
     let home = crate::workspace::home_dir()
         .ok_or_else(|| err("not_found", "this user has no home folder"))?;
@@ -81,6 +85,8 @@ fn call_in(home: &Path, method: &str, params: &Value) -> Result<Value, ErrorBody
         "host.credential_take" => take(home, &parse::<TakeParams>(params)?),
         "host.credential_clean" => clean::clean(home, &parse(params)?),
         "host.credential_sweep" => sweep::sweep(home, &parse(params)?),
+        "host.google_client_look" => Ok(google::look(home)),
+        "host.google_client_take" => google::take(home, &parse(params)?),
         other => Err(err("unknown_method", format!("unknown method {other}"))),
     }
 }

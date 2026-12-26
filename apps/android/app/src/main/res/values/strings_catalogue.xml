@@ -6530,6 +6530,10 @@
     <string name="lockbox_instead">Connect %1$s instead</string>
     <string name="lockbox_instead_body">You have a %1$s password here. A connection is safer, and your agents can use it.</string>
     <string name="lockbox_google_other_client">Use another client ID</string>
+    <string name="lockbox_google_found">HQ found yours on %1$s</string>
+    <string name="lockbox_google_found_here">HQ found yours on this computer</string>
+    <string name="lockbox_google_found_body">The Google command there already uses it. HQ copies it into the Lockbox and changes nothing there.</string>
+    <string name="lockbox_google_found_which">%1$s, %2$s</string>
     <string name="secret_guard_warning">This looks like a key or password. Anything you send here is stored in your chat history and goes to the model provider.</string>
     <string name="secret_guard_use_card">Ask HQ for a secret card</string>
     <string name="secret_guard_edit">Edit message</string>

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import example.hq.spike.data.GooglePlace
 import example.hq.spike.data.GoogleSignIn
 import example.hq.spike.data.LockboxAccess
 import example.hq.spike.data.LockboxCaller
@@ -63,6 +64,7 @@ class LockboxPageTest {
     private val done = mutableListOf<String>()
     private var added: NewLockboxKey? = null
     private var signIn: GoogleSignIn? = null
+    private var places = emptyList<GooglePlace>()
     private var tool: ToolSignIn? = null
     private var toolStep = ToolStep.SignIn
     private var tab by mutableStateOf(LockboxTab.Tools)
@@ -74,7 +76,7 @@ class LockboxPageTest {
             onAdd = { added = it; true }, onRemove = { done += "remove $it" }, onSwitch = { n, on -> done += "$n $on" },
             onShut = { done += "shut $it" }, onTakeBack = { done += "back ${it.who.name}" }, onRetry = { done += "retry" },
             onLevel = { c, access, item, back -> done += "${c.name} ${access.wire} $item"; sheet = back },
-            onGoogle = { signIn = it; true }, onFinishGoogle = { done += it; true }, onImport = { done += "import" },
+            onGoogle = { signIn = it; true }, onFinishGoogle = { done += it; true }, googleFound = { places }, onImport = { done += "import" },
             onTool = { tool = it; toolStep }, onFinishTool = { done += it; true }, onOpenAgain = { done += "again" },
             onSignIn = { name, _ -> done += "sign in $name" }, onAnswerSignIn = { card, yes -> done += "$card $yes" },
         )
@@ -254,6 +256,28 @@ class LockboxPageTest {
         rule.waitForIdle()
         assertEquals("google", signIn!!.again)
         assertFalse(LockboxFacts.needsClientSecret(" {\"installed\": {}}"))
+    }
+
+    @Test fun aGoogleClientOnAComputerIsOnePress() {
+        places = listOf(GooglePlace("laptop", "gws"), GooglePlace("laptop", "gws-work"))
+        sheet = LockboxSheet.Google()
+        show(box.copy(items = emptyList()))
+        rule.onNodeWithText("HQ found yours on laptop").assertExists()
+        rule.onNodeWithTag("google-client").assertDoesNotExist()
+        tap("laptop, gws-work")
+        foot("google-go")
+        rule.waitForIdle()
+        assertEquals(places[1], signIn!!.from)
+        assertEquals("", signIn!!.clientId)
+    }
+
+    @Test fun anotherClientCanStillBeTyped() {
+        places = listOf(GooglePlace("laptop", "gws"))
+        sheet = LockboxSheet.Google()
+        show(box.copy(items = emptyList()))
+        tap("Use another client ID")
+        rule.onNodeWithTag("google-found").assertDoesNotExist()
+        rule.onNodeWithTag("google-client").assertExists()
     }
 
     @Test fun theFormKnowsWhatEachWayNeeds() {

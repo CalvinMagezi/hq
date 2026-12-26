@@ -96,6 +96,7 @@ async fn only_the_owner_gets_in() {
         ("POST", "/api/lockbox/shut"),
         ("POST", "/api/lockbox/permissions"),
         ("POST", "/api/lockbox/permissions/remove"),
+        ("GET", "/api/lockbox/google/found"),
         ("POST", "/api/lockbox/google/connect"),
         ("POST", "/api/lockbox/google/finish"),
     ] {
@@ -258,6 +259,10 @@ async fn google_is_signed_in_only_from_here() {
     let connect = "/api/lockbox/google/connect";
     let (status, _) = call(&r.app, "POST", connect, json!({"reach": "read"})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // A computer HQ does not know gives no client, and is not asked.
+    let elsewhere = json!({"from": {"computer": "nobody", "setup": "gws"}, "reach": "read"});
+    let (status, text) = call(&r.app, "POST", connect, elsewhere).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
     let client = json!({
         "client_id": "0-planted.apps.googleusercontent.com", "client_secret": VALUE,
         "reach": "read_and_save"

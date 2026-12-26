@@ -1335,6 +1335,8 @@ impl HostBackend for NativeBackend {
                 | "host.credential_take"
                 | "host.credential_clean"
                 | "host.credential_sweep"
+                | "host.google_client_look"
+                | "host.google_client_take"
         ) {
             return Err(AgentHostError::Api {
                 code: "unsupported".into(),

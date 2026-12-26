@@ -6542,6 +6542,10 @@ lockbox_login_open: "Open {name}"
 lockbox_instead: "Connect {name} instead"
 lockbox_instead_body: "You have a {name} password here. A connection is safer, and your agents can use it."
 lockbox_google_other_client: "Use another client ID"
+lockbox_google_found: "HQ found yours on {computer}"
+lockbox_google_found_here: "HQ found yours on this computer"
+lockbox_google_found_body: "The Google command there already uses it. HQ copies it into the Lockbox and changes nothing there."
+lockbox_google_found_which: "{computer}, {setup}"
 
 # Secret paste guard and scrub (HQ-SECRET-003)
 secret_guard_warning: "This looks like a key or password. Anything you send here is stored in your chat history and goes to the model provider."
