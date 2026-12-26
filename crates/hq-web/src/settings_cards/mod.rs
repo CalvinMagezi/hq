@@ -23,6 +23,7 @@ use crate::WsState;
 use crate::error::ApiError;
 
 mod briefs;
+mod changes;
 mod memory;
 mod model;
 mod notifications;

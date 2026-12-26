@@ -231,6 +231,10 @@ fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             post(memory_api::not_useful_handler),
         )
         .route("/api/memory/{id}/forget", post(memory_api::forget_handler))
+        .route(
+            "/api/memory/changes/{new}/{old}",
+            post(memory_api::change_handler),
+        )
         .route("/api/setup/status", get(setup_api::status_handler))
         .route("/api/setup/test", post(setup_api::test_handler))
         .route("/api/setup/provider", post(setup_api::provider_handler))
