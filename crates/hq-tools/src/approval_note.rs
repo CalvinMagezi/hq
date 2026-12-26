@@ -44,6 +44,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::config_edit::MCP_ADD_TOOL | crate::config_edit::MCP_REMOVE_TOOL => {
             crate::config_edit::describe_mcp(tool, args)
         }
+        "hq_ask" => describe_full_ask(args),
         "model_switch" => crate::model_control::describe_switch(args),
         crate::pr_merge::TOOL => crate::pr_merge::describe(args),
         crate::lockbox::CALL_TOOL => crate::lockbox::describe(args),
@@ -199,9 +200,35 @@ fn describe_steps(args: &Value) -> Option<String> {
         .map(|(label, value)| format!("{label}: {value}"))
         .collect::<Vec<_>>()
         .join("\n");
+    let ask = crate::run_steps::parse(args)
+        .ok()?
+        .iter()
+        .filter(|step| step.tool == "hq_ask")
+        .find_map(|step| describe_full_ask(&step.args))
+        .map_or_else(String::new, |note| format!("\n\n{note}"));
     Some(format!(
-        "If approved, HQ runs these in this order and stops at the first that fails:\n{lines}"
+        "If approved, HQ runs these in this order and stops at the first that fails:\n{lines}{ask}"
     ))
+}
+
+/// What one yes to a full-mode question covers: the reply's own calls raise no card of their own,
+/// which the question's words do not show.
+fn describe_full_ask(args: &Value) -> Option<String> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    if !matches!(
+        crate::ask::AskMode::parse(text("mode")),
+        Ok(crate::ask::AskMode::Full)
+    ) {
+        return None;
+    }
+    let mut note = "This yes covers more than the question. While answering, HQ can send and \
+                    delete through your connected accounts, and change files and run commands on \
+                    the machine it runs on, without asking you again."
+        .to_string();
+    if !text("thread_id").trim().is_empty() {
+        note.push_str(" It continues an existing chat, so what was said there is part of it.");
+    }
+    Some(note)
 }
 
 /// Calls whose card also shows text read from the store, which the rows built from arguments cannot
@@ -555,6 +582,26 @@ pub fn stored_note(stored: &str) -> String {
 mod summary_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_full_question_says_what_one_yes_covers() {
+        let note = for_call("hq_ask", &json!({"question": "q", "mode": " full "})).unwrap();
+        assert!(note.contains("without asking you again"), "{note}");
+        assert!(!note.contains("existing chat"));
+        let continued = json!({"question": "q", "mode": "full", "thread_id": "t1"});
+        assert!(
+            for_call("hq_ask", &continued)
+                .unwrap()
+                .contains("existing chat")
+        );
+        assert!(for_call("hq_ask", &json!({"question": "q"})).is_none());
+        let steps = json!({"steps": [
+            {"tool": "vault_list", "args": {}},
+            {"tool": "hq_ask", "args": {"question": "q", "mode": "full"}},
+        ]});
+        let card = for_call(crate::run_steps::TOOL, &steps).unwrap();
+        assert!(card.contains("without asking you again"), "{card}");
+    }
 
     #[test]
     fn a_command_summary_shows_the_whole_command_quoted() {
