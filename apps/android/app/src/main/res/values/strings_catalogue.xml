@@ -4282,7 +4282,6 @@
     <string name="notes_move_folder">Move</string>
     <string name="notes_share">Share</string>
     <string name="notes_too_long_share">This note is too long to share as text.</string>
-    <string name="notes_may_be_moved">It may have been moved or deleted. %1$s</string>
     <string name="notes_folders">Folders</string>
     <string name="vault_nav_label">Where you are in the Vault</string>
     <string name="vault_up">Up to %1$s</string>
