@@ -51,7 +51,7 @@ off everywhere.
 - a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head`, and `sed -n` printing numbered lines, inside a project folder or named in full under a home folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `sed -n`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise. A turn with nobody to ask runs only the computer facts and the file and `git` looks inside a work folder (`host_run/background.rs`), never `gh`, and runs no other command. It is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); a cloud command from a short list of programs can be allowed by its exact label (below); every other sensitive command (a push outside `hq/`, delete, anything that runs another program) never gets that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
 - moving an office file's original to the trash: `office_file` with `action: confirm` (the HQ Suite; the original stays recoverable for 30 days, and `status`, `shrink`, `abandon` and `undo` never ask)
 - exports to a path: `convert_from_markdown`, `vault_export` and `vault_export_pdf` when given `output`
-- the owner's other accounts: `google_workspace` and the tools of remote MCP servers (`remote_mcp:`), except the ones a server marks read-only (see below)
+- the owner's other accounts: `google_workspace` and the tools of remote MCP servers (`remote_mcp:`) when they send, share, delete or cannot be told (see "Connected tools")
 - starting a helper with its sandbox lifted (`harness_session_spawn` with `sandbox: off` or `none`). Like the calendar changes it asks in every mode but bypass and in a clean chat, and with no approval store it does not run; the card carries the level, folder, task, policy and reason, and says first when the chat had read outside text. The tool also refuses it without a marker the governance layer sets only after spending an approval of exactly that call. `docs/AGENT_SESSIONS.md`, "Starting a helper unsandboxed"
 - the owner's phone calendar: `calendar_update_event` and `calendar_delete_event`. Unlike the rest of
   this list they ask in every permission mode but bypass, and a clean chat is no exception
@@ -62,19 +62,38 @@ off everywhere.
   event and this change only. With no approval store they do not run. Creating an event
   (`calendar_create_event`) still asks only once the turn is tainted.
 
-A remote MCP server can say which of its tools only read, by setting `annotations.readOnlyHint`
-to `true` in its `tools/list` reply. HQ keeps that mark for each server (replaced every time the
-list is fetched, which happens when `<name>_discover` runs) and, with
-`governance.remote_mcp_ask: writes` (the default), lets those tools run without asking in the
-owner's own clean sessions only. Every other remote tool still asks: a tool with no mark, a mark
-of `false`, a mark that is not a plain `true`, a tool HQ has not seen listed yet, and a call that
-does not name its tool. The mark never applies to the claude.ai connector
-(`needs_owner_confirmation` in `crates/hq-mcp/src/gateway.rs`, which still asks for every remote
-tool and `<name>_discover` because its caller is remote), and never applies to a tainted session
-(`tainted_reason_for` in `crates/hq-agent/src/governance/tainted_calls.rs`, which asks in a chat
-and denies unattended). Set `remote_mcp_ask: all` (or `HQ_GOVERNANCE__REMOTE_MCP_ASK=all`) to ask
-for every remote tool. The mark comes from the server you configured, so only list servers you
-trust to label their tools honestly.
+### Connected tools
+
+A call to a remote MCP server (`<name>_call`) is judged by `hq_tool_api::connected`:
+
+| Kind | What it covers | In the owner's own chat |
+|------|----------------|-------------------------|
+| Looks | get, list, search, read, a service's own list of tools | runs |
+| Saves | folders, labels, moving, archiving, drafts, the owner's own tasks and pages | runs |
+| Acts | sending, sharing, commenting, inviting, deleting (to the trash too), forwarding rules, accounts, keys, spending, and whatever HQ cannot tell | asks |
+
+1. **The tool's name is read first.** Services often leave the label out, and some set it wrong: a
+   `sendEmail` labelled read-only still asks, and a `listTools` with no label runs.
+2. **The server's label decides only where the name does not** (`readOnlyHint: true`, or
+   `destructiveHint: false` for a save). It is kept from the last `<name>_discover`. A name with no verb
+   HQ knows and no label asks.
+3. **Then the arguments.** A tool that runs another (`executeTools`, `hq_call`) goes as far as the tool
+   named inside it. An `action` or `method` that deletes, a person named in a save (an assignee, a guest,
+   "@sam"), `send: true` and SQL that changes something all ask.
+
+Whether a page or a project is already shared with others cannot be told from a call, so a save there runs.
+
+A chat that has read outside text is no different (`remote_mcp_reason` in
+`crates/hq-agent/src/governance/tainted_calls.rs`): reading a mailbox is outside text, so asking for that
+alone would ask at every step. What a look or a save carries goes only to the service the owner signed in
+to. The exception is a web address the chat made up, given to a tool as a field of its own: that asks.
+On a turn with nobody to ask, after outside text, a look runs and a save does not.
+
+The card says what happens in words ("HQ wants to send an email in Zoho") with the call's own facts under
+it, and the exact call under Details. The claude.ai connector still asks for every remote tool
+(`needs_owner_confirmation` in `crates/hq-mcp/src/gateway.rs`), because its caller is remote. Set
+`remote_mcp_ask: all` (or `HQ_GOVERNANCE__REMOTE_MCP_ASK=all`) to ask for every call. The names and labels
+come from the server you configured, so only connect servers you trust.
 
 Reads never ask, and neither do notes and tasks, which the owner can undo from the vault and the
 task history.

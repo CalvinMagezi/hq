@@ -75,8 +75,12 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
                 Some(crate::harness_session::spawn_card::describe(args))
             }
         }
-        _ => crate::device_actions::always_ask_reason(tool, args)
-            .map(|d| format!("If approved, it {d}.")),
+        _ => hq_tool_api::connected::shown(tool, args)
+            .map(|c| format!("If approved, HQ will {}.", c.sentence))
+            .or_else(|| {
+                crate::device_actions::always_ask_reason(tool, args)
+                    .map(|d| format!("If approved, it {d}."))
+            }),
     }
 }
 
@@ -123,7 +127,9 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
             true,
         ),
         None => {
-            let (rows, whole) = generic_rows(args);
+            // A connected tool's own facts, not the wrapping HQ and the service put round them.
+            let facts = hq_tool_api::connected::shown(tool, args).map(|c| c.facts);
+            let (rows, whole) = generic_rows(facts.as_ref().unwrap_or(args));
             (rows, whole && !acts_on_stored_text(tool))
         }
     };
@@ -426,7 +432,10 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
                 crate::harness_session::spawn_card::title(args)
             });
         }
-        _ => return None,
+        _ => {
+            return hq_tool_api::connected::shown(tool, args)
+                .map(|c| format!("HQ wants to {}", c.sentence));
+        }
     };
     Some(format!("HQ wants to {sentence}"))
 }
