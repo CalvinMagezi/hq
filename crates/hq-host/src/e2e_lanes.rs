@@ -53,6 +53,8 @@ const MAX_PICTURE_B64: usize = 900 * 1024;
 const PROTOCOL: u64 = 1;
 /// Lanes one tester that is not HQ's own chat may have open, so it cannot take them all.
 const MAX_PER_HOLDER: usize = 3;
+/// The connections a chromium run can be tested over (`link.cjs`).
+const NETWORKS: [&str; 5] = ["online", "3g", "2g", "flaky", "offline"];
 /// Who holds a lane when the caller names nobody: HQ's own chat.
 const HQ: &str = "hq";
 /// What the Chromium worker may inherit: where node and the browser are, and nothing else.
@@ -64,6 +66,23 @@ const CHROMIUM_ENV: [&str; 6] = [
     "HQ_E2E_NO_SANDBOX",
     "ANDROID_ADB_SERVER_PORT",
 ];
+
+fn over_limit(meta: &Map<String, Value>) -> bool {
+    meta.get("data_limit_kb")
+        .and_then(Value::as_u64)
+        .is_some_and(|limit| meta.get("data_kb").and_then(Value::as_u64) > Some(limit))
+}
+
+/// Keeps the data a lane's reply says it has used, and marks the reply once it is over its limit.
+fn count_data(meta: &mut Map<String, Value>, reply: &mut Value) {
+    let Some(used) = reply["result"]["data_kb"].as_u64() else {
+        return;
+    };
+    meta.insert("data_kb".into(), json!(used));
+    if over_limit(meta) {
+        reply["result"]["over_data_limit"] = json!(true);
+    }
+}
 
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -463,15 +482,32 @@ impl Lanes {
             return Err(("unsupported", format!("there is no {engine} engine")));
         }
         let device = p.get("device").and_then(Value::as_str).unwrap_or("desktop");
-        if device != "desktop" && device != "phone" {
-            return Err(("unsupported", "device is desktop or phone".into()));
+        if !matches!(device, "desktop" | "phone" | "weak_phone") {
+            return Err((
+                "unsupported",
+                "device is desktop, phone or weak_phone".into(),
+            ));
         }
-        if device == "phone" && engine != "chromium" {
+        if device != "desktop" && engine != "chromium" {
             return Err((
                 "unsupported",
                 "a run as a phone needs the chromium engine".into(),
             ));
         }
+        let network = p.get("network").and_then(Value::as_str);
+        if let Some(n) = network {
+            if !NETWORKS.contains(&n) {
+                let list = NETWORKS.join(", ");
+                return Err(("unsupported", format!("network is one of {list}")));
+            }
+            if engine != "chromium" {
+                return Err((
+                    "unsupported",
+                    "testing a network needs the chromium engine".into(),
+                ));
+            }
+        }
+        let data_limit = p.get("data_limit_kb").and_then(Value::as_u64);
         let target = p.get("target").and_then(Value::as_str).unwrap_or("");
         let target = origin_of(target).ok_or((
             "bad_target",
@@ -601,6 +637,9 @@ impl Lanes {
         meta.insert("trace".into(), Value::Null);
         meta.insert("frame".into(), Value::Null);
         meta.insert("pane".into(), Value::Null);
+        meta.insert("network".into(), json!(network));
+        meta.insert("data_limit_kb".into(), json!(data_limit));
+        meta.insert("data_kb".into(), Value::Null);
         let mut lane = Lane {
             id: id.clone(),
             holder: holder.clone(),
@@ -624,6 +663,8 @@ impl Lanes {
             policy["services"] = json!(on("services"));
             policy["target"] = json!(target);
             policy["device"] = json!(device);
+            // A data limit is about a poor connection too, so the app's own copy of itself counts.
+            policy["network"] = json!(network.or(data_limit.map(|_| "online")));
         }
         let mut init = json!({ "op": "init", "policy": policy, "profiles": profiles });
         if let Some(phone) = &lane.phone {
@@ -651,7 +692,7 @@ impl Lanes {
         self.write_meta(&lane.meta);
         self.lock().insert(id.clone(), lane);
         Ok(
-            json!({ "lane": id, "engine": engine, "device": device, "target": target, "holder": holder, "profiles": reply["result"]["profiles"] }),
+            json!({ "lane": id, "engine": engine, "device": device, "network": network, "data_limit_kb": data_limit, "target": target, "holder": holder, "profiles": reply["result"]["profiles"] }),
         )
     }
 
@@ -672,11 +713,20 @@ impl Lanes {
             .to_string();
         if !matches!(
             op.as_str(),
-            "open" | "snapshot" | "diff" | "act" | "sign_in" | "screenshot" | "wait" | "log"
+            "open"
+                | "snapshot"
+                | "diff"
+                | "act"
+                | "sign_in"
+                | "screenshot"
+                | "wait"
+                | "log"
+                | "network"
         ) {
             return Err((
                 "bad_request",
-                "a lane takes open, snapshot, diff, act, sign_in, screenshot, wait or log".into(),
+                "a lane takes open, snapshot, diff, act, sign_in, screenshot, wait, log or network"
+                    .into(),
             ));
         }
         // The host chooses the request id; nothing but the op's own fields passes through.
@@ -691,11 +741,16 @@ impl Lanes {
             Ok(
                 json!({ "ok": false, "error": { "code": "unsupported", "message": "an ekyuma run cannot scroll to an element: ask without reference" } }),
             )
+        } else if op == "network" && lane.meta["engine"] == json!("ekyuma") {
+            Ok(
+                json!({ "ok": false, "error": { "code": "unsupported", "message": "testing a network needs a run on the chromium engine" } }),
+            )
         } else {
             lane.ask(&clean).map(fitted)
         };
         match result {
-            Ok(reply) => {
+            Ok(mut reply) => {
+                count_data(&mut lane.meta, &mut reply);
                 let done = lane.meta["steps_done"].as_u64().unwrap_or(0) + 1;
                 lane.set("steps_done", json!(done));
                 let step = match op.as_str() {
@@ -739,7 +794,7 @@ impl Lanes {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let state = match p.get("outcome").and_then(Value::as_str) {
+        let mut state = match p.get("outcome").and_then(Value::as_str) {
             Some("passed") => "passed",
             Some("failed") => "failed",
             _ => "stopped",
@@ -754,11 +809,28 @@ impl Lanes {
                 trace = json!(dir.to_string_lossy());
             }
         }
-        let _ = lane.ask(&json!({ "op": "close" }));
+        // The chromium worker says what the run used in all, pictures and late requests included.
+        if let Ok(mut last) = lane.ask(&json!({ "op": "close" })) {
+            count_data(&mut lane.meta, &mut last);
+        }
         lane.set("trace", trace.clone());
         let steps = lane.meta["steps_done"].clone();
+        let (data_kb, limit) = (
+            lane.meta["data_kb"].clone(),
+            lane.meta["data_limit_kb"].clone(),
+        );
+        // A run that used more mobile data than it was allowed did not pass, whatever else did.
+        let over = over_limit(&lane.meta);
+        if over && state == "passed" {
+            state = "failed";
+        }
         self.ended(lane, state);
-        Ok(json!({ "closed": id, "state": state, "steps": steps, "trace": trace }))
+        let mut out = json!({ "closed": id, "state": state, "steps": steps, "trace": trace, "data_kb": data_kb });
+        if over {
+            out["over_data_limit"] = json!(true);
+            out["data_limit_kb"] = limit;
+        }
+        Ok(out)
     }
 
     /// `e2e.list`: the caller's running lanes, as their files say. HQ's own chat sees them all.

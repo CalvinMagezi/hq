@@ -32,6 +32,8 @@ pub(crate) struct Run {
     pub addresses: Vec<String>,
     /// Pages may load what they are built on from other public addresses.
     pub services: bool,
+    /// A test of a poor connection: the app's service worker runs.
+    pub network: bool,
     pub logins: Vec<Meta>,
 }
 
@@ -52,6 +54,7 @@ impl Run {
             self.addresses.first().cloned().unwrap_or_default(),
             others.join(","),
             self.services.to_string(),
+            self.network.to_string(),
             logins.join(","),
             self.phone
                 .as_ref()
@@ -85,11 +88,14 @@ impl Run {
                 "HQ signs in with {labels} for it: neither it nor its model ever sees the password."
             ),
         };
-        let services = if self.services {
-            " The pages may load what they are built on from other public addresses."
+        let mut services = if self.services {
+            " The pages may load what they are built on from other public addresses.".to_string()
         } else {
-            ""
+            String::new()
         };
+        if self.network {
+            services.push_str(" It tests a poor connection, and the app may keep a copy of itself in the browser until the test ends.");
+        }
         let browser = self.phone.as_ref().map_or_else(
             || "The browser is not your own Chrome: it starts empty and keeps nothing.".to_string(),
             |p| card_line(&p.browser),

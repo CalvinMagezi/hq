@@ -47,6 +47,32 @@ on Chromium). It works on both engines, and a saved login is kept out of it:
 Pictures are kept as other browser screenshots are: owner-only, under `~/.hq/browser/shots`, removed
 after six hours. Looking at one taints the chat, like reading the page.
 
+## A bad connection and a weak phone
+
+For apps used where data is slow, costly or gone. All of it needs Chromium, and the card says what a
+run will do. A host too old for it says to update rather than testing under good conditions.
+
+- `start` with `network`: `online`, `3g` (400 ms round trip, 400 kbit/s down, 200 up), `2g` (800 ms,
+  100 down, 50 up), `flaky` (3g speed, and every fourth request is dropped) or `offline`. The speeds
+  are chosen to be plainly bad; they are not measurements of any carrier.
+- The `network` action changes it during the run, so a tester can load an app, cut the connection,
+  use it, and bring the connection back. A run not started with `network` cannot change it. Start on
+  `online` when the app has to load before it is cut off.
+- A network run lets the app's service worker run, so an app built to work offline can open with no
+  connection. Its requests are held to the run's addresses like any other. Other runs block service
+  workers, as before.
+- `data_limit_kb` says how much data the run may use. Replies carry `data_kb`, what has been sent and
+  received so far, so the difference between two replies is what a screen cost. A run over its limit
+  is marked `over_data_limit` and cannot finish as passed. The browser keeps no HTTP cache, so every
+  load counts as a first visit and a repeat visit reads higher than on a real phone. What a service
+  worker keeps and answers from is not counted again.
+- A connection that fails during `sign_in` answers `connection_failed`, and the login is not counted
+  as refused.
+- `device: weak_phone` is a 360 by 800 screen with the processor slowed six times.
+
+A page still loading after 45 s on a slow link answers `too_slow`; it goes on loading, so wait and
+look again.
+
 ## Testing a staging site
 
 Once, for a site with a sign-in:

@@ -45,6 +45,7 @@ fn key(args: &Value) -> String {
         engine_of(args),
         scripts_on(args),
         services_on(args),
+        network_run(args),
         logins
     ])
     .to_string()
