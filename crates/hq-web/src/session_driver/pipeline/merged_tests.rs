@@ -1,4 +1,4 @@
-use super::merged::take;
+use super::merged::{settle, take};
 use super::tests::*;
 use super::*;
 use hq_db::Database;
@@ -174,4 +174,84 @@ fn only_a_task_still_waiting_with_a_pull_request_hq_produced_is_a_candidate() {
         .with_conn(|c| hq_db::pr_tasks::initiative_progress(c, "in-1"))
         .unwrap();
     assert_eq!((open, total), (2, 3));
+}
+
+/// The pipeline reads its candidates from the stored links, which are kept as `owner/repo#n`.
+/// Feeding `take` a hand-built address hid that it could not read the stored form at all.
+#[tokio::test]
+async fn a_stored_link_is_read_as_the_pull_request_it_names() {
+    let (db, _card) = world();
+    let task = ready_task(&db, "tk-1", "First slice");
+    with_pr(&db, &task);
+    let stored = db
+        .with_conn(|c| hq_db::pr_tasks::open_pr_tasks(c, 14, 10))
+        .unwrap();
+    assert_eq!(stored[0].pr_url, "example/repo#7");
+    let ops = ops(&db, "MERGED");
+    assert!(take(&ctx(&db, &ops, 3), &stored[0]).await.is_some());
+    assert_eq!(status_of(&db, &task), t::STATUS_COMPLETE);
+}
+
+#[tokio::test]
+async fn a_merge_no_chat_follows_still_marks_the_task_done() {
+    let (db, _card) = world();
+    let task = ready_task(&db, "tk-1", "Fix the changelog order");
+    new_task(&db, "tk-2", "Something else");
+    let candidate = with_pr(&db, &task);
+    let candidate = OpenPrTask {
+        pr_url: "example/repo#7".into(),
+        ..candidate
+    };
+    let open = ops(&db, "OPEN");
+    assert!(!settle(&db, &open, &candidate).await);
+    let merged = ops(&db, "MERGED");
+    assert!(settle(&db, &merged, &candidate).await);
+    assert_eq!(status_of(&db, &task), t::STATUS_COMPLETE);
+    assert!(merged.calls_to(SPAWN_TOOL).is_empty());
+}
+
+#[tokio::test]
+async fn a_merge_does_not_settle_a_task_with_newer_work_or_a_link_added_by_hand() {
+    let (db, _card) = world();
+    let link = |task: &Task, kind: &str, reference: &str, label: &str, by: &str| {
+        db.with_conn(|c| {
+            t::add_task_link(
+                c,
+                &task.id,
+                kind,
+                reference,
+                label,
+                Some(t::DIRECTION_PRODUCED),
+                by,
+            )
+        })
+        .unwrap();
+    };
+    let moved_on = ready_task(&db, "tk-1", "Has a second branch");
+    link(
+        &moved_on,
+        t::LINK_PR,
+        PR_URL,
+        "branch hq/first",
+        "hq-finish-record",
+    );
+    link(
+        &moved_on,
+        t::LINK_COMMIT,
+        "6f8570189029a7e47577b9fa1334b6c2bdc6048d",
+        "branch hq/second",
+        "hq-finish-record",
+    );
+    let by_hand = ready_task(&db, "tk-2", "Linked by a helper");
+    link(&by_hand, t::LINK_PR, PR_URL, "branch hq/first", "a-helper");
+
+    let merged = ops(&db, "MERGED");
+    for task in [&moved_on, &by_hand] {
+        let candidate = OpenPrTask {
+            task_id: task.id.clone(),
+            pr_url: "example/repo#7".into(),
+        };
+        assert!(!settle(&db, &merged, &candidate).await);
+        assert_eq!(status_of(&db, task), t::STATUS_READY_FOR_REVIEW);
+    }
 }

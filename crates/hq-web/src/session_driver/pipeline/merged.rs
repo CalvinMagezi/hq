@@ -8,8 +8,12 @@
 //! The merge itself is still the owner's. A merged pull request is the evidence here: it passed
 //! an independent review and CI, and the owner (or their rule) merged it. A closed pull request is
 //! left alone. Nothing is started without an active job card; the digest says what is ready.
+//!
+//! A pull request no open chat watches has nobody to tell and nothing to start. Its task is still
+//! marked done, quietly, when a merge alone is enough to say so ([`pr_tasks::merge_settles`]).
 
 use super::*;
+use hq_core::merge_check::parse_pr_ref;
 use hq_db::pr_tasks;
 use std::collections::HashMap;
 
@@ -20,60 +24,34 @@ const CANDIDATES: usize = 20;
 const READS_PER_PASS: usize = 4;
 /// A pull request that was read and is still open is not read again for this long.
 const REREAD_SECS: i64 = 300;
+/// The same with no chat waiting on the answer.
+const QUIET_REREAD_SECS: i64 = 3600;
 /// The author of the comment a merged task gets.
 const AUTHOR: &str = "hq-pipeline";
 
-static CHECKED: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
+/// When each pull request may be read again.
+static NOT_BEFORE: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
 
 fn recently_read(key: &str, now: i64) -> bool {
-    CHECKED
+    NOT_BEFORE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .and_then(|m| m.get(key))
-        .is_some_and(|at| now - *at < REREAD_SECS)
+        .is_some_and(|until| now < *until)
 }
 
-fn note_read(key: &str, now: i64) {
-    let mut guard = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+fn note_read(key: &str, now: i64, wait: i64) {
+    let mut guard = NOT_BEFORE.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(HashMap::new);
-    map.retain(|_, at| now - *at < REREAD_SECS);
-    map.insert(key.to_string(), now);
+    map.retain(|_, until| now < *until);
+    map.insert(key.to_string(), now + wait);
 }
 
 /// The merged pull request completes its task, then the next slice starts. `None` while it is
-/// open, closed, unreadable or not one HQ is watching for a chat.
+/// open, closed, unreadable or not one HQ can name.
 pub(super) async fn take(ctx: &Ctx<'_>, candidate: &pr_tasks::OpenPrTask) -> Option<Outcome> {
-    let (repo, number) = parse_pr_url(&candidate.pr_url)?;
-    let state = ctx
-        .ops
-        .pr_state(watch_host(ctx, &repo, number).as_deref(), &repo, number)
-        .await?;
-    if state != "MERGED" {
-        return None;
-    }
-    let task = ctx
-        .db
-        .with_conn(|c| t::get_task(c, &candidate.task_id))
-        .ok()
-        .flatten()?;
-    let pr = format!("{repo}#{number}");
-    let comment = format!(
-        "{pr} was merged. HQ completed this slice: its pull request passed an independent review and CI before it was merged."
-    );
-    set_task_status(ctx, &task, t::STATUS_COMPLETE, None);
-    let done = ctx
-        .db
-        .with_conn(|c| t::get_task(c, &task.id))
-        .ok()
-        .flatten()
-        .is_some_and(|t| t.status == t::STATUS_COMPLETE);
-    if !done {
-        return None;
-    }
-    let _ = ctx
-        .db
-        .with_conn(|c| t::add_comment(c, &task.id, AUTHOR, &comment, None));
+    let (task, pr) = complete_if_merged(ctx.db, ctx.ops, candidate, "this slice").await?;
     let mut out = Outcome::line(format!(
         "{} merged ({pr}); the slice is complete.",
         task.display_id
@@ -86,8 +64,63 @@ pub(super) async fn take(ctx: &Ctx<'_>, candidate: &pr_tasks::OpenPrTask) -> Opt
     Some(out)
 }
 
-fn watch_host(ctx: &Ctx<'_>, repo: &str, number: u64) -> Option<String> {
-    pr_watches::latest_for(ctx.db, repo, number)
+/// The same merge with no chat behind it: the task is marked done, and nothing is started or said.
+pub(super) async fn settle(
+    db: &hq_db::Database,
+    ops: &dyn Ops,
+    candidate: &pr_tasks::OpenPrTask,
+) -> bool {
+    settles(db, candidate)
+        && complete_if_merged(db, ops, candidate, "this task")
+            .await
+            .is_some()
+}
+
+fn settles(db: &hq_db::Database, candidate: &pr_tasks::OpenPrTask) -> bool {
+    db.with_conn(|c| pr_tasks::merge_settles(c, &candidate.task_id, &candidate.pr_url))
+        .unwrap_or(false)
+}
+
+/// Marks the task done when its pull request is merged, with a comment saying why.
+async fn complete_if_merged(
+    db: &hq_db::Database,
+    ops: &dyn Ops,
+    candidate: &pr_tasks::OpenPrTask,
+    what: &str,
+) -> Option<(Task, String)> {
+    let (repo, number) = parse_pr_ref(&candidate.pr_url)?;
+    let state = ops
+        .pr_state(watch_host(db, &repo, number).as_deref(), &repo, number)
+        .await?;
+    if state != "MERGED" {
+        return None;
+    }
+    let pr = format!("{repo}#{number}");
+    let comment = format!(
+        "{pr} was merged, so HQ marked {what} done. Reopen it if something is left to check."
+    );
+    let done = db.with_conn(|c| {
+        let patch = t::TaskPatch {
+            status: Some(t::STATUS_COMPLETE.to_string()),
+            ..t::TaskPatch::default()
+        };
+        t::update_task(c, &candidate.task_id, &patch, None)?;
+        t::get_task(c, &candidate.task_id)
+    });
+    let task = match done {
+        Ok(Some(task)) if task.status == t::STATUS_COMPLETE => task,
+        Ok(_) => return None,
+        Err(e) => {
+            tracing::warn!(task = %candidate.task_id, error = %e, "pipeline: could not complete the task");
+            return None;
+        }
+    };
+    let _ = db.with_conn(|c| t::add_comment(c, &task.id, AUTHOR, &comment, None));
+    Some((task, pr))
+}
+
+fn watch_host(db: &hq_db::Database, repo: &str, number: u64) -> Option<String> {
+    pr_watches::latest_for(db, repo, number)
         .ok()
         .flatten()
         .and_then(|w| w.host)
@@ -151,18 +184,16 @@ pub(crate) async fn sweep(state: &Arc<WsState>, cfg: &hq_core::config::AgentHost
         .unwrap_or_default();
     let mut reads = 0;
     for candidate in candidates {
-        let Some((repo, number)) = parse_pr_url(&candidate.pr_url) else {
+        let Some((repo, number)) = parse_pr_ref(&candidate.pr_url) else {
             continue;
         };
-        // Only a pull request a chat watches has someone to tell and a computer to read it with.
-        let Some(thread) = pr_watches::latest_for(&state.db, &repo, number)
+        // An open chat that watches it has someone to tell and a next slice to start.
+        let thread = pr_watches::latest_for(&state.db, &repo, number)
             .ok()
             .flatten()
             .and_then(|w| w.owner_thread)
-        else {
-            continue;
-        };
-        if !chat_is_open(state, &thread) {
+            .filter(|thread| chat_is_open(state, thread));
+        if thread.is_none() && !settles(&state.db, &candidate) {
             continue;
         }
         let now = chrono::Utc::now().timestamp();
@@ -170,18 +201,26 @@ pub(crate) async fn sweep(state: &Arc<WsState>, cfg: &hq_core::config::AgentHost
         if recently_read(&key, now) {
             continue;
         }
-        note_read(&key, now);
+        let wait = thread.as_ref().map_or(QUIET_REREAD_SECS, |_| REREAD_SECS);
+        note_read(&key, now, wait);
         reads += 1;
-        let ctx = Ctx {
-            db: &state.db,
-            ops: &ops,
-            thread: &thread,
-            now,
-            cap: cfg.driven_session_cap(),
-            allowed_repos: &allowed_repos,
-        };
-        if let Some(out) = take(&ctx, &candidate).await {
-            deliver(state, &thread, &candidate.task_id, out);
+        match thread {
+            Some(thread) => {
+                let ctx = Ctx {
+                    db: &state.db,
+                    ops: &ops,
+                    thread: &thread,
+                    now,
+                    cap: cfg.driven_session_cap(),
+                    allowed_repos: &allowed_repos,
+                };
+                if let Some(out) = take(&ctx, &candidate).await {
+                    deliver(state, &thread, &candidate.task_id, out);
+                }
+            }
+            None => {
+                settle(&state.db, &ops, &candidate).await;
+            }
         }
         if reads >= READS_PER_PASS {
             break;
