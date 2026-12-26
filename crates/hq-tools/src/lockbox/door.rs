@@ -13,7 +13,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::actors::{self, Kind};
-use hq_db::{Database, approval_requests, value_items};
+use hq_db::approval_requests::{self, PlainLine};
+use hq_db::{Database, value_items};
 use hq_lockbox::{Access, Lockbox, LockboxError, Meta, Opened, Who};
 use serde_json::Value;
 use value_items::RequestState;
@@ -231,7 +232,14 @@ pub fn ask(
                 Access::Read => format!("Let {who} use {}?", item.label),
                 _ => format!("Let {who} save in {}?", item.label),
             };
-            file(db, who, key, title, words(who, item, access))
+            file(
+                db,
+                who,
+                key,
+                title,
+                words(who, item, access),
+                line(who, item, access),
+            )
         }
     }
 }
@@ -266,14 +274,21 @@ fn spend(db: &Database, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Puts one card in front of the owner.
-fn file(db: &Database, who: &Who, key: String, title: String, body: String) -> Result<Answer> {
+/// Puts one card in front of the owner, with the one line of it a phone's notice shows.
+fn file(
+    db: &Database,
+    who: &Who,
+    key: String,
+    title: String,
+    body: String,
+    line: PlainLine,
+) -> Result<Answer> {
     if value_items::count_waiting_with_prefix(db, &prefix(who))? >= MAX_WAITING_PER_CALLER {
         bail!("{MAX_WAITING_PER_CALLER} requests from {who} already wait for the owner");
     }
     let mut card = ValueItem::new(SOURCE, ValueKind::ActionNeeded, title, body).with_dedup_key(key);
     card.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(REQUEST_TTL_HOURS));
-    approval_requests::file(db, &card)?;
+    approval_requests::file_with_line(db, &card, &line)?;
     Ok(Answer::Waiting)
 }
 
@@ -299,6 +314,53 @@ fn words(who: &Who, item: &Meta, access: Access) -> String {
         item.label,
         item.origins.join(", ")
     )
+}
+
+/// The card for [`words`] in one line. It lasts, so a yes is given with the card open.
+fn line(who: &Who, item: &Meta, access: Access) -> PlainLine {
+    let may = match access {
+        Access::Off | Access::Read => "to read only",
+        Access::Change | Access::Act if levels::is_tool(item) => {
+            "to read, and to add or edit things there, which others see where a place is shared"
+        }
+        Access::Change | Access::Act => "to read and save private things",
+    };
+    PlainLine {
+        text: opening(&format!(
+            "{who} asks to use \"{}\" on {}, {may}. It never gets the key. This lasts until you \
+             take it back.",
+            item.label,
+            hosts(&item.origins)
+        )),
+        may_allow: false,
+    }
+}
+
+/// A line starts with a capital, whoever it names.
+fn opening(line: &str) -> String {
+    let mut chars = line.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// Sites as a line names them. https is what HQ sends over, so only another scheme is worth saying.
+fn hosts(sites: &[String]) -> String {
+    let said: Vec<&str> = sites
+        .iter()
+        .map(|s| s.strip_prefix("https://").unwrap_or(s))
+        .collect();
+    said.join(", ")
+}
+
+/// A path inside a home folder, written the short way.
+fn from_home(path: &str) -> String {
+    let inside = path
+        .strip_prefix("/Users/")
+        .or_else(|| path.strip_prefix("/home/"))
+        .and_then(|rest| rest.split_once('/'));
+    inside.map_or_else(|| path.to_string(), |(_, rest)| format!("~/{rest}"))
 }
 
 pub(crate) mod chrome;

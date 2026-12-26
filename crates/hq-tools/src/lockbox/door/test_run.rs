@@ -81,6 +81,28 @@ impl Run {
         labels.join(" and ")
     }
 
+    /// What the yes covers, in one line. It runs out by itself, so it may be given from a notice.
+    fn line(&self, who: &Who) -> PlainLine {
+        let login = match self.labels().as_str() {
+            "" => "with no saved login".to_string(),
+            labels => format!("signed in with {labels}, which it never sees"),
+        };
+        let services = if self.services {
+            " Its pages may load from other public addresses."
+        } else {
+            ""
+        };
+        PlainLine {
+            text: opening(&format!(
+                "{who} asks to test {} in a test browser on {}, {login}. Not your Chrome.{services} \
+                 A yes covers this test for {REQUEST_TTL_HOURS} hours.",
+                hosts(&self.addresses),
+                self.computer
+            )),
+            may_allow: true,
+        }
+    }
+
     fn words(&self, who: &Who) -> String {
         let login = match self.labels().as_str() {
             "" => "It has no saved login, so it cannot sign in.".to_string(),
@@ -116,7 +138,7 @@ pub(crate) fn ask(db: &Database, who: &Who, run: &Run) -> Result<Answer> {
     let key = run.key(who);
     match standing(db, &key)? {
         Some(answer) => Ok(answer),
-        None => file(db, who, key, run.title(who), run.words(who)),
+        None => file(db, who, key, run.title(who), run.words(who), run.line(who)),
     }
 }
 

@@ -9,6 +9,9 @@
 //! it stands now, so a stale notice or an edited app cannot allow what HQ would not have offered. Declining is
 //! never held back.
 //!
+//! A request that has no tool row can still be judged when the code that raised it wrote its own one
+//! line of the whole of it (`hq_db::approval_requests::PlainLine`), as the Lockbox does.
+//!
 //! `reach` is absent for what is not a plain approval (a helper's question, a sandbox grant, a sign-in, a
 //! pairing): those keep the rules of the screen that shows them.
 
@@ -23,6 +26,11 @@ use crate::notifications_api::{NotificationItem, NotificationState, scan_value_r
 /// The source of an approval a claude.ai connection raised (`oauth::guard`): no tool row, the whole
 /// request in its text.
 const CONNECTOR_SOURCE: &str = "mcp-connector";
+
+/// Keys of an item's metadata that carry its own plain line, and that a yes may be given away from the
+/// card. Set from the stored row only.
+pub(crate) const PLAIN_LINE: &str = "notice_line";
+pub(crate) const MAY_ALLOW: &str = "notice_may_allow";
 
 /// A place an approval can be answered from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +127,8 @@ struct Facts {
     loses: bool,
     /// HQ's own plain line of the whole request, when there is one.
     line: Option<String>,
+    /// False for a yes that lasts or cannot be undone: it is given with the card open.
+    away_ok: bool,
     lock_ok: bool,
     wrist_ok: bool,
     age_secs: i64,
@@ -204,6 +214,7 @@ fn facts_of(item: &NotificationItem, now: DateTime<Utc>) -> Option<Facts> {
             tainted: flag(a, "tainted"),
             loses: flag(a, "loses"),
             line: tool_line(item, a),
+            away_ok: true,
             lock_ok: words
                 .and_then(|n| n.get("lock"))
                 .and_then(|l| l.get("allow"))
@@ -227,6 +238,21 @@ fn facts_of(item: &NotificationItem, now: DateTime<Utc>) -> Option<Facts> {
             tainted: false,
             loses: false,
             line,
+            away_ok: true,
+            lock_ok: false,
+            wrist_ok: false,
+            age_secs,
+        });
+    }
+    if let Some(line) = item.metadata.extra.get(PLAIN_LINE) {
+        // It names logins and keys: never from a locked phone, a watch or a general notice.
+        return Some(Facts {
+            tier: "R2".into(),
+            read_first: false,
+            tainted: false,
+            loses: false,
+            line: Some(line.clone()),
+            away_ok: item.metadata.extra.contains_key(MAY_ALLOW),
             lock_ok: false,
             wrist_ok: false,
             age_secs,
@@ -281,7 +307,7 @@ fn rule(surface: Surface, f: &Facts) -> Reach {
                 (Some(line), Some(room)) => line.chars().count() <= room,
                 _ => false,
             };
-            if f.read_first || !whole {
+            if f.read_first || !whole || !f.away_ok {
                 Reach::Decline
             } else {
                 Reach::Allow

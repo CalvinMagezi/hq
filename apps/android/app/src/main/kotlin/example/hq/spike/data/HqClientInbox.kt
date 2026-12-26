@@ -18,17 +18,20 @@ suspend fun HqClient.restoreNotification(id: String) { send(authed("/api/notific
 suspend fun HqClient.restoreBudgets(limits: JSONObject) { send(authed("/api/budgets").put(json(limits)).build()) { } }
 
 /** The inbox, newest first. [state] is pending, approved, dismissed, resolved or history; null for all. */
-suspend fun HqClient.notifications(state: String?, limit: Int = 50): HqClient.InboxList =
-    send(authed("/api/notifications?limit=$limit" + (state?.let { "&state=$it" } ?: "")).build()) { text ->
-        val o = JSONObject(text)
-        HqClient.InboxList(
-            o.optJSONArray("notifications").objects().map(::inboxItem),
-            o.optInt("unread_count", 0), o.optInt("pending_approvals_count", 0),
-            if (o.has("needs_you_owner_only")) o.optInt("needs_you_owner_only") else null,
-            if (o.has("needs_you_helpers")) o.optInt("needs_you_helpers") else null,
-            o.optInt("expired_count", 0),
-        )
-    }
+suspend fun HqClient.notifications(state: String?, limit: Int = 50, keep: (String) -> Unit = {}): HqClient.InboxList =
+    send(authed("/api/notifications?limit=$limit" + (state?.let { "&state=$it" } ?: "")).build()) { text -> inboxList(text).also { keep(text) } }
+
+/** A notifications reply as HQ sends it. */
+internal fun inboxList(text: String): HqClient.InboxList {
+    val o = JSONObject(text)
+    return HqClient.InboxList(
+        o.optJSONArray("notifications").objects().map(::inboxItem),
+        o.optInt("unread_count", 0), o.optInt("pending_approvals_count", 0),
+        if (o.has("needs_you_owner_only")) o.optInt("needs_you_owner_only") else null,
+        if (o.has("needs_you_helpers")) o.optInt("needs_you_helpers") else null,
+        o.optInt("expired_count", 0),
+    )
+}
 
 /** One item of the inbox as HQ sends it. */
 internal fun inboxItem(n: JSONObject): HqClient.InboxItem {

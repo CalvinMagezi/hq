@@ -9,7 +9,7 @@ import example.hq.spike.capture.TaskLine
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
-import example.hq.spike.data.helpers
+import example.hq.spike.data.runningHelpers
 import example.hq.spike.data.inProgress
 import example.hq.spike.data.LaneReport
 import example.hq.spike.data.laneQuotas
@@ -74,6 +74,8 @@ object HqStateFeed {
         if (!wanted(c)) return
         HqStateStore.update(c) {
             it.copy(
+                // These come from a read that HQ just answered, so HQ is reachable whatever the other reads did.
+                bridge = HqState.Bridge.Linked,
                 approvals = count,
                 newestApproval = newest,
                 approvalItems = approvalItems(items),
@@ -99,33 +101,41 @@ object HqStateFeed {
         lastAt = now
         wantedGap = EVERY_MS
         val client = HqServices.get(c.applicationContext).background
-        try {
-            // Side by side, so the launcher waits for the slowest answer and not for all of them in turn.
-            val facts = runBlocking {
-                val helpers = async { client.helpers() }
-                val tasks = async { client.inProgress(TASK_ROWS) }
-                val quotas = async { runCatching { client.laneQuotas() }.getOrNull() }
-                val notes = async { runCatching { recentNotes(client.vaultSignals().recent) }.getOrNull() }
-                Facts(helpers.await(), tasks.await(), quotas.await(), notes.await())
-            }
-            val rows = facts.helpers.filter { !it.archived && it.alive != false }
-            val (top, total) = facts.tasks
-            val events = nextCalendarEvents(AndroidCalendarReader(c.applicationContext))
-            HqStateStore.update(c) {
-                it.copy(
-                    bridge = HqState.Bridge.Linked,
-                    agents = rows.map { r ->
-                        HqState.AgentFact(r.id, r.label, r.harness, HqState.agentState(r.agentStatus), r.taskTitle, laneQuotaLabel(facts.quotas, r.harness))
-                    },
-                    tasksRunning = total,
-                    activeTitle = top.firstOrNull()?.title,
-                    recentNotes = facts.notes ?: it.recentNotes,
-                    calendarEvents = events,
-                )
-            }
-        } catch (e: HqUnavailable) {
-            HqStateStore.update(c) { it.copy(bridge = HqState.Bridge.Offline) }
+        // Side by side, so the launcher waits for the slowest answer and not for all of them in turn.
+        val facts = runBlocking {
+            val helpers = async { answered { client.runningHelpers() } }
+            val tasks = async { answered { client.inProgress(TASK_ROWS) } }
+            val quotas = async { runCatching { client.laneQuotas() }.getOrNull() }
+            val notes = async { runCatching { recentNotes(client.vaultSignals().recent) }.getOrNull() }
+            Facts(helpers.await(), tasks.await(), quotas.await(), notes.await())
         }
+        val events = nextCalendarEvents(AndroidCalendarReader(c.applicationContext))
+        HqStateStore.update(c) { merged(it, facts, events) }
+    }
+
+    private suspend fun <T> answered(read: suspend () -> T): T? = try {
+        read()
+    } catch (e: HqUnavailable) {
+        null
+    }
+
+    /**
+     * What the launcher is told after one read. Each list fails on its own and keeps what was read before: one slow
+     * list must not make the launcher call HQ unreachable and hide the approvals. Offline is for when neither answered.
+     */
+    internal fun merged(prev: HqState, facts: Facts, events: List<HqState.CalendarEvent>): HqState {
+        if (facts.helpers == null && facts.tasks == null) return prev.copy(bridge = HqState.Bridge.Offline)
+        val agents = facts.helpers?.filter { !it.archived && it.alive != false }?.map { r ->
+            HqState.AgentFact(r.id, r.label, r.harness, HqState.agentState(r.agentStatus), r.taskTitle, laneQuotaLabel(facts.quotas, r.harness))
+        }
+        return prev.copy(
+            bridge = HqState.Bridge.Linked,
+            agents = agents ?: prev.agents,
+            tasksRunning = facts.tasks?.second ?: prev.tasksRunning,
+            activeTitle = if (facts.tasks == null) prev.activeTitle else facts.tasks.first.firstOrNull()?.title,
+            recentNotes = facts.notes ?: prev.recentNotes,
+            calendarEvents = events,
+        )
     }
 
     /** Refreshes now, for a permission answer that just changed what waits. */
@@ -159,9 +169,9 @@ object HqStateFeed {
     /** Whether the HQ launcher is installed, so Settings shows its switch. */
     fun launcherInstalled(c: Context): Boolean = wanted(c)
 
-    private class Facts(
-        val helpers: List<HqClient.HelperRow>,
-        val tasks: Pair<List<TaskLine>, Int>,
+    internal class Facts(
+        val helpers: List<HqClient.HelperRow>?,
+        val tasks: Pair<List<TaskLine>, Int>?,
         val quotas: LaneReport?,
         val notes: List<HqState.RecentNote>?,
     )

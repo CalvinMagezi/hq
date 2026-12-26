@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import example.hq.spike.NotifAccess
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.InboxCache
 import example.hq.spike.data.pollWhileShown
 import example.hq.spike.data.readWhenMoved
 import example.hq.spike.data.StoredMessage
@@ -206,6 +207,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     private var frozen = false
     private val bringing = BringBackGuard()
     private val reads = ReadOrder()
+    private val answered = AnsweredCards()
 
     val actions = InboxActions(
         onRefresh = { viewModelScope.launch { refresh() } }, onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onAllowRule = { answer(it, allow = true, action = InboxWords.ALLOW_RULE_ACTION) }, onNotNow = { answer(it, allow = false) },
@@ -223,6 +225,10 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
+        // What waited at the last read shows at once; the read below replaces it.
+        InboxCache.load(app)?.let { kept ->
+            _state.update { it.copy(needs = inboxLists(kept.items, emptyList()).needs, ownerOnlyCount = kept.needsOwnerOnly) }
+        }
         // The socket says when something waiting moved, so a card shows with its notice. The timer is the fallback: with no
         // socket it reads every beat, with one only once a minute has passed without a read.
         viewModelScope.launch {
@@ -275,28 +281,33 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             // An HQ without the route (older build) says so: no requests. A link that failed says nothing, and the card stays with what was typed into it.
             val secretsRead = async { try { client.pendingSecrets() } catch (e: HqUnavailable) { secretsAfter(e, _state.value.secrets) } }
             if (_state.value.tab == InboxTab.Done) launch { loadSites() }
-            val pending = try { client.notifications("pending", PENDING_LIMIT) } catch (e: HqUnavailable) { null }
+            val pending = try { client.notifications("pending", PENDING_LIMIT, keep = { InboxCache.save(getApplication(), it) }) } catch (e: HqUnavailable) { null }
             if (frozen) return@coroutineScope
             if (pending == null) {
                 if (reads.lands(turn)) _state.update { it.copy(loaded = true, offline = true) }
                 return@coroutineScope
             }
+            // The waiting cards show as soon as their own list is here: history is longer, and only Done and the counts below need it.
+            val waiting = inboxLists(pending.items, emptyList())
+            val needs = withGrantDetails(withDeviceNames(waiting.needs))
+            if (frozen || !reads.lands(turn)) return@coroutineScope
+            val leaving = queue.pending + answered.ids
+            val shown = needs.filter { n -> !leaving.containsAll(n.ids) }
+            _state.update { it.copy(loaded = true, offline = false, needs = shown, updates = waiting.updates.filter { u -> !leaving.containsAll(u.ids) }, details = it.details?.let { d -> shown.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
             val history = historyRead.await()
             if (frozen) return@coroutineScope
-            val lists = inboxLists(pending.items, history?.items.orEmpty()).let { l -> InboxLists(withGrantDetails(withDeviceNames(l.needs)), l.updates, l.done) }
-            val starters = if (lists.needs.any { it.kind == CardKind.SandboxGrant }) {
+            val starters = if (needs.any { it.kind == CardKind.SandboxGrant }) {
                 try { client.sandboxGrantStarters() } catch (e: HqUnavailable) { _state.value.sandboxStarters }
             } else {
                 _state.value.sandboxStarters
             }
             // Asked only when two or more pieces of finished work wait; an HQ without the route has none to offer.
-            val handoffsSafe = if (lists.needs.count { it.sourceTask == HandoffDesk.SOURCE } < HandoffDesk.MIN) 0 else
-                try { HandoffDesk.safeCount(client.handoffs(), lists.needs) } catch (e: HqUnavailable) { 0 }
+            val handoffsSafe = if (needs.count { it.sourceTask == HandoffDesk.SOURCE } < HandoffDesk.MIN) 0 else
+                try { HandoffDesk.safeCount(client.handoffs(), needs) } catch (e: HqUnavailable) { 0 }
             val secrets = secretsRead.await()
             if (!reads.lands(turn)) return@coroutineScope
-            val leaving = queue.pending
             // A poll that began before an answer landed must not bring its card back beside the receipt.
-            _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, loaded = true, offline = false, needs = lists.needs.filter { n -> !leaving.containsAll(n.ids) }, updates = lists.updates.filter { u -> !leaving.containsAll(u.ids) }, done = lists.done, handoffsSafe = handoffsSafe, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
+            _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, done = inboxLists(pending.items, history?.items.orEmpty()).done, handoffsSafe = handoffsSafe, sandboxStarters = starters) }
         }
     }
 
@@ -418,10 +429,14 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         readAgain()
     }
 
-    /** Runs one notification answer with shared in-flight guard, 409 handling and failure reporting. */
-    private fun submitAnswer(card: InboxCard, run: suspend () -> Unit) {
+    /**
+     * Runs one notification answer with shared in-flight guard, 409 handling and failure reporting. With [leavesAtOnce]
+     * the card goes with the tap rather than with HQ's reply, and comes back, saying why, if HQ did not take the answer.
+     */
+    private fun submitAnswer(card: InboxCard, leavesAtOnce: Boolean = false, run: suspend () -> Unit) {
         if (_state.value.answering[card.id] == Answer.Sending) return
-        _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending)) }
+        val kept = if (leavesAtOnce) answered.take(_state.value.needs, card) else _state.value.needs
+        _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending), needs = kept, details = if (leavesAtOnce) null else it.details) }
         viewModelScope.launch {
             try {
                 run()
@@ -433,18 +448,28 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine(said)) }
                         readAgain()
                     }
-                    e.status == HqClient.HTTP_BAD_REQUEST && !e.serverMessage.isNullOrBlank() -> {
-                        _state.update { it.copy(answering = it.answering + (card.id to Answer.Failed(e.serverMessage))) }
-                    }
-                    else -> {
-                        _state.update { it.copy(answering = it.answering + (card.id to Answer.Failed("Couldn't send your answer. HQ didn't answer in time. It may be restarting."))) }
-                    }
+                    e.status == HqClient.HTTP_BAD_REQUEST && !e.serverMessage.isNullOrBlank() -> failed(card, e.serverMessage)
+                    else -> failed(card, "Couldn't send your answer. HQ didn't answer in time. It may be restarting.")
                 }
+            } finally {
+                answered.done(card)
             }
         }
     }
 
-    private fun answerSandboxGrant(card: InboxCard, choice: SandboxGrantAnswer) = submitAnswer(card) {
+    /** Says why on the card. One that left with the tap is put back where it was, and the reason is also said over the screen. */
+    private fun failed(card: InboxCard, reason: String) {
+        val back = answered.putBack(_state.value.needs, card)
+        _state.update {
+            it.copy(
+                answering = it.answering + (card.id to Answer.Failed(reason)),
+                needs = back ?: it.needs,
+                line = if (back != null) InboxLine(reason) else it.line,
+            )
+        }
+    }
+
+    private fun answerSandboxGrant(card: InboxCard, choice: SandboxGrantAnswer) = submitAnswer(card, leavesAtOnce = true) {
         client.answerNotification(card.id, choice.action, choice.starter)
         _state.update {
             it.copy(
@@ -521,7 +546,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun answer(card: InboxCard, allow: Boolean, action: String? = null) = submitAnswer(card) {
+    private fun answer(card: InboxCard, allow: Boolean, action: String? = null) = submitAnswer(card, leavesAtOnce = true) {
         if (card.dialog != null) {
             // The server answers the dialog it read, and refuses one that moved on (409, handled by submitAnswer).
             client.answerDialog(card.id, if (allow) "approve" else "decline")
@@ -580,7 +605,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         val screen = client.helperScreen(card.sessionId!!, CHECK_LINES)
         val check = HelperWords.checkAnswer(HelperWords.blocked(card.excerpt), screen.lines, key, screen.live)
         if (check != AnswerCheck.Ok) {
-            _state.update { it.copy(answering = it.answering + (card.id to Answer.Failed(HelperWords.checkWords(example.hq.spike.ui.shell.Words.of(getApplication<Application>()), check)))) }
+            failed(card, HelperWords.checkWords(example.hq.spike.ui.shell.Words.of(getApplication<Application>()), check))
             readAgain()
             return false
         }
@@ -588,7 +613,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             client.sendSessionKeys(card.sessionId, listOf(key))
         } catch (e: HqUnavailable) {
             if (e.message?.contains("HTTP 409") != true) throw e
-            _state.update { it.copy(answering = it.answering + (card.id to Answer.Failed("That helper is no longer running."))) }
+            failed(card, "That helper is no longer running.")
             return false
         }
         return true

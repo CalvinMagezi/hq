@@ -59,6 +59,14 @@ class HomeStateFactsTest {
         assertTrue(rows.all { it.summary.length <= APPROVAL_SUMMARY_MAX })
     }
 
+    @Test fun aCutOffRequestHqDidNotJudgeMayOnlyBeRefusedFromHome() {
+        val long = approvalItem(inbox("val_long", "Publish a branch?", description = "Publishes " + "a very long branch name ".repeat(6), source = "session-publish"))!!
+        assertTrue(long.summary.endsWith("…"))
+        assertEquals("decline", long.reach)
+        val short = approvalItem(inbox("val_short", "Publish a branch?", source = "session-publish"))!!
+        assertNull(short.reach)
+    }
+
     @Test fun approvalSummariesTruncateAtEightyCharactersAndRoutesAreDistinct() {
         val longQuestion = "Please let me rewrite " + "a very long file name ".repeat(8)
         val dialog = inbox(

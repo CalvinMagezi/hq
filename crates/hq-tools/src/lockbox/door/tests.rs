@@ -287,3 +287,103 @@ fn two_connections_with_one_label_are_two_callers() {
     assert_eq!(one, "Claude (connection 0a1b2c3d4e5f)");
     assert_ne!(one, two);
 }
+
+fn filed_lines(db: &Database) -> Vec<(String, bool)> {
+    db.with_conn(|c| {
+        let mut s =
+            c.prepare("SELECT notice_line, notice_may_allow FROM value_items ORDER BY rowid")?;
+        let rows = s
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_lasting_use_has_a_line_and_is_not_allowed_from_a_notice() {
+    let (_tmp, lockbox, db, item) = rig();
+    let first = helper(&db, "hs-1", "claude", "air");
+    assert!(
+        open(&db, &lockbox, &first, &item, Access::Read)
+            .await
+            .is_err()
+    );
+    let lines = filed_lines(&db);
+    assert_eq!(
+        lines[0].0,
+        "Claude helpers on air asks to use \"Mail, work\" on api.example.com, to read only. It \
+         never gets the key. This lasts until you take it back."
+    );
+    assert!(!lines[0].1);
+}
+
+/// On a tool others use too, the line says who sees what an agent adds, as the card does.
+#[test]
+fn a_line_to_save_in_a_tool_says_that_others_may_see_it() {
+    let (_tmp, _lockbox, _db, key) = rig();
+    let who = Who::Agent("claude".into());
+    let tool = Meta {
+        kind: Kind::SignIn,
+        ..key.clone()
+    };
+    let shared = "others see where a place is shared";
+    assert!(
+        super::line(&who, &tool, Access::Change)
+            .text
+            .contains(shared)
+    );
+    assert!(super::words(&who, &tool, Access::Change).contains("others see that"));
+    assert!(
+        !super::line(&who, &key, Access::Change)
+            .text
+            .contains(shared)
+    );
+    assert!(!super::line(&who, &tool, Access::Change).may_allow);
+}
+
+/// A move of one login, worded as long as a real one gets: its line still fits a phone's notice.
+#[test]
+fn a_move_says_everything_it_covers_in_one_line() {
+    let db = Database::open_memory().unwrap();
+    let mv = from_file::Move {
+        computer: "laptop".into(),
+        path: "/Users/alice/Documents/staging-test-accounts.md".into(),
+        sha256: "00".into(),
+        id: "v1".into(),
+        line: 20,
+        doubtful: false,
+        target: crate::secret_intake::LockboxTarget {
+            name: "shop_staging_learner".into(),
+            label: "Example staging, learner".into(),
+            sites: vec![
+                "https://staging.example.com".into(),
+                "https://staging-admin.example.com".into(),
+                "http://localhost:3000".into(),
+            ],
+            send_as: SendAs::Nowhere,
+            replaces: false,
+            account: Some("someone+capture-learner@example.com".into()),
+            more: Vec::new(),
+        },
+        known: vec![from_file::Known::No],
+    };
+    let who = Who::Agent("a program with HQ's main key".into());
+    assert_eq!(
+        from_file::ask(&db, &who, &mv, "capturing screens").unwrap(),
+        Answer::Waiting
+    );
+    let (line, may_allow) = filed_lines(&db).remove(0);
+    assert!(may_allow);
+    assert!(line.chars().count() <= 400, "{}: {line}", line.len());
+    for part in [
+        "A program with HQ's main key asks HQ to keep a login from \
+         ~/Documents/staging-test-accounts.md line 20 on laptop",
+        "\"Example staging, learner\" for someone+capture-learner@example.com (check it: not listed",
+        "staging.example.com, staging-admin.example.com, http://localhost:3000.",
+        "The file is not changed.",
+    ] {
+        assert!(line.contains(part), "{part} is missing from: {line}");
+    }
+    assert!(!line.contains("capturing screens"), "{line}");
+}
