@@ -16,6 +16,7 @@ import {
 import { SIGNATURE_CARD } from '~/lib/signature'
 import { t } from '~/strings'
 import { SignatureCard } from './SignatureCard'
+import './chat.css'
 
 type State =
   | { kind: 'loading' }
@@ -31,12 +32,12 @@ const PHONE_CARDS = new Set(['calendar'])
  * exactly one row and is the owner's approval; the card then collapses to one line with Undo. A row that moved on since the card was
  * read is refused by HQ, and the card shows itself again as it is.
  */
-export function SettingsCard({ id }: { id: string }) {
+export function SettingsCard({ id, only }: { id: string; only?: string }) {
   // The signature is drawn, not picked from rows, so it has a card of its own.
-  return id === SIGNATURE_CARD ? <SignatureCard /> : <RowsCard id={id} />
+  return id === SIGNATURE_CARD ? <SignatureCard /> : <RowsCard id={id} only={only} />
 }
 
-function RowsCard({ id }: { id: string }) {
+function RowsCard({ id, only }: { id: string; only?: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   const alive = useRef(true)
 
@@ -61,11 +62,11 @@ function RowsCard({ id }: { id: string }) {
   }
 
   const body = (card: Card, busy: boolean, said?: 'moved' | 'failed') => (
-    <CardBody card={card} busy={busy} said={said} onChange={(row, value) => void change(card, row.key, value, row.value, false)} />
+    <CardBody card={card} only={only} busy={busy} said={said} onChange={(row, value) => void change(card, row.key, value, row.value, false)} />
   )
 
   return (
-    <section className="hq-scard a-card" aria-label={state.kind === 'shown' || state.kind === 'done' ? state.card.title : undefined}>
+    <section className="hq-scard a-card" aria-label={state.kind === 'shown' || state.kind === 'done' ? cardName(state.card, only) : undefined}>
       {state.kind === 'loading' && <p className="a-cap a-muted">{t('settings_card_loading')}</p>}
       {state.kind === 'unreadable' && <p className="a-cap a-muted">{t(PHONE_CARDS.has(id) ? 'settings_card_on_phone' : 'settings_card_unreadable')}</p>}
       {state.kind === 'shown' && body(state.card, !!state.busy, state.said)}
@@ -92,13 +93,17 @@ function RowsCard({ id }: { id: string }) {
   )
 }
 
-function CardBody({ card, busy, said, onChange }: { card: Card; busy: boolean; said?: 'moved' | 'failed'; onChange: (row: CardRow, value: CardValue) => void }) {
-  const more = moreTarget(card.more)
+const cardName = (card: Card, only?: string) => (only ? card.rows.find((r) => r.key === only)?.label : undefined) ?? card.title
+
+/** `only` is for a settings page that shows one row of a card: the page already has the title and is where "more" leads. */
+export function CardBody({ card, only, busy, said, onChange }: { card: Card; only?: string; busy: boolean; said?: 'moved' | 'failed'; onChange: (row: CardRow, value: CardValue) => void }) {
+  const more = only ? null : moreTarget(card.more)
+  const rows = only ? card.rows.filter((r) => r.key === only) : card.rows
   return (
     <>
-      <h4 className="hq-scard-title a-body-sm">{card.title}</h4>
-      {card.note && <p className="a-cap a-muted">{card.note}</p>}
-      {card.rows.map((row) => (
+      {!only && <h4 className="hq-scard-title a-body-sm">{card.title}</h4>}
+      {!only && card.note && <p className="a-cap a-muted">{card.note}</p>}
+      {rows.map((row) => (
         <RowView key={row.key} row={row} busy={busy} onChange={(value) => onChange(row, value)} />
       ))}
       {said && <p className="a-cap a-muted" role="status">{t(said === 'moved' ? 'settings_card_moved_on' : 'settings_card_change_failed')}</p>}

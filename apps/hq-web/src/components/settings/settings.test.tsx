@@ -4,6 +4,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { DEFAULT_PUSH_PREFS } from '~/lib/webPush'
 import { CardView } from './CardSlot'
 import { NotificationsView, type NotificationsMode } from './NotificationsPage'
+import { CardBody } from '~/components/chat/SettingsCard'
+import { searchSettings } from '~/lib/settingsSearch'
+import { t } from '~/strings'
 
 const view = (mode: NotificationsMode, prefs = DEFAULT_PUSH_PREFS) =>
   renderToStaticMarkup(createElement(NotificationsView, { mode, prefs, busy: false, host: 'hq.example.ts.net', testLine: null, onToggle: () => {}, onTest: () => {} }))
@@ -51,5 +54,46 @@ describe('Card slot', () => {
     expect(card('notif_off')).toContain('Questions from helpers wait in the Inbox until you look.')
     expect(card('backups')).toContain('Check your backups')
     expect(card('backups')).toContain('Open Backup and about')
+  })
+})
+
+describe('Notifications that HQ has not set up', () => {
+  test('say how to set them up and show no dead switch', () => {
+    const html = view('server-off')
+    expect(html).not.toContain('role="switch"')
+    expect(html).toContain('web_push:')
+    expect(html).not.toContain('lite.allow_egress')
+  })
+
+  test('a lite HQ is also told to allow push out', () => {
+    const html = renderToStaticMarkup(
+      createElement(NotificationsView, { mode: 'server-off', prefs: DEFAULT_PUSH_PREFS, busy: false, host: 'hq.example.ts.net', testLine: null, lite: true, onToggle: () => {}, onTest: () => {} }),
+    )
+    expect(html).toContain('lite.allow_egress')
+  })
+
+  test('quiet hours is found in Settings', () => {
+    const found = searchSettings({ lite: false, hub: false }, 'quiet hours', (key) => t(key))
+    expect(found.map((h) => h.row.path)).toEqual(['/settings/browser'])
+  })
+})
+
+describe('One row of a settings card', () => {
+  const card = {
+    id: 'notifications',
+    title: 'Notifications',
+    more: 'hq://settings/notifications',
+    rows: [
+      { key: 'pause', label: 'Pause all', value: 'off', control: { type: 'choice' as const, options: [{ value: 'off', label: 'Not paused' }] } },
+      { key: 'quiet', label: 'Quiet hours', value: 'default', control: { type: 'choice' as const, options: [{ value: 'default', label: 'Standard' }] } },
+    ],
+  }
+
+  test('shows that row without the card title or the other rows', () => {
+    const html = renderToStaticMarkup(createElement(CardBody, { card, only: 'quiet', busy: false, onChange: () => {} }))
+    expect(html).toContain('Quiet hours')
+    expect(html).not.toContain('Pause all')
+    expect(html).not.toContain('<h4')
+    expect(html).not.toContain('<a ')
   })
 })

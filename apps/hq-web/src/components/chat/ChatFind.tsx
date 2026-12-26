@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Library, Search } from 'lucide-react'
+import { BookOpen, Library, Search } from 'lucide-react'
 import { t } from '~/strings'
 import { Sheet } from '../ui/Sheet'
 import { ChatSearchResults, searchIsLive } from './ChatSearchResults'
@@ -14,8 +14,8 @@ interface Props {
 }
 
 /**
- * How anything said before is found now that there is one long chat: the words in it, the Shelf of files and
- * links, and nothing else. Earlier chats are kept; they come up as results, never as a list to choose from.
+ * How anything said before is found now that there is one long chat: the words in it and the Shelf of files and
+ * links, with a way on to the Vault's notes. Earlier chats are kept; they come up as results, never as a list to choose from.
  */
 export function ChatFind({ onClose, onOpenChat }: Props) {
   const [query, setQuery] = useState('')
@@ -27,6 +27,10 @@ export function ChatFind({ onClose, onOpenChat }: Props) {
   const open = (id: string) => {
     setShelfOpen(false)
     onOpenChat(id)
+  }
+  const searchVault = () => {
+    onClose()
+    window.dispatchEvent(new CustomEvent('hq:open-search', { detail: { scope: 'notes', q: query.trim() } }))
   }
 
   return (
@@ -44,6 +48,13 @@ export function ChatFind({ onClose, onOpenChat }: Props) {
             <Library className="a-ic sm" aria-hidden="true" />
             {t('shelf_title')}
           </button>
+          {/* This sheet searches what was said. A note with the same words is in the Vault. */}
+          {searching && (
+            <button type="button" className="a-btn quiet compact hq-find-vault" onClick={searchVault}>
+              <BookOpen className="a-ic sm" aria-hidden="true" />
+              <span>{t('settings_find_vault', { query: query.trim() })}</span>
+            </button>
+          )}
         </div>
         {shelfOpen && <ShelfSheet onClose={() => setShelfOpen(false)} onOpenChat={open} />}
         <div className="hq-chat-list-rows">
