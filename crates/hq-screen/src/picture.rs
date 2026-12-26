@@ -23,7 +23,7 @@ pub(crate) struct Picture {
     pub jpeg_b64: Option<String>,
 }
 
-fn shrink(image: &RgbImage, max_width: u32) -> Option<RgbImage> {
+pub(crate) fn shrink(image: &RgbImage, max_width: u32) -> Option<RgbImage> {
     let (w, h) = image.dimensions();
     if w <= max_width {
         return None;
@@ -32,7 +32,7 @@ fn shrink(image: &RgbImage, max_width: u32) -> Option<RgbImage> {
     Some(imageops::thumbnail(image, max_width, new_h))
 }
 
-fn jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>, Fail> {
+pub(crate) fn jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>, Fail> {
     let mut out = Vec::new();
     JpegEncoder::new_with_quality(&mut out, quality)
         .encode_image(image)

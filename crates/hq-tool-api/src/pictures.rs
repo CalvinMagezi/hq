@@ -25,6 +25,8 @@ pub const TOOLS: &[&str] = &[
     "browser",
     "helper_browser",
     "computer_screen",
+    "e2e",
+    "test_browser",
 ];
 
 /// The picture files `tool` returned in `value`, taken out of it so they are not printed as text.

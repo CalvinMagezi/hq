@@ -68,8 +68,74 @@ Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer
 | Pinch with two fingers | zoom your view (nothing is sent) |
 
 Type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab, Escape,
-Backspace, copy, paste and the arrows. The picture refreshes by itself and stops while the page is
-hidden. It is a series of still pictures, not video.
+Backspace, copy, paste and the arrows.
+
+## The live view, and data
+
+The picture follows the screen by itself and stops while the page is hidden. The computer holds each
+request until something changes (up to five seconds), then sends only the squares that did, so a still
+screen costs close to nothing and a line of typing costs a few kilobytes. It is not video: a screen
+where everything moves, such as a film, shows as a few pictures a second, held to about 400 KB a second.
+
+**Use less data** asks for a smaller, rougher picture and fewer of them (about 60 KB a second at most).
+It starts on when your browser says you are saving data, and is remembered. The line beside it counts
+the picture data received since you opened that screen. Zooming asks for a sharper picture.
+
+Measured on a test Linux computer with a 1280 by 800 screen, browser and computer on one machine: a
+full picture of a page of text was 180 KB (95 KB saving data), a typed line 4 to 7 KB, a still screen
+three or four tiny requests in twenty seconds, and a press showed on the page in about a quarter of a
+second. Your link adds its own delay. Nothing has been measured on a Mac or a phone, where taking the
+picture is slower.
+
+## Copied text
+
+**Get copied text** on the Screen page shows what was last copied on a computer (Mac or Linux), with a button to copy it
+to the device you are holding. Use it for a code or a link you need on your phone. The other direction needs nothing: paste
+into the type box. It is yours alone: HQ's chat has no way to read it, and it is refused while HQ is using a screen. Passwords
+you copied are copied text too.
+
+## Unlocking a Mac
+
+A locked Mac can be opened from the Screen page with **Unlock**, once you have stored its password on it. On the Mac itself,
+in Terminal:
+
+    hq host screen-password
+
+It asks for the password twice without showing it. `hq host screen-password forget` removes it.
+
+What this means:
+
+- The password is kept in that Mac's Keychain. It is not sent to HQ, your phone or anyone, and no command prints it. Another
+  program asking the Keychain for it gets a prompt on the Mac.
+- It is typed only while macOS says the screen is locked, and only when you tap Unlock. HQ's chat cannot do it.
+- **Anyone who can open your Screen page can unlock the Mac.** Protect HQ's web link and your phone accordingly.
+- A sleeping Mac cannot be reached. While a password is stored and the Mac is plugged in, HQ keeps it from sleeping by
+  itself; the screen still turns off and locks. On battery, or with the lid closed, it sleeps as usual.
+- After a restart, someone has to log in at the Mac once first.
+- After two tries that do not open it, HQ stops until you store the password again, so the account is not locked by retries.
+- Not yet tried on a real Mac. macOS could refuse typing on its lock screen; if it does, Unlock says it did not work.
+
+## By name
+
+On a Mac, on an Android phone and on the phone HQ runs on, HQ can read what is on the screen as names (buttons, links, fields
+and words) and press or fill one by its name, such as **Authorize**. This needs no picture, so it is quicker and sends less to
+the model. A name has to match as a whole. When two things share it, HQ has to say which.
+
+Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list only when
+asked, so the first read of a page may come back short. Linux computers have pictures and positions only.
+
+## Taking over
+
+Your input comes before HQ's.
+
+- **On a computer**, move the mouse or the trackpad. HQ sees the pointer is not where it left it and stops.
+- **On the phone HQ runs on**, touch the screen.
+- **From the Screen page**, click on the screen HQ is using. That click is refused, HQ is stopped, and you can click again a
+  few seconds later.
+
+HQ stays off for a minute after your last move, and its yes for that screen ends, so it asks again. It notices this only if
+it worked on that screen in the last five minutes. Typing on a computer without touching the mouse or trackpad is not noticed,
+and a phone plugged into a computer does not notice your touch. **Stop everything** works in every case.
 
 ## HQ doing it
 
@@ -79,7 +145,12 @@ good for 30 minutes on that computer. **Stop everything** ends it at once. HQ lo
 needs no card, and the picture goes to the model you are chatting with, like any other picture HQ
 looks at.
 
-A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes.
+Inside those 30 minutes HQ clicks and types as much as the task needs, with no card for each step, also when the chat has
+read a web page or a mail before. Such text could steer what HQ does there, so the card says so when it applies; watching
+the screen, moving the mouse or **Stop everything** are how you end it.
+
+A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes. Pressing a button by a
+name that says so (Send, Pay, Buy, Delete and the like) counts as such a step whether or not HQ marked it.
 
 While HQ is clicking or typing, and for five seconds after, HQ's server takes nothing that only you
 may do: an Approve or an answer, letting an app or device in, letting HQ ask or do more, spending,
@@ -98,12 +169,32 @@ On a phone HQ is also kept out of money, password and authenticator apps, and HQ
 store. It can still press Home to leave one. You are not kept out of anything from the Screen page.
 HQ cannot unlock a locked phone.
 
-The tool is only offered to HQ's own chat. Helpers and outside agents cannot use it.
+## Other agents asking
+
+A claude.ai connection, an agent with its own key, or a helper HQ launched can ask for a screen too. They use the same
+`computer_screen` name over HQ's `/mcp` address, give a `reason`, and you get a card that names the agent, the screen and
+that reason. Say yes and that one agent may see and use that one screen for 30 minutes from its next call. Nobody else
+rides on it, HQ's own chat included.
+
+- **Looking asks too.** For another agent the card covers seeing as well as clicking, since a picture leaves with it.
+- **Paying, sending and deleting ask again**, for exactly those steps, once.
+- **Skip permissions does not cover them.** It is about HQ's own chat.
+- **Taking over works the same**, and **Stop everything** declines what waits, voids a yes not yet used and ends the control.
+- A request waits two hours. A no holds for those two hours.
+- It works only through HQ's server. The local stdio server (`hq mcp-serve`) and `hq call` are refused, because your
+  Approve button could not be protected from the agent's own clicks there.
+
+A helper's own command line can still reach whatever its sandbox lets it reach. This card is about HQ's screen tool.
+Typing into a terminal on a screen runs commands, so a yes is close to handing over the keyboard.
 
 ## Limits
 
 - A computer in lockdown refuses both looking and clicking.
-- No live video, no finding a button by its name, no voice yet.
+- No video codec and no voice yet. Linux computers cannot list names.
 - A second phone, one HQ does not run on, still needs a computer next to it.
-- A locked Mac or a sleeping laptop lid can stop screen capture. The host keeps the display awake
-  while you are looking, but it does not unlock the computer.
+- A display that has switched itself off is woken by the first look, which waits a few seconds for it. A closed laptop
+  lid with no other screen has no display to show.
+- A locked Mac can stop screen capture. The host keeps the display awake while you are looking, but it does not unlock
+  the computer.
+- On a Mac, HQ's host has to run in the signed-in desktop session, which `hq host install` from Terminal does. One
+  started over SSH has no screen, and says so.

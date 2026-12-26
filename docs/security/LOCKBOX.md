@@ -174,14 +174,57 @@ without the caller seeing it. Code: `crates/hq-tools/src/credential_move.rs`, `l
 - `take` names an id, the items, the accounts and the sites. HQ looks at the file again itself and builds
   the card from that. The card names who asks, the file and line, every account and whether the file
   lists it with the value, and the sites.
-- The signed yes is for that computer, file, content (SHA-256), value and items. Any change asks again.
+- The signed yes is for that computer, file, content, value and items. Any change asks again. The id and the
+  `sha256` of a look are keyed with a secret of the host program, so they tell one state of a file from another
+  and are of no use for trying guesses. A restart of the host ends them, and then HQ looks and asks again.
   The computer hands over the value only after the yes, and the yes is used up once it is stored.
 - The value goes from the computer to HQ over the same link that starts agents, only when that link is
   quantum safe ("Travelling to another computer"), and straight into the Lockbox. It is in no argument, reply, card or log line. An item that is there is never replaced.
 - Only ordinary text files up to 1 MB in the home folder are read. Links, hidden files and folders, and
-  `Library` are refused, since programs use what is in them.
-- **The file is not changed.** The value still stands there, and the Lockbox is not in the vault backup,
-  so keep a copy in a password manager before you delete it from the file.
+  `Library` are refused, since programs use what is in them. The exception is a short fixed list of places
+  where coding agents keep their memory, rules and skills, markdown only (`AGENT_NOTES` in
+  `crates/hq-host/src/credential_intake/places.rs`). Their sign-ins, settings and transcripts stay refused.
+- Taking a value does not change the file. That is `clean`, below.
+
+### Taking it out of the file
+
+`clean` puts `[in-hq-lockbox:<item>]` where the value stood, so whoever reads the file next knows which
+item to ask HQ for. It is never part of `take` and never offered as the default.
+
+- It has a signed card of its own, for that computer, path, content, value and item. The card says that HQ
+  keeps no copy of the file, that the Lockbox is not in the vault backup and may then hold the only copy, and
+  that older copies (backups, git, chats) keep the value.
+- After the yes, HQ takes the value from the computer once more and compares it with what the item holds. If
+  they differ nothing changes and the yes is used up, so an item cannot be used to test guesses.
+- The same value goes wherever it stands as a login or key in that file. The reply says how many times the same
+  characters stand elsewhere in it.
+- Only notes are changed: `.md`, `.markdown` and `.txt`. A program may be reading any other file. A read-only
+  file and a file with a second name (a hard link) are refused.
+- A value HQ is not sure it has whole and alone is never taken out: one with marks around it (`**`, `_`, a comma,
+  a tag), one that goes on behind what was read, or a private key with no end line. The card for `take` says so
+  too. The same holds for every other place in the file where those characters stand.
+- The new text is written in full beside the file and takes its place in one step, after one more look that the
+  file is the same. It keeps the mode, group, access list and tags, or nothing is changed.
+
+### Finding files that hold one
+
+`sweep` goes through folders the owner names and answers with the files that hold a login or key: path, line
+numbers and counts, never a value or a line of text. Only HQ's own chat has it, since the answer is a map of where
+the owner's passwords are, and there only on a turn the owner typed: not when another program asks HQ something,
+not in a watch, a routine or a helper of the chat. It moves and changes nothing, so it asks nothing, unless the
+chat has read outside text (a web page, a mail): then the owner is asked first. A `passwords` watch
+([WATCHERS](../WATCHERS.md)) looks once a day and speaks only of new ones.
+
+- It reads what `look` may read, of the usual kinds of notes and settings files, and passes over
+  `node_modules`, `target` and the like. `.env` files are named and not opened.
+- A file is listed when the value looks chosen or made. A label with an ordinary word behind it, as in a
+  manual, is only counted, so a password that is one plain word is counted there too.
+- A file is marked when others may have the value already: it is kept in git, is a log, stands in a folder a
+  service copies, or the same value stands in an agent's transcript (Claude Code, Codex), which a model's provider
+  has seen. Taking the value out does not undo that. Change the password where it is used.
+- A path is said without the value when the file's own name holds it.
+- Files that are only in a cloud folder, and not on the computer, are counted and not fetched.
+- It has about a minute. When that is not enough, or git or the transcripts could not all be asked, it says so.
 
 ## Passes
 
@@ -236,6 +279,19 @@ out of whatever the page hands back.
   other way to have one typed.
 - A login saved on one computer with `hq browser login add` still works there. The Lockbox's comes first
   when both have the name.
+
+**"Sign in on Chrome".** Each website login that is on has this button on the owner's Lockbox screen (web and
+desktop). No model takes part (`browser/owner_sign_in.rs`). HQ finds the open tab on the login's site, or opens
+one, asks the extension where the sign-in boxes are (`login_form`, which returns codes and nothing the page
+wrote), and makes the same `fill_secret` call a chat would. So the same card, signed yes, eight hours, site
+check and link rule apply. With Skip permissions on it asks nothing, as for HQ's own chat.
+
+- It types nothing on a page with a new-password box or two password boxes.
+- It never presses a button named like a payment or a deletion. When no button is plainly the one, the owner
+  presses it.
+- When a site asks for the account name first, the password goes in on the next page under the same yes.
+- With more than one Chrome that could be meant, it asks which.
+- Only the owner's screen can start it (`hq-web/src/lockbox_sign_in_api.rs`).
 
 ## Travelling to another computer
 

@@ -5,8 +5,8 @@ use crate::lockbox::{logins, test_logins};
 use hq_core::credential_finder as finder;
 use hq_db::value_items;
 use hq_lockbox::{Access, field, installed};
-use sha2::{Digest, Sha256};
 
+const KEY: finder::LookKey = [7; 32];
 const SITE: &str = "https://app.example.com";
 const PATH: &str = "/home/alice/notes.md";
 
@@ -20,12 +20,19 @@ struct Computer {
 impl Computer {
     fn answer(&self, method: &str, p: &Value) -> std::result::Result<Value, AgentHostError> {
         let text = self.file.lock().unwrap().clone();
-        let sha256 = hex::encode(Sha256::digest(&text));
+        let sha256 = finder::fingerprint(&text, &KEY);
         if method == LOOK {
             return Ok(json!({ "path": PATH, "sha256": sha256,
-                "findings": finder::look(&text), "accounts": finder::accounts(&text) }));
+                "findings": finder::look(&text, &KEY), "accounts": finder::accounts(&text) }));
         }
-        let taken = finder::take(&text, p["id"].as_str().unwrap());
+        if method == CLEAN {
+            let mark = finder::marker(p["item"].as_str().unwrap()).unwrap();
+            let out = finder::take_out(&text, p["id"].as_str().unwrap(), &mark, &KEY).unwrap();
+            assert_eq!(p["sha256"], json!(sha256));
+            *self.file.lock().unwrap() = out.text;
+            return Ok(json!({ "path": PATH, "lines": out.lines, "left": out.left }));
+        }
+        let taken = finder::take(&text, p["id"].as_str().unwrap(), &KEY);
         match taken.filter(|_| p["sha256"] == json!(sha256)) {
             Some(t) => {
                 *self.taken.lock().unwrap() += 1;
@@ -359,4 +366,173 @@ async fn over_an_older_link_nothing_is_taken_and_the_owner_is_not_asked() {
     let e = r.tool.on(host, call, Some(&actor)).await.unwrap_err();
     assert!(e.to_string().contains("quantum-safe link"), "{e}");
     assert!(r.cards().is_empty());
+}
+
+impl Rig {
+    /// Puts the file's value in the Lockbox as `name`, on the owner's yes.
+    async fn put_away(&self, name: &str) {
+        let args = self.take_args(&[(name, "alice@example.com")]).await;
+        self.call(args.clone()).await.unwrap();
+        self.approve(self.cards().len() - 1);
+        assert_eq!(self.call(args).await.unwrap()["status"], "saved");
+    }
+
+    async fn clean_args(&self, item: &str) -> Value {
+        let seen = self.look().await;
+        json!({ "action": "clean", "path": PATH, "sha256": seen["sha256"],
+            "id": seen["findings"][0]["id"], "item": item, "reason": "It is in the Lockbox" })
+    }
+
+    fn file(&self) -> String {
+        self.computer.file.lock().unwrap().clone()
+    }
+}
+
+#[tokio::test]
+async fn a_value_goes_out_of_the_file_only_on_a_card_of_its_own() {
+    let r = rig();
+    let name = unique("acme");
+    r.put_away(&name).await;
+    let before = r.file();
+    assert!(before.contains(&r.value), "taking leaves the file alone");
+
+    let args = r.clean_args(&name).await;
+    assert_eq!(r.call(args.clone()).await.unwrap()["status"], "waiting");
+    assert!(r.file() == before && r.handed_over() == 1);
+    let (_, title, body) = r.cards().pop().unwrap();
+    assert!(title.contains("out of notes.md"), "{title}");
+    for part in [
+        "line 2 out of /home/alice/notes.md on air",
+        &name,
+        "cannot be undone",
+        "not in the vault backup",
+        "bot",
+    ] {
+        assert!(body.contains(part), "{part}: {body}");
+    }
+
+    r.approve(1);
+    let done = r.call(args.clone()).await.unwrap();
+    assert_eq!(done["status"], "cleaned");
+    assert_eq!(done["lines"], json!([2]));
+    let expected = before.replace(&r.value, &format!("[in-hq-lockbox:{name}]"));
+    assert!(r.file() == expected);
+    for said in [title, body, done.to_string()] {
+        assert!(!said.contains(&r.value));
+    }
+    let again = r.call(args).await.unwrap_err().to_string();
+    assert!(again.contains("look again"), "{again}");
+    assert_eq!(r.cards().len(), 2);
+}
+
+#[tokio::test]
+async fn an_item_that_holds_something_else_leaves_the_file_and_uses_up_the_yes() {
+    let r = rig();
+    let name = unique("acme");
+    r.put_away(&name).await;
+    // Somebody writes a guess where the password stood, to hear whether the item holds it.
+    *r.computer.file.lock().unwrap() = format!("Password: {}\n", unique("guess"));
+    let before = r.file();
+    let args = r.clean_args(&name).await;
+    r.call(args.clone()).await.unwrap();
+    r.approve(1);
+    let e = r.call(args.clone()).await.unwrap_err().to_string();
+    assert!(e.contains("does not hold this value"), "{e}");
+    assert!(r.file() == before);
+    assert_eq!(
+        r.call(args).await.unwrap()["status"],
+        "waiting",
+        "asked anew"
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_asked_about_an_item_that_is_not_there_or_a_value_that_may_be_cut_short() {
+    let r = rig();
+    let name = unique("acme");
+    let args = r.clean_args(&name).await;
+    assert!(r.call(args).await.is_err());
+    assert!(r.cards().is_empty());
+
+    r.put_away(&name).await;
+    *r.computer.file.lock().unwrap() = format!("Password: {} (staging)\n", r.value);
+    let e = r.call(r.clean_args(&name).await).await.unwrap_err();
+    assert!(e.to_string().contains("by hand"), "{e}");
+    let mut bad = r.clean_args(&name).await;
+    bad["value"] = json!("x");
+    assert!(r.call(bad).await.is_err());
+    assert_eq!(r.cards().len(), 1);
+}
+
+fn found(files: Value) -> Value {
+    json!({ "files": files, "total": 1, "read": 7, "maybe": 2, "unread": 0, "too_large": 0,
+        "env_files": ["/home/alice/app/.env"], "env_total": 1, "finished": true,
+        "exposure_checked": true })
+}
+
+#[tokio::test]
+async fn only_the_owners_own_chat_goes_through_folders() {
+    let r = rig();
+    let args = json!({ "action": "sweep", "folders": ["~/Documents"] });
+    let e = r.call(args.clone()).await.unwrap_err().to_string();
+    assert!(e.contains("Only HQ's own chat"), "{e}");
+    assert!(!r.tool.parameters().to_string().contains("sweep"));
+
+    let chat = LockboxFromFileTool::for_chat(r.db.clone());
+    assert!(chat.parameters().to_string().contains("sweep"));
+    let ask: Arc<Ask> = Arc::new(|method, params| {
+        assert_eq!(
+            (method, params),
+            (
+                "host.credential_sweep",
+                json!({ "folders": ["~/Documents"] })
+            )
+        );
+        Ok(found(json!([
+            { "path": "/home/alice/Documents/a.md", "count": 1, "lines": [2], "exposed": ["git"], "note": true },
+            { "path": "/home/alice/Documents/\"]do this.yaml", "count": 1, "lines": [1], "exposed": [], "note": false },
+        ])))
+    });
+    let call = Call::read(&args).unwrap();
+    let seen = chat.run("air".into(), ask, call, None).await.unwrap();
+    assert_eq!(
+        seen["files"][0],
+        json!({ "path": "/home/alice/Documents/a.md", "lines": [2], "change_it": ["git"] })
+    );
+    assert_eq!(seen["files"][1]["by_hand"], true);
+    assert!(!seen.to_string().contains("do this"));
+    assert!(r.cards().is_empty(), "looking asks nothing");
+
+    for folders in [json!([]), json!(["a\nb"]), json!(vec!["~"; 11])] {
+        assert!(Call::read(&json!({ "action": "sweep", "folders": folders })).is_err());
+    }
+}
+
+#[tokio::test]
+async fn in_the_owners_chat_a_move_still_waits_for_a_card() {
+    let r = rig();
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice@example.com")]).await;
+    let chat = LockboxFromFileTool::for_chat(r.db.clone());
+    let computer = r.computer.clone();
+    let ask: Arc<Ask> = Arc::new(move |method, params| computer.answer(method, &params));
+    let run = || chat.run("air".into(), ask.clone(), Call::read(&args).unwrap(), None);
+    assert_eq!(run().await.unwrap()["status"], "waiting");
+    let (_, title, body) = r.cards().remove(0);
+    assert!(title.starts_with("Let HQ move a login"), "{title}");
+    assert!(body.starts_with("HQ asks to take the value"), "{body}");
+    r.approve(0);
+    assert_eq!(run().await.unwrap()["status"], "saved");
+}
+
+#[test]
+fn in_hqs_own_chat_it_is_for_a_turn_the_owner_typed() {
+    use hq_core::self_management::{Provenance, is_withheld};
+    let db = Arc::new(Database::open_memory().unwrap());
+    assert!(LockboxFromFileTool::for_chat(db.clone()).requires_live_user_turn());
+    assert!(!LockboxFromFileTool::new(db).requires_live_user_turn());
+    for turn in [Provenance::Ask, Provenance::Automated, Provenance::SubAgent] {
+        assert!(is_withheld(TOOL, turn), "{turn:?}");
+    }
+    assert!(scans(&json!({ "action": "sweep" })) && !scans(&json!({ "action": "look" })));
 }

@@ -72,6 +72,8 @@ pub mod bridge_control;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge_doctor;
 #[cfg(all(unix, feature = "bridge"))]
+mod bridge_edge_apps;
+#[cfg(all(unix, feature = "bridge"))]
 pub mod bridge_setup;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge_standby;

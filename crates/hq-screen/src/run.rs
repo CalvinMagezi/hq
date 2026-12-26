@@ -1,10 +1,21 @@
-//! The three methods, over whichever [`Screen`] this computer has.
+//! The methods, over whichever [`Screen`] this computer has.
 
+use std::sync::atomic::AtomicU32;
+use std::time::Instant;
+
+use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::action::{self, Action, Button, Key, Modifier, Place};
-use crate::{Display, Fail, Screen, picture};
+use crate::{Display, Element, Fail, Named, Screen, elements, live, picture, unlock};
 
+/// Longest copied text sent to the owner.
+const MAX_COPIED_CHARS: usize = 20_000;
+/// Wrong unlocks in a row, for as long as the host runs.
+static STRIKES: AtomicU32 = AtomicU32::new(0);
+/// How often, and how long apart, a display that was just woken is looked for again.
+const WAKE_TRIES: u32 = 8;
+const WAKE_WAIT_MS: u64 = 500;
 /// Steps a drag takes between where it starts and ends, so an app sees it move.
 const DRAG_STEPS: i32 = 12;
 
@@ -13,39 +24,88 @@ pub(crate) fn call(screen: &mut dyn Screen, method: &str, params: &Value) -> Res
         "screen.status" => status(screen),
         "screen.look" => look(screen, params),
         "screen.act" => act(screen, params),
+        "screen.ui" => ui(screen, params),
+        "screen.clipboard" => owner(params).and_then(|()| clipboard(screen)),
+        "screen.unlock" => owner(params).and_then(|()| unlock::unlock(screen, &STRIKES)),
+        "screen.unlock_set" => unlock::store(screen, params, &STRIKES),
+        "screen.unlock_forget" => unlock::forget(screen),
         other => Err(("unknown_method", format!("no method {other:?}"))),
     }
+}
+
+/// Only the owner's own request: what was copied may be a password, and unlocking is theirs alone.
+fn owner(params: &Value) -> Result<(), Fail> {
+    if params.get("owner").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    Err((
+        "owner_only",
+        "only the owner can do that, not while HQ is using a screen".into(),
+    ))
+}
+
+fn clipboard(screen: &mut dyn Screen) -> Result<Value, Fail> {
+    let text = screen.copied()?;
+    let cut = text.chars().count() > MAX_COPIED_CHARS;
+    let text: String = text.chars().take(MAX_COPIED_CHARS).collect();
+    Ok(json!({ "text": text, "cut": cut }))
 }
 
 fn status(screen: &mut dyn Screen) -> Result<Value, Fail> {
     let displays = screen.displays()?;
     let missing = screen.missing();
-    let can_look = !displays.is_empty() && !missing.contains(&"screen_recording");
-    let can_act =
-        !displays.is_empty() && !missing.contains(&"accessibility") && !missing.contains(&"input");
-    Ok(json!({
+    // A status never wakes anything: a display that is only asleep can still be looked at.
+    let asleep = displays.is_empty() && screen.asleep();
+    let there = !displays.is_empty() || asleep;
+    let can_look = there && !missing.contains(&"screen_recording");
+    let can_act = there && !missing.contains(&"accessibility") && !missing.contains(&"input");
+    let mut out = json!({
         "platform": screen.platform(),
         "supported": true,
         "displays": displays,
         "can_look": can_look,
         "can_act": can_act,
         "missing": missing,
-    }))
+        "can_copy": screen.can_copy(),
+        "unlock": screen.lock().is_some_and(|lock| lock.is_set()),
+    });
+    if asleep {
+        out["note"] = json!("The display is asleep; looking wakes it.");
+    } else if displays.is_empty() {
+        out["note"] = json!(screen.no_display());
+    }
+    Ok(out)
 }
 
 /// The asked-for display, or the main one.
 fn pick(screen: &mut dyn Screen, params: &Value) -> Result<Display, Fail> {
     let mut displays = screen.displays()?;
-    let at = match params.get("display").and_then(Value::as_u64) {
+    // A display that was asleep takes a moment to come back after the wake.
+    for _ in 0..WAKE_TRIES {
+        if !displays.is_empty() {
+            break;
+        }
+        screen.pause(WAKE_WAIT_MS);
+        displays = screen.displays()?;
+    }
+    if displays.is_empty() {
+        return Err(("display", screen.no_display()));
+    }
+    let asked = params.get("display").and_then(Value::as_u64);
+    let at = match asked {
         Some(asked) => displays.iter().position(|d| d.index as u64 == asked),
-        None => displays
-            .iter()
-            .position(|d| d.main)
-            .or_else(|| (!displays.is_empty()).then_some(0)),
+        None => Some(displays.iter().position(|d| d.main).unwrap_or(0)),
     };
     match at {
         Some(at) => Ok(displays.swap_remove(at)),
-        None => Err(("invalid", "that computer has no such display".into())),
+        None => Err((
+            "invalid",
+            format!(
+                "that computer has no display {}: it has {}, and 0 is the first. Leave `display` out for the main one.",
+                asked.unwrap_or_default(),
+                displays.len()
+            ),
+        )),
     }
 }
 
@@ -63,6 +123,18 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     screen.wake();
     screen.may(None)?;
     let display = pick(screen, params)?;
+    if live::asked(params) {
+        let image = match screen.encoded(&display, max_width, quality, None) {
+            Some(shot) => decoded(&shot?)?,
+            None => {
+                let captured = screen.capture(&display)?;
+                picture::shrink(&captured, max_width).unwrap_or(captured)
+            }
+        };
+        let mut out = live::answer(image, quality, since)?;
+        out["display"] = json!(display.index);
+        return Ok(out);
+    }
     let shot = match screen.encoded(&display, max_width, quality, since) {
         Some(shot) => shot?,
         None => picture::picture(screen.capture(&display)?, max_width, quality, since)?,
@@ -78,6 +150,33 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         out["jpeg_b64"] = json!(jpeg);
     }
     Ok(out)
+}
+
+/// The pixels of a picture a screen encoded itself, to compare with the last one.
+fn decoded(shot: &picture::Picture) -> Result<image::RgbImage, Fail> {
+    let bad = || {
+        (
+            "capture_failed",
+            "the picture could not be read".to_string(),
+        )
+    };
+    let jpeg = shot
+        .jpeg_b64
+        .as_deref()
+        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+        .ok_or_else(bad)?;
+    image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+        .map(|i| i.into_rgb8())
+        .map_err(|_| bad())
+}
+
+/// What is on the display by name.
+fn ui(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
+    screen.wake();
+    screen.may(None)?;
+    let display = pick(screen, params)?;
+    let (rows, more) = elements::list(&screen.elements(&display)?, &display);
+    Ok(json!({ "display": display.index, "elements": rows, "more": more }))
 }
 
 fn point(display: &Display, at: Place) -> (i32, i32) {
@@ -100,20 +199,36 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         return Err((
             "accessibility_permission",
             "HQ is not allowed to control this computer yet. On the Mac: System Settings, Privacy \
-             and Security, Accessibility, then turn on hq."
+             and Security, Accessibility, then turn on hq and restart the HQ host."
                 .into(),
         ));
     }
     screen.wake();
     let display = pick(screen, params)?;
+    // Only a call marked as the owner's own is not watched: a caller that forgets is.
+    let owner = params.get("owner").and_then(Value::as_bool) == Some(true);
+    let watch = screen.watch().filter(|_| !owner);
+    let watching = || watch.map(|w| w.lock().unwrap_or_else(|e| e.into_inner()));
+    // Where HQ believes the pointer is, after its own steps.
+    let mut pointer = screen.pointer_at();
     for (done, action) in actions.iter().enumerate() {
+        let stopped = match (watching(), screen.pointer_at()) {
+            (Some(mut watch), Some(at)) => watch.check(at, Instant::now()),
+            _ => Ok(()),
+        };
         let mut held = Held::default();
-        let result = screen
-            .may(Some(action))
+        let result = stopped
+            .and_then(|()| screen.may(Some(action)))
             .and_then(|()| perform(screen, &display, action, &mut held));
         // Always, also after a failure: nothing HQ pressed stays down.
         let released = held.release(screen);
-        if let Err((code, message)) = result.and(released) {
+        if let Ok(moved) = &result {
+            pointer = moved.or(pointer);
+            if let (Some(mut watch), Some(at)) = (watching(), pointer) {
+                watch.left(at, Instant::now());
+            }
+        }
+        if let Err((code, message)) = result.map(drop).and(released) {
             return Err((
                 code,
                 format!("{message} ({done} of {} actions were done)", actions.len()),
@@ -170,9 +285,13 @@ fn perform(
     display: &Display,
     action: &Action,
     held: &mut Held,
-) -> Result<(), Fail> {
+) -> Result<Option<(i32, i32)>, Fail> {
     match action {
-        Action::Move { at } => screen.pointer(point(display, *at), None),
+        Action::Move { at } => {
+            let at = point(display, *at);
+            screen.pointer(at, None)?;
+            Ok(Some(at))
+        }
         Action::Click {
             at,
             button,
@@ -184,14 +303,9 @@ fn perform(
             screen.pointer(at, None)?;
             held.hold(screen, mods)?;
             for n in *first..*first + *count {
-                held.button = Some((at, *button, n));
-                screen.button(at, *button, true, n)?;
-                screen.pause(20);
-                screen.button(at, *button, false, n)?;
-                held.button = None;
-                screen.pause(40);
+                click(screen, at, *button, n, held)?;
             }
-            Ok(())
+            Ok(Some(at))
         }
         Action::Drag { from, to, button } => {
             let (from, to) = (point(display, *from), point(display, *to));
@@ -209,34 +323,101 @@ fn perform(
                 screen.pause(10);
             }
             screen.pause(60);
-            Ok(())
+            Ok(Some(to))
         }
         Action::Scroll { at, dx, dy } => {
             let at = point(display, *at);
             screen.pointer(at, None)?;
-            screen.scroll(at, *dx, *dy)
+            screen.scroll(at, *dx, *dy)?;
+            Ok(Some(at))
         }
         Action::Type { text } => {
-            let mut rest = text.as_str();
-            while !rest.is_empty() {
-                let end = rest.find(['\n', '\t']).unwrap_or(rest.len());
-                if end > 0 {
-                    screen.text(&rest[..end])?;
-                }
-                rest = &rest[end..];
-                if let Some(c) = rest.chars().next() {
-                    let key = if c == '\n' { Key::Return } else { Key::Tab };
-                    press_key(screen, key, held)?;
-                    rest = &rest[1..];
-                }
-            }
-            Ok(())
+            type_text(screen, text, held)?;
+            Ok(None)
         }
         Action::Key { key, mods } => {
             held.hold(screen, mods)?;
-            press_key(screen, *key, held)
+            press_key(screen, *key, held)?;
+            Ok(None)
+        }
+        Action::Press { what } => {
+            let (index, element) = locate(screen, display, what)?;
+            if screen.press(index, &element)? {
+                return Ok(None);
+            }
+            let at = element.middle();
+            screen.pointer(at, None)?;
+            click(screen, at, Button::Left, 1, held)?;
+            Ok(Some(at))
+        }
+        Action::Fill { what, text } => {
+            let (index, element) = locate(screen, display, what)?;
+            if screen.fill(index, &element, text)? {
+                return Ok(None);
+            }
+            // No way to set it: into the field, everything selected, and typed over.
+            let at = element.middle();
+            screen.pointer(at, None)?;
+            click(screen, at, Button::Left, 1, held)?;
+            let all = if screen.platform() == "macos" {
+                Modifier::Cmd
+            } else {
+                Modifier::Ctrl
+            };
+            held.hold(screen, &[all])?;
+            press_key(screen, Key::Char('a'), held)?;
+            held.release(screen)?;
+            match text.is_empty() {
+                true => press_key(screen, Key::Backspace, held)?,
+                false => type_text(screen, text, held)?,
+            }
+            Ok(Some(at))
         }
     }
+}
+
+fn locate(
+    screen: &mut dyn Screen,
+    display: &Display,
+    what: &Named,
+) -> Result<(usize, Element), Fail> {
+    let mut all = screen.elements(display)?;
+    let at = elements::find(&all, display, what)?;
+    Ok((at, all.swap_remove(at)))
+}
+
+fn click(
+    screen: &mut dyn Screen,
+    at: (i32, i32),
+    button: Button,
+    count: u8,
+    held: &mut Held,
+) -> Result<(), Fail> {
+    held.button = Some((at, button, count));
+    screen.button(at, button, true, count)?;
+    screen.pause(20);
+    screen.button(at, button, false, count)?;
+    held.button = None;
+    screen.pause(40);
+    Ok(())
+}
+
+/// Text as keys: a newline is Return and a tab is Tab.
+fn type_text(screen: &mut dyn Screen, text: &str, held: &mut Held) -> Result<(), Fail> {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = rest.find(['\n', '\t']).unwrap_or(rest.len());
+        if end > 0 {
+            screen.text(&rest[..end])?;
+        }
+        rest = &rest[end..];
+        if let Some(c) = rest.chars().next() {
+            let key = if c == '\n' { Key::Return } else { Key::Tab };
+            press_key(screen, key, held)?;
+            rest = &rest[1..];
+        }
+    }
+    Ok(())
 }
 
 /// A computer with no screen to drive: `open` always fails on it, so nothing here ever runs.

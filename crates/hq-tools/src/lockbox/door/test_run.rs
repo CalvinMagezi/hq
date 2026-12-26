@@ -7,13 +7,33 @@
 
 use super::*;
 
+/// One phone, as the computer it is plugged into tells of it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Phone {
+    pub id: String,
+    /// The test browser on it, and what the owner calls that.
+    pub app: String,
+    pub browser: String,
+}
+
+/// What a card says of the browser when the run is on a phone.
+pub(crate) fn card_line(browser: &str) -> String {
+    format!(
+        "The test browser is {browser}, a separate app on the phone that is only for tests. HQ closes it first if it is open. The test can reach anything you are signed in to inside {browser}, so stay signed out there and do not browse with it. Your own Chrome, its tabs, history and sign-ins are not touched and cannot be read. Unlock the phone first and leave it on."
+    )
+}
+
 /// What a run may do: all the owner sees on the card, and all the yes covers.
 pub(crate) struct Run {
+    /// Where it runs, in words: the computer, and the phone when it is on one.
     pub computer: String,
+    pub phone: Option<Phone>,
     /// The app's address first, then the others the browser may go to.
     pub addresses: Vec<String>,
     /// Pages may load what they are built on from other public addresses.
     pub services: bool,
+    /// A test of a poor connection: the app's service worker runs.
+    pub network: bool,
     pub logins: Vec<Meta>,
 }
 
@@ -34,7 +54,11 @@ impl Run {
             self.addresses.first().cloned().unwrap_or_default(),
             others.join(","),
             self.services.to_string(),
+            self.network.to_string(),
             logins.join(","),
+            self.phone
+                .as_ref()
+                .map_or(String::new(), |p| format!("{} {}", p.id, p.app)),
         ]
         .join(&KEY_SEP.to_string())
     }
@@ -64,15 +88,21 @@ impl Run {
                 "HQ signs in with {labels} for it: neither it nor its model ever sees the password."
             ),
         };
-        let services = if self.services {
-            " The pages may load what they are built on from other public addresses."
+        let mut services = if self.services {
+            " The pages may load what they are built on from other public addresses.".to_string()
         } else {
-            ""
+            String::new()
         };
+        if self.network {
+            services.push_str(" It tests a poor connection, and the app may keep a copy of itself in the browser until the test ends.");
+        }
+        let browser = self.phone.as_ref().map_or_else(
+            || "The browser is not your own Chrome: it starts empty and keeps nothing.".to_string(),
+            |p| card_line(&p.browser),
+        );
         format!(
             "{who} asks to test a web app in a test browser on {}. There it can read pages, press \
-             buttons and fill in forms, only on {}.{services} {login} The browser is not your own Chrome: \
-             it starts empty and keeps nothing. If that computer has no browser driver yet, HQ fetches \
+             buttons and fill in forms, only on {}.{services} {login} {browser} If that computer has no browser driver yet, HQ fetches \
              one from npm the first time. Your yes covers the same test for {REQUEST_TTL_HOURS} hours, and \
              Stop everything ends it. If you did not ask for this, dismiss it.",
             self.computer,

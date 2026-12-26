@@ -299,6 +299,8 @@ mod tests {
             "test_browser",
             // What one agent warns the next about. An agent with its own key is who it is for.
             "trail_marks",
+            // The owner's screens. Nothing is seen or touched before a card that names the agent.
+            "computer_screen",
         ];
         for name in names(Trait::KeyNotes) {
             assert_eq!(

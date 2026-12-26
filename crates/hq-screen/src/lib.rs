@@ -1,11 +1,17 @@
-//! See and control the screen of the computer this runs on. The host answers three methods with
+//! See and control the screen of the computer this runs on. The host answers these methods with
 //! it, for the owner's Screen page and for HQ's own chat:
 //!
 //! - `screen.status`: which displays there are, and what is missing to look or to act.
 //! - `screen.look`: one still picture of one display, as a JPEG. A caller that sends back the
 //!   `etag` it already has gets `unchanged` and no picture, so a still screen costs nothing.
-//! - `screen.act`: move, click, drag, scroll, type and press keys. Places are fractions of the
-//!   picture (0 to 1), so a caller never has to know the screen's real size.
+//! - `screen.ui`: what is on the display by name (buttons, links, fields, words), where the
+//!   platform can say (macOS, Android).
+//! - `screen.clipboard`: what was last copied there, for the owner to take to their own device.
+//! - `screen.unlock`: types the password the owner stored on a Mac into its lock screen
+//!   (`unlock`). `screen.unlock_set` and `screen.unlock_forget` are local only.
+//! - `screen.act`: move, click, drag, scroll, type and press keys, or press and fill by name.
+//!   Places are fractions of the picture (0 to 1), so a caller never has to know the screen's real
+//!   size. A call not marked `owner` stops when the person moves the pointer (`takeover`).
 //!
 //! Nothing here runs on its own, keeps a picture, or listens. Each call opens the display, does
 //! its one thing and lets go, and every key or button it presses it also releases, also when it
@@ -13,12 +19,21 @@
 
 mod action;
 mod app;
+mod elements;
+mod live;
 mod phone;
+mod phone_ui;
 mod picture;
 mod run;
+mod takeover;
+mod unlock;
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+mod mac_ax;
+#[cfg(target_os = "macos")]
+mod mac_lock;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -27,6 +42,7 @@ mod tests;
 
 pub use action::{Action, Button, Key, Modifier};
 pub use app::{AppLink, call_app};
+pub use elements::{Element, Named};
 use image::RgbImage;
 pub use phone::{Adb, AdbProgram, Guard, call_phone, phones};
 use serde::Serialize;
@@ -80,6 +96,52 @@ pub(crate) trait Screen {
     }
     /// Keeps the display on while somebody is looking at it.
     fn wake(&mut self) {}
+    /// Whether there is no display only because it is switched off and looking will wake it.
+    fn asleep(&mut self) -> bool {
+        false
+    }
+    /// Why [`Screen::displays`] is empty, and what to do about it.
+    fn no_display(&mut self) -> String {
+        "HQ finds no display on this computer.".into()
+    }
+    /// The text last copied. Screens whose clipboard HQ cannot read say so.
+    fn copied(&mut self) -> Result<String, Fail> {
+        Err((
+            "unsupported",
+            "HQ cannot read what was copied on this kind of device".into(),
+        ))
+    }
+    fn can_copy(&self) -> bool {
+        false
+    }
+    /// The lock of this computer, where HQ can open it with a stored password.
+    fn lock(&mut self) -> Option<&'static dyn unlock::Lock> {
+        None
+    }
+    /// What is on the display by name. Screens that cannot tell say so.
+    fn elements(&mut self, _display: &Display) -> Result<Vec<Element>, Fail> {
+        Err((
+            "unsupported",
+            "HQ cannot read this screen by name yet: look at the picture and use positions".into(),
+        ))
+    }
+    /// Presses element `index` of the last [`Screen::elements`] the way an assistive program
+    /// does. `false` when this screen has no such way, so its middle is clicked.
+    fn press(&mut self, _index: usize, _element: &Element) -> Result<bool, Fail> {
+        Ok(false)
+    }
+    /// Replaces what element `index` holds. `false` when this screen cannot, so it is typed over.
+    fn fill(&mut self, _index: usize, _element: &Element, _text: &str) -> Result<bool, Fail> {
+        Ok(false)
+    }
+    /// Where the pointer is, on a screen that has one.
+    fn pointer_at(&mut self) -> Option<(i32, i32)> {
+        None
+    }
+    /// What remembers where HQ left the pointer, on a screen a person may be sitting at.
+    fn watch(&mut self) -> Option<&'static std::sync::Mutex<takeover::Watch>> {
+        None
+    }
     /// Asked before a look (`None`) and before each action: a screen may refuse either.
     fn may(&mut self, _action: Option<&Action>) -> Result<(), Fail> {
         Ok(())
@@ -107,8 +169,18 @@ fn open() -> Result<run::Unsupported, Fail> {
 /// One call at a time, so two callers never interleave their clicks and keys.
 static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Keeps a computer that can be unlocked from afar reachable. The host calls it as it starts.
+pub fn hold_reachable() {
+    #[cfg(target_os = "macos")]
+    mac_lock::hold_reachable();
+}
+
 /// Answers a `screen.*` method.
 pub fn call(method: &str, params: &Value) -> Result<Value, Fail> {
+    live::waiting(method, params, || call_once(method, params))
+}
+
+fn call_once(method: &str, params: &Value) -> Result<Value, Fail> {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     match open() {
         Ok(mut screen) => run::call(&mut screen, method, params),

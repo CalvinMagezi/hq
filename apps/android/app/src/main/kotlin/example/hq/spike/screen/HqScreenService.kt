@@ -7,14 +7,20 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Point
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Base64
 import android.view.Display
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -28,6 +34,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -39,8 +46,15 @@ import org.json.JSONObject
 class HqScreenService : AccessibilityService() {
     private var link: ScreenLink? = null
     private val listener = object : ControlListener {
-        override fun onStop(c: Context) { link?.drop() }
-        override fun onRungOff(c: Context, rung: Rung) { if (rung == Rung.Operator) link?.drop() }
+        override fun onStop(c: Context) { link?.drop(); unwatchSoon() }
+        override fun onRungOff(c: Context, rung: Rung) { if (rung == Rung.Operator) { link?.drop(); unwatchSoon() } }
+    }
+    private val hands = HandsOn(SystemClock::elapsedRealtime)
+    private val main = Handler(Looper.getMainLooper())
+    private var watcher: View? = null
+    private val unwatch = Runnable {
+        watcher?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
+        watcher = null
     }
 
     override fun onServiceConnected() {
@@ -55,6 +69,8 @@ class HqScreenService : AccessibilityService() {
     override fun onDestroy() {
         link?.close()
         link = null
+        main.removeCallbacks(unwatch)
+        unwatch.run()
         super.onDestroy()
     }
 
@@ -79,10 +95,19 @@ class HqScreenService : AccessibilityService() {
             "wake" -> JSONObject().also { wake() }
             // The owner's own looks come every second or so; only HQ's are announced and written down.
             "screenshot" -> if (owner) picture(request) else announced("screen.look") { guard(false); picture(request) }
-            "tap", "hold", "drag", "swipe", "key", "text" -> announced("screen.$op") {
-                if (!ScreenRules.leaves(op, request.optString("key"))) guard(owner)
-                act(op, request)
-                JSONObject()
+            "elements" -> announced("screen.ui") { guard(owner); elements() }
+            "tap", "hold", "drag", "swipe", "key", "text", "press", "fill" -> {
+                if (!owner && hands.taken()) {
+                    throw ScreenRefusal("taken_over", "The person is using the phone, so HQ stopped. Do not carry on by yourself: tell them, and continue when they say so.")
+                }
+                announced("screen.$op") {
+                    if (!ScreenRules.leaves(op, request.optString("key"))) guard(owner)
+                    if (!owner) watchForTouches()
+                    when (op) {
+                        "press", "fill" -> onNode(op, request)
+                        else -> JSONObject().also { act(op, request) }
+                    }
+                }
             }
             else -> throw ScreenRefusal("invalid", "The phone's app is older than HQ and cannot do that. Update the app.")
         }
@@ -107,13 +132,80 @@ class HqScreenService : AccessibilityService() {
         if (owner) return
         val front = buildList {
             // The keyboard sits over every app; it says nothing about which one is in front.
-            windows.filter { it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD }.forEach { w ->
-                w.root?.packageName?.toString()?.let(::add)
-            }
+            appWindows().forEach { it.root?.packageName?.toString()?.let(::add) }
             rootInActiveWindow?.packageName?.toString()?.let(::add)
         }
         val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
         ScreenRules.allow(false, locked, front, packageName)
+    }
+
+    /** What is in front: the keyboard sits over every app, and the touch watcher is HQ's own one pixel. */
+    private fun appWindows(): List<AccessibilityWindowInfo> = windows.filter {
+        it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD &&
+            !(it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && it.root?.packageName?.toString() == packageName)
+    }
+
+    private fun elements(): JSONObject {
+        val tree = ScreenTree()
+        val roots = JSONArray()
+        appWindows().mapNotNull { it.root }.forEach { root -> tree.walk(root)?.let(roots::put) }
+        return JSONObject().put("windows", roots)
+    }
+
+    /** Press or fill the node that was read, if it is still there. `done` false asks HQ to tap it instead. */
+    private fun onNode(op: String, r: JSONObject): JSONObject {
+        val tree = ScreenTree(r.optInt("id_on_screen", -1))
+        appWindows().mapNotNull { it.root }.forEach { tree.walk(it) }
+        val node = tree.found
+        if (node == null || !ScreenTree.same(ScreenTree.describe(node), r)) {
+            throw ScreenRefusal("invalid", "The screen changed. Read it again.")
+        }
+        val done = if (op == "press") {
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } else {
+            node.isEditable && run {
+                node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                val text = r.optString("text")
+                write(node, ScreenRules.Field(text, text.length))
+            }
+        }
+        return JSONObject().put("done", done)
+    }
+
+    /**
+     * One invisible pixel that Android tells about touches anywhere else, so HQ notices the person. It is there only while HQ
+     * is working, and reads nothing: not where the touch was, and not what was under it.
+     */
+    private fun watchForTouches() {
+        hands.hqStep()
+        main.post {
+            if (watcher == null) {
+                val view = View(this).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    setOnTouchListener { _, event ->
+                        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE || event.actionMasked == MotionEvent.ACTION_DOWN) hands.touch()
+                        false
+                    }
+                }
+                val params = WindowManager.LayoutParams(
+                    1,
+                    1,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                    PixelFormat.TRANSLUCENT,
+                ).apply { gravity = Gravity.TOP or Gravity.START }
+                runCatching { getSystemService(WindowManager::class.java).addView(view, params) }.onSuccess { watcher = view }
+            }
+            main.removeCallbacks(unwatch)
+            main.postDelayed(unwatch, HandsOn.REMEMBER_MS)
+        }
+    }
+
+    private fun unwatchSoon() {
+        main.removeCallbacks(unwatch)
+        main.post(unwatch)
     }
 
     /** The whole screen as it is turned now, in the pixels gestures are given in. */
@@ -209,6 +301,7 @@ class HqScreenService : AccessibilityService() {
     private fun gesture(stroke: GestureDescription.StrokeDescription) {
         val done = CountDownLatch(1)
         var finished = false
+        hands.gestureStarts()
         val started = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
             override fun onCompleted(description: GestureDescription?) {
                 finished = true
@@ -216,8 +309,9 @@ class HqScreenService : AccessibilityService() {
             }
 
             override fun onCancelled(description: GestureDescription?) = done.countDown()
-        }, android.os.Handler(mainLooper))
+        }, main)
         if (started) done.await(WAIT_S, TimeUnit.SECONDS)
+        hands.gestureEnds()
         if (!finished) throw ScreenRefusal("screen_failed", "The touch did not go through.")
     }
 

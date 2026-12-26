@@ -831,6 +831,7 @@ pub fn purge_expired(conn: &Connection, now: i64) -> Result<()> {
          WHERE expires_at <= ?1 - ?2 AND (kind = 'access' OR rotated_at IS NOT NULL)",
         params![now, REUSE_GRACE_SECS],
     )?;
+    conn.execute("DELETE FROM mcp_tasks WHERE expires_at <= ?1", params![now])?;
     conn.execute(
         "DELETE FROM mcp_connector_audit WHERE at <= ?1 - ?2",
         params![now, AUDIT_RETENTION_SECS],

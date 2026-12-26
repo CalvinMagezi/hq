@@ -1,0 +1,218 @@
+//! What is on a screen by name: the buttons, links, fields and words an assistive program would
+//! read, so a caller can press "Authorize" without guessing where it is. A screen reports them
+//! ([`crate::Screen::elements`]); this finds the one meant and writes the list a caller gets.
+
+use serde_json::{Value, json};
+
+use crate::{Display, Fail};
+
+/// Most elements one list carries.
+pub(crate) const MAX_ELEMENTS: usize = 250;
+const MAX_NAME: usize = 120;
+const MAX_VALUE: usize = 200;
+
+/// One thing on the screen, placed in the units the pointer moves in.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Element {
+    /// `button`, `link`, `field`, `checkbox`, `radio`, `menu`, `tab`, `text` or `other`.
+    pub role: String,
+    pub name: String,
+    /// What a field or a switch holds. Empty for none, and always empty for a password.
+    pub value: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub disabled: bool,
+    pub focused: bool,
+}
+
+impl Element {
+    pub(crate) fn middle(&self) -> (i32, i32) {
+        (
+            self.x.saturating_add((self.width / 2) as i32),
+            self.y.saturating_add((self.height / 2) as i32),
+        )
+    }
+
+    fn on(&self, display: &Display) -> bool {
+        let (x, y) = self.middle();
+        self.width > 0
+            && self.height > 0
+            && (display.x..display.x.saturating_add(display.width as i32)).contains(&x)
+            && (display.y..display.y.saturating_add(display.height as i32)).contains(&y)
+    }
+}
+
+/// An element and what is inside it, as a platform read it. `handle` is how that platform finds
+/// it again (`()` where a place on the screen is enough).
+pub(crate) struct Tree<H> {
+    pub element: Element,
+    pub handle: H,
+    pub children: Vec<Tree<H>>,
+}
+
+fn pressable(role: &str) -> bool {
+    matches!(
+        role,
+        "button" | "link" | "checkbox" | "radio" | "tab" | "menu"
+    )
+}
+
+/// The words inside something, for a control that carries no name of its own.
+fn words_in<H>(tree: &Tree<H>, out: &mut Vec<String>) {
+    for child in &tree.children {
+        if out.len() >= 8 {
+            return;
+        }
+        let name = child.element.name.trim();
+        if !name.is_empty() && !pressable(&child.element.role) {
+            out.push(name.to_string());
+        }
+        words_in(child, out);
+    }
+}
+
+/// The tree as a flat list, in reading order. A control is named by the words inside it when it has
+/// no name, and those words are then not listed again: a web button and the text in it are one
+/// thing, not two with the same name.
+pub(crate) fn flatten<H>(tree: Tree<H>, inside_control: bool, out: &mut Vec<(Element, H)>) {
+    let mut element = tree.element.clone();
+    let control = pressable(&element.role);
+    if control && element.name.trim().is_empty() {
+        let mut words = Vec::new();
+        words_in(&tree, &mut words);
+        element.name = cut(&words.join(" "), MAX_NAME);
+    }
+    let named = !element.name.trim().is_empty();
+    let Tree {
+        handle, children, ..
+    } = tree;
+    let repeated = inside_control && matches!(element.role.as_str(), "text" | "other");
+    let listed = element.role == "field" || control && named || named && !repeated;
+    if listed {
+        out.push((element, handle));
+    }
+    for child in children {
+        flatten(child, inside_control || control && named, out);
+    }
+}
+
+/// Which element a step means: its name as the list gave it, and when two share it, the role and
+/// which one (1 is the first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub name: String,
+    pub role: Option<String>,
+    pub nth: Option<usize>,
+}
+
+/// Names compare without case and with runs of spaces as one. Nothing looser: the name a caller
+/// gives is what gets judged before it is pressed, so it has to be what is pressed.
+fn plain(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn cut(text: &str, most: usize) -> String {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match one_line.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &one_line[..end]),
+        None => one_line,
+    }
+}
+
+/// The one element on `display` that is called that, with its place in `all`.
+pub(crate) fn find(all: &[Element], display: &Display, what: &Named) -> Result<usize, Fail> {
+    let wanted = plain(&what.name);
+    // A name cut short in the list still finds its element.
+    let short = wanted.strip_suffix('…');
+    let matches: Vec<usize> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.on(display))
+        .filter(|(_, e)| what.role.as_deref().is_none_or(|r| r == e.role))
+        .filter(|(_, e)| {
+            let name = plain(&e.name);
+            name == wanted || short.is_some_and(|s| !s.is_empty() && name.starts_with(s))
+        })
+        .map(|(at, _)| at)
+        .collect();
+    let found = match (matches.as_slice(), what.nth) {
+        ([], _) => {
+            return Err((
+                "invalid",
+                format!(
+                    "nothing on the screen is called {:?}. Read the screen again to see what is there.",
+                    what.name
+                ),
+            ));
+        }
+        ([one], None) => *one,
+        (many, Some(n)) => *many.get(n.wrapping_sub(1)).ok_or_else(|| {
+            (
+                "invalid",
+                format!("there are only {} called {:?}", many.len(), what.name),
+            )
+        })?,
+        (many, None) => {
+            let roles: Vec<&str> = many.iter().map(|at| all[*at].role.as_str()).collect();
+            return Err((
+                "invalid",
+                format!(
+                    "{} things are called {:?} ({}): say which with role and nth",
+                    many.len(),
+                    what.name,
+                    roles.join(", ")
+                ),
+            ));
+        }
+    };
+    if all[found].disabled {
+        return Err(("invalid", format!("{:?} is greyed out", what.name)));
+    }
+    Ok(found)
+}
+
+/// The list a caller gets for `display`: each with the middle of it as fractions of the picture.
+pub(crate) fn list(all: &[Element], display: &Display) -> (Vec<Value>, bool) {
+    let shown: Vec<&Element> = all
+        .iter()
+        .filter(|e| e.on(display) && (!e.name.trim().is_empty() || e.role == "field"))
+        .collect();
+    let part = |at: i32, from: i32, size: u32| {
+        let part = f64::from(at - from) / f64::from(size.saturating_sub(1).max(1));
+        (part.clamp(0.0, 1.0) * 1000.0).round() / 1000.0
+    };
+    let same = |a: &Element, b: &Element| a.role == b.role && plain(&a.name) == plain(&b.name);
+    let rows = shown
+        .iter()
+        .take(MAX_ELEMENTS)
+        .enumerate()
+        .map(|(at, e)| {
+            let (x, y) = e.middle();
+            let mut row = json!({
+                "role": e.role,
+                "name": cut(&e.name, MAX_NAME),
+                "x": part(x, display.x, display.width),
+                "y": part(y, display.y, display.height),
+            });
+            if !e.value.is_empty() {
+                row["value"] = json!(cut(&e.value, MAX_VALUE));
+            }
+            if e.disabled {
+                row["disabled"] = json!(true);
+            }
+            if e.focused {
+                row["focused"] = json!(true);
+            }
+            if shown.iter().filter(|o| same(o, e)).count() > 1 {
+                row["nth"] = json!(shown[..=at].iter().filter(|o| same(o, e)).count());
+            }
+            row
+        })
+        .collect();
+    (rows, shown.len() > MAX_ELEMENTS)
+}

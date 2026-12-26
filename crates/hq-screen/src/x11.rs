@@ -1,10 +1,15 @@
 //! Linux desktops over X11: the root window for pictures, XTEST for the pointer and keys.
 //! Wayland sessions are not covered: an X client there sees only other X clients.
 
+use std::time::{Duration, Instant};
+
 use image::{Rgb, RgbImage};
 use x11rb::connection::Connection;
+use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
-use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, ImageOrder, Window};
+use x11rb::protocol::xproto::{
+    AtomEnum, ConnectionExt as _, CreateWindowAux, ImageFormat, ImageOrder, Window, WindowClass,
+};
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
@@ -30,7 +35,80 @@ fn failed(e: impl std::fmt::Display) -> Fail {
     ("screen_failed", format!("the X display said no: {e}"))
 }
 
+/// How long the program that owns the clipboard gets to hand it over.
+const CLIPBOARD_WAIT: Duration = Duration::from_secs(2);
+/// The most of it asked for, in four-byte units.
+const CLIPBOARD_UNITS: u32 = 64 * 1024;
+
 impl X11 {
+    /// The CLIPBOARD selection as text: the program that copied it is asked to write it onto a
+    /// window of ours.
+    fn selection(&self) -> Result<String, Fail> {
+        let atom = |name: &str| -> Result<u32, Fail> {
+            Ok(self
+                .conn
+                .intern_atom(false, name.as_bytes())
+                .map_err(failed)?
+                .reply()
+                .map_err(failed)?
+                .atom)
+        };
+        let (clipboard, utf8, into, incr) = (
+            atom("CLIPBOARD")?,
+            atom("UTF8_STRING")?,
+            atom("HQ_COPIED")?,
+            atom("INCR")?,
+        );
+        let window = self.conn.generate_id().map_err(failed)?;
+        self.conn
+            .create_window(
+                0,
+                window,
+                self.root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                0,
+                &CreateWindowAux::new(),
+            )
+            .map_err(failed)?;
+        self.conn
+            .convert_selection(window, clipboard, utf8, into, x11rb::CURRENT_TIME)
+            .map_err(failed)?;
+        self.conn.flush().map_err(failed)?;
+        let until = Instant::now() + CLIPBOARD_WAIT;
+        let answered = loop {
+            match self.conn.poll_for_event().map_err(failed)? {
+                Some(Event::SelectionNotify(e)) if e.requestor == window => break Some(e.property),
+                Some(_) => {}
+                None if Instant::now() >= until => break None,
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        };
+        let text = match answered {
+            Some(property) if property != x11rb::NONE => {
+                let got = self
+                    .conn
+                    .get_property(true, window, property, AtomEnum::ANY, 0, CLIPBOARD_UNITS)
+                    .map_err(failed)?
+                    .reply()
+                    .map_err(failed)?;
+                if got.type_ == incr {
+                    return Err(("screen_failed", "what was copied is too big to send".into()));
+                }
+                String::from_utf8_lossy(&got.value).into_owned()
+            }
+            // Nothing has been copied, or it is not text.
+            _ => String::new(),
+        };
+        self.conn.destroy_window(window).map_err(failed)?;
+        self.sync()?;
+        Ok(text)
+    }
+
     pub(crate) fn open() -> Result<Self, Fail> {
         let (conn, screen) = x11rb::connect(None).map_err(|e| {
             (
@@ -222,6 +300,14 @@ fn key_keysym(key: Key) -> u32 {
 }
 
 impl Screen for X11 {
+    fn can_copy(&self) -> bool {
+        true
+    }
+
+    fn copied(&mut self) -> Result<String, Fail> {
+        self.selection()
+    }
+
     fn platform(&self) -> &'static str {
         "linux-x11"
     }
@@ -316,6 +402,15 @@ impl Screen for X11 {
             .ok_or(("capture_failed", "the picture came back short".to_string()))?;
         self.draw_pointer(&mut image, display)?;
         Ok(image)
+    }
+
+    fn pointer_at(&mut self) -> Option<(i32, i32)> {
+        let at = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
+        Some((i32::from(at.root_x), i32::from(at.root_y)))
+    }
+
+    fn watch(&mut self) -> Option<&'static std::sync::Mutex<crate::takeover::Watch>> {
+        Some(&crate::takeover::COMPUTER)
     }
 
     fn pointer(&mut self, at: (i32, i32), _held: Option<Button>) -> Result<(), Fail> {

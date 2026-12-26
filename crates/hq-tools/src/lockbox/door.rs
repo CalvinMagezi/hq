@@ -262,6 +262,7 @@ fn words(who: &Who, item: &Meta, access: Access) -> String {
     )
 }
 
+pub(crate) mod chrome;
 pub(crate) mod from_file;
 pub(crate) mod test_run;
 

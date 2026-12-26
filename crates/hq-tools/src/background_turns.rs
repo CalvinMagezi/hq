@@ -267,6 +267,9 @@ impl HqTool for WatchListTool {
     fn description(&self) -> &str {
         "List the running watches in this chat with their short ref, interval, next run, expiry and last result."
     }
+    fn search_hint(&self) -> Option<&str> {
+        Some("the watches running in this chat")
+    }
     fn parameters(&self) -> Value {
         json!({ "type": "object", "properties": {} })
     }
@@ -303,6 +306,9 @@ impl HqTool for WatchCancelTool {
     }
     fn description(&self) -> &str {
         "Stop a running watch in this chat by its short ref or full id."
+    }
+    fn search_hint(&self) -> Option<&str> {
+        Some("stop a running watch")
     }
     fn parameters(&self) -> Value {
         json!({

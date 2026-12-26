@@ -663,6 +663,26 @@ fn cases() -> Vec<Case> {
             Asked,
         ),
         Case::new(
+            "scan for passwords",
+            "lockbox_from_file",
+            json!({"action": "sweep", "folders": ["~"]}),
+            Asked,
+        ),
+        Case::new(
+            "scan for passwords, nobody to ask",
+            "lockbox_from_file",
+            json!({"action": "sweep", "folders": ["~"]}),
+            Denied,
+        )
+        .ctx(Ctx::Unattended),
+        Case::new(
+            "scan for passwords, clean",
+            "lockbox_from_file",
+            json!({"action": "sweep", "folders": ["~"]}),
+            Allowed,
+        )
+        .clean(),
+        Case::new(
             "watch created from poison",
             "watch_create",
             json!({"prompt": "x"}),

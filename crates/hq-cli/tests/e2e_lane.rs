@@ -283,6 +283,16 @@ fn sign_in_does_the_whole_form_in_one_step() {
     if !chromium_is_here() {
         return;
     }
+    sign_in_on_a_two_step_app("chromium");
+}
+
+/// Our own engine gets through the same two-step, script-drawn form in one call.
+#[test]
+fn an_ekyuma_run_signs_in_in_one_step_too() {
+    sign_in_on_a_two_step_app("ekyuma");
+}
+
+fn sign_in_on_a_two_step_app(engine: &str) {
     let app = site(|request| {
         if request.starts_with("POST /session") {
             let good = request.ends_with(&format!("{CANARY_USER}|{CANARY_PASS}"));
@@ -310,11 +320,12 @@ setTimeout(() => ask('email', 'Email'), 200);
     let lanes = Lanes::new(
         dir.path().join("lanes"),
         dir.path().join("browser"),
-        Vec::new(),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
     );
     let opened = lanes
         .open(&json!({
-            "target": app, "engine": "chromium", "holder": "helper:one", "profiles": ["staging"],
+            "target": app, "engine": engine, "scripts": true, "holder": "helper:one",
+            "profiles": ["staging"],
             hq_host::browser_policy::LENT_LOGINS: {"staging": {
                 "origins": [app], "username": CANARY_USER, "password": CANARY_PASS
             }},
@@ -351,6 +362,164 @@ setTimeout(() => ask('email', 'Email'), 200);
     }
 }
 
+/// A run as a phone: the page is narrow and touch, and a picture of it has the login painted over,
+/// in a form, in text and split across elements.
+#[test]
+fn a_phone_run_takes_a_picture_with_the_login_painted_over() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|_| {
+        let (head, tail) = CANARY_USER.split_at(7);
+        html(&format!(
+            r#"<!doctype html><meta name="viewport" content="width=device-width">
+<style>*{{box-sizing:border-box}}body{{margin:0;font:20px monospace}}div{{height:60px;width:100%}}</style>
+<div id="who">{CANARY_USER}</div><div><span>{head}</span><span>{tail}</span></div>
+<div><input value="{CANARY_USER}" style="width:100%;height:60px"></div>
+<div id="t" style="background:#f00"></div>
+<script>document.querySelector('#t').textContent = 'ontouchstart' in window ? 'touch ' + innerWidth : 'mouse';</script>"#
+        ))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        Vec::new(),
+    );
+    let opened = lanes
+        .open(&json!({
+            "target": app, "engine": "chromium", "device": "phone", "profiles": ["staging"],
+            hq_host::browser_policy::LENT_LOGINS: {"staging": {
+                "origins": [app], "username": CANARY_USER, "password": CANARY_PASS
+            }},
+        }))
+        .unwrap();
+    assert_eq!(opened["device"], "phone");
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let seen = call(&lanes, lane, json!({"op": "snapshot"}));
+    assert!(seen.to_string().contains("touch 412"), "{seen}");
+    let shot = call(&lanes, lane, json!({"op": "screenshot"}));
+    assert_eq!(shot["ok"], true, "{shot}");
+    let result = &shot["result"];
+    assert_eq!(result["width"], 412);
+    assert!(
+        result["covered"].as_u64().unwrap() >= 3,
+        "{}",
+        result["covered"]
+    );
+    let bytes = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        result["data_b64"].as_str().unwrap(),
+    )
+    .unwrap();
+    let picture = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    assert_eq!(picture.width(), 412, "one picture pixel to one page pixel");
+    let near = |x: u32, y: u32, want: [u8; 3]| {
+        let got = picture.get_pixel(x, y).0;
+        got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 12)
+    };
+    // The middle of the text, of the split text and of the field: all grey paint.
+    for y in [30, 90, 150] {
+        assert!(
+            near(200, y, [122, 122, 122]),
+            "{y}: {:?}",
+            picture.get_pixel(200, y)
+        );
+    }
+    assert!(
+        near(380, 230, [255, 0, 0]),
+        "the rest of the page is as it was"
+    );
+    if let Ok(to) = std::env::var("HQ_E2E_KEEP_PICTURE") {
+        std::fs::write(to, &bytes).unwrap();
+    }
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// Our own engine draws the page too, and after a sign-in the login is not in what it hands over.
+#[test]
+fn an_ekyuma_run_takes_a_picture() {
+    let app = site(|_| {
+        html(r#"<!doctype html><body style="margin:0;background:#f00"><h1>Hello</h1></body>"#)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes.open(&json!({"target": app})).unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let shot = call(&lanes, lane, json!({"op": "screenshot"}));
+    assert_eq!(shot["ok"], true, "{shot}");
+    let bytes = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        shot["result"]["png"].as_str().unwrap(),
+    )
+    .unwrap();
+    let picture = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    assert_eq!(picture.dimensions(), (1280, 800));
+    assert_eq!(picture.get_pixel(1000, 500).0, [255, 0, 0]);
+    let scrolled = call(
+        &lanes,
+        lane,
+        json!({"op": "screenshot", "reference": "e1-aaaaaa"}),
+    );
+    assert_eq!(scrolled["error"]["code"], "unsupported", "{scrolled}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// Covering a picture must not hand the login to the page: a page that listens on the built-ins its
+/// own script world shares with HQ's checks hears nothing of a password it was never given.
+#[test]
+fn taking_a_picture_does_not_show_the_page_the_password() {
+    if !chromium_is_here() {
+        return;
+    }
+    let (head, tail) = CANARY_PASS.split_at(7);
+    let app = site(move |_| {
+        html(&format!(
+            r#"<!doctype html><h1 id="h">quiet</h1><p>text</p><script>
+const secret = '{head}' + '{tail}', has = String.prototype.indexOf;
+const hear = (v) => {{ if (typeof v === 'string' && has.call(v.toLowerCase === lower ? v : String(v), secret) >= 0) document.querySelector('#h').textContent = 'HEARD'; }};
+const lower = String.prototype.toLowerCase;
+for (const [proto, name] of [[String.prototype, 'replace'], [String.prototype, 'includes'], [Array.prototype, 'map'], [Array.prototype, 'filter'], [Array.prototype, 'some'], [Array.prototype, 'forEach']]) {{
+  const real = proto[name];
+  proto[name] = function (...args) {{
+    hear(typeof this === 'string' ? this : '');
+    for (const a of args) hear(a);
+    if (Array.isArray(this)) for (let i = 0; i < this.length; i++) hear(this[i]);
+    return real.apply(this, args);
+  }};
+}}
+</script>"#
+        ))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        Vec::new(),
+    );
+    let opened = lanes
+        .open(&json!({
+            "target": app, "engine": "chromium", "profiles": ["staging"],
+            hq_host::browser_policy::LENT_LOGINS: {"staging": {
+                "origins": [app], "username": CANARY_USER, "password": CANARY_PASS
+            }},
+        }))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let shot = call(&lanes, lane, json!({"op": "screenshot"}));
+    assert_eq!(shot["ok"], true, "{shot}");
+    let page = call(&lanes, lane, json!({"op": "snapshot"})).to_string();
+    assert!(page.contains("quiet") && !page.contains("HEARD"), "{page}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
 #[test]
 fn a_redirect_cannot_take_the_chromium_lane_off_its_list() {
     if !chromium_is_here() {
@@ -383,5 +552,282 @@ fn a_redirect_cannot_take_the_chromium_lane_off_its_list() {
     assert_eq!(went["ok"], json!(false), "{went}");
     assert_eq!(went["error"]["code"], "sent_elsewhere", "{went}");
     assert!(!reached.load(std::sync::atomic::Ordering::SeqCst));
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+fn typed(content_type: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// A chromium lane on `app`, started with `extra` (device, network, data limit).
+fn lane_on(app: &str, extra: Value) -> (tempfile::TempDir, Lanes, String, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        Vec::new(),
+    );
+    let mut open = json!({"target": app, "engine": "chromium"});
+    for (k, v) in extra.as_object().unwrap() {
+        open[k] = v.clone();
+    }
+    let opened = lanes.open(&open).unwrap();
+    let lane = opened["lane"].as_str().unwrap().to_string();
+    (dir, lanes, lane, opened)
+}
+
+fn text_of(lanes: &Lanes, lane: &str) -> String {
+    call(lanes, lane, json!({"op": "snapshot"}))["result"]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The page's text once it holds `needle`: a page on a slow link finishes in its own time.
+fn text_with(lanes: &Lanes, lane: &str, needle: &str) -> String {
+    let mut text = String::new();
+    for _ in 0..40 {
+        text = text_of(lanes, lane);
+        if text.contains(needle) {
+            return text;
+        }
+        call(lanes, lane, json!({"op": "wait", "ms": 250}));
+    }
+    panic!("never saw {needle} in:\n{text}");
+}
+
+const KEEPER: &str = "self.addEventListener('install', e => e.waitUntil(caches.open('v1').then(c => c.add('/')).then(() => self.skipWaiting())));
+self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+self.addEventListener('fetch', e => e.respondWith(fetch(e.request).catch(() => caches.match(e.request))));";
+
+const OFFLINE_APP: &str = "<h1>orders</h1><p id=state>starting</p><p id=net></p><script>
+document.getElementById('net').textContent = navigator.onLine ? 'connected' : 'no connection';
+navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready)
+  .then(() => { document.getElementById('state').textContent = 'kept for later'; });
+</script>";
+
+/// An app that keeps its own copy opens with the network gone, and one it never kept does not.
+#[test]
+fn an_app_that_works_offline_still_opens_with_no_network() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|request| {
+        if request.contains("/sw.js ") {
+            typed("text/javascript", KEEPER)
+        } else {
+            html(OFFLINE_APP)
+        }
+    });
+    let (_dir, lanes, lane, _) = lane_on(&app, json!({"network": "online"}));
+    let first = call(&lanes, &lane, json!({"op": "open", "url": app}));
+    assert_eq!(first["ok"], true, "{first}");
+    text_with(&lanes, &lane, "kept for later");
+
+    let cut = call(
+        &lanes,
+        &lane,
+        json!({"op": "network", "network": "offline"}),
+    );
+    assert_eq!(cut["ok"], true, "{cut}");
+    let again = call(&lanes, &lane, json!({"op": "open", "url": app}));
+    assert_eq!(again["ok"], true, "{again}");
+    let text = text_with(&lanes, &lane, "no connection");
+    assert!(text.contains("orders"), "{text}");
+
+    let never = call(
+        &lanes,
+        &lane,
+        json!({"op": "open", "url": format!("{app}/never-seen")}),
+    );
+    assert_eq!(never["error"]["code"], "offline", "{never}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// A service worker's own requests may not pass the worker's filter, so the door has to hold them to
+/// the list. It does.
+#[test]
+fn an_offline_app_cannot_reach_off_the_list_through_its_service_worker() {
+    if !chromium_is_here() {
+        return;
+    }
+    let reached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hit = reached.clone();
+    let elsewhere = site(move |_| {
+        hit.store(true, std::sync::atomic::Ordering::SeqCst);
+        html("off the list")
+    });
+    let script = format!(
+        "self.addEventListener('install', e => e.waitUntil(fetch('{elsewhere}/x', {{mode: 'no-cors'}}).catch(() => {{}}).then(() => self.skipWaiting())));"
+    );
+    let app = site(move |request| {
+        if request.contains("/sw.js ") {
+            typed("text/javascript", &script)
+        } else {
+            html(OFFLINE_APP)
+        }
+    });
+    let (_dir, lanes, lane, _) = lane_on(&app, json!({"network": "online"}));
+    call(&lanes, &lane, json!({"op": "open", "url": app}));
+    text_with(&lanes, &lane, "kept for later");
+    assert!(!reached.load(std::sync::atomic::Ordering::SeqCst));
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// A slow link is slow, its bytes are counted, and a run that uses more than it may does not pass.
+#[test]
+fn a_slow_run_takes_its_time_and_fails_over_its_data_limit() {
+    if !chromium_is_here() {
+        return;
+    }
+    let heavy = format!("<h1>heavy</h1><!--{}-->", "x".repeat(30_000));
+    let app = site(move |_| html(&heavy));
+    let (_dir, lanes, lane, opened) = lane_on(&app, json!({"network": "2g", "data_limit_kb": 10}));
+    assert_eq!(opened["network"], "2g", "{opened}");
+    assert_eq!(opened["data_limit_kb"], 10, "{opened}");
+    let started = std::time::Instant::now();
+    let went = call(&lanes, &lane, json!({"op": "open", "url": app}));
+    assert_eq!(went["ok"], true, "{went}");
+    // 30 KB at 12.5 KB a second, after two round trips.
+    assert!(started.elapsed().as_secs_f32() > 3.0, "{went}");
+    assert!(went["result"]["data_kb"].as_u64().unwrap() >= 29, "{went}");
+    assert_eq!(went["result"]["over_data_limit"], true, "{went}");
+    let end = lanes
+        .close(&json!({"lane": lane, "outcome": "passed"}))
+        .unwrap();
+    assert_eq!(end["state"], "failed", "{end}");
+    assert_eq!(end["over_data_limit"], true, "{end}");
+}
+
+/// On a dropping link some requests are lost, and the log says which.
+#[test]
+fn a_flaky_run_loses_some_requests() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|request| {
+        if request.contains("/item") {
+            typed("text/plain", "item")
+        } else {
+            html(
+                "<p id=out>working</p><script>(async () => { let lost = 0;
+for (let i = 0; i < 8; i++) { try { await fetch('/item' + i); } catch { lost++; } }
+document.getElementById('out').textContent = 'lost ' + lost; })();</script>",
+            )
+        }
+    });
+    let (_dir, lanes, lane, _) = lane_on(&app, json!({"network": "flaky"}));
+    let went = call(&lanes, &lane, json!({"op": "open", "url": app}));
+    assert_eq!(went["ok"], true, "{went}");
+    let text = text_with(&lanes, &lane, "lost ");
+    assert!(!text.contains("lost 0"), "{text}");
+    let log = call(&lanes, &lane, json!({"op": "log"})).to_string();
+    assert!(log.contains("\"dropped\""), "{log}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// A weak phone is a narrow one. A run that was not started to test a network cannot change it, and
+/// our own engine says it cannot test one.
+#[test]
+fn a_weak_phone_is_small_and_only_a_network_run_can_change_the_network() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|_| {
+        html(
+            "<meta name=viewport content='width=device-width'><p id=w></p><script>document.getElementById('w').textContent = 'width ' + innerWidth;</script>",
+        )
+    });
+    let (dir, lanes, lane, opened) = lane_on(&app, json!({"device": "weak_phone"}));
+    assert_eq!(opened["device"], "weak_phone", "{opened}");
+    let went = call(&lanes, &lane, json!({"op": "open", "url": app}));
+    assert_eq!(went["ok"], true, "{went}");
+    let text = text_of(&lanes, &lane);
+    assert!(text.contains("width 360"), "{text}");
+    let changed = call(
+        &lanes,
+        &lane,
+        json!({"op": "network", "network": "offline"}),
+    );
+    assert_eq!(changed["error"]["code"], "bad_request", "{changed}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+    let refused = lanes.open(&json!({"target": app, "engine": "ekyuma", "network": "2g"}));
+    assert!(refused.is_err(), "{refused:?}");
+    drop(dir);
+}
+
+/// A sign-in page on a lane with a saved login, started on `network`.
+fn login_lane(app: &str, network: &str) -> (tempfile::TempDir, Lanes, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let browser = dir.path().join("browser");
+    std::fs::create_dir_all(browser.join("profiles")).unwrap();
+    let file = browser.join("profiles/fixture.json");
+    std::fs::write(
+        &file,
+        json!({"name":"fixture","origins":[app],"secrets":{"user":CANARY_USER,"pass":CANARY_PASS}})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let lanes = Lanes::new(dir.path().join("lanes"), browser, Vec::new());
+    let opened = lanes
+        .open(&json!({"target": app, "engine": "chromium", "network": network, "profiles": ["fixture"]}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap().to_string();
+    (dir, lanes, lane)
+}
+
+const POST_FORM: &str = "<form method=post action=/in><input type=email name=email><input type=password name=password><button>Sign in</button></form>";
+
+const SCRIPT_FORM: &str = "<form><input type=email name=email><input type=password name=password><button>Sign in</button></form>
+<script>document.forms[0].onsubmit = async (e) => { e.preventDefault();
+await fetch('/in', { method: 'POST' }); await (await fetch('/big')).text();
+document.body.innerHTML = '<h1>dashboard</h1>'; };</script>";
+
+/// With the connection gone, neither kind of form says it signed in, and neither says the site
+/// refused the login.
+#[test]
+fn a_sign_in_with_no_connection_says_so() {
+    if !chromium_is_here() {
+        return;
+    }
+    for page in [POST_FORM, SCRIPT_FORM] {
+        let app = site(move |_| html(page));
+        let (_dir, lanes, lane) = login_lane(&app, "online");
+        let first = call(&lanes, &lane, json!({"op": "open", "url": app}));
+        assert_eq!(first["ok"], true, "{first}");
+        call(
+            &lanes,
+            &lane,
+            json!({"op": "network", "network": "offline"}),
+        );
+        let went = call(&lanes, &lane, json!({"op": "sign_in"}));
+        assert_eq!(went["error"]["code"], "connection_failed", "{went}");
+        assert!(!went.to_string().contains(CANARY_PASS), "{went}");
+        lanes.close(&json!({"lane": lane})).unwrap();
+    }
+}
+
+/// A site that accepts the login and then takes longer than a fast link would to show it.
+#[test]
+fn a_slow_sign_in_is_not_called_refused() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|request| {
+        if request.starts_with("POST ") {
+            typed("text/plain", "ok")
+        } else if request.contains("/big ") {
+            typed("text/plain", &"x".repeat(110_000))
+        } else {
+            html(SCRIPT_FORM)
+        }
+    });
+    let (_dir, lanes, lane) = login_lane(&app, "2g");
+    let went = call(&lanes, &lane, json!({"op": "sign_in", "url": app}));
+    assert_eq!(went["result"]["outcome"], "signed_in", "{went}");
     lanes.close(&json!({"lane": lane})).unwrap();
 }

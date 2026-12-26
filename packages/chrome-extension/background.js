@@ -2,7 +2,7 @@
 //
 // Host to extension: {type:"cmd", id, op, ...params}, op = tabs | focus | open | close | look | changes |
 //                    act | act_batch | screenshot | console_errors | network_errors |
-//                    describe | clear_filled.
+//                    describe | login_form | clear_filled.
 // A result too big for one native message goes out as {type:"cmd_chunk", id, seq, data} pieces first,
 // then the cmd_result carries result.chunks (the host puts them back as result.data_b64).
 // Extension to host: {type:"cmd_result", id, profile_id, ok:true, result} or
@@ -1059,6 +1059,29 @@ async function describeControls(msg) {
   return { tab_id: tab.id, controls };
 }
 
+// Where a saved login would go on a tab, for the owner's "Sign in" button: the first frame on one
+// of the login's sites with a password box, else the first that asks for the account name.
+async function loginForm(msg) {
+  const tab = await targetTab(msg.tab_id);
+  if (!pageUrlOk(tab.url)) {
+    throw new CmdError("restricted_tab", `Cannot read this kind of page: ${tab.url}`);
+  }
+  await ensureReader(tab.id);
+  const frames = (await chrome.webNavigation.getAllFrames({ tabId: tab.id })) ?? [];
+  const found = [];
+  let problem = null;
+  for (const frameId of frames.map((f) => f.frameId).sort((a, b) => a - b)) {
+    const form = await frameCall(tab.id, frameId, { hq: "login_form", allow: msg.allow });
+    if (!form?.ok) continue;
+    problem = problem ?? form.problem ?? null;
+    if (!form.username && !form.password) continue;
+    const at = (ref) => (ref && frameId !== FRAME_ID_TOP ? `f${frameId}:${ref}` : (ref ?? null));
+    found.push({ username: at(form.username), password: at(form.password), submit: at(form.submit) });
+  }
+  const best = found.find((f) => f.password) ?? found[0];
+  return { tab_id: tab.id, problem, username: null, password: null, submit: null, ...best };
+}
+
 async function clearFilled(msg) {
   const tab = await targetTab(msg.tab_id);
   await everyFrame(tab.id, { hq: "secret_clear" });
@@ -1366,6 +1389,8 @@ async function runCommand(msg) {
       return await waitFor(msg);
     case "describe":
       return await describeControls(msg);
+    case "login_form":
+      return await loginForm(msg);
     case "clear_filled":
       return await clearFilled(msg);
     case "screenshot":

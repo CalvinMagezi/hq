@@ -181,8 +181,10 @@ On top of the scope:
   edits, folder listings, git diffs, status and logs, exports to a path, convert and OCR),
   commits, PRs and clones, and `hq_ask` in full mode each wait for you. HQ sends
   the exact call to your chat (and the web inbox) with Approve and Dismiss. One approval runs that
-  call once, with exactly those arguments. Claude is told to call again after you approve. A
-  request, and a dismissal, lasts a day.
+  call once, with exactly those arguments. A client that takes MCP tasks gets a task back at once
+  and fetches the result itself after you approve, so you do not have to tell it. Any other client
+  waits 40 seconds and is then told to call again after you approve. A request, and a dismissal,
+  lasts a day.
 - **Notes and tasks need no approval.** Claude can create, edit, move and trash notes, and
   create and update tasks (tags, assignees and all), without asking you. A deleted note goes to
   `_trash/` and stays there for 30 days. The exception is the vault's system folders: `skills/`,
@@ -209,6 +211,22 @@ impossible. And whatever HQ's tools return becomes part of your Claude conversat
 Anthropic stores under its own terms. If your vault holds things that must not leave it, choose
 Tasks or Read only, or do not connect. The three named profiles, what each tool list holds and
 how to move an existing connection to a narrower one are in `docs/security/CONNECTOR_PROFILES.md`.
+
+## Protocol versions and tasks
+
+`/mcp` speaks the stateless 2026-07-28 protocol (`server/discover`, no `initialize`) and the older
+ones (2025-11-25 back to 2024-11-05), each request saying which.
+
+On 2026-07-28, a connection that declares `io.modelcontextprotocol/tasks` gets a task for a call
+that waits on your approval. The call runs when the client next asks after it (`tasks/get`) once you
+have allowed it: a client that has stopped asking runs nothing, and the same call sent again then
+uses your approval as before. A computer that is off leaves the task waiting and your approval
+unused. `tasks/cancel` takes a waiting card back; a call already running is not stopped. A finished
+result is kept for at least an hour. A call that HQ was running when it restarted is reported as such
+and is not run again. Only connector connections get tasks.
+
+If a client breaks on 2026-07-28, set `mcp_connector.older_protocol_only: true` and restart HQ:
+`/mcp` then answers as it did before, for every client.
 
 ## Manage connections
 

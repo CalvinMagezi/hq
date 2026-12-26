@@ -156,7 +156,12 @@ pub(crate) fn checked(
     reason: &str,
 ) -> Result<(LockboxTarget, String)> {
     let target = target_of(items, sites, send_as)?.checked()?;
-    Ok((target, plain(reason, "the reason", MAX_REASON_CHARS)?))
+    Ok((target, self::reason(reason)?))
+}
+
+/// Why somebody asks, as it goes on a card.
+pub(crate) fn reason(text: &str) -> Result<String> {
+    plain(text, "the reason", MAX_REASON_CHARS)
 }
 
 fn target_of(args: &[ItemArg], sites: &[String], send_as: Option<&str>) -> Result<LockboxTarget> {

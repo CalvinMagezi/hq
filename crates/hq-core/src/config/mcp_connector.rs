@@ -28,6 +28,11 @@ pub struct McpConnectorConfig {
     /// bytes (`hq edge`) instead of an ingress that ends TLS for it.
     #[serde(default)]
     pub tls: ConnectorTlsConfig,
+
+    /// Answer `/mcp` only in the protocols before 2026-07-28, for a client the current one
+    /// breaks. It applies to every `/mcp` client, with the connector on or off.
+    #[serde(default)]
+    pub older_protocol_only: bool,
 }
 
 /// Lets HQ end TLS itself for the connector's public name and get its certificate through
@@ -219,25 +224,15 @@ impl McpConnectorConfig {
             Some(port) => format!("{host}:{port}"),
             None => host.clone(),
         };
-        let directory_url = match self.tls.acme_directory.as_deref().map(str::trim) {
-            None | Some("") | Some("letsencrypt") => ACME_DIRECTORY_LETSENCRYPT.to_string(),
-            Some("letsencrypt-staging") => ACME_DIRECTORY_LETSENCRYPT_STAGING.to_string(),
-            Some(other) => {
-                let parsed = reqwest::Url::parse(other)
-                    .map_err(|e| format!("mcp_connector.tls.acme_directory: {e}"))?;
-                if parsed.scheme() != "https" {
-                    return Err("mcp_connector.tls.acme_directory must be https".into());
-                }
-                other.to_string()
-            }
-        };
+        let directory_url =
+            acme_directory_url("mcp_connector.tls", self.tls.acme_directory.as_deref())?;
         let contact_email = self
             .tls
             .contact_email
             .as_deref()
             .map(str::trim)
             .filter(|e| !e.is_empty())
-            .map(|e| contact_address(e).map(str::to_string))
+            .map(|e| contact_address("mcp_connector.tls", e).map(str::to_string))
             .transpose()?;
         let door_listen = DoorListen::parse(self.tls.door_listen.as_deref())
             .map_err(|e| format!("mcp_connector.tls.door_listen: {e}"))?;
@@ -292,9 +287,26 @@ impl McpConnectorConfig {
     }
 }
 
+/// The ACME directory a config value names: `letsencrypt` (also the default),
+/// `letsencrypt-staging`, or another https URL.
+pub(super) fn acme_directory_url(section: &str, value: Option<&str>) -> Result<String, String> {
+    Ok(match value.map(str::trim) {
+        None | Some("") | Some("letsencrypt") => ACME_DIRECTORY_LETSENCRYPT.to_string(),
+        Some("letsencrypt-staging") => ACME_DIRECTORY_LETSENCRYPT_STAGING.to_string(),
+        Some(other) => {
+            let parsed =
+                reqwest::Url::parse(other).map_err(|e| format!("{section}.acme_directory: {e}"))?;
+            if parsed.scheme() != "https" {
+                return Err(format!("{section}.acme_directory must be https"));
+            }
+            other.to_string()
+        }
+    })
+}
+
 /// A plain mailbox address: it goes into an ACME `mailto:` contact, so nothing that could add a
 /// header or a second contact gets through.
-fn contact_address(raw: &str) -> Result<&str, String> {
+pub(super) fn contact_address<'a>(section: &str, raw: &'a str) -> Result<&'a str, String> {
     let plain = raw
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"@.-_+".contains(&b));
@@ -302,7 +314,9 @@ fn contact_address(raw: &str) -> Result<&str, String> {
     if plain && !local.is_empty() && domain.contains('.') && !domain.contains('@') {
         Ok(raw)
     } else {
-        Err("mcp_connector.tls.contact_email is not a plain email address".into())
+        Err(format!(
+            "{section}.contact_email is not a plain email address"
+        ))
     }
 }
 

@@ -15,6 +15,7 @@ mod copilot_usage;
 mod decisions;
 mod disk_reserve;
 mod disk_watchdog;
+mod edge_apps;
 mod edge_cache;
 mod egress;
 mod github_write;
@@ -87,6 +88,10 @@ pub use decisions::{
 };
 pub use disk_reserve::DiskReserveConfig;
 pub use disk_watchdog::DiskWatchdogConfig;
+pub use edge_apps::{
+    EdgeApp, EdgeAppSettings, EdgeAppsConfig, EdgeAppsSettings, MAX_APP_DOMAINS, MAX_APP_NAME,
+    MAX_APPS, is_app_name,
+};
 pub use edge_cache::EdgeCacheConfig;
 pub use egress::{
     Audience, EgressConfig, LOCAL as EGRESS_LOCAL, Recipient, Refusal, agent_audience,
@@ -401,6 +406,11 @@ pub struct HqConfig {
     #[serde(default)]
     pub egress: EgressConfig,
 
+    /// Apps on this computer that the internet reaches through the owner's forwarder. Empty by
+    /// default.
+    #[serde(default)]
+    pub edge_apps: EdgeAppsConfig,
+
     /// claude.ai custom connector over OAuth. Off by default.
     #[serde(default)]
     pub mcp_connector: McpConnectorConfig,
@@ -665,6 +675,7 @@ impl Default for HqConfig {
             edge_cache: EdgeCacheConfig::default(),
             advisor: AdvisorConfig::default(),
             egress: EgressConfig::default(),
+            edge_apps: EdgeAppsConfig::default(),
             mcp_connector: McpConnectorConfig::default(),
             web_push: WebPushConfig::default(),
             bridge: BridgeServicesConfig::default(),

@@ -472,7 +472,7 @@ pub fn session_scope_instructions() -> String {
 pub fn server_instructions(registry: &ToolRegistry) -> String {
     let mut instructions = String::with_capacity(2048);
     instructions.push_str(&format!(
-        "Agent-HQ: {} tools behind two calls.\n\
+        "Agent-HQ: {} tools behind a small gateway.\n\
          - `hq_call(tool, args)` runs a tool by name.\n\
          - `hq_discover(category?, query?)` lists categories; a category or query lists tools; a tool's exact name gives its schema and usage notes.\n\n",
         registry.len(),
@@ -3232,6 +3232,9 @@ mod tests {
             // Reviewed: says where a credential stands in one file, never the value, and moves it to the
             // Lockbox only on the owner's signed card for that file, value, account and site.
             "lockbox_from_file",
+            // Reviewed: the owner's screens. Nothing is seen or touched before a card that names the
+            // helper, one screen for thirty minutes (`hq_tools::computer_screen::OutsideScreenTool`).
+            "computer_screen",
             "report_blocked",
             "report_done",
             "report_review",

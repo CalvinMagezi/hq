@@ -60,10 +60,11 @@ const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(40);
 const SCREEN_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 const PHONE_CALL_TIMEOUT: Duration = Duration::from_secs(300);
 const PHONE_LOOK_TIMEOUT: Duration = Duration::from_secs(60);
-const BROWSER_METHODS: [&str; 24] = [
+const BROWSER_METHODS: [&str; 25] = [
     "browser.challenge",
     "browser.logins",
     "browser.describe",
+    "browser.login_form",
     "browser.profiles",
     "browser.tabs",
     "browser.focus",
@@ -806,8 +807,12 @@ impl HostBackend for NativeBackend {
                 method,
                 "screen.status"
                     | "screen.look"
+                    | "screen.ui"
                     | "screen.act"
+                    | "screen.clipboard"
+                    | "screen.unlock"
                     | "screen.phone_look"
+                    | "screen.phone_ui"
                     | "screen.phone_act"
             )
         {
@@ -1319,8 +1324,14 @@ impl HostBackend for NativeBackend {
     }
 
     fn credential(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
-        // Only these two: this is not a way to call any other host method by name.
-        if !matches!(method, "host.credential_look" | "host.credential_take") {
+        // Only these: this is not a way to call any other host method by name.
+        if !matches!(
+            method,
+            "host.credential_look"
+                | "host.credential_take"
+                | "host.credential_clean"
+                | "host.credential_sweep"
+        ) {
             return Err(AgentHostError::Api {
                 code: "unsupported".into(),
                 message: format!("{method} is not a credential method"),

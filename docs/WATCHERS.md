@@ -1,7 +1,7 @@
 ---
 audience: owner
 order: 85
-summary: "Watches: HQ waits for a web page, a reply, a computer, a note, a text or the battery and tells you when it happens, with no model call while it waits."
+summary: "Watches: HQ waits for a web page, a reply, a computer, a note, a text or a password left in a file, and tells you, with no model call while it waits."
 updated: 2026-12-24
 ---
 
@@ -20,12 +20,14 @@ lands in your main chat and on your phone. No model is called while it waits, so
 | `mail` | new mail matching a Gmail search | every 10 min | HQ, through a connected computer with `gws` |
 | `computer` | a computer becoming reachable, or not | every 3 min | HQ |
 | `note` | a note or folder in the vault changing | every minute | HQ |
+| `passwords` | a password or key left in a file in a folder on a computer, new ones only | daily (6 hours at most often) | HQ, through that computer |
 | `sms` | a text from a sender, with some words, or naming a sum or more | as it arrives | the phone |
 | `notification` | an app's notification | as it arrives | the phone |
 | `battery` | low battery, charger in or out | as it changes | the phone |
 
-A watch fires once unless you ask it to repeat (a site watch repeats). It ends after 30 days unless you say otherwise (180 at
-most), and HQ says when one ends without happening. "By Friday at 16:00" also tells you if it has not happened by then. A
+A watch fires once unless you ask it to repeat (a site or passwords watch repeats). It ends after 30 days unless you say
+otherwise (180 at most, which is what a passwords watch gets), and HQ says when one ends without happening. A passwords watch needs a folder it can go
+through in one look (about half a minute): a larger one is refused, and one that grows too large is said. "By Friday at 16:00" also tells you if it has not happened by then. A
 page or site HQ could not check for a day is said once.
 
 A plain ring at a time is a [reminder](REMINDERS.md). Waiting for CI is `pr_watch`. A prompt the model runs on a schedule is a

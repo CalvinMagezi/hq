@@ -2,6 +2,7 @@
 //! both once in System Settings, Privacy and Security: Screen Recording and Accessibility.
 
 use std::process::{Command, Stdio};
+use std::sync::Once;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -10,11 +11,12 @@ use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGError, CGEvent, CGEventField, CGEventFlags,
     CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType, CGGetActiveDisplayList,
-    CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess,
-    CGRequestPostEventAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
+    CGGetOnlineDisplayList, CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess,
+    CGPreflightScreenCaptureAccess, CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
+    CGScrollEventUnit, CGSessionCopyCurrentDictionary,
 };
 
-use crate::{Button, Display, Fail, Key, Modifier, Screen};
+use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax};
 
 const MAX_DISPLAYS: usize = 16;
 const CAPTURE_LIMIT: Duration = Duration::from_secs(10);
@@ -24,6 +26,17 @@ const AWAKE_SECS: u64 = 30;
 pub(crate) struct Mac {
     source: Option<CFRetained<CGEventSource>>,
     flags: CGEventFlags,
+    /// The elements of the last read, to press by.
+    handles: Vec<mac_ax::Handle>,
+}
+
+/// Puts hq in the list in System Settings. Once per run, since a page that polls the status would
+/// otherwise bring the dialog back each time.
+fn ask_for_screen_recording() {
+    static ASKED: Once = Once::new();
+    ASKED.call_once(|| {
+        CGRequestScreenCaptureAccess();
+    });
 }
 
 fn failed(what: &str) -> Fail {
@@ -35,6 +48,7 @@ impl Mac {
         Ok(Self {
             source: CGEventSource::new(CGEventSourceStateID::HIDSystemState),
             flags: CGEventFlags::empty(),
+            handles: Vec::new(),
         })
     }
 
@@ -230,9 +244,39 @@ impl Screen for Mac {
             .collect())
     }
 
+    fn asleep(&mut self) -> bool {
+        if CGSessionCopyCurrentDictionary().is_none() {
+            return false;
+        }
+        let mut ids = [0 as CGDirectDisplayID; MAX_DISPLAYS];
+        let mut online = 0u32;
+        // SAFETY: the list has room for MAX_DISPLAYS entries, which is the limit passed.
+        let listed =
+            unsafe { CGGetOnlineDisplayList(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &mut online) };
+        listed == CGError::Success && online > 0
+    }
+
+    fn no_display(&mut self) -> String {
+        // No session dictionary: the process was started outside the desktop, over SSH say.
+        if CGSessionCopyCurrentDictionary().is_none() {
+            return "HQ on this Mac is not running in the signed-in desktop session, so it has no \
+                    screen. On that Mac, signed in, open Terminal and run `hq host install`."
+                .into();
+        }
+        if self.asleep() {
+            "The Mac's display is asleep and did not wake in time. Try again in a few seconds."
+                .into()
+        } else {
+            "macOS reports no display on this Mac: its lid may be closed with no other screen \
+             connected."
+                .into()
+        }
+    }
+
     fn missing(&mut self) -> Vec<&'static str> {
         let mut missing = Vec::new();
         if !CGPreflightScreenCaptureAccess() {
+            ask_for_screen_recording();
             missing.push("screen_recording");
         }
         if !CGPreflightPostEventAccess() {
@@ -245,11 +289,11 @@ impl Screen for Mac {
 
     fn capture(&mut self, display: &Display) -> Result<RgbImage, Fail> {
         if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess();
+            ask_for_screen_recording();
             return Err((
                 "screen_recording_permission",
                 "HQ is not allowed to see this screen yet. On the Mac: System Settings, Privacy \
-                 and Security, Screen Recording, then turn on hq and restart it."
+                 and Security, Screen Recording, then turn on hq and restart the HQ host."
                     .into(),
             ));
         }
@@ -286,6 +330,34 @@ impl Screen for Mac {
         image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
             .map(|picture| picture.into_rgb8())
             .map_err(|e| broke(e.to_string()))
+    }
+
+    fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
+        if !CGPreflightPostEventAccess() {
+            return Err((
+                "accessibility_permission",
+                "HQ is not allowed to read this screen by name yet. On the Mac: System Settings, \
+                 Privacy and Security, Accessibility, then turn on hq and restart the HQ host."
+                    .into(),
+            ));
+        }
+        let (elements, handles) = mac_ax::read()?.into_iter().unzip();
+        self.handles = handles;
+        Ok(elements)
+    }
+
+    fn press(&mut self, index: usize, _: &Element) -> Result<bool, Fail> {
+        Ok(self.handles.get(index).is_some_and(|h| mac_ax::press(h)))
+    }
+
+    fn pointer_at(&mut self) -> Option<(i32, i32)> {
+        let event = CGEvent::new(None)?;
+        let at = CGEvent::location(Some(&event));
+        Some((at.x.round() as i32, at.y.round() as i32))
+    }
+
+    fn watch(&mut self) -> Option<&'static std::sync::Mutex<crate::takeover::Watch>> {
+        Some(&crate::takeover::COMPUTER)
     }
 
     fn pointer(&mut self, at: (i32, i32), held: Option<Button>) -> Result<(), Fail> {
@@ -360,6 +432,25 @@ impl Screen for Mac {
             self.pause(10);
         }
         Ok(())
+    }
+
+    fn can_copy(&self) -> bool {
+        true
+    }
+
+    fn copied(&mut self) -> Result<String, Fail> {
+        // Without a locale, `pbpaste` garbles anything that is not plain English.
+        let out = Command::new("/usr/bin/pbpaste")
+            .env("LC_CTYPE", "UTF-8")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|_| failed("read what was copied"))?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn lock(&mut self) -> Option<&'static dyn crate::unlock::Lock> {
+        Some(&crate::mac_lock::MacLock)
     }
 
     fn wake(&mut self) {

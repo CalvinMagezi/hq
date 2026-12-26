@@ -19,12 +19,20 @@ use crate::error::ApiError;
 const UNKNOWN_HOST: &str = "no such computer";
 const TOO_OLD: &str = "HQ on that computer is too old to show its screen. Update HQ there.";
 /// The only things a page may pass on to a host.
-const LOOK_PARAMS: &[&str] = &["display", "max_width", "quality", "since"];
+const LOOK_PARAMS: &[&str] = &[
+    "display",
+    "max_width",
+    "quality",
+    "since",
+    "patches",
+    "wait_ms",
+];
 const ACT_PARAMS: &[&str] = &["display", "actions"];
 
 /// What goes to the host for one look or act: the computer's own screen, or a phone plugged into
-/// it when the page names one. These routes are the owner's, which a phone is told, except while
-/// HQ is at a screen: it could be HQ looking through this page, so the phone keeps its guard.
+/// it when the page names one. These routes are the owner's, which the host is told (a phone lets
+/// them into every app, a computer does not count them as HQ's), except while HQ is at a screen:
+/// it could be HQ looking through this page.
 fn route(body: &Value, act: bool, hq_driving: bool) -> (&'static str, Value) {
     let keys = if act { ACT_PARAMS } else { LOOK_PARAMS };
     let mut params = only(body, keys);
@@ -40,6 +48,8 @@ fn route(body: &Value, act: bool, hq_driving: bool) -> (&'static str, Value) {
     };
     if !phone.is_empty() {
         params["phone"] = json!(phone);
+    }
+    if act || !phone.is_empty() {
         params["owner"] = json!(!hq_driving);
     }
     (method, params)
@@ -68,8 +78,13 @@ fn host_error(e: AgentHostError) -> ApiError {
             | "phone_gone"
             | "phone_unauthorized"
             | "screen_denied"
+            | "taken_over"
             | "not_leader"
             | "screen_failed"
+            | "owner_only"
+            | "unlock_not_set"
+            | "unlock_paused"
+            | "unlock_failed"
             | "capture_failed"
             | "screen_recording_permission"
             | "accessibility_permission" => ApiError::Conflict(message.clone()),
@@ -164,6 +179,22 @@ async fn forward(name: String, method: &'static str, params: Value, owner: bool)
     }
 }
 
+/// `POST /api/screen/{host}/clipboard`: what was last copied on that computer, for the owner.
+pub(crate) async fn clipboard_handler(AxumPath(name): AxumPath<String>) -> Response {
+    owners_alone(name, "screen.clipboard").await
+}
+
+/// `POST /api/screen/{host}/unlock`: type the password stored on that computer into its lock screen.
+pub(crate) async fn unlock_handler(AxumPath(name): AxumPath<String>) -> Response {
+    owners_alone(name, "screen.unlock").await
+}
+
+/// A method the host does for the owner and nobody else, so not while HQ is at a screen.
+async fn owners_alone(name: String, method: &'static str) -> Response {
+    let owner = !hq_tools::computer_screen::driving();
+    forward(name, method, json!({ "owner": owner }), owner).await
+}
+
 /// `POST /api/screen/{host}/look`: one picture, or `unchanged` when the page already has it.
 pub(crate) async fn look_handler(
     AxumPath(name): AxumPath<String>,
@@ -201,7 +232,11 @@ mod tests {
     #[test]
     fn a_named_phone_goes_to_the_phone_methods_as_the_owner() {
         let (method, params) = route(&json!({"display": 1, "owner": true, "x": 1}), true, false);
-        assert_eq!((method, params), ("screen.act", json!({"display": 1})));
+        // The page cannot set the mark itself: the server does.
+        assert_eq!(
+            (method, params),
+            ("screen.act", json!({"display": 1, "owner": true}))
+        );
         let (method, params) = route(&json!({"phone": "R58AB12", "max_width": 800}), false, false);
         assert_eq!(method, "screen.phone_look");
         assert_eq!(

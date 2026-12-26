@@ -4,7 +4,14 @@
 use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 
-use crate::{Adb, Button, Display, Fail, Key, Modifier, Screen, call_phone, phones, run};
+use std::sync::Mutex;
+use std::sync::atomic::AtomicU32;
+use std::time::{Duration, Instant};
+
+use crate::elements::{self, Tree};
+use crate::takeover::Watch;
+use crate::unlock::{self, Lock};
+use crate::{Adb, Button, Display, Element, Fail, Key, Modifier, Screen, call_phone, phones, run};
 
 #[derive(Default)]
 struct Fake {
@@ -13,6 +20,55 @@ struct Fake {
     fail_at: Option<usize>,
     missing: Vec<&'static str>,
     shade: u8,
+    elements: Vec<Element>,
+    /// Whether it presses by itself, as a Mac and the app do.
+    native: bool,
+    pointer: Option<(i32, i32)>,
+    watch: Option<&'static Mutex<Watch>>,
+    lock: Option<&'static FakeLock>,
+    /// How many times it is asked for its displays before it has any: asleep, then awake.
+    dark: u32,
+}
+
+/// A lock that says what it is told to, one answer per question; the last one stays.
+#[derive(Default)]
+struct FakeLock {
+    locked: Mutex<Vec<bool>>,
+    password: Mutex<Option<String>>,
+}
+
+impl FakeLock {
+    fn says(locked: &[bool], password: Option<&str>) -> &'static Self {
+        Box::leak(Box::new(Self {
+            locked: Mutex::new(locked.to_vec()),
+            password: Mutex::new(password.map(str::to_string)),
+        }))
+    }
+}
+
+impl Lock for FakeLock {
+    fn locked(&self) -> Option<bool> {
+        let mut answers = self.locked.lock().unwrap();
+        if answers.len() > 1 {
+            Some(answers.remove(0))
+        } else {
+            answers.first().copied()
+        }
+    }
+    fn is_set(&self) -> bool {
+        self.password.lock().unwrap().is_some()
+    }
+    fn password(&self) -> Option<String> {
+        self.password.lock().unwrap().clone()
+    }
+    fn store(&self, password: &str) -> Result<(), Fail> {
+        *self.password.lock().unwrap() = Some(password.into());
+        Ok(())
+    }
+    fn forget(&self) -> Result<(), Fail> {
+        *self.password.lock().unwrap() = None;
+        Ok(())
+    }
 }
 
 impl Fake {
@@ -30,7 +86,14 @@ impl Screen for Fake {
     fn platform(&self) -> &'static str {
         "fake"
     }
+    fn asleep(&mut self) -> bool {
+        self.dark > 0
+    }
     fn displays(&mut self) -> Result<Vec<Display>, Fail> {
+        if self.dark > 0 {
+            self.dark -= 1;
+            return Ok(Vec::new());
+        }
         Ok(vec![
             Display {
                 index: 0,
@@ -59,7 +122,25 @@ impl Screen for Fake {
             Rgb([shade, (x % 256) as u8, 0])
         }))
     }
+    fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
+        Ok(self.elements.clone())
+    }
+    fn press(&mut self, index: usize, _: &Element) -> Result<bool, Fail> {
+        if self.native {
+            self.note(format!("press {index}"))?;
+        }
+        Ok(self.native)
+    }
+    fn pointer_at(&mut self) -> Option<(i32, i32)> {
+        self.pointer
+    }
+    fn watch(&mut self) -> Option<&'static Mutex<Watch>> {
+        self.watch
+    }
     fn pointer(&mut self, at: (i32, i32), held: Option<Button>) -> Result<(), Fail> {
+        if self.pointer.is_some() {
+            self.pointer = Some(at);
+        }
         let held = held.map_or("", |_| " dragging");
         self.note(format!("move {},{}{held}", at.0, at.1))
     }
@@ -79,6 +160,9 @@ impl Screen for Fake {
         self.note(format!("text {text}"))
     }
     fn pause(&mut self, _: u64) {}
+    fn lock(&mut self) -> Option<&'static dyn Lock> {
+        self.lock.map(|l| l as &dyn Lock)
+    }
 }
 
 fn act(fake: &mut Fake, actions: Value) -> Result<Value, Fail> {
@@ -236,12 +320,206 @@ fn a_display_that_is_not_there_is_refused() {
     let mut fake = Fake::default();
     let failed = run::call(&mut fake, "screen.look", &json!({ "display": 7 })).unwrap_err();
     assert_eq!(failed.0, "invalid");
+    assert!(failed.1.contains("no display 7: it has 2"), "{}", failed.1);
+}
+
+#[test]
+fn a_display_that_was_asleep_is_waited_for() {
+    let mut fake = Fake {
+        dark: 3,
+        ..Fake::default()
+    };
+    let look = run::call(&mut fake, "screen.look", &json!({})).unwrap();
+    assert_eq!(look["display"], 1);
+}
+
+#[test]
+fn a_status_says_a_sleeping_display_can_be_looked_at_without_waking_it() {
+    let mut fake = Fake {
+        dark: 2,
+        ..Fake::default()
+    };
+    let status = run::call(&mut fake, "screen.status", &json!({})).unwrap();
+    assert_eq!(status["can_look"], true);
+    assert_eq!(status["can_act"], true);
+    assert!(status["note"].as_str().unwrap().contains("asleep"));
+    // Only the status's own question was asked: nothing was woken or waited for.
+    assert_eq!(fake.dark, 1);
+}
+
+#[test]
+fn a_computer_with_no_display_says_why() {
+    let mut fake = Fake {
+        dark: u32::MAX,
+        ..Fake::default()
+    };
+    let failed = run::call(&mut fake, "screen.look", &json!({})).unwrap_err();
+    assert_eq!(failed.0, "display");
+    assert!(failed.1.contains("no display"), "{}", failed.1);
+}
+
+fn typed(fake: &Fake) -> Vec<&str> {
+    fake.log
+        .iter()
+        .filter(|l| l.starts_with("text ") || l.starts_with("Return"))
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn a_locked_computer_gets_the_stored_password_and_an_open_one_gets_nothing() {
+    let strikes = AtomicU32::new(0);
+    let mut fake = Fake {
+        lock: Some(FakeLock::says(&[false], Some("open sesame"))),
+        ..Fake::default()
+    };
+    let out = unlock::unlock(&mut fake, &strikes).unwrap();
+    assert_eq!(out["was_locked"], false);
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+
+    // Locked when asked and after waking, open once it has been typed.
+    fake.lock = Some(FakeLock::says(&[true, true, false], Some("open sesame")));
+    let out = unlock::unlock(&mut fake, &strikes).unwrap();
+    assert_eq!(out, json!({"locked": false, "was_locked": true}));
+    assert_eq!(
+        typed(&fake),
+        ["text open sesame", "Return down", "Return up"]
+    );
+
+    // Opened by someone at the computer while the password box was coming up.
+    fake.log.clear();
+    fake.lock = Some(FakeLock::says(&[true, false], Some("open sesame")));
+    unlock::unlock(&mut fake, &strikes).unwrap();
+    assert!(typed(&fake).is_empty());
+}
+
+#[test]
+fn a_password_that_does_not_work_is_tried_twice_and_then_left_alone() {
+    let strikes = AtomicU32::new(0);
+    let mut fake = Fake {
+        lock: Some(FakeLock::says(&[true], Some("wrong"))),
+        ..Fake::default()
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+            "unlock_failed"
+        );
+    }
+    fake.log.clear();
+    assert_eq!(
+        unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+        "unlock_paused"
+    );
+    assert!(fake.log.is_empty());
+    // Storing it again, which only the computer itself can, starts the count over.
+    unlock::store(&mut fake, &json!({"password": "right"}), &strikes).unwrap();
+    assert_eq!(
+        unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+        "unlock_failed"
+    );
+}
+
+#[test]
+fn unlocking_needs_the_owner_a_mac_and_a_password_it_can_type() {
+    let strikes = AtomicU32::new(0);
+    let mut fake = Fake::default();
+    assert_eq!(
+        unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+        "unsupported"
+    );
+    fake.lock = Some(FakeLock::says(&[true], None));
+    for method in ["screen.unlock", "screen.clipboard"] {
+        let refused = run::call(&mut fake, method, &json!({"owner": false})).unwrap_err();
+        assert_eq!(refused.0, "owner_only", "{method}");
+    }
+    assert_eq!(
+        unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+        "unlock_not_set"
+    );
+    for bad in ["", "two\nlines"] {
+        let refused = unlock::store(&mut fake, &json!({ "password": bad }), &strikes).unwrap_err();
+        assert_eq!(refused.0, "invalid");
+    }
+    assert!(fake.log.is_empty());
+    let status = run::call(&mut fake, "screen.status", &json!({})).unwrap();
+    assert_eq!(status["unlock"], false);
+}
+
+/// Copies `text` on the test's own X connection, and answers whoever asks for it.
+#[cfg(target_os = "linux")]
+fn copy_on_x(text: &'static str) {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::Event;
+    use x11rb::protocol::xproto::{
+        ConnectionExt as _, CreateWindowAux, EventMask, PropMode, SelectionNotifyEvent, WindowClass,
+    };
+    let (ready, started) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (conn, screen) = x11rb::connect(None).unwrap();
+        let root = conn.setup().roots[screen].root;
+        let atom = |name: &str| {
+            conn.intern_atom(false, name.as_bytes())
+                .unwrap()
+                .reply()
+                .unwrap()
+                .atom
+        };
+        let (clipboard, utf8) = (atom("CLIPBOARD"), atom("UTF8_STRING"));
+        let window = conn.generate_id().unwrap();
+        conn.create_window(
+            0,
+            window,
+            root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            0,
+            &CreateWindowAux::new(),
+        )
+        .unwrap();
+        conn.set_selection_owner(window, clipboard, x11rb::CURRENT_TIME)
+            .unwrap();
+        conn.flush().unwrap();
+        ready.send(()).unwrap();
+        while let Ok(event) = conn.wait_for_event() {
+            let Event::SelectionRequest(ask) = event else {
+                continue;
+            };
+            conn.change_property(
+                PropMode::REPLACE,
+                ask.requestor,
+                ask.property,
+                utf8,
+                8,
+                text.len() as u32,
+                text.as_bytes(),
+            )
+            .unwrap();
+            let told = SelectionNotifyEvent {
+                response_type: 31,
+                sequence: 0,
+                time: ask.time,
+                requestor: ask.requestor,
+                selection: ask.selection,
+                target: ask.target,
+                property: ask.property,
+            };
+            conn.send_event(false, ask.requestor, EventMask::NO_EVENT, told)
+                .unwrap();
+            conn.flush().unwrap();
+        }
+    });
+    started.recv().unwrap();
 }
 
 /// The whole road on a real X server: a terminal window is clicked, typed into and looked at.
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "needs an X display and xterm: xvfb-run -a cargo test -p hq-screen -- --ignored"]
+#[ignore = "needs an X display and xterm: xvfb-run -a -s -noreset cargo test -p hq-screen -- --ignored"]
 fn a_real_x_display_takes_a_click_and_typing() {
     use std::process::Command;
     use std::time::Duration;
@@ -260,6 +538,12 @@ fn a_real_x_display_takes_a_click_and_typing() {
 
     let status = crate::call("screen.status", &json!({})).unwrap();
     assert_eq!(status["can_act"], true, "{status}");
+    assert_eq!(status["can_copy"], true, "{status}");
+    let empty = crate::call("screen.clipboard", &json!({"owner": true})).unwrap();
+    assert_eq!(empty["text"], "");
+    copy_on_x("code 4821 ☃");
+    let copied = crate::call("screen.clipboard", &json!({"owner": true})).unwrap();
+    assert_eq!(copied["text"], "code 4821 ☃");
     let before = crate::call("screen.look", &json!({})).unwrap();
     // Text with capitals, punctuation and characters no US keyboard has, then Ctrl D to end.
     let done = crate::call(
@@ -272,6 +556,13 @@ fn a_real_x_display_takes_a_click_and_typing() {
     );
     std::thread::sleep(Duration::from_secs(1));
     let after = crate::call("screen.look", &json!({"since": before["etag"]}));
+    // HQ's own pointer is where it left it; then a person moves it, and HQ stops.
+    let at = |x: f64| json!({"actions": [{"type": "move", "x": x, "y": x}]});
+    let again = crate::call("screen.act", &at(0.2));
+    let mut theirs = at(0.7);
+    theirs["owner"] = json!(true);
+    let moved = crate::call("screen.act", &theirs);
+    let stopped = crate::call("screen.act", &at(0.3));
     let _ = xterm.kill();
     let _ = xterm.wait();
     let typed = std::fs::read_to_string(&out);
@@ -280,6 +571,9 @@ fn a_real_x_display_takes_a_click_and_typing() {
     assert_eq!(done.unwrap()["done"], 3);
     assert_eq!(typed.unwrap(), "Hello, HQ! {é ☃} 123\nsecond line\n");
     assert_eq!(after.unwrap()["unchanged"], false);
+    again.unwrap();
+    moved.unwrap();
+    assert_eq!(stopped.unwrap_err().0, "taken_over");
 }
 
 /// An `adb` that writes down what it is asked and answers from a script.
@@ -475,6 +769,15 @@ impl crate::AppLink for FakeApp {
                 let jpeg = base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 7, 7]);
                 json!({ "jpeg_b64": jpeg, "width": 576, "height": 1280 })
             }
+            Some("elements") => json!({ "windows": [
+                { "id": 0, "role": "other", "name": "", "x": 0, "y": 0, "w": 1080, "h": 2400, "children": [
+                    { "id": 1, "role": "button", "name": "", "x": 100, "y": 200, "w": 300, "h": 100, "children": [
+                        { "id": 2, "role": "text", "name": "Allow", "x": 120, "y": 220, "w": 90, "h": 40 }
+                    ]}
+                ]}
+            ]}),
+            // The app could not press it itself.
+            Some("press") => json!({ "done": false }),
             _ => json!({}),
         })
     }
@@ -532,4 +835,291 @@ fn the_phone_apps_picture_passes_through_and_is_not_sent_twice() {
     let second = crate::call_app(&app, "screen.look", &again, true).unwrap();
     assert_eq!(second["unchanged"], json!(true));
     assert!(second.get("jpeg_b64").is_none());
+}
+
+fn thing(role: &str, name: &str, x: i32, y: i32) -> Element {
+    Element {
+        role: role.into(),
+        name: name.into(),
+        x,
+        y,
+        width: 100,
+        height: 20,
+        ..Element::default()
+    }
+}
+
+/// On the main display, which starts at 101.
+fn page() -> Vec<Element> {
+    vec![
+        thing("text", "Sign in", 300, 100),
+        thing("button", "Authorize", 500, 300),
+        thing("link", "Authorize", 500, 400),
+        thing("field", "Email", 500, 200),
+        thing("button", "Elsewhere", 0, 0),
+    ]
+}
+
+#[test]
+fn a_named_thing_is_clicked_in_its_middle_unless_the_screen_can_press_it() {
+    let mut fake = Fake {
+        elements: page(),
+        ..Fake::default()
+    };
+    act(
+        &mut fake,
+        json!([{"type": "press", "name": " authorize ", "role": "button"}]),
+    )
+    .unwrap();
+    assert_eq!(fake.log, ["move 550,310", "Left down 1", "Left up 1"]);
+    fake.log.clear();
+    fake.native = true;
+    act(
+        &mut fake,
+        json!([{"type": "press", "name": "Authorize", "nth": 2}]),
+    )
+    .unwrap();
+    assert_eq!(fake.log, ["press 2"]);
+}
+
+#[test]
+fn a_name_that_is_shared_missing_or_on_another_display_presses_nothing() {
+    let mut fake = Fake {
+        elements: page(),
+        ..Fake::default()
+    };
+    let why = |fake: &mut Fake, step: Value| act(fake, json!([step])).unwrap_err().1;
+    let two = why(&mut fake, json!({"type": "press", "name": "Authorize"}));
+    assert!(two.contains("button, link"), "{two}");
+    // Part of a name is not the name.
+    let part = why(&mut fake, json!({"type": "press", "name": "Author"}));
+    assert!(part.contains("nothing on the screen is called"), "{part}");
+    why(&mut fake, json!({"type": "press", "name": "Elsewhere"}));
+    why(&mut fake, json!({"type": "press", "name": " "}));
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+}
+
+#[test]
+fn filling_a_field_replaces_what_it_held() {
+    let mut fake = Fake {
+        elements: page(),
+        ..Fake::default()
+    };
+    act(
+        &mut fake,
+        json!([{"type": "fill", "name": "Email", "text": "me@example.com"}]),
+    )
+    .unwrap();
+    assert_eq!(
+        fake.log,
+        [
+            "move 550,210",
+            "Left down 1",
+            "Left up 1",
+            "Ctrl down",
+            "Char('a') down",
+            "Char('a') up",
+            "Ctrl up",
+            "text me@example.com",
+        ]
+    );
+}
+
+#[test]
+fn the_list_names_what_is_on_the_display_and_numbers_what_shares_a_name() {
+    let mut fake = Fake {
+        elements: vec![
+            thing("button", "Open", 101, 0),
+            thing("button", "Open", 101, 500),
+            thing("other", "", 200, 200),
+            thing("button", "Off screen", -500, 0),
+        ],
+        ..Fake::default()
+    };
+    let out = run::call(&mut fake, "screen.ui", &json!({})).unwrap();
+    let rows = out["elements"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{out}");
+    assert_eq!(rows[0]["nth"], 1);
+    assert_eq!(rows[1]["nth"], 2);
+    assert_eq!(rows[1]["x"], json!(0.025));
+    assert_eq!(out["more"], false);
+}
+
+#[test]
+fn a_control_is_named_by_the_words_inside_it_and_they_are_not_listed_twice() {
+    let node = |role: &str, name: &str, children| Tree {
+        element: thing(role, name, 200, 200),
+        handle: name.to_string(),
+        children,
+    };
+    let tree = node(
+        "other",
+        "",
+        vec![
+            node("button", "", vec![node("text", "Sign in", vec![])]),
+            node("link", "Help", vec![node("text", "Help", vec![])]),
+            node("text", "Welcome", vec![]),
+        ],
+    );
+    let mut out = Vec::new();
+    elements::flatten(tree, false, &mut out);
+    let named: Vec<(&str, &str)> = out
+        .iter()
+        .map(|(e, _)| (e.role.as_str(), e.name.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [("button", "Sign in"), ("link", "Help"), ("text", "Welcome")]
+    );
+}
+
+#[test]
+fn hq_stops_when_the_person_moves_the_pointer_and_stays_away_for_a_while() {
+    let start = Instant::now();
+    let later = |seconds| start + Duration::from_secs(seconds);
+    let mut watch = Watch::new();
+    assert!(watch.check((0, 0), start).is_ok());
+    watch.left((100, 100), start);
+    assert!(watch.check((102, 101), later(1)).is_ok());
+    assert_eq!(
+        watch.check((300, 100), later(2)).unwrap_err().0,
+        "taken_over"
+    );
+    // Still theirs while they are moving, and for a minute after.
+    assert!(watch.check((300, 100), later(30)).is_err());
+    assert!(watch.check((400, 100), later(50)).is_err());
+    assert!(watch.check((400, 100), later(100)).is_err());
+    assert!(watch.check((400, 100), later(111)).is_ok());
+    // A pointer moved long after HQ finished says nothing.
+    watch.left((1, 1), later(120));
+    assert!(watch.check((900, 900), later(120 + 3600)).is_ok());
+}
+
+#[test]
+fn a_moved_pointer_stops_hqs_next_step_and_never_the_owners_own() {
+    static WATCH: Mutex<Watch> = Mutex::new(Watch::new());
+    let mut fake = Fake {
+        pointer: Some((0, 0)),
+        watch: Some(&WATCH),
+        ..Fake::default()
+    };
+    let click = json!([{"type": "click", "x": 0.5, "y": 0.5}]);
+    act(&mut fake, click.clone()).unwrap();
+    fake.pointer = Some((5, 5));
+    fake.log.clear();
+    let (code, why) = act(&mut fake, click.clone()).unwrap_err();
+    assert_eq!(code, "taken_over", "{why}");
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+    let owners = json!({ "actions": click, "owner": true });
+    run::call(&mut fake, "screen.act", &owners).unwrap();
+}
+
+#[test]
+fn a_phone_dump_lists_its_buttons_and_fields() {
+    let dump = r#"<?xml version='1.0'?><hierarchy rotation="0"><node index="0" text="" class="android.widget.FrameLayout" content-desc="" bounds="[0,0][1000,2000]"><node text="" class="android.widget.LinearLayout" clickable="true" enabled="true" bounds="[0,100][1000,200]"><node text="Tom &amp; Jerry" class="android.widget.TextView" enabled="true" bounds="[10,110][500,190]" /></node><node text="secret" class="android.widget.EditText" content-desc="Password" password="true" enabled="true" bounds="[0,300][1000,400]" /><node text="Wi-Fi" class="android.widget.Switch" checkable="true" checked="true" enabled="false" bounds="[0,500][1000,600]" /></node></hierarchy>UI hierchary dumped to: /dev/tty"#;
+    let found = crate::phone_ui::parse(dump);
+    let rows: Vec<(&str, &str, &str, bool)> = found
+        .iter()
+        .map(|e| {
+            (
+                e.role.as_str(),
+                e.name.as_str(),
+                e.value.as_str(),
+                e.disabled,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("button", "Tom & Jerry", "", false),
+            ("field", "Password", "", false),
+            ("checkbox", "Wi-Fi", "on", true),
+        ]
+    );
+    assert_eq!((found[0].y, found[0].height), (100, 100));
+    // Rubbish and a cut dump do not panic.
+    crate::phone_ui::parse("<node text=\"a\" bounds=\"[1][\"><node </node></node><");
+}
+
+#[test]
+fn the_phone_apps_tree_is_listed_and_a_press_it_cannot_do_is_tapped() {
+    let app = FakeApp::default();
+    let listed = crate::call_app(&app, "screen.ui", &json!({}), false).unwrap();
+    assert_eq!(listed["elements"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed["elements"][0]["name"], "Allow");
+    let press = json!({ "actions": [{ "type": "press", "name": "allow" }] });
+    crate::call_app(&app, "screen.act", &press, false).unwrap();
+    let did = app.did();
+    let asked = &did[did.len() - 2..];
+    assert_eq!(asked[0]["op"], "press");
+    assert_eq!(asked[0]["id_on_screen"], 1);
+    assert_eq!((&asked[0]["x"], &asked[0]["w"]), (&json!(100), &json!(300)));
+    assert_eq!(asked[1]["op"], "tap");
+    assert_eq!((&asked[1]["x"], &asked[1]["y"]), (&json!(250), &json!(250)));
+}
+
+/// A picture of one grey, with one square of it another.
+fn shades(dot: Option<(u32, u32)>) -> RgbImage {
+    RgbImage::from_fn(640, 384, |x, y| match dot {
+        Some((dx, dy)) if x >= dx && x < dx + 8 && y >= dy && y < dy + 8 => Rgb([250, 0, 0]),
+        _ => Rgb([90, 90, 90]),
+    })
+}
+
+#[test]
+fn only_the_squares_that_changed_are_listed_and_neighbours_are_joined() {
+    let before = shades(None);
+    assert!(crate::live::changed(&before, &before).is_empty());
+    assert_eq!(
+        crate::live::changed(&before, &shades(Some((70, 10)))),
+        [(64, 0, 64, 64)]
+    );
+    // Over a corner: four squares, one rectangle.
+    assert_eq!(
+        crate::live::changed(&before, &shades(Some((124, 60)))),
+        [(64, 0, 128, 128)]
+    );
+}
+
+#[test]
+fn a_live_look_sends_the_whole_picture_once_and_then_only_what_moved() {
+    let first = crate::live::answer(shades(None), 60, None).unwrap();
+    assert!(first["jpeg_b64"].is_string(), "{first}");
+    let tag = first["etag"].as_str().unwrap();
+    let same = crate::live::answer(shades(None), 60, Some(tag)).unwrap();
+    assert_eq!(same["unchanged"], true);
+    let moved = crate::live::answer(shades(Some((300, 200))), 60, Some(tag)).unwrap();
+    assert_eq!(moved["patches"].as_array().unwrap().len(), 1, "{moved}");
+    assert_eq!(moved["patches"][0]["x"], 256);
+    assert_eq!(moved["patches"][0]["y"], 192);
+    assert!(moved.get("jpeg_b64").is_none());
+    // A picture this end no longer has: all of it again.
+    let lost = crate::live::answer(shades(None), 60, Some("gone")).unwrap();
+    assert!(lost["jpeg_b64"].is_string());
+}
+
+#[test]
+fn a_look_that_waits_answers_when_something_changes_or_the_time_is_up() {
+    let params = json!({ "patches": true, "wait_ms": 5000 });
+    let mut looks = 0;
+    let out = crate::live::waiting("screen.look", &params, || {
+        looks += 1;
+        Ok(json!({ "unchanged": looks < 3 }))
+    })
+    .unwrap();
+    assert_eq!((looks, &out["unchanged"]), (3, &json!(false)));
+    // An act never waits, and neither does a plain look.
+    for (method, params) in [
+        ("screen.act", params.clone()),
+        ("screen.look", json!({ "wait_ms": 5000 })),
+    ] {
+        let mut looks = 0;
+        crate::live::waiting(method, &params, || {
+            looks += 1;
+            Ok(json!({ "unchanged": true }))
+        })
+        .unwrap();
+        assert_eq!(looks, 1);
+    }
 }

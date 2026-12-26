@@ -47,7 +47,7 @@ impl PrivateDir {
         }
     }
 
-    #[cfg(test)]
+    /// A store at `root`, created when first written.
     pub fn at(root: PathBuf) -> Self {
         Self { root }
     }
