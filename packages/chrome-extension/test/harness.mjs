@@ -4,7 +4,7 @@ import { runWorker } from "./worker.mjs";
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 export const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
+export function boot({ tab, frames, onFrame, onCdp, attachError, downloads } = {}) {
   const state = {
     tab: { id: 7, windowId: 1, active: true, url: "https://example.com/a", ...tab },
     frames: frames ?? [{ frameId: 0, parentFrameId: -1, url: "https://example.com/a" }],
@@ -31,6 +31,7 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
   const event = (name) => ({ addListener: (fn) => (listeners[name] = fn) });
   let deliver;
   const chrome = {
+    ...(downloads ? { downloads } : {}),
     storage: { local: area, session: area },
     alarms: { get: async () => null, create: async () => {}, clear: async () => {}, onAlarm: event("alarm") },
     runtime: {

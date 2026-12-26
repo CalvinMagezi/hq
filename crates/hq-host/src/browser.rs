@@ -271,6 +271,15 @@ fn clean_step(step: Option<&Value>) -> Result<Value, Fail> {
     if kind == "upload" {
         out["files"] = json!(clean_files(step)?);
     }
+    // How a message box the step sets off is answered. Cancel unless the caller says otherwise.
+    match step.get("dialog").and_then(Value::as_str) {
+        None => {}
+        Some(answer @ ("accept" | "dismiss")) => out["dialog"] = json!(answer),
+        Some(_) => return Err(fail("invalid_params", "dialog is accept or dismiss")),
+    }
+    if let Some(t) = text_field(step, "dialog_text", MAX_VALUE_CHARS)? {
+        out["dialog_text"] = json!(t);
+    }
     for flag in ["trusted", "sensitive"] {
         out[flag] = json!(step.get(flag) == Some(&json!(true)));
     }
@@ -363,8 +372,10 @@ fn until_params(params: &Value) -> Result<Value, Fail> {
             out[key] = json!(v);
         }
     }
-    if params.get("new_tab") == Some(&json!(true)) {
-        out["new_tab"] = json!(true);
+    for flag in ["new_tab", "download"] {
+        if params.get(flag) == Some(&json!(true)) {
+            out[flag] = json!(true);
+        }
     }
     let limit = params
         .get("timeout_ms")
@@ -523,12 +534,23 @@ struct Progress {
     steps: Vec<Value>,
     from: Value,
     to: Value,
-    lists: [Vec<Value>; 4],
+    lists: [Vec<Value>; 7],
     more: u64,
     error: Option<Value>,
 }
 
-const DIFF_LISTS: [&str; 4] = ["added", "removed", "dialogs", "popups"];
+const DIFF_LISTS: [&str; 7] = [
+    "added",
+    "removed",
+    "dialogs",
+    "popups",
+    "pop_ups",
+    "page_errors",
+    "downloads",
+];
+/// The lists a reply carries even when nothing is in them. The rest (message boxes, page errors,
+/// downloads) are named only when there is something to say.
+const ALWAYS_LISTED: usize = 4;
 
 impl Progress {
     fn new() -> Self {
@@ -572,17 +594,21 @@ impl Progress {
         } else {
             json!({ "from": self.from, "to": self.to })
         };
-        let [added, removed, dialogs, popups] = self.lists.map(|mut l| {
-            l.truncate(MAX_DIFF_ENTRIES);
-            Value::Array(l)
-        });
+        let mut diff = serde_json::Map::new();
+        diff.insert("url".into(), url);
+        diff.insert("more".into(), json!(self.more));
+        for (i, (key, mut list)) in DIFF_LISTS.iter().zip(self.lists).enumerate() {
+            list.truncate(MAX_DIFF_ENTRIES);
+            if i < ALWAYS_LISTED || !list.is_empty() {
+                diff.insert((*key).into(), Value::Array(list));
+            }
+        }
         let mut out = json!({
             "tab_id": self.tab,
             "ok": self.error.is_none(),
             "skipped": total - self.steps.len(),
             "steps": self.steps,
-            "diff": { "url": url, "added": added, "removed": removed,
-                      "dialogs": dialogs, "popups": popups, "more": self.more },
+            "diff": diff,
         });
         if let Some(error) = self.error {
             out["error"] = error;
