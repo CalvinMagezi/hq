@@ -8,9 +8,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
@@ -50,7 +55,17 @@ internal fun openWorkLine(work: OpenWork): String {
  * id only, so a title someone else wrote is never sent as the owner's own words.
  */
 @Composable
-internal fun OpenWorkBox(tasks: List<LinkedTask>, onSay: (String) -> Unit) {
+internal fun OpenWorkBox(tasks: List<LinkedTask>, onSay: (String) -> Unit) = OpenTasks(tasks, SHOWN, onMore = null, onSay)
+
+/** The same beside the box: it names one task, and a tap on the count shows the others, so it never pushes the last words off the screen. */
+@Composable
+internal fun OpenWorkBeside(tasks: List<LinkedTask>, onSay: (String) -> Unit) {
+    var opened by remember { mutableStateOf(false) }
+    if (opened) OpenWorkBox(tasks, onSay) else OpenTasks(tasks, 1, onMore = { opened = true }, onSay)
+}
+
+@Composable
+private fun OpenTasks(tasks: List<LinkedTask>, named: Int, onMore: (() -> Unit)?, onSay: (String) -> Unit) {
     val left = TopicOpenWork.left(tasks)
     if (left.isEmpty()) return
     val shape = RoundedCornerShape(12.dp)
@@ -59,9 +74,10 @@ internal fun OpenWorkBox(tasks: List<LinkedTask>, onSay: (String) -> Unit) {
             stringResource(R.string.topic_open_title).uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp).semantics { heading() },
         )
-        left.take(SHOWN).forEach { task -> OpenTask(task, onSay) }
-        val rest = left.size - SHOWN
-        if (rest > 0) Text(pluralStringResource(R.plurals.topic_open_rest, rest, rest), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+        left.take(named).forEach { task -> OpenTask(task, onSay) }
+        val rest = left.size - named
+        val more = if (onMore != null) Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onMore).wrapContentHeight() else Modifier
+        if (rest > 0) Text(pluralStringResource(R.plurals.topic_open_rest, rest, rest), style = HqType.Caption, color = Mts.InkMuted, modifier = more.padding(horizontal = 14.dp, vertical = 8.dp))
     }
 }
 

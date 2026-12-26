@@ -701,7 +701,15 @@ mod tests {
         std::fs::create_dir_all(p.home.join(".config/unlisted-tool")).unwrap();
         std::fs::write(p.home.join(".config/unlisted-tool/login"), SECRET).unwrap();
         let root = p.home.parent().unwrap().display().to_string();
-        for cwd in [&p.project, &p.home, &p.home.join("Documents/app")] {
+        let top = PathBuf::from("/");
+        let system = PathBuf::from("/usr");
+        for cwd in [
+            &p.project,
+            &p.home,
+            &p.home.join("Documents/app"),
+            &top,
+            &system,
+        ] {
             let Some(out) = p.sealed_sh(
                 cwd,
                 &format!(
@@ -753,7 +761,8 @@ mod tests {
         let before = std::fs::read_to_string(p.project.join("README")).unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        for cwd in [&p.project, &p.home] {
+        let top = PathBuf::from("/");
+        for cwd in [&p.project, &p.home, &top] {
             let Some(out) = p.sealed_sh(
                 cwd,
                 &format!(

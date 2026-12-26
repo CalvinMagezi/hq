@@ -216,13 +216,13 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
                 Text(header.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp))
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                     // The board's six rows first, in its order; the rest of what a message can do follows.
-                    if (saved) ActionRow(HqIcons.Reply, stringResource(R.string.chat_reply), null, { actions.onReply(message.id) })
+                    if (saved && !message.elsewhere) ActionRow(HqIcons.Reply, stringResource(R.string.chat_reply), null, { actions.onReply(message.id) })
                     if (saved) ActionRow(HqIcons.Star, stringResource(if (message.starred) R.string.chat_unstar else R.string.chat_star), null, { actions.onStar(message.id) }, tint = if (message.starred) Mts.Amber else Mts.Ink)
                     ActionRow(HqIcons.Copy, "Copy text", null, { copy(message.text); actions.onCloseSheet(); actions.onNotice("Copied") })
                     if (saved) ActionRow(HqIcons.Notes, stringResource(R.string.chat_save_vault), null, { actions.onSaveToVault(message.id) })
                     if (saved) ActionRow(HqIcons.Tasks, stringResource(R.string.chat_make_task), null, { actions.onMakeTask(message.id) })
                     // Fold by hand: only from the main chat, and never a message off the record (the server never groups those).
-                    if (saved && state.topics.on && !inTopic && !message.offRecord) ActionRow(HqIcons.Topic, stringResource(R.string.topic_fold_action), null, { actions.topicEdits.onStartFold(message.id) })
+                    if (saved && state.topics.on && !inTopic && !message.offRecord && !message.elsewhere) ActionRow(HqIcons.Topic, stringResource(R.string.topic_fold_action), null, { actions.topicEdits.onStartFold(message.id) })
                     if (saved && isReply) ActionRow(HqIcons.Spark, stringResource(R.string.chat_what_used), null, { actions.onUsed(message.id) })
                     ActionRow(HqIcons.TextCursor, "Select text", null, { actions.onSelectText(message.text) })
                     if (canRegenerate) ActionRow(HqIcons.RotateCw, "Regenerate reply", "Runs the last question again. This reply is replaced.", { actions.onRegenerate(message.id) })

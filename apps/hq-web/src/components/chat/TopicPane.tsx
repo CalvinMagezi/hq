@@ -183,7 +183,6 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
                 ))}
               </div>
             )}
-            <TopicOpenWork tasks={d?.tasks ?? []} onSay={(text) => void chat.submit(text)} />
             <TopicStands summary={d?.summary} />
             {d?.notes && (
               <details className="hq-topic-notes">
@@ -228,6 +227,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
                 {t('topic_load_newer')}
               </button>
             )}
+            {!view.hasNewer && !chat.running && <TopicOpenWork key={topic.id} compact={rows.length > 0} tasks={d?.tasks ?? []} onSay={(text) => void chat.submit(text)} />}
             <div ref={liveRef}>
               <LiveTurnView threadId={chat.threadId} onStop={chat.stop} />
             </div>

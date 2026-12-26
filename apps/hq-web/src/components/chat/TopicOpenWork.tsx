@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { t, tn } from '~/strings'
 import type { TopicDetail } from '~/lib/topicsApi'
 
@@ -5,17 +6,20 @@ import type { TopicDetail } from '~/lib/topicsApi'
 const SHOWN = 3
 
 /**
- * "Still open", at the top of a topic: each stuck or unreviewed task with why it is still there, the owner's first. A tap
- * asks HQ about it, naming the task by its id only, so a title someone else wrote is never sent as the owner's words.
+ * "Still open", under a topic's newest words, beside the box: each stuck or unreviewed task with why it is still there,
+ * the owner's first. A tap asks HQ about it, naming the task by its id only, so a title someone else wrote is never sent
+ * as the owner's words. `compact` names one task, and a press on the count shows the others.
  */
-export function TopicOpenWork({ tasks, onSay }: { tasks: TopicDetail['tasks']; onSay: (text: string) => void }) {
+export function TopicOpenWork({ tasks, onSay, compact = false }: { tasks: TopicDetail['tasks']; onSay: (text: string) => void; compact?: boolean }) {
+  const [opened, setOpened] = useState(false)
   const left = tasks.filter((x) => x.status === 'blocked' || x.status === 'ready_for_review')
   if (left.length === 0) return null
-  const rest = left.length - SHOWN
+  const named = compact && !opened ? 1 : SHOWN
+  const rest = left.length - named
   return (
     <div className="hq-topic-open">
       <span className="a-grp">{t('topic_open_title')}</span>
-      {left.slice(0, SHOWN).map((task) => {
+      {left.slice(0, named).map((task) => {
         const review = task.status === 'ready_for_review'
         const waiting = task.waitingOn && task.waitingOn.toLowerCase() !== 'owner' ? task.waitingOn : undefined
         const why = task.needsOwner
@@ -32,7 +36,14 @@ export function TopicOpenWork({ tasks, onSay }: { tasks: TopicDetail['tasks']; o
           </button>
         )
       })}
-      {rest > 0 && <span className="a-cap a-muted">{tn('topic_open_rest', rest)}</span>}
+      {rest > 0 &&
+        (compact && !opened ? (
+          <button type="button" aria-expanded={false} onClick={() => setOpened(true)}>
+            <span className="a-cap a-muted">{tn('topic_open_rest', rest)}</span>
+          </button>
+        ) : (
+          <span className="a-cap a-muted">{tn('topic_open_rest', rest)}</span>
+        ))}
     </div>
   )
 }

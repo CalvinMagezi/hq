@@ -10,8 +10,8 @@ object MessageSheetRules {
      * replace (its own Try again sends it), and sending an edit against its phone-only id would be refused.
      */
     fun canEdit(m: UiMessage, running: Boolean, inTopic: Boolean): Boolean =
-        m.speaker == Speaker.User && saved(m) && !running && !inTopic
+        m.speaker == Speaker.User && saved(m) && !running && !inTopic && !m.elsewhere
 
     fun canRegenerate(m: UiMessage, last: UiMessage?, running: Boolean, inTopic: Boolean): Boolean =
-        m.speaker == Speaker.Reply && !running && !inTopic && last?.id == m.id
+        m.speaker == Speaker.Reply && !running && !inTopic && !m.elsewhere && last?.id == m.id
 }
