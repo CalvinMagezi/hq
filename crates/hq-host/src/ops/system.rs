@@ -40,6 +40,15 @@ impl<'a> Real<'a> {
         }
     }
 
+    /// For service commands only: no run folder, no reload.
+    pub(crate) fn for_services(restart_host: &'a dyn Fn()) -> Self {
+        Self {
+            run_dir: None,
+            reload: None,
+            restart_host,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn for_test(run_dir: &Path, restart_host: &'a dyn Fn()) -> Self {
         Self {

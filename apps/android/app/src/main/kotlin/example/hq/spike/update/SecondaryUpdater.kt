@@ -76,7 +76,9 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     private val policyLock = Any()
     private var authorized: SecondaryEntry? = null
     /** Starts the download; a test replaces it, since the real one asks Android about storage and the network. */
-    internal var request: (Context, Item) -> Unit = { context, item -> Downloads.engine(context, item).request() }
+    internal var request: (Context, Item, Boolean) -> Unit = { context, item, byItself ->
+        Downloads.engine(context, item).let { if (byItself) it.requestByItself() else it.request() }
+    }
 
     /** Refresh the offer using an already verified channel manifest. */
     fun consider(context: Context, m: ChannelManifest, sdk: Int, bucket: Int, ignoreRollout: Boolean) {
@@ -114,7 +116,7 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         allowed = Updater.autoAllowedNow(context),
         sdk = Build.VERSION.SDK_INT,
         installedByUs = installedByUs(context),
-        freeNetwork = UpdateLogic.autoDownloadOk(example.hq.spike.download.AndroidDownloadEnv(context).net()),
+        networkOk = example.hq.spike.download.AndroidDownloadEnv(context).let { UpdateLogic.autoDownloadOk(it.net(), it.askAnyNetwork()) },
         visible = AppVisibility.visible,
         hiddenSince = AppVisibility.hiddenSince,
         screenOn = context.getSystemService(PowerManager::class.java)?.isInteractive != false,
@@ -191,7 +193,7 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
                 Thread({ verifyThenCommit(app, entry, keptFile = true) }, TAG).start()
                 return
             }
-            request(app, item)
+            request(app, item, byItself)
         } catch (e: RuntimeException) {
             Log.w(TAG, "download request stopped: ${e.javaClass.simpleName}")
             settle(entry, ProblemKind.NotInstalled)
@@ -255,7 +257,7 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     private fun refetch(app: Context, entry: SecondaryEntry) {
         val checking = flow.value as? SecondaryState.Working ?: return
         val downloading = checking.copy(verifying = false)
-        if (flow.compareAndSet(checking, downloading)) request(app, downloading.item) else settle(entry)
+        if (flow.compareAndSet(checking, downloading)) request(app, downloading.item, auto) else settle(entry)
     }
 
     private fun verified(app: Context, apk: File, entry: SecondaryEntry): Boolean {
