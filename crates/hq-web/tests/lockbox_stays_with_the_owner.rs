@@ -158,6 +158,7 @@ fn a_file_loses_a_value_only_on_a_signed_yes_and_when_the_lockbox_holds_it() {
         files_that_say(&["\"host.credential_clean\"", "from_file::clean("]),
         [
             "hq-host/src/credential_intake.rs",
+            "hq-host/src/credential_intake/clean.rs",
             "hq-host/src/gate.rs",
             "hq-host/src/server.rs",
             "hq-tools/src/agent_host/native.rs",
@@ -183,6 +184,7 @@ fn a_scan_of_folders_is_for_the_owners_chat_and_watch() {
         ]),
         [
             "hq-host/src/credential_intake.rs",
+            "hq-host/src/credential_intake/sweep.rs",
             "hq-host/src/gate.rs",
             "hq-host/src/server.rs",
             "hq-tools/src/agent_host/native.rs",

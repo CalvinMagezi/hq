@@ -5,8 +5,9 @@
 //! an agent's transcript) is marked: taking the value out does not undo that, so it has to be changed
 //! where it is used.
 //!
-//! It reads what `places` allows, follows no link, and gives up after a while and
-//! says so. Agents' transcripts are only searched for the values found. `.env` files are what programs sign in with: they are named and not opened.
+//! It reads what `places` allows, follows no link, and gives up after a while and says so. Agents'
+//! transcripts are only searched for the values found. `.env` files are what programs sign in with:
+//! they are named and not opened.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{DirEntry, File};
@@ -155,7 +156,8 @@ fn root(home: &Path, path: &str) -> Result<PathBuf, ErrorBody> {
 fn enters(home: &Path, path: &Path, name: &str) -> bool {
     let inside = path.strip_prefix(home).unwrap_or(path);
     let library = inside == Path::new(name) && name.eq_ignore_ascii_case("Library");
-    !library && places::leads_to_agent_notes(inside).unwrap_or_else(|| !PASSED_OVER.contains(&name))
+    let passed_over = library || PASSED_OVER.contains(&name);
+    !passed_over && places::leads_to_agent_notes(inside).unwrap_or(true)
 }
 
 fn is_env_file(name: &str) -> bool {
@@ -276,12 +278,14 @@ impl Walk {
             return true;
         }
         let longest = self.values.keys().map(Vec::len).max().unwrap_or_default();
-        let any: Vec<String> = self
+        // The longest first: where one value begins another, the whole of it is what stands there.
+        let mut any: Vec<&str> = self
             .values
             .keys()
             .filter_map(|v| std::str::from_utf8(v).ok())
-            .map(regex::escape)
             .collect();
+        any.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        let any: Vec<String> = any.into_iter().map(regex::escape).collect();
         let Ok(any) = regex::bytes::RegexBuilder::new(&any.join("|"))
             .size_limit(64 * 1024 * 1024)
             .build()
@@ -311,13 +315,15 @@ impl Walk {
             });
             all_read &= done;
         }
-        for path in seen
-            .iter()
-            .filter_map(|value| self.values.get(value))
-            .flatten()
-        {
-            if let Some(found) = self.found.get_mut(path) {
-                found.exposed.insert(Exposed::Transcript);
+        let holds = |whole: &[u8], part: &[u8]| whole.windows(part.len()).any(|w| w == part);
+        for (value, files) in &self.values {
+            if !seen.iter().any(|s| holds(s, value)) {
+                continue;
+            }
+            for path in files {
+                if let Some(found) = self.found.get_mut(path) {
+                    found.exposed.insert(Exposed::Transcript);
+                }
             }
         }
         all_read

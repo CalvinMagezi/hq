@@ -49,8 +49,8 @@ const BAD_CALL: &str = "`look` takes `path` and optionally `host`. `take` takes 
     `id` from a look, `items` (1 to 5 of name, label and account), `sites`, `send_as` (default typed) \
     and `reason`. `clean` takes `path`, `host`, `sha256`, `id`, `item` (the name it has in the Lockbox) \
     and `reason`. None takes a value.";
-const OUTSIDE: &str = "Move a login or key from a file on one of the owner's computers into the Lockbox without seeing it. Use this instead of opening a file that may hold passwords. `look` (`path`, `host`): where credentials stand in that one file, values hidden. `take` (`path`, `sha256` and `id` from the look, `items`, `sites`, `send_as`, `reason`): the owner approves a card, then HQ moves that one value itself. Up to 5 accounts that share a password go in one call. `clean` (`path`, `sha256`, `id`, `item`, `reason`), after a take and only if the owner wants it: on another card, HQ puts the item's name where the value stood. When it says waiting, make the same call again later. Never replaces an item. Only text files in the home folder, not hidden ones except the markdown coding agents keep as memory, rules and skills; `clean` only .md, .markdown and .txt.";
-const IN_CHAT: &str = "Find logins and keys left in files on the owner's computers and move them into the Lockbox, values hidden from you. `sweep` (`folders`, `host`): which files hold one. `look` (`path`, `host`): where in one file. `take` (`path`, `sha256` and `id` from the look, `items`, `sites`, `send_as`, `reason`): on the owner's card, HQ stores that value. `clean` (`path`, `sha256`, `id`, `item`, `reason`), after a take and only if the owner wants it: on another card, HQ puts the item's name where the value stood (.md, .markdown, .txt). When it says waiting, make the same call again later. Never open such a file yourself.";
+const OUTSIDE: &str = "Move a login or key from a file on one of the owner's computers into the Lockbox without seeing it. Use this instead of opening a file that may hold passwords. `look`: where credentials stand in that one file, values hidden. `take`: the owner approves a card, then HQ moves that one value itself; up to 5 accounts that share a password go in one call. `clean`, after a take and only if the owner wants it: on another card, HQ puts the item's name where the value stood (.md, .markdown, .txt). When it says waiting, make the same call again later. Never replaces an item. Text files in the home folder only, not hidden ones except agents' own memory, rules and skills notes.";
+const IN_CHAT: &str = "Find logins and keys left in files on the owner's computers and move them into the Lockbox, values hidden from you. Never open such a file yourself. `sweep`: which files in some folders hold one. `look`: where in one file. `take`: on the owner's card, HQ stores that one value; accounts that share a password go in one call. `clean`, after a take and only if the owner wants it: on another card, HQ puts the item's name where the value stood (.md, .markdown, .txt). When it says waiting, make the same call again later. Never replaces an item.";
 const NOT_OUTSIDE: &str = "Only HQ's own chat goes through whole folders, since the answer is a map of \
     where the owner's passwords are. Look at one file, or tell the owner to ask HQ.";
 const MAX_FOLDERS: usize = 10;
@@ -466,8 +466,7 @@ impl HqTool for LockboxFromFileTool {
         if self.in_chat { IN_CHAT } else { OUTSIDE }
     }
     fn search_hint(&self) -> Option<&str> {
-        self.in_chat
-            .then_some("find passwords left in files and move them to the Lockbox")
+        self.in_chat.then_some("find passwords left in files")
     }
     fn parameters(&self) -> Value {
         let items = request::item_schema();

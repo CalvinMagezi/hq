@@ -381,11 +381,11 @@ impl HqTool for WatcherTool {
     }
 
     fn description(&self) -> &str {
-        "Wait for something so the owner need not, with no model call meanwhile: action create, list, or stop (id or \"all\"). kind: page (url; when changes/appears/disappears, phrase), site (url down or back), mail (Gmail query), computer (host; online/offline), note (vault path), passwords (daily; a login left in a file under path, a folder on host such as ~/Documents), and on the phone sms (from, contains, min_amount), notification (app, from, contains), battery (low/unplugged/plugged, level). Messages are matched on the phone and never reach you; bank and money apps are never read, so use sms. then: what to do when it fires (omit to just tell). by: say if nothing by this local time. repeat, days (30). A clock time is remind_create, CI is pr_watch."
+        "Wait for something so the owner need not: action create, list, or stop (id or \"all\"). kind: page (url; when changes/appears/disappears, phrase), site (url down or back), mail (Gmail query), computer (host; online/offline), note (vault path), passwords (one left in a file; path is a folder on host), and on the phone sms (from, contains, min_amount), notification (app, from, contains), battery (low/unplugged/plugged, level). Messages are matched on the phone and never reach you; bank and money apps are never read, so use sms. then: what to do when it fires (omit to just tell). by: say if nothing by this local time. repeat, days (30). A clock time is remind_create, CI is pr_watch."
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some("watch a page, site, mail, text message or notification and tell me when")
+        Some("watch a page, site, mail, text or notification")
     }
 
     fn parameters(&self) -> Value {
