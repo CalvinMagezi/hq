@@ -114,7 +114,8 @@ async function takePicture(page, { element, secrets, Refusal }) {
     if ((await coverAll(page, values, Refusal)) === 0) {
       let count = 0;
       for (const loc of covered) count += await loc.count().catch(() => 0);
-      const size = page.viewportSize();
+      // A real phone's screen is its own: the driver was not told a size.
+      const size = page.viewportSize() || await page.evaluate(() => ({ width: Math.round(innerWidth), height: Math.round(innerHeight) }));
       return { data: bytes.toString('base64'), width: size.width, height: size.height, covered: count };
     }
   }

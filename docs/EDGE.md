@@ -1,15 +1,15 @@
 ---
 audience: server
 order: 30
-summary: "Reach a phone from the internet through a forwarder that never decrypts."
-updated: 2026-11-19
+summary: "Reach your own devices and apps from the internet through a forwarder that never decrypts."
+updated: 2026-12-26
 ---
 
 # hq edge: reaching a phone from the internet
 
 `hq edge` is a small public forwarder. It lets a device that cannot be reached from the internet (a
-phone on mobile data) answer HTTPS on a name you own, which is what claude.ai needs to use HQ as a
-connector. It does not hold your data, your tokens or any device key, and it cannot read the traffic.
+phone on mobile data, a laptop at home) answer HTTPS on a name you own: for claude.ai to use HQ as a
+connector, and for apps of your own that run on that device ("Your apps", below). It does not hold your data, your tokens or any device key, and it cannot read the traffic.
 
 You run it yourself, on a machine you control, for your own devices. It is off by default and there is
 no project-run edge. The reasoning is in [plans/native-bridge-sprint.md](plans/native-bridge-sprint.md);
@@ -129,6 +129,67 @@ This is the contract W2 (the device's TLS and path filter) builds on.
   early data makes that harmless.
 - A stream the device finishes or resets without a byte is a refusal of that client: the edge closes
   the client and keeps its connection to the device.
+
+## Your apps: a website or a service of your own
+
+A registered computer can also serve apps that run on it: a website, a small service, anything that
+speaks HTTP on a local port. Each gets its own name and its own certificate. TLS ends on your
+computer, so the forwarder sees names and byte counts and nothing inside. It is off until you list an
+app.
+
+On the computer that runs the app, add to `config.yaml`:
+
+```yaml
+edge_apps:
+  domain: edge.example.com        # the forwarder's edge.domain
+  agree_to_ca_terms: true         # Let's Encrypt's subscriber agreement
+  # acme_directory: letsencrypt-staging   # a dry run first: no browser trusts these
+  apps:
+    notes:
+      port: 8088                  # listening on 127.0.0.1
+    site:
+      port: 3000
+      domains: [example.org, www.example.org]   # names of your own, optional
+```
+
+Then restart the bridge (`hq bridge serve` or the service that runs it). It prints each name:
+
+```
+App notes: https://notes-0123456789abcdef.edge.example.com goes to port 8088 on this computer.
+```
+
+The first certificate takes a few seconds; until it arrives the name closes connections. The
+computer must already be registered with the forwarder (see above).
+
+**A name of your own** (your website at `example.org`) needs two more things, both yours to do:
+
+1. Point the name at the forwarder's public address (`A` and, if it listens on IPv6, `AAAA`).
+2. On the forwarder, send the name to the computer by its label (`hq edge list` shows it) and
+   restart it:
+
+   ```yaml
+   edge:
+     domains:
+       example.org: "0123456789abcdef"
+       www.example.org: "0123456789abcdef"
+   ```
+
+Things to know before you publish:
+
+- **Everyone can reach it.** The app does its own sign-in if it needs one. It sees every visitor as
+  `127.0.0.1`, so an app that trusts local callers (many developer tools and local model servers do)
+  is open to the whole internet once listed. HQ refuses to publish its own ports, the host gate,
+  forwarded ports and a few well-known local services; it cannot know about yours.
+- **The port is what is published.** If your app is stopped and another program takes the port, that
+  program is what visitors reach.
+- **Room is shared and small.** The forwarder allows one computer 16 connections and 2 MiB a second
+  by default, shared between all its apps and the claude.ai connector. A browser uses up to six
+  connections at once (apps are served over HTTP/1.1). Raise `edge.limits` for more visitors.
+- **Quiet connections are closed** after two minutes, so a websocket needs to send pings.
+- **The computer has to be on.** A stopped app answers "not running"; a sleeping computer does not
+  answer at all.
+- Certificate names are public (Certificate Transparency), so do not put anything private in an app
+  name. Let's Encrypt limits how many certificates one domain gets in a week.
 
 ## Limits
 

@@ -809,6 +809,8 @@ impl HostBackend for NativeBackend {
                     | "screen.look"
                     | "screen.ui"
                     | "screen.act"
+                    | "screen.clipboard"
+                    | "screen.unlock"
                     | "screen.phone_look"
                     | "screen.phone_ui"
                     | "screen.phone_act"

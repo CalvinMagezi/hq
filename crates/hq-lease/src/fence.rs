@@ -29,6 +29,7 @@ pub fn is_fenced_method(method: &str) -> bool {
             | "host.ops_apply"
             | "host.restore_undo"
             | "screen.act"
+            | "screen.unlock"
             | "screen.phone_act"
     ) || (method.starts_with("phone.") && method != "phone.status")
 }
@@ -158,6 +159,7 @@ mod tests {
             "agent.send_text",
             "host.exec",
             "screen.act",
+            "screen.unlock",
             "screen.phone_act",
             "host.terminal_open",
             "host.file_write",
@@ -181,6 +183,7 @@ mod tests {
             "screen.ui",
             "screen.phone_ui",
             "screen.status",
+            "screen.clipboard",
             "agent.kill",
             "host.clean_look",
             "host.restore_begin",

@@ -17,13 +17,14 @@ fn host(dir: &Path, holders: bool) -> Host {
 [ "$1" = lane ] || {{ echo '{{"result":{{}}}}'; exit 0; }}
 printf '%s %s\n' "$2" "$3" >> '{}'
 case "$2" in
-  e2e.list) echo '{{"result":{{"lanes":[],"max":8,"holders":{holders}}}}}';;
-  e2e.open) echo '{{"result":{{"lane":"l1-1","target":"{TARGET}","holder":"x","profiles":1}}}}';;
+  e2e.list) echo '{{"result":{{"lanes":[],"max":8,"holders":{holders},"phones":[{{"name":"Pixel 9","id":"'"$(cat '{}' 2>/dev/null || echo AAA1)"'","browser":{{"app":"com.chrome.dev","name":"Chrome Dev"}}}},{{"name":"Bare","id":"DDD4","browser":null}}]}}}}';;
+  e2e.open) echo '{{"result":{{"lane":"l1-1","device":"phone","target":"{TARGET}","holder":"x","profiles":1}}}}';;
   e2e.close) echo '{{"result":{{"closed":"l1-1"}}}}';;
   *) echo '{{"result":{{"ok":true,"result":{{"outcome":"signed_in","login":"staging"}}}}}}';;
 esac
 "#,
-        log.display()
+        log.display(),
+        dir.join("swapped").display()
     );
     std::fs::write(&script, text).unwrap();
     #[cfg(unix)]
@@ -184,4 +185,45 @@ fn a_tester_cannot_say_where_a_password_goes() {
     }
     let out = settled(json!({"engine": "ekyuma", "scripts": true, "max_chars": 40_000}));
     assert_eq!(out, json!({"engine": "chromium", "max_chars": PAGE_CHARS}));
+}
+
+#[tokio::test]
+async fn a_yes_to_a_test_on_a_phone_names_it_and_covers_no_other_place() {
+    let (dir, tool) = tester();
+    let host = host(dir.path(), true);
+    let on = |phone: &str| {
+        let mut call = start("dana");
+        call["phone"] = json!(phone);
+        tool.run(host.clone(), call)
+    };
+    let e = on("Galaxy").await.unwrap_err().to_string();
+    assert!(e.contains("No phone called"), "{e}");
+    let e = on("Bare").await.unwrap_err().to_string();
+    assert!(e.contains("install Chrome Dev"), "{e}");
+    assert!(cards(&tool.db).is_empty());
+
+    on("Pixel 9").await.unwrap_err();
+    let (id, _, body) = cards(&tool.db).remove(0);
+    assert!(
+        body.contains("the phone Pixel 9, plugged into macbook"),
+        "{body}"
+    );
+    assert!(body.contains("Your own Chrome, its tabs"), "{body}");
+    assert!(body.contains("The test browser is Chrome Dev,"), "{body}");
+    assert!(value_items::approve_by_id(&tool.db, &id).unwrap());
+    on("Pixel 9").await.unwrap();
+    let opened = sent(dir.path(), "e2e.open").remove(0);
+    assert_eq!(opened["phone"], "AAA1");
+    assert_eq!(opened["phone_app"], "com.chrome.dev");
+
+    tool.run(host.clone(), start("dana")).await.unwrap_err();
+    assert_eq!(
+        cards(&tool.db).len(),
+        2,
+        "the computer itself is another yes"
+    );
+    std::fs::write(dir.path().join("swapped"), "BBB2").unwrap();
+    on("Pixel 9").await.unwrap_err();
+    assert_eq!(cards(&tool.db).len(), 3, "another phone of the same name");
+    assert_eq!(sent(dir.path(), "e2e.open").len(), 1);
 }

@@ -5430,6 +5430,7 @@ dependencies = [
  "objc2-application-services",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",

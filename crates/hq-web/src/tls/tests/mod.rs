@@ -1,4 +1,6 @@
 #[cfg(unix)]
+mod apps;
+#[cfg(unix)]
 mod chain;
 mod door;
 mod doors;

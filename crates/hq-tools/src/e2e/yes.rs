@@ -39,10 +39,13 @@ fn key(args: &Value) -> String {
     logins.sort_unstable();
     json!([
         word(args, "host"),
+        word(args, "phone"),
+        phone::seen(args).map(|p| [p.id, p.app]),
         reach,
         engine_of(args),
         scripts_on(args),
         services_on(args),
+        network_run(args),
         logins
     ])
     .to_string()

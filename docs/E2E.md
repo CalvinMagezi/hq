@@ -32,7 +32,8 @@ Design and reasons: `docs/plans/e2e-browser-testing-and-desktop.md` (the study) 
 
 `start` takes `device: phone`: a small Android phone's size, touch, pixel ratio and user agent, from
 Playwright's own list. It runs on Chromium, and the card says so. A host too old for it says to update
-rather than testing at desktop size.
+rather than testing at desktop size. That is still a browser on the computer. For a real phone, name one in `phone`
+("On a real Android phone" below).
 
 `screenshot` hands the tester a picture of the page to look at (`reference` scrolls to an element first,
 on Chromium). It works on both engines, and a saved login is kept out of it:
@@ -45,6 +46,32 @@ on Chromium). It works on both engines, and a saved login is kept out of it:
 
 Pictures are kept as other browser screenshots are: owner-only, under `~/.hq/browser/shots`, removed
 after six hours. Looking at one taints the chat, like reading the page.
+
+## A bad connection and a weak phone
+
+For apps used where data is slow, costly or gone. All of it needs Chromium, and the card says what a
+run will do. A host too old for it says to update rather than testing under good conditions.
+
+- `start` with `network`: `online`, `3g` (400 ms round trip, 400 kbit/s down, 200 up), `2g` (800 ms,
+  100 down, 50 up), `flaky` (3g speed, and every fourth request is dropped) or `offline`. The speeds
+  are chosen to be plainly bad; they are not measurements of any carrier.
+- The `network` action changes it during the run, so a tester can load an app, cut the connection,
+  use it, and bring the connection back. A run not started with `network` cannot change it. Start on
+  `online` when the app has to load before it is cut off.
+- A network run lets the app's service worker run, so an app built to work offline can open with no
+  connection. Its requests are held to the run's addresses like any other. Other runs block service
+  workers, as before.
+- `data_limit_kb` says how much data the run may use. Replies carry `data_kb`, what has been sent and
+  received so far, so the difference between two replies is what a screen cost. A run over its limit
+  is marked `over_data_limit` and cannot finish as passed. The browser keeps no HTTP cache, so every
+  load counts as a first visit and a repeat visit reads higher than on a real phone. What a service
+  worker keeps and answers from is not counted again.
+- A connection that fails during `sign_in` answers `connection_failed`, and the login is not counted
+  as refused.
+- `device: weak_phone` is a 360 by 800 screen with the processor slowed six times.
+
+A page still loading after 45 s on a slow link answers `too_slow`; it goes on loading, so wait and
+look again.
 
 ## Testing a staging site
 
@@ -85,6 +112,50 @@ everything ends every one.
 
 `test_browser` is always a real browser that starts empty. It is not your own Chrome, which stays closed to
 helpers unless you lend them a site (`helper_browser`), and closed to outside agents.
+
+## On a real Android phone
+
+The same test can run in a browser on a phone that is plugged into the computer, with `phone` set to the
+phone's name (`list` shows the ones that are ready). Signing in, the address list, the scrubbing and the card
+are the same, since the driver and every rule stay on the computer. The card names the phone too.
+
+Once per phone:
+
+1. Install **Chrome Dev** from the Play Store. Leave it signed out and use it for nothing else. Chrome Canary
+   and Chromium work as well. It has to be version 154 or newer.
+2. Switch USB debugging on, plug the phone in and accept the computer.
+
+Unlock the phone before a run.
+
+**Why not your own Chrome.** Whatever is connected to a browser's debugging port reaches everything in that
+browser: each open tab, its cookies and its saved sign-ins. A private tab opened there does not change what the
+connection can see. So HQ never connects to `com.android.chrome`, and no argument makes it. Android keeps one
+app's data from another, so a separate browser app holds nothing of yours to read.
+
+What HQ does on the phone, for the length of a run:
+
+- It closes the test browser and starts it with a debugging socket whose name is made up for that run. The flags
+  file and the "app being debugged" setting that this takes are put back as they were. If the run is cut off
+  before that, HQ puts them back when it ends the run, or at the next run on that phone. If another tool left a
+  flags file there, HQ stops and says so.
+- Before a login goes anywhere, the browser has to prove that it is the test browser: it opens an address only this
+  run knows of, through the computer's door, and Android's own list of connections has to say that every connection
+  to that door belongs to that app. Another app on the phone that takes the socket's name first gets no login.
+- It stops if the test browser has pages open, since then somebody browses with it.
+- It opens a private context, which goes when the connection does. At the end it closes the test browser, also
+  when the run was cut off.
+- Pages go out through the computer's own door, by `adb reverse`, so the address list holds on the phone too, and
+  a site on the computer's `localhost` can be tested from the phone. That way out asks for a password made for
+  the run, so other apps on the phone cannot use it, and what the browser does by itself is turned away there.
+- No login and no page text is part of any `adb` command. The driver reaches the phone's browser through adb's
+  own server, and no port on the computer leads to it.
+
+The yes on the card is for one phone and one test browser on it. Another phone with the same name, or another
+browser, asks again.
+
+What is left: while a run lasts, another program on the computer could ask adb for the same connection, as it could
+for everything else on a phone that trusts this computer (adb's server answers every account on it). One test at a
+time runs on a phone.
 
 ## Saved logins
 
@@ -136,5 +207,7 @@ is the engine's to-do list.
 - `e2e` is your own chat's: a helper, a team or a connector cannot start or drive its runs.
 - A locked-down host opens no lane.
 - What a page says is untrusted: reading one taints the chat like any web page does.
+- Not yet tried on a real phone: the test in `crates/hq-host/tests/phone_lane/` stands in for `adb` and uses
+  this computer's Chromium as the phone's browser.
 - Not yet tried on a Mac: signing in with the Chrome already there. Not yet measured there: the engine's memory cap (Linux only), running either worker under
   `sandbox-exec`, and Chromium's own sandbox inside it.

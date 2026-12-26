@@ -5,6 +5,7 @@ import { PaneHead, Panes } from '~/components/ui/Panes'
 import { failWords } from '~/lib/failWords'
 import { actOnScreen, fetchScreens, lookAtScreen, type ScreenAction, type ScreenComputer, type ScreenModifier } from '~/lib/screenApi'
 import { gapMs, keepSaver, lookSize, megabytes, paint, receivedBytes, savedSaver, WAIT_MS } from '~/lib/screenLive'
+import { ScreenExtras } from '~/components/screen/ScreenExtras'
 import { screenTargets, THIS_PHONE, type ScreenTarget } from '~/lib/screenTargets'
 import { addAction, Gestures, HOLD_MS, keyAction, type Gesture, type Point } from '~/lib/screenGestures'
 import { t } from '~/strings'
@@ -45,7 +46,8 @@ function missingWords(c: ScreenComputer): string[] {
     ...(missing.includes('screen_recording') ? [t('screen_missing_recording', { name })] : []),
     ...(missing.includes('accessibility') || missing.includes('input') ? [t('screen_missing_accessibility', { name })] : []),
   ]
-  if (words.length === 0 && !c.supported) words.push(t('screen_cannot', { name, reason: c.note ?? '' }))
+  // A computer that answers but has nothing to show says why in its note.
+  if (words.length === 0 && (!c.supported || (c.can_look === false && c.note))) words.push(t('screen_cannot', { name, reason: c.note ?? '' }))
   return words
 }
 
@@ -378,6 +380,7 @@ function Remote({ target }: { target: ScreenTarget }) {
         </label>
         {received > 0 && <span>{t('screen_data_used', { mb: megabytes(received) })}</span>}
       </div>
+      {canAct && !phone && <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} canUnlock={target.canUnlock} onUnlocked={() => poke.current()} />}
       {canAct ? (
         <>
           <div className="hq-screen-keys">

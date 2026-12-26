@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const dns = require('dns');
 const http = require('http');
 const net = require('net');
+const { createLink } = require('./link.cjs');
 
 function isPrivateIp(ip) {
   if (net.isIPv6(ip)) {
@@ -40,7 +41,8 @@ function portOf(u) {
 }
 
 // `listed`: origins that may be reached wherever they are. `services`: also public addresses over https.
-function openDoor({ listed, services }) {
+// `link` is the connection the run is tested over (`link.cjs`).
+function openDoor({ listed, services, link = createLink() }) {
   const known = new Set([...listed].map((o) => new URL(o)).map((u) => bare(u.hostname) + ' ' + portOf(u)));
   const user = 'lane';
   const pass = crypto.randomBytes(24).toString('hex');
@@ -52,23 +54,58 @@ function openDoor({ listed, services }) {
     return services && port === 443 ? publicAddress(name) : null;
   }
 
+  // A request for an address made up here, held until `leave`: how a run learns who sits at the other end.
+  let guest = null;
+  function expect() {
+    const name = crypto.randomBytes(16).toString('hex') + '.invalid';
+    const mine = { name, conn: null, answer: null, over: false };
+    const came = new Promise((resolve) => { mine.arrive = resolve; });
+    guest = mine;
+    return {
+      url: 'http://' + name + '/',
+      came,
+      waits: () => mine.conn !== null && !mine.over,
+      leave() { guest = null; if (mine.conn) mine.answer(); },
+    };
+  }
+  // Whether that is what this asks for. Only the first one counts, only while its connection is open, and
+  // only when nothing follows the question: more bytes could hide that the other end has left. `answer` ends it.
+  function isGuest(host, conn, more, answer) {
+    if (!guest || bare(host) !== guest.name) return false;
+    const mine = guest;
+    if (mine.conn) return conn.destroy(), true;
+    Object.assign(mine, { conn, answer, over: more });
+    for (const sign of ['data', 'end', 'close', 'error']) conn.on(sign, () => { mine.over = true; });
+    conn.resume();
+    mine.arrive(true);
+    return true;
+  }
+
   const server = http.createServer(async (req, res) => {
     const no = (code) => { res.writeHead(code, code === 407 ? { 'proxy-authenticate': 'Basic realm="lane"' } : {}); res.end(); };
     if (req.headers['proxy-authorization'] !== expected) return no(407);
     let u;
     try { u = new URL(req.url); } catch { return no(400); }
+    const more = 'content-length' in req.headers || 'transfer-encoding' in req.headers;
+    if (isGuest(u.hostname, req.socket, more, () => no(204))) return;
     const host = u.protocol === 'http:' ? await addressFor(u.hostname, portOf(u)) : null;
     if (!host) return no(403);
+    await link.delay();
+    // Given up while it waited: its `close` has passed, so nothing would end the request upstream.
+    if (res.destroyed || req.socket.destroyed) return;
+    if (link.offline) return req.socket.destroy();
     const headers = { ...req.headers };
     delete headers['proxy-authorization'];
     delete headers['proxy-connection'];
+    link.add(req.rawHeaders.join('').length);
     const out = http.request({ host, port: portOf(u), method: req.method, path: u.pathname + u.search, headers }, (back) => {
+      link.add(back.rawHeaders.join('').length);
       res.writeHead(back.statusCode, back.headers);
-      back.pipe(res);
+      back.pipe(link.pass('down', false)).pipe(res);
     });
     out.on('error', () => (res.headersSent ? res.destroy() : no(502)));
     res.on('close', () => out.destroy());
-    req.pipe(out);
+    req.pipe(link.pass('up', false)).pipe(out);
   });
   server.on('connect', async (req, socket, head) => {
     socket.on('error', () => {});
@@ -76,23 +113,29 @@ function openDoor({ listed, services }) {
     if (req.headers['proxy-authorization'] !== expected) return no('407 Proxy Authentication Required\r\nproxy-authenticate: Basic realm="lane"');
     const at = req.url.lastIndexOf(':');
     const port = Number(req.url.slice(at + 1));
+    if (isGuest(req.url.slice(0, at), socket, head.length > 0, () => no('403 Forbidden'))) return;
     const host = await addressFor(req.url.slice(0, at), port);
     if (!host) return no('403 Forbidden');
+    await link.delay();
+    if (link.offline || socket.destroyed) return socket.destroy();
     const out = net.connect({ host, port }, () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      out.write(head);
-      out.pipe(socket);
-      socket.pipe(out);
+      const up = link.pass('up', true);
+      up.pipe(out);
+      up.write(head);
+      out.pipe(link.pass('down', true)).pipe(socket);
+      socket.pipe(up);
     });
     out.on('error', () => socket.destroy());
     socket.on('close', () => out.destroy());
   });
+  server.on('connection', (socket) => link.track(socket));
   server.on('clientError', (_, socket) => socket.destroy());
   return new Promise((resolve, reject) => {
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
       server.unref();
-      resolve({ server: 'http://127.0.0.1:' + server.address().port, username: user, password: pass });
+      resolve({ server: 'http://127.0.0.1:' + server.address().port, username: user, password: pass, expect });
     });
   });
 }

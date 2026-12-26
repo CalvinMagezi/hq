@@ -5,10 +5,12 @@ use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 
 use crate::elements::{self, Tree};
 use crate::takeover::Watch;
+use crate::unlock::{self, Lock};
 use crate::{Adb, Button, Display, Element, Fail, Key, Modifier, Screen, call_phone, phones, run};
 
 #[derive(Default)]
@@ -23,6 +25,50 @@ struct Fake {
     native: bool,
     pointer: Option<(i32, i32)>,
     watch: Option<&'static Mutex<Watch>>,
+    lock: Option<&'static FakeLock>,
+    /// How many times it is asked for its displays before it has any: asleep, then awake.
+    dark: u32,
+}
+
+/// A lock that says what it is told to, one answer per question; the last one stays.
+#[derive(Default)]
+struct FakeLock {
+    locked: Mutex<Vec<bool>>,
+    password: Mutex<Option<String>>,
+}
+
+impl FakeLock {
+    fn says(locked: &[bool], password: Option<&str>) -> &'static Self {
+        Box::leak(Box::new(Self {
+            locked: Mutex::new(locked.to_vec()),
+            password: Mutex::new(password.map(str::to_string)),
+        }))
+    }
+}
+
+impl Lock for FakeLock {
+    fn locked(&self) -> Option<bool> {
+        let mut answers = self.locked.lock().unwrap();
+        if answers.len() > 1 {
+            Some(answers.remove(0))
+        } else {
+            answers.first().copied()
+        }
+    }
+    fn is_set(&self) -> bool {
+        self.password.lock().unwrap().is_some()
+    }
+    fn password(&self) -> Option<String> {
+        self.password.lock().unwrap().clone()
+    }
+    fn store(&self, password: &str) -> Result<(), Fail> {
+        *self.password.lock().unwrap() = Some(password.into());
+        Ok(())
+    }
+    fn forget(&self) -> Result<(), Fail> {
+        *self.password.lock().unwrap() = None;
+        Ok(())
+    }
 }
 
 impl Fake {
@@ -40,7 +86,14 @@ impl Screen for Fake {
     fn platform(&self) -> &'static str {
         "fake"
     }
+    fn asleep(&mut self) -> bool {
+        self.dark > 0
+    }
     fn displays(&mut self) -> Result<Vec<Display>, Fail> {
+        if self.dark > 0 {
+            self.dark -= 1;
+            return Ok(Vec::new());
+        }
         Ok(vec![
             Display {
                 index: 0,
@@ -107,6 +160,9 @@ impl Screen for Fake {
         self.note(format!("text {text}"))
     }
     fn pause(&mut self, _: u64) {}
+    fn lock(&mut self) -> Option<&'static dyn Lock> {
+        self.lock.map(|l| l as &dyn Lock)
+    }
 }
 
 fn act(fake: &mut Fake, actions: Value) -> Result<Value, Fail> {
@@ -264,6 +320,200 @@ fn a_display_that_is_not_there_is_refused() {
     let mut fake = Fake::default();
     let failed = run::call(&mut fake, "screen.look", &json!({ "display": 7 })).unwrap_err();
     assert_eq!(failed.0, "invalid");
+    assert!(failed.1.contains("no display 7: it has 2"), "{}", failed.1);
+}
+
+#[test]
+fn a_display_that_was_asleep_is_waited_for() {
+    let mut fake = Fake {
+        dark: 3,
+        ..Fake::default()
+    };
+    let look = run::call(&mut fake, "screen.look", &json!({})).unwrap();
+    assert_eq!(look["display"], 1);
+}
+
+#[test]
+fn a_status_says_a_sleeping_display_can_be_looked_at_without_waking_it() {
+    let mut fake = Fake {
+        dark: 2,
+        ..Fake::default()
+    };
+    let status = run::call(&mut fake, "screen.status", &json!({})).unwrap();
+    assert_eq!(status["can_look"], true);
+    assert_eq!(status["can_act"], true);
+    assert!(status["note"].as_str().unwrap().contains("asleep"));
+    // Only the status's own question was asked: nothing was woken or waited for.
+    assert_eq!(fake.dark, 1);
+}
+
+#[test]
+fn a_computer_with_no_display_says_why() {
+    let mut fake = Fake {
+        dark: u32::MAX,
+        ..Fake::default()
+    };
+    let failed = run::call(&mut fake, "screen.look", &json!({})).unwrap_err();
+    assert_eq!(failed.0, "display");
+    assert!(failed.1.contains("no display"), "{}", failed.1);
+}
+
+fn typed(fake: &Fake) -> Vec<&str> {
+    fake.log
+        .iter()
+        .filter(|l| l.starts_with("text ") || l.starts_with("Return"))
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn a_locked_computer_gets_the_stored_password_and_an_open_one_gets_nothing() {
+    let strikes = AtomicU32::new(0);
+    let mut fake = Fake {
+        lock: Some(FakeLock::says(&[false], Some("open sesame"))),
+        ..Fake::default()
+    };
+    let out = unlock::unlock(&mut fake, &strikes).unwrap();
+    assert_eq!(out["was_locked"], false);
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+
+    // Locked when asked and after waking, open once it has been typed.
+    fake.lock = Some(FakeLock::says(&[true, true, false], Some("open sesame")));
+    let out = unlock::unlock(&mut fake, &strikes).unwrap();
+    assert_eq!(out, json!({"locked": false, "was_locked": true}));
+    assert_eq!(
+        typed(&fake),
+        ["text open sesame", "Return down", "Return up"]
+    );
+
+    // Opened by someone at the computer while the password box was coming up.
+    fake.log.clear();
+    fake.lock = Some(FakeLock::says(&[true, false], Some("open sesame")));
+    unlock::unlock(&mut fake, &strikes).unwrap();
+    assert!(typed(&fake).is_empty());
+}
+
+#[test]
+fn a_password_that_does_not_work_is_tried_twice_and_then_left_alone() {
+    let strikes = AtomicU32::new(0);
+    let mut fake = Fake {
+        lock: Some(FakeLock::says(&[true], Some("wrong"))),
+        ..Fake::default()
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+            "unlock_failed"
+        );
+    }
+    fake.log.clear();
+    assert_eq!(
+        unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+        "unlock_paused"
+    );
+    assert!(fake.log.is_empty());
+    // Storing it again, which only the computer itself can, starts the count over.
+    unlock::store(&mut fake, &json!({"password": "right"}), &strikes).unwrap();
+    assert_eq!(
+        unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+        "unlock_failed"
+    );
+}
+
+#[test]
+fn unlocking_needs_the_owner_a_mac_and_a_password_it_can_type() {
+    let strikes = AtomicU32::new(0);
+    let mut fake = Fake::default();
+    assert_eq!(
+        unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+        "unsupported"
+    );
+    fake.lock = Some(FakeLock::says(&[true], None));
+    for method in ["screen.unlock", "screen.clipboard"] {
+        let refused = run::call(&mut fake, method, &json!({"owner": false})).unwrap_err();
+        assert_eq!(refused.0, "owner_only", "{method}");
+    }
+    assert_eq!(
+        unlock::unlock(&mut fake, &strikes).unwrap_err().0,
+        "unlock_not_set"
+    );
+    for bad in ["", "two\nlines"] {
+        let refused = unlock::store(&mut fake, &json!({ "password": bad }), &strikes).unwrap_err();
+        assert_eq!(refused.0, "invalid");
+    }
+    assert!(fake.log.is_empty());
+    let status = run::call(&mut fake, "screen.status", &json!({})).unwrap();
+    assert_eq!(status["unlock"], false);
+}
+
+/// Copies `text` on the test's own X connection, and answers whoever asks for it.
+#[cfg(target_os = "linux")]
+fn copy_on_x(text: &'static str) {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::Event;
+    use x11rb::protocol::xproto::{
+        ConnectionExt as _, CreateWindowAux, EventMask, PropMode, SelectionNotifyEvent, WindowClass,
+    };
+    let (ready, started) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (conn, screen) = x11rb::connect(None).unwrap();
+        let root = conn.setup().roots[screen].root;
+        let atom = |name: &str| {
+            conn.intern_atom(false, name.as_bytes())
+                .unwrap()
+                .reply()
+                .unwrap()
+                .atom
+        };
+        let (clipboard, utf8) = (atom("CLIPBOARD"), atom("UTF8_STRING"));
+        let window = conn.generate_id().unwrap();
+        conn.create_window(
+            0,
+            window,
+            root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            0,
+            &CreateWindowAux::new(),
+        )
+        .unwrap();
+        conn.set_selection_owner(window, clipboard, x11rb::CURRENT_TIME)
+            .unwrap();
+        conn.flush().unwrap();
+        ready.send(()).unwrap();
+        while let Ok(event) = conn.wait_for_event() {
+            let Event::SelectionRequest(ask) = event else {
+                continue;
+            };
+            conn.change_property(
+                PropMode::REPLACE,
+                ask.requestor,
+                ask.property,
+                utf8,
+                8,
+                text.len() as u32,
+                text.as_bytes(),
+            )
+            .unwrap();
+            let told = SelectionNotifyEvent {
+                response_type: 31,
+                sequence: 0,
+                time: ask.time,
+                requestor: ask.requestor,
+                selection: ask.selection,
+                target: ask.target,
+                property: ask.property,
+            };
+            conn.send_event(false, ask.requestor, EventMask::NO_EVENT, told)
+                .unwrap();
+            conn.flush().unwrap();
+        }
+    });
+    started.recv().unwrap();
 }
 
 /// The whole road on a real X server: a terminal window is clicked, typed into and looked at.
@@ -288,6 +538,12 @@ fn a_real_x_display_takes_a_click_and_typing() {
 
     let status = crate::call("screen.status", &json!({})).unwrap();
     assert_eq!(status["can_act"], true, "{status}");
+    assert_eq!(status["can_copy"], true, "{status}");
+    let empty = crate::call("screen.clipboard", &json!({"owner": true})).unwrap();
+    assert_eq!(empty["text"], "");
+    copy_on_x("code 4821 ☃");
+    let copied = crate::call("screen.clipboard", &json!({"owner": true})).unwrap();
+    assert_eq!(copied["text"], "code 4821 ☃");
     let before = crate::call("screen.look", &json!({})).unwrap();
     // Text with capitals, punctuation and characters no US keyboard has, then Ctrl D to end.
     let done = crate::call(

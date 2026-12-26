@@ -36,6 +36,7 @@ fn the_list_holds_nothing_that_widens_what_hq_may_do_or_reveals_a_secret() {
             "password",
             "origins",
             "mcp_connector",
+            "edge_apps",
             "remote_mcp",
             "memory_extraction",
             "memory_consolidation",

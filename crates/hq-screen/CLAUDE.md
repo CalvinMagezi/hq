@@ -3,8 +3,10 @@
 See and control the screen of the computer this process runs on. `pub fn call(method, params)` is the
 only way in: `screen.status`, `screen.look`, `screen.ui` (what is on screen by name), `screen.act`. It is served by the host (`hq-host`,
 `server/desk_arm.rs`), allowed through the gate, fenced for `screen.act` (`hq-lease`) and reached
-from two places: `hq-web/src/screen_api.rs` (the owner) and `hq-tools/src/computer_screen.rs` (HQ,
-chat only, one owner card per computer). Keep it out of the MCP registry.
+from `hq-web/src/screen_api.rs` (the owner), `hq-tools/src/computer_screen.rs` (HQ's chat, one owner
+card per computer) and `computer_screen/outside.rs` (outside agents over `/mcp`: a card names the
+agent, looking asks too, and a caller the server cannot name is refused). Never serve screens to a
+caller without that card, or from a process where `driving()` cannot hold the owner's buttons.
 
 - `x11.rs`, `mac.rs`, `phone.rs` (an Android phone over `adb`) and `app.rs` (the phone HQ runs on,
   through the HQ app) implement `trait Screen`. Another platform adds a file, not a branch.
@@ -18,6 +20,10 @@ chat only, one owner card per computer). Keep it out of the MCP registry.
   them refuses instead of acting on its own screen. `hq-host/src/screen_phone.rs` finds `adb` and
   keeps HQ out of some apps unless the call is marked `owner`, which only the web routes do.
 - Test against a real X server: `xvfb-run -a -s -noreset cargo test -p hq-screen -- --ignored`.
+- `screen.clipboard` and `screen.unlock` are the owner's alone: they need `owner`, the web routes are refused while
+  HQ drives, and HQ's chat tool never calls them. `screen.unlock_set` and `screen.unlock_forget` are not in the gate, so
+  a password is stored only on the machine itself. `unlock.rs` types it only while the system says the screen is locked
+  and stops after two failures; `mac_lock.rs` keeps it in the Keychain. Never return, log or echo it.
 - The live view (`live.rs`): a `screen.look` with `patches` answers with the squares that changed since `since`,
   and `wait_ms` holds it until something does. The last pictures sent are kept in memory for a minute to compare
   with. The wait must stay well under `SCREEN_CALL_TIMEOUT`, and it never holds `TURN`.

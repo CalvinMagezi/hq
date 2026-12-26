@@ -95,17 +95,18 @@ impl PartialEq for InProcessDoor {
 impl Eq for InProcessDoor {}
 
 /// Where an in-process service takes its streams from.
-pub(crate) struct InProcessListener(mpsc::Receiver<DuplexStream>);
+pub struct InProcessListener(mpsc::Receiver<DuplexStream>);
 
 impl InProcessListener {
     /// The next stream, or `None` once every door to this service is gone.
-    pub(crate) async fn accept(&mut self) -> Option<DuplexStream> {
+    pub async fn accept(&mut self) -> Option<DuplexStream> {
         self.0.recv().await
     }
 }
 
-/// A door and the listener behind it.
-pub(crate) fn in_process() -> (InProcessDoor, InProcessListener) {
+/// A door and the listener behind it. For the edge door, so this process can look at a forwarded
+/// stream before it goes anywhere (the apps door does).
+pub fn in_process() -> (InProcessDoor, InProcessListener) {
     let (tx, rx) = mpsc::channel(IN_PROCESS_BACKLOG);
     (InProcessDoor(tx), InProcessListener(rx))
 }

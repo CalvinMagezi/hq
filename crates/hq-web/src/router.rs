@@ -790,6 +790,14 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/screen", get(screen_api::list_handler))
         .route("/api/screen/{host}/look", post(screen_api::look_handler))
         .route("/api/screen/{host}/act", post(screen_api::act_handler))
+        .route(
+            "/api/screen/{host}/clipboard",
+            post(screen_api::clipboard_handler),
+        )
+        .route(
+            "/api/screen/{host}/unlock",
+            post(screen_api::unlock_handler),
+        )
         .route("/api/workbench/hosts", get(workbench_api::hosts_handler))
         .route(
             "/api/workbench/lockdown",
