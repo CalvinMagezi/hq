@@ -1341,7 +1341,7 @@ pub(super) fn stop_on_preserving_checkout(
     stop_on_with_checkout(db, host, row, agent, true, registry::STOP_FAILURE)
 }
 
-fn stop_on_with_checkout(
+pub(super) fn stop_on_with_checkout(
     db: &Arc<Database>,
     host: &Host,
     row: &HarnessSessionRow,

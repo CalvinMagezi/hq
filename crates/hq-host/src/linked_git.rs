@@ -1,6 +1,7 @@
 //! The git directories of a linked worktree, which live outside it, and which of them a strict
 //! sandbox opens.
 
+use hq_sandbox::AgentSandbox;
 use std::path::{Path, PathBuf};
 
 /// The git directories a linked worktree keeps outside itself: its own `<common>/worktrees/<id>`
@@ -23,6 +24,22 @@ pub(crate) fn linked_git_dirs(project: &Path) -> Option<(PathBuf, PathBuf)> {
         && gitdir.parent() == Some(&common.join("worktrees"))
         && back == project.join(".git"))
     .then_some((gitdir, common))
+}
+
+/// Closes the working directory to writes. A linked worktree keeps its index and refs in the main
+/// repository's git folder, so that is closed with it. These are read-only mounts (or Seatbelt
+/// denies), which win over any writable root that contains them.
+pub(crate) fn close_project(built: &mut AgentSandbox) {
+    built.readonly_project = true;
+    let project = built.project.clone();
+    let git = linked_git_dirs(&project)
+        .into_iter()
+        .flat_map(|(gitdir, common)| [gitdir, common]);
+    for dir in std::iter::once(project).chain(git) {
+        if !built.readonly_subpaths.contains(&dir) {
+            built.readonly_subpaths.push(dir);
+        }
+    }
 }
 
 /// What a commit in a linked worktree writes: the worktree's own git directory and the shared

@@ -276,8 +276,16 @@ impl NativeBackend {
             }
             _ => self.sandbox.clone(),
         };
+        // A verification reviewer only reads, so its folder is closed to it by the sandbox as
+        // well as by its command policy, which an ACP agent never has to ask about.
+        let read_only = req.policy.as_ref().is_some_and(|p| {
+            p.get("name").and_then(Value::as_str) == Some(hq_core::command_policy::VERIFIER)
+        });
         plan.map(|p| {
-            let p = super::sandbox::extend_plan(p, grants, kind);
+            let mut p = super::sandbox::extend_plan(p, grants, kind);
+            if read_only && let Some(obj) = p.as_object_mut() {
+                obj.insert("read_only_project".into(), Value::Bool(true));
+            }
             // The session connection works whatever address this launch was given for it.
             match &req.mcp {
                 Some(mcp) => super::sandbox::allow_endpoint(p, &mcp.url),
@@ -1563,6 +1571,23 @@ mod tests {
             unsandboxed: None,
             grants: Default::default(),
             meta: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_verification_reviewer_gets_its_folder_read_only_and_no_one_else_does() {
+        use serde_json::json;
+        let backend = NativeBackend::new(std::env::temp_dir())
+            .with_sandbox(json!({ "mode": "process", "profile": "open" }));
+        let under = |name: Option<&str>| {
+            let mut r = req("claude", None);
+            r.policy = name.map(|n| json!({ "name": n }));
+            backend.sandbox_for(&r).unwrap()
+        };
+        let verifier = under(Some(hq_core::command_policy::VERIFIER));
+        assert_eq!(verifier["read_only_project"], true);
+        for other in [None, Some("reviewer"), Some("builder")] {
+            assert!(under(other).get("read_only_project").is_none(), "{other:?}");
         }
     }
 

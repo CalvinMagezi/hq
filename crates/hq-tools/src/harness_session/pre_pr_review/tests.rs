@@ -858,4 +858,22 @@ fn a_change_the_host_could_not_show_whole_is_never_small() {
     assert_eq!(classify(&p, &cfg), Tier::Small);
     p.diff = None;
     assert_eq!(classify(&p, &cfg), Tier::Code);
+    // A mode change or a binary file is shown to a reviewer, and is still not small.
+    for mark in ["new mode 100755", "Binary files a/x and b/x differ"] {
+        p.diff = Some(format!("diff --git a/x b/x\n{mark}\n"));
+        assert_eq!(classify(&p, &cfg), Tier::Code, "{mark}");
+    }
+    p.diff = Some("diff --git a/x b/x\n@@ -1 +1 @@\n-new mode \n+b\n".into());
+    assert_eq!(classify(&p, &cfg), Tier::Small);
+}
+
+#[tokio::test]
+async fn a_change_too_large_to_show_whole_reaches_no_reviewer() {
+    let db = db();
+    let mut p = plan(500, &["src/a.rs"], false);
+    p.diff = None;
+    let r = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
+    let g = gate(&db, &on(), &p, &r).await;
+    assert_eq!(status(&g), "review_unavailable");
+    assert!(r.asked().is_empty());
 }

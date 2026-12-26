@@ -1246,7 +1246,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_review_that_wants_changes_stops_the_push() {
-        let plan = r#"{"repo":"acme/widgets","branch":"feat/x","base":"main","files":2,"bytes":10,"commits":1,"head":"abc123","merge_base":"def456","lines":400,"paths":["src/a.rs"]}"#;
+        let plan = r#"{"repo":"acme/widgets","branch":"feat/x","base":"main","files":2,"bytes":10,"commits":1,"head":"abc123","merge_base":"def456","lines":400,"paths":["src/a.rs"],"diff":"diff --git a/src/a.rs b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\n"}"#;
         let f = fixture(DONE);
         std::fs::write(f.dir.path().join("plan.json"), plan).unwrap();
         let mut cfg = PublishConfig::default();

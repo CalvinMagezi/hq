@@ -280,7 +280,9 @@ fn facts_of(
         && !diff
             .lines()
             .any(|l| l.starts_with("old mode ") || l.starts_with("new mode "));
-    let small = whole && diff.len() <= MAX_REVIEW_DIFF_BYTES;
+    // A binary or mode change shows in the patch as a line saying so, so the patch is sent as
+    // long as it names every file and fits.
+    let sendable = named == changes.len() && diff.len() <= MAX_REVIEW_DIFF_BYTES;
     Ok(Report {
         repo: String::new(),
         branch: String::new(),
@@ -295,7 +297,7 @@ fn facts_of(
         lines,
         docs_or_comments_only: all_docs || (whole && code_lines == 0),
         paths: Vec::new(),
-        diff: small.then_some(diff),
+        diff: sendable.then_some(diff),
     })
 }
 
@@ -305,11 +307,27 @@ fn facts_of(
 fn withhold_removed_secrets(diff: &str) -> String {
     let secrets = env_secrets();
     let mut out = String::with_capacity(diff.len());
+    // Only inside a hunk is a leading `-` a removed line: there one that reads `-- note` shows as
+    // `--- note`, the same as a file header.
+    let mut in_hunk = false;
     for line in diff.lines() {
-        if line.starts_with('-') && !line.starts_with("--- ") && holds_secret(line, &secrets) {
-            out.push_str("-[a removed line that looks like a credential, withheld]");
-        } else {
-            out.push_str(line);
+        if line.starts_with("diff --git ") {
+            in_hunk = false;
+        } else if line.starts_with("@@") {
+            in_hunk = true;
+        }
+        match line
+            .strip_prefix("@@")
+            .and_then(|rest| rest.split_once("@@"))
+        {
+            // The text after a hunk header is a line of the old file.
+            Some((range, heading)) if holds_secret(heading, &secrets) => {
+                out.push_str(&format!("@@{range}@@"));
+            }
+            _ if in_hunk && line.starts_with('-') && holds_secret(line, &secrets) => {
+                out.push_str("-[a removed line that looks like a credential, withheld]");
+            }
+            _ => out.push_str(line),
         }
         out.push('\n');
     }
@@ -1456,7 +1474,8 @@ mod tests {
         req.check_only = true;
         req.repo_slug = None;
         let r = f.publish(&req).unwrap();
-        assert!(r.diff.is_none(), "a binary change has no whole diff");
+        // The patch still goes to a reviewer, saying which file it cannot show as lines.
+        assert!(r.diff.is_some_and(|d| d.contains("Binary files ")));
         assert!(!r.docs_or_comments_only);
     }
 
@@ -1468,6 +1487,14 @@ mod tests {
         let out = withhold_removed_secrets(&diff);
         assert!(!out.contains(&key), "{out}");
         assert!(out.contains("-plain") && out.contains("--- a/f"));
+        // A removed line that reads `-- note` shows as `--- note`, and a hunk heading repeats
+        // a line of the old file. Neither is a file header.
+        let diff = format!(
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -2 +1,0 @@ KEY={key}\n--- KEY={key}\n"
+        );
+        let out = withhold_removed_secrets(&diff);
+        assert!(!out.contains(&key), "{out}");
+        assert!(out.contains("--- a/f\n") && out.contains("@@ -2 +1,0 @@\n"));
     }
 
     #[test]
