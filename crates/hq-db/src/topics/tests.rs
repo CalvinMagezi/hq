@@ -556,6 +556,27 @@ fn needs_owner_and_running_follow_the_topics_tasks_and_sessions() {
         [],
     )
     .unwrap();
+    // An agent's task waiting for review is open work, not the owner's to answer.
+    assert!(!store::needs_owner(&conn, &topic).unwrap());
+    assert!(store::has_open_work(&conn, &topic).unwrap());
+    let left = store::to_wire(&conn, &topic).unwrap().open_work.unwrap();
+    assert_eq!(
+        (left.title.as_str(), left.status.as_str(), left.count),
+        ("T", "ready_for_review", 1)
+    );
+    conn.execute(
+        "UPDATE tasks SET waiting_on = 'owner' WHERE id = 'tk-1'",
+        [],
+    )
+    .unwrap();
+    assert!(store::needs_owner(&conn, &topic).unwrap());
+    conn.execute("UPDATE tasks SET waiting_on = NULL WHERE id = 'tk-1'", [])
+        .unwrap();
+    conn.execute(
+        "INSERT INTO task_assignees (task_id, assignee) VALUES ('tk-1', 'owner')",
+        [],
+    )
+    .unwrap();
     assert!(store::needs_owner(&conn, &topic).unwrap());
     assert!(!store::running(&conn, &topic).unwrap());
     conn.execute(
@@ -639,6 +660,10 @@ fn a_whole_list_reads_the_same_as_each_topic_alone() {
         1
     );
     run("UPDATE tasks SET status = 'blocked' WHERE id = 'tk-1'");
+    let left = check("an agent's task is stuck");
+    assert_eq!(left.iter().filter(|t| t.needs_owner).count(), 0);
+    assert_eq!(left.iter().filter(|t| t.open_work.is_some()).count(), 1);
+    run("UPDATE tasks SET waiting_on = 'Owner' WHERE id = 'tk-1'");
     assert_eq!(
         check("a task waits")
             .iter()

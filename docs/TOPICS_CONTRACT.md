@@ -149,6 +149,9 @@ type Item =
 * `card`: a folded topic's latest stretch. `count` messages are hidden behind it. `stretches` is
   how many earlier stretches the topic has (each one a `marker` at its own time). `needs_owner`
   and `running` drive the card's state; a card that needs the owner is never inside a `group`.
+  `needs_owner` means something waits on the owner himself, as the inbox counts it: an open card or
+  question on one of the topic's tasks, or a blocked or review task assigned to or waiting on
+  `owner`. A task an agent left blocked or in review is `open_work`, not `needs_owner`.
   `line` is one line of where the topic stands, under 100 characters, absent until a summary exists
   (and while the summary is out of date: a message left the topic or was deleted). `first_at` is when the
   stretch's first message was written. `undo_event` is the event that made the fold, present only
@@ -199,10 +202,11 @@ type Topic = TopicRef & {
   created_at: string; last_activity_at: string; settled_at?: string;
   message_count: number; folded: boolean; needs_owner: boolean; running: boolean;
   line?: string;          // one line of where it stands, by the same rule as a card's `line`
+  open_work?: { title: string; status: 'blocked' | 'ready_for_review'; count: number };  // the task to name first, and how many are left
 };
 type TopicDetail = {
   topic: Topic; stretches: number;
-  tasks: { id: string; display_id: string; title: string; status: string }[];
+  tasks: { id: string; display_id: string; title: string; status: string; needs_owner?: boolean; waiting_on?: string }[];  // the owner's first
   sessions: { id: string; name: string; state: string }[];
   pull_requests: string[];
   related: { topic: TopicRef; kind: string; score: number }[];   // R5

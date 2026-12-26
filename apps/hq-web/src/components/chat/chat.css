@@ -355,6 +355,9 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-topic-chips .a-chip{pointer-events:none}
 .hq-topic-stands{display:flex;flex-direction:column;gap:4px;padding:12px;border-radius:12px;background:var(--surface-100)}
 .hq-topic-stands p{margin:0}
+.hq-topic-open{display:flex;flex-direction:column;padding:6px 0;border-radius:12px;background:var(--surface-100)}
+.hq-topic-open>.a-grp,.hq-topic-open>.a-cap{padding:6px 12px}
+.hq-topic-open>button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:48px;padding:8px 12px;border:0;background:none;color:inherit;text-align:left;cursor:pointer}
 .hq-topic-wait{display:flex;flex-direction:column;gap:4px}
 .hq-topic-mid{display:flex;flex-direction:column;gap:12px}
 .hq-topic-state{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:24px 0}

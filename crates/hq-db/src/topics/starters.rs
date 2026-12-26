@@ -10,6 +10,8 @@
 //! that is not tainted, tasks that are not `origin_tainted`. The filters of every other quick reply
 //! apply too (`hq_core::quick_replies`): nothing about money, keys or approvals, and no address.
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use hq_core::quick_replies::{MAX_REPLIES, MAX_REPLY_CHARS, is_sensitive, sanitize};
@@ -18,7 +20,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::store::TopicRow;
 use super::summary::Summary;
 use super::wire::{Said, Starters};
-use super::{chat, read, summary};
+use super::{chat, open_work, read, summary};
 
 /// While something was said in the topic's chat this recently, the talk itself says what is next.
 const IDLE_HOURS: i64 = 6;
@@ -31,6 +33,8 @@ const MAX_SINCE_SUMMARY: i64 = 3;
 const LONG_TOPIC: i64 = 6;
 /// Earlier messages shown over an empty topic chat, and the most characters of each.
 const RECENT: i64 = 3;
+/// How far back those are looked for past a helper's notes.
+const RECENT_SCAN: i64 = 30;
 const RECENT_CHARS: usize = 400;
 
 const NEXT: &str = "What should we do next?";
@@ -69,6 +73,10 @@ pub fn for_topic(
         own.extend(open_lines(&s.summary).filter_map(|o| fit("Carry on: ", &o, "")));
     }
     for (title, status) in open_tasks(conn, topic)? {
+        // An empty chat opens on the list of what is blocked or in review: no second copy of it.
+        if newest.is_none() && matches!(status.as_str(), "blocked" | "ready_for_review") {
+            continue;
+        }
         own.extend(match status.as_str() {
             "blocked" => fit("What is blocking this: ", &title, "?"),
             "ready_for_review" => fit("Show me what is ready: ", &title, ""),
@@ -109,8 +117,15 @@ pub fn recent(conn: &Connection, topic: &TopicRow) -> Result<Vec<Said>> {
     {
         return Ok(Vec::new());
     }
-    Ok(read::messages(conn, &topic.id, RECENT, None)?
+    // With open work listed, a helper's "blocked" lines only say it again, in ids.
+    let helper_lines = if open_work::has_left(conn, topic)? {
+        helper_updates(conn, &topic.id)?
+    } else {
+        HashSet::new()
+    };
+    let mut said: Vec<Said> = read::messages(conn, &topic.id, RECENT_SCAN, None)?
         .into_iter()
+        .filter(|m| !helper_lines.contains(&m.message_id))
         .filter_map(|m| {
             let text = shown(&m.content);
             (!text.is_empty()).then_some(Said {
@@ -120,7 +135,21 @@ pub fn recent(conn: &Connection, topic: &TopicRow) -> Result<Vec<Said>> {
                 created_at: m.created_at,
             })
         })
-        .collect())
+        .collect();
+    said.drain(..said.len().saturating_sub(RECENT as usize));
+    Ok(said)
+}
+
+/// The topic's messages that are HQ's own notes on a helper.
+fn helper_updates(conn: &Connection, topic_id: &str) -> Result<HashSet<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.message_id FROM topic_messages tm
+           JOIN chat_messages m ON m.message_id = tm.message_id
+          WHERE tm.topic_id = ?1 AND json_valid(m.meta)
+            AND json_extract(m.meta, '$.work.kind') = 'driver_update'",
+    )?;
+    let rows = stmt.query_map(params![topic_id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 fn newest_in(conn: &Connection, thread: &str) -> Result<Option<(String, String)>> {
@@ -400,6 +429,44 @@ mod tests {
             .unwrap();
         assert_eq!(later.after.as_deref(), Some(said.message_id.as_str()));
         assert!(recent(&conn, &t).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_helpers_notes_give_way_to_the_list_of_open_work() {
+        let conn = migrated();
+        let (t, m) = topic(&conn, 4);
+        conn.execute(
+            "UPDATE chat_messages SET meta = json_object('work', json_object('kind','driver_update')) WHERE message_id = ?1",
+            params![m[3]],
+        )
+        .unwrap();
+        let said = |conn: &Connection| {
+            let ids = recent(conn, &t).unwrap().into_iter().map(|s| s.message_id);
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            said(&conn),
+            m[1..4],
+            "nothing open: the notes are what was said"
+        );
+        crate::tasks::create_initiative(&conn, "in-1", "personal", None, "Site", "site", "SITE")
+            .unwrap();
+        let new = crate::tasks::NewTask {
+            title: "Ship it",
+            created_by: "test",
+            ..Default::default()
+        };
+        crate::tasks::create_task(&conn, "tk-1", "in-1", &new).unwrap();
+        conn.execute(
+            "UPDATE chat_messages SET meta = json_object('work', json_object('kind','driver_update','task_id','tk-1')) WHERE message_id = ?1",
+            params![m[3]],
+        )
+        .unwrap();
+        conn.execute("UPDATE tasks SET status = 'ready_for_review'", [])
+            .unwrap();
+        assert_eq!(said(&conn), m[0..3]);
+        // The list over an empty chat already names it: no button says it again.
+        assert_eq!(items(&conn, &t), [WHERE]);
     }
 
     #[test]

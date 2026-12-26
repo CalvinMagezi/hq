@@ -4,6 +4,7 @@
 //! belong to which topic and which of them the owner folded away. Do not call a topic a thread in
 //! code: `chat_threads`, `thread_id` and `/api/threads` already mean chats.
 //!
+//! * `open_work`: what a topic has left to do, and whether any of it waits on the owner.
 //! * [`wire`]: the JSON the routes send and accept, with tests that pin its shape.
 //! * [`store`]: topic rows, tags and the wire form of a topic.
 //! * [`actions`]: fold, rename, merge, move, keep open, remove, bring back and undo. Each one is a
@@ -48,6 +49,7 @@ pub mod loose;
 pub mod note_actions;
 pub mod note_gate;
 pub mod notes;
+mod open_work;
 pub mod quiet;
 pub mod read;
 pub mod route;

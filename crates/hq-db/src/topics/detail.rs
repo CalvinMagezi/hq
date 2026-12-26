@@ -47,11 +47,12 @@ fn pull_requests(conn: &Connection, topic_id: &str) -> Result<Vec<String>> {
 }
 
 fn tasks(conn: &Connection, topic: &TopicRow) -> Result<Vec<LinkedTask>> {
+    let waiting = super::open_work::owner_waits(conn)?;
     let mut out = Vec::new();
-    for id in store::task_ids(conn, topic)?.into_iter().take(MAX_LINKS) {
+    for id in store::task_ids(conn, topic)? {
         let row: Option<LinkedTask> = conn
             .query_row(
-                "SELECT id, display_id, title, status FROM tasks WHERE id = ?1",
+                "SELECT id, display_id, title, status, waiting_on FROM tasks WHERE id = ?1",
                 params![id],
                 |r| {
                     Ok(LinkedTask {
@@ -59,12 +60,32 @@ fn tasks(conn: &Connection, topic: &TopicRow) -> Result<Vec<LinkedTask>> {
                         display_id: r.get(1)?,
                         title: r.get(2)?,
                         status: r.get(3)?,
+                        needs_owner: false,
+                        waiting_on: r.get(4)?,
                     })
                 },
             )
             .ok();
-        out.extend(row);
+        out.extend(row.map(|mut t| {
+            t.needs_owner = waiting.contains(&t.id);
+            t.waiting_on = t.waiting_on.filter(|_| t.status == "blocked");
+            t
+        }));
     }
+    // What the owner can act on is what a list cut short must still hold.
+    out.sort_by_key(|t| {
+        (
+            !t.needs_owner,
+            match t.status.as_str() {
+                "ready_for_review" => 0,
+                "blocked" => 1,
+                "in_progress" => 2,
+                "to_do" => 3,
+                _ => 4,
+            },
+        )
+    });
+    out.truncate(MAX_LINKS);
     Ok(out)
 }
 

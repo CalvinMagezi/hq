@@ -31,6 +31,8 @@ export interface Topic extends TopicRef {
   chat?: TopicChat
   /** One line of where it stands, as HQ last wrote it; absent until it has, and from a server that does not send it. */
   line?: string
+  /** What is still blocked or in review, from HQ's own task list: the task to name and how many there are. */
+  openWork?: { title: string; status: string; count: number }
 }
 
 /** A topic's own chat: an ordinary thread whose replies run beside the main chat's. */
@@ -46,7 +48,7 @@ export interface TopicChat {
 export interface TopicDetail {
   topic: Topic
   stretches: number
-  tasks: { id: string; displayId: string; title: string; status: string }[]
+  tasks: { id: string; displayId: string; title: string; status: string; needsOwner?: boolean; waitingOn?: string }[]
   sessions: { id: string; name: string; state: string }[]
   pullRequests: string[]
   related: { topic: TopicRef; kind: string; score: number }[]
@@ -143,6 +145,12 @@ export function parseChat(raw: unknown): TopicChat | undefined {
   return { threadId, running: r.running === true, needsOwner: r.needs_owner === true, unread: r.unread === true, lastReplyAt: str(r.last_reply_at) }
 }
 
+function parseOpenWork(raw: unknown): Topic['openWork'] {
+  const r = obj(raw)
+  const title = str(r?.title)
+  return r && title ? { title, status: str(r.status) ?? '', count: num(r.count) } : undefined
+}
+
 export function parseTopic(raw: unknown): Topic | null {
   const r = obj(raw)
   const ref = parseRef(raw)
@@ -161,6 +169,7 @@ export function parseTopic(raw: unknown): Topic | null {
     running: r.running === true,
     chat: parseChat(r.chat),
     line: str(r.line),
+    openWork: parseOpenWork(r.open_work),
   }
 }
 
@@ -248,7 +257,7 @@ export function parseDetail(raw: unknown): TopicDetail | null {
   return {
     topic,
     stretches: num(r.stretches),
-    tasks: list(r.tasks).map((x) => ({ id: str(x.id) ?? '', displayId: str(x.display_id) ?? '', title: str(x.title) ?? '', status: str(x.status) ?? '' })),
+    tasks: list(r.tasks).map((x) => ({ id: str(x.id) ?? '', displayId: str(x.display_id) ?? '', title: str(x.title) ?? '', status: str(x.status) ?? '', needsOwner: x.needs_owner === true, waitingOn: str(x.waiting_on) })),
     sessions: list(r.sessions).map((x) => ({ id: str(x.id) ?? '', name: str(x.name) ?? '', state: str(x.state) ?? '' })),
     pullRequests: Array.isArray(r.pull_requests) ? r.pull_requests.filter((x): x is string => typeof x === 'string') : [],
     related: list(r.related).flatMap((x) => {

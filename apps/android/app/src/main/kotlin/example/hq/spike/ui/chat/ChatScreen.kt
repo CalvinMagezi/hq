@@ -382,7 +382,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
                 }
             }
             // The first thing in a topic's chat is where the topic stands: what came before this chat is one tap away.
-            topicIntro?.let { ref -> item(key = "topic-intro", contentType = "topic-intro") { TopicChatIntro(topicDetail, blocks) { at -> actions.onOpenTopic(ref, at) } } }
+            topicIntro?.let { ref -> item(key = "topic-intro", contentType = "topic-intro") { TopicChatIntro(topicDetail, blocks, actions.onSay) { at -> actions.onOpenTopic(ref, at) } } }
         }
         // Reading old history: the day the top of the screen is on, so a long scroll back keeps its bearings.
         if (state.topics.on) {

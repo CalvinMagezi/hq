@@ -7,7 +7,6 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use chrono::Utc;
 use rusqlite::{Connection, params};
 
 use super::store::TopicRow;
@@ -66,18 +65,8 @@ pub fn to_wire(conn: &Connection, topics: &[TopicRow]) -> Result<Vec<Topic>> {
         tasks.entry(r.get(0)?).or_default().insert(r.get(1)?);
     }
 
-    let mut waiting = ids(
-        conn,
-        "SELECT id FROM tasks WHERE status IN ('blocked', 'ready_for_review')",
-        [],
-    )?;
-    waiting.extend(ids(
-        conn,
-        "SELECT DISTINCT source_task FROM value_items
-          WHERE state IN ('pending', 'routed', 'delivered')
-            AND (expires_at IS NULL OR expires_at > ?1) AND source_task IS NOT NULL",
-        params![Utc::now().to_rfc3339()],
-    )?);
+    let waiting = super::open_work::owner_waits(conn)?;
+    let left = super::open_work::left(conn)?;
     let at_work = ids(
         conn,
         "SELECT mission_id FROM harness_sessions WHERE status = 'running' AND mission_id IS NOT NULL",
@@ -106,6 +95,9 @@ pub fn to_wire(conn: &Connection, topics: &[TopicRow]) -> Result<Vec<Topic>> {
             folded: folded.contains(&t.id),
             needs_owner: any(&tasks, &t.id, &waiting),
             running: any(&tasks, &t.id, &at_work) || any(&sessions, &t.id, &live),
+            open_work: tasks
+                .get(&t.id)
+                .and_then(|mine| super::open_work::headline(mine, &left, &waiting)),
             line: lines.get(&t.id).cloned(),
         })
         .collect())

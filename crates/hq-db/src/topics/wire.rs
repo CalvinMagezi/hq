@@ -113,6 +113,10 @@ pub struct Topic {
     pub folded: bool,
     /// Something in it waits on the owner. Such a card is never collapsed into a group.
     pub needs_owner: bool,
+    /// What is still open: the task to name first and how many there are. Absent when none is
+    /// blocked or waiting for review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_work: Option<OpenWork>,
     /// A helper or task of this topic is running.
     pub running: bool,
     /// One line of where it stands, as on its card. Absent until a summary exists and while it is
@@ -386,6 +390,21 @@ pub struct LinkedTask {
     pub display_id: String,
     pub title: String,
     pub status: String,
+    /// The owner is who it waits on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_owner: bool,
+    /// What a blocked task waits for, when its worker said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_on: Option<String>,
+}
+
+/// The unfinished work of a topic, in one line: see [`Topic::open_work`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenWork {
+    pub title: String,
+    /// `blocked` or `ready_for_review`.
+    pub status: String,
+    pub count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,6 +558,7 @@ mod tests {
             message_count: 3,
             folded: true,
             needs_owner: false,
+            open_work: None,
             running: false,
             line: None,
         };

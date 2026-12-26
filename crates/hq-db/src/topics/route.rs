@@ -509,7 +509,7 @@ pub fn signatures(conn: &Connection, thread_id: &str, model: &str) -> Result<Vec
         // Waiting and running are only worth their queries for a topic with work behind it.
         let has_work = topic.initiative_id.is_some() || topic.name_source == NameSource::Initiative;
         let waiting = has_work
-            && (store::needs_owner(conn, &topic).unwrap_or(false)
+            && (store::has_open_work(conn, &topic).unwrap_or(false)
                 || store::running(conn, &topic).unwrap_or(false));
         out.push(Sig {
             topic_id: topic.id,

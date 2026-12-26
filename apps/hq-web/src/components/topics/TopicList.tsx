@@ -5,6 +5,7 @@ import { t, tn } from '~/strings'
 import type { Topic } from '~/lib/topicsApi'
 import { isNewTopic, matchingTopics, topicNeedsOwner, topicRunning, topicSections } from '~/lib/topicSections'
 import { standsLine } from '~/lib/topicStands'
+import { openWorkLine } from '~/lib/topicOpenWork'
 import type { MessageHit } from '~/lib/threadSearchApi'
 import { dayAndTime, shortDay } from '~/lib/time'
 import { Marked } from '../chat/Marked'
@@ -78,7 +79,6 @@ export function TopicList({ topics, failed, onRetry, current }: Props) {
         placeholder={t('topic_list_search')}
         aria-label={t('topic_list_search')}
       />
-      {!searching && <p className="a-body-sm a-muted">{t('topic_list_about')}</p>}
       {none && <p className="a-body-sm a-muted">{t('topic_list_none')}</p>}
       {group(t('topic_needs_you'), s.needs)}
       {group(t('topic_list_unread'), s.unread)}
@@ -117,7 +117,8 @@ export function TopicList({ topics, failed, onRetry, current }: Props) {
 function TopicRow({ topic, current }: { topic: Topic; current: boolean }) {
   const navigate = useNavigate()
   const messages = tn('topic_messages', topic.messageCount)
-  const stands = standsLine(topic.line)
+  // What is open now, from the task list, over what HQ wrote when it last read the topic.
+  const stands = topic.openWork ? openWorkLine(topic.openWork) : standsLine(topic.line)
   const needs = topicNeedsOwner(topic)
   const facts =
     topic.state === 'settled'
@@ -134,7 +135,7 @@ function TopicRow({ topic, current }: { topic: Topic; current: boolean }) {
           {isNewTopic(topic, Date.now()) && <span className="hq-topics-new">{t('topic_list_new')}</span>}
         </b>
         {stands && <span className="hq-topics-stands">{stands}</span>}
-        <span>{t('topic_search_hit', { tag: topic.tag, date: facts })}</span>
+        <span>{facts}</span>
       </span>
     </button>
   )
