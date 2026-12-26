@@ -46,8 +46,12 @@ only), `/oauth/token` and `/oauth/revoke`, and a connector access token resolves
 scope (full, Spark read-only or tasks) with the guards in `crates/hq-web/src/oauth/guard.rs`;
 none of it exists otherwise. `/oauth/*` and `/.well-known/*` sit outside the origin guard
 because Claude calls them server to server; `/api/oauth/*` is behind the web token, the origin
-guard and `X-HQ-Client` like the rest of `/api`. `initialize` answers with the protocol version the client asked for
-when HQ speaks it (`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`), else the newest.
+guard and `X-HQ-Client` like the rest of `/api`. A 2026-07-28 request names its version in
+`params._meta` and repeats it, its method and its tool in headers; `server/discover` takes the
+place of `initialize` and a header that disagrees with the body is a `400`
+(`crates/hq-web/src/mcp_modern.rs`). The caller is proved first, so an unknown one gets the `401`
+either way. `initialize` answers with the older protocol version the client asked for when HQ
+speaks it (`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`), else the newest of those.
 
 For local development only, `HQ_MCP_DEV_NO_AUTH=1` opens `/mcp` when no key is
 configured. It is honoured only when `web_bind` is a loopback address and the

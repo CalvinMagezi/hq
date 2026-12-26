@@ -46,6 +46,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "offers", "answer"]
             | ["api", "suggestions", "now", "answer"]
             | ["api", "secrets", "fulfill", _]
+            // Signs the owner in with a saved login.
+            | ["api", "lockbox", "items", _, "sign-in"]
             | ["api", "verification", "audits", _]
             | ["api", "verification", "sweeps", _, "apply"]
             | ["api", "note", "review"]

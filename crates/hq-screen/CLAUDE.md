@@ -18,6 +18,9 @@ chat only, one owner card per computer). Keep it out of the MCP registry.
   them refuses instead of acting on its own screen. `hq-host/src/screen_phone.rs` finds `adb` and
   keeps HQ out of some apps unless the call is marked `owner`, which only the web routes do.
 - Test against a real X server: `xvfb-run -a -s -noreset cargo test -p hq-screen -- --ignored`.
+- The live view (`live.rs`): a `screen.look` with `patches` answers with the squares that changed since `since`,
+  and `wait_ms` holds it until something does. The last pictures sent are kept in memory for a minute to compare
+  with. The wait must stay well under `SCREEN_CALL_TIMEOUT`, and it never holds `TURN`.
 - Coordinates on the wire are fractions of the display (0 to 1), never pixels.
 - A failed action releases whatever it was holding down. Keep that when adding actions.
 - With Skip permissions on, `skip_permissions.rs` judges a call from its `effect` marks and typed text.

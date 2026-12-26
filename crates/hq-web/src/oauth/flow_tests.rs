@@ -291,6 +291,7 @@ async fn approved_code(app: &axum::Router, scope: &str) -> String {
     assert_eq!(redirect.as_str().split('?').next(), Some(REDIRECT));
     let params: HashMap<_, _> = redirect.query_pairs().into_owned().collect();
     assert_eq!(params["state"], "state-from-claude");
+    assert_eq!(params["iss"], "https://hq.example.com");
     params["code"].clone()
 }
 
@@ -479,6 +480,10 @@ async fn a_denied_request_sends_claude_an_error_and_cannot_be_approved_after() {
     assert_eq!(status, StatusCode::OK);
     let redirect = body["redirect"].as_str().unwrap();
     assert!(redirect.contains("error=access_denied"), "{redirect}");
+    assert!(
+        redirect.contains("iss=https%3A%2F%2Fhq.example.com"),
+        "{redirect}"
+    );
     let approve = post_json(
         &format!("/api/oauth/requests/{id}/approve"),
         json!({"scope": "full"}),
@@ -568,6 +573,7 @@ async fn the_server_metadata_matches_what_claude_reads() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(m["client_id_metadata_document_supported"], true);
+    assert_eq!(m["authorization_response_iss_parameter_supported"], true);
     assert_eq!(m["code_challenge_methods_supported"], json!(["S256"]));
     assert_eq!(
         m["token_endpoint_auth_methods_supported"],
@@ -1115,3 +1121,5 @@ async fn a_grant_is_its_own_actor() {
 mod batch;
 #[cfg(test)]
 mod registry;
+
+mod tasks;
