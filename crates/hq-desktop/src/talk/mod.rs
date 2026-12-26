@@ -481,7 +481,12 @@ fn usual(waits: &[Waits]) -> Option<Usual> {
     let skip = waits.len().saturating_sub(WAITS_TOLD);
     let mut totals: Vec<u64> = waits[skip..].iter().map(Waits::total).collect();
     totals.sort_unstable();
-    let at = |share: usize| totals.get((totals.len().max(1) - 1) * share / 100).copied();
+    // The smallest number that this share of the answers were within.
+    let at = |share: usize| {
+        totals
+            .get((totals.len() * share).div_ceil(100).max(1) - 1)
+            .copied()
+    };
     Some(Usual {
         answers: totals.len(),
         half_within: at(50)?,

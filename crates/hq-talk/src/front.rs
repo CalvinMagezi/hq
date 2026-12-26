@@ -160,11 +160,15 @@ pub fn ask_for_summary(lines: &str) -> Vec<Message> {
     vec![
         Message::new(
             Role::System,
-            "You note down what a spoken talk came to. Write only lines that start with \
-             \"DECIDED:\" or \"OPEN:\". DECIDED is something the person settled in their own words. \
-             OPEN is a question or a choice they left for later. One short sentence each, at most \
-             four of each kind. Small talk and plain answers are neither. If there is nothing, \
-             write NONE.",
+            "You note down what a spoken talk came to, for a card the person reads later. Write \
+             only lines that start with \"DECIDED:\" or \"OPEN:\".\n\
+             DECIDED is a choice the person (Owner) made in this talk about their own life or \
+             work, such as which thing to buy or what not to do. A request to HQ to do something \
+             is not a decision: it is listed elsewhere.\n\
+             OPEN is a choice the person said they have not made yet. A question they asked is \
+             not open: HQ answered it.\n\
+             One short sentence each that makes sense by itself, about the person as \"you\". At \
+             most four of each kind. Most talks have none of either. Then write NONE.",
         ),
         Message::new(Role::User, format!("The talk:\n{lines}")),
     ]

@@ -95,7 +95,7 @@ fn the_web_view_is_locked_down() {
     assert_eq!(conf["app"]["windows"], serde_json::json!([]));
     assert_eq!(
         conf["app"]["security"]["capabilities"],
-        serde_json::json!(["control", "terminals"])
+        serde_json::json!(["control", "terminals", "talk"])
     );
     assert!(
         conf.get("plugins").is_none(),

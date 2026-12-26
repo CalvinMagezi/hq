@@ -1021,7 +1021,7 @@ async fn sum_up(model: Arc<dyn FrontModel>, kept: &[Line]) -> Summary {
         .iter()
         .map(|l| {
             let who = match l.who {
-                Who::Owner => "They",
+                Who::Owner => "Owner",
                 Who::Hq => "HQ",
             };
             format!("{who}: {}", l.text)

@@ -68,7 +68,7 @@ impl HubDesk {
         match answer.status().as_u16() {
             200 => {}
             401 => return Err(NoDesk::SignIn),
-            403 | 404 | 405 => return Err(NoDesk::TooOld),
+            403..=405 => return Err(NoDesk::TooOld),
             _ => return Err(NoDesk::NoHq),
         }
         let bytes = answer.bytes().await.map_err(|_| NoDesk::NoHq)?;

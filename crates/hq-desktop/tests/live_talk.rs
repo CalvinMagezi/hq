@@ -13,8 +13,7 @@
 //! gone quiet, and HQ gets time to finish the work it took on before the last one.
 #![cfg(unix)]
 
-use hq_core::config::HqConfig;
-use hq_core::config::ShareModel;
+use hq_core::config::{HqConfig, ShareModel};
 use hq_desktop::talk::{Act, Push, Shown, Talks};
 use hq_desktop::{Desktop, DesktopInit};
 use std::io::Write;
@@ -53,28 +52,49 @@ fn play(dir: &Path, wav: &str) {
     writeln!(extra, "{line}").unwrap();
 }
 
-/// Shows what happens until `wanted`, or for `most`.
-async fn until(
-    from: &mut UnboundedReceiver<Push>,
+struct Room {
+    from: UnboundedReceiver<Push>,
     began: Instant,
-    most: Duration,
-    wanted: impl Fn(&Shown) -> bool,
-) -> Option<Shown> {
-    let end = tokio::time::Instant::now() + most;
-    loop {
-        let Push::Talk(shown) = tokio::time::timeout_at(end, from.recv()).await.ok()?? else {
-            continue;
-        };
-        if !matches!(shown, Shown::Level { .. } | Shown::Partial { .. }) {
-            println!(
-                "{:7.2}  {}",
-                began.elapsed().as_secs_f32(),
-                serde_json::to_string(&shown).unwrap()
-            );
+    /// Work handed over that has not come back.
+    working: usize,
+    /// Work that came back and was not told yet.
+    untold: bool,
+    telling: bool,
+}
+
+impl Room {
+    /// Shows what happens until `wanted`, or for `secs`.
+    async fn until(&mut self, secs: u64, wanted: impl Fn(&Shown) -> bool) -> Option<Shown> {
+        let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        loop {
+            let next = tokio::time::timeout_at(end, self.from.recv()).await;
+            let Push::Talk(shown) = next.ok()?? else {
+                continue;
+            };
+            match &shown {
+                Shown::Level { .. } | Shown::Partial { .. } => {}
+                shown => self.say(&serde_json::to_string(shown).unwrap()),
+            }
+            match &shown {
+                Shown::Handed { .. } => self.working += 1,
+                Shown::News { .. } => {
+                    self.working = self.working.saturating_sub(1);
+                    self.untold = true;
+                }
+                Shown::Saying { .. } => self.telling = self.untold,
+                _ if is_quiet(&shown) && self.telling => {
+                    (self.untold, self.telling) = (false, false);
+                }
+                _ => {}
+            }
+            if wanted(&shown) {
+                return Some(shown);
+            }
         }
-        if wanted(&shown) {
-            return Some(shown);
-        }
+    }
+
+    fn say(&self, what: &str) {
+        println!("{:7.2}  {what}", self.began.elapsed().as_secs_f32());
     }
 }
 
@@ -96,25 +116,26 @@ async fn a_whole_talk() {
     std::os::unix::fs::symlink(parts, home.join("talk/parts")).unwrap();
     let choices = r#"{"voice":5,"listening":"earbuds"}"#;
     std::fs::write(home.join("talk/choices.json"), choices).unwrap();
+    let mut config = HqConfig {
+        ws_port: var("HQ_TALK_HQ_PORT").parse().unwrap(),
+        web_auth_token: Some(var("HQ_TALK_HQ_TOKEN")),
+        ..HqConfig::default()
+    };
+    config.bridge.share_model = Some(ShareModel {
+        to: var("HQ_TALK_MODELS"),
+        model: None,
+    });
     let desktop = Desktop::open(DesktopInit {
         dir: home.clone(),
         bridge_key: dir.path().join("bridge.key"),
-        config: HqConfig {
-            ws_port: var("HQ_TALK_HQ_PORT").parse().unwrap(),
-            web_auth_token: Some(var("HQ_TALK_HQ_TOKEN")),
-            share_model: Some(ShareModel {
-                to: var("HQ_TALK_MODELS"),
-                model: None,
-            }),
-            ..HqConfig::default()
-        },
+        config,
         app_dir: None,
         home: None,
         path_var: None,
         login_shell: None,
     })
     .unwrap();
-    let (tell, mut shown) = unbounded_channel();
+    let (tell, shown) = unbounded_channel();
     let talks = Arc::new(Talks::new(
         &home,
         Some(programs.clone()),
@@ -122,56 +143,39 @@ async fn a_whole_talk() {
     ));
     let status = talks.status(&desktop).await;
     println!("{}", serde_json::to_string(&status).unwrap());
-    let began = Instant::now();
+    let mut room = Room {
+        from: shown,
+        began: Instant::now(),
+        working: 0,
+        untold: false,
+        telling: false,
+    };
     talks.begin(&desktop).await.unwrap();
     let ready = |s: &Shown| matches!(s, Shown::Ready { .. });
-    let minute = Duration::from_secs(60);
-    until(&mut shown, began, minute, ready)
-        .await
-        .expect("never ready");
+    room.until(60, ready).await.expect("never ready");
 
     let say = var("HQ_TALK_SAY");
     let say: Vec<&str> = say.split(',').collect();
-    let mut working = 0;
     for (i, wav) in say.iter().enumerate() {
         let last = i + 1 == say.len();
-        while last && working > 0 {
-            let news = |s: &Shown| matches!(s, Shown::News { .. });
-            until(&mut shown, began, minute, news)
+        while last && (room.working > 0 || room.untold) {
+            room.until(60, is_quiet)
                 .await
                 .expect("the work never came back");
-            working -= 1;
-            // It is told once nobody has spoken for a moment.
-            until(&mut shown, began, minute, is_quiet).await;
         }
-        println!("{:7.2}  -- {wav}", began.elapsed().as_secs_f32());
-        play(
-            &programs,
-            std::fs::canonicalize(wav).unwrap().to_str().unwrap(),
-        );
-        if last {
-            break;
-        }
-        loop {
-            let next = until(&mut shown, began, minute, |s| {
-                is_quiet(s) || matches!(s, Shown::Handed { .. })
-            })
-            .await
-            .expect("no answer");
-            if is_quiet(&next) {
-                break;
-            }
-            working += 1;
+        room.say(&format!("-- {wav}"));
+        let wav = std::fs::canonicalize(wav).unwrap();
+        play(&programs, wav.to_str().unwrap());
+        if !last {
+            room.until(60, is_quiet).await.expect("no answer");
         }
     }
     let over = |s: &Shown| matches!(s, Shown::Ended { .. });
-    let ended = match until(&mut shown, began, Duration::from_secs(20), over).await {
+    let ended = match room.until(20, over).await {
         Some(ended) => ended,
         None => {
             assert!(talks.act(Act::End), "it was over and did not say so");
-            until(&mut shown, began, minute, over)
-                .await
-                .expect("no end")
+            room.until(60, over).await.expect("no end")
         }
     };
     println!(

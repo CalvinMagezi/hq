@@ -51,6 +51,12 @@ fn the_waits_are_told_as_two_numbers() {
         (told.answers, told.half_within, told.most_within),
         (50, 275, 295)
     );
+    let of = |think| Waits {
+        think,
+        ..Waits::default()
+    };
+    let few = usual(&[of(900), of(6_700), of(3_100)]).unwrap();
+    assert_eq!((few.half_within, few.most_within), (3_100, 6_700));
     let kept: Vec<Waits> = read(&dir.path().join("talk/waits.json"));
     assert_eq!(kept.len(), WAITS_KEPT);
 }
