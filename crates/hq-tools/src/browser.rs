@@ -33,7 +33,7 @@ use hq_host::browser_policy::{self, Tier};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
-mod shot;
+pub(crate) mod shot;
 pub mod sign_in;
 
 pub const TOOL: &str = "browser";

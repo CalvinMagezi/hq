@@ -351,6 +351,115 @@ setTimeout(() => ask('email', 'Email'), 200);
     }
 }
 
+/// A run as a phone: the page is narrow and touch, and a picture of it has the login painted over,
+/// in a form, in text and split across elements.
+#[test]
+fn a_phone_run_takes_a_picture_with_the_login_painted_over() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|_| {
+        let (head, tail) = CANARY_USER.split_at(7);
+        html(&format!(
+            r#"<!doctype html><meta name="viewport" content="width=device-width">
+<style>*{{box-sizing:border-box}}body{{margin:0;font:20px monospace}}div{{height:60px;width:100%}}</style>
+<div id="who">{CANARY_USER}</div><div><span>{head}</span><span>{tail}</span></div>
+<div><input value="{CANARY_USER}" style="width:100%;height:60px"></div>
+<div id="t" style="background:#f00"></div>
+<script>document.querySelector('#t').textContent = 'ontouchstart' in window ? 'touch ' + innerWidth : 'mouse';</script>"#
+        ))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        Vec::new(),
+    );
+    let opened = lanes
+        .open(&json!({
+            "target": app, "engine": "chromium", "device": "phone", "profiles": ["staging"],
+            hq_host::browser_policy::LENT_LOGINS: {"staging": {
+                "origins": [app], "username": CANARY_USER, "password": CANARY_PASS
+            }},
+        }))
+        .unwrap();
+    assert_eq!(opened["device"], "phone");
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let seen = call(&lanes, lane, json!({"op": "snapshot"}));
+    assert!(seen.to_string().contains("touch 412"), "{seen}");
+    let shot = call(&lanes, lane, json!({"op": "screenshot"}));
+    assert_eq!(shot["ok"], true, "{shot}");
+    let result = &shot["result"];
+    assert_eq!(result["width"], 412);
+    assert!(
+        result["covered"].as_u64().unwrap() >= 3,
+        "{}",
+        result["covered"]
+    );
+    let bytes = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        result["data_b64"].as_str().unwrap(),
+    )
+    .unwrap();
+    let picture = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    assert_eq!(picture.width(), 412, "one picture pixel to one page pixel");
+    let near = |x: u32, y: u32, want: [u8; 3]| {
+        let got = picture.get_pixel(x, y).0;
+        got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 12)
+    };
+    // The middle of the text, of the split text and of the field: all grey paint.
+    for y in [30, 90, 150] {
+        assert!(
+            near(200, y, [122, 122, 122]),
+            "{y}: {:?}",
+            picture.get_pixel(200, y)
+        );
+    }
+    assert!(
+        near(380, 230, [255, 0, 0]),
+        "the rest of the page is as it was"
+    );
+    if let Ok(to) = std::env::var("HQ_E2E_KEEP_PICTURE") {
+        std::fs::write(to, &bytes).unwrap();
+    }
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// Our own engine draws the page too, and after a sign-in the login is not in what it hands over.
+#[test]
+fn an_ekyuma_run_takes_a_picture() {
+    let app = site(|_| {
+        html(r#"<!doctype html><body style="margin:0;background:#f00"><h1>Hello</h1></body>"#)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes.open(&json!({"target": app})).unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let shot = call(&lanes, lane, json!({"op": "screenshot"}));
+    assert_eq!(shot["ok"], true, "{shot}");
+    let bytes = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        shot["result"]["png"].as_str().unwrap(),
+    )
+    .unwrap();
+    let picture = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    assert_eq!(picture.dimensions(), (1280, 800));
+    assert_eq!(picture.get_pixel(1000, 500).0, [255, 0, 0]);
+    let scrolled = call(
+        &lanes,
+        lane,
+        json!({"op": "screenshot", "reference": "e1-aaaaaa"}),
+    );
+    assert_eq!(scrolled["error"]["code"], "unsupported", "{scrolled}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
 #[test]
 fn a_redirect_cannot_take_the_chromium_lane_off_its_list() {
     if !chromium_is_here() {

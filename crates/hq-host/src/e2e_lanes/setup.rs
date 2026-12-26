@@ -9,11 +9,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// The worker, speaking the same protocol as the Ekyuma engine, and the two parts it is made of.
-const FILES: [(&str, &str); 3] = [
+/// The worker, speaking the same protocol as the Ekyuma engine, and the parts it is made of.
+const FILES: [(&str, &str); 4] = [
     ("worker.cjs", include_str!("chromium_worker.cjs")),
     ("sign_in.cjs", include_str!("sign_in.cjs")),
     ("door.cjs", include_str!("door.cjs")),
+    ("picture.cjs", include_str!("picture.cjs")),
 ];
 /// What the worker says in its hello when it finds no driver.
 pub(super) const NO_DRIVER: &str = "playwright_missing";
