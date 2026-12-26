@@ -6,6 +6,10 @@
 //! what: `hand` names a saved line of the owner's, and that line is what HQ gets. Nothing here can
 //! answer a request that waits for the owner (a test reads this file and `ws/talk.rs` for it).
 
+mod live;
+
+pub(crate) use live::live_handler;
+
 use std::path::{Component, Path};
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,13 +80,20 @@ fn going_on(state: &WsState, id: &str) -> Result<Talk, ApiError> {
 pub(crate) async fn start_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    close_left_open(&state);
+    let (id, known) = start(&state)?;
+    Ok(Json(json!({ "id": id, "known": known })))
+}
+
+/// Opens the record of a new talk. Gives its id and what the front voice should know.
+fn start(state: &WsState) -> Result<(String, String), ApiError> {
+    close_left_open(state);
     let now = Utc::now();
     let id = uuid::Uuid::new_v4().simple().to_string();
     state
         .db
         .with_conn(|c| talks::start(c, &id, now.timestamp()))?;
-    Ok(Json(json!({ "id": id, "known": known(&state, now) })))
+    let known = known(state, now);
+    Ok((id, known))
 }
 
 /// Talks whose computer went away before the end still get their card, and one nobody spoke in
@@ -197,13 +208,18 @@ pub(crate) async fn lines_handler(
     AxumPath(id): AxumPath<String>,
     Json(sent): Json<Lines>,
 ) -> Result<impl IntoResponse, ApiError> {
-    going_on(&state, &id)?;
+    keep(&state, &id, &sent.lines)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn keep(state: &WsState, id: &str, lines: &[hq_talk::session::Line]) -> Result<(), ApiError> {
+    going_on(state, id)?;
     let too_long = |l: &hq_talk::session::Line| l.text.chars().count() > LINE_CHARS;
-    if sent.lines.len() > MOST_LINES || sent.lines.iter().any(too_long) {
+    if lines.len() > MOST_LINES || lines.iter().any(too_long) {
         return Err(ApiError::bad_request("too much at once"));
     }
     state.db.with_conn(|c| {
-        for line in &sent.lines {
+        for line in lines {
             let line = Line {
                 n: line.n as i64,
                 who: match line.who {
@@ -214,11 +230,11 @@ pub(crate) async fn lines_handler(
                 text: line.text.trim().to_string(),
                 at_ms: line.at_ms as i64,
             };
-            talks::keep(c, &id, &line)?;
+            talks::keep(c, id, &line)?;
         }
         Ok(())
     })?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -233,8 +249,13 @@ pub(crate) async fn look_handler(
     AxumPath(id): AxumPath<String>,
     Json(look): Json<Look>,
 ) -> Result<impl IntoResponse, ApiError> {
-    going_on(&state, &id)?;
-    let words: String = look.words.trim().chars().take(LOOK_CHARS).collect();
+    let found = look_for(&state, &id, &look.words).await?;
+    Ok(Json(json!({ "found": found })))
+}
+
+async fn look_for(state: &WsState, id: &str, words: &str) -> Result<String, ApiError> {
+    going_on(state, id)?;
+    let words: String = words.trim().chars().take(LOOK_CHARS).collect();
     if words.is_empty() {
         return Err(ApiError::bad_request("no words to look for"));
     }
@@ -245,11 +266,11 @@ pub(crate) async fn look_handler(
         .get("find")
         .ok_or_else(|| ApiError::Unavailable("HQ cannot look things up here".into()))?;
     let hits = find.execute(json!({ "query": words, "limit": 8 })).await?;
-    let (found, outside) = tell_hits(&state, &hits, &words);
+    let (found, outside) = tell_hits(state, &hits, &words);
     if outside {
-        state.db.with_conn(|c| talks::read_outside(c, &id))?;
+        state.db.with_conn(|c| talks::read_outside(c, id))?;
     }
-    Ok(Json(json!({ "found": found })))
+    Ok(found)
 }
 
 /// The hits as plain lines, with the passage of the best notes that is about the words. Also
@@ -340,29 +361,33 @@ pub(crate) async fn hand_handler(
     AxumPath(id): AxumPath<String>,
     Json(hand): Json<Hand>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let talk = going_on(&state, &id)?;
-    let lines = state.db.with_conn(|c| talks::lines(c, &id))?;
+    Ok(Json(json!(hand_line(&state, &id, hand.line).await?)))
+}
+
+async fn hand_line(state: &Arc<WsState>, id: &str, line: i64) -> Result<Job, ApiError> {
+    let talk = going_on(state, id)?;
+    let lines = state.db.with_conn(|c| talks::lines(c, id))?;
     let Some(at) = lines
         .iter()
-        .position(|l| l.n == hand.line && l.who == talks::OWNER)
+        .position(|l| l.n == line && l.who == talks::OWNER)
     else {
         return Err(ApiError::bad_request("that is not a line of the owner's"));
     };
     let words = lines[at].text.clone();
     let part = TalkPart {
-        id: id.clone(),
+        id: id.to_string(),
         before: before(&talk, &lines[..at]),
     };
-    let message = hand_from_talk(&state, words.clone(), hand.line, part)
+    let message = hand_from_talk(state, words.clone(), line, part)
         .await
         .ok_or_else(|| ApiError::Unavailable("HQ has too much on to take that now".into()))?;
     state
         .db
-        .with_conn(|c| talks::add_job(c, &id, hand.line, &message))?;
-    Ok(Json(json!(Job {
-        id: hand.line.to_string(),
+        .with_conn(|c| talks::add_job(c, id, line, &message))?;
+    Ok(Job {
+        id: line.to_string(),
         words: cut(&words, JOB_CHARS),
-    })))
+    })
 }
 
 /// The talk before a line. What HQ said is left out from where it may repeat something from
@@ -415,20 +440,32 @@ pub(crate) async fn news_handler(
     AxumPath(id): AxumPath<String>,
     Json(ask): Json<AskNews>,
 ) -> Result<impl IntoResponse, ApiError> {
-    going_on(&state, &id)?;
+    let wait = Duration::from_secs(ask.wait_secs);
+    let news = wait_for_news(&state, &id, &ask.told, wait).await?;
+    Ok(Json(json!({ "news": news })))
+}
+
+/// Notes what has arrived and waits for the next, for `wait` at most.
+async fn wait_for_news(
+    state: &WsState,
+    id: &str,
+    arrived: &[Told],
+    wait: Duration,
+) -> Result<Vec<News>, ApiError> {
+    going_on(state, id)?;
     state.db.with_conn(|c| {
-        for told in &ask.told {
+        for told in arrived {
             if let Ok(line) = told.job.parse() {
-                talks::told(c, &id, line, word(told.came))?;
+                talks::told(c, id, line, word(told.came))?;
             }
         }
         Ok(())
     })?;
-    let until = tokio::time::Instant::now() + Duration::from_secs(ask.wait_secs).min(LONGEST_WAIT);
+    let until = tokio::time::Instant::now() + wait.min(LONGEST_WAIT);
     loop {
-        let news = news_now(&state, &id).await?;
+        let news = news_now(state, id).await?;
         if !news.is_empty() || tokio::time::Instant::now() >= until {
-            return Ok(Json(json!({ "news": news })));
+            return Ok(news);
         }
         tokio::time::sleep(LOOK_AGAIN).await;
     }
@@ -470,12 +507,16 @@ pub(crate) async fn end_handler(
     AxumPath(id): AxumPath<String>,
     Json(summary): Json<Summary>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let talk = the_talk(&state, &id)?;
-    let card = match talk.message_id.clone() {
-        Some(card) => Some(card),
-        None => close(&state, &talk, &summary)?,
-    };
-    Ok(Json(json!({ "message_id": card })))
+    Ok(Json(json!({ "message_id": end(&state, &id, &summary)? })))
+}
+
+/// Closes the record. Asked again, it gives the card that is there.
+fn end(state: &WsState, id: &str, summary: &Summary) -> Result<Option<String>, ApiError> {
+    let talk = the_talk(state, id)?;
+    match talk.message_id.clone() {
+        Some(card) => Ok(Some(card)),
+        None => close(state, &talk, summary),
+    }
 }
 
 /// Ends a talk and writes its card. A talk in which nobody was heard leaves nothing.

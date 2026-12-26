@@ -834,6 +834,8 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         // A live spoken talk: its record, look ups and the work handed over in it. Owner-only; Lite
         // does not serve it, and nothing here answers a request that waits for the owner.
         .route("/api/talk", post(talk_api::start_handler))
+        // The same talk run here, for a phone that hears and speaks and has no model of its own.
+        .route("/api/talk/live", get(talk_api::live_handler))
         .route(
             "/api/talk/{id}",
             get(talk_api::read_handler).delete(talk_api::forget_handler),
