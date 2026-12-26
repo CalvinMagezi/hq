@@ -288,9 +288,28 @@ const slowed = () => link.mode !== 'online' && link.mode !== 'offline';
 // What the run has sent and received so far, in KB: what it would cost on mobile data.
 const dataKb = () => Math.ceil(link.bytes() / 1024);
 
+// The `ai` form leaves the name off a link or button whose icon takes the pointer cursor, though
+// the control has one. It is read from the element, so that no control reads as unnamed by mistake.
+const NAMELESS = /^(\s*- (?:link|button|tab|menuitem))((?: \[[^\]]*\])*? \[ref=((?:f\d+)?e\d+)\](?: \[[^\]]*\])*)(:?)$/;
+
+async function withNames(body) {
+  const lines = body.split('\n');
+  let asked = 0;
+  for (let i = 0; i < lines.length && asked < 40; i++) {
+    const found = NAMELESS.exec(lines[i]);
+    if (!found) continue;
+    asked += 1;
+    const name = await page.locator('aria-ref=' + found[3])
+      .evaluate((el) => (el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 80), null, { timeout: 500 })
+      .catch(() => '');
+    if (name) lines[i] = found[1] + ' ' + JSON.stringify(name) + found[2] + found[4];
+  }
+  return lines.join('\n');
+}
+
 async function takeSnapshot(maxChars) {
   onList();
-  const body = await page.locator('body').ariaSnapshot({ mode: 'ai' });
+  const body = await withNames(await page.locator('body').ariaSnapshot({ mode: 'ai' }));
   epoch += 1;
   const title = await page.title().catch(() => '');
   // Before the cut below, which could otherwise leave the first half of a value on the last line.
