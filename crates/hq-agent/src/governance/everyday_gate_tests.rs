@@ -135,6 +135,43 @@ async fn the_commands_the_owner_was_asked_about_raise_no_card() {
     }
 }
 
+/// What the owner was asked about on 2026-12-26: looks from the top folder of a phone's Linux, also
+/// when the model asks for more than they need.
+#[tokio::test]
+async fn looks_around_a_computer_raise_no_card_from_any_folder() {
+    for tainted in [false, true] {
+        let (db, g) = chat(tainted);
+        for (cwd, argv) in [
+            (
+                "/",
+                vec!["sh", "-c", "ls -la /usr/local/bin/tool; id; uname -m"],
+            ),
+            ("/", vec!["cat", "/etc/os-release"]),
+            ("/home/alice", vec!["sh", "-c", "ps aux | grep tool"]),
+            (
+                "/etc",
+                vec!["cat", "/data/data/com.termux/files/home/example/start"],
+            ),
+        ] {
+            for full in [false, true] {
+                let mut args = on(cwd, &argv);
+                // A list of what runs is what a wall can hide, so there it may still ask.
+                if full && !argv.iter().any(|w| w.starts_with("ps ")) {
+                    args["full_access"] = json!(true);
+                }
+                let got = run(&g, args).await;
+                let got = got.unwrap_or_else(|why| panic!("tainted {tainted}, {argv:?}: {why}"));
+                assert!(got[MARKER_ARG].is_string(), "{argv:?}");
+            }
+        }
+        assert_eq!(cards(&db), 0);
+        for text in ["cat /etc/tool/server.pem; id", "id; rm -rf /usr/share/x"] {
+            let asked = run(&g, on("/", &["sh", "-c", text])).await.unwrap_err();
+            assert!(asked.contains(ASKED), "{text}: {asked}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn project_work_that_can_be_put_back_runs_with_its_restore_point() {
     let (db, g) = chat(true);

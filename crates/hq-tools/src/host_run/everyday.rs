@@ -14,7 +14,8 @@
 //! - **Anything else** runs **sealed** ([`Everyday::Sealed`]): on its computer, able to read what
 //!   the owner sees in their folders, and unable to write elsewhere, to reach the network, or to see a login
 //!   or HQ's own files (`hq-host`, `sandbox/command.rs`). A command nobody has listed cannot do harm
-//!   there, whatever it is called. A computer that cannot make that wall runs nothing.
+//!   there, whatever it is called. A computer that cannot make that wall runs nothing but lines
+//!   made of looks alone (`plain_look.rs`), which run there as a single look does.
 //!
 //!   In a project ([`changes`]) the wall has one opening: the project folder itself, once a restore
 //!   point holds what is in it. There a one-line script, an archive or a `sed -i` may change files,
@@ -30,8 +31,8 @@
 
 use serde_json::Value;
 
-use super::probe::{plain_cwd, sensitive_name};
-use super::{jobs, private_save, walk_away, words};
+use super::probe::{at_home, look_folder, sensitive_name, system_folder};
+use super::{jobs, plain_look, private_save, walk_away, words};
 
 /// The call says a sealed run is not enough: it must write, reach the network or use a login.
 pub const FULL_ARG: &str = "full_access";
@@ -66,8 +67,8 @@ pub fn everyday(args: &Value, work_folder: bool) -> Option<Everyday> {
     if !jobs::background(args) && private_save::of(args).is_some() {
         return Some(Everyday::PrivateSave);
     }
-    changes(args, work_folder)
-        .is_some()
+    // Nothing but looks runs whatever the folder and on every computer (`plain_look.rs`).
+    (plain_look::of(args).is_some() || changes(args, work_folder).is_some())
         .then_some(Everyday::Sealed)
 }
 
@@ -88,7 +89,7 @@ pub fn changes(args: &Value, work_folder: bool) -> Option<Changes> {
     let argv = words(args)?;
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
     if jobs::background(args)
-        || !(plain_cwd(cwd) || super::probe::at_home(cwd))
+        || !(look_folder(cwd) || at_home(cwd) || system_folder(cwd))
         || argv.iter().any(|w| names_a_secret(w))
     {
         return None;
@@ -137,14 +138,18 @@ fn leaves(word: &str, cwd: &str) -> bool {
 }
 
 /// Whether the call asks to run outside the wall. Not for one that only reads the folder it runs in
-/// ([`only_looks`]): it needs nothing the wall takes away, so there is nothing to ask the owner.
+/// ([`only_looks`]) or is nothing but looks (`plain_look.rs`): it needs nothing the wall takes away,
+/// so there is nothing to ask the owner. A list of what runs on the computer is what a wall can hide.
 pub fn full_access(args: &Value) -> bool {
-    args.get(FULL_ARG).and_then(Value::as_bool) == Some(true) && !only_looks(args)
+    args.get(FULL_ARG).and_then(Value::as_bool) == Some(true)
+        && !only_looks(args)
+        && (plain_look::of(args).is_none() || plain_look::lists_processes(args))
 }
 
 /// Programs that only print what they read, as long as no word sends the output to a file or starts
 /// another program.
 const LOOKERS: &[&str] = &[
+    "arch",
     "awk",
     "basename",
     "cat",
@@ -166,12 +171,17 @@ const LOOKERS: &[&str] = &[
     "find",
     "fold",
     "grep",
+    "groups",
     "head",
+    "hostname",
+    "id",
     "jq",
     "ls",
+    "lscpu",
     "md5",
     "md5sum",
     "nl",
+    "nproc",
     "od",
     "paste",
     "printf",
@@ -180,8 +190,8 @@ const LOOKERS: &[&str] = &[
     "realpath",
     "rg",
     "sed",
-    "shasum",
     "sha256sum",
+    "shasum",
     "sort",
     "stat",
     "strings",
@@ -192,6 +202,7 @@ const LOOKERS: &[&str] = &[
     "true",
     "uname",
     "uniq",
+    "uptime",
     "wc",
     "which",
     "whoami",
@@ -207,7 +218,8 @@ pub fn only_looks(args: &Value) -> bool {
         return false;
     };
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
-    if jobs::background(args) || argv.iter().any(|w| names_a_secret(w)) {
+    // A system folder is no project whose every file is there to be read.
+    if jobs::background(args) || system_folder(cwd) || argv.iter().any(|w| names_a_secret(w)) {
         return false;
     }
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();

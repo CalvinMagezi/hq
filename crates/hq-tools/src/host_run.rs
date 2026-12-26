@@ -52,6 +52,7 @@ pub mod jobs;
 mod new_project;
 pub mod outbound;
 pub mod own_repo;
+mod plain_look;
 pub mod private_save;
 pub(crate) mod probe;
 pub mod repo_facts;
@@ -490,13 +491,18 @@ fn confined(host: &Host, args: &Value, argv: &[String]) -> Result<()> {
         && !argv
             .iter()
             .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('R'));
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let walks = probe::walks_down(&words);
     let readable_in_home = |path: &str| {
         below(path, &home).is_some_and(|parts| {
             let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
             probe::readable_below_home(&parts)
         })
     };
-    if from_cwd && !(lists_only && *root == home) && !below(root, &home).is_some_and(|p| clean(&p))
+    if from_cwd
+        && !(lists_only && *root == home)
+        && !below(root, &home).is_some_and(|p| clean(&p))
+        && !probe::readable_in_termux_home(root)
     {
         bail!(
             "{cwd} is not a project folder under the home folder of {} (or it leads into a place holding secrets). {how_to_ask}",
@@ -509,6 +515,9 @@ fn confined(host: &Host, args: &Value, argv: &[String]) -> Result<()> {
             (lists_only && *path == home)
                 || readable_in_home(path)
                     && (!prints || below(path, &home).is_some_and(|p| p.len() >= 2))
+                || below(path, &home).is_none()
+                    && (probe::readable_in_termux_home(path)
+                        || probe::system_path(path) && !(walks && probe::system_top(path)))
         } else if *root == home {
             *path == home || readable_in_home(path)
         } else {
@@ -565,6 +574,9 @@ const WALLED_NOTE: &str = " It ran with no card, so the owner's login files and 
 /// The same for one that ran where it can only look.
 const SEALED_NOTE: &str = " It ran with no card, sealed off: it could read, but not write a file, reach the network, or see a login or a .env. If it failed for want of one of those, first look for a tool that does the job with no card (web_fetch for a public page or file, a git or build command in the project folder). If there is none, make the same call with full_access: true, which the owner approves on a card.";
 
+/// Said when the computer has no way to seal a command off, so the owner is asked last and not first.
+const NO_SEAL_THERE: &str = "What runs there with no card, and what to try first: plain looks, also several in one sh -c line (ls, cat, head, sed -n, grep, find, stat, id, uname, ps, df, test -e, command -v, with ; && || | and no variable or glob), git looks on their own, and git, build, test, install and project script commands in a work folder. If none of those does it, make the same call with full_access: true, which the owner approves on a card.";
+
 /// The same for one that could change its project and nothing else.
 const PROJECT_NOTE: &str = " It ran with no card, kept to its folder: it could change the project's files, but not git's own files or what git ignores, nothing outside the folder, and it could not reach the network or see a login or a .env. If it failed for want of one of those, look for a tool or a git, build or install command that does the job with no card first. If there is none, make the same call with full_access: true, which the owner approves on a card.";
 
@@ -585,6 +597,10 @@ fn run_sealed(
     argv: &[String],
 ) -> Result<Value> {
     use hq_core::restore_point::Mode;
+    // It changes nothing, so there is nothing to keep a way back from.
+    if plain_look::of(args).is_some() {
+        return run_as(host, args, false, Sealing::Look(None));
+    }
     let need = match everyday::changes(args, runs_unasked_here(&arg_str(args, "cwd"))) {
         Some(everyday::Changes::Writes) => Mode::Required,
         Some(everyday::Changes::MayWrite) => Mode::IfPossible,
@@ -682,8 +698,14 @@ fn run_as(host: &Host, args: &Value, free: bool, sealing: Sealing) -> Result<Val
     if !free && everyday::private_save(args) {
         still_private(host, args)?;
     }
+    // Nothing but looks needs no seal, which some computers cannot make: it runs like a single one,
+    // once the computer has said that every file is where a look may read. If not, only sealed.
+    let looks = sealed.then(|| plain_look::of(args)).flatten();
+    let elsewhere = looks.as_ref().and_then(|l| l.confined(host).err());
     let wall = if free {
         None
+    } else if looks.is_some() && elsewhere.is_none() {
+        Some(ExecWall::Closed)
     } else if sealed {
         Some(match sealing {
             Sealing::Project => ExecWall::Project,
@@ -714,8 +736,15 @@ fn run_as(host: &Host, args: &Value, free: bool, sealing: Sealing) -> Result<Val
             "Nothing was run on {}: {message}. No approval changes that. Use a program that is there, or offer to install it.",
             host.name()
         ),
-        // A host from before the wall does not know the field.
+        // A host from before the wall does not know the field, or not this word in it.
         _ if sealed && e.unknown_field().is_some() => NoSeal(host.name().to_string()).into(),
+        AgentHostError::Api { code, message }
+            if wall == Some(ExecWall::Sealed)
+                && code == "invalid_params"
+                && message.contains("unknown variant") =>
+        {
+            NoSeal(host.name().to_string()).into()
+        }
         // `invalid_params`: a host that knows the wall but not this one.
         AgentHostError::Api { code, message }
             if wall == Some(ExecWall::Project)
@@ -723,15 +752,20 @@ fn run_as(host: &Host, args: &Value, free: bool, sealing: Sealing) -> Result<Val
         {
             NoWall(message.clone()).into()
         }
-        AgentHostError::Api { message, .. } if sealed => anyhow::anyhow!(
-            "Nothing was run: {} cannot run a command sealed off ({message}).{}",
-            host.name(),
-            if everyday::only_looks(args) {
-                " Nobody was asked, since it only reads: use a plain look on its own (cat, sed -n, rg, git log), which runs there."
+        AgentHostError::Api { message, .. } if sealed && wall != Some(ExecWall::Closed) => {
+            let why = elsewhere.as_ref().map_or(message, |why| why);
+            let next = if elsewhere.is_some() {
+                "To read it anyway, make the call with the program's full path (for example /bin/cat) and full_access: true, which the owner approves on a card."
+            } else if everyday::only_looks(args) {
+                "Nobody was asked, since it only reads: use a plain look on its own (cat, sed -n, rg, git log), which runs there."
             } else {
-                " To run it now, make the same call with full_access: true, which the owner approves on a card."
-            }
-        ),
+                NO_SEAL_THERE
+            };
+            anyhow::anyhow!(
+                "Nothing was run: {} cannot run a command sealed off ({why}). {next}",
+                host.name()
+            )
+        }
         AgentHostError::Api { code, .. } if code == "unsupported" || code == "unknown_method" => {
             too_old(host)
         }

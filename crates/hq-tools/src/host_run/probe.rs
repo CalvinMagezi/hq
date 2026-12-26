@@ -18,8 +18,10 @@
 use serde_json::Value;
 
 mod paths;
-pub use paths::{below_home, in_folder, prints_a_file, readable_below_home};
-use paths::{look_folder, target};
+pub use paths::{
+    below_home, in_folder, look_folder, prints_a_file, readable_below_home,
+    readable_in_termux_home, system_folder, system_path, system_top, target,
+};
 
 /// What a probe reads, which decides whether its output taints the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,11 +260,26 @@ pub fn classify(args: &Value) -> Option<Kind> {
     let args = &in_folder(args);
     let argv = words(args)?;
     let prog = *argv.first()?;
+    // Which shape first, then the folder: only a file read cares where it runs.
+    let kind = by_its_words(&argv);
+    let cwd = cwd_of(args);
+    match kind {
+        Some(Kind::Reads) if !look_folder(cwd) && !names_every_path(&argv) => None,
+        // A search that walks everything under the folder is not a look at one project when the
+        // folder is the home folder itself: mail, messages and app data sit below it.
+        Some(Kind::Reads) if walks_down(&argv) && walks_home(&argv, cwd) => None,
+        Some(Kind::Reads) if prints_a_file(prog) && names_a_home_file(&argv) => None,
+        other => other,
+    }
+}
+
+/// Which shape `argv` has by its words alone, wherever it runs.
+pub(super) fn by_its_words(argv: &[&str]) -> Option<Kind> {
+    let prog = *argv.first()?;
     if !program_name(prog) || argv.iter().any(|w| w.chars().any(char::is_control)) {
         return None;
     }
-    // Which shape first, then the folder: only a file read cares where it runs.
-    let kind = match prog {
+    match prog {
         "pwd" | "whoami" | "hostname" | "date" | "df" | "uptime" | "arch" | "sw_vers" | "id"
             if argv.len() == 1 =>
         {
@@ -304,19 +321,10 @@ pub fn classify(args: &Value) -> Option<Kind> {
         "sed" => print_lines(&argv[1..]).then_some(Kind::Reads),
         "git" => git(&argv[1..]),
         "gh" => gh(&argv[1..]),
-        "gws" | "az" | "kubectl" | "vercel" => super::cloud::read(&argv).then_some(Kind::Cloud),
+        "gws" | "az" | "kubectl" | "vercel" => super::cloud::read(argv).then_some(Kind::Cloud),
         _ => None,
     }
-    .or_else(|| informational(&argv));
-    let cwd = cwd_of(args);
-    match kind {
-        Some(Kind::Reads) if !look_folder(cwd) && !names_every_path(&argv) => None,
-        // A search that walks everything under the folder is not a look at one project when the
-        // folder is the home folder itself: mail, messages and app data sit below it.
-        Some(Kind::Reads) if walks_down(&argv) && walks_home(&argv, cwd) => None,
-        Some(Kind::Reads) if prints_a_file(prog) && names_a_home_file(&argv) => None,
-        other => other,
-    }
+    .or_else(|| informational(argv))
 }
 
 /// Whether a file-reading look says in full everything it reads, so the folder it runs in does not
@@ -326,11 +334,12 @@ fn names_every_path(argv: &[&str]) -> bool {
     reads_program(argv[0]) && !named.is_empty() && named.iter().all(|w| w.starts_with('/'))
 }
 
-/// Whether a walk starts at the home folder itself, named in full or by running there.
+/// Whether a walk starts at the home folder itself, named in full or by running there, or at a
+/// folder of the computer's that such a folder may sit below.
 fn walks_home(argv: &[&str], cwd: &str) -> bool {
     let named = file_words(argv);
     let from_cwd = named.is_empty() || named.iter().any(|w| !w.starts_with('/'));
-    (from_cwd && at_home(cwd)) || named.iter().any(|w| at_home(w))
+    (from_cwd && at_home(cwd)) || named.iter().any(|w| at_home(w) || system_top(w))
 }
 
 /// Whether a path written in full is a file directly in the home folder (or the folder itself).
@@ -353,7 +362,7 @@ fn disks(rest: &[&str]) -> bool {
 }
 
 /// Whether the command reads every file below the folder it runs in.
-fn walks_down(argv: &[&str]) -> bool {
+pub(super) fn walks_down(argv: &[&str]) -> bool {
     match argv[0] {
         "find" | "rg" | "tree" | "du" => true,
         "diff" => argv[1..]
@@ -369,10 +378,10 @@ fn walks_down(argv: &[&str]) -> bool {
     }
 }
 
-/// The home folder itself (`/Users/<name>` or `/home/<name>`), not a folder in it.
+/// The home folder itself (`/Users/<name>`, `/home/<name>` or Termux's), not a folder in it.
 pub(super) fn at_home(dir: &str) -> bool {
     let parts: Vec<&str> = dir.split('/').filter(|c| !c.is_empty()).collect();
-    matches!(parts.as_slice(), ["Users" | "home", _] | ["root"])
+    paths::home_depth(&parts) == Some(parts.len())
 }
 
 /// `<prog> --version` and `<prog> [sub [sub]] --help`.
