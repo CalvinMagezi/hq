@@ -2,10 +2,11 @@
 
 use std::time::Instant;
 
+use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::action::{self, Action, Button, Key, Modifier, Place};
-use crate::{Display, Element, Fail, Named, Screen, elements, picture};
+use crate::{Display, Element, Fail, Named, Screen, elements, live, picture};
 
 /// Steps a drag takes between where it starts and ends, so an app sees it move.
 const DRAG_STEPS: i32 = 12;
@@ -66,6 +67,18 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     screen.wake();
     screen.may(None)?;
     let display = pick(screen, params)?;
+    if live::asked(params) {
+        let image = match screen.encoded(&display, max_width, quality, None) {
+            Some(shot) => decoded(&shot?)?,
+            None => {
+                let captured = screen.capture(&display)?;
+                picture::shrink(&captured, max_width).unwrap_or(captured)
+            }
+        };
+        let mut out = live::answer(image, quality, since)?;
+        out["display"] = json!(display.index);
+        return Ok(out);
+    }
     let shot = match screen.encoded(&display, max_width, quality, since) {
         Some(shot) => shot?,
         None => picture::picture(screen.capture(&display)?, max_width, quality, since)?,
@@ -81,6 +94,24 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         out["jpeg_b64"] = json!(jpeg);
     }
     Ok(out)
+}
+
+/// The pixels of a picture a screen encoded itself, to compare with the last one.
+fn decoded(shot: &picture::Picture) -> Result<image::RgbImage, Fail> {
+    let bad = || {
+        (
+            "capture_failed",
+            "the picture could not be read".to_string(),
+        )
+    };
+    let jpeg = shot
+        .jpeg_b64
+        .as_deref()
+        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+        .ok_or_else(bad)?;
+    image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+        .map(|i| i.into_rgb8())
+        .map_err(|_| bad())
 }
 
 /// What is on the display by name.
