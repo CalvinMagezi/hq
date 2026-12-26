@@ -18,7 +18,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use hq_core::types::ValidationResult;
-use hq_lockbox::{Access, Kind, Lockbox, SendAs};
+use hq_lockbox::{Access, Kind, Lockbox, LockboxError, SendAs};
 use reqwest::Method;
 use serde_json::{Value, json};
 use url::Url;
@@ -491,7 +491,7 @@ impl HqTool for LockboxCallTool {
     }
 
     async fn validate(&self, args: &Value) -> ValidationResult {
-        ValidationResult::of(check(args))
+        ValidationResult::of(check(args, &self.door))
     }
 
     /// Said before the owner is asked: a card for a call that could never run wastes their tap.
@@ -513,9 +513,16 @@ impl HqTool for LockboxCallTool {
 }
 
 /// A mistake in a call, said before anybody is asked: the item is there, on, and for that site.
-fn check(args: &Value) -> Result<()> {
+fn check(args: &Value, door: &Door) -> Result<()> {
     let call = Call::parse(args)?;
-    let meta = hq_lockbox::installed()?.meta(&call.item)?;
+    let lockbox = hq_lockbox::installed()?;
+    let meta = lockbox.meta(&call.item)?;
+    if door::levels::Theirs::of(door, &lockbox, args)?
+        .may(&meta.name)
+        .is_none()
+    {
+        return Err(LockboxError::NotFound(meta.name).into());
+    }
     if meta.kind == Kind::WebsiteLogin {
         bail!("{:?} is a website login, not a key for requests", meta.name);
     }

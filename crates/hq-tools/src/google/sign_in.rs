@@ -435,12 +435,12 @@ pub fn forget_pass(item: &str) {
     passes().remove(item);
 }
 
-/// The Google sign-ins in the Lockbox, by item name.
-pub fn accounts(lockbox: &Lockbox) -> Vec<Value> {
+/// The Google sign-ins in the Lockbox that whoever asks is `told` of, by item name.
+pub fn accounts(lockbox: &Lockbox, told: impl Fn(&str) -> bool) -> Vec<Value> {
     lockbox
         .list()
         .iter()
-        .filter(|m| is_google(m))
+        .filter(|m| is_google(m) && told(&m.name))
         .map(|m| json!({"account": m.name, "label": m.label, "on": m.on}))
         .collect()
 }

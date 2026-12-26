@@ -13,6 +13,7 @@ pub(super) fn refusal(
     state: &WsState,
     registry: &ToolRegistry,
     call: &Call,
+    actor: &str,
     allowed: Option<&[&str]>,
     reach: &Reach,
 ) -> Option<Stop> {
@@ -31,6 +32,9 @@ pub(super) fn refusal(
         }
         if !hq_mcp::gateway::needs_owner_confirmation(registry, tool, args) {
             return None;
+        }
+        if let Some(why) = hq_mcp::reach::too_far(&state.db, actor, tool, args) {
+            return Some(format!("step {n}: {why}"));
         }
         let one = Call {
             tool: tool.clone(),

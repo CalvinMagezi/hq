@@ -5,9 +5,10 @@
 
 use hq_db::Database;
 use hq_tool_api::registry::ToolRegistry;
+use hq_tools::lockbox::door::BY_LEVEL_ARG;
 use hq_tools::lockbox::door::levels::{self, Level};
 use hq_tools_web::remote_mcp;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Built per request, for a caller the transport proved.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -58,6 +59,19 @@ impl Reach {
     pub(crate) fn only_by_level(&self, allowed: Option<&[&str]>, tool: &str) -> bool {
         allowed.is_some_and(|a| !a.contains(&tool) && !a.contains(&hq_tools::lockbox::CALL_TOOL))
             && self.opened.iter().any(|t| t == tool)
+    }
+
+    /// `args` with what the gateway proves about the caller on them, for a check made before the call: a tool
+    /// then says of the owner's accounts only what this caller may hear.
+    pub fn marked(&self, allowed: Option<&[&str]>, actor: &str, tool: &str, args: &Value) -> Value {
+        let mut args = args.clone();
+        if let Some(obj) = args.as_object_mut() {
+            obj.insert(hq_db::actors::ACTOR_ARG.into(), json!(actor));
+            if self.only_by_level(allowed, tool) {
+                obj.insert(BY_LEVEL_ARG.into(), json!(true));
+            }
+        }
+        args
     }
 
     pub(crate) fn opens(&self) -> bool {

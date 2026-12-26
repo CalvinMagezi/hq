@@ -24,9 +24,11 @@ pub fn word(level: Access) -> &'static str {
 pub(crate) fn too_far(who: &Who, item: &Meta, level: Access) -> String {
     let label = &item.label;
     match level {
+        // By the name the caller used: the label can say more, such as whose account it is.
         Access::Off => format!(
-            "The owner has shut {who} out of {label}. Do not ask again. They can change it in Settings, \
-             Lockbox."
+            "The owner has shut {who} out of {}. Do not ask again. They can change it in Settings, \
+             Lockbox.",
+            item.name
         ),
         _ => format!(
             "Not done, and the owner was not asked: they let {who} {} in {label}, and this goes further. \
@@ -128,16 +130,25 @@ pub(crate) enum Theirs {
         grants: Vec<Grant>,
         /// Only what the owner gave a level for; an item they said nothing about is not named.
         only_given: bool,
-        lockbox: std::sync::Arc<Lockbox>,
+        now: i64,
     },
 }
 
 impl Theirs {
-    pub(crate) fn of(door: &Door, lockbox: &std::sync::Arc<Lockbox>, args: &Value) -> Result<Self> {
+    pub(crate) fn of(door: &Door, lockbox: &Lockbox, args: &Value) -> Result<Self> {
         let Door::Mcp(db) = door else {
             return Ok(Self::All);
         };
         let actor = args.get(actors::ACTOR_ARG).and_then(Value::as_str);
+        Self::of_actor(db, lockbox, actor, by_level(args))
+    }
+
+    pub(crate) fn of_actor(
+        db: &Database,
+        lockbox: &Lockbox,
+        actor: Option<&str>,
+        only_given: bool,
+    ) -> Result<Self> {
         // One HQ cannot name can use nothing, and hears the names as before.
         let Ok(who) = caller(db, actor) else {
             return Ok(Self::All);
@@ -145,8 +156,8 @@ impl Theirs {
         Ok(Self::Levels {
             grants: lockbox.grants()?,
             who,
-            only_given: by_level(args),
-            lockbox: lockbox.clone(),
+            only_given,
+            now: lockbox.now(),
         })
     }
 
@@ -157,12 +168,12 @@ impl Theirs {
             who,
             grants,
             only_given,
-            lockbox,
+            now,
         } = self
         else {
             return Some("");
         };
-        match hq_lockbox::standing(grants, who, item, lockbox.now()).map(|g| g.access) {
+        match hq_lockbox::standing(grants, who, item, *now).map(|g| g.access) {
             Some(Access::Off) => None,
             Some(level) => Some(word(level)),
             None if *only_given => None,

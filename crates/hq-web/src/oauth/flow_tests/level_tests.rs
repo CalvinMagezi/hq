@@ -221,9 +221,23 @@ async fn an_app_with_everything_asks_once_to_look() {
     assert_eq!(cards(&state.db), 1);
 
     let (lockbox, _) = crate::lockbox_api::tests::lockbox();
-    lockbox
-        .allow(app_name(&state), "todo_full", Access::Off, None)
-        .unwrap();
+    let allow = |access| {
+        lockbox
+            .allow(app_name(&state), "todo_full", access, None)
+            .unwrap()
+    };
+    // Several steps on one card: a step past what the owner set is refused before they are asked.
+    let step =
+        json!({"tool": "todo_full_call", "args": {"tool": "delete-task", "args": {"id": "1"}}});
+    let steps = through("hq_call", "run_steps", json!({"steps": [step, step]}));
+    let said = asked(&app, &token, steps).await;
+    assert!(
+        said.contains("step 1") && said.contains("only look"),
+        "{said}"
+    );
+    assert_eq!(cards(&state.db), 1);
+
+    allow(Access::Off);
     let said = asked(&app, &token, list).await;
     assert!(said.contains("unknown tool"), "{said}");
 }

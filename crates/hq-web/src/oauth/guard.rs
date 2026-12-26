@@ -334,6 +334,7 @@ async fn confirmation(
     let refused_unread = call.through_read
         && !hq_tool_api::traits::has(&call.tool, hq_tool_api::traits::Trait::ReadOnly)
         && !hq_mcp::reach::only_looks(registry, &call.tool, &call.args);
+    let marked = |tool: &str, args: &Value| reach.marked(allowed, actor, tool, args);
     let gated = call.via_hq_call
         && !refused_unread
         && reach.has(allowed, &call.tool)
@@ -341,7 +342,7 @@ async fn confirmation(
     if !gated {
         return None;
     }
-    if let Some(stop) = batch::refusal(state, registry, call, allowed, reach) {
+    if let Some(stop) = batch::refusal(state, registry, call, actor, allowed, reach) {
         return Some(stop.into());
     }
     // The owner said ahead of time how far this app goes with that tool, so they are not asked again.
@@ -364,7 +365,7 @@ async fn confirmation(
     let key = format!("{prefix}{}:{digest}", call.tool);
     // Before the approval is looked up, since looking uses it up: a call that could not run now
     // (its computer is off, a program is missing) raises no card and leaves a yes unused.
-    if let Some(stop) = cannot_run_now(registry, call).await {
+    if let Some(stop) = cannot_run_now(registry, call, &marked).await {
         return Some(stop.into());
     }
     match gate(&state.db, &key) {
@@ -372,7 +373,7 @@ async fn confirmation(
         Some(Gate::Run) => return unchanged(state, call, stored.as_deref()).map(Held::from),
         Some(Gate::Declined) => return Some(declined().into()),
         Some(Gate::Ask) => {
-            if let Some(stop) = cannot_run(registry, grant, call).await {
+            if let Some(stop) = cannot_run(registry, grant, call, &marked).await {
                 return Some(stop.into());
             }
             if let Err(stop) = ask_owner(state, grant, call, &key, &prefix, stored.as_deref()) {
@@ -390,15 +391,19 @@ async fn confirmation(
     }
 }
 
+/// The arguments of a call to a tool, with what HQ proved about the caller ([`Reach::marked`]).
+type Marked<'a> = &'a (dyn Fn(&str, &Value) -> Value + Sync);
+
 /// The tool's own check of the call, made before a card: the owner is not asked to approve a call
 /// the tool would then refuse.
 async fn cannot_run(
     registry: &hq_tool_api::registry::ToolRegistry,
     grant: &GrantAccess,
     call: &Call,
+    marked: Marked<'_>,
 ) -> Option<Stop> {
     use hq_core::types::ValidationResult;
-    let mut args = call.args.clone();
+    let mut args = marked(&call.tool, &call.args);
     if let Some(args) = args.as_object_mut() {
         args.insert("_hq_connector".into(), json!(grant.label));
     }
@@ -417,8 +422,9 @@ async fn cannot_run(
 async fn cannot_run_now(
     registry: &hq_tool_api::registry::ToolRegistry,
     call: &Call,
+    marked: Marked<'_>,
 ) -> Option<Stop> {
-    let why = why_not_now(registry, call).await?;
+    let why = why_not_now(registry, call, marked).await?;
     Some(Stop {
         outcome: "refused",
         is_error: true,
@@ -429,13 +435,14 @@ async fn cannot_run_now(
 async fn why_not_now(
     registry: &hq_tool_api::registry::ToolRegistry,
     call: &Call,
+    marked: Marked<'_>,
 ) -> Option<String> {
     match hq_tools::run_steps::parse(&call.args) {
         Ok(steps) if call.tool == hq_tools::run_steps::TOOL => {
             let mut found = None;
             for (i, step) in steps.iter().enumerate() {
                 if let Some(tool) = registry.get(&step.tool)
-                    && let Some(why) = tool.cannot_run_now(&step.args).await
+                    && let Some(why) = tool.cannot_run_now(&marked(&step.tool, &step.args)).await
                 {
                     found = Some(format!("step {}: {why}", i + 1));
                     break;
@@ -443,7 +450,10 @@ async fn why_not_now(
             }
             found
         }
-        _ => registry.get(&call.tool)?.cannot_run_now(&call.args).await,
+        _ => {
+            let args = marked(&call.tool, &call.args);
+            registry.get(&call.tool)?.cannot_run_now(&args).await
+        }
     }
 }
 

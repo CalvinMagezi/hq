@@ -6472,7 +6472,7 @@
     <string name="lockbox_tool_secret">Client secret, if it has one</string>
     <string name="lockbox_tool_go">Continue to %1$s</string>
     <string name="lockbox_tool_waiting">Finish at %1$s, then come back here.</string>
-    <string name="lockbox_tool_open">%1$s is connected. It wanted no sign-in.</string>
+    <string name="lockbox_tool_open">%1$s is connected. It wanted no sign-in. An agent asks you each time it uses it.</string>
     <string name="lockbox_tab_tools">Tools</string>
     <string name="lockbox_tab_logins">Logins</string>
     <string name="lockbox_tab_agents">Agents</string>
