@@ -1,0 +1,1 @@
+**Three rough spots on a small screen.** Quiet hours can now be set under Settings, Notifications, and a search of Settings finds them. Where notifications are not set up, the page says how to turn them on instead of showing switches that do nothing. Search from the chat now offers the same words in the Vault, so a note is one tap away.
