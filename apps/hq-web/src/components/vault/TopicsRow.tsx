@@ -36,7 +36,7 @@ export function TopicsRowView({ topics: all }: { topics: Topic[] }) {
         {topics.map((x) => (
           <Link key={x.id} to="/notes/topic/$id" params={{ id: x.id }} className="a-chip" aria-label={t('vault_topic_open_label', { name: x.name })}>
             <Hash className="a-ic xs" aria-hidden="true" />
-            {x.name}
+            <span className="an-topic-name">{x.name}</span>
             {x.lastActivityAt && <span className="a-body-sm a-muted">{shortAge(x.lastActivityAt)}</span>}
           </Link>
         ))}

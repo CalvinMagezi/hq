@@ -4,6 +4,7 @@ import { Link, useRouterState } from '@tanstack/react-router'
 import { Bell, BookOpen, CheckSquare, GitBranch, Settings, Terminal } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
 import { inboxBadge } from '~/lib/inboxBadge'
+import { lastTopic } from '~/lib/lastTopic'
 import { placesFor, useEdition } from '~/lib/edition'
 import type { Place } from '~/lib/routes'
 import { useHydrated } from '~/lib/useHydrated'
@@ -53,6 +54,8 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
   const pathname = useRouterState({ select: (r) => r.location.pathname })
   const drawnFor = useHydrated() ? 'page' : 'shell'
   const item = kind === 'rail' ? 'a-rail-item' : 'a-nav-item'
+  // Read on every change of address, which is when it can have changed.
+  const left = inTopics(pathname) ? null : lastTopic()
   return (
     // Drawn anew once hydrated: the shell's links have no lit place, and React keeps the attributes it was given.
     <Fragment key={drawnFor}>
@@ -70,7 +73,8 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
           // Not exact: the place stays lit on every address under it (/notes/Projects/Plan.md lights Notes).
           <Link
             key={place.id}
-            to={place.path}
+            // Coming to Topics from elsewhere reopens the topic left there; a tap while inside it goes to the list.
+            {...(place.id === 'topics' && left ? { to: '/topics/$id' as const, params: { id: left } } : { to: place.path })}
             search={{}}
             className={chat ? `${item} ${kind === 'rail' ? 'a-rail-chat' : 'a-nav-chat'}` : item}
             aria-label={withBadge ? `${label}, ${place.id === 'chat' ? tn('chat_needs_pill', count) : inboxAria(count)}` : answers ? tn('topic_list_tab_unread', topicsUnread) : working ? t('topic_list_tab_working') : undefined}

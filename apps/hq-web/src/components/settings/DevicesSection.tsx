@@ -102,7 +102,7 @@ export function SignInAnother() {
   return (
     <div className="flex flex-col gap-3">
       <h3 className="a-grp">{t('code_title')}</h3>
-      <p className="a-banner" role="note">
+      <p className="a-banner st-warn" role="note">
         <AlertTriangle className="a-ic a-warn-t" aria-hidden="true" />
         {t('code_warning')}
       </p>
