@@ -1322,8 +1322,14 @@ impl HostBackend for NativeBackend {
     }
 
     fn credential(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
-        // Only these two: this is not a way to call any other host method by name.
-        if !matches!(method, "host.credential_look" | "host.credential_take") {
+        // Only these: this is not a way to call any other host method by name.
+        if !matches!(
+            method,
+            "host.credential_look"
+                | "host.credential_take"
+                | "host.credential_clean"
+                | "host.credential_sweep"
+        ) {
             return Err(AgentHostError::Api {
                 code: "unsupported".into(),
                 message: format!("{method} is not a credential method"),

@@ -385,6 +385,9 @@ impl HqTool for LockboxTool {
          `secret_request` with target_kind `lockbox` (a helper or outside agent calls `lockbox_request`): the owner types it on a card. Never ask for a \
          key in the chat."
     }
+    fn search_hint(&self) -> Option<&str> {
+        Some("the owner's API keys and tool sign-ins")
+    }
     fn category(&self) -> &str {
         TOOL
     }

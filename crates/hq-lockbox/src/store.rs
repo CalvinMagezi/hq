@@ -387,6 +387,26 @@ impl Lockbox {
         self.recorded(name, who, what, self.try_open(name, who, None))
     }
 
+    /// Whether an item opens and its key or password is exactly `value`, so that a copy elsewhere can
+    /// go. Gives no value out, and the answer is about one the caller has already: only code that has
+    /// checked the owner's yes may ask, or it could be used to guess.
+    pub fn holds(&self, name: &str, who: &Who, value: &str) -> Result<bool> {
+        let held = (|| {
+            if self.is_frozen() {
+                return Err(LockboxError::Frozen);
+            }
+            let (_, secret) = self
+                .read_item(name)?
+                .open(&self.key()?)
+                .ok_or_else(|| LockboxError::Broken(name.into()))?;
+            Ok([field::KEY, field::PASSWORD]
+                .iter()
+                .any(|f| secret.get(f) == Some(value)))
+        })();
+        self.note(who, name, "compared with a file", matches!(held, Ok(true)))?;
+        held
+    }
+
     /// Whether `who` may use an item now, for a caller that asks the owner if not.
     pub fn may(&self, who: &Who, name: &str, access: Access) -> Result<bool> {
         Ok(match who {

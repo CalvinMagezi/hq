@@ -357,8 +357,8 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
-    /// `host.credential_look` or `host.credential_take`: a login or key in a file of the owner's, on
-    /// its way to the Lockbox (`credential_move`). Only the built-in host can, and only a build that
+    /// `host.credential_look`, `_take`, `_clean` or `_sweep`: a login or key in a file of the owner's, on its way
+    /// to the Lockbox and out of the file (`credential_move`). Only the built-in host can, and only a build that
     /// knows them.
     fn credential(
         &self,
