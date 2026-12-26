@@ -2544,8 +2544,8 @@ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
 
 [[package]]
 name = "ekyuma-act"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
@@ -2559,8 +2559,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-connect"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "ekyuma-net",
  "httparse",
@@ -2571,8 +2571,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-core"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "serde",
  "serde_json",
@@ -2580,8 +2580,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-dom"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
@@ -2593,24 +2593,24 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-fixtures"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "ekyuma-connect",
 ]
 
 [[package]]
 name = "ekyuma-net"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "url",
 ]
 
 [[package]]
 name = "ekyuma-render"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2627,8 +2627,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-script"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "boa_engine",
  "ekyuma-dom",
@@ -2637,8 +2637,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-snapshot"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "ekyuma-dom",
  "ekyuma-net",
@@ -2647,8 +2647,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-tool"
-version = "0.1.7"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.7#ded98e07b009cf064b18b116b4b842f862595c41"
+version = "0.1.8"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.8#03b928a4f36c667a150ade50aa3ba1ff5635779c"
 dependencies = [
  "base64 0.22.1",
  "ekyuma-act",
@@ -4840,6 +4840,7 @@ name = "hq-backup"
 version = "0.9.2"
 dependencies = [
  "argon2",
+ "blake3",
  "chrono",
  "flate2",
  "hex",

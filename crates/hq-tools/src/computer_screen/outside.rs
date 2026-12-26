@@ -216,9 +216,9 @@ fn stop(who: &str, args: &Value) -> Value {
     let host = host_of(args);
     let seat = seat(args);
     let theirs = format!("{seat}/");
-    grants().retain(|(holder, held), _| {
-        holder != who || !(host.is_empty() || *held == seat || held.starts_with(&theirs))
-    });
+    let covered = |held: &str| host.is_empty() || held == seat || held.starts_with(&theirs);
+    grants().retain(|(holder, held), _| holder != who || !covered(held));
+    watch::forget(|holder, w| holder == who && covered(&w.id));
     json!({ "stopped": true })
 }
 
@@ -266,14 +266,13 @@ fn run_for(db: &Database, who: &str, args: &Value, dir: &Path) -> Result<Value> 
     let name = host_of(args);
     // An unknown computer is refused here, before anyone is asked about it.
     let target = Target::of(&name)?;
-    if action == "act"
-        && let Some(why) = held_off(&name)
-    {
+    if let Some(why) = held_off(&name) {
         bail!(why);
     }
     if let Some(wait) = permitted(db, who, &target, args)? {
         return Ok(wait);
     }
+    watch::note(who, &name_of(db, who, args), &seat(args), args);
     match action.as_str() {
         "look" => look(&target, args, dir),
         "read" => read(&target, args),

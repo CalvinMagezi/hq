@@ -283,8 +283,21 @@ impl Control {
             }
             slots.grant = Some((port, grant.web_token.clone()));
         }
+        self.start_standby(peer_key.clone());
         self.start_hub_watch(peer_key);
         Ok((port, grant.web_token))
+    }
+
+    /// Keeps a live copy of the shown hub's vault, in place of any already being kept. A hub that
+    /// does not list this phone in `bridge.standbys` says no, and nothing is copied.
+    fn start_standby(self: &Arc<Self>, peer: String) {
+        let me = self.clone();
+        let task = tokio::spawn(async move {
+            crate::commands::bridge_standby::keep(&me.bridge, peer).await;
+        });
+        if let Some(old) = self.slots.lock().unwrap().standby.replace(task) {
+            old.abort();
+        }
     }
 
     /// Closes the port that reaches the hub's web app.
@@ -297,6 +310,9 @@ impl Control {
             }
             if let Some(pull) = slots.warm.take() {
                 pull.abort();
+            }
+            if let Some(standby) = slots.standby.take() {
+                standby.abort();
             }
             (slots.follow.take(), slots.follow_ask.take())
         };

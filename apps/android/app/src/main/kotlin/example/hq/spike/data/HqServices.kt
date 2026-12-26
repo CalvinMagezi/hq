@@ -116,6 +116,13 @@ class HqServices private constructor(private val app: Context) {
     /** Counts the times something waiting on the owner moved: the socket said so, or it came back after missing what was said. */
     val inboxMoved: StateFlow<Int> = _inboxMoved
 
+    private val _screenMoved = MutableStateFlow(0)
+
+    /** Counts the times HQ said what is being done on a screen changed. */
+    val screenMoved: StateFlow<Int> = _screenMoved
+
+    fun screenChanged() = _screenMoved.update { it + 1 }
+
     /** What the last look at a down HQ found, kept so the state can be decided again each second without another probe. */
     private data class ProbeFacts(val alive: Boolean, val step: Int, val usualMs: Long?)
 

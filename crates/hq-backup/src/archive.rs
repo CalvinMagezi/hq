@@ -482,6 +482,32 @@ fn walk(
     Ok(())
 }
 
+/// What [`vault_files`] found.
+pub(crate) struct VaultFiles {
+    /// Each file's path in the vault, and where it is on the disk.
+    pub files: Vec<(String, PathBuf)>,
+    pub dirs: Vec<String>,
+}
+
+/// The files a backup of this vault would hold, and its folders, both relative to the vault and
+/// `/` separated. The database is left out. What a live copy on another machine carries too.
+pub(crate) fn vault_files(vault: &Path, db: &Path) -> Result<VaultFiles> {
+    let (mut found, mut dirs, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+    walk(
+        vault,
+        Path::new(""),
+        &Rules::new(vault, db),
+        &mut found,
+        &mut dirs,
+        &mut skipped,
+    )?;
+    let files = found
+        .into_iter()
+        .map(|f| (f.archive_path[VAULT_DIR.len() + 1..].to_string(), f.path))
+        .collect();
+    Ok(VaultFiles { files, dirs })
+}
+
 fn append_reader<W: Write, R: Read>(
     tar: &mut tar::Builder<W>,
     archive_path: &str,

@@ -831,3 +831,51 @@ fn a_slow_sign_in_is_not_called_refused() {
     assert_eq!(went["result"]["outcome"], "signed_in", "{went}");
     lanes.close(&json!({"lane": lane})).unwrap();
 }
+
+/// Our own engine tests a bad network too: nothing loads offline, data used is counted once the
+/// connection is back, and a run over its limit is marked.
+#[test]
+fn an_ekyuma_run_is_tested_offline_and_against_a_data_limit() {
+    let app = site(|_| html(&format!("<h1>orders</h1><p>{}</p>", "x".repeat(4_000))));
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "network": "offline", "data_limit_kb": 2}))
+        .unwrap();
+    assert_eq!(opened["network"], "offline", "{opened}");
+    let lane = opened["lane"].as_str().unwrap();
+    let gone = call(&lanes, lane, json!({"op": "open", "url": app}));
+    assert_eq!(gone["error"]["code"], "offline", "{gone}");
+    let back = call(&lanes, lane, json!({"op": "network", "network": "3g"}));
+    assert_eq!(back["ok"], true, "{back}");
+    let page = call(&lanes, lane, json!({"op": "open", "url": app}));
+    assert_eq!(page["ok"], true, "{page}");
+    assert!(page["result"]["data_kb"].as_u64() > Some(2), "{page}");
+    assert_eq!(page["result"]["over_data_limit"], true, "{page}");
+    let closed = lanes.close(&json!({"lane": lane})).unwrap();
+    assert_eq!(closed["over_data_limit"], true, "{closed}");
+}
+
+/// A limit alone is enough for our own engine to count.
+#[test]
+fn an_ekyuma_run_with_only_a_data_limit_counts_its_data() {
+    let app = site(|_| html("<h1>orders</h1>"));
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "data_limit_kb": 500}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    let page = call(&lanes, lane, json!({"op": "open", "url": app}));
+    assert!(page["result"]["data_kb"].is_u64(), "{page}");
+    assert!(page["result"]["over_data_limit"].is_null(), "{page}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}

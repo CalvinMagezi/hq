@@ -1,6 +1,11 @@
 [build]
 jobs = 4
 
+# The live standby copy (`hq_backup::mirror`) reads database pages through `sqlite_dbpage`, which
+# the bundled SQLite only has when it is built with this.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_DBPAGE_VTAB"
+
 # Windows (HQ Lite): link the C runtime statically so hq.exe does not need the Visual C++
 # redistributable, whose installer needs administrator rights.
 [target.'cfg(all(windows, target_env = "msvc"))']

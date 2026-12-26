@@ -16,3 +16,6 @@ that reads inside TLS, or the browser engine doing its own shaping.
 - `data_kb` counts HTTP and TLS bytes through the door, not TCP or radio overhead, so a phone's own
   meter will read higher.
 - Offline, slow and dropping runs have been tried only on Linux with a local site, not on a Mac.
+- An `ekyuma` run shapes its own network (see `docs/techdebt/network-limits.md` in the Ekyuma repo).
+  Its `data_kb` counts uncompressed HTTP without TLS, so the same pages give other numbers than on
+  Chromium, and one limit does not fit both.
