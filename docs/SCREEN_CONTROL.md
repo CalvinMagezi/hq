@@ -87,6 +87,34 @@ three or four tiny requests in twenty seconds, and a press showed on the page in
 second. Your link adds its own delay. Nothing has been measured on a Mac or a phone, where taking the
 picture is slower.
 
+## Copied text
+
+**Get copied text** on the Screen page shows what was last copied on a computer (Mac or Linux), with a button to copy it
+to the device you are holding. Use it for a code or a link you need on your phone. The other direction needs nothing: paste
+into the type box. It is yours alone: HQ's chat has no way to read it, and it is refused while HQ is using a screen. Passwords
+you copied are copied text too.
+
+## Unlocking a Mac
+
+A locked Mac can be opened from the Screen page with **Unlock**, once you have stored its password on it. On the Mac itself,
+in Terminal:
+
+    hq host screen-password
+
+It asks for the password twice without showing it. `hq host screen-password forget` removes it.
+
+What this means:
+
+- The password is kept in that Mac's Keychain. It is not sent to HQ, your phone or anyone, and no command prints it. Another
+  program asking the Keychain for it gets a prompt on the Mac.
+- It is typed only while macOS says the screen is locked, and only when you tap Unlock. HQ's chat cannot do it.
+- **Anyone who can open your Screen page can unlock the Mac.** Protect HQ's web link and your phone accordingly.
+- A sleeping Mac cannot be reached. While a password is stored and the Mac is plugged in, HQ keeps it from sleeping by
+  itself; the screen still turns off and locks. On battery, or with the lid closed, it sleeps as usual.
+- After a restart, someone has to log in at the Mac once first.
+- After two tries that do not open it, HQ stops until you store the password again, so the account is not locked by retries.
+- Not yet tried on a real Mac. macOS could refuse typing on its lock screen; if it does, Unlock says it did not work.
+
 ## By name
 
 On a Mac, on an Android phone and on the phone HQ runs on, HQ can read what is on the screen as names (buttons, links, fields

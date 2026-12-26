@@ -393,6 +393,25 @@ impl Screen for Mac {
         Ok(())
     }
 
+    fn can_copy(&self) -> bool {
+        true
+    }
+
+    fn copied(&mut self) -> Result<String, Fail> {
+        // Without a locale, `pbpaste` garbles anything that is not plain English.
+        let out = Command::new("/usr/bin/pbpaste")
+            .env("LC_CTYPE", "UTF-8")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|_| failed("read what was copied"))?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn lock(&mut self) -> Option<&'static dyn crate::unlock::Lock> {
+        Some(&crate::mac_lock::MacLock)
+    }
+
     fn wake(&mut self) {
         static LAST: AtomicU64 = AtomicU64::new(0);
         let now = std::time::SystemTime::now()

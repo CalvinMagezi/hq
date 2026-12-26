@@ -1,4 +1,4 @@
-//! See and control the screen of the computer this runs on. The host answers four methods with
+//! See and control the screen of the computer this runs on. The host answers these methods with
 //! it, for the owner's Screen page and for HQ's own chat:
 //!
 //! - `screen.status`: which displays there are, and what is missing to look or to act.
@@ -6,6 +6,9 @@
 //!   `etag` it already has gets `unchanged` and no picture, so a still screen costs nothing.
 //! - `screen.ui`: what is on the display by name (buttons, links, fields, words), where the
 //!   platform can say (macOS, Android).
+//! - `screen.clipboard`: what was last copied there, for the owner to take to their own device.
+//! - `screen.unlock`: types the password the owner stored on a Mac into its lock screen
+//!   (`unlock`). `screen.unlock_set` and `screen.unlock_forget` are local only.
 //! - `screen.act`: move, click, drag, scroll, type and press keys, or press and fill by name.
 //!   Places are fractions of the picture (0 to 1), so a caller never has to know the screen's real
 //!   size. A call not marked `owner` stops when the person moves the pointer (`takeover`).
@@ -23,11 +26,14 @@ mod phone_ui;
 mod picture;
 mod run;
 mod takeover;
+mod unlock;
 
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
 mod mac_ax;
+#[cfg(target_os = "macos")]
+mod mac_lock;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -90,6 +96,20 @@ pub(crate) trait Screen {
     }
     /// Keeps the display on while somebody is looking at it.
     fn wake(&mut self) {}
+    /// The text last copied. Screens whose clipboard HQ cannot read say so.
+    fn copied(&mut self) -> Result<String, Fail> {
+        Err((
+            "unsupported",
+            "HQ cannot read what was copied on this kind of device".into(),
+        ))
+    }
+    fn can_copy(&self) -> bool {
+        false
+    }
+    /// The lock of this computer, where HQ can open it with a stored password.
+    fn lock(&mut self) -> Option<&'static dyn unlock::Lock> {
+        None
+    }
     /// What is on the display by name. Screens that cannot tell say so.
     fn elements(&mut self, _display: &Display) -> Result<Vec<Element>, Fail> {
         Err((
@@ -140,6 +160,12 @@ fn open() -> Result<run::Unsupported, Fail> {
 
 /// One call at a time, so two callers never interleave their clicks and keys.
 static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Keeps a computer that can be unlocked from afar reachable. The host calls it as it starts.
+pub fn hold_reachable() {
+    #[cfg(target_os = "macos")]
+    mac_lock::hold_reachable();
+}
 
 /// Answers a `screen.*` method.
 pub fn call(method: &str, params: &Value) -> Result<Value, Fail> {

@@ -18,6 +18,10 @@ chat only, one owner card per computer). Keep it out of the MCP registry.
   them refuses instead of acting on its own screen. `hq-host/src/screen_phone.rs` finds `adb` and
   keeps HQ out of some apps unless the call is marked `owner`, which only the web routes do.
 - Test against a real X server: `xvfb-run -a -s -noreset cargo test -p hq-screen -- --ignored`.
+- `screen.clipboard` and `screen.unlock` are the owner's alone: they need `owner`, the web routes are refused while
+  HQ drives, and HQ's chat tool never calls them. `screen.unlock_set` and `screen.unlock_forget` are not in the gate, so
+  a password is stored only on the machine itself. `unlock.rs` types it only while the system says the screen is locked
+  and stops after two failures; `mac_lock.rs` keeps it in the Keychain. Never return, log or echo it.
 - The live view (`live.rs`): a `screen.look` with `patches` answers with the squares that changed since `since`,
   and `wait_ms` holds it until something does. The last pictures sent are kept in memory for a minute to compare
   with. The wait must stay well under `SCREEN_CALL_TIMEOUT`, and it never holds `TURN`.

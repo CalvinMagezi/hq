@@ -1,13 +1,18 @@
 //! The methods, over whichever [`Screen`] this computer has.
 
+use std::sync::atomic::AtomicU32;
 use std::time::Instant;
 
 use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::action::{self, Action, Button, Key, Modifier, Place};
-use crate::{Display, Element, Fail, Named, Screen, elements, live, picture};
+use crate::{Display, Element, Fail, Named, Screen, elements, live, picture, unlock};
 
+/// Longest copied text sent to the owner.
+const MAX_COPIED_CHARS: usize = 20_000;
+/// Wrong unlocks in a row, for as long as the host runs.
+static STRIKES: AtomicU32 = AtomicU32::new(0);
 /// Steps a drag takes between where it starts and ends, so an app sees it move.
 const DRAG_STEPS: i32 = 12;
 
@@ -17,8 +22,30 @@ pub(crate) fn call(screen: &mut dyn Screen, method: &str, params: &Value) -> Res
         "screen.look" => look(screen, params),
         "screen.act" => act(screen, params),
         "screen.ui" => ui(screen, params),
+        "screen.clipboard" => owner(params).and_then(|()| clipboard(screen)),
+        "screen.unlock" => owner(params).and_then(|()| unlock::unlock(screen, &STRIKES)),
+        "screen.unlock_set" => unlock::store(screen, params, &STRIKES),
+        "screen.unlock_forget" => unlock::forget(screen),
         other => Err(("unknown_method", format!("no method {other:?}"))),
     }
+}
+
+/// Only the owner's own request: what was copied may be a password, and unlocking is theirs alone.
+fn owner(params: &Value) -> Result<(), Fail> {
+    if params.get("owner").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    Err((
+        "owner_only",
+        "only the owner can do that, not while HQ is using a screen".into(),
+    ))
+}
+
+fn clipboard(screen: &mut dyn Screen) -> Result<Value, Fail> {
+    let text = screen.copied()?;
+    let cut = text.chars().count() > MAX_COPIED_CHARS;
+    let text: String = text.chars().take(MAX_COPIED_CHARS).collect();
+    Ok(json!({ "text": text, "cut": cut }))
 }
 
 fn status(screen: &mut dyn Screen) -> Result<Value, Fail> {
@@ -34,6 +61,8 @@ fn status(screen: &mut dyn Screen) -> Result<Value, Fail> {
         "can_look": can_look,
         "can_act": can_act,
         "missing": missing,
+        "can_copy": screen.can_copy(),
+        "unlock": screen.lock().is_some_and(|lock| lock.is_set()),
     }))
 }
 
