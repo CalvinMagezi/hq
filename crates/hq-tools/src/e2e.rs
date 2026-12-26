@@ -778,10 +778,11 @@ fn picture(ask: Ask, computer: &str, args: &Value) -> Result<Value> {
 }
 
 /// The lines of a look that two engines should agree on: no reference codes (each engine mints its
-/// own) and no header lines about the page's address or how the engine hides things.
+/// own), no header lines about the page's address or how the engine hides things, and nothing our
+/// engine lists as `hidden`, which a real browser leaves out.
 fn comparable(look: &str) -> Vec<String> {
     look.lines()
-        .filter(|l| !l.starts_with("page ") && !l.starts_with("visibility:"))
+        .filter(|l| !l.starts_with("page ") && !l.starts_with("visibility:") && !marked_hidden(l))
         .map(|l| {
             let mut out = String::new();
             let mut rest = l;
@@ -803,6 +804,14 @@ fn comparable(look: &str) -> Vec<String> {
             out.trim_end().to_string()
         })
         .collect()
+}
+
+/// Whether a line carries the `hidden` mark. Marks come after the quoted name and value and before a
+/// link's address, so a page that writes the word in its own text is not taken for one.
+fn marked_hidden(line: &str) -> bool {
+    let marks = line.rsplit('"').next().unwrap_or("");
+    let marks = marks.split(" -> ").next().unwrap_or("");
+    marks.split_whitespace().any(|w| w == "hidden")
 }
 
 /// Lines in `a` with no partner in `b`, each partner used once.
