@@ -21,6 +21,11 @@ mod params;
 pub mod sign_in;
 mod wire;
 
+/// A value as an MCP header carries it, for another transport that writes them.
+pub fn header_text(value: &str) -> String {
+    wire::encoded(value)
+}
+
 use wire::{Fault, Wire};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);

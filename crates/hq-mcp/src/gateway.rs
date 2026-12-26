@@ -472,7 +472,7 @@ pub fn session_scope_instructions() -> String {
 pub fn server_instructions(registry: &ToolRegistry) -> String {
     let mut instructions = String::with_capacity(2048);
     instructions.push_str(&format!(
-        "Agent-HQ: {} tools behind two calls.\n\
+        "Agent-HQ: {} tools behind a small gateway.\n\
          - `hq_call(tool, args)` runs a tool by name.\n\
          - `hq_discover(category?, query?)` lists categories; a category or query lists tools; a tool's exact name gives its schema and usage notes.\n\n",
         registry.len(),

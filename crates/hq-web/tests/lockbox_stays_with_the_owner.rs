@@ -316,3 +316,21 @@ fn no_tool_or_agent_names_the_owners_screen() {
         );
     }
 }
+
+/// "Sign in" on a login types it with no model asking, so only the owner's screen starts one.
+#[test]
+fn only_the_owners_screen_signs_in_from_the_lockbox() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    rust_files(&crates, &mut files);
+    let found: Vec<String> = files
+        .iter()
+        .filter(|p| !is_test(p))
+        .filter(|p| {
+            let text = std::fs::read_to_string(p).unwrap();
+            text.contains("owner_sign_in::begin") || text.contains("owner_sign_in::{")
+        })
+        .map(|p| p.strip_prefix(&crates).unwrap().display().to_string())
+        .collect();
+    assert_eq!(found, ["hq-web/src/lockbox_sign_in_api.rs"]);
+}

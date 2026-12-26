@@ -1,6 +1,7 @@
 //! MCP over HTTP (JSON-RPC 2.0 Streamable HTTP transport).
 
 use crate::WsState;
+use crate::mcp_modern::{self, Era, OLDER_VERSIONS, Reply};
 use axum::Json;
 use axum::extract::State;
 use serde_json::{Value, json};
@@ -13,10 +14,6 @@ const TASKS_KEY_ENV: &str = "AGENTHQ_TASKS_API_KEY";
 /// Env var holding the notes-scoped key: the read profile plus note writes and task work.
 const NOTES_KEY_ENV: &str = "AGENTHQ_NOTES_API_KEY";
 const PRESENCE_KEY_ENV: &str = "AGENTHQ_PRESENCE_API_KEY";
-/// Protocol versions HQ answers with, newest first. A client asking for one of these gets it
-/// back; any other request gets the newest.
-const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-
 pub(crate) fn rpc_ok(id: Value, result: Value) -> Json<Value> {
     Json(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
@@ -26,7 +23,8 @@ pub(crate) fn rpc_err(id: Value, code: i64, message: impl Into<String>) -> Json<
 }
 
 /// MCP over HTTP handler.
-/// Handles initialize, tools/list, and tools/call.
+/// Handles initialize, server/discover, tools/list, tools/call and tasks/*, in the 2026-07-28
+/// protocol and the older ones (`crate::mcp_modern`).
 /// Auth: set AGENTHQ_API_KEY (full access) and/or AGENTHQ_SPARK_API_KEY
 /// (read-only allowlist) and/or AGENTHQ_TASKS_API_KEY (reads plus task writes,
 /// no session tools) and/or AGENTHQ_HANDOFF_API_KEY (reads plus task writes
@@ -60,7 +58,7 @@ struct Door {
 }
 
 async fn respond(
-    state: &WsState,
+    state: &Arc<WsState>,
     headers: &axum::http::HeaderMap,
     body: Value,
     keys: &McpKeys,
@@ -93,12 +91,12 @@ fn unauthorized(
 
 /// A notification has no response in JSON-RPC, and clients such as Codex fail the connection on a body
 /// for one. A refusal is still returned so an unauthorized client learns why.
-fn answer(is_notification: bool, reply: Json<Value>) -> axum::response::Response {
+fn answer(is_notification: bool, reply: Reply) -> axum::response::Response {
     use axum::response::IntoResponse;
-    if is_notification && reply.0.get("error").is_none() {
+    if is_notification && reply.body.0.get("error").is_none() {
         return axum::http::StatusCode::ACCEPTED.into_response();
     }
-    reply.into_response()
+    (reply.status, reply.body).into_response()
 }
 
 /// The configured keys, one per scope.
@@ -184,12 +182,12 @@ impl McpKeys {
 }
 
 async fn handle_mcp(
-    state: &WsState,
+    state: &Arc<WsState>,
     headers: &axum::http::HeaderMap,
     body: Value,
     keys: &McpKeys,
     door: Door,
-) -> Result<Json<Value>, Json<Value>> {
+) -> Result<Reply, Json<Value>> {
     let id = body.get("id").cloned().unwrap_or(Value::Null);
     let secret = crate::auth::presented_secret(headers);
     // A paired device's own key (minted at pairing) has the owner's full scope, whether or not
@@ -302,13 +300,41 @@ async fn handle_mcp(
 
     let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("");
     tracing::debug!(method = %method, "mcp_http: handling json-rpc method");
+    // Read after the caller is known, so an unknown one still gets the 401 that starts a sign-in.
+    let older_only = state
+        .hq_config
+        .as_ref()
+        .is_some_and(|c| c.mcp_connector.older_protocol_only);
+    let era = match mcp_modern::era(headers, &body, older_only) {
+        Ok(era) => era,
+        Err(refused) => return Ok(refused),
+    };
+    let current = matches!(era, Era::Current { .. });
+    let tasks = matches!(era, Era::Current { tasks: true });
 
-    Ok(match method {
+    let reply = match method {
         "initialize" => rpc_ok(
             id,
             initialize_result(state.registry.as_deref(), allowed, &body),
         ),
-        "ping" => rpc_ok(id, json!({})),
+        // Only an approval a connector call waits on becomes a task, so only a grant is offered
+        // them.
+        "server/discover" if current => rpc_ok(
+            id,
+            mcp_modern::discover_result(
+                instructions(state.registry.as_deref(), allowed),
+                grant.is_some(),
+            ),
+        ),
+        "tasks/get" | "tasks/update" | "tasks/cancel" if current => {
+            if !tasks {
+                return Ok(mcp_modern::tasks_not_declared(&id));
+            }
+            crate::oauth::guard::task_request(state, id, method, &body, grant.as_ref(), &actor)
+                .await
+        }
+        // The current protocol has no ping.
+        "ping" if !current => rpc_ok(id, json!({})),
         // Every notification is acknowledged with an empty 202: clients such as Codex drop
         // the connection on a body, and newer protocol versions send `notifications/cancelled`.
         m if m.starts_with("notifications/") => rpc_ok(id, json!({})),
@@ -325,7 +351,8 @@ async fn handle_mcp(
         }
         "tools/call" => match &grant {
             Some(g) => {
-                crate::oauth::guard::connector_call(state, id, &body, allowed, g, &actor).await
+                crate::oauth::guard::connector_call(state, id, &body, allowed, g, &actor, tasks)
+                    .await
             }
             None => {
                 // A proven session is also marked as spawned, so it can never start more.
@@ -363,9 +390,14 @@ async fn handle_mcp(
         hq_tools::google::lend::METHOD => {
             crate::lockbox_pass::answer(state, id, &body, &actor).await
         }
-        // Load-bearing: claude.ai probes `server/discover` first and falls back to
-        // `initialize` only on this error.
+        // Load-bearing: a client of an older protocol, or one told we only speak those, probes
+        // `server/discover` first and falls back to `initialize` only on this error.
         _ => rpc_err(id, -32601, "Method not found"),
+    };
+    Ok(if current {
+        mcp_modern::finish(method, reply)
+    } else {
+        reply.into()
     })
 }
 
@@ -484,7 +516,9 @@ fn grant_for_secret(state: &WsState, secret: &str) -> Option<hq_db::mcp_connecto
 }
 
 /// A grant's scope as a gateway allowlist; `None` is the full registry.
-fn grant_allowlist(scope: hq_db::mcp_connector::GrantScope) -> Option<&'static [&'static str]> {
+pub(crate) fn grant_allowlist(
+    scope: hq_db::mcp_connector::GrantScope,
+) -> Option<&'static [&'static str]> {
     use hq_db::mcp_connector::GrantScope;
     match scope {
         GrantScope::Full => None,
@@ -581,9 +615,7 @@ pub(crate) async fn call_tool(
     }
 }
 
-/// The `initialize` result. Read-only (Spark) callers see only their allowlist
-/// through hq_discover, so they get no catalog; the key is omitted rather than
-/// null because strict clients (the TS SDK's optional string) reject null.
+/// The `initialize` result.
 fn initialize_result(
     registry: Option<&hq_tool_api::registry::ToolRegistry>,
     allowed: Option<&[&str]>,
@@ -594,31 +626,41 @@ fn initialize_result(
         "capabilities": {"tools": {}},
         "serverInfo": {"name": "agent-hq", "version": env!("CARGO_PKG_VERSION")}
     });
-    match (registry, allowed) {
-        (Some(registry), None) => {
-            result["instructions"] = hq_mcp::gateway::server_instructions(registry).into();
-        }
-        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::tasks_allowlist() => {
-            result["instructions"] = hq_mcp::gateway::tasks_scope_instructions().into();
-        }
-        (Some(_), Some(allowed)) if hq_mcp::gateway::is_notes_like(Some(allowed)) => {
-            result["instructions"] = hq_mcp::gateway::notes_scope_instructions().into();
-        }
-        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::session_allowlist() => {
-            result["instructions"] = hq_mcp::gateway::session_scope_instructions().into();
-        }
-        _ => {}
+    if let Some(text) = instructions(registry, allowed) {
+        result["instructions"] = text.into();
     }
     result
+}
+
+/// What a connection is told about the server. Read-only (Spark) callers see only their allowlist
+/// through hq_discover, so they get no catalog; the key is omitted rather than null because strict
+/// clients (the TS SDK's optional string) reject null.
+fn instructions(
+    registry: Option<&hq_tool_api::registry::ToolRegistry>,
+    allowed: Option<&[&str]>,
+) -> Option<String> {
+    match (registry, allowed) {
+        (Some(registry), None) => Some(hq_mcp::gateway::server_instructions(registry)),
+        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::tasks_allowlist() => {
+            Some(hq_mcp::gateway::tasks_scope_instructions())
+        }
+        (Some(_), Some(allowed)) if hq_mcp::gateway::is_notes_like(Some(allowed)) => {
+            Some(hq_mcp::gateway::notes_scope_instructions())
+        }
+        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::session_allowlist() => {
+            Some(hq_mcp::gateway::session_scope_instructions())
+        }
+        _ => None,
+    }
 }
 
 /// The version a client asked for in `initialize`, when HQ speaks it, else the newest.
 fn negotiated_version(request: &Value) -> &'static str {
     let asked = request["params"]["protocolVersion"].as_str().unwrap_or("");
-    PROTOCOL_VERSIONS
+    OLDER_VERSIONS
         .iter()
         .find(|v| **v == asked)
-        .unwrap_or(&PROTOCOL_VERSIONS[0])
+        .unwrap_or(&OLDER_VERSIONS[0])
 }
 
 /// A paired peer with a device key, as a hub's setup leaves it. Returns the key.
@@ -662,7 +704,7 @@ mod tests {
     #[tokio::test]
     async fn a_notification_gets_an_empty_202_and_a_request_or_a_refusal_gets_its_body() {
         let ok = rpc_ok(Value::Null, json!({}));
-        let accepted = answer(true, ok);
+        let accepted = answer(true, ok.into());
         assert_eq!(accepted.status(), axum::http::StatusCode::ACCEPTED);
         assert!(
             axum::body::to_bytes(accepted.into_body(), usize::MAX)
@@ -671,9 +713,9 @@ mod tests {
                 .is_empty()
         );
 
-        let answered = answer(false, rpc_ok(json!(1), json!({"tools": []})));
+        let answered = answer(false, rpc_ok(json!(1), json!({"tools": []})).into());
         assert_eq!(answered.status(), axum::http::StatusCode::OK);
-        let refused = answer(true, rpc_err(Value::Null, -32001, "Unauthorized"));
+        let refused = answer(true, rpc_err(Value::Null, -32001, "Unauthorized").into());
         let bytes = axum::body::to_bytes(refused.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -714,11 +756,11 @@ mod tests {
     #[test]
     fn initialize_answers_the_version_asked_for_or_the_newest() {
         let ask = |v: &str| json!({"params": {"protocolVersion": v}});
-        for v in PROTOCOL_VERSIONS {
+        for v in OLDER_VERSIONS {
             assert_eq!(negotiated_version(&ask(v)), *v);
         }
-        assert_eq!(negotiated_version(&ask("2099-01-01")), PROTOCOL_VERSIONS[0]);
-        assert_eq!(negotiated_version(&json!({})), PROTOCOL_VERSIONS[0]);
+        assert_eq!(negotiated_version(&ask("2099-01-01")), OLDER_VERSIONS[0]);
+        assert_eq!(negotiated_version(&json!({})), OLDER_VERSIONS[0]);
         assert_eq!(
             initialize_result(None, None, &ask("2025-11-25"))["protocolVersion"],
             "2025-11-25"
@@ -950,37 +992,147 @@ mod tests {
         assert_eq!(res["error"]["code"], -32601, "{res}");
     }
 
-    /// Probed 2026-12-17 with Claude Code 2.1.352 and OpenCode 1.19.6 against a real `hq web`: Claude
-    /// Code opens with `server/discover` carrying the 2026-07-28 `_meta`, takes the -32601 as "not
-    /// that spec" and initializes on 2025-11-25; OpenCode initializes on 2025-11-25 at once. Both
-    /// then list tools. A client of the stateless 2026-07-28 spec skips `initialize` and lists
-    /// directly with `_meta` on the request: that must work, and a 2026 version asked for in
-    /// `initialize` is answered with the newest version HQ speaks, not an error.
-    #[tokio::test]
-    async fn the_probe_current_clients_send_still_connects_and_a_stateless_list_works() {
-        let app = app();
-        let meta = json!({"_meta": {
+    /// A request as a 2026-07-28 client sends it: the version and capabilities in `_meta`, the
+    /// version, method and name mirrored in headers.
+    async fn current(app: &axum::Router, key: Option<&str>, mut body: Value) -> (u16, Value) {
+        body["params"]["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.352"},
-            "io.modelcontextprotocol/clientCapabilities": {"roots": {"listChanged": true}}
-        }});
-        let discover = json!({"jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": meta});
-        let res = rpc(&app, Some(FULL), discover).await;
-        assert_eq!(res["error"]["code"], -32601, "{res}");
-        assert_eq!(res["id"], "server-discover-probe-1", "{res}");
+            "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.358"},
+            "io.modelcontextprotocol/clientCapabilities": {}
+        });
+        let method = body["method"].as_str().unwrap().to_string();
+        let mut req = Request::post("/mcp")
+            .header("content-type", "application/json")
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", &method);
+        if let Some(name) = body["params"]["name"].as_str() {
+            req = req.header("mcp-name", name);
+        }
+        if let Some(key) = key {
+            req = req.header("authorization", format!("Bearer {key}"));
+        }
+        let res = app
+            .clone()
+            .oneshot(req.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let status = res.status().as_u16();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
 
-        let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": meta});
-        let res = rpc(&app, Some(FULL), list).await;
+    fn ask(method: &str) -> Value {
+        json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": {}})
+    }
+
+    #[tokio::test]
+    async fn a_current_client_discovers_lists_and_calls_without_initialize() {
+        let app = app();
+        let (status, res) = current(&app, Some(FULL), ask("server/discover")).await;
+        assert_eq!(status, 200, "{res}");
+        let result = &res["result"];
+        assert_eq!(result["resultType"], "complete");
+        assert_eq!(result["supportedVersions"][0], "2026-07-28");
+        assert_eq!(result["capabilities"]["tools"], json!({}));
+        assert!(
+            result["capabilities"].get("extensions").is_none(),
+            "tasks are for connector grants: {res}"
+        );
+        assert!(result["instructions"].is_string());
+        assert_eq!(result["cacheScope"], "private");
+
+        let (status, res) = current(&app, Some(FULL), ask("tools/list")).await;
+        assert_eq!(status, 200);
+        assert_eq!(res["result"]["tools"].as_array().map(Vec::len), Some(4));
+        assert!(res["result"]["ttlMs"].is_u64(), "{res}");
+
+        let mut body = ask("tools/call");
+        body["params"] = json!({"name": "hq_call", "arguments": {"tool": "vault_search"}});
+        let (status, res) = current(&app, Some(FULL), body).await;
+        assert_eq!(status, 200);
+        assert_eq!(res["result"]["resultType"], "complete", "{res}");
+        assert!(
+            res["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("vault_search")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_current_client_without_a_key_is_challenged_before_anything_else() {
+        let app = app();
+        let (status, res) = current(&app, None, ask("server/discover")).await;
+        assert_eq!(status, 401, "{res}");
+    }
+
+    #[tokio::test]
+    async fn the_current_protocol_has_no_ping_and_no_task_for_a_client_that_did_not_ask() {
+        let app = app();
+        for method in ["ping", "subscriptions/listen", "events/list"] {
+            let (status, res) = current(&app, Some(FULL), ask(method)).await;
+            assert_eq!(
+                (status, &res["error"]["code"]),
+                (404, &json!(-32601)),
+                "{method}"
+            );
+        }
+        let mut body = ask("tasks/get");
+        body["params"]["taskId"] = "task_1".into();
+        let (status, res) = current(&app, Some(FULL), body).await;
+        // `Mcp-Name` is missing, which is checked first.
         assert_eq!(
-            res["result"]["tools"].as_array().map(Vec::len),
-            Some(4),
+            (status, &res["error"]["code"]),
+            (400, &json!(-32020)),
             "{res}"
         );
+    }
 
+    /// The client HQ uses for another HQ (`remote_mcp`), against this server over a real socket.
+    #[tokio::test]
+    async fn hqs_own_client_speaks_the_current_protocol_to_it() {
+        let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let saw = seen.clone();
+        let app = app().layer(axum::middleware::from_fn(
+            move |req: Request<Body>, next: axum::middleware::Next| {
+                let method = req.headers().get("mcp-method");
+                if let Some(method) = method.and_then(|m| m.to_str().ok()) {
+                    saw.lock().unwrap().push(method.to_string());
+                }
+                next.run(req)
+            },
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let server = hq_core::config::RemoteMcpServer {
+            name: "hub".into(),
+            url,
+            api_key: Some(FULL.into()),
+            live_user_turn_only: true,
+        };
+        let args = json!({"tool": "vault_search", "args": {}});
+        let out = hq_tools_web::remote_mcp::call_named_server(&server, "hq_call", args)
+            .await
+            .unwrap();
+        assert!(out.to_string().contains("vault_search"), "{out}");
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|m| m == "tools/call"), "{seen:?}");
+    }
+
+    /// Claude Code 2.1.352 opened with `server/discover` carrying the 2026-07-28 `_meta` and no
+    /// older handshake. A client that asks for 2026-07-28 in `initialize` is answered with the
+    /// newest version that handshake speaks, not an error.
+    #[tokio::test]
+    async fn initialize_still_works_for_a_client_that_asks_for_the_current_version() {
+        let app = app();
         let init = json!({"jsonrpc": "2.0", "id": 3, "method": "initialize",
                           "params": {"protocolVersion": "2026-07-28", "capabilities": {}}});
         let res = rpc(&app, Some(FULL), init).await;
         assert_eq!(res["result"]["protocolVersion"], "2025-11-25", "{res}");
+        assert!(res["result"].get("resultType").is_none(), "{res}");
     }
 
     #[tokio::test]

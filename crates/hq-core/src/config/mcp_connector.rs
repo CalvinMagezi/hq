@@ -28,6 +28,11 @@ pub struct McpConnectorConfig {
     /// bytes (`hq edge`) instead of an ingress that ends TLS for it.
     #[serde(default)]
     pub tls: ConnectorTlsConfig,
+
+    /// Answer `/mcp` only in the protocols before 2026-07-28, for a client the current one
+    /// breaks. It applies to every `/mcp` client, with the connector on or off.
+    #[serde(default)]
+    pub older_protocol_only: bool,
 }
 
 /// Lets HQ end TLS itself for the connector's public name and get its certificate through

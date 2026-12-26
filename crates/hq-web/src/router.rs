@@ -935,6 +935,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     }
 
     let lockbox = google_connect_api::routes(lockbox_api::routes(Router::new()));
+    let lockbox = lockbox_sign_in_api::routes(lockbox);
     let finance = finance_api::routes(tool_connect_api::routes(lockbox));
     let router = device_actions_api::routes(oauth::routes(finance, &state));
     let router = watcher_api::routes(router);

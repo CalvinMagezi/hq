@@ -1,11 +1,12 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useId, useRef, useState, type FormEvent } from 'react'
 import { Sheet } from '~/components/ui/Sheet'
 import { unixToMs } from '~/lib/connectorApi'
-import { isGoogle, isLogin, isTool, loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type Lockbox, type LockboxItem, type LockboxPermission, type NewKey, type BeginGoogle, type BeginTool } from '~/lib/lockboxApi'
+import { isGoogle, isLogin, isTool, loginNameFrom, nameFrom, siteName, sitesFrom, signInGoing, whoName, type Lockbox, type LockboxItem, type LockboxPermission, type NewKey, type BeginGoogle, type BeginTool, type BrowserChoice } from '~/lib/lockboxApi'
 import { dateByAge } from '~/lib/time'
 import { t } from '~/strings'
 import { ConnectGoogle } from './ConnectGoogle'
 import { ConnectTool } from './ConnectTool'
+import { LockboxSignIn, type SignInShown } from './LockboxSignIn'
 
 // Shapes to copy, the same in every language.
 const SITE_EXAMPLE = 'api.example.com'
@@ -140,11 +141,16 @@ export interface LockboxViewProps {
   onTool: (again: string | null) => void
   onBeginTool: BeginTool
   onFinishTool: (address: string) => void
+  /** The login whose "Sign in" was pressed, and how that stands. */
+  signIn?: SignInShown | null
+  onSignIn: (name: string, where?: BrowserChoice) => void
+  onAnswerSignIn: (card: string, yes: boolean) => void
+  onCloseSignIn: () => void
   nowMs?: number
 }
 
 /** Settings > Lockbox: what is in it and where each key may go, who else may use it, and what used it. */
-export function LockboxView({ box, busy, canChange, error, adding, onAdding, onAdd, onRemove, onSwitch, onShut, onDisallow, onImport, google, onGoogle, onBeginGoogle, onFinishGoogle, tool, onTool, onBeginTool, onFinishTool, nowMs = Date.now() }: LockboxViewProps) {
+export function LockboxView({ box, busy, canChange, error, adding, onAdding, onAdd, onRemove, onSwitch, onShut, onDisallow, onImport, google, onGoogle, onBeginGoogle, onFinishGoogle, tool, onTool, onBeginTool, onFinishTool, signIn = null, onSignIn, onAnswerSignIn, onCloseSignIn, nowMs = Date.now() }: LockboxViewProps) {
   const [removing, setRemoving] = useState<string | null>(null)
   const [find, setFind] = useState('')
   const picker = useRef<HTMLInputElement>(null)
@@ -156,8 +162,11 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
   const labelOf = (name: string) => box.items.find((i) => i.name === name)?.label ?? name
   const longList = logins.length > LOGINS_SHOWN
   const more = Math.max(0, found.length - LOGINS_SHOWN)
+  // One sign-in at a time: the button waits while another is being looked for or asked about.
+  const signing = signIn !== null && signIn.error === null && (signIn.run === null || signInGoing(signIn.run))
   const row = (i: LockboxItem) => (
-    <div className="a-li" key={i.name} data-testid="lockbox-item">
+    <Fragment key={i.name}>
+    <div className="a-li" data-testid="lockbox-item">
       <div className="a-li-main">
         <b>{i.label}</b>
         {whose(i) !== '' && <span>{whose(i)}</span>}
@@ -171,6 +180,11 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
         </>
       ) : (
         <>
+          {isLogin(i) && i.on && !box.shut && !box.trouble && (
+            <button type="button" className="a-btn quiet" disabled={off || signing} aria-label={t('lockbox_sign_in_one', { name: i.label })} onClick={() => onSignIn(i.name)}>
+              {t('lockbox_sign_in')}
+            </button>
+          )}
           {isGoogle(i) && <button type="button" className="a-btn quiet" disabled={off} onClick={() => onGoogle(i.name)}>{t('lockbox_google_again')}</button>}
           {isTool(i) && <button type="button" className="a-btn quiet" disabled={off} onClick={() => onTool(i.name)}>{t('lockbox_google_again')}</button>}
           <button type="button" className="a-btn quiet" disabled={off} onClick={() => onSwitch(i.name, !i.on)}>{i.on ? t('lockbox_switch_off') : t('lockbox_switch_on')}</button>
@@ -178,6 +192,10 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
         </>
       )}
     </div>
+    {signIn?.name === i.name && (
+      <LockboxSignIn shown={signIn} busy={off} onAnswer={onAnswerSignIn} onChoose={(where) => onSignIn(i.name, where)} onClose={onCloseSignIn} />
+    )}
+    </Fragment>
   )
   return (
     <div className="flex flex-col gap-4">

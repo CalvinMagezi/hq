@@ -958,6 +958,7 @@ impl HqTool for BrowserTool {
 mod from_lockbox;
 mod helper;
 pub use helper::HelperBrowserTool;
+pub mod owner_sign_in;
 
 #[cfg(test)]
 mod tests;

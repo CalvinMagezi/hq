@@ -861,6 +861,72 @@
     return { ok: true, role: roleOf(el) || "control", name: nameOf(el) };
   }
 
+  // ---- Finding a sign-in form, for the owner's own "Sign in" button ---------------------------
+
+  const LOGIN_BUTTON = /^\s*(log ?in|sign ?in|continue|next|submit)\s*$/i;
+  const LOGIN_PAGE = /log[-_ ]?in|sign[-_ ]?in|auth|session/i;
+
+  const declares = (el, token) =>
+    (el.getAttribute?.("autocomplete") || "").toLowerCase().split(/\s+/).includes(token);
+
+  function typeable(el) {
+    return !el.disabled && !el.readOnly && visible(el);
+  }
+
+  function takesUsername(el) {
+    if (el.tagName !== "INPUT" || !USERNAME_TYPES.has((el.type || "text").toLowerCase())) return false;
+    return !credentialFieldReason(el);
+  }
+
+  // The button that sends the form, or null: the owner presses a doubtful one. One named like a
+  // payment or a deletion is never offered.
+  function submitFor(field) {
+    const all = [...document.querySelectorAll("button, input")];
+    const sends = (c) =>
+      SUBMIT_TYPES.has((c.getAttribute("type") || (c.tagName === "BUTTON" ? "submit" : "")).toLowerCase());
+    const usable = (c) => typeable(c) && !RISKY_NAME.test(nameOf(c));
+    const own = field.form ? all.filter((c) => c.form === field.form && sends(c) && usable(c)) : [];
+    if (own.length) return own.find((c) => LOGIN_BUTTON.test(nameOf(c))) ?? own[0];
+    const named = all.filter((c) => usable(c) && LOGIN_BUTTON.test(nameOf(c)) && c.form === field.form);
+    return named.length === 1 ? named[0] : null;
+  }
+
+  // Which boxes of this frame take a saved login, as refs. Read from what the page declares, and
+  // nothing the page wrote goes back. `secret_fill` checks each box again before it types.
+  function loginForm(msg) {
+    const allow = Array.isArray(msg.allow) ? msg.allow : [];
+    if (!allow.includes(location.origin) || isHqApp()) return { ok: true };
+    const inputs = [...document.querySelectorAll("input")].filter(typeable);
+    const passwords = inputs.filter(isPassword);
+    // Two passwords, or a new one, is a sign-up or a password change.
+    if (passwords.length > 1 || passwords.some((el) => declares(el, "new-password"))) {
+      return { ok: true, problem: "not_a_sign_in" };
+    }
+    const password = passwords[0] ?? null;
+    let username = null;
+    if (password) {
+      const before = inputs
+        .slice(0, inputs.indexOf(password))
+        .filter((el) => takesUsername(el) && el.form === password.form);
+      username = before.find((el) => declares(el, "username") || declares(el, "email")) ?? before.at(-1) ?? null;
+    } else {
+      // A first step that asks only for the account name. A lone email box can as well be a
+      // newsletter, so it must say it is for signing in.
+      const fields = inputs.filter(takesUsername);
+      const said = fields.filter((el) => declares(el, "username"));
+      const onLoginPage = LOGIN_PAGE.test(location.pathname)
+        ? fields.filter((el) => (el.type || "").toLowerCase() === "email" || declares(el, "email"))
+        : [];
+      const found = said.length ? said : onLoginPage;
+      username = found.length === 1 ? found[0] : null;
+    }
+    const field = password ?? username;
+    if (!field) return { ok: true };
+    const submit = submitFor(field);
+    const ref = (el) => (el ? refOf(el, "").slice(1, -1) : undefined);
+    return { ok: true, username: ref(username), password: ref(password), submit: ref(submit) };
+  }
+
   function liveText() {
     return [...document.querySelectorAll(LIVE_SELECTOR)]
       .filter(visible)
@@ -974,6 +1040,7 @@
     secret_fill: secretFill,
     secret_clear: secretClear,
     describe,
+    login_form: loginForm,
     act_begin: actBegin,
     act_end: actEnd,
     resource_errors: resourceErrors,

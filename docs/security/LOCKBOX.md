@@ -270,6 +270,19 @@ out of whatever the page hands back.
 - A login saved on one computer with `hq browser login add` still works there. The Lockbox's comes first
   when both have the name.
 
+**"Sign in on Chrome".** Each website login that is on has this button on the owner's Lockbox screen (web and
+desktop). No model takes part (`browser/owner_sign_in.rs`). HQ finds the open tab on the login's site, or opens
+one, asks the extension where the sign-in boxes are (`login_form`, which returns codes and nothing the page
+wrote), and makes the same `fill_secret` call a chat would. So the same card, signed yes, eight hours, site
+check and link rule apply. With Skip permissions on it asks nothing, as for HQ's own chat.
+
+- It types nothing on a page with a new-password box or two password boxes.
+- It never presses a button named like a payment or a deletion. When no button is plainly the one, the owner
+  presses it.
+- When a site asks for the account name first, the password goes in on the next page under the same yes.
+- With more than one Chrome that could be meant, it asks which.
+- Only the owner's screen can start it (`hq-web/src/lockbox_sign_in_api.rs`).
+
 ## Travelling to another computer
 
 The Lockbox stays on one device. A website login leaves it only inside the one call that has another

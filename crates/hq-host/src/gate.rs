@@ -104,6 +104,7 @@ const ALLOWED: &[&str] = &[
     "browser.challenge",
     "browser.logins",
     "browser.describe",
+    "browser.login_form",
     "browser.profiles",
     "browser.tabs",
     "browser.focus",
