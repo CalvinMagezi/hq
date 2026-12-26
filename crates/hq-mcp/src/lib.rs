@@ -5,6 +5,7 @@ mod egress;
 mod fit;
 pub mod gateway;
 mod ledger;
+pub mod reach;
 pub mod registry;
 mod run_steps;
 pub mod server;

@@ -22,7 +22,7 @@ const LINUX_UNITS: &[(&str, &str)] = &[
 /// A server's HQ, installed for the whole machine. Seen here, restarted only by an administrator.
 const LINUX_SYSTEM_UNIT: (&str, &str) = ("daemon", "hq.service");
 
-const BY_HAND: &str = "the helper host was started by hand, so nothing would start it again";
+const BY_HAND: &str = "the helper host was started by hand and cannot replace itself, so nothing would start it again";
 
 /// One installed service.
 pub(super) struct Found {
@@ -157,21 +157,29 @@ pub(super) fn host_is_managed(env: &Env, found: &[Found]) -> bool {
         .any(|f| f.id == "host" && f.pid == Some(env.self_pid))
 }
 
-fn why_not(env: &Env, found: &[Found], service: &Found) -> String {
+/// Why `service` cannot be restarted, or nothing. `reloads` is for a host no service manager
+/// runs: one that can become the build on disk by itself needs nothing to start it again.
+fn why_not(env: &Env, found: &[Found], service: &Found, reloads: bool) -> String {
     if service.system {
         return "it runs as a system service, so only an administrator on the computer can restart it".into();
     }
-    if service.id == "host" && !host_is_managed(env, found) {
-        return "the helper host answering now was not started by its service manager, so nothing would start it again".into();
+    if service.id == "host" && !host_is_managed(env, found) && !reloads {
+        return "the helper host answering now was not started by its service manager and cannot replace itself, so nothing would start it again".into();
     }
     String::new()
 }
 
-pub(super) fn view(env: &Env, found: &[Found]) -> Vec<Service> {
+/// Asked only of a host no service manager runs: it runs the file on disk to find out.
+fn reloads_by_hand(env: &Env, machine: &dyn Machine, found: &[Found]) -> bool {
+    !host_is_managed(env, found) && machine.host_reloads()
+}
+
+pub(super) fn view(env: &Env, machine: &dyn Machine, found: &[Found]) -> Vec<Service> {
+    let reloads = reloads_by_hand(env, machine, found);
     let mut out: Vec<Service> = found
         .iter()
         .map(|f| {
-            let why_not = why_not(env, found, f);
+            let why_not = why_not(env, found, f, reloads);
             Service {
                 id: f.id.into(),
                 // This host is answering, so it runs, whatever the service manager thinks.
@@ -187,8 +195,12 @@ pub(super) fn view(env: &Env, found: &[Found]) -> Vec<Service> {
             Service {
                 id: "host".into(),
                 running: true,
-                can_restart: false,
-                why_not: BY_HAND.into(),
+                can_restart: reloads,
+                why_not: if reloads {
+                    String::new()
+                } else {
+                    BY_HAND.into()
+                },
             },
         );
     }
@@ -202,7 +214,15 @@ pub(super) fn restart(
     id: &str,
     even_if_busy: bool,
 ) -> OpResult {
+    let reloads = id == "host" && reloads_by_hand(env, machine, found);
     let Some(service) = found.iter().find(|f| f.id == id) else {
+        if reloads {
+            if let Some(why) = busy_refusal(env, even_if_busy) {
+                return result(id, Outcome::Skipped, why);
+            }
+            machine.restart_host();
+            return result(id, Outcome::Scheduled, "");
+        }
         let why = if id == "host" {
             BY_HAND
         } else {
@@ -210,7 +230,7 @@ pub(super) fn restart(
         };
         return result(id, Outcome::Skipped, why);
     };
-    let why = why_not(env, found, service);
+    let why = why_not(env, found, service, reloads);
     if !why.is_empty() {
         return result(id, Outcome::Skipped, why);
     }

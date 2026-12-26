@@ -163,6 +163,12 @@ enum Command {
         id: String,
         allow: bool,
     },
+    /// Let a paired device keep a live copy of this HQ, or stop (`bridge_follow.rs`, service
+    /// `hub-replica`). Takes effect when the bridge restarts.
+    StandbyAllow {
+        id: String,
+        allow: bool,
+    },
     /// Let a paired device ask how this one is (battery, storage, memory, heat, network), or stop
     /// (`bridge_follow.rs`, service `device-facts`). Takes effect when the bridge restarts.
     FactsAllow {
@@ -447,6 +453,7 @@ impl Control {
             Command::ConnectorRevoke { id } => self.connector_revoke(id).await,
             Command::ConnectorOff => self.connector_off().await,
             Command::FollowAllow { id, allow } => self.follow_allow(id, allow).await,
+            Command::StandbyAllow { id, allow } => self.standby_allow(id, allow).await,
             Command::FactsAllow { id, allow } => self.facts_allow(id, allow).await,
             Command::AppsAllow { id, allow } => self.apps_allow(id, allow).await,
             Command::FollowRequest { id, wait_secs } => self.follow_request(id, wait_secs),
@@ -767,6 +774,12 @@ impl Control {
     async fn peers(&self) {
         let db = self.bridge.db().clone();
         let rows = tokio::task::spawn_blocking(move || peers::list(&db, false)).await;
+        // Read each time: the app's switch for it must show what the file says.
+        let standbys = hq_core::config::HqConfig::load_from_path(&self.provision.config)
+            .unwrap_or_default()
+            .bridge
+            .standbys;
+        let keeps_copy = |id: &str| standbys.iter().any(|s| s.trim().eq_ignore_ascii_case(id));
         match rows {
             Ok(Ok(rows)) => {
                 let list: Vec<Value> = rows
@@ -776,6 +789,7 @@ impl Control {
                             "id": p.id, "name": printable(&p.label, SHOWN_CHARS),
                             "paired_at": p.paired_at, "last_seen_at": p.last_seen_at,
                             "revoked_at": p.revoked_at, "quantum_safe": p.quantum_safe,
+                            "keeps_copy": keeps_copy(&p.id),
                         })
                     })
                     .collect();
@@ -1785,6 +1799,43 @@ mod tests {
         }
         phone.send(json!({"cmd": "follow_stop"})).await;
         assert_eq!(phone.until("follow_stopped").await["was_open"], false);
+    }
+
+    #[tokio::test]
+    async fn the_owner_lets_a_paired_device_keep_a_copy_and_stops_it() {
+        let mut host = Side::new("desk").await;
+        let mut phone = Side::new("phone").await;
+        let stranger = iroh::SecretKey::generate().public().to_string();
+        host.send(json!({"cmd": "standby_allow", "id": stranger, "allow": true}))
+            .await;
+        assert_eq!(host.until("error").await["cmd"], "standby_allow");
+
+        host.send(json!({"cmd": "open"})).await;
+        let link = host.until("ticket").await["link"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        phone.send(json!({"cmd": "join", "link": link})).await;
+        let digits = phone.until("digits").await;
+        let id = host.until("request").await["joiner"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        host.send(json!({"cmd": "digits", "value": digits["value"]}))
+            .await;
+        host.until("ticket_closed").await;
+
+        for allow in [true, false] {
+            host.send(json!({"cmd": "standby_allow", "id": id, "allow": allow}))
+                .await;
+            let done = host.until("standby_allowed").await;
+            assert_eq!(
+                (done["allow"].clone(), done["restart"].clone()),
+                (json!(allow), json!(true))
+            );
+            host.send(json!({"cmd": "peers"})).await;
+            assert_eq!(host.until("peers").await["peers"][0]["keeps_copy"], allow);
+        }
     }
 
     // ---- the planned move of HQ

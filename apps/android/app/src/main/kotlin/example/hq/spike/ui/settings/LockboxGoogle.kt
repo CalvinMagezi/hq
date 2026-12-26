@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -27,6 +26,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.GoogleSignIn
+import example.hq.spike.data.LockboxAccess
+import example.hq.spike.data.LockboxWho
 import example.hq.spike.ui.firstrun.PlainField
 import example.hq.spike.ui.firstrun.SecretField
 import example.hq.spike.ui.helpers.OutlineButton
@@ -45,68 +46,72 @@ internal fun openWeb(context: Context, url: String) {
 }
 
 /**
- * Signing in to Google with the owner's own client. Google opens in the browser. When HQ runs on this phone the browser
- * comes back by itself; from another device the owner pastes the address it stopped at.
+ * Signing in to Google with the owner's own client: asked for once, and kept for the next account. Google opens in the
+ * browser, and the Lockbox notices by itself when it is done. [again] is the sign-in to renew, empty for a new one.
  */
 @Composable
-internal fun ConnectGoogle(again: String, hasClient: Boolean, busy: Boolean, actions: LockboxActions, onClose: () -> Unit) {
+internal fun ConnectGoogle(s: SheetScope, again: String) {
     val scope = rememberCoroutineScope()
+    val hasClient = s.box.items.any { it.isGoogle }
     var clientId by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(false) }
     var save by remember { mutableStateOf(true) }
+    var otherClient by remember { mutableStateOf(!hasClient) }
     var waiting by remember { mutableStateOf(false) }
-    var address by remember { mutableStateOf("") }
+    var picks by remember { mutableStateOf<Map<LockboxWho, LockboxAccess>>(emptyMap()) }
+    val needsSecret = LockboxFacts.needsClientSecret(clientId)
+    val ready = if (clientId.isBlank()) hasClient else !needsSecret || secret.isNotBlank()
+    val google = stringResource(R.string.lockbox_pick_google)
+    val close = { s.onSheet(null) }
     SecretEntryGuard(clientId.isNotEmpty() || secret.isNotEmpty())
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("google-form"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (waiting) {
-            Text(stringResource(R.string.lockbox_google_waiting), style = HqType.BodySm, color = Mts.Ink)
-            PlainField(stringResource(R.string.lockbox_google_paste), address, "", !busy, fieldModifier = Modifier.testTag("google-address")) { address = it }
-            SignInButtons("google-go", busy, onClose, stringResource(R.string.lockbox_google_paste_done), address.isNotBlank()) {
-                scope.launch { if (actions.onFinishGoogle(address.trim())) onClose() }
-            }
-            return@Column
-        }
-        Text(stringResource(R.string.lockbox_google_body), style = HqType.BodySm, color = Mts.InkMuted)
-        PlainField(stringResource(R.string.lockbox_google_client), clientId, CLIENT_EXAMPLE, !busy, fieldModifier = Modifier.testTag("google-client")) { clientId = it }
-        Text(stringResource(if (hasClient) R.string.lockbox_google_client_kept else R.string.lockbox_google_client_hint), style = HqType.Caption, color = Mts.InkMuted)
-        val needsSecret = LockboxFacts.needsClientSecret(clientId)
-        if (needsSecret) {
-            val said = stringResource(R.string.lockbox_google_secret)
-            SecretField(
-                label = said, value = secret, hint = "", show = shown, enabled = !busy, fieldModifier = Modifier.testTag("google-secret"),
-                showLabel = stringResource(R.string.secret_request_show, said), hideLabel = stringResource(R.string.secret_request_hide, said),
-                onShow = { shown = !shown }, onChange = { secret = it },
-            )
-        }
-        Text(stringResource(R.string.lockbox_google_reach), style = HqType.BodySmBold, color = Mts.Ink)
-        for ((value, words) in listOf(true to R.string.lockbox_google_save, false to R.string.lockbox_google_read)) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = value == save, enabled = !busy, role = Role.RadioButton) { save = value },
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(stringResource(words), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f))
-                if (value == save) Icon(HqIcons.Check, null, Modifier.size(18.dp), tint = Mts.BrandGreen)
-            }
-        }
-        val ready = if (clientId.isBlank()) hasClient else !needsSecret || secret.isNotBlank()
-        SignInButtons("google-go", busy, onClose, stringResource(R.string.lockbox_google_go), ready) {
-            val s = GoogleSignIn(again, clientId.trim(), secret.trim(), save)
+    LockboxSheetFrame(stringResource(R.string.lockbox_google), "google-form", s.error, close, mark = { ToolMark(google) }, buttons = {
+        if (waiting) OutlineButton(stringResource(R.string.spend_cancel), Modifier.fillMaxWidth(), enabled = !s.busy, onClick = close)
+        else PrimaryButton(stringResource(R.string.lockbox_google_go), Modifier.fillMaxWidth().testTag("google-go"), enabled = ready && !s.busy, busy = s.busy) {
+            val signIn = GoogleSignIn(again, clientId.trim(), secret.trim(), save, if (again.isEmpty()) LockboxLevels.chosen(s.box.callers, picks, key = false) else emptyList())
             scope.launch {
-                if (actions.onGoogle(s)) {
+                if (s.actions.onGoogle(signIn)) {
                     clientId = ""
                     secret = ""
                     waiting = true
                 }
             }
         }
+    }) {
+        if (waiting) {
+            Waiting(s, stringResource(R.string.lockbox_google_waiting), stringResource(R.string.lockbox_google_go), "google") { s.actions.onFinishGoogle(it) }
+            return@LockboxSheetFrame
+        }
+        Said(stringResource(R.string.lockbox_google_body))
+        if (otherClient) {
+            PlainField(stringResource(R.string.lockbox_google_client), clientId, CLIENT_EXAMPLE, !s.busy, fieldModifier = Modifier.testTag("google-client")) { clientId = it }
+            Said(stringResource(if (hasClient) R.string.lockbox_google_client_kept else R.string.lockbox_google_client_hint))
+        }
+        if (needsSecret) {
+            val said = stringResource(R.string.lockbox_google_secret)
+            SecretField(
+                label = said, value = secret, hint = "", show = shown, enabled = !s.busy, fieldModifier = Modifier.testTag("google-secret"),
+                showLabel = stringResource(R.string.secret_request_show, said), hideLabel = stringResource(R.string.secret_request_hide, said),
+                onShow = { shown = !shown }, onChange = { secret = it },
+            )
+        }
+        Head(stringResource(R.string.lockbox_google_reach))
+        Lines(listOf(true to R.string.lockbox_google_save, false to R.string.lockbox_google_read), framed = true) { (value, words) ->
+            Radio(stringResource(words), value == save, !s.busy) { save = value }
+        }
+        if (!otherClient) OutlineButton(stringResource(R.string.lockbox_google_other_client), Modifier.fillMaxWidth(), enabled = !s.busy) { otherClient = true }
+        if (again.isEmpty()) LockboxPick(s.box.callers, google, key = false, picks, !s.busy) { picks = it }
     }
 }
 
+/** One of a few ways, in a frame of [Lines]. */
 @Composable
-internal fun SignInButtons(tag: String, busy: Boolean, onClose: () -> Unit, go: String, ready: Boolean, onGo: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlineButton(stringResource(R.string.spend_cancel), enabled = !busy, onClick = onClose)
-        PrimaryButton(go, Modifier.testTag(tag), enabled = ready && !busy, busy = busy) { onGo() }
+internal fun Radio(words: String, on: Boolean, enabled: Boolean, onPick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = on, enabled = enabled, role = Role.RadioButton, onClick = onPick).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(words, style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f))
+        if (on) Icon(HqIcons.Check, null, Modifier.size(18.dp), tint = Mts.BrandGreen)
     }
 }

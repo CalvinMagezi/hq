@@ -3,6 +3,7 @@
 
 use super::{Call, Stop, stored_text};
 use crate::WsState;
+use hq_mcp::reach::Reach;
 use hq_tool_api::registry::ToolRegistry;
 use hq_tools::run_steps::{self, Step};
 
@@ -12,7 +13,9 @@ pub(super) fn refusal(
     state: &WsState,
     registry: &ToolRegistry,
     call: &Call,
+    actor: &str,
     allowed: Option<&[&str]>,
+    reach: &Reach,
 ) -> Option<Stop> {
     if call.tool != run_steps::TOOL {
         return None;
@@ -24,11 +27,14 @@ pub(super) fn refusal(
         if hq_tool_api::aliases::alias_for(tool).is_some() {
             return Some(format!("step {n}: use the tool's current name, not {tool}"));
         }
-        if allowed.is_some_and(|a| !a.contains(&tool.as_str())) {
+        if !reach.has(allowed, tool) {
             return Some(format!("step {n}: this connection does not have {tool}"));
         }
         if !hq_mcp::gateway::needs_owner_confirmation(registry, tool, args) {
             return None;
+        }
+        if let Some(why) = hq_mcp::reach::too_far(&state.db, actor, tool, args) {
+            return Some(format!("step {n}: {why}"));
         }
         let one = Call {
             tool: tool.clone(),

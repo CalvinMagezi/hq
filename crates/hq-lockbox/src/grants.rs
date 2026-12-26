@@ -1,5 +1,5 @@
 //! Who may use what. HQ itself needs no line here: an item the owner put in and left on is for HQ
-//! to use. Everybody else (a helper, an outside agent, another device) needs one.
+//! to use. Everybody else (a helper, an outside agent, another device) needs one, or is asked about.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,10 +12,26 @@ pub enum Who {
     Hq,
     /// The owner, at a terminal or in Settings.
     Owner,
-    /// A coding helper or outside agent, by the name the owner knows it by.
+    /// An outside agent, by the name the owner knows it by. A permission for one kind of helper on one
+    /// computer is kept as this too.
     Agent(String),
+    /// All coding helpers together: what holds for a helper with no permission of its own.
+    Helpers,
+    /// A coding helper that asks. Never kept: see [`Who::kept`].
+    #[serde(skip)]
+    Helper(String),
     /// Another of the owner's devices.
     Device(String),
+}
+
+impl Who {
+    /// How a permission for this caller is written down.
+    pub(crate) fn kept(self) -> Self {
+        match self {
+            Who::Helper(n) => Who::Agent(n),
+            other => other,
+        }
+    }
 }
 
 impl std::fmt::Display for Who {
@@ -23,19 +39,28 @@ impl std::fmt::Display for Who {
         match self {
             Who::Hq => f.write_str("HQ"),
             Who::Owner => f.write_str("the owner"),
-            Who::Agent(n) | Who::Device(n) => f.write_str(n),
+            Who::Helpers => f.write_str("coding helpers"),
+            Who::Agent(n) | Who::Helper(n) | Who::Device(n) => f.write_str(n),
         }
     }
 }
 
+/// How far somebody may go with an item, least first. A program older than a level cannot read the list
+/// that holds it, and then lets nobody but HQ and the owner in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
+    /// The owner shut them out: nothing opens and nobody is asked.
+    Off,
+    /// Look, change nothing.
     Read,
+    /// Also save what stays with the owner.
     Change,
+    /// Also send, share and delete, each time with the owner's yes to exactly that.
+    Act,
 }
 
-/// One permission. It lasts until the owner takes it back, or until `until`.
+/// What the owner said about one caller and one item. It lasts until they change it, or until `until`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
     pub who: Who,
@@ -46,11 +71,15 @@ pub struct Grant {
     pub until: Option<i64>,
 }
 
-impl Grant {
-    pub fn covers(&self, who: &Who, item: &str, access: Access, now: i64) -> bool {
-        self.who == *who
-            && self.item == item
-            && self.access >= access
-            && self.until.is_none_or(|u| now < u)
-    }
+/// What `grants` say about `who` and `item`: a helper's own line first, then the one for all helpers.
+pub fn standing<'a>(grants: &'a [Grant], who: &Who, item: &str, now: i64) -> Option<&'a Grant> {
+    let line = |who: &Who| {
+        grants
+            .iter()
+            .find(|g| g.who == *who && g.item == item && g.until.is_none_or(|u| now < u))
+    };
+    line(&who.clone().kept()).or_else(|| match who {
+        Who::Helper(_) => line(&Who::Helpers),
+        _ => None,
+    })
 }

@@ -115,7 +115,7 @@ async fn what_google_gives_becomes_one_item() {
     let meta = lockbox.meta("mine").unwrap();
     assert!(is_google(&meta));
     assert_eq!(meta.label, "Google, owner@example.com");
-    assert_eq!(accounts(&lockbox).len(), 1);
+    assert_eq!(accounts(&lockbox, |_| true).len(), 1);
     // Signing in again keeps one item, and its old pass is not used.
     seed_pass("mine", meta.updated_at, "planted-old");
     keep(
@@ -124,7 +124,7 @@ async fn what_google_gives_becomes_one_item() {
         &answer(Some("planted-refresh-2")),
     )
     .unwrap();
-    assert_eq!(accounts(&lockbox).len(), 1);
+    assert_eq!(accounts(&lockbox, |_| true).len(), 1);
     let updated = lockbox.meta("mine").unwrap().updated_at;
     assert!(passes().get("mine", updated).is_none());
     assert_eq!(Client::of_item(&lockbox, "mine").unwrap().id, ID);

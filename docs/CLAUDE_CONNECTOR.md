@@ -174,8 +174,9 @@ The access level you approve maps onto the gateway's existing scopes:
 
 On top of the scope:
 
-- **Your approval for high-risk calls.** Mail and other Google Workspace calls, remote MCP
-  accounts, messages into your chat or an agent's mailbox, config changes, pairing a machine,
+- **Your approval for high-risk calls.** Mail and other Google Workspace calls, a connected
+  tool that sends, shares or deletes (only where you let this app act: `docs/security/LOCKBOX.md`,
+  "Levels"), messages into your chat or an agent's mailbox, config changes, pairing a machine,
   reading or typing into a terminal pane, locking down a host, self-update, skill, slash-command
   and agent-definition edits, deleting a task, file reads and writes outside the vault (file
   edits, folder listings, git diffs, status and logs, exports to a path, convert and OCR),

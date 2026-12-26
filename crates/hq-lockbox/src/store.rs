@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{LockboxError, Result};
-use crate::grants::{Access, Grant, Who};
+use crate::grants::{Access, Grant, Who, standing};
 use crate::import::{Found, name_for};
 use crate::item::{Kind, Meta, NewItem, Secret, SendAs, check_name, field};
 use crate::keys::{Cached, KeySource, MasterKey, private_dir, write_private};
@@ -411,13 +411,15 @@ impl Lockbox {
     pub fn may(&self, who: &Who, name: &str, access: Access) -> Result<bool> {
         Ok(match who {
             Who::Hq | Who::Owner => true,
-            Who::Agent(_) | Who::Device(_) => {
-                let now = self.now();
-                self.grants()?
-                    .iter()
-                    .any(|g| g.covers(who, name, access, now))
-            }
+            _ => self
+                .standing(who, name)?
+                .is_some_and(|g| g.access != Access::Off && g.access >= access),
         })
+    }
+
+    /// What the owner said about `who` and this item, if anything.
+    pub fn standing(&self, who: &Who, name: &str) -> Result<Option<Grant>> {
+        Ok(standing(&self.grants()?, who, name, self.now()).cloned())
     }
 
     fn recorded(&self, name: &str, who: &Who, what: &str, found: Result<Opened>) -> Result<Opened> {
@@ -446,10 +448,8 @@ impl Lockbox {
         }
         let allowed = match (who, needs) {
             (Who::Hq | Who::Owner, _) | (_, None) => true,
-            (Who::Agent(_) | Who::Device(_), Some(access)) => self
-                .read_grants(&key)?
-                .iter()
-                .any(|g| g.covers(who, name, access, self.now())),
+            (_, Some(access)) => standing(&self.read_grants(&key)?, who, name, self.now())
+                .is_some_and(|g| g.access != Access::Off && g.access >= access),
         };
         if !allowed {
             return Err(LockboxError::NotAllowed {
@@ -498,6 +498,7 @@ impl Lockbox {
     pub fn allow(&self, who: Who, item: &str, access: Access, until: Option<i64>) -> Result<()> {
         let _lock = self.lock()?;
         self.meta(item)?;
+        let who = who.kept();
         let grant = Grant {
             who: who.clone(),
             item: item.into(),
@@ -509,12 +510,17 @@ impl Lockbox {
             g.retain(|g| !(g.who == grant.who && g.item == grant.item));
             g.push(grant);
         })?;
-        self.note(&who, item, "allowed by the owner", true)
+        let said = match access {
+            Access::Off => "shut out by the owner",
+            _ => "allowed by the owner",
+        };
+        self.note(&who, item, said, true)
     }
 
     /// The owner takes it back. Returns whether there was one.
     pub fn disallow(&self, who: &Who, item: &str) -> Result<bool> {
         let _lock = self.lock()?;
+        let who = &who.clone().kept();
         let mut found = false;
         self.edit_grants(&self.key()?, |g| {
             let before = g.len();

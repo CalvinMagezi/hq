@@ -778,6 +778,19 @@ A build from before this needs one reinstall and one restart; `host_update check
 If your own loop restarts the host when it exits, `HQ_HOST_SUPERVISED=1` tells the host so, and it
 then leaves the way back to the loop.
 
+Under Termux's PRoot (`proot-distro`), use the loop. It ends everything inside when its first
+program exits, the guard included, so a host started as that program has no way back from a crash.
+With the loop, the shell is the first program and the host can die and start again:
+
+```sh
+proot-distro login ubuntu --user hq -- bash -c \
+  "while true; do HQ_HOST_SUPERVISED=1 hq host serve --allow-unsandboxed; sleep 5; done"
+```
+
+HQ can restart a host started by hand too (`host_fix` `restart_service` `host`, or `hq host reload`
+on the machine). The host becomes the build on disk in place, so a new file installed over it takes
+over with nothing to start it again.
+
 Without a sandbox program such a computer also needs `--allow-unsandboxed`, and a helper there
 starts only with `sandbox: "none"`: approved in HQ's own chat, or from your connector once you list
 the computer in `agent_host.unsandboxed.trusted_hosts` (see "Starting a helper unsandboxed" in
@@ -1071,7 +1084,7 @@ stop after a time budget, so a very large folder shows "at least". The first rel
 
 **A change (`host.ops_apply`) always asks.** `restart_service`, `stop_process`, `sleep` and `restart_computer` are in the always-ask class: the card names the computer and says in plain words what happens and what it costs, bound to the exact arguments (`_hq_native_host_fix`). A helper, a team, a connector and a turn with nobody to ask cannot ask at all. The host works its list out again and acts only on what is still on it. `host.ops_apply` is a fenced method, so a stale hub is refused, and a locked-down host refuses it.
 
-- **Restarting a service.** The other services restart two seconds after the reply, so a restart of the bridge does not cut off its own answer. The host restarts itself only when its service manager started it, and only when no helper is working or waiting, unless the card says it cuts them off. A host started by hand, and a system service that needs an administrator, are reported and left.
+- **Restarting a service.** The other services restart two seconds after the reply, so a restart of the bridge does not cut off its own answer. The host restarts itself by becoming the build on disk, and only when no helper is working or waiting, unless the card says it cuts them off. One that no service manager runs does so only when that build can take over from it. Otherwise it, like a system service that needs an administrator, is reported and left.
 - **Stopping a process.** Ids are `<name>:<pid>:<start>`, so a number that was reused since the look matches nothing. It gets `SIGTERM`, then `SIGKILL` after three seconds.
 - **Restarting the computer.** A Mac with FileVault on, or without automatic login, stops at the login screen where HQ cannot reach it. So does a Linux machine with an encrypted disk or without lingering. The restart is refused there unless the call says `ok_if_it_stays_off`, and then the card says so.
 

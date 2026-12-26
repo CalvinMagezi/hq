@@ -10,7 +10,8 @@ use hq_db::Database;
 use hq_lockbox::{Access, Lockbox, Who};
 use zeroize::Zeroizing;
 
-use super::{pick, sign_in};
+use super::{pick, pick_of, sign_in};
+use crate::lockbox::door::levels::Theirs;
 use crate::lockbox::door::{self, Answer};
 
 /// The JSON-RPC method on the MCP address that answers with one. Not a tool.
@@ -38,7 +39,8 @@ pub async fn to_caller(
     account: &str,
 ) -> Result<Lent> {
     let who = door::caller(db, Some(actor))?;
-    let item = pick(lockbox, account)?;
+    let theirs = Theirs::of_actor(db, lockbox, Some(actor), false)?;
+    let item = pick_of(lockbox, account, &theirs)?;
     match door::ask(db, lockbox, &who, &item, Access::Read)? {
         Answer::Waiting => Ok(Lent::Waiting),
         Answer::No => Ok(Lent::Declined),

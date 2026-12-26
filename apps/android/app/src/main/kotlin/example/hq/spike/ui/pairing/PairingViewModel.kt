@@ -61,6 +61,8 @@ data class PairingUi(
     val moveStep: String? = null,
     /** When the live copy this take-over would use was last current. Null: it uses a backup, which needs the words. */
     val liveCopyAtMs: Long? = null,
+    /** The device the owner is about to let keep a copy of this HQ, while the question is up. */
+    val copyAsk: BridgePeer? = null,
 )
 
 /** A try that changed nothing leaves the dialog open with the reason in it; anything later closes it and says so on the screen. */
@@ -339,6 +341,17 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun letItShow(peer: BridgePeer, allow: Boolean) {
         val sent = BridgeSupervisor.allowFollower(peer.id, allow)
         if (!sent) mutableUi.update { it.copy(line = PairingWords.FOLLOW_NOT_SENT, lineIsError = true) }
+    }
+
+    /** Asks before a device may keep a copy: it can open the copy without the backup words. */
+    fun askKeepCopy(peer: BridgePeer?) = mutableUi.update { it.copy(copyAsk = peer) }
+
+    /** Let [peer] keep a live copy of this HQ, or stop letting it. */
+    fun letItKeepCopy(peer: BridgePeer, allow: Boolean) {
+        val sent = BridgeSupervisor.allowStandby(peer.id, allow)
+        mutableUi.update {
+            if (sent) it.copy(copyAsk = null) else it.copy(copyAsk = null, line = PairingWords.FOLLOW_NOT_SENT, lineIsError = true)
+        }
     }
 
     /** Let [peer] ask how this phone is (battery, storage, memory, heat, network), or stop letting it. */

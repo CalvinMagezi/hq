@@ -27,7 +27,7 @@ mod seal;
 mod store;
 
 pub use error::{LockboxError, Result};
-pub use grants::{Access, Grant, Who};
+pub use grants::{Access, Grant, Who, standing};
 pub use import::{Export, Found, LeftOut, read_export};
 pub use item::{Kind, Meta, NewItem, Secret, SendAs, check_name, field};
 pub use keys::{FileKey, KeySource, MasterKey, NoKey, OnceKey};
