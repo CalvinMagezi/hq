@@ -1,0 +1,1 @@
+**Testers that act like people.** Give `e2e` or `test_browser` a goal and what the app shows once it is met: HQ counts where the app got in the way, checks the result itself, and walks the way that worked again with no model.

@@ -327,8 +327,36 @@ async function resolve(reference) {
   return loc.first();
 }
 
+// What a reader of the page can tell: roles, names, states and what fields hold, without the marks
+// that a press alone moves. Read only to see whether an action changed anything, and never sent.
+// The `ai` form, because the other one forgets the reference codes of the last look.
+const shape = () => page.locator('body').ariaSnapshot({ mode: 'ai', timeout: 3000 })
+  .then((t) => t.replace(/ \[(ref=\w+|active|cursor=pointer)\]/g, ''))
+  .catch(() => null);
+
+// The actions that should show something. A fill always does, and `back` moves.
+const SHOULD_SHOW = new Set(['click', 'submit', 'check', 'select', 'press']);
+
+// Whether the page reads differently than `was`, and how long after `since` that was first seen. A
+// late answer is waited for, longer on a slow link: a part of the app may still be on its way. A
+// page between two addresses cannot be read, so it is asked again. `changed` is null when the page
+// could not be read.
+async function changedSince(was, since) {
+  const limit = slowed() ? 8000 : 3000;
+  for (;;) {
+    const now = was === null ? null : await shape();
+    const ms = Date.now() - since;
+    if (was === null) return { changed: null, ms };
+    if (now !== null && now !== was) return { changed: true, ms };
+    if (ms >= limit) return { changed: now === null ? null : false, ms };
+    await page.waitForTimeout(400);
+  }
+}
+
 async function doAct(a) {
   const before = page.url();
+  const was = SHOULD_SHOW.has(a.type) ? await shape() : null;
+  const since = Date.now();
   switch (a.type) {
     case 'back':
       await page.goBack({ waitUntil: 'domcontentloaded', timeout: slowed() ? 30000 : 10000 }).catch((e) => {
@@ -387,6 +415,9 @@ async function doAct(a) {
     default:
       throw new Refusal('bad_request', 'unknown action type');
   }
+  // Watched while the network settles: timed afterwards, a page that answered at once would read
+  // as slow for as long as anything else was still loading.
+  const answer = SHOULD_SHOW.has(a.type) ? changedSince(was, since).catch(() => ({ changed: null, ms: 0 })) : null;
   await afterAction();
   onList();
   // The browser's own error page: the action was taken, and the page it led to never arrived.
@@ -394,7 +425,21 @@ async function doAct(a) {
     if (link.offline) throw new Refusal('offline', 'the run is offline and the app kept no copy of the page that action leads to');
     throw new Refusal('no_answer', 'the page that action leads to did not load: the connection failed or nothing answers there');
   }
-  return withStopped({ navigated: page.url() !== before, status: lastStatus, url: redact(page.url()), data_kb: dataKb() });
+  const result = { navigated: page.url() !== before, status: lastStatus, url: redact(page.url()), data_kb: dataKb() };
+  if (answer) {
+    let seen = await answer;
+    if (result.navigated && seen.changed !== true) seen = { changed: true, ms: Date.now() - since };
+    // Something that arrived after the watch gave up, but before the network went quiet.
+    if (seen.changed === false) {
+      const now = await shape();
+      if (now !== null && now !== was) seen = { changed: true, ms: Date.now() - since };
+    }
+    if (seen.changed !== null) {
+      result.changed = seen.changed;
+      result.answered_ms = seen.ms;
+    }
+  }
+  return withStopped(result);
 }
 
 // What a page that did not arrive means on this run's connection, or nothing when it is not that.

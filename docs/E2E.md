@@ -28,6 +28,34 @@ Design and reasons: `docs/plans/e2e-browser-testing-and-desktop.md` (the study) 
    and for 24 hours after it ends. The run's event log (visited addresses with queries removed, no
    page text) is saved under `~/.hq/browser/runs/<id>/`.
 
+## Journeys: a tester that acts like a person
+
+A plain test checks the steps somebody already thought of. A journey gives the tester a goal and lets
+it find its own way, then HQ says where the app got in the way. Ask in the main chat, for example
+"walk this on a phone over 3g as a first-time user: stop HQ buzzing my phone at night".
+
+- `start` takes `goal` and `done_when`: words the app shows only once the goal is met, or a path like
+  `/inbox`. A journey always runs on Chromium unless `engine` says otherwise. The tester is told to
+  act only on what is on screen.
+- At `finish`, HQ reads the last page itself. What the tester claims does not decide the outcome:
+  words still sitting in a field do not count, and a check that was already true at the start fails.
+  `note` carries where the tester got stuck.
+- HQ counts friction from what it saw, not from what it was told: a press that changed nothing
+  readable, one that showed nothing for more than three seconds, something that could not be pressed, a page reached only by typing its address, a step
+  back, a page that did not load or answered an error, a failed sign-in, a walk that looked done and
+  was not, or was done and did not look it.
+- A walk that met its goal keeps its path, by each control's role and name. Later, `start` with
+  `journey` and then `replay` walks it again with no model, and says which friction was seen again,
+  which is gone and where the path broke. Walk a fault twice before filing it, and replay after the
+  fix to prove it.
+- Journeys are files in `~/.hq/journeys/` where HQ runs, readable by the owner only. `list` shows
+  them. A helper or an outside agent can walk the owner's journeys and cannot change their goal or
+  check. Text typed on the way is kept in the file, so use test accounts and made-up data.
+
+Telling "nothing changed" needs the computer's host program to be as new as this feature. An older
+one still walks, and leaves that one signal out. A canvas, a picture or a colour that changes without
+any change to names or states reads as nothing: check the `screenshot` before filing it.
+
 ## A phone screen, and pictures
 
 `start` takes `device: phone`: a small Android phone's size, touch, pixel ratio and user agent, from
