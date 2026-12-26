@@ -867,10 +867,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 ChatPlace.landed(
                     it, threadId, mainThreadId, drafts.read(draftKey(threadId)), shown,
                     hasOlder = if (found != null) found.view.older != null else w?.hasOlder == true, hasNewer = if (found != null) found.view.newer != null else w?.hasNewer == true,
-                    focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null, chat = null), found) else it.topics.copy(page = null, chat = topic, chatDetail = it.topics.chatDetail.takeIf { _ -> it.threadId == threadId }),
+                    focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null, chat = null), found) else it.topics.copy(page = null, chat = topic, chatDetail = it.topics.chatDetail.takeIf { _ -> it.threadId == threadId }, chatPast = it.topics.chatPast.takeIf { _ -> it.threadId == threadId }),
                 )
             }
-            if (topic != null) topicChats.readDetail(topic)
+            if (topic != null) readTopic(topic)
             mergeQueued()
             launch { sessions.refresh(threadId) }
             launch { resumeIfRunning(threadId) }
@@ -996,7 +996,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
         viewModelScope.launch { loadMessages(id) }
         viewModelScope.launch { resumeIfRunning(id) }
-        if (chat != null) topicChats.readDetail(chat)
+        if (chat != null) readTopic(chat)
+    }
+
+    /** What a topic's chat shows besides its own messages. It works without either. */
+    private fun readTopic(ref: TopicRef) {
+        topicChats.readDetail(ref)
+        viewModelScope.launch { topics.readPast(ref) }
     }
 
     private fun showNewest(id: String) {
