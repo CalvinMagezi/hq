@@ -37,6 +37,11 @@ const REVIEWED: &[(&str, usize, &str)] = &[
         2,
         "the helper itself: BEGIN IMMEDIATE, or a savepoint inside a transaction",
     ),
+    (
+        "crates/hq-web/src/tool_predictor/turns.rs",
+        1,
+        "read-only snapshot, never committed",
+    ),
 ];
 
 /// A transaction or savepoint opened by hand rather than through `write_tx`.

@@ -624,3 +624,79 @@ async fn an_old_host_is_updated_and_the_owner_is_not_asked_for_a_full_run() {
         assert!(!said.contains("full_access"), "{said}");
     }
 }
+
+/// A computer that cannot seal a command off: it knows the word and has no program for it.
+fn sealless_host(home: &str, resolved: &[&str]) -> (tempfile::TempDir, Host) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scripted-host");
+    let real = json!({ "home": home, "resolved": resolved });
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls.log\"\ncase \"$*\" in\n\
+             realpath*'[\"/\"]'*) echo '{}';;\n\
+             realpath*) echo '{real}';;\n\
+             *'\"wall\":\"sealed\"'*) echo '{{\"error\":{{\"code\":\"seal_failed\",\"message\":\"this computer has no sandbox program\"}}}}' >&2; exit 1;;\n\
+             *) echo '{OK}';;\nesac\n",
+            json!({ "home": home, "resolved": ["/"] }),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let host: Host = Arc::new(ScriptedHost::new(path).without_binary_preflight());
+    (dir, host)
+}
+
+fn run_sealless(line: &str, resolved: &[&str]) -> (Result<Value>, String) {
+    let (dir, host) = sealless_host("/home/alice", resolved);
+    let mut args = json!({ "host": "phone-linux", "cwd": "/", "argv": ["sh", "-c", line] });
+    everyday::mark_sealed(&mut args);
+    let argv = words(&args).unwrap();
+    let out = run_sealed(&host, None, &args, &argv);
+    let log = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    (out, log)
+}
+
+/// The Linux inside Termux on a phone: no wall can be made there, and looks still need no card.
+#[test]
+fn a_line_of_looks_runs_where_nothing_can_be_sealed_off() {
+    let (out, log) = run_sealless(
+        "ls -la /usr/local/bin/tool; id; uname -m",
+        &["/usr/local/bin/tool"],
+    );
+    assert_eq!(out.unwrap()["ok"], true, "{log}");
+    assert!(log.contains("\"wall\":\"closed\""), "{log}");
+    let (out, log) = run_sealless("cat ~/notes.txt", &["/home/alice/notes.txt"]);
+    assert_eq!(out.unwrap()["ok"], true, "{log}");
+    assert!(log.contains("[\"/home/alice/notes.txt\"]"), "{log}");
+    let termux = "/data/data/com.termux/files/home/example/start-here";
+    let (out, _) = run_sealless(&format!("cat {termux}"), &[termux]);
+    assert_eq!(out.unwrap()["ok"], true);
+}
+
+#[test]
+fn a_link_out_of_what_a_look_may_read_stops_it() {
+    for (line, leads_to) in [
+        ("cat ~/notes.txt", "/home/alice/.ssh/id_rsa"),
+        ("cat ~/notes.txt", "/home/you/notes.txt"),
+        ("cat /tmp/x", "/etc/tool/tool.env"),
+        ("ls -R ~/app", "/home/alice"),
+        ("find /usr/share -name x", "/"),
+    ] {
+        let (out, log) = run_sealless(line, &[leads_to]);
+        let said = out.unwrap_err().to_string();
+        assert!(said.contains("leads somewhere"), "{said}");
+        assert!(said.contains("/bin/cat"), "{said}");
+        assert!(!log.contains("\"wall\":\"closed\""), "{log}");
+    }
+}
+
+/// A command HQ does not know still asks there, and the model hears what does not first.
+#[test]
+fn an_unknown_command_that_cannot_be_sealed_names_what_runs_with_no_card() {
+    let (out, _) = run_sealless("widgetctl report", &[]);
+    let said = out.unwrap_err().to_string();
+    assert!(said.contains("no sandbox program"), "{said}");
+    assert!(said.contains("with no card"), "{said}");
+    assert!(said.contains("full_access: true"), "{said}");
+}
