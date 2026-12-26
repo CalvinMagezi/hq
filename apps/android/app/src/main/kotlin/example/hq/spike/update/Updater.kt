@@ -136,7 +136,7 @@ object Updater {
         set(context, if (UpdateLogic.enabled()) UpdateState.Idle else UpdateState.Off)
     }
 
-    /** Runs in the service's own thread: loads what was saved, first asks ten minutes after the start, then once a day. */
+    /** Runs in the service's own thread: loads what was saved, first asks ten minutes after the start, then every six hours. */
     fun watch(context: Context, alive: () -> Boolean) {
         begin(context)
         if (!sleep(FIRST_CHECK_MS)) return
@@ -247,14 +247,14 @@ object Updater {
         if (!autoStart(context, m, state)) notifyOffer(context, m)
     }
 
-    /** One notice when a version is found, then a reminder after a week (an urgent version, each day). */
+    /** One notice when a version is found, at most one a day, then a reminder after a week (an urgent version, each day). */
     private fun notifyOffer(context: Context, m: ChannelManifest) {
         val p = prefs(context)
         val same = p.getLong(KEY_N_CODE, 0) == m.versionCode
         val first = if (same) p.getLong(KEY_N_FIRST, 0) else 0
         val last = if (same) p.getLong(KEY_N_LAST, 0) else 0
         val now = System.currentTimeMillis()
-        val kind = UpdateNotices.due(first, last, now, m.urgent) ?: return
+        val kind = UpdateNotices.due(first, last, now, m.urgent, p.getLong(KEY_N_LAST, 0)) ?: return
         UpdateNotices.found(context, m, kind)
         p.edit().putLong(KEY_N_CODE, m.versionCode).putLong(KEY_N_FIRST, if (first > 0) first else now).putLong(KEY_N_LAST, now).apply()
     }

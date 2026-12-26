@@ -36,15 +36,25 @@ fn an_old_host_on_another_computer_is_due_and_one_that_refused_too() {
         refused,
         asleep,
     ];
-    assert_eq!(due(&rows, &own(), NOW), ["keep-far", "keep-refused"]);
+    assert_eq!(
+        due(&rows, &own(), &HashSet::new(), NOW),
+        ["keep-far", "keep-refused"]
+    );
+    // One that has been behind for a day is taken as well, but not one that is asleep.
+    let long = HashSet::from(["keep-near".to_string(), "keep-asleep".to_string()]);
+    assert_eq!(
+        due(&rows, &own(), &long, NOW),
+        ["keep-far", "keep-near", "keep-refused"]
+    );
 }
 
 #[test]
 fn a_host_that_said_no_is_left_alone_for_a_while() {
     let rows = [row("keep-waits", "0.9.1-main.1000")];
     wait_until("keep-waits", NOW + TRY_AGAIN_SECS);
-    assert!(due(&rows, &own(), NOW).is_empty());
-    assert_eq!(due(&rows, &own(), NOW + TRY_AGAIN_SECS).len(), 1);
+    let none = HashSet::new();
+    assert!(due(&rows, &own(), &none, NOW).is_empty());
+    assert_eq!(due(&rows, &own(), &none, NOW + TRY_AGAIN_SECS).len(), 1);
 }
 
 #[test]
@@ -79,10 +89,27 @@ fn a_computer_where_something_works_or_that_cannot_update_is_not_touched() {
         "latest": { "version": "0.9.1-main.4", "git_sha": "aaaaaaa1111111" },
         "can_update": false,
     })));
-    assert!(matches!(start(&current), Err(NotNow::Later(_))));
+    assert_eq!(
+        start(&current).unwrap_err(),
+        NotNow::Newest("0.9.1-main.4".into())
+    );
     for fake in [busy, off, current] {
         assert!(fake.applied.lock().unwrap().is_empty());
     }
+}
+
+#[test]
+fn a_build_the_channel_calls_newest_counts_for_a_day() {
+    note_newest("keep-intel", Some("0.9.1-main.4"), NOW);
+    assert!(has_newest_offered("keep-intel", "0.9.1-main.4", NOW + 60));
+    assert!(!has_newest_offered("keep-intel", "0.9.1-main.3", NOW + 60));
+    assert!(!has_newest_offered(
+        "keep-intel",
+        "0.9.1-main.4",
+        NOW + NOTHING_NEWER_SECS
+    ));
+    note_newest("keep-intel", None, NOW);
+    assert!(!has_newest_offered("keep-intel", "0.9.1-main.4", NOW + 60));
 }
 
 #[test]

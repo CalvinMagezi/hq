@@ -64,11 +64,11 @@ class UpdateLogicTest {
         assertEquals(UpdateVerdict.UpToDate, UpdateLogic.verdict(m, 8, 28))
     }
 
-    @Test fun dueOncePerDay() {
-        val day = UpdateLogic.CHECK_EVERY_MS
+    @Test fun dueOncePerInterval() {
+        val wait = UpdateLogic.CHECK_EVERY_MS
         assertTrue(UpdateLogic.due(0, 1000))
-        assertFalse(UpdateLogic.due(1000, 1000 + day - 1))
-        assertTrue(UpdateLogic.due(1000, 1000 + day))
+        assertFalse(UpdateLogic.due(1000, 1000 + wait - 1))
+        assertTrue(UpdateLogic.due(1000, 1000 + wait))
         assertTrue(UpdateLogic.due(5000, 1000))
     }
 

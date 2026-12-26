@@ -143,9 +143,17 @@ pub fn item_for(row: &HostBuild, own: &Build, why: Stale) -> ValueItem {
 }
 
 /// Raises an item for every host that is behind and settles the ones that are not. Returns how
-/// many were raised and how many left.
-pub fn pass(db: &Database, own: &Build, now: i64) -> Result<(usize, usize)> {
-    pass_except(db, own, now, crate::host_update::keep::sees_to)
+/// many were raised and how many left. `stuck` names hosts HQ has tried to update for days, which
+/// are raised although HQ keeps them current.
+pub fn pass(
+    db: &Database,
+    own: &Build,
+    stuck: &HashSet<String>,
+    now: i64,
+) -> Result<(usize, usize)> {
+    pass_except(db, own, now, |host| {
+        !stuck.contains(host) && crate::host_update::keep::sees_to(host)
+    })
 }
 
 /// [`pass`] that says nothing about a host `seen_to` names: HQ is updating it.

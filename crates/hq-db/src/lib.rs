@@ -66,6 +66,8 @@ pub mod inbox_clear;
 pub mod inbox_prefs;
 pub mod inbox_tidy;
 pub mod job_cards;
+pub mod kept;
+pub mod kept_silent;
 pub mod lane_quota_alerts;
 pub mod lane_quota_samples;
 pub mod ledger;

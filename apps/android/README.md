@@ -90,7 +90,7 @@ that pulls in. A changed hash for a version that was already listed is a warning
 
 ### Updating inside the app
 
-Settings, Backup and about, has "Check for updates", and the hub service checks once a day while it
+Settings, Backup and about, has "Check for updates", and the hub service checks every six hours while it
 runs. A check only records what it found; the owner taps "Install update", then Android asks to confirm.
 The app fetches `releases/latest/download/android-channel.json` and its `.minisig` (stable), or the
 `channel-main` release's copy when "Follow every build of main" is on. It trusts the manifest only

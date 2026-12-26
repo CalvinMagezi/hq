@@ -226,8 +226,8 @@ pub fn record(db: &Database, host: &str, reading: &Reading, now: i64) {
     }
 }
 
-/// Looks at every host side by side (each bounded) and records what each said. Blocks.
-pub fn refresh(db: &Database, hosts: Vec<Host>) {
+/// Looks at every host side by side (each bounded), records what each said and returns it. Blocks.
+pub fn refresh(db: &Database, hosts: Vec<Host>) -> Vec<(String, Reading)> {
     let names: Vec<String> = hosts.iter().map(|h| h.name().to_string()).collect();
     let now = chrono::Utc::now().timestamp();
     let workers: Vec<_> = hosts
@@ -236,16 +236,17 @@ pub fn refresh(db: &Database, hosts: Vec<Host>) {
             let db = db.clone();
             std::thread::spawn(move || {
                 let bounded = host.with_command_timeout_dyn(ASK_BOUND);
-                record(&db, host.name(), &read(&bounded), now);
+                let reading = read(&bounded);
+                record(&db, host.name(), &reading, now);
+                (host.name().to_string(), reading)
             })
         })
         .collect();
-    for w in workers {
-        let _ = w.join();
-    }
+    let readings = workers.into_iter().filter_map(|w| w.join().ok()).collect();
     if let Err(e) = host_builds::keep_only(db, &names) {
         tracing::warn!(error = %e, "could not forget hosts that are no longer configured");
     }
+    readings
 }
 
 pub mod behind;

@@ -3,8 +3,9 @@
 //! reaches every host on a timer) and asks each host one small `host.status` question every ten
 //! minutes, side by side, each bounded (and, in the same pass, for the machine registry's facts,
 //! sooner while a machine is outside its targets). Nothing leaves the device: the answers go to one table, and
-//! a host that is far behind HQ (or refused a call for being too old) is updated by HQ itself
-//! (`host_update::keep`), or raised once in Needs you when it cannot be.
+//! a host that is behind HQ for a day, far behind it, or too old for something is updated by HQ
+//! itself (`host_update::keep`), or raised once in Needs you when it cannot be. Whether every
+//! computer answers and is current is checked here too (`kept::computers`).
 
 use anyhow::Result;
 use hq_db::Database;
@@ -28,26 +29,36 @@ pub async fn run_host_builds(db: &Database) -> Result<()> {
     NEXT_AT.store(now + INTERVAL_SECS, Ordering::Relaxed);
     let db_for_items = db.clone();
     let db = db.clone();
-    let breach = tokio::task::spawn_blocking(move || match hq_tools::agent_host::all_hosts() {
-        Ok(hosts) => {
-            hq_tools::host_builds::refresh(&db, hosts.clone());
-            // The same question, the same rhythm: each machine's typed facts for the registry.
-            hq_tools::machines::refresh(&db, hosts)
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "host-builds: hosts not listed");
-            false
-        }
-    })
-    .await?;
+    let (breach, readings) =
+        tokio::task::spawn_blocking(move || match hq_tools::agent_host::all_hosts() {
+            Ok(hosts) => {
+                let readings = hq_tools::host_builds::refresh(&db, hosts.clone());
+                // The same question, the same rhythm: each machine's typed facts for the registry.
+                (hq_tools::machines::refresh(&db, hosts), Some(readings))
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "host-builds: hosts not listed");
+                (false, None)
+            }
+        })
+        .await?;
     if breach {
         NEXT_AT.store(now + BREACH_INTERVAL_SECS, Ordering::Relaxed);
     }
-    // Then says so, once, about a computer whose host is older than HQ.
+    // Then checks that every computer answers and is current (`kept::computers`), from what they
+    // answered just now, and says so, once, about one the owner has to see to.
     let db = db_for_items;
     tokio::task::spawn_blocking(move || {
         let own = hq_tools::host_builds::Build::own();
-        match hq_tools::host_builds::behind::pass(&db, &own, chrono::Utc::now().timestamp()) {
+        let now = chrono::Utc::now().timestamp();
+        let found = readings
+            .and_then(|r| {
+                hq_tools::kept::computers::pass(&db, &r, &own, now)
+                    .map_err(|e| tracing::warn!(error = %e, "kept: computers not checked"))
+                    .ok()
+            })
+            .unwrap_or_default();
+        match hq_tools::host_builds::behind::pass(&db, &own, &found.stuck, now) {
             Ok((raised, settled)) if raised > 0 || settled > 0 => {
                 tracing::debug!(raised, settled, "host-behind: pass done")
             }
@@ -57,7 +68,8 @@ pub async fn run_host_builds(db: &Database) -> Result<()> {
         // And brings the ones on other computers up to date, while nothing is working there.
         let kept = hq_tools::agent_host::all_hosts().and_then(|hosts| {
             let now = chrono::Utc::now().timestamp();
-            hq_tools::host_update::keep::pass(&std::sync::Arc::new(db), hosts, &own, now)
+            let db = std::sync::Arc::new(db);
+            hq_tools::host_update::keep::pass(&db, hosts, &own, &found.update, now)
         });
         if let Err(e) = kept {
             tracing::warn!(error = %e, "host-keep: pass failed");
