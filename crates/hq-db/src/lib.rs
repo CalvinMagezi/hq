@@ -54,6 +54,7 @@ pub mod machine_grants;
 pub mod machines;
 pub mod restore_points;
 pub mod secret_scrub;
+pub mod self_watch;
 pub mod skip_permissions;
 
 pub mod envelope_audit;
