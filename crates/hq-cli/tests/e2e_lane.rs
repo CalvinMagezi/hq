@@ -647,7 +647,7 @@ fn an_app_that_works_offline_still_opens_with_no_network() {
     lanes.close(&json!({"lane": lane})).unwrap();
 }
 
-/// A service worker's own requests do not pass the worker's filter, so the door has to hold them to
+/// A service worker's own requests may not pass the worker's filter, so the door has to hold them to
 /// the list. It does.
 #[test]
 fn an_offline_app_cannot_reach_off_the_list_through_its_service_worker() {
@@ -757,4 +757,77 @@ fn a_weak_phone_is_small_and_only_a_network_run_can_change_the_network() {
     let refused = lanes.open(&json!({"target": app, "engine": "ekyuma", "network": "2g"}));
     assert!(refused.is_err(), "{refused:?}");
     drop(dir);
+}
+
+/// A sign-in page on a lane with a saved login, started on `network`.
+fn login_lane(app: &str, network: &str) -> (tempfile::TempDir, Lanes, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let browser = dir.path().join("browser");
+    std::fs::create_dir_all(browser.join("profiles")).unwrap();
+    let file = browser.join("profiles/fixture.json");
+    std::fs::write(
+        &file,
+        json!({"name":"fixture","origins":[app],"secrets":{"user":CANARY_USER,"pass":CANARY_PASS}})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let lanes = Lanes::new(dir.path().join("lanes"), browser, Vec::new());
+    let opened = lanes
+        .open(&json!({"target": app, "engine": "chromium", "network": network, "profiles": ["fixture"]}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap().to_string();
+    (dir, lanes, lane)
+}
+
+const POST_FORM: &str = "<form method=post action=/in><input type=email name=email><input type=password name=password><button>Sign in</button></form>";
+
+const SCRIPT_FORM: &str = "<form><input type=email name=email><input type=password name=password><button>Sign in</button></form>
+<script>document.forms[0].onsubmit = async (e) => { e.preventDefault();
+await fetch('/in', { method: 'POST' }); await (await fetch('/big')).text();
+document.body.innerHTML = '<h1>dashboard</h1>'; };</script>";
+
+/// With the connection gone, neither kind of form says it signed in, and neither says the site
+/// refused the login.
+#[test]
+fn a_sign_in_with_no_connection_says_so() {
+    if !chromium_is_here() {
+        return;
+    }
+    for page in [POST_FORM, SCRIPT_FORM] {
+        let app = site(move |_| html(page));
+        let (_dir, lanes, lane) = login_lane(&app, "online");
+        let first = call(&lanes, &lane, json!({"op": "open", "url": app}));
+        assert_eq!(first["ok"], true, "{first}");
+        call(
+            &lanes,
+            &lane,
+            json!({"op": "network", "network": "offline"}),
+        );
+        let went = call(&lanes, &lane, json!({"op": "sign_in"}));
+        assert_eq!(went["error"]["code"], "connection_failed", "{went}");
+        assert!(!went.to_string().contains(CANARY_PASS), "{went}");
+        lanes.close(&json!({"lane": lane})).unwrap();
+    }
+}
+
+/// A site that accepts the login and then takes longer than a fast link would to show it.
+#[test]
+fn a_slow_sign_in_is_not_called_refused() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|request| {
+        if request.starts_with("POST ") {
+            typed("text/plain", "ok")
+        } else if request.contains("/big ") {
+            typed("text/plain", &"x".repeat(110_000))
+        } else {
+            html(SCRIPT_FORM)
+        }
+    });
+    let (_dir, lanes, lane) = login_lane(&app, "2g");
+    let went = call(&lanes, &lane, json!({"op": "sign_in", "url": app}));
+    assert_eq!(went["result"]["outcome"], "signed_in", "{went}");
+    lanes.close(&json!({"lane": lane})).unwrap();
 }

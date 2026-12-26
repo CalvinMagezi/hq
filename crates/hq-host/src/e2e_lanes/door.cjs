@@ -62,6 +62,8 @@ function openDoor({ listed, services, link = createLink() }) {
     const host = u.protocol === 'http:' ? await addressFor(u.hostname, portOf(u)) : null;
     if (!host) return no(403);
     await link.delay();
+    // Given up while it waited: its `close` has passed, so nothing would end the request upstream.
+    if (res.destroyed || req.socket.destroyed) return;
     if (link.offline) return req.socket.destroy();
     const headers = { ...req.headers };
     delete headers['proxy-authorization'];

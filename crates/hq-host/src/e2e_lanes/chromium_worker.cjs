@@ -25,6 +25,8 @@ const { takePicture } = require('./picture.cjs');
 const PROTOCOL = 1;
 const MAX_LINE = 1 << 20;
 const DEFAULT_CHARS = 12000;
+// A whole sign-in answers within this, inside the 60 s the host waits for any reply.
+const SIGN_IN_MS = 52000;
 // How much slower than this computer the processor of a weak phone is taken to be.
 const WEAK_CPU = 6;
 // A small cheap Android phone: the narrow screen, not the flagship's.
@@ -303,7 +305,9 @@ async function doAct(a) {
   const before = page.url();
   switch (a.type) {
     case 'back':
-      await page.goBack({ timeout: 10000 }).catch(() => { throw new Refusal('no_history', 'there is no earlier page'); });
+      await page.goBack({ waitUntil: 'domcontentloaded', timeout: slowed() ? 30000 : 10000 }).catch((e) => {
+        throw loadFailure(e, 30) || new Refusal('no_history', 'there is no earlier page');
+      });
       break;
     case 'click': {
       const el = await resolve(a.reference);
@@ -359,7 +363,22 @@ async function doAct(a) {
   }
   await afterAction();
   onList();
+  // The browser's own error page: the action was taken, and the page it led to never arrived.
+  if (page.url().startsWith('chrome-error:')) {
+    if (link.offline) throw new Refusal('offline', 'the run is offline and the app kept no copy of the page that action leads to');
+    throw new Refusal('no_answer', 'the page that action leads to did not load: the connection failed or nothing answers there');
+  }
   return withStopped({ navigated: page.url() !== before, status: lastStatus, url: redact(page.url()), data_kb: dataKb() });
+}
+
+// What a page that did not arrive means on this run's connection, or nothing when it is not that.
+function loadFailure(e, waited) {
+  const message = String(e && e.message);
+  if (link.offline) return new Refusal('offline', 'the run is offline and the app kept no copy of this page to show');
+  if (slowed() && e && e.name === 'TimeoutError') return new Refusal('too_slow', 'the page had not arrived after ' + waited + ' s on this network. It is still loading: wait, then look again');
+  if (link.mode === 'flaky' && /ERR_CONNECTION_RESET/.test(message)) return new Refusal('dropped', 'the connection dropped while the page was loading, as it does on this network: open it again');
+  if (/ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|ERR_TUNNEL|ERR_ADDRESS/.test(message)) return new Refusal('no_answer', 'nothing answers at that address from this computer');
+  return null;
 }
 
 async function goTo(url) {
@@ -371,18 +390,41 @@ async function goTo(url) {
     lastStatus = resp ? resp.status() : null;
   } catch (e) {
     onList();
-    if (link.offline) throw new Refusal('offline', 'the run is offline and the app kept no copy of this page to show');
-    if (slowed() && e && e.name === 'TimeoutError') throw new Refusal('too_slow', 'the page had not arrived after 45 s on this network. It is still loading: wait, then look again');
-    if (link.mode === 'flaky' && /ERR_CONNECTION_RESET/.test(String(e && e.message))) throw new Refusal('dropped', 'the connection dropped while the page was loading, as it does on this network: open it again');
-    if (/ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|ERR_TUNNEL|ERR_ADDRESS/.test(String(e && e.message))) throw new Refusal('no_answer', 'nothing answers at that address from this computer');
-    throw e;
+    throw loadFailure(e, 45) || e;
   }
   await page.waitForLoadState('load', { timeout: 5000 }).catch(() => {});
   onList();
 }
 
 // `sign_in`: the whole form in one step. The reply is one word and an address, nothing the page wrote.
+// Watches what the page sends once a login is on its way: the form's own post, or the page it opens.
+function watchSending() {
+  const open = new Set();
+  let failed = false;
+  let on = false;
+  // A lost picture says nothing about the login; a lost post or page does.
+  const matters = (r) => on && (r.method() !== 'GET' || r.isNavigationRequest());
+  // Anything the page still waits for may be the answer on its way. A stream never ends.
+  const sent = (r) => { if (on && r.resourceType() !== 'eventsource') open.add(r); };
+  const done = (r) => open.delete(r);
+  const lost = (r) => {
+    open.delete(r);
+    // Refused by this worker (`BLOCKED_BY_CLIENT`) or given up by the page (`ABORTED`) is not the link.
+    if (matters(r) && /DISCONNECTED|CONNECTION|EMPTY_RESPONSE|TUNNEL|TIMED_OUT|NOT_RESOLVED|UNREACHABLE|ERR_FAILED/.test(r.failure()?.errorText || '')) failed = true;
+  };
+  page.on('request', sent);
+  page.on('requestfinished', done);
+  page.on('requestfailed', lost);
+  return {
+    sending: () => { on = true; },
+    failed: () => failed,
+    waiting: () => open.size > 0,
+    stop: () => { page.off('request', sent); page.off('requestfinished', done); page.off('requestfailed', lost); },
+  };
+}
+
 async function doSignIn(req) {
+  const until = Date.now() + SIGN_IN_MS;
   const names = [...profiles.keys()];
   const name = req.profile ? String(req.profile) : names.length === 1 ? names[0] : '';
   const profile = profiles.get(name);
@@ -393,8 +435,14 @@ async function doSignIn(req) {
   const url = req.url ? String(req.url) : page.url() === 'about:blank' ? target : '';
   if (url) await goTo(url);
   sentElsewhere = null;
+  const watch = watchSending();
   const outcome = await signIn(page, name, { user, pass }, {
     Refusal,
+    until,
+    slow: slowed,
+    sending: watch.sending,
+    failed: watch.failed,
+    waiting: watch.waiting,
     checkSite: (url) => {
       const o = originOf(url);
       if (!o || !profile.origins.includes(o)) throw new Refusal('secret_origin', 'this page is not on a site the login is for');
@@ -403,7 +451,7 @@ async function doSignIn(req) {
       const o = originOf(url);
       if (!o || !(profile.origins.includes(o) || isAllowed(url))) throw new Refusal('secret_origin', 'the form on this page sends what is typed to another site');
     },
-  });
+  }).finally(watch.stop);
   onList();
   note({ kind: 'action', verb: 'sign_in', target: name, outcome });
   return withStopped({ outcome, login: name, url: redact(page.url()), data_kb: dataKb() });

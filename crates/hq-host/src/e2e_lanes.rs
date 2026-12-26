@@ -630,7 +630,8 @@ impl Lanes {
             policy["services"] = json!(on("services"));
             policy["target"] = json!(target);
             policy["device"] = json!(device);
-            policy["network"] = json!(network);
+            // A data limit is about a poor connection too, so the app's own copy of itself counts.
+            policy["network"] = json!(network.or(data_limit.map(|_| "online")));
         }
         let init = json!({ "op": "init", "policy": policy, "profiles": profiles });
         let reply = match lane.ask(&init) {

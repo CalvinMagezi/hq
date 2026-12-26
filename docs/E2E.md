@@ -62,7 +62,11 @@ run will do. A host too old for it says to update rather than testing under good
   workers, as before.
 - `data_limit_kb` says how much data the run may use. Replies carry `data_kb`, what has been sent and
   received so far, so the difference between two replies is what a screen cost. A run over its limit
-  is marked `over_data_limit` and cannot finish as passed.
+  is marked `over_data_limit` and cannot finish as passed. The browser keeps no HTTP cache, so every
+  load counts as a first visit and a repeat visit reads higher than on a real phone. What a service
+  worker keeps and answers from is not counted again.
+- A connection that fails during `sign_in` answers `connection_failed`, and the login is not counted
+  as refused.
 - `device: weak_phone` is a 360 by 800 screen with the processor slowed six times.
 
 A page still loading after 45 s on a slow link answers `too_slow`; it goes on loading, so wait and
