@@ -7127,6 +7127,8 @@ screen_watch_stop: "Stop"
 screen_watch_take_over: "Take over"
 screen_watch_show: "Show the screen"
 screen_watch_hide: "Hide the screen"
+screen_pill_stop: "Stop HQ"
+screen_pill_stopped: "HQ stopped"
 screen_help: "Tap to click. Hold for a right click, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom."
 
 # Watches: what HQ is waiting to happen, and the ones this phone watches itself (docs/WATCHERS.md)

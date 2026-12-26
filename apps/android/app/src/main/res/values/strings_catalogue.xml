@@ -7110,6 +7110,8 @@
     <string name="screen_watch_take_over">Take over</string>
     <string name="screen_watch_show">Show the screen</string>
     <string name="screen_watch_hide">Hide the screen</string>
+    <string name="screen_pill_stop">Stop HQ</string>
+    <string name="screen_pill_stopped">HQ stopped</string>
     <string name="screen_help">Tap to click. Hold for a right click, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom.</string>
     <string name="watches_title">Watches</string>
     <string name="watches_home_status">What HQ is waiting to happen</string>

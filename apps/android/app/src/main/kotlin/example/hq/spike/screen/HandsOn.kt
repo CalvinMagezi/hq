@@ -9,6 +9,7 @@ class HandsOn(private val now: () -> Long) {
     private var touched = NEVER
     private var gestures = 0
     private var ownUntil = NEVER
+    private var pressedStop = NEVER
 
     @Synchronized fun hqStep() { hqStepped = now() }
 
@@ -26,6 +27,11 @@ class HandsOn(private val now: () -> Long) {
     }
 
     @Synchronized fun taken(): Boolean = now() - touched < HOLD_OFF_MS
+
+    /** The person pressed Stop: HQ is kept off, looking included, for as long as after a touch. */
+    @Synchronized fun stop() { pressedStop = now() }
+
+    @Synchronized fun stopped(): Boolean = now() - pressedStop < HOLD_OFF_MS
 
     companion object {
         private const val NEVER = Long.MIN_VALUE / 2
