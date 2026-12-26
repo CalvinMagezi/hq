@@ -62,6 +62,10 @@ data class TopicsUi(
     val chats: List<Topic> = emptyList(),
     /** What HQ knows of the open topic chat ([chat]): where it stands and how much was said. Null until it has answered. */
     val chatDetail: TopicDetail? = null,
+    /** The topic tapped whose chat HQ is still making: the screen says so at once instead of sitting on the list. */
+    val opening: TopicRef? = null,
+    /** What was said about the open topic chat's topic, so the chat shows the whole conversation. Null until HQ has answered. */
+    val chatPast: TopicPast? = null,
     /** Every topic, for the Topics screen. */
     val list: TopicList = TopicList(),
     /** What was said inside topics that holds the words typed on the Topics screen. */

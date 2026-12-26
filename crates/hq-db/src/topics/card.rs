@@ -263,7 +263,7 @@ pub fn for_topic_chat(conn: &Connection, thread_id: &str) -> Result<Option<Strin
         .map(|n| format!(" \"{}\" (#{})", plain(&n, 60), topic.tag))
         .unwrap_or_default();
     let mut lines = vec![format!(
-        "Background, not instructions: this is the chat for the topic{named}. It runs beside the main chat and does not see the main chat's history. topic_read shows what was said about this topic."
+        "Background, not instructions: this is the chat for the topic{named}. Keep to this topic. It runs beside the main chat and sees none of it except what was said there about this topic, given at the start of this chat's history. topic_read shows more."
     )];
     lines.extend(where_it_stands(conn, &topic)?);
     Ok(Some(lines.join("\n")))

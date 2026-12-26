@@ -86,6 +86,26 @@ pub fn messages(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The topic's readable messages written outside the chat `thread_id` (in the main chat, or in the
+/// chat of a topic merged into it), newest first, as the chat and message ids.
+pub fn outside_chat(
+    conn: &Connection,
+    topic_id: &str,
+    thread_id: &str,
+    limit: i64,
+) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT m.thread_id, m.message_id
+           FROM topic_messages tm JOIN chat_messages m ON m.message_id = tm.message_id
+          WHERE {READABLE} AND m.thread_id <> ?2
+          ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?3"
+    ))?;
+    let rows = stmt.query_map(params![topic_id, thread_id, limit], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Records that a saved reply drew on these topics. Unknown ids are skipped; a repeat is a no-op.
 pub fn link(
     conn: &Connection,

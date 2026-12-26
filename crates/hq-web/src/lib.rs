@@ -122,6 +122,7 @@ mod thread_search_api;
 mod threads_api;
 pub mod tls;
 pub(crate) mod tool_connect_api;
+mod tool_predictor;
 mod topic_cards_api;
 mod topic_chat_api;
 mod topic_idle;

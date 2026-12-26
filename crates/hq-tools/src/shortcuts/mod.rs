@@ -17,9 +17,18 @@ use std::sync::Arc;
 /// `vault_path` — path to the vault directory.
 /// `db` — open database handle.
 pub fn create_shortcut_tools(vault_path: PathBuf, db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
+    create_shortcut_tools_in_chat(vault_path, db, None)
+}
+
+/// The same, for the web chat `chat`, whose own topic the lookups lean to.
+pub fn create_shortcut_tools_in_chat(
+    vault_path: PathBuf,
+    db: Arc<Database>,
+    chat: Option<String>,
+) -> Vec<Box<dyn HqTool>> {
     vec![
         // Vault shortcuts
-        Box::new(crate::find::FindTool::new(db.clone())),
+        Box::new(crate::find::FindTool::new(db.clone()).in_chat(chat.clone())),
         Box::new(
             vault::VaultNoteShortcut::new(vault_path.clone()).with_recorder(
                 crate::provenance::Recorder::new(db.clone(), vault_path.clone()),
@@ -31,7 +40,7 @@ pub fn create_shortcut_tools(vault_path: PathBuf, db: Arc<Database>) -> Vec<Box<
             ),
         ),
         // Fuzzy gateway (resolves any tool by name)
-        Box::new(gateway::HqGatewayTool::new(db, vault_path)),
+        Box::new(gateway::HqGatewayTool::new(db, vault_path).in_chat(chat)),
     ]
 }
 

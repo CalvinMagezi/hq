@@ -19,11 +19,22 @@ const ALIASES: &[(&str, &str)] = &[
 pub struct HqGatewayTool {
     db: Arc<Database>,
     vault_path: PathBuf,
+    chat: Option<String>,
 }
 
 impl HqGatewayTool {
     pub fn new(db: Arc<Database>, vault_path: PathBuf) -> Self {
-        Self { db, vault_path }
+        Self {
+            db,
+            vault_path,
+            chat: None,
+        }
+    }
+
+    /// The same, for a gateway a chat uses (see [`crate::find::FindTool::in_chat`]).
+    pub fn in_chat(mut self, chat: Option<String>) -> Self {
+        self.chat = chat;
+        self
     }
 }
 
@@ -157,6 +168,7 @@ impl HqGatewayTool {
         match canonical {
             "find" => {
                 crate::find::FindTool::new(self.db.clone())
+                    .in_chat(self.chat.clone())
                     .execute(args)
                     .await
             }

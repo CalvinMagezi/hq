@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,9 +31,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
+import example.hq.spike.data.LinkedTask
 import example.hq.spike.data.TopicDetail
 import example.hq.spike.data.TopicRef
 import example.hq.spike.data.TopicSaidLine
@@ -48,36 +51,52 @@ private val PillShape = RoundedCornerShape(24.dp)
 
 /** Over a topic's chat: the way back to the list, its name, and the way to everything said about it, what was filed from main included. */
 @Composable
-fun TopicChatBar(topic: TopicRef, onBack: () -> Unit, onHistory: () -> Unit) {
+fun TopicChatBar(topic: TopicRef, onBack: () -> Unit, onHistory: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onBack, Modifier.size(48.dp)) { Icon(HqIcons.ArrowBack, stringResource(R.string.topic_chat_back), Modifier.size(24.dp), tint = Mts.Ink) }
         Text(topic.name, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
-        val history = stringResource(R.string.topic_chat_history)
-        Box(
-            Modifier.heightIn(min = 48.dp).clip(PillShape).clickable(role = Role.Button, onClick = onHistory).padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text(history, style = HqType.BodySmBold, color = Mts.BrandBlue) }
+        if (onHistory != null) {
+            val history = stringResource(R.string.topic_chat_history)
+            Box(
+                Modifier.heightIn(min = 48.dp).clip(PillShape).clickable(role = Role.Button, onClick = onHistory).padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(history, style = HqType.BodySmBold, color = Mts.BrandBlue) }
+        }
     }
 }
 
-/** The top of a topic's own chat: what is still open, where the topic stands, what was last said about it, the way to all of it, and what writing here does. [onRead] opens all of it, at a message when one is named. */
+/** A topic just tapped whose chat is still being made: its name and the way back, at once. */
 @Composable
-fun TopicChatIntro(detail: TopicDetail?, blocks: BlockActions, onSay: (String) -> Unit, onRead: (String?) -> Unit) {
+fun TopicOpening(topic: TopicRef, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize()) {
+        TopicChatBar(topic, onBack, onHistory = null)
+        Text(stringResource(R.string.topic_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center)
+    }
+}
+
+/**
+ * The top of a topic's own chat: where the topic stands, and the way to what was said before what is shown. While the conversation itself is not
+ * on screen ([shown] false: not read yet, or nothing said) it also carries what is still open, the last words and what writing here does.
+ * [onRead] opens all of it, at a message when one is named.
+ */
+@Composable
+fun TopicChatIntro(detail: TopicDetail?, blocks: BlockActions, onSay: (String) -> Unit, shown: Boolean = false, moreBefore: Boolean = false, onRead: (String?) -> Unit) {
     val said = detail?.topic?.messageCount ?: 0
     val recent = detail?.recent.orEmpty()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OpenWorkBox(detail?.tasks.orEmpty(), onSay)
+        if (!shown) OpenWorkBox(detail?.tasks.orEmpty(), onSay)
         TopicStandsBox(detail, blocks)
-        if (recent.isNotEmpty()) LastSaid(recent, onRead)
+        if (!shown && recent.isNotEmpty()) LastSaid(recent, onRead)
         // With the last words on screen, "History" in the bar is the way to the rest, and the box below speaks for itself.
-        else if (said > 0) {
+        else if (said > 0 && (!shown || moreBefore)) {
             Box(
                 Modifier.heightIn(min = 48.dp).clip(PillShape).border(1.dp, Mts.Line, PillShape).clickable(role = Role.Button) { onRead(null) }.padding(horizontal = 20.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(pluralStringResource(R.plurals.topic_chat_read, said, said), style = HqType.BodySmBold, color = Mts.Ink) }
         }
         // Before HQ has answered, nothing is claimed about what was said.
-        if (detail != null && recent.isEmpty()) Text(stringResource(if (said > 0) R.string.topic_chat_lead else R.string.topic_chat_lead_new), style = HqType.BodySm, color = Mts.InkMuted)
+        if (!shown && detail != null && recent.isEmpty()) Text(stringResource(if (said > 0) R.string.topic_chat_lead else R.string.topic_chat_lead_new), style = HqType.BodySm, color = Mts.InkMuted)
     }
 }
 
@@ -116,7 +135,7 @@ fun TopicStarterRow(items: List<String>, onSay: (String) -> Unit, modifier: Modi
 fun EmptyTopicChat(detail: TopicDetail?, blocks: BlockActions, onSay: (String) -> Unit, onRead: (String?) -> Unit) {
     // It reads as a page from the top: what is open comes first. The ready messages stay in reach beside the box.
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { TopicChatIntro(detail, blocks, onSay, onRead) }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { TopicChatIntro(detail, blocks, onSay, onRead = onRead) }
         detail?.starters?.takeIf { it.after == null && it.items.isNotEmpty() }?.let { TopicStarterRow(it.items, onSay) }
     }
 }
@@ -125,11 +144,17 @@ fun EmptyTopicChat(detail: TopicDetail?, blocks: BlockActions, onSay: (String) -
 object TopicStart {
     fun under(s: ChatUiState): List<String> {
         val starters = s.topics.chatDetail?.starters ?: return emptyList()
-        val last = s.messages.lastOrNull() ?: return emptyList()
-        val quiet = s.topics.chat != null && !s.running && s.live == null && !s.failed && !s.hasNewer && s.pickless
+        // Nothing written in this chat yet, under what was said elsewhere: the ready messages that stand for an empty chat.
+        val last = s.messages.lastOrNull() ?: return if (s.quiet && TopicThread.shows(s.topics.chatPast) && starters.after == null) starters.items else emptyList()
         // What the last reply itself offers is the better answer to it.
-        return if (quiet && last.id == starters.after && QuickReplies.stateOf(s.messages, last) == null) starters.items else emptyList()
+        return if (s.quiet && last.id == starters.after && QuickReplies.stateOf(s.messages, last) == null) starters.items else emptyList()
     }
+
+    /** The tasks to keep beside the box while the conversation is on screen and no reply is being written. */
+    fun open(s: ChatUiState): List<LinkedTask> =
+        if (!s.quiet || !TopicThread.shows(s.topics.chatPast)) emptyList() else TopicOpenWork.left(s.topics.chatDetail?.tasks.orEmpty())
+
+    private val ChatUiState.quiet: Boolean get() = topics.chat != null && !running && live == null && !failed && !hasNewer && pickless
 
     private val ChatUiState.pickless: Boolean get() = topics.pick == null && topics.page == null
 }

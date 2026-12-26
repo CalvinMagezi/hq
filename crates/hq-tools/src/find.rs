@@ -187,6 +187,8 @@ impl Sources {
 pub struct FindTool {
     db: Arc<Database>,
     embedder: Option<(QueryEmbedder, String)>,
+    /// The chat the call came from, when a chat made it.
+    chat: Option<String>,
 }
 
 impl FindTool {
@@ -196,7 +198,14 @@ impl FindTool {
         Self {
             db,
             embedder: crate::vault::configured_query_embedder(),
+            chat: None,
         }
+    }
+
+    /// Ties go to the topic of the chat the call came from, when that is a topic's own chat.
+    pub fn in_chat(mut self, chat: Option<String>) -> Self {
+        self.chat = chat;
+        self
     }
 
     async fn run(&self, args: &Value) -> Result<Value> {
@@ -253,7 +262,7 @@ impl FindTool {
                 }
                 // With nothing named, the topic the owner is in is the work at hand.
                 None if topics_on && sources.topics && !outside => {
-                    if let Some(tag) = topic_in_front(conn)? {
+                    if let Some(tag) = topic_in_front(conn, self.chat.as_deref())? {
                         ties_of(conn, &format!("#{tag}"), sources, &mut ties)?;
                     }
                 }
@@ -291,12 +300,12 @@ impl FindTool {
     }
 }
 
-/// The tag of the topic the owner is in right now.
-fn topic_in_front(conn: &Connection) -> Result<Option<String>> {
-    let Some(main) = hq_db::chat::find_main_thread(conn)? else {
+/// The tag of the topic the owner is in right now, as seen from `chat`.
+fn topic_in_front(conn: &Connection, chat: Option<&str>) -> Result<Option<String>> {
+    let Some(front) = topics::chat::front_thread(conn, chat)? else {
         return Ok(None);
     };
-    Ok(topics::work::topic_in_front(conn, &main.thread_id, chrono::Utc::now())?.map(|t| t.tag))
+    Ok(topics::work::topic_in_front(conn, &front, chrono::Utc::now())?.map(|t| t.tag))
 }
 
 /// Adds what is recorded as belonging with `near` (a `#tag`, a note path or a task id). `false`

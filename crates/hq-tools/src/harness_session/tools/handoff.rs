@@ -124,6 +124,7 @@ impl HqTool for HarnessSessionHandoffTool {
                 owns: crate::harness_session::checkout::parse_owns(&args)?,
                 policy: owned("policy"),
                 team: team.clone(),
+                chat: self.chat.as_ref().map(|c| c.thread.clone()),
             },
         )
         .await?;
