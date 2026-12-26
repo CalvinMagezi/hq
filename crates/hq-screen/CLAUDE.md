@@ -3,8 +3,10 @@
 See and control the screen of the computer this process runs on. `pub fn call(method, params)` is the
 only way in: `screen.status`, `screen.look`, `screen.ui` (what is on screen by name), `screen.act`. It is served by the host (`hq-host`,
 `server/desk_arm.rs`), allowed through the gate, fenced for `screen.act` (`hq-lease`) and reached
-from two places: `hq-web/src/screen_api.rs` (the owner) and `hq-tools/src/computer_screen.rs` (HQ,
-chat only, one owner card per computer). Keep it out of the MCP registry.
+from `hq-web/src/screen_api.rs` (the owner), `hq-tools/src/computer_screen.rs` (HQ's chat, one owner
+card per computer) and `computer_screen/outside.rs` (outside agents over `/mcp`: a card names the
+agent, looking asks too, and a caller the server cannot name is refused). Never serve screens to a
+caller without that card, or from a process where `driving()` cannot hold the owner's buttons.
 
 - `x11.rs`, `mac.rs`, `phone.rs` (an Android phone over `adb`) and `app.rs` (the phone HQ runs on,
   through the HQ app) implement `trait Screen`. Another platform adds a file, not a branch.

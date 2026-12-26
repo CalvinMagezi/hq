@@ -60,6 +60,8 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("egress_report", Surfaces::Both, egress_report).db(),
     spec("browser", Surfaces::Chat, browser).db(),
     spec("computer_screen", Surfaces::Chat, computer_screen),
+    // The same screen for outside agents, who ask the owner with a card of their own.
+    spec("outside_screen", Surfaces::Mcp, outside_screen).db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("test_browser", Surfaces::Mcp, test_browser).db(),
     spec("lockbox_request", Surfaces::Mcp, lockbox_request).db(),
@@ -147,6 +149,12 @@ fn look_at_image(s: &ToolServices) -> Tools {
 /// and nothing outside the owner's own chat may drive their computer.
 fn computer_screen(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::computer_screen::ComputerScreenTool)]
+}
+
+fn outside_screen(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::computer_screen::OutsideScreenTool::new(
+        s.db(),
+    ))]
 }
 
 /// Fill and sign PDF forms. Chat only: a connector or helper over MCP never writes on a form in

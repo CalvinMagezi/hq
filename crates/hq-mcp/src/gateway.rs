@@ -3232,6 +3232,9 @@ mod tests {
             // Reviewed: says where a credential stands in one file, never the value, and moves it to the
             // Lockbox only on the owner's signed card for that file, value, account and site.
             "lockbox_from_file",
+            // Reviewed: the owner's screens. Nothing is seen or touched before a card that names the
+            // helper, one screen for thirty minutes (`hq_tools::computer_screen::OutsideScreenTool`).
+            "computer_screen",
             "report_blocked",
             "report_done",
             "report_review",

@@ -145,6 +145,10 @@ good for 30 minutes on that computer. **Stop everything** ends it at once. HQ lo
 needs no card, and the picture goes to the model you are chatting with, like any other picture HQ
 looks at.
 
+Inside those 30 minutes HQ clicks and types as much as the task needs, with no card for each step, also when the chat has
+read a web page or a mail before. Such text could steer what HQ does there, so the card says so when it applies; watching
+the screen, moving the mouse or **Stop everything** are how you end it.
+
 A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes. Pressing a button by a
 name that says so (Send, Pay, Buy, Delete and the like) counts as such a step whether or not HQ marked it.
 
@@ -165,12 +169,32 @@ On a phone HQ is also kept out of money, password and authenticator apps, and HQ
 store. It can still press Home to leave one. You are not kept out of anything from the Screen page.
 HQ cannot unlock a locked phone.
 
-The tool is only offered to HQ's own chat. Helpers and outside agents cannot use it.
+## Other agents asking
+
+A claude.ai connection, an agent with its own key, or a helper HQ launched can ask for a screen too. They use the same
+`computer_screen` name over HQ's `/mcp` address, give a `reason`, and you get a card that names the agent, the screen and
+that reason. Say yes and that one agent may see and use that one screen for 30 minutes from its next call. Nobody else
+rides on it, HQ's own chat included.
+
+- **Looking asks too.** For another agent the card covers seeing as well as clicking, since a picture leaves with it.
+- **Paying, sending and deleting ask again**, for exactly those steps, once.
+- **Skip permissions does not cover them.** It is about HQ's own chat.
+- **Taking over works the same**, and **Stop everything** declines what waits, voids a yes not yet used and ends the control.
+- A request waits two hours. A no holds for those two hours.
+- It works only through HQ's server. The local stdio server (`hq mcp-serve`) and `hq call` are refused, because your
+  Approve button could not be protected from the agent's own clicks there.
+
+A helper's own command line can still reach whatever its sandbox lets it reach. This card is about HQ's screen tool.
+Typing into a terminal on a screen runs commands, so a yes is close to handing over the keyboard.
 
 ## Limits
 
 - A computer in lockdown refuses both looking and clicking.
 - No video codec and no voice yet. Linux computers cannot list names.
 - A second phone, one HQ does not run on, still needs a computer next to it.
-- A locked Mac or a sleeping laptop lid can stop screen capture. The host keeps the display awake
-  while you are looking, but it does not unlock the computer.
+- A display that has switched itself off is woken by the first look, which waits a few seconds for it. A closed laptop
+  lid with no other screen has no display to show.
+- A locked Mac can stop screen capture. The host keeps the display awake while you are looking, but it does not unlock
+  the computer.
+- On a Mac, HQ's host has to run in the signed-in desktop session, which `hq host install` from Terminal does. One
+  started over SSH has no screen, and says so.
