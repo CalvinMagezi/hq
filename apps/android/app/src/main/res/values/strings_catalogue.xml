@@ -5746,6 +5746,12 @@
     <string name="chat_saved_forget_label">Forget what HQ saved from this reply</string>
     <string name="chat_saved_forgotten">Forgotten. HQ will not save this again.</string>
     <string name="chat_saved_failed">Couldn\'t forget that. Try again in a moment.</string>
+    <string name="chat_replace_ask">Does “%1$s” replace “%2$s”\?</string>
+    <string name="chat_replace_yes">Replace</string>
+    <string name="chat_replace_keep">Keep both</string>
+    <string name="chat_replace_done">Replaced. The old note is kept as out of date.</string>
+    <string name="chat_replace_kept">Kept both notes.</string>
+    <string name="chat_replace_failed">Couldn\'t save that answer. Try again in a moment.</string>
     <string name="chat_remembered_label">What HQ remembered for this reply</string>
     <string name="chat_remembered_gone">HQ no longer has this note.</string>
     <string name="chat_remembered_manage">Look at all your notes</string>

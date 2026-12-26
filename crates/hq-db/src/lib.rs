@@ -79,6 +79,7 @@ pub mod mcp_connector;
 pub mod mcp_tasks;
 pub mod memories_owner;
 pub mod memories_search;
+pub mod memory_changes;
 pub mod memory_embeddings;
 pub mod memory_recall_log;
 pub mod migrations;
