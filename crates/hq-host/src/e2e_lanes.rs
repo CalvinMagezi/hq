@@ -477,17 +477,11 @@ impl Lanes {
             ));
         }
         let network = p.get("network").and_then(Value::as_str);
-        if let Some(n) = network {
-            if !NETWORKS.contains(&n) {
-                let list = NETWORKS.join(", ");
-                return Err(("unsupported", format!("network is one of {list}")));
-            }
-            if engine != "chromium" {
-                return Err((
-                    "unsupported",
-                    "testing a network needs the chromium engine".into(),
-                ));
-            }
+        if let Some(n) = network
+            && !NETWORKS.contains(&n)
+        {
+            let list = NETWORKS.join(", ");
+            return Err(("unsupported", format!("network is one of {list}")));
         }
         let data_limit = p.get("data_limit_kb").and_then(Value::as_u64);
         let target = p.get("target").and_then(Value::as_str).unwrap_or("");
@@ -625,13 +619,17 @@ impl Lanes {
             "allow_private": private,
             "scripts": engine == "ekyuma" && on("scripts"),
         });
+        // A data limit is about a poor connection too: it needs the data counted, and on Chromium
+        // the app's own copy of itself.
+        let link = network.or(data_limit.map(|_| "online"));
         // Our own engine refuses a request with words it does not know.
         if engine == "chromium" {
             policy["services"] = json!(on("services"));
             policy["target"] = json!(target);
             policy["device"] = json!(device);
-            // A data limit is about a poor connection too, so the app's own copy of itself counts.
-            policy["network"] = json!(network.or(data_limit.map(|_| "online")));
+            policy["network"] = json!(link);
+        } else if let Some(link) = link {
+            policy["network"] = json!(link);
         }
         let init = json!({ "op": "init", "policy": policy, "profiles": profiles });
         let reply = match lane.ask(&init) {
@@ -704,10 +702,6 @@ impl Lanes {
         let result = if scrolls && lane.meta["engine"] == json!("ekyuma") {
             Ok(
                 json!({ "ok": false, "error": { "code": "unsupported", "message": "an ekyuma run cannot scroll to an element: ask without reference" } }),
-            )
-        } else if op == "network" && lane.meta["engine"] == json!("ekyuma") {
-            Ok(
-                json!({ "ok": false, "error": { "code": "unsupported", "message": "testing a network needs a run on the chromium engine" } }),
             )
         } else {
             lane.ask(&clean).map(fitted)

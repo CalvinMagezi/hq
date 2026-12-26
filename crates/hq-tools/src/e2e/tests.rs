@@ -421,3 +421,34 @@ fn a_lane_that_cannot_take_pictures_says_what_to_do() {
         assert!(err.to_string().contains("host_update"), "{err}");
     }
 }
+
+#[test]
+fn our_own_engine_takes_a_network_and_a_data_limit_when_asked() {
+    let args = json!({"action":"start","target":"http://localhost:3000","title":"t",
+        "engine":"ekyuma","network":"flaky","data_limit_kb":200});
+    assert!(refusal(&args).is_none());
+    assert_eq!(engine_of(&args), "ekyuma");
+    let card = describe(&args).unwrap();
+    assert!(card.contains("dropping or gone"), "{card}");
+    assert!(card.contains("no copy of an app"), "{card}");
+    // Left to HQ, a poor connection is still tried in a real browser.
+    let mut unsaid = args.clone();
+    unsaid.as_object_mut().unwrap().remove("engine");
+    assert_eq!(engine_of(&unsaid), "chromium");
+}
+
+#[test]
+fn a_host_from_before_says_to_update_it() {
+    // Such a host refuses any named network on our own engine.
+    let ask = |_: &str, open: Value| -> Result<Value> {
+        assert!(open.get("network").is_some(), "{open}");
+        bail!("unsupported: testing a network needs the chromium engine")
+    };
+    for extra in [("network", json!("3g")), ("data_limit_kb", json!(200))] {
+        let mut args = json!({"action":"start","target":"http://localhost:3000","title":"t",
+            "engine":"ekyuma"});
+        args[extra.0] = extra.1;
+        let err = act(&ask, "macbook", "start", &args, Map::new()).unwrap_err();
+        assert!(err.to_string().contains("host_update"), "{err}");
+    }
+}
