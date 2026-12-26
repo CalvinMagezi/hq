@@ -17,7 +17,7 @@ mod system;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use hq_core::machine_ops::{Op, OpResult, OpsLook, OpsReport, Outcome, SCHEMA};
 use serde_json::{Value, json};
@@ -47,8 +47,11 @@ pub(crate) trait Machine {
     fn run(&self, argv: &[&str]) -> Result<Ran, String>;
     /// Runs `argv` a moment from now, after the reply has left: it may cut the connection.
     fn later(&self, argv: Vec<String>);
-    /// Ends this host so its service manager starts it again, after the reply.
+    /// Has this host become the build on disk, after the reply. One that cannot do that ends, for
+    /// its service manager to start again.
     fn restart_host(&self);
+    /// Whether this host can become the build on disk without anything starting it again.
+    fn host_reloads(&self) -> bool;
     fn processes(&self) -> Vec<Raw>;
     /// Whether the process that started at `start` is still running under `pid`.
     fn alive(&self, pid: u32, start: u64) -> bool;
@@ -119,6 +122,7 @@ impl Env {
 
 pub(crate) fn look(env: &Env, machine: &dyn Machine) -> OpsLook {
     let found = services::discover(env, machine);
+    let services = services::view(env, machine, &found);
     let mut processes = procs::mine(env, &found, machine.processes());
     let left_out = processes
         .len()
@@ -127,7 +131,7 @@ pub(crate) fn look(env: &Env, machine: &dyn Machine) -> OpsLook {
     OpsLook {
         schema: SCHEMA,
         taken_at: chrono::Utc::now().timestamp(),
-        services: services::view(env, &found),
+        services,
         processes,
         processes_left_out: u32::try_from(left_out).unwrap_or(u32::MAX),
         power: power::gates(env, &found, machine),
@@ -192,13 +196,15 @@ pub(crate) fn call(
     method: &str,
     params: &Value,
     busy: u32,
+    reload: Option<&Path>,
     restart_host: &dyn Fn(),
 ) -> Result<Value, ErrorBody> {
     let encode = |e: serde_json::Error| error("internal", format!("encoding the reply: {e}"));
     match method {
         "host.ops_look" => {
             let env = Env::of_host(host, busy)?;
-            serde_json::to_value(look(&env, &Real::new(host, restart_host))).map_err(encode)
+            let machine = Real::new(host, reload, restart_host);
+            serde_json::to_value(look(&env, &machine)).map_err(encode)
         }
         "host.ops_apply" => {
             if let Some(lock) = host.lockdown_status() {
@@ -221,7 +227,8 @@ pub(crate) fn call(
                 ));
             }
             let env = Env::of_host(host, busy)?;
-            Ok(json!(apply(&env, &Real::new(host, restart_host), &op)))
+            let machine = Real::new(host, reload, restart_host);
+            Ok(json!(apply(&env, &machine, &op)))
         }
         other => Err(error("unknown_method", format!("no method {other:?}"))),
     }

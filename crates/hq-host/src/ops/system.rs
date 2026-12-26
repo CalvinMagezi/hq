@@ -26,13 +26,16 @@ const LATER: Duration = Duration::from_secs(2);
 
 pub(crate) struct Real<'a> {
     run_dir: Option<PathBuf>,
+    /// The file this host runs from, when it may replace itself with it.
+    reload: Option<PathBuf>,
     restart_host: &'a dyn Fn(),
 }
 
 impl<'a> Real<'a> {
-    pub(crate) fn new(host: &Host, restart_host: &'a dyn Fn()) -> Self {
+    pub(crate) fn new(host: &Host, reload: Option<&Path>, restart_host: &'a dyn Fn()) -> Self {
         Self {
             run_dir: host.run_dir(),
+            reload: reload.map(Path::to_path_buf),
             restart_host,
         }
     }
@@ -41,6 +44,7 @@ impl<'a> Real<'a> {
     pub(crate) fn for_test(run_dir: &Path, restart_host: &'a dyn Fn()) -> Self {
         Self {
             run_dir: Some(run_dir.to_path_buf()),
+            reload: None,
             restart_host,
         }
     }
@@ -94,6 +98,10 @@ impl Machine for Real<'_> {
 
     fn restart_host(&self) {
         (self.restart_host)();
+    }
+
+    fn host_reloads(&self) -> bool {
+        self.reload.as_deref().is_some_and(crate::handoff::supports)
     }
 
     fn processes(&self) -> Vec<Raw> {

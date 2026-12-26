@@ -713,7 +713,8 @@ impl Conn {
                 let busy = self.busy();
                 let busy =
                     u32::try_from(busy.working + busy.blocked + busy.commands).unwrap_or(u32::MAX);
-                crate::ops::call(&self.host, m, &params, busy, &|| {
+                let reload = self.reload.as_deref();
+                crate::ops::call(&self.host, m, &params, busy, reload, &|| {
                     self.restart_after_reply.set(true)
                 })
             }
