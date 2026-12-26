@@ -131,18 +131,14 @@ enum Link {
     },
 }
 
-/// Whether this process is a cargo test binary, which cargo places in `target/<profile>/deps/`.
-/// A test once started real agents on the developer's machine by leaving out a folder, so a
-/// test binary never talks to a real host. The `hq` binary a test runs as a subprocess
-/// (`CARGO_BIN_EXE_hq`) is not caught here.
 /// Where a setup command starts: a folder every machine has and no project lives in.
 const SETUP_CWD: &str = "/tmp";
 
+/// A test once started real agents on the developer's machine by leaving out a folder, so a
+/// test binary never talks to a real host. The `hq` binary a test runs as a subprocess
+/// (`CARGO_BIN_EXE_hq`) is not caught here.
 fn is_test_binary() -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.ends_with("deps")))
-        .unwrap_or(false)
+    hq_core::cargo_test::is_current_process()
 }
 
 /// The built-in host's directory when nothing overrides it.

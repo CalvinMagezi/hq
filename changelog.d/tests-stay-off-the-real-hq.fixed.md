@@ -1,0 +1,1 @@
+**Tests stay off the real HQ on newer Cargo.** Cargo 1.100 builds test programs in a new folder, so tests could sign with your real approval key and reach your real agent host. Both layouts are recognised now.

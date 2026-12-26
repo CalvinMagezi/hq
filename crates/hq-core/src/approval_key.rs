@@ -25,19 +25,16 @@ pub fn key_path() -> PathBuf {
 }
 
 /// Where the key lives. `config` is the config file the install uses. A binary that cargo built
-/// for tests sits in a `deps` folder; when it was not pointed at a config file on purpose
-/// (`config_set`), its key is a throwaway one under `temp`. The name carries the user so two
-/// accounts on one machine never share a file.
+/// for tests (`cargo_test`) that was not pointed at a config file on purpose (`config_set`) gets a
+/// throwaway key under `temp`. The name carries the user so two accounts on one machine never
+/// share a file.
 fn resolve_key_path(
     config_set: bool,
     exe: Option<&std::path::Path>,
     temp: &std::path::Path,
     config: PathBuf,
 ) -> PathBuf {
-    let is_test_binary = exe
-        .and_then(|e| e.parent())
-        .and_then(|d| d.file_name())
-        .is_some_and(|n| n == "deps");
+    let is_test_binary = exe.is_some_and(|e| crate::cargo_test::shared_dir(e).is_some());
     if is_test_binary && !config_set {
         let user = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
         let user: String = user
