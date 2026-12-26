@@ -96,7 +96,11 @@ fn row(host: &Value, machine: Option<&Value>, newest: Option<u64>, state: bool) 
     out["agents"] = json!(installed);
     out["helpers_open"] = json!(host["agents"].as_array().map_or(0, Vec::len));
     let service = facts.and_then(|f| f["hq"]["service"].as_bool());
-    out["updates_itself"] = match service {
+    // A build that says whether it updates itself does so however it was started; an older one
+    // only under a service manager.
+    let itself = facts.and_then(|f| f["hq"]["updates_itself"].as_bool());
+    let updates = itself.or(service);
+    out["updates_itself"] = match updates {
         Some(yes) => json!(yes),
         None => json!("not known"),
     };
@@ -111,11 +115,13 @@ fn row(host: &Value, machine: Option<&Value>, newest: Option<u64>, state: bool) 
             "This Mac's build looks for updates where Mac builds are no longer listed, so it needs one reinstall: host_update check gives the command."
                 .into(),
         );
-    } else if service == Some(false) {
+    } else if itself.is_none() && service == Some(false) {
         needs.push(
-            "Its host was started by hand, so it cannot update itself: run `hq host install` on it (with no service manager, restart it from a loop that sets HQ_HOST_SUPERVISED=1)."
+            "Its host was started by hand on a build that cannot update such a host: it needs one reinstall and a restart. host_update check gives the steps."
                 .into(),
         );
+    } else if itself == Some(false) {
+        needs.push("It cannot update itself: host_update check says why.".into());
     } else if behind >= WORTH_SAYING {
         needs.push(format!(
             "{behind} builds behind: host_update check, then apply."
@@ -202,7 +208,7 @@ mod tests {
         assert_eq!(phone["helpers_open"], 1);
         let needs = phone["needs"].to_string();
         assert!(
-            needs.contains("hq host install") && needs.contains("battery low"),
+            needs.contains("one reinstall") && needs.contains("battery low"),
             "{needs}"
         );
         assert_eq!(named(&out, "gone")["reachable"], false);

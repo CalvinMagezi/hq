@@ -54,11 +54,40 @@ function openDoor({ listed, services, link = createLink() }) {
     return services && port === 443 ? publicAddress(name) : null;
   }
 
+  // A request for an address made up here, held until `leave`: how a run learns who sits at the other end.
+  let guest = null;
+  function expect() {
+    const name = crypto.randomBytes(16).toString('hex') + '.invalid';
+    const mine = { name, conn: null, answer: null, over: false };
+    const came = new Promise((resolve) => { mine.arrive = resolve; });
+    guest = mine;
+    return {
+      url: 'http://' + name + '/',
+      came,
+      waits: () => mine.conn !== null && !mine.over,
+      leave() { guest = null; if (mine.conn) mine.answer(); },
+    };
+  }
+  // Whether that is what this asks for. Only the first one counts, only while its connection is open, and
+  // only when nothing follows the question: more bytes could hide that the other end has left. `answer` ends it.
+  function isGuest(host, conn, more, answer) {
+    if (!guest || bare(host) !== guest.name) return false;
+    const mine = guest;
+    if (mine.conn) return conn.destroy(), true;
+    Object.assign(mine, { conn, answer, over: more });
+    for (const sign of ['data', 'end', 'close', 'error']) conn.on(sign, () => { mine.over = true; });
+    conn.resume();
+    mine.arrive(true);
+    return true;
+  }
+
   const server = http.createServer(async (req, res) => {
     const no = (code) => { res.writeHead(code, code === 407 ? { 'proxy-authenticate': 'Basic realm="lane"' } : {}); res.end(); };
     if (req.headers['proxy-authorization'] !== expected) return no(407);
     let u;
     try { u = new URL(req.url); } catch { return no(400); }
+    const more = 'content-length' in req.headers || 'transfer-encoding' in req.headers;
+    if (isGuest(u.hostname, req.socket, more, () => no(204))) return;
     const host = u.protocol === 'http:' ? await addressFor(u.hostname, portOf(u)) : null;
     if (!host) return no(403);
     await link.delay();
@@ -84,6 +113,7 @@ function openDoor({ listed, services, link = createLink() }) {
     if (req.headers['proxy-authorization'] !== expected) return no('407 Proxy Authentication Required\r\nproxy-authenticate: Basic realm="lane"');
     const at = req.url.lastIndexOf(':');
     const port = Number(req.url.slice(at + 1));
+    if (isGuest(req.url.slice(0, at), socket, head.length > 0, () => no('403 Forbidden'))) return;
     const host = await addressFor(req.url.slice(0, at), port);
     if (!host) return no('403 Forbidden');
     await link.delay();
@@ -105,7 +135,7 @@ function openDoor({ listed, services, link = createLink() }) {
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
       server.unref();
-      resolve({ server: 'http://127.0.0.1:' + server.address().port, username: user, password: pass });
+      resolve({ server: 'http://127.0.0.1:' + server.address().port, username: user, password: pass, expect });
     });
   });
 }

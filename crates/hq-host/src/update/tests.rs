@@ -220,6 +220,8 @@ struct FakeUpdater {
     prepared: AtomicUsize,
     dropped: Arc<AtomicUsize>,
     swapped: Arc<AtomicUsize>,
+    /// What the downloaded file holds.
+    staged: Mutex<String>,
 }
 
 impl Updater for FakeUpdater {
@@ -243,7 +245,7 @@ impl Updater for FakeUpdater {
             return Err(format!("the channel now offers {}", self.latest.version));
         }
         let path = self.exe_dir.join(".hq.staged");
-        fs::write(&path, "new build").unwrap();
+        fs::write(&path, self.staged.lock().unwrap().as_str()).unwrap();
         let (dropped, swapped) = (self.dropped.clone(), self.swapped.clone());
         Ok(Staged {
             from: build("0.9.0", "aaaaaaa1111"),
@@ -268,6 +270,7 @@ fn state(m: &Machine, managed: bool) -> (Arc<State>, Arc<FakeUpdater>) {
         prepared: AtomicUsize::new(0),
         dropped: Arc::new(AtomicUsize::new(0)),
         swapped: Arc::new(AtomicUsize::new(0)),
+        staged: Mutex::new("new build".into()),
     });
     let state = Arc::new(State::new(Support {
         updater: updater.clone(),
@@ -364,22 +367,72 @@ fn nothing_is_downloaded_when_the_request_cannot_be_honoured() {
     assert_eq!(m.exe_text(), "old build");
 }
 
+/// A build that says it can take over from the running one.
+const TAKES_OVER: &str = "#!/bin/sh\necho 1\n";
+
 #[test]
-fn a_host_started_by_hand_does_not_update() {
+fn a_host_started_by_hand_updates_and_leaves_a_guard_behind() {
+    let m = Machine::new();
+    let guarded = m.dir.path().join("guarded");
+    // The kept old build is what gets started as the guard.
+    let old = format!(
+        "#!/bin/sh\necho \"$HQ_HOST_UPDATE_GUARD\" > '{}'\n",
+        guarded.display()
+    );
+    fs::write(m.exe(), &old).unwrap();
+    fs::set_permissions(m.exe(), fs::Permissions::from_mode(0o755)).unwrap();
+    let (state, updater) = state(&m, false);
+    *updater.staged.lock().unwrap() = TAKES_OVER.into();
+    assert_eq!(state.check(Busy::default()).unwrap()["can_update"], true);
+    let restarted = Arc::new(AtomicBool::new(false));
+    let flag = restarted.clone();
+    state
+        .apply(&json!({ "to": "0.9.1" }), Busy::default, move || {
+            flag.store(true, Ordering::SeqCst)
+        })
+        .unwrap();
+    wait_for("the restart", || restarted.load(Ordering::SeqCst));
+    assert_eq!(m.exe_text(), TAKES_OVER);
+    let job = fs::read_to_string(guarded).unwrap();
+    assert!(
+        job.starts_with(&format!("{}:", std::process::id())),
+        "{job}"
+    );
+}
+
+#[test]
+fn a_host_started_by_hand_refuses_a_build_that_cannot_take_over() {
     let m = Machine::new();
     let (state, updater) = state(&m, false);
-    let r = state.apply(&json!({ "to": "0.9.1" }), Busy::default, || {});
-    assert_eq!(code(r), "not_service_managed");
-    assert_eq!(updater.prepared.load(Ordering::SeqCst), 0);
-    let check = state.check(Busy::default()).unwrap();
-    assert_eq!(check["can_update"], false);
-    assert!(
-        check["cannot_because"]
-            .as_str()
-            .unwrap()
-            .contains("started by hand"),
-        "{check}"
-    );
+    state
+        .apply(&json!({ "to": "0.9.1" }), Busy::default, || {
+            panic!("no restart")
+        })
+        .unwrap();
+    wait_for("the failure", || state.status()["state"] == "failed");
+    let why = state.status()["error"].as_str().unwrap().to_string();
+    assert!(why.contains("cannot take over"), "{why}");
+    assert_eq!(m.exe_text(), "old build");
+    assert_eq!(updater.dropped.load(Ordering::SeqCst), 1);
+    assert_eq!(Journal::load(&m.run()), Journal::default());
+}
+
+#[test]
+fn a_host_started_by_hand_goes_back_when_no_guard_can_be_left() {
+    let m = Machine::new();
+    let (state, updater) = state(&m, false);
+    *updater.staged.lock().unwrap() = TAKES_OVER.into();
+    // "old build" is not a program, so the kept copy of it cannot be started.
+    state
+        .apply(&json!({ "to": "0.9.1" }), Busy::default, || {
+            panic!("no restart")
+        })
+        .unwrap();
+    wait_for("the failure", || state.status()["state"] == "failed");
+    assert_eq!(m.exe_text(), "old build");
+    let journal = Journal::load(&m.run());
+    assert_eq!(journal.pending, None);
+    assert_eq!(journal.last.unwrap().outcome, Outcome::RolledBack);
 }
 
 #[test]
