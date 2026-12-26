@@ -25,7 +25,9 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
 import androidx.annotation.RequiresApi
+import example.hq.spike.R
 import example.hq.spike.control.AuditLine
 import example.hq.spike.control.ControlListener
 import example.hq.spike.control.PhoneControl
@@ -46,11 +48,12 @@ import org.json.JSONObject
 class HqScreenService : AccessibilityService() {
     private var link: ScreenLink? = null
     private val listener = object : ControlListener {
-        override fun onStop(c: Context) { link?.drop(); unwatchSoon() }
-        override fun onRungOff(c: Context, rung: Rung) { if (rung == Rung.Operator) { link?.drop(); unwatchSoon() } }
+        override fun onStop(c: Context) { link?.drop(); unwatchSoon(); pill.hide() }
+        override fun onRungOff(c: Context, rung: Rung) { if (rung == Rung.Operator) { link?.drop(); unwatchSoon(); pill.hide() } }
     }
     private val hands = HandsOn(SystemClock::elapsedRealtime)
     private val main = Handler(Looper.getMainLooper())
+    private val pill = StopPill(this, main, ::stopPressed)
     private var watcher: View? = null
     private val unwatch = Runnable {
         watcher?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
@@ -71,6 +74,7 @@ class HqScreenService : AccessibilityService() {
         link = null
         main.removeCallbacks(unwatch)
         unwatch.run()
+        pill.hide()
         super.onDestroy()
     }
 
@@ -90,19 +94,29 @@ class HqScreenService : AccessibilityService() {
         // Kept out unless HQ says it is the owner: a request that forgets gets the guard.
         val owner = request.optBoolean("owner", false)
         if (!switchedOn()) throw ScreenRefusal("screen_failed", "Screen control is off on the phone.")
+        if (!owner && op != "status" && op != "wake" && hands.stopped()) {
+            throw ScreenRefusal("taken_over", "The person pressed Stop on the phone. Do not carry on by yourself: tell them, and continue when they say so.")
+        }
         return when (op) {
             "status" -> size().let { JSONObject().put("width", it.x).put("height", it.y) }
             "wake" -> JSONObject().also { wake() }
             // The owner's own looks come every second or so; only HQ's are announced and written down.
-            "screenshot" -> if (owner) picture(request) else announced("screen.look") { guard(false); picture(request) }
-            "elements" -> announced("screen.ui") { guard(owner); elements() }
+            "screenshot" -> if (owner) {
+                picture(request)
+            } else {
+                announced("screen.look") { guard(false); pill.show(); pill.unseen { picture(request) } }
+            }
+            "elements" -> announced("screen.ui") { guard(owner); if (!owner) pill.show(); elements() }
             "tap", "hold", "drag", "swipe", "key", "text", "press", "fill" -> {
                 if (!owner && hands.taken()) {
                     throw ScreenRefusal("taken_over", "The person is using the phone, so HQ stopped. Do not carry on by yourself: tell them, and continue when they say so.")
                 }
                 announced("screen.$op") {
                     if (!ScreenRules.leaves(op, request.optString("key"))) guard(owner)
-                    if (!owner) watchForTouches()
+                    if (!owner) {
+                        watchForTouches()
+                        pill.show()
+                    }
                     when (op) {
                         "press", "fill" -> onNode(op, request)
                         else -> JSONObject().also { act(op, request) }
@@ -111,6 +125,15 @@ class HqScreenService : AccessibilityService() {
             }
             else -> throw ScreenRefusal("invalid", "The phone's app is older than HQ and cannot do that. Update the app.")
         }
+    }
+
+    /** The floating Stop: the phone refuses HQ from this moment, and HQ is told so that it asks again before coming back. */
+    private fun stopPressed() {
+        hands.stop()
+        pill.hide()
+        unwatchSoon()
+        PhoneControl.screenStopped()
+        Toast.makeText(this, R.string.screen_pill_stopped, Toast.LENGTH_SHORT).show()
     }
 
     /** One action through the control door: the HQ is acting notice with its Stop, and one audit line. */
@@ -283,11 +306,12 @@ class HqScreenService : AccessibilityService() {
             lineTo(r.optInt("to_x").coerceIn(0, size.x - 1).toFloat(), r.optInt("to_y").coerceIn(0, size.y - 1).toFloat())
         }
         val ms = r.optLong("ms", 300).coerceIn(50, 2_000)
+        fun touch(work: () -> Unit) = pill.letThrough(r.optInt("x"), r.optInt("y"), work)
         when (op) {
-            "tap" -> gesture(GestureDescription.StrokeDescription(spot("x", "y"), 0, 60))
-            "hold" -> gesture(GestureDescription.StrokeDescription(spot("x", "y"), 0, ms))
-            "swipe" -> gesture(GestureDescription.StrokeDescription(line(), 0, ms))
-            "drag" -> {
+            "tap" -> touch { gesture(GestureDescription.StrokeDescription(spot("x", "y"), 0, 60)) }
+            "hold" -> touch { gesture(GestureDescription.StrokeDescription(spot("x", "y"), 0, ms)) }
+            "swipe" -> touch { gesture(GestureDescription.StrokeDescription(line(), 0, ms)) }
+            "drag" -> touch {
                 // Held until it is picked up, then carried: two parts of one touch.
                 val press = GestureDescription.StrokeDescription(spot("x", "y"), 0, ms, true)
                 gesture(press)
