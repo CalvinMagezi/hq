@@ -50,6 +50,15 @@ describe('ask card', () => {
     expect(renderToStaticMarkup(createElement(AskCard, { ask: over, onSend: noop }))).not.toContain('ask-sign-in-number')
   })
 
+  test('a sign-in card is its instruction, the number and one tap for each thing HQ can do', () => {
+    const waiting: AskMeta = { ...ask, sign_in: { site: 'Microsoft', number: '42' } }
+    const html = renderToStaticMarkup(createElement(AskCard, { ask: waiting, onSend: noop, onNotNow: noop, onDismiss: noop }))
+    expect(html).toContain('What should HQ do next?')
+    expect(html).toContain('data-testid="ask-tap-a"')
+    expect(html).toContain('data-testid="ask-tap-b"')
+    for (const gone of ['type="radio"', 'ask-send', 'ask-not-now', 'ask-dismiss', 'ask-other-next', 'ask-risk']) expect(html).not.toContain(gone)
+  })
+
   test('Send is off until Other has words, and the field is open only when Other is chosen', () => {
     let d = pickOther(initialDraft(ask), ask.questions[0])
     let html = renderToStaticMarkup(createElement(AskCard, { ask, defaultDraft: d, onSend: noop }))

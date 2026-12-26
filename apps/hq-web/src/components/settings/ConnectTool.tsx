@@ -69,7 +69,7 @@ export function ConnectTool({ again, known, callers, busy, error, onBegin, onFin
               {t('spend_cancel')}
             </button>
             <button type="submit" form={id} className="a-btn" disabled={busy || !ready}>
-              {to !== null ? t('lockbox_google_paste_done') : t('lockbox_tool_go', { name: name || t('lockbox_tool_other') })}
+              {to !== null ? t('lockbox_google_paste_done') : name ? t('lockbox_tool_go', { name }) : t('lockbox_tool_go_unnamed')}
             </button>
           </>
         )

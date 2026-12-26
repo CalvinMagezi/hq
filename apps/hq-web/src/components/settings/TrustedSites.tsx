@@ -44,12 +44,14 @@ export function TrustedSites() {
         <b className="a-body-b">{t('sites_domains_title')}</b>
         <p className="a-body-sm">{t('sites_domains_body')}</p>
         <form
+          className="flex items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault()
             void add()
           }}
         >
           <input
+            className="a-input flex-1 min-w-0"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             placeholder={t('sites_domains_placeholder')}

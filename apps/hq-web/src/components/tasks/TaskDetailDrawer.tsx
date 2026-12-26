@@ -23,6 +23,9 @@ import { MarkdownViewer } from '../MarkdownViewer'
 import { calendarDay } from '~/lib/time'
 import { Menu } from '~/components/ui/Menu'
 
+/** Longer than this, a title is cut in the pane's head on a phone or a narrow window. */
+const LONG_TITLE = 48
+
 export interface HiddenBy {
   kind: 'list' | 'parent'
   name: string
@@ -219,6 +222,9 @@ export function TaskDetailMain({
           {draft && (
             <input value={draft.title} onChange={(e) => set({ title: e.target.value })} className="a-input" aria-label={t('task_title_label')} />
           )}
+
+          {/* The head has room for a line or two: a long title is also written out here, where all of it shows. */}
+          {!draft && LONG_TITLE < task.title.length && <p className="a-h2 tk-full-title">{task.title}</p>}
 
           {parent && (
             <button type="button" onClick={() => onSelectTask(parent.id)} className="a-btn compact quiet">

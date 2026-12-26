@@ -17,7 +17,7 @@ fun settingsFixture(name: String?): SettingsUi? {
           {"name":"deepseek","kind":"openai-compatible","model":"deepseek-flash","endpoint_host":"api.deepseek.com","primary":false,"fallback_position":2}]},
         "limits":{"chat_turn_timeout_secs":600,"turn_ack_timeout_secs":270,"background_turn_max_days":5,"background_progress_secs":300},
         "safety":{"bash_sandbox":"required","bash_network":false,"skills_write_approval":false,"web_allowed_origins":["https://hq.example.ts.net"]},
-        "agent_host":{"default_host":"mac-mini","hosts":["mac-mini","native"],"sandbox_mode":"process","idle_reap_hours":6,"drive_new_watches":false,"driver_checkin_minutes":5,"driver_nudge_budget":3,"driver_no_progress_limit":4},
+        "agent_host":{"default_host":"mac-mini","hosts":["mac-mini","native"],"sandbox_mode":"process","idle_reap_hours":6,"driver_checkin_minutes":5,"driver_nudge_budget":3,"driver_no_progress_limit":4},
         "integrations":{"remote_mcp":[{"name":"diagrams","host":"example.com","live_user_turn_only":true},{"name":"search","host":"search.example.com","live_user_turn_only":false}],"searxng_host":null,"disk_watchdog_enabled":true}}""",
     )
     val chat = JSONObject(

@@ -26,7 +26,7 @@ class SettingsWordsTest {
         "backends":{"configured":true,"primary":"openrouter","fallbacks":["luna"]},
         "limits":{"chat_turn_timeout_secs":600,"turn_ack_timeout_secs":270,"background_turn_max_days":5,"background_progress_secs":300},
         "safety":{"bash_sandbox":"required","bash_network":false,"skills_write_approval":false,"web_allowed_origins":["https://hq.example.ts.net"]},
-        "agent_host":{"default_host":"mac-mini","hosts":["mac-mini","laptop"],"sandbox_mode":"best_effort","idle_reap_hours":6,"drive_new_watches":false,"driver_checkin_minutes":5,"driver_nudge_budget":3,"driver_no_progress_limit":4},
+        "agent_host":{"default_host":"mac-mini","hosts":["mac-mini","laptop"],"sandbox_mode":"best_effort","idle_reap_hours":6,"driver_checkin_minutes":5,"driver_nudge_budget":3,"driver_no_progress_limit":4},
         "integrations":{"remote_mcp":[],"searxng_host":null,"disk_watchdog_enabled":true}}""",
     )
 
