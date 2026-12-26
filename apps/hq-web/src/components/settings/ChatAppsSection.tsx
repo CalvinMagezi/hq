@@ -250,11 +250,13 @@ function DiscordInvite({ app }: { app: ChatAppStatus }) {
   )
 }
 
-function Line({ label, children }: { label: string; children: ReactNode }) {
+/** A label with its value or button. A `note` is a sentence, so it goes under the label, not beside it. */
+function Line({ label, note, children }: { label: string; note?: string; children?: ReactNode }) {
   return (
     <div className="a-li">
       <div className="a-li-main">
         <b>{label}</b>
+        {note && <span className="st-wrap">{note}</span>}
       </div>
       <span className="a-li-trail st-trail">{children}</span>
     </div>
@@ -347,10 +349,9 @@ function ChatAppCard({ platform, data, restarter }: CardProps) {
       <h3 className="a-grp">{appName}</h3>
       <div className="a-set">
         <Line label={t('settings_app_status')}><RelayLine app={app} /></Line>
-        {envLocked && <Line label={t('settings_app_bot')}>{t('settings_app_env_locked')}</Line>}
+        {envLocked && <Line label={t('settings_app_bot')} note={t('settings_app_env_locked')} />}
         {!connected && editable && !settingUp && (
-          <Line label={t('settings_app_not_set_up')}>
-            <span className="a-muted a-body-sm">{t('settings_app_pitch', { app: appName })}</span>
+          <Line label={t('settings_app_not_set_up')} note={t('settings_app_pitch', { app: appName })}>
             <button type="button" className="a-btn quiet" onClick={() => setSettingUp(true)}>{t('settings_app_set_up', { app: appName })}</button>
           </Line>
         )}
