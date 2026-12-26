@@ -192,6 +192,7 @@ fn letting_something_in_is_stopped_and_taking_it_back_is_not() {
         ("post", "/api/walk-away/stop"),
         ("post", "/api/oauth/requests/{id}/deny"),
         ("post", "/api/screen/{host}/look"),
+        ("post", "/api/screen/{host}/stop"),
     ] {
         assert!(!stopped(method, path), "{method} {path}");
     }

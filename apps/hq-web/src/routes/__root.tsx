@@ -18,6 +18,7 @@ import { WebSocketProvider } from '~/context/WebSocketContext'
 import { NoteChangedBridge } from '~/lib/useNoteChanged'
 import { SearchOverlay } from '~/components/SearchOverlay'
 import { QuickNoteOverlay } from '~/components/QuickNoteOverlay'
+import { ScreenWatch } from '~/components/screen/ScreenWatch'
 import { VaultNoteDrawer } from '~/components/VaultNoteDrawer'
 import { InstallPrompt } from '~/components/InstallPrompt'
 import { WhatsNewPopup } from '~/components/WhatsNew'
@@ -152,6 +153,7 @@ function RootComponent() {
         <SetupRedirect />
         <CatchUpQueries />
         <VaultShell embedded={embedded} />
+        <ScreenWatch />
         {/* The app has its own quick note screen. */}
         {!embedded && <QuickNoteOverlay />}
       </WebSocketProvider>

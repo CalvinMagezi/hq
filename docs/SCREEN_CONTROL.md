@@ -169,6 +169,20 @@ On a phone HQ is also kept out of money, password and authenticator apps, and HQ
 store. It can still press Home to leave one. You are not kept out of anything from the Screen page.
 HQ cannot unlock a locked phone.
 
+## Watching it work
+
+While HQ, or an agent you said yes to, is using a screen, a card shows up by itself in the web app and on Android. It says
+who is using which screen, shows the live picture with a ring where the last click landed, and says the step in plain
+words. It never shows what was typed. The card goes away after 90 seconds with no step.
+
+- **Stop** ends every control of that computer, phones plugged into it included, and keeps HQ and the agents off it for a
+  minute. The next step is refused. A step already sent to the screen is not called back.
+- **Take over** does the same and opens the Screen page on that screen, so you carry on yourself.
+- **Hide the screen** keeps the card without the picture, which saves data. The picture is the data saver one.
+
+On the Screen page the card has no picture, since the screen is already there. The Android app shows no picture of the
+phone it runs on.
+
 ## Other agents asking
 
 A claude.ai connection, an agent with its own key, or a helper HQ launched can ask for a screen too. They use the same

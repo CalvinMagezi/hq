@@ -788,6 +788,8 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         // The owner sees a computer's screen and clicks and types on it. Owner-only; Lite does not
         // serve it.
         .route("/api/screen", get(screen_api::list_handler))
+        .route("/api/screen/activity", get(screen_api::activity_handler))
+        .route("/api/screen/{host}/stop", post(screen_api::stop_handler))
         .route("/api/screen/{host}/look", post(screen_api::look_handler))
         .route("/api/screen/{host}/act", post(screen_api::act_handler))
         .route(

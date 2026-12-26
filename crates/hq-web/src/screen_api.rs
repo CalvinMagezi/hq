@@ -195,6 +195,30 @@ async fn owners_alone(name: String, method: &'static str) -> Response {
     forward(name, method, json!({ "owner": owner }), owner).await
 }
 
+/// `GET /api/screen/activity`: the screens HQ or an agent is using now, the latest first, for the
+/// owner to watch. The pages are told to ask again with `screen:change`.
+pub(crate) async fn activity_handler() -> Response {
+    let screens = hq_tools::computer_screen::watching();
+    (
+        [("cache-control", "no-store")],
+        Json(json!({ "screens": screens })),
+    )
+        .into_response()
+}
+
+/// `POST /api/screen/{host}/stop`: the owner's Stop for one computer. It is taken while HQ is at a
+/// screen, since it only takes control away.
+pub(crate) async fn stop_handler(AxumPath(name): AxumPath<String>) -> Response {
+    hq_tools::computer_screen::stop_screen(&name);
+    Json(json!({ "stopped": true })).into_response()
+}
+
+/// Tells open pages whenever what is being done on a screen changes. Nothing from the screen goes
+/// with it: a page asks [`activity_handler`].
+pub(crate) fn announce_activity(state: std::sync::Arc<crate::WsState>) {
+    hq_tools::computer_screen::on_change(move || state.broadcast(r#"{"type":"screen:change"}"#));
+}
+
 /// `POST /api/screen/{host}/look`: one picture, or `unchanged` when the page already has it.
 pub(crate) async fn look_handler(
     AxumPath(name): AxumPath<String>,
