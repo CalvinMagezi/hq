@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result, bail};
 use hq_core::config::{HqConfig, RemoteMcpServer};
+use hq_tools_web::remote_mcp::header_text;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -88,6 +89,9 @@ impl Relay {
         if let Some(session) = &self.session {
             req = req.header(SESSION_HEADER, session);
         }
+        for (name, value) in current_headers(line) {
+            req = req.header(name, value);
+        }
         let resp = req.send().await?;
         let status = resp.status();
         if let Some(session) = resp.headers().get(SESSION_HEADER) {
@@ -99,11 +103,41 @@ impl Relay {
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.starts_with("text/event-stream"));
         let body = resp.text().await?;
-        if !status.is_success() {
+        // The current protocol sends a refusal the client should read as a 400 or a 404.
+        if !status.is_success() && !(matches!(status.as_u16(), 400 | 404) && is_rpc_error(&body)) {
             bail!("HTTP {status}: {}", body.trim());
         }
         Ok(replies(&body, event_stream))
     }
+}
+
+/// The headers the 2026-07-28 protocol wants beside a message that names its version in
+/// `_meta`, as a stdio client writes it. None for an older message.
+fn current_headers(line: &str) -> Vec<(&'static str, String)> {
+    let message: Value = serde_json::from_str(line).unwrap_or(Value::Null);
+    let params = &message["params"];
+    let Some(version) = params["_meta"]["io.modelcontextprotocol/protocolVersion"].as_str() else {
+        return Vec::new();
+    };
+    let method = message["method"].as_str().unwrap_or_default();
+    let named = match method {
+        "tools/call" | "prompts/get" => params["name"].as_str(),
+        "resources/read" => params["uri"].as_str(),
+        "tasks/get" | "tasks/update" | "tasks/cancel" => params["taskId"].as_str(),
+        _ => None,
+    };
+    let mut headers = vec![
+        ("mcp-protocol-version", header_text(version)),
+        ("mcp-method", header_text(method)),
+    ];
+    headers.extend(named.map(|n| ("mcp-name", header_text(n))));
+    headers
+}
+
+/// Whether a body is a JSON-RPC error answering a request.
+fn is_rpc_error(body: &str) -> bool {
+    serde_json::from_str::<Value>(body)
+        .is_ok_and(|v| v["error"]["code"].is_i64() && !v["id"].is_null())
 }
 
 /// The JSON-RPC messages in a response body: each `data:` line of an event stream, or the body.
@@ -186,6 +220,29 @@ mod tests {
             .forward(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
             .await;
         assert!(second[0].contains(r#""session_seen":true"#), "{second:?}");
+    }
+
+    #[test]
+    fn a_current_message_gets_the_headers_that_repeat_it() {
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hq_call","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#;
+        assert_eq!(
+            current_headers(line),
+            [
+                ("mcp-protocol-version", "2026-07-28".to_string()),
+                ("mcp-method", "tools/call".to_string()),
+                ("mcp-name", "hq_call".to_string()),
+            ]
+        );
+        assert!(current_headers(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#).is_empty());
+    }
+
+    #[test]
+    fn only_a_json_rpc_error_is_passed_on_from_a_refused_request() {
+        assert!(is_rpc_error(
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}"#
+        ));
+        assert!(!is_rpc_error("Not Found"));
+        assert!(!is_rpc_error(r#"{"error":"missing"}"#));
     }
 
     #[tokio::test]

@@ -231,7 +231,7 @@ pub(crate) async fn approve(
         .with_conn(|c| store::approve_request(c, &id, &binder, scope, &label, now));
     match decided {
         Ok(store::Approval::Issued { request, code }) => {
-            let redirect = callback(&request, &[("code", &code)]);
+            let redirect = callback(&state, &request, &[("code", &code)]);
             Json(json!({ "redirect": redirect })).into_response()
         }
         Ok(store::Approval::NotArmed) => refuse(
@@ -254,7 +254,7 @@ pub(crate) async fn deny(
         .with_conn(|c| store::deny_request(c, &id, &binder, super::now()));
     match taken {
         Ok(Some(req)) => {
-            let redirect = callback(&req, &[("error", "access_denied")]);
+            let redirect = callback(&state, &req, &[("error", "access_denied")]);
             Json(json!({ "redirect": redirect })).into_response()
         }
         Ok(None) => refuse(StatusCode::NOT_FOUND, GONE),
@@ -273,8 +273,9 @@ fn clean_label(label: Option<&str>) -> Option<String> {
     (!label.is_empty()).then(|| label.to_string())
 }
 
-/// The client's redirect URI with `params` and the client's own `state`.
-fn callback(req: &store::AuthRequest, params: &[(&str, &str)]) -> String {
+/// The client's redirect URI with `params`, the client's own `state` and `iss`, this server's
+/// issuer, so a client that talks to several can tell whose answer it got (RFC 9207).
+fn callback(state: &WsState, req: &store::AuthRequest, params: &[(&str, &str)]) -> String {
     let Ok(mut url) = reqwest::Url::parse(&req.redirect_uri) else {
         return req.redirect_uri.clone();
     };
@@ -285,6 +286,9 @@ fn callback(req: &store::AuthRequest, params: &[(&str, &str)]) -> String {
         }
         if let Some(s) = &req.state {
             q.append_pair("state", s);
+        }
+        if let Some(connector) = &state.connector {
+            q.append_pair("iss", &connector.public);
         }
     }
     url.into()

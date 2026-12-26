@@ -59,6 +59,7 @@ mod lockbox_api;
 mod lockbox_pass;
 mod lockbox_sign_in_api;
 mod mcp_http;
+mod mcp_modern;
 mod meeting_new;
 mod memory_api;
 mod model_api;

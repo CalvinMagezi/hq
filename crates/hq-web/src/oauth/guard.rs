@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 mod batch;
+mod tasks;
+
+pub(crate) use tasks::request as task_request;
 
 /// Calls one grant may make in a minute.
 pub(crate) const MAX_CALLS_PER_MINUTE: i64 = 120;
@@ -62,6 +65,7 @@ pub(crate) async fn connector_call(
     allowed: Option<&[&str]>,
     grant: &GrantAccess,
     actor: &str,
+    takes_tasks: bool,
 ) -> Json<Value> {
     let call = Call::of(body);
     let now = super::now();
@@ -73,9 +77,15 @@ pub(crate) async fn connector_call(
             "Too many calls from this connection in the last minute; wait and try again.",
         );
     }
-    if let Some(stop) = confirmation(state, grant, &call, allowed).await {
-        log(&state.db, &grant.grant_id, &call, stop.outcome);
-        return tool_text(id, stop.is_error, &stop.text);
+    match confirmation(state, grant, &call, allowed, takes_tasks).await {
+        Some(Held::Stopped(stop)) => {
+            log(&state.db, &grant.grant_id, &call, stop.outcome);
+            return tool_text(id, stop.is_error, &stop.text);
+        }
+        Some(Held::Task { key, stored }) => {
+            return tasks::keep(state, id, body, grant, &call, &key, stored.as_deref());
+        }
+        None => {}
     }
     let caller = CallCaller {
         connector: Some(&grant.label),
@@ -272,14 +282,31 @@ struct Stop {
     text: String,
 }
 
-/// `None` when the call may run now; otherwise why it may not. An approval is bound to this
+/// What a call that may not run now gets.
+enum Held {
+    Stopped(Stop),
+    /// The client takes tasks and the call waits on the owner: it is kept as one.
+    Task {
+        key: String,
+        stored: Option<String>,
+    },
+}
+
+impl From<Stop> for Held {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// `None` when the call may run now; otherwise what it gets instead. An approval is bound to this
 /// grant, this tool and these exact arguments, and is spent by the one call it lets through.
 async fn confirmation(
     state: &WsState,
     grant: &GrantAccess,
     call: &Call,
     allowed: Option<&[&str]>,
-) -> Option<Stop> {
+    takes_tasks: bool,
+) -> Option<Held> {
     let registry = state.registry.as_ref()?;
     // A tool outside the grant's scope is refused by the gateway; the owner is never asked.
     // `hq_read` of a tool that can change things is refused by the gateway, so the owner is not
@@ -294,11 +321,11 @@ async fn confirmation(
         return None;
     }
     if let Some(stop) = batch::refusal(state, registry, call, allowed) {
-        return Some(stop);
+        return Some(stop.into());
     }
     // A handoff of a stored task types the task's text: the approval shows it and is bound to it.
     let Some(stored) = stored_text(state, call) else {
-        return Some(lookup_failed());
+        return Some(lookup_failed().into());
     };
     let prefix = format!("connector:{}:", grant.grant_id);
     let digest = hq_tools::approval_note::bound_digest(&call.digest, stored.as_deref());
@@ -306,25 +333,28 @@ async fn confirmation(
     // Before the approval is looked up, since looking uses it up: a call that could not run now
     // (its computer is off, a program is missing) raises no card and leaves a yes unused.
     if let Some(stop) = cannot_run_now(registry, call).await {
-        return Some(stop);
+        return Some(stop.into());
     }
     match gate(&state.db, &key) {
-        None => return Some(lookup_failed()),
-        Some(Gate::Run) => return unchanged(state, call, stored.as_deref()),
-        Some(Gate::Declined) => return Some(declined()),
+        None => return Some(lookup_failed().into()),
+        Some(Gate::Run) => return unchanged(state, call, stored.as_deref()).map(Held::from),
+        Some(Gate::Declined) => return Some(declined().into()),
         Some(Gate::Ask) => {
             if let Some(stop) = cannot_run(registry, grant, call).await {
-                return Some(stop);
+                return Some(stop.into());
             }
             if let Err(stop) = ask_owner(state, grant, call, &key, &prefix, stored.as_deref()) {
-                return Some(stop);
+                return Some(stop.into());
             }
         }
         Some(Gate::Wait) => {}
     }
+    if takes_tasks {
+        return Some(Held::Task { key, stored });
+    }
     match wait_for_owner(&state.db, &key, &call.tool).await {
-        None => unchanged(state, call, stored.as_deref()),
-        stop => stop,
+        None => unchanged(state, call, stored.as_deref()).map(Held::from),
+        stop => stop.map(Held::from),
     }
 }
 
@@ -356,7 +386,19 @@ async fn cannot_run_now(
     registry: &hq_tool_api::registry::ToolRegistry,
     call: &Call,
 ) -> Option<Stop> {
-    let why = match hq_tools::run_steps::parse(&call.args) {
+    let why = why_not_now(registry, call).await?;
+    Some(Stop {
+        outcome: "refused",
+        is_error: true,
+        text: format!("{why} {}", hq_tool_api::registry::NOT_ASKED),
+    })
+}
+
+async fn why_not_now(
+    registry: &hq_tool_api::registry::ToolRegistry,
+    call: &Call,
+) -> Option<String> {
+    match hq_tools::run_steps::parse(&call.args) {
         Ok(steps) if call.tool == hq_tools::run_steps::TOOL => {
             let mut found = None;
             for (i, step) in steps.iter().enumerate() {
@@ -370,12 +412,7 @@ async fn cannot_run_now(
             found
         }
         _ => registry.get(&call.tool)?.cannot_run_now(&call.args).await,
-    }?;
-    Some(Stop {
-        outcome: "refused",
-        is_error: true,
-        text: format!("{why} {}", hq_tool_api::registry::NOT_ASKED),
-    })
+    }
 }
 
 /// What the call acts on beyond its arguments, as stored now. `None` when it cannot be read.
