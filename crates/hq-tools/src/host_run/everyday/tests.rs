@@ -259,8 +259,19 @@ fn full_access_a_background_run_and_an_odd_folder_go_to_the_owner() {
     let mut args = call(APP, &["jq", ".", "a.json"]);
     args["background"] = json!(true);
     assert_eq!(everyday(&args, true), None);
-    for cwd in ["/", "/etc", "/Users/alice/.ssh", "relative"] {
+    for cwd in [
+        "/Users/alice/.ssh",
+        "/etc/../root",
+        "/root/.local",
+        "relative",
+    ] {
         assert_eq!(everyday(&call(cwd, &["jq", "."]), true), None, "{cwd}");
+    }
+    // One of the computer's own folders is a place to look from, and never one to change.
+    for cwd in ["/", "/etc", "/usr/local/bin"] {
+        let sealed = everyday(&call(cwd, &["jq", "."]), true);
+        assert_eq!(sealed, Some(Everyday::Sealed), "{cwd}");
+        assert_eq!(everyday(&call(cwd, &["touch", "a"]), false), None, "{cwd}");
     }
 }
 

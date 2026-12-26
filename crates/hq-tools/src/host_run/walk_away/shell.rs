@@ -62,6 +62,11 @@ pub(in crate::host_run) fn line<'a>(argv: &[&'a str]) -> Option<&'a str> {
 
 /// The steps of `line`, or `None` when any of it cannot be read with certainty.
 pub(in crate::host_run) fn steps(line: &str) -> Option<Vec<Step>> {
+    steps_from(line, None)
+}
+
+/// [`steps`], with a `~` that stands for the home folder read as `home` where there is one.
+pub(in crate::host_run) fn steps_from(line: &str, home: Option<&str>) -> Option<Vec<Step>> {
     let chars: Vec<char> = line.trim().chars().collect();
     let mut out: Vec<Step> = Vec::new();
     let mut argv: Vec<String> = Vec::new();
@@ -131,7 +136,14 @@ pub(in crate::host_run) fn steps(line: &str) -> Option<Vec<Step>> {
                 return None;
             }
             // Only at the start of a word do these mean something else to a shell.
-            '~' | '#' | '=' if word.is_none() => return None,
+            '~' if word.is_none() => {
+                // `~alice` is somebody else's.
+                if chars.get(i + 1).is_some_and(|c| !"/ \t\n;|&".contains(*c)) {
+                    return None;
+                }
+                word = Some(home?.to_string());
+            }
+            '#' | '=' if word.is_none() => return None,
             c if c.is_control() => return None,
             c => word.get_or_insert_default().push(c),
         }
@@ -200,7 +212,7 @@ fn output_sent(
 }
 
 /// `argv` without the plain settings it starts with. `None` when nothing is left to run.
-pub(super) fn without_settings(argv: &[String]) -> Option<&[String]> {
+pub(in crate::host_run) fn without_settings(argv: &[String]) -> Option<&[String]> {
     let argv = match argv.first().map(String::as_str) {
         Some("env") => &argv[1..],
         _ => argv,
@@ -218,7 +230,7 @@ pub(super) fn without_settings(argv: &[String]) -> Option<&[String]> {
 
 /// Whether `argv` only reshapes what is piped into it: it names no file, writes none and runs
 /// nothing.
-pub(super) fn reshapes(argv: &[&str]) -> bool {
+pub(in crate::host_run) fn reshapes(argv: &[&str]) -> bool {
     let Some((program, rest)) = argv.split_first() else {
         return false;
     };
