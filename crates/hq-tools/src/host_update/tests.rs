@@ -278,6 +278,25 @@ fn it_starts_only_the_exact_change_the_owner_approved() {
 }
 
 #[test]
+fn an_old_host_started_by_hand_gets_the_one_time_step_and_no_talk_of_a_service() {
+    let host: Host = Arc::new(ScriptedHost::new("/nonexistent/host").named("note"));
+    let found = json!({
+        "current": {"version": "0.9.2-main.1474"}, "latest": {"version": "0.9.2-main.1700"},
+        "channel": "main", "update_available": true, "can_update": false,
+        "cannot_because": "this host was started by hand, so nothing would start it again after the update. Run it as a service (hq host install)",
+    });
+    assert!(needs_a_service(&found));
+    let said = too_old_for_by_hand(&host, &found).to_string();
+    assert!(
+        said.contains("install.sh") && said.contains("no service"),
+        "{said}"
+    );
+    assert!(!said.contains("hq host install"), "{said}");
+    let new = json!({ "update_available": true, "cannot_because": "updates are off" });
+    assert!(!needs_a_service(&new));
+}
+
+#[test]
 fn it_says_why_the_host_cannot_update() {
     let fake = Fake::new(check_reply(json!({
         "can_update": false,
@@ -537,6 +556,18 @@ fn a_host_that_cannot_update_itself_gets_a_command_the_owner_can_approve() {
     let by_hand = install_command("macbook", &off("/Users/alice/bin/hq", false), "main").unwrap();
     assert_eq!(by_hand["restarts_the_host"], false);
     assert!(!by_hand["argv"][2].as_str().unwrap().contains("launchctl"));
+
+    // One that can reload keeps its terminals instead, with or without a service.
+    let mut reloading = off("/Users/alice/bin/hq", false);
+    reloading["reload"] = json!(true);
+    let cmd = install_command("macbook", &reloading, "main").unwrap();
+    assert_eq!(cmd["restarts_the_host"], true);
+    let script = cmd["argv"][2].as_str().unwrap();
+    assert!(
+        script.contains("/Users/alice/bin/hq host reload"),
+        "{script}"
+    );
+    assert_eq!(crate::host_run::refusal(&cmd), None, "{cmd}");
 
     // A path with a space or a quote, or a file that is not named hq, gets no command at all.
     for exe in [

@@ -208,14 +208,21 @@ fn install_command(host: &str, off: &Value, channel: &str) -> Option<Value> {
     if !plain_path(exe) || !plain_path(dir) {
         return None;
     }
-    let restart = if off["service_managed"].as_bool().unwrap_or(false) && exe.starts_with("/Users/")
-    {
-        // Detached, so the answer to this command is not lost with the host it restarts. The label
-        // is the one `hq host install` writes.
-        " && { (sleep 2; launchctl kickstart -k gui/$(id -u)/com.hq.host) >/dev/null 2>&1 & }"
-    } else {
-        ""
+    // Detached, so the answer to this command is not lost with the host it restarts. A host that
+    // can reload keeps its terminals, whoever started it; the launchd label is the one
+    // `hq host install` writes.
+    let reloads = off["reload"].as_bool().unwrap_or(false);
+    let launchd = off["service_managed"].as_bool().unwrap_or(false) && exe.starts_with("/Users/");
+    let kickstart = "launchctl kickstart -k gui/$(id -u)/com.hq.host";
+    let again = match (reloads, launchd) {
+        (true, true) => Some(format!("{exe} host reload || {kickstart}")),
+        (true, false) => Some(format!("{exe} host reload")),
+        (false, true) => Some(kickstart.to_string()),
+        (false, false) => None,
     };
+    let restart = again
+        .map(|c| format!(" && {{ (sleep 2; {c}) >/dev/null 2>&1 & }}"))
+        .unwrap_or_default();
     let script = format!(
         "curl -fsSL https://agent-hq.online/install.sh | bash -s -- --channel {channel} --prefix {dir} --no-web{restart}"
     );
@@ -244,7 +251,7 @@ fn cannot_update_itself(host: &Host, why: &str, off: Option<&Value>) -> Value {
             if cmd["restarts_the_host"].as_bool().unwrap_or(false) {
                 ""
             } else {
-                " The host must then be restarted: this one was started by hand, so say that plainly to the owner and ask if they want HQ to stop it (they start it again)."
+                " The host must then be restarted: this build cannot reload and nothing HQ knows of starts it again, so say that plainly to the owner and ask them to restart it (or the computer)."
             }
         ),
         None => format!(
@@ -257,6 +264,35 @@ fn cannot_update_itself(host: &Host, why: &str, off: Option<&Value>) -> Value {
         "cannot_because": why,
         "host_run_args": install,
         "next": next,
+    })
+}
+
+/// A build from before HQ could update a host that was started by hand says it wants a service.
+/// No build since says those words.
+fn needs_a_service(found: &Value) -> bool {
+    found["update_available"].as_bool().unwrap_or(false)
+        && found["cannot_because"]
+            .as_str()
+            .is_some_and(|w| w.contains("started by hand"))
+}
+
+/// The one-time step for such a build: install over its file, then restart its host.
+fn too_old_for_by_hand(host: &Host, found: &Value) -> Value {
+    let name = host.name();
+    let channel = found["channel"]
+        .as_str()
+        .filter(|c| plain_path(&format!("/{c}")));
+    let channel = channel.unwrap_or("main");
+    let why = "its build is from before HQ could update a host that was started by hand";
+    json!({
+        "host": name,
+        "current": found["current"], "latest": found["latest"], "channel": found["channel"],
+        "update_available": true,
+        "can_update": false,
+        "cannot_because": why,
+        "next": format!(
+            "{name} needs one reinstall by another route, and no service. First find the folder of the hq file its host runs (host_run, for example `command -v hq`). Then host_run, which the owner approves on a card: `curl -fsSL https://agent-hq.online/install.sh | bash -s -- --channel {channel} --prefix <that folder> --no-web`. Its host then has to be restarted once, which stops its helpers (they resume): restarting the computer does it if the host starts at boot. After that it updates from chat however it was started."
+        ),
     })
 }
 
@@ -299,8 +335,11 @@ pub fn check(host: &Host) -> Result<Value> {
             let off = host
                 .update_call(UpdateOp::Status, &json!({}))
                 .ok()
-                .map(|s| s["update_off"].clone())
-                .filter(|o| o.is_object());
+                .and_then(|s| {
+                    let mut off = s["update_off"].as_object()?.clone();
+                    off.insert("reload".into(), s["reload"].clone());
+                    Some(Value::Object(off))
+                });
             return Ok(cannot_update_itself(host, &message, off.as_ref()));
         }
         Ok(found) => found,
@@ -315,6 +354,9 @@ pub fn check(host: &Host) -> Result<Value> {
     let (current, latest) = (version("current"), version("latest"));
     if stranded_mac(&found) {
         return Ok(stranded(host, current.as_deref().unwrap_or("?")));
+    }
+    if needs_a_service(&found) {
+        return Ok(too_old_for_by_hand(host, &found));
     }
     let can = found["can_update"].as_bool().unwrap_or(false);
     let next = if can {

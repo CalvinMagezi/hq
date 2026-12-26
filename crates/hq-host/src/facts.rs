@@ -827,6 +827,7 @@ mod tests {
             agents: 2,
             agents_working: 1,
             service: None,
+            updates_itself: None,
         }));
         assert_eq!(facts.schema, SCHEMA);
         assert!(facts.cpus >= 1);

@@ -2,12 +2,12 @@
 //! migration again.
 //!
 //! Most of the suite opens a database, and running all the migrations took 0.8 s of a debug build
-//! each time. The first test of a build writes the finished database next to its own binary (in
-//! `target/<profile>/deps`); the rest copy it. Its name carries a hash of the migrations and of the
-//! code that runs them, so a changed migration makes a new one.
+//! each time. The first test of a build writes the finished database in the folder its test
+//! binaries share (`cargo_test::shared_dir`); the rest copy it. Its name carries a hash of the
+//! migrations and of the code that runs them, so a changed migration makes a new one.
 //!
-//! Only a debug build running from cargo's `deps` folder uses it. An installed `hq` always runs the
-//! real migrations, and so does a test that sets `HQ_TEST_REAL_MIGRATIONS=1`.
+//! Only a debug build of a cargo test binary uses it. An installed `hq` always runs the real
+//! migrations, and so does a test that sets `HQ_TEST_REAL_MIGRATIONS=1`.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -28,10 +28,7 @@ pub(crate) fn path() -> Option<&'static Path> {
                 return None;
             }
             let exe = std::env::current_exe().ok()?;
-            let deps = exe
-                .parent()
-                .filter(|d| d.file_name().is_some_and(|n| n == "deps"))?;
-            ensure(deps).ok()
+            ensure(hq_core::cargo_test::shared_dir(&exe)?).ok()
         })
         .as_deref()
 }
