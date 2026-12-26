@@ -154,6 +154,8 @@ fun HqShell(
     topicOpen: Boolean = false,
     /** The person moves to a place by a tab, Back or a button (not a link), before it shows. A second tap on the open tab says so too. */
     onGo: (Place) -> Unit = {},
+    /** A tab of the bar was tapped; [reselected] when it was the place already on screen. Only a tap, never a move the app makes itself. */
+    onTab: (place: Place, reselected: Boolean) -> Unit = { _, _ -> },
     attention: AttentionBudget = remember { AttentionBudget() },
     request: Place? = null,
     onRequestHandled: () -> Unit = {},
@@ -215,7 +217,7 @@ fun HqShell(
                         val height = ImeBar.height(placeable.height, ime.getBottom(this))
                         layout(placeable.width, height) { placeable.place(0, 0) }
                     }.clipToBounds()) {
-                        BottomBar(head, ChatHead.tabCount(current, needs, topicOpen), notesDot, topicsDot, topicsUnread) { if (it == current) { onGo(it); bus.tap(it) } else go(it) }
+                        BottomBar(head, ChatHead.tabCount(current, needs, topicOpen), notesDot, topicsDot, topicsUnread) { onTab(it, it == current); if (it == current) { onGo(it); bus.tap(it) } else go(it) }
                     }
                 }
             }

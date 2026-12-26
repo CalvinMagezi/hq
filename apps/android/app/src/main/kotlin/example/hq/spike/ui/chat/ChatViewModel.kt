@@ -101,6 +101,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var frozen = false
     /** The main chat's id, once the list said which it is. Opened by default. Declared above [init], which reads the saved chat into it. */
     private var mainThreadId: String? = null
+
+    /** The chats just left, drawn again at once on the way back. */
+    private val kept = ChatKept()
+
+    /** The topic whose chat was open when the owner moved to the main chat. */
+    private var leftTopic: TopicRef? = null
     private var openedLatest = false
     private val savedChat = SavedChat(SavedCopy.of(app))
     var onLocalOfferAccepted: (LocalOfferKind) -> Unit = {}
@@ -114,7 +120,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBeside = { beside -> _state.update { it.copy(besideChosen = beside) } }, onAsksOwner = { asks -> _state.update { it.copy(asksOwner = asks) } },
         onOpenJob = { openThread(it.threadId, job = it) }, onStopJob = ::stopThread,
-        onBackToMain = ::backToMain, onOpenChat = { openThread(it) },
+        onBackToMain = { leftTopic = null; backToMain() }, onOpenChat = { openThread(it) },
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
         onOpenNote = noteFiles::open, onCloseNote = { _state.update { it.copy(note = null) } }, onAskAboutNote = noteFiles::askAbout,
@@ -447,9 +453,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Shows a topic's own chat on this screen, making it on first use. */
     private fun openTopicChat(ref: TopicRef, at: String? = null) {
         if (_state.value.topics.chat?.id == ref.id) return if (at == null) topics.closeTopic() else topics.openTopic(ref, at)
+        // A topic never written in has no chat yet: HQ makes one first, and the screen answers the tap meanwhile.
+        val made = _state.value.topics.chats.any { it.id == ref.id && it.chat != null }
+        if (!made) _state.update { it.copy(topics = it.topics.copy(opening = ref)) }
         viewModelScope.launch {
             val id = topicChats.threadOf(ref.id)
-                ?: return@launch _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.topic_failed))) }
+            if (!made) {
+                // Left meanwhile, or another topic tapped: the owner is not pulled into this one.
+                if (_state.value.topics.opening?.id != ref.id) return@launch
+                _state.update { it.copy(topics = it.topics.copy(opening = null)) }
+            }
+            if (id == null) return@launch _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.topic_failed))) }
             openThread(id, chat = ref)
             if (at != null) topics.openTopic(ref, at)
             topicChats.refresh()
@@ -991,10 +1005,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Shows the chat [id]. One that is already open is not emptied and read again: it goes to its newest message, with the box as it is. */
     private fun openThread(id: String, chat: TopicRef? = null, job: StreamMark? = null) {
         if (_state.value.threadId == id) return showNewest(id)
-        _state.update { ChatPlace.opened(it, id, chat, mainThreadId, drafts.read(draftKey(id)), job) }
+        kept.leaving(_state.value)
+        _state.update { kept.back(ChatPlace.opened(it, id, chat, mainThreadId, drafts.read(draftKey(id)), job)) }
         sessions.cancelPoll()
         mergeQueued()
-        viewModelScope.launch { loadMessages(id) }
+        // Drawn from memory already: the newest stretch is all that needs reading, and it joins what is shown.
+        val drawn = _state.value.messages.isNotEmpty()
+        viewModelScope.launch { loadMessages(id, recent = drawn) }
         viewModelScope.launch { resumeIfRunning(id) }
         if (chat != null) readTopic(chat)
     }
@@ -1273,6 +1290,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Out of a topic's chat: this screen holds the main chat again, which is what the Chat tab shows. */
     fun leaveTopicChat() {
+        val topics = _state.value.topics
+        val open = topics.chat ?: topics.opening ?: return
+        leftTopic = open
+        _state.update { it.copy(topics = it.topics.copy(opening = null)) }
+        if (topics.chat != null) backToMain()
+    }
+
+    /** The Topics tab is tapped from somewhere else: back into the topic that was left for it, if one was. */
+    fun returnToTopic() {
+        val left = leftTopic ?: return
+        leftTopic = null
+        if (_state.value.topics.chat != null || _state.value.topics.opening != null) return
+        // Under the name it has now; a topic that was removed or merged away meanwhile leaves the list on screen.
+        val now = _state.value.topics.chats.firstOrNull { it.id == left.id } ?: return
+        openTopicChat(now.ref)
+    }
+
+    /** The owner asked for the list (the Topics tab again, or Back): the topic is left for good. */
+    fun closeTopicChat() {
+        leftTopic = null
+        _state.update { it.copy(topics = it.topics.copy(opening = null)) }
         if (_state.value.topics.chat != null) backToMain()
     }
 
