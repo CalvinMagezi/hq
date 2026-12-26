@@ -11,18 +11,24 @@
 //   for is held to that list too: scripts, images, fetches, websockets. With it on, the page may load
 //   what it is built on from public https addresses, and never from this computer or its network.
 //   Every connection goes through `door.cjs`, which holds redirects to the same rule.
-// - Downloads, popups, permissions and service workers are off.
+// - Downloads, popups and permissions are off. Service workers are on only in a run that tests a
+//   network (`network` in `init`), so an app that works offline can keep its copy of itself.
 // - stdout carries protocol lines only. Page text appears only inside `snapshot` and `diff` results.
 // - The event log holds origins and paths with queries removed, never page text.
 'use strict';
 const readline = require('readline');
 const { openDoor, publicAddress } = require('./door.cjs');
+const { createLink, NETWORKS } = require('./link.cjs');
 const { signIn } = require('./sign_in.cjs');
 const { takePicture } = require('./picture.cjs');
 
 const PROTOCOL = 1;
 const MAX_LINE = 1 << 20;
 const DEFAULT_CHARS = 12000;
+// How much slower than this computer the processor of a weak phone is taken to be.
+const WEAK_CPU = 6;
+// A small cheap Android phone: the narrow screen, not the flagship's.
+const WEAK_SCREEN = { viewport: { width: 360, height: 800 }, deviceScaleFactor: 2 };
 
 // The owner's own Playwright first, then the driver HQ fetched.
 let playwright;
@@ -49,7 +55,10 @@ let page = null;
 let allowed = new Set();
 let allowedPrivate = new Set();
 let services = false;
-let phone = false; // the run is as a phone: its screen size, touch and user agent
+let device = 'desktop'; // or 'phone', or 'weak_phone': its screen size, touch and user agent
+let network = null; // the run's connection, one of NETWORKS, when the run tests one
+const link = createLink();
+let requests = 0; // counted on a flaky network, to fail every fourth
 let target = ''; // the app's own address
 let sentElsewhere = null; // the origin a page tried to move the tab to, off the list
 let stopped = new Set(); // origins a page asked for and did not get, since the last reply
@@ -149,7 +158,7 @@ async function launch() {
   // Loopback too goes through the door, and nothing goes round it.
   const args = ['--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
   if (process.env.HQ_E2E_NO_SANDBOX) args.push('--no-sandbox');
-  const proxy = await openDoor({ listed: [...allowed, ...allowedPrivate], services });
+  const proxy = await openDoor({ listed: [...allowed, ...allowedPrivate], services, link });
   for (const channel of [undefined, 'chrome', 'msedge']) {
     try {
       return await playwright.chromium.launch({ headless: true, args, channel, proxy });
@@ -163,16 +172,18 @@ async function launch() {
 async function ensureBrowser() {
   if (browser) return;
   browser = await launch();
-  // Playwright's own description of a small Android phone: size, touch, pixel ratio and user agent.
-  const device = phone ? playwright.devices['Pixel 7'] : { viewport: { width: 1280, height: 800 } };
+  // Playwright's own description of an Android phone: size, touch, pixel ratio and user agent.
+  const pixel = playwright.devices['Pixel 7'];
+  const screen = device === 'desktop' ? { viewport: { width: 1280, height: 800 } }
+    : device === 'phone' ? pixel : { ...pixel, ...WEAK_SCREEN };
   context = await browser.newContext({
-    ...device,
+    ...screen,
     acceptDownloads: false,
-    serviceWorkers: 'block',
+    serviceWorkers: network ? 'allow' : 'block',
     permissions: [],
     javaScriptEnabled: true,
   });
-  note({ kind: 'screen', device: phone ? 'phone' : 'desktop', width: device.viewport.width, height: device.viewport.height });
+  note({ kind: 'screen', device, width: screen.viewport.width, height: screen.viewport.height });
   await context.route('**/*', async (route) => {
     const url = route.request().url();
     if (url.startsWith('data:') || url.startsWith('about:')) return route.continue();
@@ -180,6 +191,10 @@ async function ensureBrowser() {
     // The tab itself goes only to a listed origin, whatever a page asks for.
     const moves = request.isNavigationRequest() && !request.frame().parentFrame();
     if (moves ? isAllowed(url) : await mayLoad(url)) {
+      if (link.mode === 'flaky' && ++requests % 4 === 0) {
+        note({ kind: 'dropped', url: redact(url) });
+        return route.abort('connectionreset');
+      }
       note({ kind: 'request', method: request.method(), url: redact(url) });
       return route.continue();
     }
@@ -198,6 +213,14 @@ async function ensureBrowser() {
     if (opener) { note({ kind: 'refused', url: 'popup' }); await p.close().catch(() => {}); }
   });
   page = await context.newPage();
+  if (device === 'weak_phone') {
+    const cdp = await context.newCDPSession(page);
+    const slow = () => cdp.send('Emulation.setCPUThrottlingRate', { rate: WEAK_CPU });
+    await slow();
+    // A move to another process forgets it.
+    page.on('framenavigated', (f) => { if (!f.parentFrame()) slow().catch(() => {}); });
+  }
+  if (network) await setNetwork(network);
   // A redirect is followed without the route above: a tab that ended up off the list is emptied.
   page.on('framenavigated', (f) => {
     const url = f.url();
@@ -223,6 +246,20 @@ function onList() {
   if (originOf(page.url()) !== null && !isAllowed(page.url())) throw new Refusal('sent_elsewhere', 'the browser is not on one of this run\'s addresses');
 }
 
+// Changes the connection mid-run. The page is told when it goes and comes back, as on a phone.
+async function setNetwork(mode) {
+  link.set(mode);
+  requests = 0;
+  await context.setOffline(mode === 'offline');
+  note({ kind: 'network', network: mode });
+}
+
+// How long a page gets to arrive, and to fall quiet after an action.
+const slowed = () => link.mode !== 'online' && link.mode !== 'offline';
+
+// What the run has sent and received so far, in KB: what it would cost on mobile data.
+const dataKb = () => Math.ceil(link.bytes() / 1024);
+
 async function takeSnapshot(maxChars) {
   onList();
   const body = await page.locator('body').ariaSnapshot({ mode: 'ai' });
@@ -246,7 +283,7 @@ function diffLines(before, after) {
 
 async function afterAction() {
   await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
-  await page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: slowed() ? 10000 : 2000 }).catch(() => {});
 }
 
 function locatorFor(reference) {
@@ -322,7 +359,7 @@ async function doAct(a) {
   }
   await afterAction();
   onList();
-  return withStopped({ navigated: page.url() !== before, status: lastStatus, url: redact(page.url()) });
+  return withStopped({ navigated: page.url() !== before, status: lastStatus, url: redact(page.url()), data_kb: dataKb() });
 }
 
 async function goTo(url) {
@@ -330,10 +367,13 @@ async function goTo(url) {
   sentElsewhere = null;
   try {
     // Not `load`: one slow picture or tracker would hold the page back for half a minute.
-    const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: slowed() ? 45000 : 30000 });
     lastStatus = resp ? resp.status() : null;
   } catch (e) {
     onList();
+    if (link.offline) throw new Refusal('offline', 'the run is offline and the app kept no copy of this page to show');
+    if (slowed() && e && e.name === 'TimeoutError') throw new Refusal('too_slow', 'the page had not arrived after 45 s on this network. It is still loading: wait, then look again');
+    if (link.mode === 'flaky' && /ERR_CONNECTION_RESET/.test(String(e && e.message))) throw new Refusal('dropped', 'the connection dropped while the page was loading, as it does on this network: open it again');
     if (/ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|ERR_TUNNEL|ERR_ADDRESS/.test(String(e && e.message))) throw new Refusal('no_answer', 'nothing answers at that address from this computer');
     throw e;
   }
@@ -366,7 +406,7 @@ async function doSignIn(req) {
   });
   onList();
   note({ kind: 'action', verb: 'sign_in', target: name, outcome });
-  return withStopped({ outcome, login: name, url: redact(page.url()) });
+  return withStopped({ outcome, login: name, url: redact(page.url()), data_kb: dataKb() });
 }
 
 async function handle(req) {
@@ -380,7 +420,8 @@ async function handle(req) {
       allowed = new Set((pol.allow || []).map(originOf).filter(Boolean));
       allowedPrivate = new Set((pol.allow_private || []).map(originOf).filter(Boolean));
       services = pol.services === true;
-      phone = pol.device === 'phone';
+      device = ['phone', 'weak_phone'].includes(pol.device) ? pol.device : 'desktop';
+      network = Object.prototype.hasOwnProperty.call(NETWORKS, pol.network) ? pol.network : null;
       target = String(pol.target || '');
       profiles = new Map();
       for (const p of req.profiles || []) {
@@ -401,7 +442,7 @@ async function handle(req) {
           return fail('refused_origin_not_allowed', 'that origin is not on this lane\'s list');
         }
         await goTo(url);
-        return ok(withStopped({ navigated: true, status: lastStatus, url: redact(page.url()) }));
+        return ok(withStopped({ navigated: true, status: lastStatus, url: redact(page.url()), data_kb: dataKb() }));
       }
       case 'sign_in':
         if (req.url && !isAllowed(String(req.url))) return fail('refused_origin_not_allowed', 'that origin is not on this lane\'s list');
@@ -433,12 +474,17 @@ async function handle(req) {
         const ms = Math.min(30000, Math.max(0, Number(req.ms) || 0));
         const t0 = Date.now();
         await page.waitForTimeout(ms);
-        return ok({ changed: false, waited_ms: Date.now() - t0 });
+        return ok({ changed: false, waited_ms: Date.now() - t0, data_kb: dataKb() });
       }
+      case 'network':
+        if (!network) return fail('bad_request', 'this run was not started to test a network: start one with `network`');
+        if (!Object.prototype.hasOwnProperty.call(NETWORKS, req.network)) return fail('bad_request', 'network is ' + Object.keys(NETWORKS).join(', '));
+        await setNetwork(req.network);
+        return ok({ network: req.network, data_kb: dataKb() });
       case 'log':
         return ok({ events: log.slice(Math.max(0, Number(req.since) || 0)) });
       case 'close':
-        ok({});
+        ok({ data_kb: dataKb() });
         await browser.close().catch(() => {});
         process.exit(0);
         return;
