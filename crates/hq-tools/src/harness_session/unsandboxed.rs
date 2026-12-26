@@ -1047,6 +1047,8 @@ mod tests {
         );
 
         assert!(revoke(&db, "hs-away", "revoked").is_err());
+        // The end is stamped with the time of the take back, which can be a second after `now`.
+        let now = chrono::Utc::now().timestamp();
         assert_eq!(in_force(&db, "hs-away", now).unwrap(), None);
         assert_eq!(standing(&db, &cfg(), "hs-away", now).unwrap(), None);
         for _ in 0..3 {
