@@ -270,8 +270,7 @@ impl AcmeIssuer {
         }
         if !self.settings.agreed_to_terms {
             return Err(TlsError::Config(
-                "the CA's terms have not been agreed to (mcp_connector.tls.agree_to_ca_terms)"
-                    .into(),
+                "the CA's terms have not been agreed to (agree_to_ca_terms)".into(),
             ));
         }
         // Registering is not undone by a store that cannot keep the result, and the next start

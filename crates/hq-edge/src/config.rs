@@ -1,6 +1,7 @@
 //! The `edge:` section of `config.yaml`. Everything is off unless `enabled` is set.
 
 use std::{
+    collections::BTreeMap,
     net::SocketAddr,
     path::{Path, PathBuf},
     time::Duration,
@@ -62,6 +63,10 @@ pub struct EdgeConfig {
     /// Addresses to put in the invitation when the machine's own are not the ones a device can
     /// reach (a cloud machine behind NAT: its public `ip:port`, with `invite_bind` fixed).
     pub invite_advertise: Vec<SocketAddr>,
+    /// Names of the owner's own, each sent to one device: `example.org` to that device's label
+    /// (the first part of the name `hq edge list` shows). The name must resolve to this machine,
+    /// and the device ends TLS for it. Empty by default.
+    pub domains: BTreeMap<String, String>,
     /// The edge's part in the hub lease: a voter, and one stable name for whichever device leads.
     pub hub: HubConfig,
     pub limits: LimitsConfig,
@@ -149,6 +154,7 @@ impl Default for EdgeConfig {
             device_relays: Vec::new(),
             invite_bind: SocketAddr::from(([0, 0, 0, 0], 0)),
             invite_advertise: Vec::new(),
+            domains: BTreeMap::new(),
             hub: HubConfig::default(),
             limits: LimitsConfig::default(),
         }
@@ -287,6 +293,7 @@ impl EdgeConfig {
                 bail!("edge.limits.{name} must be between 1 and {MAX_BYTES}");
             }
         }
+        self.validate_domains(&domain)?;
         for url in &self.device_relays {
             url.parse::<iroh::RelayUrl>()
                 .with_context(|| format!("edge.device_relays: {url} is not a relay URL"))?;
@@ -327,6 +334,50 @@ impl EdgeConfig {
             }
             if self.relay.acme_email.trim().is_empty() || !self.relay.acme_email.contains('@') {
                 bail!("edge.relay.acme_email must be an email address for Let's Encrypt");
+            }
+        }
+        Ok(())
+    }
+}
+
+impl EdgeConfig {
+    /// `domains` as the router reads it: lowercased names to lowercased device labels.
+    pub(crate) fn own_names(&self) -> BTreeMap<String, String> {
+        self.domains
+            .iter()
+            .map(|(name, label)| {
+                (
+                    name.trim().to_ascii_lowercase(),
+                    label.trim().to_ascii_lowercase(),
+                )
+            })
+            .collect()
+    }
+
+    fn validate_domains(&self, domain: &str) -> Result<()> {
+        let own = self.own_names();
+        if own.len() != self.domains.len() {
+            bail!("edge.domains lists one name twice");
+        }
+        let relay = normalize_hostname(&self.relay.hostname).ok();
+        for (name, label) in &own {
+            let name = normalize_hostname(name)
+                .with_context(|| format!("edge.domains: {name} is not a hostname"))?;
+            if name.split('.').count() < 2 {
+                bail!("edge.domains: {name} needs at least two labels");
+            }
+            if name == domain || name.ends_with(&format!(".{domain}")) {
+                bail!("edge.domains: {name} is under edge.domain, which already routes by name");
+            }
+            if self.relay.enabled && relay.as_deref() == Some(name.as_str()) {
+                bail!("edge.domains: {name} is the relay's name");
+            }
+            if label.len() != LABEL_BYTES * 2 || !label.bytes().all(|b| b.is_ascii_hexdigit()) {
+                bail!(
+                    "edge.domains: {name} must be sent to a device label ({} hex characters), as \
+                     `hq edge list` shows it",
+                    LABEL_BYTES * 2
+                );
             }
         }
         Ok(())
@@ -404,6 +455,34 @@ mod tests {
         assert!(config.validate().is_err());
         config.relay.hostname = "relay.edge.example.com".into();
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn a_name_of_the_owners_own_must_be_a_hostname_sent_to_a_device_label() {
+        const LABEL: &str = "0123456789abcdef";
+        let with = |name: &str, label: &str| {
+            let mut config = on();
+            config.domains.insert(name.into(), label.into());
+            config.validate()
+        };
+        with("example.org", LABEL).unwrap();
+        with("Www.Example.Org", LABEL).unwrap();
+        for name in [
+            "localhost",
+            "192.0.2.7",
+            "a b.org",
+            "x.edge.example.com",
+            "edge.example.com",
+        ] {
+            assert!(with(name, LABEL).is_err(), "{name}");
+        }
+        for label in ["", "0123", "zz23456789abcdef"] {
+            assert!(with("example.org", label).is_err(), "{label:?}");
+        }
+        let mut twice = on();
+        twice.domains.insert("example.org".into(), LABEL.into());
+        twice.domains.insert("Example.org".into(), LABEL.into());
+        assert!(twice.validate().is_err());
     }
 
     #[test]

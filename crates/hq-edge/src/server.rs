@@ -2,7 +2,7 @@
 //! connection. See `docs/security/EDGE.md` for what each guard is for.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     net::SocketAddr,
     sync::{
         Arc, Mutex,
@@ -28,6 +28,7 @@ use crate::{
     config::{EdgeConfig, LimitsConfig},
     hello::{MAX_HELLO_BYTES, read_client_hello},
     hub::{self, Follow, Hub},
+    is_app_name,
     limits::{PendingGuard, PendingLimiter, TokenBucket},
     link::{Change, Link, plain},
     pipe::{PipeEnd, PipeLimits, pipe},
@@ -244,6 +245,8 @@ struct RelayRoute {
 
 struct Shared {
     domain_suffix: String,
+    /// The owner's own names and the device label each is sent to (`edge.domains`).
+    own_names: BTreeMap<String, String>,
     registry: Arc<dyn Registry>,
     limits: LimitsConfig,
     pending: Arc<PendingLimiter>,
@@ -377,6 +380,7 @@ impl Edge {
         let (stop, shutdown) = watch::channel(false);
         let shared = Arc::new(Shared {
             domain_suffix: format!(".{domain}"),
+            own_names: config.own_names(),
             registry,
             pending: PendingLimiter::new(limits.max_pending, limits.max_pending_per_source),
             endpoint,
@@ -586,8 +590,22 @@ impl Shared {
         if self.hub.as_ref().is_some_and(|hub| hub.is_alias(name)) {
             return Route::Alias;
         }
+        // A name of the owner's own is still looked up in the registry, so revoking its device
+        // ends it too.
+        if let Some(label) = self.own_names.get(name) {
+            return match self.registry.lookup(label) {
+                Some(device) => Route::Device(device),
+                None => Route::Unknown,
+            };
+        }
         let Some(label) = name.strip_suffix(&self.domain_suffix) else {
             return Route::Unknown;
+        };
+        // `<app>-<device label>` is one app on a device. Which apps it has is the device's
+        // business: it closes a name it does not serve.
+        let label = match label.rsplit_once('-') {
+            Some((app, device)) if is_app_name(app) => device,
+            _ => label,
         };
         let shaped = label.len() == LABEL_BYTES * 2 && label.bytes().all(|b| b.is_ascii_hexdigit());
         match shaped.then(|| self.registry.lookup(label)).flatten() {

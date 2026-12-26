@@ -1181,7 +1181,7 @@ async fn the_failure_count_outlives_its_wait_and_a_hostile_state_file_is_bounded
 #[test]
 fn what_the_ca_said_is_one_short_line() {
     let long = format!("first\nsecond\r\n{}", "x".repeat(2000));
-    let line = crate::tls::one_line(&long);
+    let line = crate::tls::keeper::one_line(&long);
     assert!(!line.contains('\n') && !line.contains('\r'));
     assert!(line.chars().count() <= 300);
 }
