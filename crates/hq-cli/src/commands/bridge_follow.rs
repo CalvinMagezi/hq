@@ -82,6 +82,14 @@ pub(super) fn apps_allow_in(path: &Path, peer: &str, allow: bool) -> Result<()> 
     write_peer_list(path, "apps_peers", &next)
 }
 
+/// Lets `peer` keep a live copy of this HQ (`allow`), or stops it, in the config at `path`.
+pub(super) fn standby_allow_in(path: &Path, peer: &str, allow: bool) -> Result<()> {
+    let config = HqConfig::load_from_path(path).unwrap_or_default();
+    let next = changed_list(&config.bridge.standbys, peer, allow)
+        .map_err(|_| anyhow!("too many devices keep a copy already; stop one first"))?;
+    write_peer_list(path, "standbys", &next)
+}
+
 /// The address the paired-devices web door gets when letting a phone show this HQ finds none set.
 pub(super) const DEFAULT_WEB_LISTEN: &str = "127.0.0.1:5690";
 
@@ -170,6 +178,33 @@ impl Control {
                 .await
             }
             Err(e) => self.fail("follow_allow", format!("{e:#}")).await,
+        }
+    }
+
+    /// Lets a paired device keep a live copy of this HQ, or stops it. The copy opens without the
+    /// backup words, so only the owner's tap in the app sends this. Takes effect when the bridge
+    /// restarts.
+    pub(super) async fn standby_allow(&self, id: String, allow: bool) {
+        let result = (|| -> Result<String> {
+            let peer: EndpointId = id
+                .trim()
+                .parse()
+                .map_err(|_| anyhow!("that is not a device id"))?;
+            // Stopping works for a device that is no longer paired, so its line can be cleared.
+            if allow && !peers::is_paired(self.bridge.db(), &peer.to_string())? {
+                bail!("that device is not paired with this phone");
+            }
+            standby_allow_in(&self.provision.config, &peer.to_string(), allow)?;
+            Ok(peer.to_string())
+        })();
+        match result {
+            Ok(id) => {
+                self.emit(json!({
+                    "event": "standby_allowed", "id": id, "allow": allow, "restart": true,
+                }))
+                .await
+            }
+            Err(e) => self.fail("standby_allow", format!("{e:#}")).await,
         }
     }
 

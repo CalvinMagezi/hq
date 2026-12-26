@@ -222,6 +222,7 @@ object BridgeReducer {
         is BridgeEvent.ConnectorOff -> s.copy(connector = s.connector?.copy(armedUntilMs = null, grants = emptyList()))
         is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
         is BridgeEvent.FollowAllowed -> s.copy(followers = if (e.allow) s.followers + e.id else s.followers - e.id)
+        is BridgeEvent.StandbyAllowed -> s.copy(peers = s.peers?.map { if (it.id.equals(e.id, ignoreCase = true)) it.copy(keepsCopy = e.allow) else it })
         is BridgeEvent.FactsAllowed -> s.copy(factsPeers = if (e.allow) s.factsPeers + e.id else s.factsPeers - e.id)
         is BridgeEvent.AppsAllowed -> s.copy(appsPeers = if (e.allow) s.appsPeers + e.id else s.appsPeers - e.id)
         is BridgeEvent.FollowGiven -> s.copy(follow = FollowState.Showing((s.follow as? FollowState.Asking)?.id.orEmpty(), e.port))

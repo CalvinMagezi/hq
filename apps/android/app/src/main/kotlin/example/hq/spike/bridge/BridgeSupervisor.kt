@@ -174,6 +174,9 @@ object BridgeSupervisor {
     /** On the phone that holds HQ: let the paired phone [id] show it, or stop letting it. The bridge and HQ start again when it is done. */
     fun allowFollower(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.followAllow(id, allow))
 
+    /** Lets [id] keep a live copy of this HQ, or stops it. */
+    fun allowStandby(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.standbyAllow(id, allow))
+
     fun allowFacts(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.factsAllow(id, allow))
     fun allowApps(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.appsAllow(id, allow))
 
@@ -371,6 +374,8 @@ object BridgeSupervisor {
             HubService.restartHq()
             restartBridge()
         }
+        // Only the bridge offers the copy, so only the bridge starts again (HQ keeps running).
+        if (event is BridgeEvent.StandbyAllowed && event.restart) restartBridge()
         // Only the bridge offers the facts, so only the bridge starts again (HQ keeps running).
         if (event is BridgeEvent.FactsAllowed && event.restart) restartBridge()
         if (event is BridgeEvent.AppsAllowed && event.restart) restartBridge()

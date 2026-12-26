@@ -23,6 +23,15 @@ class LiveCopyTest {
         File(dir, "a.hqbak").apply { writeText("sealed") }.setLastModified(modifiedMs)
     }
 
+    @Test fun lettingADeviceKeepACopyIsAskedOfHqAndShownFromItsAnswer() {
+        val sent = org.json.JSONObject(BridgeWire.standbyAllow(hub, true))
+        assertEquals("standby_allow", sent.getString("cmd"))
+        val listed = BridgeWire.parse("""{"event":"peers","peers":[{"id":"$hub","name":"Note","paired_at":1,"keeps_copy":true}]}""") as BridgeEvent.Peers
+        assertEquals(true, listed.peers.single().keepsCopy)
+        val after = BridgeReducer.reduce(BridgeState(peers = listed.peers), BridgeEvent.StandbyAllowed(hub, false, true), 0)
+        assertEquals(false, after.peers?.single()?.keepsCopy)
+    }
+
     @Test fun aWholeCopyOfTheShownPhoneIsUsed() {
         assertEquals(5_000_000L, Takeover.liveAt(home(), hub))
         assertEquals(5_000_000L, Takeover.liveAt(home(), hub.uppercase()))

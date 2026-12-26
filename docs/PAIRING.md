@@ -289,7 +289,8 @@ hand, for other pairs or other services. Configure them in `~/.hq/config.yaml`; 
 bridge:
   web_listen: 127.0.0.1:5690        # the paired-devices door of the web server (below)
   followers: [<machine id>]           # phones that may show this HQ: each is handed the web sign-in (service `hub-follow`)
-  standbys: [<machine id>]            # devices that may keep a live copy of the vault (service `hub-replica`)
+  standbys: [<machine id>]            # devices that may keep a live copy of the vault (service `hub-replica`);
+                                      # on a phone, "Let it keep a copy of HQ" in Pair a device writes it
   services:
     web: 127.0.0.1:5690
   forwards:

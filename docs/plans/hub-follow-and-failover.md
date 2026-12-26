@@ -98,8 +98,9 @@ The pieces exist: `hq-backup` (sealed, checked, restorable on a phone) and `hq b
 The warm copy is a whole backup, so it moves rarely. A named standby also keeps a **live copy**
 (2026-12-26): a plain folder laid out as a vault, refreshed every minute with only what changed.
 
-- **Who.** `bridge.standbys` on the hub lists the devices that may keep one. The copy can be read on
-  that device without the backup words, so following is not enough to be listed. A computer also
+- **Who.** `bridge.standbys` on the hub lists the devices that may keep one. On a phone hub the
+  owner adds one in Pair a device, "Let it keep a copy of HQ", which asks first. The copy can be
+  read on that device without the backup words, so following is not enough to be listed. A computer also
   sets `bridge.standby_of` to the hub's id; a phone keeps a copy of whichever hub it shows.
 - **What.** The vault's files (the same ones a backup takes) and the database, in 4 KiB chunks. The
   hub reads the database's pages inside one read transaction (`sqlite_dbpage`), so the copy is a
