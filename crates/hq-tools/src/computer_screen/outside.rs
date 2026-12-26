@@ -275,7 +275,7 @@ fn run_for(db: &Database, who: &str, args: &Value, dir: &Path) -> Result<Value> 
     let caller = name_of(db, who, args);
     watch::note(who, &caller, &seat(args), args);
     match action.as_str() {
-        "look" => look(&target, args, dir),
+        "look" => look(&target, args, dir, who),
         "read" => read(&target, args),
         _ => drive(&target, args, dir, &Holder::new(who, &caller, false)),
     }

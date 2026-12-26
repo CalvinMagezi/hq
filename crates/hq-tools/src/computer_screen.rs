@@ -33,6 +33,7 @@ use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
 mod outside;
+mod unmoved;
 mod wait;
 mod watch;
 pub use outside::OutsideScreenTool;
@@ -601,11 +602,17 @@ fn jpeg_of(shot: &Value) -> Result<Vec<u8>> {
     Ok(base64::engine::general_purpose::STANDARD.decode(jpeg)?)
 }
 
-fn look(target: &Target, args: &Value, dir: &Path) -> Result<Value> {
+/// One picture of the screen for `who`, as a tool result that shows it to the model.
+fn look(target: &Target, args: &Value, dir: &Path, who: &str) -> Result<Value> {
     let (method, ask) = ask(args, Kind::Look, json!({ "max_width": PICTURE_WIDTH }));
     let shot = target.screen(&seat(args), method, &ask)?;
-    let jpeg = jpeg_of(&shot)?;
+    present(target, args, dir, who, &shot)
+}
+
+fn present(target: &Target, args: &Value, dir: &Path, who: &str, shot: &Value) -> Result<Value> {
+    let jpeg = jpeg_of(shot)?;
     let file = keep(dir, &jpeg)?;
+    unmoved::remember(who, &seat(args), args, shot["etag"].as_str(), &jpeg);
     let mut out = json!({
         "host": target.name(),
         "display": shot["display"],
@@ -614,6 +621,36 @@ fn look(target: &Target, args: &Value, dir: &Path) -> Result<Value> {
     });
     out[hq_tool_api::pictures::KEY] = json!([file.to_string_lossy()]);
     Ok(out)
+}
+
+/// The new picture and no click, when the place the first step points at has changed since `who`
+/// last saw it.
+fn changed_under(target: &Target, args: &Value, dir: &Path, who: &str) -> Result<Option<Value>> {
+    let seat = seat(args);
+    let Some((seen, at)) = unmoved::to_check(who, &seat, args) else {
+        return Ok(None);
+    };
+    let mut wanted = json!({ "max_width": PICTURE_WIDTH });
+    if let Some(etag) = &seen.etag {
+        wanted["since"] = json!(etag);
+    }
+    let (method, ask) = ask(args, Kind::Look, wanted);
+    // A screen that cannot be looked at here is left to the step itself to report.
+    let Ok(shot) = target.screen(&seat, method, &ask) else {
+        return Ok(None);
+    };
+    let Ok(jpeg) = jpeg_of(&shot) else {
+        return Ok(None);
+    };
+    if !unmoved::moved(who, &seat, &seen, at, &jpeg) {
+        return Ok(None);
+    }
+    let mut out = present(target, args, dir, who, &shot)?;
+    out["done"] = json!(0);
+    out["screen_changed"] = json!(
+        "Nothing was done: the spot your first step points at has changed since you last saw it. Choose again from this picture. If it is right as it was, send the same steps again."
+    );
+    Ok(Some(out))
 }
 
 /// What is on the screen by name, which costs no picture.
@@ -709,7 +746,7 @@ fn run(args: &Value, approved: bool, skipping: bool, dir: &Path) -> Result<Value
     }
     watch::note(OWN, "HQ", &seat(args), args);
     match action.as_str() {
-        "look" => look(&target, args, dir),
+        "look" => look(&target, args, dir, OWN),
         "read" => read(&target, args),
         _ => drive(&target, args, dir, &Holder::new(OWN, "HQ", skipping)),
     }
@@ -797,13 +834,16 @@ fn steps(target: &Target, args: &Value, holder: &Holder) -> Result<(usize, Optio
 /// The clicks and typing of a call that was let through, and a picture of what came of them.
 fn drive(target: &Target, args: &Value, dir: &Path, holder: &Holder) -> Result<Value> {
     *last_driven() = host_of(args);
+    if let Some(changed) = changed_under(target, args, dir, holder.actor)? {
+        return Ok(changed);
+    }
     let (done, unmet) = steps(target, args, holder)?;
     // Stopped part way: nothing more is looked at either.
     if let Some(why) = holder.halted(args).filter(|_| unmet.is_some()) {
         return Ok(json!({ "done": done, "stopped": why }));
     }
     // What it looks like now, so the next step is chosen from the screen as it is.
-    let mut after = match look(target, args, dir) {
+    let mut after = match look(target, args, dir, holder.actor) {
         Ok(after) => after,
         Err(why) => json!({ "picture_error": format!("{why:#}") }),
     };

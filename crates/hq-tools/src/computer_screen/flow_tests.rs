@@ -130,3 +130,83 @@ fn a_wait_that_cannot_be_is_turned_down_before_the_owner_is_asked() {
         "{card}"
     );
 }
+
+/// A white picture, or one with a dark box in the middle, as a computer sends it.
+fn jpeg(dialog: bool) -> String {
+    let mut picture = image::RgbImage::from_pixel(1280, 800, image::Rgb([240, 240, 240]));
+    if dialog {
+        for y in 300..500 {
+            for x in 480..800 {
+                picture.put_pixel(x, y, image::Rgb([30, 30, 30]));
+            }
+        }
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut bytes, image::ImageFormat::Jpeg)
+        .unwrap();
+    base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())
+}
+
+/// A screen where a dialog can open between a look and a click.
+fn changing(dialog: Arc<std::sync::atomic::AtomicBool>) -> Desk {
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    let target = Target::Scripted(Box::new(move |method, params| {
+        let open = dialog.load(Ordering::SeqCst);
+        let tag = if open { "with-dialog" } else { "plain" };
+        let same = params["since"] == tag;
+        log.lock().unwrap().push(match method {
+            "screen.act" => "act".to_string(),
+            _ if same => "look, unchanged".to_string(),
+            _ => "look".to_string(),
+        });
+        Ok(match method {
+            "screen.look" if same => json!({"unchanged": true, "etag": tag}),
+            "screen.look" => {
+                json!({"jpeg_b64": jpeg(open), "etag": tag, "width": 1280, "height": 800, "display": 0})
+            }
+            _ => json!({"done": true}),
+        })
+    }));
+    Desk { asked, target }
+}
+
+#[test]
+fn a_click_is_held_back_when_its_spot_changed_since_the_picture() {
+    let _turn = my_turn();
+    open(OWN, "popup");
+    let dialog = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let desk = changing(dialog.clone());
+    let holder = Holder::new(OWN, "HQ", false);
+    let dir = tempfile::tempdir().unwrap();
+    let args = |x: f64, y: f64| json!({"action": "act", "host": "popup", "actions": [{"type": "click", "x": x, "y": y}]});
+    look(&desk.target, &args(0.5, 0.5), dir.path(), OWN).unwrap();
+
+    // Nothing changed: the check costs no picture and the click lands.
+    assert_eq!(drive_on(&desk, &args(0.5, 0.5), &holder)["done"], 1);
+    assert_eq!(
+        *desk.asked.lock().unwrap(),
+        ["look", "look, unchanged", "act", "look"]
+    );
+
+    dialog.store(true, Ordering::SeqCst);
+    desk.asked.lock().unwrap().clear();
+    let out = drive_on(&desk, &args(0.5, 0.5), &holder);
+    assert_eq!(out["done"], 0);
+    assert!(
+        out["screen_changed"]
+            .as_str()
+            .unwrap()
+            .starts_with("Nothing was done")
+    );
+    assert!(out.get(hq_tool_api::pictures::KEY).is_some());
+    assert_eq!(*desk.asked.lock().unwrap(), ["look"]);
+    // Sent again, it is meant.
+    assert_eq!(drive_on(&desk, &args(0.5, 0.5), &holder)["done"], 1);
+
+    // A change far from the click does not hold it back.
+    dialog.store(false, Ordering::SeqCst);
+    assert_eq!(drive_on(&desk, &args(0.05, 0.05), &holder)["done"], 1);
+    watch::forget(|_, w| w.host == "popup");
+}

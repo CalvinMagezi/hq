@@ -138,6 +138,10 @@ it do not run, and HQ gets a picture of where things stand. One wait is 15 secon
 waits of one call add up to 90 seconds at most. **Stop**, **Stop everything** and taking over end a wait at once. Moving
 the mouse on the computer is noticed when HQ next clicks or types.
 
+A click by position is chosen from a picture, and a page can move before the click lands. Before the first step of a call
+that points at a place, HQ looks again, and if that spot has changed it clicks nothing and chooses again from the new
+picture. An unchanged screen sends no picture for this check.
+
 ## Taking over
 
 Your input comes before HQ's.
