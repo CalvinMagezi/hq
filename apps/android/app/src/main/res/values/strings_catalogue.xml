@@ -531,7 +531,7 @@
     <string name="upd_back_allowed">Installs allowed, downloading the update.</string>
     <string name="upd_leave_page">You can leave this page. The download goes on. With the switch above on, the update installs once you have been out of HQ for 10 minutes.</string>
     <string name="upd_auto_title">Update by itself while I am away</string>
-    <string name="upd_auto_sub">Downloads on Wi-Fi and installs once you have been out of HQ for 10 minutes and nothing is running. Not more than once in 6 hours.</string>
+    <string name="upd_auto_sub">Downloads on Wi-Fi or mobile data (not while roaming) and installs once you have been out of HQ for 10 minutes and nothing is running. Not more than once in 6 hours.</string>
     <string name="upd_close_title">AgentHQ closes while it updates</string>
     <string name="upd_close_body">It stays shut for a few seconds. When the new version is ready a notice pops up: tap it to come back. What you typed is kept.</string>
     <string name="upd_close_go">Update now</string>
@@ -4282,7 +4282,6 @@
     <string name="notes_move_folder">Move</string>
     <string name="notes_share">Share</string>
     <string name="notes_too_long_share">This note is too long to share as text.</string>
-    <string name="notes_may_be_moved">It may have been moved or deleted. %1$s</string>
     <string name="notes_folders">Folders</string>
     <string name="vault_nav_label">Where you are in the Vault</string>
     <string name="vault_up">Up to %1$s</string>
@@ -7202,7 +7201,7 @@
     <string name="watch_turn_on_title">Turn on a watch\?</string>
     <string name="watch_turn_on_body">%1$s: this phone will watch until %2$s. Message words stay on this phone.</string>
     <string name="watch_fired_public">A watch you set happened</string>
-    <string name="watch_fired_battery">Battery at %1$s%</string>
+    <string name="watch_fired_battery">Battery at %1$s%%</string>
     <string name="watch_fired_plugged">Charger plugged in</string>
     <string name="watch_fired_unplugged">Charger unplugged</string>
     <string name="talk_title">Talk with HQ</string>

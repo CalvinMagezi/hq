@@ -103,10 +103,10 @@ internal fun noteTitle(note: HqRecentNote): String =
     note.title.trim().ifEmpty { note.path.substringAfterLast('/').removeSuffix(".md") }
 
 /** Calendar events HQ has already sent to the phone, soonest first. */
-internal fun eventSearchRows(state: HqState?, locked: Boolean, query: String): List<HqCalendarEvent> {
+internal fun eventSearchRows(state: HqState?, locked: Boolean, query: String, nowMs: Long): List<HqCalendarEvent> {
     val needle = normalizeSearch(query.trim())
     if (locked || state == null || needle.isEmpty()) return emptyList()
-    return state.calendarEvents.filter { it.title.isNotBlank() && it.startMs > 0 && hasAllWords(it.title, needle) }
+    return state.calendarEvents.filter { it.title.isNotBlank() && it.startMs > 0 && !it.over(nowMs) && hasAllWords(it.title, needle) }
         .sortedBy { it.startMs }.take(EVENT_RESULT_LIMIT)
 }
 

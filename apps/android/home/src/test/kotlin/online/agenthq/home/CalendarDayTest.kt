@@ -5,6 +5,8 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CalendarDayTest {
@@ -43,5 +45,12 @@ class CalendarDayTest {
         val morning = LocalDateTime.of(2026, 3, 10, 9, 0).atZone(away).toInstant().toEpochMilli()
         assertEquals(CalendarDay.AllDayToday, calendarDay(allDay(10), true, morning, away))
         assertEquals(CalendarDay.AllDayTomorrow, calendarDay(allDay(11), true, morning, away))
+    }
+
+    @Test fun yesterdaysAllDayEventIsOverAtMidnightHereNotThreeHoursLater() {
+        val yesterday = HqCalendarEvent(allDay(9), allDay(10), true, "Holiday")
+        val justAfterMidnight = at(2026, 3, 10, 0, 30)
+        assertTrue(yesterday.over(justAfterMidnight, zone))
+        assertFalse(HqCalendarEvent(allDay(10), allDay(11), true, "Holiday").over(justAfterMidnight, zone))
     }
 }

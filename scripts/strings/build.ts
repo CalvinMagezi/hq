@@ -109,7 +109,8 @@ export function webFile(cat: Catalogue): string {
 /** Android string resources: `{name}` becomes `%N$s` in order of first use, apostrophes escaped. */
 function androidText(s: string): string {
   const order = placeholders(s)
-  const escaped = s
+  // A sentence with a blank is filled as a format, where a bare percent sign throws; one without is shown as it is.
+  const escaped = (order.length ? s.replace(/%/g, '%%') : s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

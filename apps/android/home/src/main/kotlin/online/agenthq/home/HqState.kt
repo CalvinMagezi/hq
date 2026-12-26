@@ -1,5 +1,8 @@
 package online.agenthq.home
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,7 +28,15 @@ internal data class HqApproval(val id: String, val helper: String, val summary: 
 internal data class HqAskChoice(val id: String, val label: String)
 internal data class HqAsk(val id: String, val title: String, val questionId: String?, val options: List<HqAskChoice>)
 internal data class HqRecentNote(val path: String, val title: String, val folder: String, val modifiedAtMs: Long)
-internal data class HqCalendarEvent(val startMs: Long, val endMs: Long, val allDay: Boolean, val title: String)
+internal data class HqCalendarEvent(val startMs: Long, val endMs: Long, val allDay: Boolean, val title: String) {
+    /** Whether it is behind the owner: home neither lists nor finds an event that has ended. */
+    fun over(nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        fun utcDate(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+        // An all-day event ends at midnight UTC after its last date, which east of Greenwich is hours into the next day here.
+        if (allDay && utcDate(endMs) > utcDate(startMs)) return utcDate(endMs) <= Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        return maxOf(startMs, endMs) <= nowMs
+    }
+}
 
 internal data class HqState(
     val approvals: Int,

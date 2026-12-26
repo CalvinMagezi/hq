@@ -310,11 +310,12 @@ impl Server {
     /// are the caller's to hand over (or to drop, which stops them).
     pub fn serve_until_replaced(self) -> Option<crate::handoff::Handover> {
         self.host.watch_states(self.stop.clone());
-        if self.probation
-            && let Some(updates) = &self.updates
-        {
-            let handle = self.stop_handle();
-            updates.watch(move || handle.restart());
+        if let Some(updates) = &self.updates {
+            if self.probation {
+                let handle = self.stop_handle();
+                updates.watch(move || handle.restart());
+            }
+            updates.bring_along(&self.host);
         }
         let operator = Door::new(self.limits.max_connections, false);
         let agents = Door::new(self.limits.max_agent_connections, true);
@@ -1399,7 +1400,7 @@ pub(crate) fn folder_is_free(dir: &Path) -> bool {
 
 /// What a restart would cut off: agents that are working or waiting, and plain commands.
 /// Idle and finished agents are resumed afterwards and cost nothing.
-fn busy_of(host: &Host) -> crate::update::Busy {
+pub(crate) fn busy_of(host: &Host) -> crate::update::Busy {
     let mut busy = crate::update::Busy::default();
     for pane in host.list() {
         if !matches!(pane.status, PaneStatus::Running) {

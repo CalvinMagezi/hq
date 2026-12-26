@@ -239,18 +239,26 @@ fun ChartSpec.numbersTable(): Block.Table {
 
 private fun plainNumber(n: Double): String = Charts.plain(n)
 
+/** A label this short stays on one line of its column at any text size. */
+private const val SHORT_LABEL = 8
+private val TwoLineRoom = 12.dp
+
 /** The numbers under a chart: 120 dp for the labels, 104 dp for each value, in a rounded box that scrolls sideways when the series do not fit. */
 @Composable
 fun NumbersTable(t: Block.Table, modifier: Modifier = Modifier) {
     val widths = remember(t) { t.headers.indices.map { if (it == 0) 120.dp else 104.dp } }
     val shape = RoundedCornerShape(12.dp)
+    // A label such as "Reading notes" does not fit its column on one line at a large text size, so its row takes two.
+    val scale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         val room = maxWidth
         Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, Mts.Hairline, shape).horizontalScroll(rememberScrollState())) {
             Row(Modifier.widthIn(min = room).background(Mts.Surface100)) { t.headers.indices.forEach { Cell(t.headers[it], widths[it], t.aligns[it], true) } }
             t.rows.forEach { row ->
                 Row(Modifier.widthIn(min = room).drawBehind { drawLine(Mts.Hairline, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }) {
-                    row.indices.forEach { Cell(row[it], widths[it], t.aligns[it], false, maxLines = 1) }
+                    val long = scale > 1f && row.firstOrNull().orEmpty().length > SHORT_LABEL
+                    val height = if (long) BodyRowHeight * scale + TwoLineRoom else BodyRowHeight
+                    row.indices.forEach { Cell(row[it], widths[it], t.aligns[it], false, height = height, maxLines = if (it == 0 && long) 2 else 1) }
                 }
             }
         }
