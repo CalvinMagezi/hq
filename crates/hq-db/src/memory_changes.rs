@@ -1,5 +1,5 @@
 //! "Did this replace that?": the questions HQ raises when a new memory may have changed an older
-//! one (`sql/281_memory_changes.sql`). Only the owner's answer retires anything, and the retired
+//! one (`sql/282_memory_changes.sql`). Only the owner's answer retires anything, and the retired
 //! note is marked out of date, not deleted.
 
 use anyhow::Result;
