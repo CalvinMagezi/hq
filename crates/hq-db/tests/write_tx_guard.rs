@@ -18,6 +18,11 @@ use std::path::{Path, PathBuf};
 /// code, and why each is safe.
 const REVIEWED: &[(&str, usize, &str)] = &[
     (
+        "crates/hq-backup/src/mirror/source.rs",
+        1,
+        "read-only snapshot on a read-only connection, rolled back",
+    ),
+    (
         "crates/hq-cli/src/commands/skills_evidence.rs",
         1,
         "a savepoint whose first statement is a write, undone on purpose for a preview",
