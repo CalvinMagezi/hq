@@ -7,7 +7,8 @@
 //! their signed yes, has the computer hand over that one value. The caller sends ids, names and sites
 //! and hears names back: no argument and no reply has a value in it. The file is not changed by that.
 //! `clean` asks the owner once more, on a card of its own, and puts the item's name where the value
-//! stood, once HQ has seen that the Lockbox holds exactly that value.
+//! stood, once HQ has seen that the Lockbox holds exactly that value. `sweep`, for the owner's own chat
+//! alone, says which files in whole folders hold one.
 //!
 //! The computer's half is `crates/hq-host/src/credential_intake.rs`.
 
@@ -28,6 +29,8 @@ use crate::lockbox::door::{self, Answer, from_file};
 use crate::lockbox::request;
 use hq_tool_api::registry::HqTool;
 
+pub(crate) mod sweep;
+
 pub const TOOL: &str = "lockbox_from_file";
 
 const LOOK: &str = "host.credential_look";
@@ -46,6 +49,11 @@ const BAD_CALL: &str = "`look` takes `path` and optionally `host`. `take` takes 
     `id` from a look, `items` (1 to 5 of name, label and account), `sites`, `send_as` (default typed) \
     and `reason`. `clean` takes `path`, `host`, `sha256`, `id`, `item` (the name it has in the Lockbox) \
     and `reason`. None takes a value.";
+const OUTSIDE: &str = "Move a login or key from a file on one of the owner's computers into the Lockbox without seeing it. Use this instead of opening a file that may hold passwords. `look` (`path`, `host`): where credentials stand in that one file, values hidden. `take` (`path`, `sha256` and `id` from the look, `items`, `sites`, `send_as`, `reason`): the owner approves a card, then HQ moves that one value itself. Up to 5 accounts that share a password go in one call. `clean` (`path`, `sha256`, `id`, `item`, `reason`), after a take and only if the owner wants it: on another card, HQ puts the item's name where the value stood. When it says waiting, make the same call again later. Never replaces an item. Only text files in the home folder, not hidden ones except the markdown coding agents keep as memory, rules and skills; `clean` only .md, .markdown and .txt.";
+const IN_CHAT: &str = "Find logins and keys left in files on the owner's computers and move them into the Lockbox, values hidden from you. `sweep` (`folders`, `host`): which files hold one. `look` (`path`, `host`): where in one file. `take` (`path`, `sha256` and `id` from the look, `items`, `sites`, `send_as`, `reason`): on the owner's card, HQ stores that value. `clean` (`path`, `sha256`, `id`, `item`, `reason`), after a take and only if the owner wants it: on another card, HQ puts the item's name where the value stood (.md, .markdown, .txt). When it says waiting, make the same call again later. Never open such a file yourself.";
+const NOT_OUTSIDE: &str = "Only HQ's own chat goes through whole folders, since the answer is a map of \
+    where the owner's passwords are. Look at one file, or tell the owner to ask HQ.";
+const MAX_FOLDERS: usize = 10;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, tag = "action", rename_all = "snake_case")]
@@ -57,6 +65,11 @@ enum Call {
     },
     Take(Take),
     Clean(Clean),
+    Sweep {
+        folders: Vec<String>,
+        #[serde(default)]
+        host: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -90,9 +103,18 @@ impl Call {
     fn read(args: &Value) -> Result<Self> {
         let call: Self = serde_json::from_value(request::without_runtime(args).context(BAD_CALL)?)
             .map_err(|_| anyhow!(BAD_CALL))?;
-        request::plain(call.path(), "the path", MAX_PATH_CHARS)?;
+        for path in call.paths() {
+            request::plain(path, "a path", MAX_PATH_CHARS)?;
+        }
         match &call {
             Self::Look { .. } => {}
+            Self::Sweep { folders, .. } => {
+                if folders.is_empty() || folders.len() > MAX_FOLDERS {
+                    bail!(
+                        "name 1 to {MAX_FOLDERS} `folders` the owner chose, ~ for the whole home folder"
+                    );
+                }
+            }
             Self::Take(take) => {
                 take.checked()?;
             }
@@ -103,17 +125,18 @@ impl Call {
         Ok(call)
     }
 
-    fn path(&self) -> &str {
+    fn paths(&self) -> &[String] {
         match self {
-            Self::Look { path, .. } => path,
-            Self::Take(take) => &take.path,
-            Self::Clean(clean) => &clean.path,
+            Self::Look { path, .. } => std::slice::from_ref(path),
+            Self::Take(take) => std::slice::from_ref(&take.path),
+            Self::Clean(clean) => std::slice::from_ref(&clean.path),
+            Self::Sweep { folders, .. } => folders,
         }
     }
 
     fn host(&self) -> Option<String> {
         let host = match self {
-            Self::Look { host, .. } => host,
+            Self::Look { host, .. } | Self::Sweep { host, .. } => host,
             Self::Take(take) => &take.host,
             Self::Clean(clean) => &clean.host,
         };
@@ -176,8 +199,8 @@ fn yes() -> bool {
     true
 }
 
-/// One of the two host methods on the computer the file is on.
-type Ask = dyn Fn(&str, Value) -> std::result::Result<Value, AgentHostError> + Send + Sync;
+/// One of the host's credential methods on the computer the file is on.
+type Ask<'a> = dyn Fn(&str, Value) -> std::result::Result<Value, AgentHostError> + Send + Sync + 'a;
 
 fn failed(name: &str, e: &AgentHostError) -> anyhow::Error {
     match e {
@@ -196,12 +219,12 @@ fn failed(name: &str, e: &AgentHostError) -> anyhow::Error {
     }
 }
 
-fn look(name: &str, ask: &Ask, path: &str) -> Result<Value> {
+fn look(name: &str, ask: &Ask<'_>, path: &str) -> Result<Value> {
     ask(LOOK, json!({ "path": path })).map_err(|e| failed(name, &e))
 }
 
 /// HQ's own look at a file, and the value `id` names in it, if the file is still what `sha256` says.
-fn seen(name: &str, ask: &Ask, path: &str, sha256: &str, id: &str) -> Result<(Look, Seen)> {
+fn seen(name: &str, ask: &Ask<'_>, path: &str, sha256: &str, id: &str) -> Result<(Look, Seen)> {
     let mut look: Look = serde_json::from_value(look(name, ask, path)?)
         .map_err(|_| anyhow!("{name} answered in a way HQ cannot read"))?;
     let at = look.findings.iter().position(|f| f.id == id);
@@ -215,7 +238,7 @@ fn seen(name: &str, ask: &Ask, path: &str, sha256: &str, id: &str) -> Result<(Lo
 }
 
 /// What the card says and the yes covers, from HQ's own look and never from what the caller repeats.
-fn planned(name: &str, ask: &Ask, take: &Take) -> Result<from_file::Move> {
+fn planned(name: &str, ask: &Ask<'_>, take: &Take) -> Result<from_file::Move> {
     let (target, _) = take.checked()?;
     let (look, seen) = seen(name, ask, &take.path, &take.sha256, &take.id)?;
     let is_in = |list: &[Named], account: &str| list.iter().any(|a| a.name == account);
@@ -243,7 +266,7 @@ fn planned(name: &str, ask: &Ask, take: &Take) -> Result<from_file::Move> {
 /// What the card about cleaning a file says, from HQ's own look and the Lockbox's own list.
 fn cleaned(
     name: &str,
-    ask: &Ask,
+    ask: &Ask<'_>,
     clean: &Clean,
     item: hq_lockbox::Meta,
 ) -> Result<from_file::Clean> {
@@ -265,7 +288,13 @@ fn cleaned(
 }
 
 /// The one value, from the computer. What goes wrong here is said without quoting the reply.
-fn fetch(name: &str, ask: &Ask, path: &str, sha256: &str, id: &str) -> Result<Zeroizing<String>> {
+fn fetch(
+    name: &str,
+    ask: &Ask<'_>,
+    path: &str,
+    sha256: &str,
+    id: &str,
+) -> Result<Zeroizing<String>> {
     let params = json!({ "path": path, "sha256": sha256, "id": id });
     match ask(TAKE, params).map_err(|e| failed(name, &e))? {
         Value::Object(mut map) => match map.remove("value") {
@@ -278,34 +307,50 @@ fn fetch(name: &str, ask: &Ask, path: &str, sha256: &str, id: &str) -> Result<Ze
 
 pub struct LockboxFromFileTool {
     db: Arc<Database>,
+    /// Built for HQ's own chat, not for a helper or outside agent. Never read from a call.
+    in_chat: bool,
 }
 
 impl LockboxFromFileTool {
     pub fn new(db: Arc<Database>) -> Self {
-        Self { db }
+        Self { db, in_chat: false }
+    }
+
+    /// The same tool in HQ's own chat with the owner.
+    pub fn for_chat(db: Arc<Database>) -> Self {
+        Self { db, in_chat: true }
     }
 
     async fn on(&self, host: Host, call: Call, actor: Option<&str>) -> Result<Value> {
         let name = host.name().to_string();
-        if !matches!(call, Call::Look { .. }) {
+        if matches!(call, Call::Take(_) | Call::Clean(_)) {
             // Before the owner is asked. The call that brings the value is held to it again.
             let host = host.clone();
             let may_travel = blocking(move || host.takes_logins()).await?;
             may_travel.map_err(|e| failed(&name, &e))?;
         }
-        let ask: Arc<Ask> = Arc::new(move |method, params| host.credential(method, &params));
+        let ask: Arc<Ask<'static>> =
+            Arc::new(move |method, params| host.credential(method, &params));
         self.run(name, ask, call, actor).await
     }
 
     async fn run(
         &self,
         name: String,
-        ask: Arc<Ask>,
+        ask: Arc<Ask<'static>>,
         call: Call,
         actor: Option<&str>,
     ) -> Result<Value> {
-        let who = door::caller(&self.db, actor)?;
+        let who = if self.in_chat {
+            Who::Hq
+        } else {
+            door::caller(&self.db, actor)?
+        };
         match call {
+            Call::Sweep { .. } if !self.in_chat => bail!(NOT_OUTSIDE),
+            Call::Sweep { folders, .. } => {
+                blocking(move || Ok(sweep::sweep(&name, &*ask, &folders)?.reply(&name))).await?
+            }
             Call::Look { path, .. } => blocking(move || look(&name, &*ask, &path)).await?,
             Call::Take(take) => self.take(name, ask, take, who).await,
             Call::Clean(clean) => self.clean(name, ask, clean, who).await,
@@ -333,7 +378,13 @@ impl LockboxFromFileTool {
         }
     }
 
-    async fn clean(&self, name: String, ask: Arc<Ask>, call: Clean, who: Who) -> Result<Value> {
+    async fn clean(
+        &self,
+        name: String,
+        ask: Arc<Ask<'static>>,
+        call: Clean,
+        who: Who,
+    ) -> Result<Value> {
         let lockbox = hq_lockbox::installed()?;
         if let Some(why) = lockbox.trouble() {
             bail!(why);
@@ -369,7 +420,13 @@ impl LockboxFromFileTool {
         .await?
     }
 
-    async fn take(&self, name: String, ask: Arc<Ask>, take: Take, who: Who) -> Result<Value> {
+    async fn take(
+        &self,
+        name: String,
+        ask: Arc<Ask<'static>>,
+        take: Take,
+        who: Who,
+    ) -> Result<Value> {
         let lockbox = hq_lockbox::installed()?;
         if let Some(why) = lockbox.trouble() {
             bail!(why);
@@ -406,11 +463,15 @@ impl HqTool for LockboxFromFileTool {
         TOOL
     }
     fn description(&self) -> &str {
-        "Move a login or key from a file on one of the owner's computers into the Lockbox without seeing it. Use this instead of opening a file that may hold passwords. `look` (`path`, `host`): where credentials stand in that one file, values hidden. `take` (`path`, `sha256` and `id` from the look, `items`, `sites`, `send_as`, `reason`): the owner approves a card, then HQ moves that one value itself. Up to 5 accounts that share a password go in one call. `clean` (`path`, `sha256`, `id`, `item`, `reason`), after a take and only if the owner wants it: on another card, HQ puts the item's name where the value stood. When it says waiting, make the same call again later. Never replaces an item. Only text files in the home folder, not hidden ones except the markdown coding agents keep as memory, rules and skills; `clean` only .md, .markdown and .txt."
+        if self.in_chat { IN_CHAT } else { OUTSIDE }
+    }
+    fn search_hint(&self) -> Option<&str> {
+        self.in_chat
+            .then_some("find passwords left in files and move them to the Lockbox")
     }
     fn parameters(&self) -> Value {
         let items = request::item_schema();
-        json!({
+        let mut schema = json!({
             "type": "object",
             "required": ["action", "path"],
             "additionalProperties": false,
@@ -426,12 +487,23 @@ impl HqTool for LockboxFromFileTool {
                 "item": { "type": "string", "description": "clean: the name of the Lockbox item that holds the value now." },
                 "reason": { "type": "string", "description": "take, clean: why, in one line the owner reads on the card." }
             }
-        })
+        });
+        if self.in_chat {
+            schema["required"] = json!(["action"]);
+            schema["properties"]["action"]["enum"] = json!(["sweep", "look", "take", "clean"]);
+            schema["properties"]["folders"] = json!({ "type": "array", "items": { "type": "string" },
+                "description": "sweep: folders the owner chose, ~/... or ~ for the whole home folder." });
+        }
+        schema
     }
     fn category(&self) -> &str {
         crate::lockbox::TOOL
     }
     fn is_read_only(&self) -> bool {
+        false
+    }
+    /// What changes anything waits for a signed card of its own.
+    fn is_destructive(&self) -> bool {
         false
     }
     async fn validate(&self, args: &Value) -> ValidationResult {

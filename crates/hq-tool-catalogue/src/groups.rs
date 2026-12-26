@@ -63,7 +63,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("test_browser", Surfaces::Mcp, test_browser).db(),
     spec("lockbox_request", Surfaces::Mcp, lockbox_request).db(),
-    spec("lockbox_from_file", Surfaces::Mcp, lockbox_from_file).db(),
+    spec("lockbox_from_file", Surfaces::Both, lockbox_from_file).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
     spec("watches", Surfaces::Chat, watches).db(),
@@ -345,9 +345,12 @@ fn lockbox_request(s: &ToolServices) -> Tools {
 
 /// A login or key in a file on one of the owner's computers, moved to the Lockbox on their card.
 fn lockbox_from_file(s: &ToolServices) -> Tools {
-    vec![Box::new(
-        hq_tools::credential_move::LockboxFromFileTool::new(s.db()),
-    )]
+    let tool = hq_tools::credential_move::LockboxFromFileTool::new;
+    let for_chat = hq_tools::credential_move::LockboxFromFileTool::for_chat;
+    vec![Box::new(match s.surface {
+        Surface::Chat => for_chat(s.db()),
+        Surface::Mcp => tool(s.db()),
+    })]
 }
 
 fn watch_origin(s: &ToolServices) -> Option<hq_tools::background_turns::WatchOrigin> {

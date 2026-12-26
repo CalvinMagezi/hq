@@ -4,6 +4,7 @@
 //! a note. The hash is our own FNV-1a, because the standard library's may change between releases
 //! and every watch would then see its page "change".
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agent_host::{ExecAsk, Host};
+use crate::credential_move;
 
 /// Opens a computer by name (`None` is the default one).
 pub type Resolve = Arc<dyn Fn(Option<&str>) -> Result<Host> + Send + Sync>;
@@ -56,11 +58,18 @@ pub struct State {
     online: Option<bool>,
     mail: Option<Vec<String>>,
     print: Option<u64>,
+    /// Files that hold a password or key, as hashes of their paths, with how many each holds.
+    passwords: Option<BTreeMap<u64, u32>>,
 }
 
 impl State {
     pub fn parse(json: &str) -> Self {
         serde_json::from_str(json).unwrap_or_default()
+    }
+
+    /// Files a `passwords` watch starts from.
+    pub fn files_with_passwords(&self) -> usize {
+        self.passwords.as_ref().map_or(0, BTreeMap::len)
     }
 
     pub fn to_json(&self) -> String {
@@ -154,6 +163,17 @@ pub fn look(spec: &Spec, state: &mut State, senses: &Senses) -> Result<Seen, Str
             Ok(reachable(computer.version().is_ok(), *when, state))
         }
         Spec::Note { path } => Ok(note(fingerprint(&senses.vault, path)?, state)),
+        Spec::Passwords { path, host } => {
+            let computer = (senses.resolve)(host.as_deref()).map_err(|e| e.to_string())?;
+            let seen = credential_move::sweep::on(&computer, std::slice::from_ref(path))
+                .map_err(|e| e.to_string())?;
+            let files = seen
+                .files
+                .iter()
+                .map(|f| (fnv(f.path.as_bytes()), f.count))
+                .collect();
+            Ok(passwords(files, seen.finished, state))
+        }
         Spec::Sms { .. } | Spec::Notification { .. } | Spec::Battery { .. } => {
             Err("only the phone can see this".into())
         }
@@ -388,6 +408,30 @@ fn mail(ids: Vec<String>, state: &mut State) -> Seen {
     } else {
         format!("{n} new messages match")
     })
+}
+
+/// Files that hold one now and did not, or hold more than they did. A look that ran out of time says
+/// nothing about the files it did not come to, so those stay known.
+fn passwords(now: BTreeMap<u64, u32>, finished: bool, state: &mut State) -> Seen {
+    let Some(mut known) = state.passwords.take() else {
+        state.passwords = Some(now);
+        return Seen::default();
+    };
+    let more = |(file, count): &(&u64, &u32)| known.get(file).is_none_or(|k| k < count);
+    let new = now.iter().filter(more).count();
+    if finished {
+        known = now;
+    } else {
+        known.extend(now);
+    }
+    state.passwords = Some(known);
+    match new {
+        0 => Seen::default(),
+        n => fired(format!(
+            "{} with a new password or key in it. Ask me which, and I can move it to the Lockbox",
+            count(n, "file")
+        )),
+    }
 }
 
 /// A number that changes when the note, or any file in the folder, is written, added or removed.

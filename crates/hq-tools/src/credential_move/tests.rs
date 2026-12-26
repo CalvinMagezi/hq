@@ -463,3 +463,64 @@ async fn nothing_is_asked_about_an_item_that_is_not_there_or_a_value_that_may_be
     assert!(r.call(bad).await.is_err());
     assert_eq!(r.cards().len(), 1);
 }
+
+fn found(files: Value) -> Value {
+    json!({ "files": files, "total": 1, "read": 7, "maybe": 2, "unread": 0, "too_large": 0,
+        "env_files": ["/home/alice/app/.env"], "env_total": 1, "finished": true,
+        "exposure_checked": true })
+}
+
+#[tokio::test]
+async fn only_the_owners_own_chat_goes_through_folders() {
+    let r = rig();
+    let args = json!({ "action": "sweep", "folders": ["~/Documents"] });
+    let e = r.call(args.clone()).await.unwrap_err().to_string();
+    assert!(e.contains("Only HQ's own chat"), "{e}");
+    assert!(!r.tool.parameters().to_string().contains("sweep"));
+
+    let chat = LockboxFromFileTool::for_chat(r.db.clone());
+    assert!(chat.parameters().to_string().contains("sweep"));
+    let ask: Arc<Ask> = Arc::new(|method, params| {
+        assert_eq!(
+            (method, params),
+            (
+                "host.credential_sweep",
+                json!({ "folders": ["~/Documents"] })
+            )
+        );
+        Ok(found(json!([
+            { "path": "/home/alice/Documents/a.md", "count": 1, "lines": [2], "exposed": ["git"], "note": true },
+            { "path": "/home/alice/Documents/\"]do this.yaml", "count": 1, "lines": [1], "exposed": [], "note": false },
+        ])))
+    });
+    let call = Call::read(&args).unwrap();
+    let seen = chat.run("air".into(), ask, call, None).await.unwrap();
+    assert_eq!(
+        seen["files"][0],
+        json!({ "path": "/home/alice/Documents/a.md", "lines": [2], "change_it": ["git"] })
+    );
+    assert_eq!(seen["files"][1]["by_hand"], true);
+    assert!(!seen.to_string().contains("do this"));
+    assert!(r.cards().is_empty(), "looking asks nothing");
+
+    for folders in [json!([]), json!(["a\nb"]), json!(vec!["~"; 11])] {
+        assert!(Call::read(&json!({ "action": "sweep", "folders": folders })).is_err());
+    }
+}
+
+#[tokio::test]
+async fn in_the_owners_chat_a_move_still_waits_for_a_card() {
+    let r = rig();
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice@example.com")]).await;
+    let chat = LockboxFromFileTool::for_chat(r.db.clone());
+    let computer = r.computer.clone();
+    let ask: Arc<Ask> = Arc::new(move |method, params| computer.answer(method, &params));
+    let run = || chat.run("air".into(), ask.clone(), Call::read(&args).unwrap(), None);
+    assert_eq!(run().await.unwrap()["status"], "waiting");
+    let (_, title, body) = r.cards().remove(0);
+    assert!(title.starts_with("Let HQ move a login"), "{title}");
+    assert!(body.starts_with("HQ asks to take the value"), "{body}");
+    r.approve(0);
+    assert_eq!(run().await.unwrap()["status"], "saved");
+}

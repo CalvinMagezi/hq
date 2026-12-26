@@ -60,6 +60,34 @@ fn matches(pattern: &str, parts: &[String]) -> bool {
     parts.next().is_none()
 }
 
+/// Whether agents' notes may stand in the folder `inside`, a path from the home folder with something
+/// hidden in it. `None` when nothing in it is hidden.
+pub(super) fn leads_to_agent_notes(inside: &Path) -> Option<bool> {
+    let parts = names(inside);
+    let hidden = &parts[parts.iter().position(|p| p.starts_with('.'))?..];
+    let leads = |pattern: &str| {
+        let mut steps = pattern.split('/');
+        for part in hidden {
+            match steps.next() {
+                Some("**") => return true,
+                Some("*") => {}
+                Some(step) if step == part => {}
+                _ => return false,
+            }
+        }
+        steps.next().is_some()
+    };
+    let deeper_hidden = hidden[1..].iter().any(|p| p.starts_with('.'));
+    Some(!deeper_hidden && AGENT_NOTES.iter().any(|p| leads(p)))
+}
+
+fn names(inside: &Path) -> Vec<String> {
+    inside
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect()
+}
+
 /// `hidden` starts at the first hidden folder of a path.
 fn is_agent_note(hidden: &[String]) -> bool {
     hidden[1..].iter().all(|p| !p.starts_with('.'))
@@ -72,10 +100,7 @@ pub(super) fn allowed(home: &Path, path: &Path) -> Result<(), ErrorBody> {
     let elsewhere = || err("not_here", "only files in the owner's home folder are read");
     let home = home.canonicalize().map_err(|_| elsewhere())?;
     let inside = path.strip_prefix(&home).map_err(|_| elsewhere())?;
-    let parts: Vec<String> = inside
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
+    let parts = names(inside);
     // A Mac's disk reads `library` as `Library`.
     let library = parts
         .first()
@@ -143,6 +168,28 @@ mod tests {
             "Library/.claude/CLAUDE.md",
         ] {
             assert!(!ok(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_scan_enters_only_hidden_folders_that_lead_to_agents_notes() {
+        for (path, enters) in [
+            ("Documents/work", None),
+            (".claude", Some(true)),
+            (".claude/projects", Some(true)),
+            (".claude/projects/-app", Some(true)),
+            (".claude/projects/-app/memory", Some(true)),
+            (".claude/projects/-app/memory/topics", Some(true)),
+            (".claude/projects/-app/subagents", Some(false)),
+            (".claude/shell-snapshots", Some(false)),
+            (".claude/skills/x/.git", Some(false)),
+            (".config", Some(true)),
+            (".config/opencode", Some(true)),
+            (".config/chromium", Some(false)),
+            ("code/app/.git", Some(false)),
+            ("code/app/.claude/rules", Some(true)),
+        ] {
+            assert_eq!(leads_to_agent_notes(Path::new(path)), enters, "{path}");
         }
     }
 

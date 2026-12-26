@@ -14,6 +14,14 @@ use zeroize::Zeroizing;
 use super::*;
 use crate::secret_intake::LockboxTarget;
 
+/// How a card begins: HQ's own chat does it itself, anybody else has HQ do it.
+fn asks(who: &Who) -> String {
+    match who {
+        Who::Hq => "HQ asks to".into(),
+        _ => format!("{who} asks HQ to"),
+    }
+}
+
 /// Where the caller got an account name from, as far as HQ could see for itself.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Known {
@@ -109,9 +117,10 @@ impl Move {
             ""
         };
         format!(
-            "{who} asks HQ to take the value on line {} of {} on {} and keep it in the Lockbox as: {}. \
+            "{} take the value on line {} of {} on {} and keep it in the Lockbox as: {}. \
              {use_of} {}.{doubtful} It never sees the value. The file stays as it is, with the value \
-             still in it. Its reason: \"{reason}\". If you did not ask for this, dismiss it.",
+             still in it. The reason given: \"{reason}\". If you did not ask for this, dismiss it.",
+            asks(who),
             self.line,
             self.path,
             self.computer,
@@ -190,14 +199,19 @@ impl Clean {
 
     fn words(&self, who: &Who, reason: &str) -> String {
         format!(
-            "{who} asks HQ to take the value on line {} out of {} on {}, and wherever else in that file \
+            "{} take the value on line {} out of {} on {}, and wherever else in that file \
              the same value stands as a login or key. The name of the item, {}, would stand there instead. \
              HQ first compares the value with \"{}\" in the Lockbox, and changes nothing if they differ. \
              This cannot be undone: HQ keeps no copy of the file, and the Lockbox is not in the vault \
              backup, so it may then hold the only copy. Keep one in a password manager first. Older copies, \
-             such as backups, git or chats, keep the value. Its reason: \"{reason}\". If you did not ask \
-             for this, dismiss it.",
-            self.line, self.path, self.computer, self.item.name, self.item.label
+             such as backups, git or chats, keep the value. The reason given: \"{reason}\". If you did \
+             not ask for this, dismiss it.",
+            asks(who),
+            self.line,
+            self.path,
+            self.computer,
+            self.item.name,
+            self.item.label
         )
     }
 }

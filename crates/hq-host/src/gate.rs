@@ -75,6 +75,7 @@ const ALLOWED: &[&str] = &[
     "host.credential_look",
     "host.credential_take",
     "host.credential_clean",
+    "host.credential_sweep",
     "host.tool_run",
     "host.tool_clear",
     "secret.deliver",

@@ -179,9 +179,42 @@ without the caller seeing it. Code: `crates/hq-tools/src/credential_move.rs`, `l
 - The value goes from the computer to HQ over the same link that starts agents, only when that link is
   quantum safe ("Travelling to another computer"), and straight into the Lockbox. It is in no argument, reply, card or log line. An item that is there is never replaced.
 - Only ordinary text files up to 1 MB in the home folder are read. Links, hidden files and folders, and
-  `Library` are refused, since programs use what is in them.
-- **The file is not changed.** The value still stands there, and the Lockbox is not in the vault backup,
-  so keep a copy in a password manager before you delete it from the file.
+  `Library` are refused, since programs use what is in them. The exception is a short fixed list of places
+  where coding agents keep their memory, rules and skills, markdown only (`AGENT_NOTES` in
+  `crates/hq-host/src/credential_intake/places.rs`). Their sign-ins, settings and transcripts stay refused.
+- Taking a value does not change the file. That is `clean`, below.
+
+### Taking it out of the file
+
+`clean` puts `[in-hq-lockbox:<item>]` where the value stood, so whoever reads the file next knows which
+item to ask HQ for. It is never part of `take` and never offered as the default.
+
+- It has a signed card of its own, for that computer, path, content, value and item. The card says that HQ
+  keeps no copy of the file, that the Lockbox is not in the vault backup and may then hold the only copy, and
+  that older copies (backups, git, chats) keep the value.
+- After the yes, HQ takes the value from the computer once more and compares it with what the item holds. If
+  they differ nothing changes and the yes is used up, so an item cannot be used to test guesses.
+- The same value goes wherever it stands as a login or key in that file. The reply says how many times the same
+  characters stand elsewhere in it.
+- Only notes are changed: `.md`, `.markdown` and `.txt`. A program may be reading any other file. A value the
+  finder is not sure it has whole, a read-only file and a file with a second name (a hard link) are refused.
+- The new text takes the old one's place in one step, after one more look that the file is the same.
+
+### Finding files that hold one
+
+`sweep` goes through folders the owner names and answers with the files that hold a login or key: path, line
+numbers and counts, never a value or a line of text. Only HQ's own chat has it, since the answer is a map of where
+the owner's passwords are. It moves and changes nothing, so it asks nothing. A `passwords` watch
+([WATCHERS](../WATCHERS.md)) looks once a day and speaks only of new ones.
+
+- It reads what `look` may read, of the usual kinds of notes and settings files, and passes over
+  `node_modules`, `target` and the like. `.env` files are named and not opened.
+- A file is listed when the value looks chosen or made. A label with an ordinary word behind it, as in a
+  manual, is only counted, so a password that is one plain word is counted there too.
+- A file is marked when others may have the value already: it is kept in git, is a log, stands in a folder a
+  service copies, or the same value stands in an agent's transcript (Claude Code, Codex), which a model's provider
+  has seen. Taking the value out does not undo that. Change the password where it is used.
+- It has about a minute. When that is not enough it says so.
 
 ## Passes
 

@@ -1324,7 +1324,10 @@ impl HostBackend for NativeBackend {
         // Only these: this is not a way to call any other host method by name.
         if !matches!(
             method,
-            "host.credential_look" | "host.credential_take" | "host.credential_clean"
+            "host.credential_look"
+                | "host.credential_take"
+                | "host.credential_clean"
+                | "host.credential_sweep"
         ) {
             return Err(AgentHostError::Api {
                 code: "unsupported".into(),

@@ -71,6 +71,13 @@ pub enum Spec {
     },
     /// A note or folder in the vault changes.
     Note { path: String },
+    /// A file in a folder on one of the owner's computers starts to hold a password or key.
+    Passwords {
+        /// The folder, `~` for the whole home folder.
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+    },
     /// A text message arrives on the phone. Matched on the phone.
     Sms {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -105,6 +112,7 @@ pub const KINDS: &[&str] = &[
     "mail",
     "computer",
     "note",
+    "passwords",
     "sms",
     "notification",
     "battery",
@@ -178,6 +186,7 @@ impl Spec {
             Spec::Mail { .. } => "mail",
             Spec::Computer { .. } => "computer",
             Spec::Note { .. } => "note",
+            Spec::Passwords { .. } => "passwords",
             Spec::Sms { .. } => "sms",
             Spec::Notification { .. } => "notification",
             Spec::Battery { .. } => "battery",
@@ -200,7 +209,7 @@ impl Spec {
 
     /// Whether firing again later is the natural reading when the owner did not say.
     pub fn repeats_by_default(&self) -> bool {
-        matches!(self, Spec::Site { .. })
+        matches!(self, Spec::Site { .. } | Spec::Passwords { .. })
     }
 
     /// Seconds between two looks: the default, and the least that may be asked for. Zero for the
@@ -213,6 +222,8 @@ impl Spec {
             Spec::Mail { .. } => (10 * MIN, 5 * MIN),
             Spec::Computer { .. } => (3 * MIN, MIN),
             Spec::Note { .. } => (MIN, MIN),
+            // It reads every file there.
+            Spec::Passwords { .. } => (24 * 60 * MIN, 6 * 60 * MIN),
             Spec::Sms { .. } | Spec::Notification { .. } | Spec::Battery { .. } => (0, 0),
         }
     }
@@ -240,6 +251,17 @@ impl Spec {
                     .all(|c| matches!(c, std::path::Component::Normal(_)));
                 if !inside {
                     return Err("`path` must be a note or folder inside the vault".into());
+                }
+                Ok(())
+            }
+            Spec::Passwords { path, host } => {
+                filter("path", Some(path))?;
+                filter("host", host.as_deref())?;
+                if !(path == "~" || path.starts_with("~/") || path.starts_with('/')) {
+                    return Err(
+                        "`path` is a folder on the computer: a full path, ~/... or ~ for all of it"
+                            .into(),
+                    );
                 }
                 Ok(())
             }
@@ -304,6 +326,11 @@ impl Spec {
                 ComputerWhen::Offline => format!("the computer {host} stops answering"),
             },
             Spec::Note { path } => format!("{path} in the vault changes"),
+            Spec::Passwords { path, host } => {
+                let at = host.as_deref().unwrap_or("the computer");
+                let place = if path == "~" { "a folder" } else { path };
+                format!("a password is left in a file in {place} on {at}")
+            }
             Spec::Sms {
                 from,
                 contains,

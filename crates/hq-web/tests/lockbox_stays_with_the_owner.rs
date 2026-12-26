@@ -171,6 +171,38 @@ fn a_file_loses_a_value_only_on_a_signed_yes_and_when_the_lockbox_holds_it() {
     );
 }
 
+/// Which files hold a password is a map for a thief: only the tool, which gives it to HQ's own chat
+/// alone, and the watch, which says a number, ask for it.
+#[test]
+fn a_scan_of_folders_is_for_the_owners_chat_and_watch() {
+    assert_eq!(
+        files_that_say(&[
+            "\"host.credential_sweep\"",
+            "sweep::sweep(name",
+            "credential_move::sweep::"
+        ]),
+        [
+            "hq-host/src/credential_intake.rs",
+            "hq-host/src/gate.rs",
+            "hq-host/src/server.rs",
+            "hq-tools/src/agent_host/native.rs",
+            "hq-tools/src/credential_move/sweep.rs",
+            "hq-tools/src/watcher/look.rs",
+        ]
+    );
+    let tool = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../hq-tools/src/credential_move.rs"),
+    )
+    .unwrap();
+    let refused = "Call::Sweep { .. } if !self.in_chat => bail!(NOT_OUTSIDE),";
+    assert!(right_above(&tool, "sweep::sweep(", refused, 200));
+    // Who the tool is for is set where it is built.
+    assert_eq!(
+        files_that_say(&["LockboxFromFileTool::for_chat"]),
+        ["hq-tool-catalogue/src/groups.rs"]
+    );
+}
+
 /// Opening without a permission is for a call or a test run the owner has approved, and a pass is the
 /// only thing that leaves: each is named only here.
 #[test]

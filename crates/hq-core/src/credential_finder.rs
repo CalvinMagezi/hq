@@ -16,6 +16,7 @@ const MASK: &str = "[REDACTED]";
 const MIN_VALUE_CHARS: usize = 4;
 const MAX_DISPLAY_BYTES: usize = 512;
 const MAX_ACCOUNTS: usize = 100;
+const PEM_START: &str = "-----BEGIN";
 
 const EMAIL: &str =
     r"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}";
@@ -307,6 +308,78 @@ pub fn take<'a>(text: &'a str, id: &str) -> Option<Taken<'a>> {
             value: &text[hit.span.clone()],
             span: hit.span.clone(),
         })
+}
+
+/// One credential in a text, for code that goes through many files and must not show it.
+pub struct Spot<'a> {
+    pub kind: Kind,
+    /// One-based line where the value begins.
+    pub line: usize,
+    pub value: &'a str,
+    /// The value looks chosen or made, not like a word of prose, a placeholder or the name of a
+    /// variable. `Password: required` in a manual is not likely.
+    pub likely: bool,
+}
+
+impl fmt::Debug for Spot<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Spot")
+    }
+}
+
+/// Every credential in a text, in order, without the masked descriptions [`look`] makes.
+pub fn spots(text: &str) -> Vec<Spot<'_>> {
+    let scan = scan(text);
+    scan.hits
+        .iter()
+        .map(|hit| {
+            let value = &text[hit.span.clone()];
+            Spot {
+                kind: hit.kind,
+                line: scan.line_at(hit.span.start) + 1,
+                value,
+                likely: is_likely(value),
+            }
+        })
+        .collect()
+}
+
+const MIN_LIKELY_CHARS: usize = 6;
+/// Pieces of values that stand for one in a manual, a template or code.
+const STAND_INS: &[&str] = &[
+    "...",
+    "your",
+    "changeme",
+    "change_me",
+    "change-me",
+    "example",
+    "placeholder",
+    "redacted",
+    "xxxx",
+    "****",
+    "${",
+    "$(",
+    "{{",
+    "env.",
+    "env[",
+    "getenv",
+    "os.environ",
+    "secrets.",
+];
+
+fn is_likely(value: &str) -> bool {
+    if value.contains(PEM_START) {
+        return true;
+    }
+    let lower = value.to_ascii_lowercase();
+    let stands_in =
+        value.starts_with(['$', '<', '%', '(', '[']) || STAND_INS.iter().any(|s| lower.contains(s));
+    if stands_in || value.contains(char::is_whitespace) || value.chars().count() < MIN_LIKELY_CHARS
+    {
+        return false;
+    }
+    // A name in code or a word of prose has letters, dots and dashes. A password adds one of these.
+    value.contains(|c: char| c.is_ascii_digit() || !c.is_alphanumeric() && !"_-.,;:/()".contains(c))
 }
 
 /// What stands in a file in place of a value that is in the Lockbox now: whoever reads the file sees

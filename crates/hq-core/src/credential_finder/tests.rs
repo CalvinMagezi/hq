@@ -566,3 +566,25 @@ fn a_marker_is_no_credential_and_words_beside_it_still_are() {
         assert!(marker(name).is_none(), "{name}");
     }
 }
+
+#[test]
+fn a_manual_or_a_template_is_not_likely_to_hold_a_password() {
+    let real = planted(&["ac", "me-", "0123"]);
+    let text = format!(
+        "password: required\npassword: changeme123\nAPI_KEY=${{API_KEY_1}}\ntoken: process.env.TOKEN2\n\
+         password: <your password 1>\npassword: a5\npassword: see the vault at 9\nPassword: {real}\n"
+    );
+    let likely: Vec<_> = spots(&text)
+        .into_iter()
+        .filter(|s| s.likely)
+        .map(|s| s.line)
+        .collect();
+    assert_eq!(likely, [8]);
+    let key = planted(&[
+        "-----BEGIN ",
+        "PRIVATE KEY-----\nabc\n-----END ",
+        "PRIVATE KEY-----",
+    ]);
+    assert!(spots(&key).iter().all(|s| s.likely && s.line == 1));
+    assert!(!format!("{:?}", spots(&text)).contains(&real));
+}

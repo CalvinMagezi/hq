@@ -918,7 +918,10 @@ impl Conn {
             }
             // A login or key in a file of the owner's, on its way to the Lockbox, and out of the
             // file once it is there.
-            "host.credential_look" | "host.credential_take" | "host.credential_clean" => {
+            "host.credential_look"
+            | "host.credential_take"
+            | "host.credential_clean"
+            | "host.credential_sweep" => {
                 if let Some(lock) = self.host.lockdown_status() {
                     return Err(body(
                         "locked_down",

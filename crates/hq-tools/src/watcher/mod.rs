@@ -1,6 +1,6 @@
 //! `watcher`: HQ waits for something so the owner does not have to, with no model call while it
 //! waits. A web page changing, a site going down, new mail, a computer coming online, a vault note
-//! changing, and on the phone a text message, an app's notification or the battery.
+//! changing, a password left in a file, and on the phone a text message, an app's notification or the battery.
 //!
 //! HQ looks at what it can see on the daemon's minute tick ([`sweep`]). The phone's kinds are
 //! matched on the phone: it fetches the rules, applies them there and reports only that one fired
@@ -236,6 +236,7 @@ impl WatcherTool {
         }
         let deadline = deadline(args, tz, now)?;
         let days = match args.get("days").and_then(Value::as_i64) {
+            None if matches!(spec, Spec::Passwords { .. }) => MAX_DAYS,
             None => DEFAULT_DAYS,
             Some(d) if (1..=MAX_DAYS).contains(&d) => d,
             Some(_) => bail!("`days` is from 1 to {MAX_DAYS}"),
@@ -333,6 +334,12 @@ impl WatcherTool {
             "Watching. Do not wait, poll or check again yourself: HQ says so in the chat and \
              with a notification when it happens. Tell the owner in one line."
         });
+        let there = state.files_with_passwords();
+        if there > 0 {
+            v["already_there"] = json!(format!(
+                "Files there that hold a password or key today: {there}. This watch only speaks of new ones: `lockbox_from_file` with sweep lists these."
+            ));
+        }
         if let Some(why) = warning {
             v["warning"] = json!(why);
         }
@@ -374,7 +381,7 @@ impl HqTool for WatcherTool {
     }
 
     fn description(&self) -> &str {
-        "Wait for something so the owner need not, with no model call meanwhile: action create, list, or stop (id or \"all\"). kind: page (url; when changes/appears/disappears, phrase), site (url down or back), mail (Gmail query), computer (host; online/offline), note (vault path), and on the phone sms (from, contains, min_amount), notification (app, from, contains), battery (low/unplugged/plugged, level). Messages are matched on the phone and never reach you; bank and money apps are never read, so use sms. then: what to do when it fires (omit to just tell). by: say if nothing by this local time. repeat, days (30). A clock time is remind_create, CI is pr_watch."
+        "Wait for something so the owner need not, with no model call meanwhile: action create, list, or stop (id or \"all\"). kind: page (url; when changes/appears/disappears, phrase), site (url down or back), mail (Gmail query), computer (host; online/offline), note (vault path), passwords (daily; a login left in a file under path, a folder on host such as ~/Documents), and on the phone sms (from, contains, min_amount), notification (app, from, contains), battery (low/unplugged/plugged, level). Messages are matched on the phone and never reach you; bank and money apps are never read, so use sms. then: what to do when it fires (omit to just tell). by: say if nothing by this local time. repeat, days (30). A clock time is remind_create, CI is pr_watch."
     }
 
     fn search_hint(&self) -> Option<&str> {
