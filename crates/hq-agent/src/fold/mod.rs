@@ -22,6 +22,7 @@ pub mod rules;
 pub mod streams;
 pub mod topic_card;
 pub mod topic_classify;
+pub mod topic_elsewhere;
 pub mod topic_fold;
 pub mod topic_index;
 pub mod topic_resume;

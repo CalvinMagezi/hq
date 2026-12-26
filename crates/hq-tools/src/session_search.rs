@@ -70,6 +70,8 @@ const MIN_MEANING_SIMILARITY: f32 = 0.45;
 pub struct SqliteSessionSearchProvider {
     db: Arc<Database>,
     embedder: Option<(QueryEmbedder, String)>,
+    /// The chat the call came from, when a chat made it.
+    chat: Option<String>,
 }
 
 #[async_trait]
@@ -139,7 +141,7 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             // No topic named: the topic the owner is in is a tiebreaker. Its hits come first in the
             // order the search gave them, and every other hit is still there after them.
             if filters.topic_id.is_none() && topics_on {
-                prefer_the_topic_in_front(conn, &mut messages);
+                prefer_the_topic_in_front(conn, self.chat.as_deref(), &mut messages);
             }
             // Fold summaries are cut by date and mix subjects, so a topic search has none.
             let mut summaries = if filters.topic_id.is_some() {
@@ -181,12 +183,15 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
 }
 
 /// Moves the hits filed in the topic the owner is in to the front, keeping each group's order.
-fn prefer_the_topic_in_front(conn: &rusqlite::Connection, messages: &mut [MessageHit]) {
-    let Ok(Some(main)) = hq_db::chat::find_main_thread(conn) else {
+fn prefer_the_topic_in_front(
+    conn: &rusqlite::Connection,
+    chat: Option<&str>,
+    messages: &mut [MessageHit],
+) {
+    let Ok(Some(front)) = hq_db::topics::chat::front_thread(conn, chat) else {
         return;
     };
-    let Ok(Some(topic)) =
-        hq_db::topics::work::topic_in_front(conn, &main.thread_id, chrono::Utc::now())
+    let Ok(Some(topic)) = hq_db::topics::work::topic_in_front(conn, &front, chrono::Utc::now())
     else {
         return;
     };
@@ -271,6 +276,19 @@ impl SessionSearchTool {
             provider: Arc::new(SqliteSessionSearchProvider {
                 db,
                 embedder: crate::vault::configured_query_embedder(),
+                chat: None,
+            }),
+        }
+    }
+
+    /// The same, for a call made from the chat `chat`: in a topic's own chat, that topic's hits
+    /// come first rather than the main chat's topic.
+    pub fn in_chat(db: Arc<Database>, chat: Option<String>) -> Self {
+        Self {
+            provider: Arc::new(SqliteSessionSearchProvider {
+                db,
+                embedder: crate::vault::configured_query_embedder(),
+                chat,
             }),
         }
     }
@@ -287,6 +305,7 @@ impl SessionSearchTool {
             provider: Arc::new(SqliteSessionSearchProvider {
                 db,
                 embedder: Some(embedder),
+                chat: None,
             }),
         }
     }
@@ -940,6 +959,7 @@ mod tests {
         let provider = SqliteSessionSearchProvider {
             db: db.clone(),
             embedder: None,
+            chat: None,
         };
         let ids = |outcome: SearchOutcome| -> Vec<String> {
             outcome

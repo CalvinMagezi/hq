@@ -84,6 +84,17 @@ pub fn topic_of(conn: &Connection, thread_id: &str) -> Result<Option<TopicRow>> 
     }
 }
 
+/// The chat whose topic is in front for a call made from `chat`: that chat when it is a topic's own,
+/// else the main chat. A tool a topic chat uses must never take its topic from the main chat.
+pub fn front_thread(conn: &Connection, chat: Option<&str>) -> Result<Option<String>> {
+    if let Some(thread) = chat
+        && crate::chat::is_topic_thread(conn, thread)?
+    {
+        return Ok(Some(thread.to_string()));
+    }
+    Ok(crate::chat::find_main_thread(conn)?.map(|t| t.thread_id))
+}
+
 /// Files a message just written in a topic chat in its topic. Does nothing in any other chat, and
 /// never files a message off the record.
 pub fn file_message(

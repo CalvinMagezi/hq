@@ -62,6 +62,7 @@ fn tool(db: &Arc<Database>) -> FindTool {
     FindTool {
         db: db.clone(),
         embedder: None,
+        chat: None,
     }
 }
 

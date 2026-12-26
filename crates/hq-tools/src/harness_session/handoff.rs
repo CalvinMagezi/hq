@@ -67,6 +67,8 @@ pub struct HandoffRequest {
     pub team: Option<(String, i64)>,
     /// Who started it (`registry::ORIGIN_*`); blank when nobody said.
     pub origin: String,
+    /// The web chat the handoff was asked for in, if any.
+    pub chat: Option<String>,
 }
 
 fn non_blank(s: &str) -> Option<&str> {
@@ -256,7 +258,18 @@ fn existing_report(
     report
 }
 
-/// File (or find) the task, then start one session for it, watched by the main chat. Everything that can fail before a session exists is checked first.
+/// The chat a handoff's session reports to: the calling chat when it is a topic's own, else main.
+pub(super) fn report_thread(c: &rusqlite::Connection, chat: Option<&str>) -> Result<String> {
+    if let Some(thread) = chat
+        && hq_db::chat::is_topic_thread(c, thread)?
+    {
+        return Ok(thread.to_string());
+    }
+    Ok(hq_db::chat::main_thread(c)?.thread_id)
+}
+
+/// File (or find) the task, then start one session for it, watched by the chat that asked (a topic's)
+/// or the main chat. Everything that can fail before a session exists is checked first.
 /// The caller vets `req.cwd` against the config (`require_cwd_in`) before calling.
 /// A failure after the task exists leaves it in place and says so, so a retry
 /// with the same `external_id` picks it up.
@@ -295,9 +308,16 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
         return Ok(existing_report(&task, created, live));
     }
 
-    // The one main chat, not a chat per session: there is no chat list to find a new one in, so a
-    // session's finished turns and questions would sit where the owner never looks.
-    let thread = db.with_conn(hq_db::chat::main_thread)?.thread_id;
+    // Asked for in a topic's own chat, the session reports there, so the work stays with its subject.
+    // From anywhere else it reports to the one main chat: there is no chat list to find a new one
+    // in, so its finished turns and questions would sit where the owner never looks.
+    let thread = db.with_conn(|c| report_thread(c, req.chat.as_deref()))?;
+    if created && req.chat.is_some() {
+        // Filed in the topic in front of the owner, like a task made with the task tool.
+        if let Err(e) = db.with_conn(|c| hq_db::topics::work::bind_task(c, &task.id, &thread)) {
+            tracing::debug!("topic for a handed-off task was not noted: {e:#}");
+        }
+    }
     let sessions_before = sessions_of_task(db, &task.id);
     let prompt = super::brief::typed_by_handoff(&req.prompt, &req.description, &req.acceptance)
         .unwrap_or_else(|| default_prompt(&task, &req.acceptance));
