@@ -150,6 +150,7 @@ fn extension_params(op: &str, params: &Value) -> Result<Value, Fail> {
         "screenshot" => screenshot_params(params),
         "wait" => until_params(params),
         "describe" => describe_params(params),
+        "login_form" => login_form_params(params),
         "console_errors" | "network_errors" => wait_params(params),
         _ => read_params(params),
     }
@@ -305,6 +306,23 @@ fn describe_params(params: &Value) -> Result<Value, Fail> {
         })
         .collect();
     with_tab(json!({ "refs": refs? }), params)
+}
+
+/// The sites whose sign-in form is looked for: the login's own.
+fn login_form_params(params: &Value) -> Result<Value, Fail> {
+    let allow: Vec<String> = params["allow"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|o| o.as_str().and_then(browser_policy::origin_of))
+        .collect();
+    if allow.is_empty() {
+        return Err(fail(
+            "invalid_params",
+            "login_form needs `allow`: the login's sites",
+        ));
+    }
+    with_tab(json!({ "allow": allow }), params)
 }
 
 fn screenshot_params(params: &Value) -> Result<Value, Fail> {
@@ -952,6 +970,7 @@ fn dispatch(
         | "browser.act"
         | "browser.act_batch"
         | "browser.describe"
+        | "browser.login_form"
         | "browser.screenshot"
         | "browser.wait"
         | "browser.console_errors"

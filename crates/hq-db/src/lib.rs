@@ -73,6 +73,7 @@ pub mod ledger_keep;
 pub mod link_captures;
 pub mod maintenance;
 pub mod mcp_connector;
+pub mod mcp_tasks;
 pub mod memories_owner;
 pub mod memories_search;
 pub mod memory_embeddings;
