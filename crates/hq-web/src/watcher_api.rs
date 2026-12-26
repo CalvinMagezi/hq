@@ -19,6 +19,14 @@ use serde_json::{Value, json};
 use crate::WsState;
 use crate::ws::DriverStart;
 
+/// The chat that hears about the watch `id`: the topic's it was set up in, else main.
+fn chat_of(state: &WsState, id: &str) -> anyhow::Result<String> {
+    let owner = watches::get(&state.db, id)?.and_then(|w| w.owner_thread);
+    state
+        .db
+        .with_conn(|c| hq_db::topics::chat::report_thread(c, owner.as_deref()))
+}
+
 /// Marks the turn a watch started.
 pub(crate) const MODE: &str = "watcher";
 /// A turn waiting for a busy chat is tried again this soon.
@@ -52,11 +60,11 @@ async fn list(State(state): State<Arc<WsState>>) -> Response {
     }
 }
 
-fn done(changed: anyhow::Result<bool>, state: &Arc<WsState>) -> Response {
+fn done(changed: anyhow::Result<bool>, id: &str, state: &Arc<WsState>) -> Response {
     match changed {
         Ok(ok) => {
-            if ok && let Ok(main) = state.db.with_conn(hq_db::chat::main_thread) {
-                crate::session_driver::broadcast_sync(state, &main.thread_id);
+            if ok && let Ok(chat) = chat_of(state, id) {
+                crate::session_driver::broadcast_sync(state, &chat);
             }
             Json(json!({ "ok": ok })).into_response()
         }
@@ -65,21 +73,20 @@ fn done(changed: anyhow::Result<bool>, state: &Arc<WsState>) -> Response {
 }
 
 async fn arm(State(state): State<Arc<WsState>>, Path(id): Path<String>) -> Response {
-    done(watches::arm(&state.db, &id, now()), &state)
+    done(watches::arm(&state.db, &id, now()), &id, &state)
 }
 
 async fn fired(State(state): State<Arc<WsState>>, Path(id): Path<String>) -> Response {
-    done(
-        hq_tools::watcher::phone_fired(&state.db, &id, now()),
-        &state,
-    )
+    let fired = hq_tools::watcher::phone_fired(&state.db, &id, now());
+    done(fired, &id, &state)
 }
 
 async fn stop(State(state): State<Arc<WsState>>, Path(id): Path<String>) -> Response {
-    done(watches::cancel(&state.db, &id, now()), &state)
+    done(watches::cancel(&state.db, &id, now()), &id, &state)
 }
 
-/// Starts the turn each fired watch asked for, one at a time, in the main chat.
+/// Starts the turn each fired watch asked for, one at a time, in the chat that set the watch up
+/// (a topic's), else the main chat.
 pub(crate) fn spawn_watcher_turns(state: Arc<WsState>) {
     tokio::spawn(async move {
         if let Err(e) = watches::requeue_claimed(&state.db) {
@@ -141,13 +148,12 @@ where
         .flatten()
         .filter(|w| w.status != watches::CANCELLED)
         .and_then(|w| Some((hq_tools::watcher::then_prompt(&w)?, w.title)));
-    let (Some((prompt, title)), Ok(main)) = (prompt, state.db.with_conn(hq_db::chat::main_thread))
-    else {
+    let (Some((prompt, title)), Ok(chat)) = (prompt, chat_of(state, &then.watch_id)) else {
         settle(watches::THEN_DROPPED);
         return false;
     };
     let meta = json!({ "mode": MODE, "watch_id": then.watch_id, "title": title });
-    match start(main.thread_id, prompt, meta).await {
+    match start(chat, prompt, meta).await {
         DriverStart::Started => {
             settle(watches::THEN_DONE);
             false
@@ -189,6 +195,7 @@ mod tests {
                 first_check_at: 100,
                 status: watches::WATCHING,
                 state: "{}",
+                owner_thread: None,
             },
             5,
         )
@@ -221,5 +228,36 @@ mod tests {
         assert_eq!(seen.len(), 2);
         assert!(seen[1].0.contains("Add it to the sheet"));
         assert_eq!(seen[1].1["mode"], MODE);
+    }
+
+    #[tokio::test]
+    async fn a_watch_set_up_in_a_topic_chat_runs_its_turn_there() {
+        let state = state_with_fired_watch();
+        let topic = state
+            .db
+            .with_conn(|c| {
+                let main = hq_db::chat::main_thread(c)?.thread_id;
+                let by = hq_db::topics::store::NameSource::Owner;
+                hq_db::topics::store::create(c, &main, "Cattle farm", by, None)?;
+                Ok(hq_db::topics::chat::open(c, "cattle-farm")?
+                    .unwrap()
+                    .thread_id)
+            })
+            .unwrap();
+        state
+            .db
+            .with_conn(|c| {
+                c.execute("UPDATE watches SET owner_thread = ?1", [&topic])?;
+                Ok(())
+            })
+            .unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let into = seen.clone();
+        run_pass_with(&state, move |thread, _, _| {
+            into.lock().unwrap().push(thread);
+            async { DriverStart::Started }
+        })
+        .await;
+        assert_eq!(*seen.lock().unwrap(), vec![topic]);
     }
 }

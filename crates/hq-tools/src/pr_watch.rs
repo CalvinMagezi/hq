@@ -2,7 +2,7 @@
 //! ping me when green"; HQ registers the watch and the turn ends in one line. From then on the
 //! daemon ([`sweep`], every minute tick, one read per watch every two minutes) reads the pull
 //! requests through the owner's computer and its own `gh` login, and when they settle it posts one
-//! line in the main chat and one inbox item (which pushes): all green, a failure, or the time
+//! line in the chat that asked (a topic's, else main) and one inbox item (which pushes): all green, a failure, or the time
 //! limit. No model call is involved while it waits, so a watch costs nothing but the `gh` reads.
 //!
 //! Before this existed a "watch" in the phone or web chat had nothing to run on (`watch_create`
@@ -33,7 +33,7 @@ use hq_tool_api::registry::{HqTool, ToolPolicy};
 use hq_tool_api::util::arg_str;
 
 pub const TOOL: &str = "pr_watch";
-/// The kind of the main chat's line about a watch.
+/// The kind of the chat line about a watch.
 pub const NOTICE_KIND: &str = "pr_watch";
 /// Seconds between two reads of one watch.
 pub const POLL_SECS: i64 = 120;
@@ -222,7 +222,7 @@ pub struct Ping {
     pub title: String,
     /// The inbox body: one line per pull request.
     pub body: String,
-    /// The one line in the main chat. Never carries a check name or a title.
+    /// The one line in the chat. Never carries a check name or a title.
     pub chat_line: String,
 }
 
@@ -304,7 +304,7 @@ fn host_name(watch: &PrWatch) -> String {
         .map_or("your computer".to_string(), |h| h.to_string())
 }
 
-/// Says it once: one inbox item (pushed) and one line in the main chat. Both are keyed by the
+/// Says it once: one inbox item (pushed) and one line in the chat that asked. Both are keyed by the
 /// watch and the event, so saying it again after a crash adds nothing.
 fn announce(db: &Database, watch: &PrWatch, event: Event, ping: &Ping) -> Result<bool> {
     let key = format!("pr-watch-{}-{}", watch.id, event.key());
@@ -317,12 +317,12 @@ fn announce(db: &Database, watch: &PrWatch, event: Event, ping: &Ping) -> Result
     .with_dedup_key(key.clone());
     hq_db::value_items::emit(db, &item)?;
     db.with_conn(|c| {
-        let main = hq_db::chat::main_thread(c)?;
-        if hq_db::chat::notice_exists(c, &main.thread_id, NOTICE_KIND, &key)? {
+        let thread = hq_db::topics::chat::report_thread(c, watch.owner_thread.as_deref())?;
+        if hq_db::chat::notice_exists(c, &thread, NOTICE_KIND, &key)? {
             return Ok(false);
         }
         let notice = json!({ "kind": NOTICE_KIND, "subject": key, "watch": watch.short_ref() });
-        hq_db::chat::add_notice(c, &main.thread_id, &ping.chat_line, &notice)?;
+        hq_db::chat::add_notice(c, &thread, &ping.chat_line, &notice)?;
         Ok(true)
     })
 }

@@ -1,6 +1,6 @@
 //! Background commands on the owner's computers (`sql/198_host_jobs.sql`): `host_run` with
 //! `background: true` records one row when the pane starts, and the daemon's pass marks it ended,
-//! posts one line in the main chat, and removes the pane a day later. Never leaves the device.
+//! posts one line in the chat that asked (a topic's, else main), and removes the pane a day later. Never leaves the device.
 
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
@@ -17,9 +17,12 @@ pub struct HostJob {
     pub ended_at: Option<i64>,
     pub exit_code: Option<i64>,
     pub end_reason: Option<String>,
+    /// The chat that asked for the run.
+    pub owner_thread: Option<String>,
 }
 
-const COLUMNS: &str = "pane, host, cwd, command, started_at, ended_at, exit_code, end_reason";
+const COLUMNS: &str = "pane, host, cwd, command, started_at, ended_at, exit_code, end_reason, \
+     owner_thread";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<HostJob> {
     Ok(HostJob {
@@ -31,6 +34,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<HostJob> {
         ended_at: r.get(5)?,
         exit_code: r.get(6)?,
         end_reason: r.get(7)?,
+        owner_thread: r.get(8)?,
     })
 }
 
@@ -40,12 +44,14 @@ pub fn start(
     pane: &str,
     cwd: &str,
     command: &str,
+    owner_thread: Option<&str>,
     now: i64,
 ) -> Result<()> {
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO host_jobs (pane, host, cwd, command, started_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![pane, host, cwd, command, now],
+            "INSERT INTO host_jobs (pane, host, cwd, command, started_at, owner_thread) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![pane, host, cwd, command, now, owner_thread],
         )?;
         Ok(())
     })
@@ -127,13 +133,23 @@ mod tests {
     #[test]
     fn a_job_ends_once_and_is_removed_a_day_later() {
         let db = Database::open_memory().unwrap();
-        start(&db, "mac", "job-a", "/Users/alice/app", "cargo test", 100).unwrap();
+        start(
+            &db,
+            "mac",
+            "job-a",
+            "/Users/alice/app",
+            "cargo test",
+            Some("t1"),
+            100,
+        )
+        .unwrap();
         assert_eq!(running(&db).unwrap().len(), 1);
         assert!(end(&db, "mac", "job-a", Some(0), "exited", 200).unwrap());
         assert!(!end(&db, "mac", "job-a", Some(1), "exited", 300).unwrap());
         assert!(running(&db).unwrap().is_empty());
         let job = get(&db, "mac", "job-a").unwrap().unwrap();
         assert_eq!(job.exit_code, Some(0));
+        assert_eq!(job.owner_thread.as_deref(), Some("t1"));
         assert!(to_remove(&db, 150).unwrap().is_empty());
         assert_eq!(to_remove(&db, 201).unwrap().len(), 1);
         removed(&db, "mac", "job-a", 400).unwrap();

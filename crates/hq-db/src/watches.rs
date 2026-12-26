@@ -49,6 +49,8 @@ pub struct Watch {
     pub failure_told: bool,
     pub last_error: Option<String>,
     pub armed_at: Option<i64>,
+    /// The chat that asked for the watch.
+    pub owner_thread: Option<String>,
 }
 
 impl Watch {
@@ -63,7 +65,7 @@ impl Watch {
 
 const COLUMNS: &str = "id, kind, title, spec, then_prompt, repeats, every_secs, created_at, \
      expires_at, deadline_at, next_check_at, status, ended_at, state, fired_count, last_fired_at, \
-     failing_since, failure_told, last_error, armed_at";
+     failing_since, failure_told, last_error, armed_at, owner_thread";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Watch> {
     Ok(Watch {
@@ -87,6 +89,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Watch> {
         failure_told: r.get::<_, i64>(17)? != 0,
         last_error: r.get(18)?,
         armed_at: r.get(19)?,
+        owner_thread: r.get(20)?,
     })
 }
 
@@ -105,6 +108,7 @@ pub struct NewWatch<'a> {
     pub first_check_at: i64,
     pub status: &'a str,
     pub state: &'a str,
+    pub owner_thread: Option<&'a str>,
 }
 
 /// Starts a watch. `None` when `max_open` are already open, so a looping model cannot pile them up.
@@ -112,10 +116,10 @@ pub fn create(db: &Database, new: &NewWatch<'_>, max_open: usize) -> Result<Opti
     let added = db.with_conn(|c| {
         let n = c.execute(
             "INSERT INTO watches (id, kind, title, spec, then_prompt, repeats, every_secs, \
-             created_at, expires_at, deadline_at, next_check_at, status, state) \
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13 \
+             created_at, expires_at, deadline_at, next_check_at, status, state, owner_thread) \
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14 \
              WHERE (SELECT COUNT(*) FROM watches \
-                    WHERE status IN ('watching', 'waiting_phone')) < ?14",
+                    WHERE status IN ('watching', 'waiting_phone')) < ?15",
             params![
                 new.id,
                 new.kind,
@@ -130,6 +134,7 @@ pub fn create(db: &Database, new: &NewWatch<'_>, max_open: usize) -> Result<Opti
                 new.first_check_at,
                 new.status,
                 new.state,
+                new.owner_thread,
                 i64::try_from(max_open).unwrap_or(i64::MAX),
             ],
         )?;
@@ -433,6 +438,7 @@ mod tests {
             first_check_at: 100,
             status: WATCHING,
             state: "{}",
+            owner_thread: None,
         }
     }
 

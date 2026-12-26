@@ -9,7 +9,7 @@ updated: 2026-12-24
 
 A watch waits for something so you need not keep checking. You ask in the chat ("tell me when the school posts the term
 dates", "say if the invoice is not answered by Friday"), HQ keeps looking on its own clock, and when it happens a message
-lands in your main chat and on your phone. No model is called while it waits, so waiting costs nothing but the look itself.
+lands in your chat and on your phone. No model is called while it waits, so waiting costs nothing but the look itself.
 
 ## What it can watch
 
@@ -35,8 +35,8 @@ A plain ring at a time is a [reminder](REMINDERS.md). Waiting for CI is `pr_watc
 
 ## Doing something when it happens
 
-You can give a watch words to act on ("then add it to the expenses sheet"). When it fires, HQ starts one turn in the main chat
-with your words. If the chat had read outside text (a web page, a mail) when you set it up, HQ asks you with a card first,
+You can give a watch words to act on ("then add it to the expenses sheet"). When it fires, HQ starts one turn with your words, in
+the main chat, or in the topic chat where you set it up (the line about it lands there too). If the chat had read outside text (a web page, a mail) when you set it up, HQ asks you with a card first,
 because that text could be what asked for the action. For a phone watch the turn is told that the message stays on your
 phone, so it cannot use its words.
 

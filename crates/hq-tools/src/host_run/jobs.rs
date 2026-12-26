@@ -61,7 +61,7 @@ pub fn describe(host: &str, cwd: &str, command: &str) -> String {
          It runs exactly as written, with no shell around it, in a terminal pane of that \
          computer's host, inside HQ's helper sandbox (your logins and HQ's own files are hidden \
          from it), and keeps running after this reply with no time limit. You can watch it, or \
-         stop it, in the desktop app's sidebar under \"Started from HQ chat\". When it ends the main \
+         stop it, in the desktop app's sidebar under \"Started from HQ chat\". When it ends this \
          chat gets one line saying how it ended; HQ reads its screen only when asked. This \
          approval is for this one run: another command, folder or computer needs its own."
     )
@@ -93,7 +93,13 @@ fn base36(mut v: u64) -> String {
 /// Starts the approved command in a pane on `host` and records it. Returns at once. `free`: the
 /// owner's Skip permissions let it through, so the pane sees the owner's logins (never HQ's own
 /// files).
-pub fn start(db: &Database, host: &Host, args: &Value, free: bool) -> Result<Value> {
+pub fn start(
+    db: &Database,
+    host: &Host,
+    args: &Value,
+    free: bool,
+    chat: Option<&str>,
+) -> Result<Value> {
     let argv = super::words(args).unwrap_or_default();
     let cwd = arg_str(args, "cwd");
     let command = super::shown_command(&argv);
@@ -123,7 +129,8 @@ pub fn start(db: &Database, host: &Host, args: &Value, free: bool) -> Result<Val
         }
         other => anyhow::anyhow!("{} did not answer: {other}", host.name()),
     })?;
-    host_jobs::start(db, host.name(), &name, &cwd, &command, now.timestamp())?;
+    let at = now.timestamp();
+    host_jobs::start(db, host.name(), &name, &cwd, &command, chat, at)?;
     Ok(json!({
         "ok": true,
         "background": true,
@@ -132,7 +139,7 @@ pub fn start(db: &Database, host: &Host, args: &Value, free: bool) -> Result<Val
         "cwd": cwd,
         "command": command,
         "note": format!(
-            "It is running in the background in pane {name} on {host}. Tell the owner in a sentence that it started and that they can watch it in the desktop app's sidebar; the main chat gets a line when it ends, so do not wait for it. Read its screen with host_read (host {host}, target {name}) and stop it with host_send keys [\"ctrl+c\"].",
+            "It is running in the background in pane {name} on {host}. Tell the owner in a sentence that it started and that they can watch it in the desktop app's sidebar; this chat gets a line when it ends, so do not wait for it. Read its screen with host_read (host {host}, target {name}) and stop it with host_send keys [\"ctrl+c\"].",
             host = host.name()
         ),
     }))
@@ -189,13 +196,13 @@ pub fn chat_line(job: &HostJob, exit_code: Option<i64>, reason: &str, now: i64) 
 fn post_line(db: &Database, job: &HostJob, line: &str) -> Result<()> {
     let subject = format!("{}/{}", job.host, job.pane);
     db.with_conn(|c| {
-        let main = hq_db::chat::main_thread(c)?;
-        if hq_db::chat::notice_exists(c, &main.thread_id, NOTICE_KIND, &subject)? {
+        let thread = hq_db::topics::chat::report_thread(c, job.owner_thread.as_deref())?;
+        if hq_db::chat::notice_exists(c, &thread, NOTICE_KIND, &subject)? {
             return Ok(());
         }
         let notice =
             json!({ "kind": NOTICE_KIND, "subject": subject, "host": job.host, "pane": job.pane });
-        hq_db::chat::add_notice(c, &main.thread_id, line, &notice)?;
+        hq_db::chat::add_notice(c, &thread, line, &notice)?;
         Ok(())
     })
 }
@@ -280,6 +287,7 @@ mod tests {
             ended_at: None,
             exit_code: None,
             end_reason: None,
+            owner_thread: None,
         }
     }
 

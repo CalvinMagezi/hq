@@ -13,12 +13,14 @@ use serde_json::{Value, json};
 
 use hq_tool_api::registry::{HqTool, ToolPolicy};
 
-pub fn create_wake_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
-    vec![Box::new(WaitForHostTool { db })]
+pub fn create_wake_tools(db: Arc<Database>, chat: Option<String>) -> Vec<Box<dyn HqTool>> {
+    vec![Box::new(WaitForHostTool { db, chat })]
 }
 
 pub struct WaitForHostTool {
     db: Arc<Database>,
+    /// The web chat this session answers, where parked work is carried on.
+    chat: Option<String>,
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -140,6 +142,7 @@ impl HqTool for WaitForHostTool {
             bail!("wait_for_host is for HQ's own chat; a helper session cannot park work");
         }
         let db = self.db.clone();
+        let chat = self.chat.clone();
         let action = str_arg(&args, "action").unwrap_or("add").to_string();
         let host = str_arg(&args, "host").unwrap_or("").to_string();
         let purpose = str_arg(&args, "purpose").unwrap_or("").to_string();
@@ -157,6 +160,7 @@ impl HqTool for WaitForHostTool {
                 &purpose,
                 &payload,
                 resume,
+                chat.as_deref(),
             ),
             other => bail!("action must be add, list or cancel, not '{other}'"),
         })
@@ -164,13 +168,21 @@ impl HqTool for WaitForHostTool {
     }
 }
 
-fn add(db: &Database, host: &str, purpose: &str, payload: &str, resume: bool) -> Result<Value> {
+fn add(
+    db: &Database,
+    host: &str,
+    purpose: &str,
+    payload: &str,
+    resume: bool,
+    chat: Option<&str>,
+) -> Result<Value> {
     if !host.is_empty() && host_answers(host) {
         return Ok(
             json!({ "parked": false, "host_up": true, "note": "the host answers now: start the work, nothing was parked" }),
         );
     }
-    let wait = wake_waits::add(db, wake_waits::HOST_UP, host, purpose, payload, resume)?;
+    let kind = wake_waits::HOST_UP;
+    let wait = wake_waits::add_from(db, kind, host, purpose, payload, resume, chat)?;
     // The host may have come back between the check and the insert; asking again closes that gap.
     if host_answers(host) {
         wake_waits::fire_host_up(db, host)?;
@@ -202,13 +214,17 @@ mod tests {
     #[tokio::test]
     async fn parking_listing_and_cancelling_work_and_a_helper_is_refused() {
         let db = Arc::new(Database::open_memory().unwrap());
-        let tool = WaitForHostTool { db: db.clone() };
+        let tool = WaitForHostTool {
+            db: db.clone(),
+            chat: None,
+        };
         let out = add(
             &db,
             "ghost",
             "make the video",
             "{\"task_id\":\"t1\"}",
             false,
+            None,
         )
         .unwrap();
         assert_eq!(out["parked"], true);

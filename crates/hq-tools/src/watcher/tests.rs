@@ -68,6 +68,7 @@ fn fixture() -> Fixture {
     let tool = WatcherTool {
         db: db.clone(),
         senses: senses.clone(),
+        chat: None,
     };
     Fixture {
         db,
@@ -273,6 +274,36 @@ async fn a_message_watch_waits_for_the_phone_and_only_then_can_fire() {
 }
 
 #[tokio::test]
+async fn a_watch_made_in_a_topic_chat_says_it_there() {
+    let mut f = fixture();
+    let topic =
+        f.db.with_conn(|c| {
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            let by = hq_db::topics::store::NameSource::Owner;
+            hq_db::topics::store::create(c, &main, "Cattle farm", by, None)?;
+            Ok(hq_db::topics::chat::open(c, "cattle-farm")?
+                .unwrap()
+                .thread_id)
+        })
+        .unwrap();
+    f.tool.chat = Some(topic.clone());
+    f.make(json!({"kind": "sms", "from": "Bank"}))
+        .await
+        .unwrap();
+    let w = f.only();
+    assert_eq!(w.owner_thread.as_deref(), Some(topic.as_str()));
+    assert!(watches::arm(&f.db, &w.id, w.created_at).unwrap());
+    assert!(phone_fired(&f.db, &w.id, w.created_at + 100).unwrap());
+    let said = |thread: &str| {
+        f.db.with_conn(|c| hq_db::chat::get_messages(c, thread, 10))
+            .unwrap()
+            .len()
+    };
+    let main = f.db.with_conn(hq_db::chat::main_thread).unwrap();
+    assert_eq!((said(&topic), said(&main.thread_id)), (1, 0));
+}
+
+#[tokio::test]
 async fn the_server_never_lets_the_phone_fire_a_watch_of_its_own() {
     let f = fixture();
     f.make(json!({"kind": "site", "url": "https://example.com"}))
@@ -362,6 +393,7 @@ async fn new_mail_fires_once_for_what_was_not_there_before() {
     let tool = WatcherTool {
         db: db.clone(),
         senses: senses.clone(),
+        chat: None,
     };
     tool.execute(json!({"action": "create", "kind": "mail", "query": "is:unread"}))
         .await
@@ -408,6 +440,7 @@ async fn a_passwords_watch_speaks_once_of_a_file_that_newly_holds_one() {
     let tool = WatcherTool {
         db: db.clone(),
         senses: senses.clone(),
+        chat: None,
     };
     let create =
         json!({ "action": "create", "kind": "passwords", "path": "~/Documents", "host": "laptop" });

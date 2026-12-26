@@ -42,6 +42,8 @@ pub struct Wait {
     /// HQ carries this on in the owner's chat itself once the event comes; otherwise the owner
     /// is only reminded.
     pub resume: bool,
+    /// The chat that parked it.
+    pub owner_thread: Option<String>,
 }
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Wait> {
@@ -53,14 +55,13 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Wait> {
         payload: r.get(4)?,
         created_at: r.get(5)?,
         resume: r.get(6)?,
+        owner_thread: r.get(7)?,
     })
 }
 
-const COLS: &str = "id, event_kind, subject, purpose, payload, created_at, resume";
+const COLS: &str = "id, event_kind, subject, purpose, payload, created_at, resume, owner_thread";
 
-/// Registers a wait. An identical pending wait (same kind, subject and purpose) is returned
-/// instead of doubled, so asking twice reminds once. The check and the insert are one immediate
-/// transaction, so two callers cannot both add it.
+/// [`add_from`] with no chat of its own: it is carried on in the main chat.
 pub fn add(
     db: &Database,
     event_kind: &str,
@@ -68,6 +69,21 @@ pub fn add(
     purpose: &str,
     payload: &str,
     resume: bool,
+) -> Result<Wait> {
+    add_from(db, event_kind, subject, purpose, payload, resume, None)
+}
+
+/// Registers a wait. An identical pending wait (same kind, subject and purpose) is returned
+/// instead of doubled, so asking twice reminds once. The check and the insert are one immediate
+/// transaction, so two callers cannot both add it.
+pub fn add_from(
+    db: &Database,
+    event_kind: &str,
+    subject: &str,
+    purpose: &str,
+    payload: &str,
+    resume: bool,
+    owner_thread: Option<&str>,
 ) -> Result<Wait> {
     let (kind, subject, purpose) = (event_kind.trim(), subject.trim(), purpose.trim());
     if kind.is_empty() || subject.is_empty() || purpose.is_empty() {
@@ -102,11 +118,12 @@ pub fn add(
         if let Some(mut existing) = dup {
             // Asked again, the newer word on who carries it on stands.
             tx.execute(
-                "UPDATE wake_waits SET resume = ?2 WHERE id = ?1",
-                params![existing.id, resume],
+                "UPDATE wake_waits SET resume = ?2, owner_thread = ?3 WHERE id = ?1",
+                params![existing.id, resume, owner_thread],
             )?;
             tx.commit()?;
             existing.resume = resume;
+            existing.owner_thread = owner_thread.map(str::to_string);
             return Ok(existing);
         }
         let (pending, recent): (usize, usize) = tx.query_row(
@@ -128,11 +145,13 @@ pub fn add(
             payload: payload.into(),
             created_at: now,
             resume,
+            owner_thread: owner_thread.map(str::to_string),
         };
         tx.execute(
-            "INSERT INTO wake_waits (id, event_kind, subject, purpose, payload, created_at, resume) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![wait.id, wait.event_kind, wait.subject, wait.purpose, wait.payload, wait.created_at, wait.resume],
+            "INSERT INTO wake_waits \
+             (id, event_kind, subject, purpose, payload, created_at, resume, owner_thread) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![wait.id, wait.event_kind, wait.subject, wait.purpose, wait.payload, wait.created_at, wait.resume, wait.owner_thread],
         )?;
         tx.commit()?;
         Ok(wait)

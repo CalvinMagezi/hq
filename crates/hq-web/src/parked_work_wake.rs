@@ -1,6 +1,6 @@
 //! Work the owner parked until a computer was back (`wait_for_host`) is carried on by HQ itself:
-//! when the computer connects (`hq_db::wake_waits::fire_host_up`) this pass starts one turn in the
-//! main chat that says what was waiting.
+//! when the computer connects (`hq_db::wake_waits::fire_host_up`) this pass starts one turn that
+//! says what was waiting, in each chat that parked something (a topic's, else main).
 //!
 //! The turn carries on an ask of the owner's, so it is the same kind as the one their answer to a
 //! parked request starts (`owner_resume`): HQ wrote its prompt, it has no tool that changes HQ,
@@ -60,17 +60,15 @@ fn prompt(waits: &[Wait]) -> String {
 
 async fn run_pass_with<F, Fut>(state: &Arc<WsState>, now: i64, start: F)
 where
-    F: FnOnce(String, String, Value) -> Fut,
+    F: Fn(String, String, Value) -> Fut,
     Fut: std::future::Future<Output = DriverStart>,
 {
     // Most passes find nothing: one cheap query.
     if !wake_waits::any_resume_due(&state.db, now) {
         return;
     }
-    let Ok(thread) = state.db.with_conn(hq_db::chat::main_thread) else {
-        return;
-    };
-    if !crate::session_driver::chat_is_open(state, &thread.thread_id) {
+    // No main chat yet: leave the waits unclaimed.
+    if state.db.with_conn(hq_db::chat::main_thread).is_err() {
         return;
     }
     let waits = match wake_waits::claim_resumes(&state.db, now) {
@@ -81,14 +79,60 @@ where
             return;
         }
     };
+    for (thread_id, waits) in by_chat(state, waits) {
+        resume(state, now, &thread_id, waits, &start).await;
+    }
+}
+
+/// The waits grouped by the chat that hears about them, in the order each chat first parked one.
+fn by_chat(state: &WsState, waits: Vec<Wait>) -> Vec<(String, Vec<Wait>)> {
+    let mut chats: Vec<(String, Vec<Wait>)> = Vec::new();
+    let mut lost = Vec::new();
+    for wait in waits {
+        let chat = state
+            .db
+            .with_conn(|c| hq_db::topics::chat::report_thread(c, wait.owner_thread.as_deref()));
+        match chat {
+            Ok(chat) => match chats.iter_mut().find(|(c, _)| *c == chat) {
+                Some((_, group)) => group.push(wait),
+                None => chats.push((chat, vec![wait])),
+            },
+            Err(e) => {
+                tracing::warn!(error = %e, "parked work: could not tell which chat");
+                lost.push(wait);
+            }
+        }
+    }
+    if let Err(e) = wake_waits::release_resumes(&state.db, &lost) {
+        tracing::warn!(error = %e, "parked work: could not record the outcome");
+    }
+    chats
+}
+
+/// Starts the turn for one chat's waits and records how that went.
+async fn resume<F, Fut>(
+    state: &Arc<WsState>,
+    now: i64,
+    thread_id: &str,
+    waits: Vec<Wait>,
+    start: &F,
+) where
+    F: Fn(String, String, Value) -> Fut,
+    Fut: std::future::Future<Output = DriverStart>,
+{
     let meta = json!({
         "mode": MODE,
         "waits": waits.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
         "untrusted_source": SOURCE,
     });
-    let done = match start(thread.thread_id.clone(), prompt(&waits), meta).await {
+    let outcome = if crate::session_driver::chat_is_open(state, thread_id) {
+        start(thread_id.to_string(), prompt(&waits), meta).await
+    } else {
+        DriverStart::Busy
+    };
+    let done = match outcome {
         DriverStart::Started => {
-            crate::session_driver::broadcast_sync(state, &thread.thread_id);
+            crate::session_driver::broadcast_sync(state, thread_id);
             wake_waits::finish_resumes(&state.db, &waits, now)
         }
         DriverStart::Busy | DriverStart::NoConfig => wake_waits::release_resumes(&state.db, &waits),
@@ -116,12 +160,14 @@ mod tests {
 
     async fn pass(state: &Arc<WsState>, outcome: DriverStart, seen: &Started) {
         let seen = seen.clone();
+        let outcome = Mutex::new(Some(outcome));
         run_pass_with(
             state,
             chrono::Utc::now().timestamp(),
             move |thread, prompt, meta| {
                 seen.lock().unwrap().push((thread, prompt, meta));
-                async move { outcome }
+                let outcome = outcome.lock().unwrap().take();
+                async move { outcome.unwrap_or(DriverStart::Started) }
             },
         )
         .await;
@@ -173,5 +219,43 @@ mod tests {
         let seen: Started = Arc::default();
         pass(&state, DriverStart::Started, &seen).await;
         assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn work_parked_in_a_topic_chat_is_carried_on_there() {
+        let state = state();
+        let topic = state
+            .db
+            .with_conn(|c| {
+                let main = hq_db::chat::main_thread(c)?.thread_id;
+                let by = hq_db::topics::store::NameSource::Owner;
+                hq_db::topics::store::create(c, &main, "Cattle farm", by, None)?;
+                Ok(hq_db::topics::chat::open(c, "cattle-farm")?
+                    .unwrap()
+                    .thread_id)
+            })
+            .unwrap();
+        park(&state, "build the page");
+        wake_waits::add_from(
+            &state.db,
+            wake_waits::HOST_UP,
+            "laptop",
+            "count the herd",
+            "{}",
+            true,
+            Some(&topic),
+        )
+        .unwrap();
+        wake_waits::fire_host_up(&state.db, "laptop").unwrap();
+        let seen: Started = Arc::default();
+        pass(&state, DriverStart::Started, &seen).await;
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "one turn in each chat");
+        let main = state.db.with_conn(hq_db::chat::main_thread).unwrap();
+        let told = |chat: &str| &seen.iter().find(|s| s.0 == chat).unwrap().1;
+        assert!(told(&topic).contains("count the herd") && !told(&topic).contains("the page"));
+        assert!(told(&main.thread_id).contains("the page"));
+        assert!(!told(&main.thread_id).contains("count the herd"));
     }
 }

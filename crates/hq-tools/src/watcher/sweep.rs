@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::look::{Senses, State, look};
 
-/// The kind of the main chat's line about a watch.
+/// The kind of the chat line about a watch.
 pub const NOTICE_KIND: &str = "watcher";
 /// Looks in one pass, so one slow site cannot hold up everything else for long.
 const LOOKS_PER_PASS: usize = 12;
@@ -33,7 +33,7 @@ pub struct Swept {
 }
 
 /// Says it once: an inbox item (which pushes, unless the phone already rang) and one line in the
-/// main chat. Both are keyed, so saying it again after a crash adds nothing.
+/// chat that asked (a topic's, else main). Both are keyed, so saying it again after a crash adds nothing.
 fn announce(db: &Database, w: &Watch, key: &str, line: &str, push: bool) -> Result<()> {
     if push {
         let item = ValueItem::new(
@@ -46,10 +46,10 @@ fn announce(db: &Database, w: &Watch, key: &str, line: &str, push: bool) -> Resu
         hq_db::value_items::emit(db, &item)?;
     }
     db.with_conn(|c| {
-        let main = hq_db::chat::main_thread(c)?;
-        if !hq_db::chat::notice_exists(c, &main.thread_id, NOTICE_KIND, key)? {
+        let thread = hq_db::topics::chat::report_thread(c, w.owner_thread.as_deref())?;
+        if !hq_db::chat::notice_exists(c, &thread, NOTICE_KIND, key)? {
             let notice = json!({ "kind": NOTICE_KIND, "subject": key, "watch": w.short_ref() });
-            hq_db::chat::add_notice(c, &main.thread_id, line, &notice)?;
+            hq_db::chat::add_notice(c, &thread, line, &notice)?;
         }
         Ok(())
     })
