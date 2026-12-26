@@ -48,6 +48,8 @@ export function placeTitle(pathname: string): string {
       return t('reminders_title')
     case 'activity':
       return t('act_title')
+    case 'screen':
+      return t('screen_title')
     case 'settings':
       return t('place_settings')
     default:

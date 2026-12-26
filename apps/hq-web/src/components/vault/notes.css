@@ -41,6 +41,9 @@
 /* Edit is the first of a row of chips, so it stands as tall as they do and keeps their reach. */
 .an-bar .a-btn{position:relative;flex:none;min-height:36px}
 .an-bar .a-btn::after{content:"";position:absolute;inset:-4px 0}
+/* A topic with a long name is cut short, so its chip never runs off the screen. */
+.an-topics-row .a-chip{max-width:min(100%,320px)}
+.an-topic-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .an-topic-chips{padding:8px 16px 0}
 .an-home .an-topic-chips,.an-md .an-topic-chips{padding:8px 0 0}.an-home .an-topic-chips{padding:0}
 .an-topic-acts{display:flex;gap:8px;padding:4px 0}

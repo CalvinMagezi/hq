@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, GitBranch, Loader2, Settings2, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, GitBranch, Loader2, Settings2, X } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { feedMessages, feedRows, pendingTail } from '~/lib/topicsFeed'
 import { WorkRow } from './WorkRow'
@@ -185,15 +185,15 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
             )}
             <TopicStands summary={d?.summary} />
             {d?.notes && (
-              <details className="hq-topic-notes">
+              <details className={d.notes.total + d.folders.length ? 'hq-topic-notes' : 'hq-topic-notes is-empty'}>
                 <summary className="a-body-sm-b">
+                  <ChevronRight className="a-ic sm hq-topic-notes-mark" aria-hidden="true" />
                   {t('topic_notes_and_folders')}
-                  <em className="a-count">{d.notes.total + d.folders.length}</em>
+                  {d.notes.total + d.folders.length > 0 && <em className="a-count">{d.notes.total + d.folders.length}</em>}
                 </summary>
                 <TopicNotesSection detail={d} onChanged={() => void view.retry()} />
               </details>
             )}
-            <span className="a-cap a-muted">{t('topic_edit_off')}</span>
             {view.feed.older && (
               <button type="button" className="a-btn quiet compact" onClick={() => void view.loadOlder()}>
                 {t('topic_load_older')}

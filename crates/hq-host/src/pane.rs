@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -302,24 +303,37 @@ impl Pane {
         for (k, v) in &args.env {
             builder.env(k, v);
         }
-        let child = pair
-            .slave
-            .spawn_command(builder)
-            .map_err(|e| spawn_err(e.to_string()))?;
-        drop(pair.slave);
-        let pid = child.process_id();
-        let killer = child.clone_killer();
-
+        // The process is started on the thread that then waits for it, which lives as long as the
+        // process does. A sandbox wrapper that dies with its parent (bubblewrap's
+        // `--die-with-parent`) is tied by Linux to the parent *thread*: started from a request's
+        // thread, it was killed the moment that request ended.
         let shared = Shared::new(emu, Instant::now(), 0, None);
+        let slave = pair.slave;
+        let (ready, started) = mpsc::channel();
+        let (waited, on_exit) = (shared.clone(), args.on_exit);
+        std::thread::Builder::new()
+            .name("hq-pane".into())
+            .spawn(move || {
+                let child = slave.spawn_command(builder);
+                // The terminal closes when the process does, not when this thread ends.
+                drop(slave);
+                let mut child = match child {
+                    Ok(child) => child,
+                    Err(e) => {
+                        let _ = ready.send(Err(e.to_string()));
+                        return;
+                    }
+                };
+                let _ = ready.send(Ok((child.process_id(), child.clone_killer())));
+                let code = child.wait().map(|s| s.exit_code()).unwrap_or(u32::MAX);
+                publish_exit(code, &waited, on_exit);
+            })
+            .map_err(|e| spawn_err(e.to_string()))?;
+        let (pid, killer) = started
+            .recv()
+            .map_err(|_| spawn_err("its thread stopped before it started".into()))?
+            .map_err(spawn_err)?;
         spawn_reader(reader, shared.clone());
-        spawn_waiter(
-            move || {
-                let mut child = child;
-                child.wait().map(|s| s.exit_code()).unwrap_or(u32::MAX)
-            },
-            shared.clone(),
-            args.on_exit,
-        );
 
         Ok(Self {
             argv: args.argv,
@@ -833,29 +847,30 @@ fn spawn_waiter(
     shared: Arc<Shared>,
     on_exit: Option<ExitHook>,
 ) {
-    std::thread::spawn(move || {
-        let code = wait();
-        // Publish the exit only after the reader has taken the last output, so
-        // a caller that sees the exit also sees everything the process printed.
-        let deadline = Instant::now() + DRAIN_GRACE;
-        let mut state = lock(&shared.state);
-        while !state.reader_done {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            state = shared
-                .changed
-                .wait_timeout(state, left)
-                .unwrap_or_else(|p| p.into_inner())
-                .0;
+    std::thread::spawn(move || publish_exit(wait(), &shared, on_exit));
+}
+
+fn publish_exit(code: u32, shared: &Shared, on_exit: Option<ExitHook>) {
+    // Publish the exit only after the reader has taken the last output, so
+    // a caller that sees the exit also sees everything the process printed.
+    let deadline = Instant::now() + DRAIN_GRACE;
+    let mut state = lock(&shared.state);
+    while !state.reader_done {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
         }
-        state.exit = Some(code);
-        drop(state);
-        shared.changed.notify_all();
-        shared.broadcast_exit(code);
-        if let Some(hook) = on_exit {
-            hook();
-        }
-    });
+        state = shared
+            .changed
+            .wait_timeout(state, left)
+            .unwrap_or_else(|p| p.into_inner())
+            .0;
+    }
+    state.exit = Some(code);
+    drop(state);
+    shared.changed.notify_all();
+    shared.broadcast_exit(code);
+    if let Some(hook) = on_exit {
+        hook();
+    }
 }

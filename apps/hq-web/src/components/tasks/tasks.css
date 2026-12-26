@@ -99,3 +99,4 @@
 .a-pane-list>*{max-width:100%;min-width:0;box-sizing:border-box}
 .a-pane-list .a-pane-head{flex-wrap:wrap}
 .a-pane-list .tk-viewsw{order:5;flex:1 0 100%;max-width:100%;overflow-x:auto}
+.tk-full-title{margin:0;overflow-wrap:anywhere}

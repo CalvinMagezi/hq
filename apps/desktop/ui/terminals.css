@@ -135,6 +135,8 @@ input { font: inherit; color: inherit; }
 #app.rail .row.crowded .dot, #app.rail .row.on.crowded .dot { box-shadow: 0 0 0 2px var(--side), 0 0 0 3px var(--warn); }
 .sub { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--dim); font-size: 11px; font-weight: 400; }
 .sub .ico { opacity: 0.8; }
+.sub .branch { flex: 0 1 auto; }
+.sub .crowd { margin-left: auto; }
 .crab { position: relative; width: 12px; height: 8px; margin: 0 1px; background: var(--crab); border-radius: 1px; flex: none; }
 .crab.helper { background: var(--accent); }
 .crab.helper::after { background: var(--accent); box-shadow: 7.5px 0 0 var(--accent); }

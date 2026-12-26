@@ -643,18 +643,17 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     })
     const line = h(doc, 'span', 'line')
     line.append(nameEl)
-    const dist = distance(git)
-    if (dist) line.append(h(doc, 'span', 'dist', dist))
-    // Only a hint: two agents in one folder is often on purpose. The tooltip says who.
-    if (shared) line.append(h(doc, 'span', 'crowd', sayN('term_agents', shared.length)))
-    if (shared) row.classList.add('crowded')
     const stack = h(doc, 'span', 'stack')
     stack.append(line)
-    if (git?.branch) {
-      const sub = h(doc, 'span', 'sub')
-      sub.append(icon(doc, 'branch', 11), h(doc, 'span', 'branch', git.branch))
-      stack.append(sub)
-    }
+    // The name keeps the first line to itself: everything else about the floor sits under it.
+    const sub = h(doc, 'span', 'sub')
+    if (git?.branch) sub.append(icon(doc, 'branch', 11), h(doc, 'span', 'branch', git.branch))
+    const dist = distance(git)
+    if (dist) sub.append(h(doc, 'span', 'dist', dist))
+    // Only a hint: two agents in one folder is often on purpose. The tooltip says who.
+    if (shared) sub.append(h(doc, 'span', 'crowd', sayN('term_agents', shared.length)))
+    if (shared) row.classList.add('crowded')
+    if (sub.childNodes.length > 0) stack.append(sub)
     row.append(dot, stack)
     if (need) row.append(needMark(doc, need, 'mark space'))
     const addDesk = h(doc, 'button', 'add-desk', '', { type: 'button', title: say('term_new_helper_floor'), 'aria-label': say('term_new_helper_on', { title }) })
