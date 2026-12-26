@@ -13,7 +13,8 @@
   <string name="ask_hq">Ask HQ</string>
   <string name="acting_stop_failed">Couldn\'t stop HQ. Use the Stop on its notification.</string>
   <string name="app_has_notifications">Has notifications</string>
-  <string name="search_apps">Apps</string>
+  <string name="search_nothing">Nothing found</string>
+    <string name="search_apps">Apps</string>
   <string name="search_hq">HQ</string>
   <string name="search_copy_result">Tap to copy</string>
   <string name="search_sum_copied">Copied</string>
