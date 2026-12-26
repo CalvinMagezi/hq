@@ -257,7 +257,7 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     private fun refetch(app: Context, entry: SecondaryEntry) {
         val checking = flow.value as? SecondaryState.Working ?: return
         val downloading = checking.copy(verifying = false)
-        if (flow.compareAndSet(checking, downloading)) request(app, downloading.item) else settle(entry)
+        if (flow.compareAndSet(checking, downloading)) request(app, downloading.item, auto) else settle(entry)
     }
 
     private fun verified(app: Context, apk: File, entry: SecondaryEntry): Boolean {
