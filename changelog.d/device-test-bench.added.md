@@ -1,0 +1,1 @@
+**A spare computer and phone can test HQ.** `scripts/device-bench.sh` builds the latest HQ on a spare Mac, runs the whole test suite on real macOS, and walks the app's made-up screens on a real Android phone plugged into it, using a test copy that is removed afterwards. Everything stays in one folder, and the phone is left alone when somebody is using it.
