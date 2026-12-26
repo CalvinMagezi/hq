@@ -90,6 +90,8 @@ mod link {
             "screen_denied" => "screen_denied",
             "invalid" => "invalid",
             "capture_failed" => "capture_failed",
+            "taken_over" => "taken_over",
+            "unsupported" => "unsupported",
             _ => "screen_failed",
         }
     }
@@ -157,7 +159,7 @@ fn linked() -> Option<std::sync::Arc<link::Link>> {
     link::LINK.get().cloned()
 }
 
-/// `screen.status`, `screen.look` and `screen.act` for the phone HQ runs on. `owner` is true only
+/// `screen.status`, `screen.look`, `screen.ui` and `screen.act` for the phone HQ runs on. `owner` is true only
 /// for the owner's own requests.
 pub fn screen(method: &str, params: &Value, owner: bool) -> Result<Value, Fail> {
     #[cfg(unix)]

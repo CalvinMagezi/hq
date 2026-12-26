@@ -318,6 +318,15 @@ impl Screen for X11 {
         Ok(image)
     }
 
+    fn pointer_at(&mut self) -> Option<(i32, i32)> {
+        let at = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
+        Some((i32::from(at.root_x), i32::from(at.root_y)))
+    }
+
+    fn watch(&mut self) -> Option<&'static std::sync::Mutex<crate::takeover::Watch>> {
+        Some(&crate::takeover::COMPUTER)
+    }
+
     fn pointer(&mut self, at: (i32, i32), _held: Option<Button>) -> Result<(), Fail> {
         self.input(MOTION, 0, at.0, at.1)
     }

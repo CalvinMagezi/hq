@@ -164,13 +164,14 @@ fn sensitive_step(args: &Value) -> bool {
             .is_some_and(|s| s.iter().any(one))
 }
 
-/// Whether a click or a key on a screen is marked as doing this. The call holds only places on a
-/// picture, so the model's own mark is all there is to go on.
+/// Whether a click or a key on a screen does this: the model's mark, or the name of the button it
+/// presses. A click on a place has only the mark to go on.
 fn screen_step(tool: &str, args: &Value, effect: &str) -> bool {
     tool == crate::computer_screen::TOOL
-        && args["actions"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|s| s["effect"] == effect))
+        && args["actions"].as_array().is_some_and(|a| {
+            a.iter()
+                .any(|s| crate::computer_screen::effect_of(s) == Some(effect))
+        })
 }
 
 fn spends(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {

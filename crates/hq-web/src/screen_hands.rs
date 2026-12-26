@@ -96,8 +96,21 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
     )
 }
 
+/// The computer whose screen a request clicks on.
+fn clicked_screen(path: &str) -> Option<&str> {
+    match path.trim_matches('/').split('/').collect::<Vec<_>>()[..] {
+        ["api", "screen", host, "act"] => Some(host),
+        _ => None,
+    }
+}
+
 pub(crate) async fn refuse_while_driving(request: Request, next: Next) -> Response {
     if is_a_yes(request.method(), request.uri().path()) && hq_tools::computer_screen::driving() {
+        // A click on the screen HQ is using is the owner taking over, and stops it. HQ clicking
+        // its own page can only stop itself this way.
+        if let Some(host) = clicked_screen(request.uri().path()) {
+            hq_tools::computer_screen::take_over(host);
+        }
         let error = "HQ is using a screen right now, so this was not counted. Press again in a few seconds.";
         return (
             StatusCode::CONFLICT,

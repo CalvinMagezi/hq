@@ -71,6 +71,28 @@ Type in the box and press **Type** or **Type and Enter**. The keys row has Enter
 Backspace, copy, paste and the arrows. The picture refreshes by itself and stops while the page is
 hidden. It is a series of still pictures, not video.
 
+## By name
+
+On a Mac, on an Android phone and on the phone HQ runs on, HQ can read what is on the screen as names (buttons, links, fields
+and words) and press or fill one by its name, such as **Authorize**. This needs no picture, so it is quicker and sends less to
+the model. A name has to match as a whole. When two things share it, HQ has to say which.
+
+Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list only when
+asked, so the first read of a page may come back short. Linux computers have pictures and positions only.
+
+## Taking over
+
+Your input comes before HQ's.
+
+- **On a computer**, move the mouse or the trackpad. HQ sees the pointer is not where it left it and stops.
+- **On the phone HQ runs on**, touch the screen.
+- **From the Screen page**, click on the screen HQ is using. That click is refused, HQ is stopped, and you can click again a
+  few seconds later.
+
+HQ stays off for a minute after your last move, and its yes for that screen ends, so it asks again. It notices this only if
+it worked on that screen in the last five minutes. Typing on a computer without touching the mouse or trackpad is not noticed,
+and a phone plugged into a computer does not notice your touch. **Stop everything** works in every case.
+
 ## HQ doing it
 
 Ask in chat, for example "open the sign-in page on the laptop and click Authorize". HQ uses the
@@ -79,7 +101,8 @@ good for 30 minutes on that computer. **Stop everything** ends it at once. HQ lo
 needs no card, and the picture goes to the model you are chatting with, like any other picture HQ
 looks at.
 
-A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes.
+A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes. Pressing a button by a
+name that says so (Send, Pay, Buy, Delete and the like) counts as such a step whether or not HQ marked it.
 
 While HQ is clicking or typing, and for five seconds after, HQ's server takes nothing that only you
 may do: an Approve or an answer, letting an app or device in, letting HQ ask or do more, spending,
@@ -103,7 +126,7 @@ The tool is only offered to HQ's own chat. Helpers and outside agents cannot use
 ## Limits
 
 - A computer in lockdown refuses both looking and clicking.
-- No live video, no finding a button by its name, no voice yet.
+- No live video and no voice yet. Linux computers cannot list names.
 - A second phone, one HQ does not run on, still needs a computer next to it.
 - A locked Mac or a sleeping laptop lid can stop screen capture. The host keeps the display awake
   while you are looking, but it does not unlock the computer.
