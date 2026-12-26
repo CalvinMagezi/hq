@@ -52,7 +52,7 @@ class AutocorrectTest {
         for (w in listOf("boda", "matooke", "webale", "ugx", "btw", "thx", "json", "async", "repos", "jinja")) {
             assertNull(w, suggest(word(w), words).autoCorrect)
         }
-        for ((typed, written) in listOf("kampala" to "Kampala", "monday" to "Monday", "whatsapp" to "WhatsApp", "Github" to "GitHub")) {
+        for ((typed, written) in listOf("kampala" to "Kampala", "whatsapp" to "WhatsApp", "Github" to "GitHub")) {
             val s = suggest(word(typed), words)
             assertEquals(written, texts(s).first())
             assertNull("offered, not forced", s.autoCorrect)

@@ -89,45 +89,17 @@ internal fun matchCase(typed: String, word: String): String = when {
     else -> word
 }
 
-// What is typed without its apostrophe and is no word as it stands, so it is put right.
-private val CONTRACTIONS = listOf(
-    "ain't", "aren't", "can't", "could've", "couldn't", "didn't", "doesn't", "don't", "hadn't", "hasn't", "haven't",
-    "he'd", "he's", "here's", "how's", "I'm", "I've", "isn't", "it'd", "it'll", "might've", "mustn't", "o'clock", "she's",
-    "should've", "shouldn't", "that'll", "that's", "there's", "they'd", "they'll", "they're", "they've", "wasn't", "we've",
-    "weren't", "what's", "when's", "where's", "who'd", "who's", "won't", "would've", "wouldn't", "y'all", "you'd", "you'll",
-    "you're", "you've",
-).associateBy { it.lowercase().replace("'", "") } + ("i" to "I")
-
-// These are words without it too, so they are only offered.
-private val MAYBE_CONTRACTIONS =
-    listOf("he'll", "I'd", "I'll", "it's", "let's", "she'd", "she'll", "we'd", "we'll", "we're").associateBy { it.lowercase().replace("'", "") }
-
-// Common misspellings that are more than one slip away from the right word, or as near to another one.
-private val MISSPELLINGS = mapOf(
-    "accomodation" to "accommodation", "collegue" to "colleague", "collegues" to "colleagues", "dissapear" to "disappear",
-    "dissapoint" to "disappoint", "dissapointed" to "disappointed", "embarass" to "embarrass", "embarassed" to "embarrassed",
-    "embarassing" to "embarrassing", "fourty" to "forty", "maintainance" to "maintenance", "noticable" to "noticeable",
-    "peice" to "piece", "pronounciation" to "pronunciation", "recomend" to "recommend", "reccomend" to "recommend",
-    "schedual" to "schedule", "seperately" to "separately", "tommorow" to "tomorrow", "tommorrow" to "tomorrow",
-    "tomorow" to "tomorrow", "tounge" to "tongue", "usefull" to "useful", "wierd" to "weird",
-)
-
-/** What [typed] always stands for: the word with its apostrophe, the pronoun "I", a common misspelling put right. Or null. */
-private fun alwaysMeans(typed: String): String? {
-    val full = typed.lowercase().let { CONTRACTIONS[it] ?: MISSPELLINGS[it] } ?: return null
-    return matchCase(typed, full).takeIf { it != typed }
-}
-
 /**
  * The strip for [word]. A word typed right shows longer words that start with it. A wrong one shows the typed
  * word in quotes, then corrections and completions. A name or an acronym (a capital anywhere but the start of
- * a sentence, or inside the word) is never corrected. [Suggestions.autoCorrect] is set only when the best
+ * a sentence, or inside the word) is never corrected, apart from a held shift key ("THe"). [Suggestions.autoCorrect] is set only when the best
  * correction is clearly better: one edit away, common enough for the slip it takes ([Ranked.isLikelySlip]), and no
  * other word that is as likely a slip comes within [DOMINANCE] times as common.
  */
 internal fun suggest(word: TypedWord, words: WordList, personal: Personal? = null): Suggestions {
     val text = word.text
-    alwaysMeans(text)?.takeIf { personal?.knows(text) != true }?.let { fixed ->
+    // These are slips however often they have been typed: only taking one back makes it a word of one's own.
+    (alwaysMeans(text) ?: heldShift(text, words.index::rankOf))?.takeUnless { personal?.meant(text) == true }?.let { fixed ->
         return Suggestions(listOf(Candidate(text, typed = true), Candidate(fixed, typed = false)), fixed)
     }
     if (text.length < MIN_WORD) return Suggestions.None
@@ -137,7 +109,7 @@ internal fun suggest(word: TypedWord, words: WordList, personal: Personal? = nul
     val name = text.drop(1).any { it.isUpperCase() } || (first.isUpperCase() && !word.atSentenceStart)
     // The word as it is written, then one's own words, then the common ones.
     val whole = listOf(MAYBE_CONTRACTIONS[lower]?.takeUnless { name } ?: words.written(lower))
-    val own = personal?.completions(lower, SHOWN).orEmpty()
+    val own = personal?.completions(lower, SHOWN).orEmpty().filter { alwaysMeans(it) == null }
     val longer = (whole + own + words.completions.of(lower, SHOWN).map(words::written))
         .map { matchCase(text, it) }.filter { it != text && it != lower }.distinct().take(SHOWN)
     if (name || index.contains(lower) || personal?.knows(lower) == true) {
