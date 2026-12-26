@@ -3839,14 +3839,12 @@
     </plurals>
     <string name="spend_no_services">No AI service is set up.</string>
     <string name="spend_load_failed">Couldn\'t load your limits and spending.</string>
-    <string name="spend_load_failed_body">HQ didn\'t answer in time. Try again.</string>
     <string name="spend_try_again">Try again</string>
     <string name="settings_needs_hq_unreachable">Changing this needs HQ. Your HQ can\'t be reached.</string>
     <string name="settings_needs_hq_key">Changing a key needs HQ. Your HQ can\'t be reached.</string>
     <string name="settings_loading_messaging">Asking HQ for your messaging apps</string>
     <string name="settings_failed_messaging">Couldn\'t load your messaging apps.</string>
     <string name="settings_failed_safety">Couldn\'t load Safety and limits.</string>
-    <string name="settings_failed_body">HQ didn\'t answer in time. Try again.</string>
     <string name="page_down">HQ can\'t be reached, so this page cannot open yet. It opens by itself when HQ is back.</string>
     <string name="page_broken">This page could not be shown.</string>
     <string name="page_broken_details">What went wrong</string>

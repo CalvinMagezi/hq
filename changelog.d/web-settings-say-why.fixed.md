@@ -1,0 +1,1 @@
+**A Settings page that cannot load says why.** When HQ refuses or fails the request and gives a reason, the page now shows that reason instead of saying HQ did not answer. When HQ really does not answer, the page still says so.
