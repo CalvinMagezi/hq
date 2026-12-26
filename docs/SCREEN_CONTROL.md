@@ -24,6 +24,9 @@ and the Screen page says there is no screen, run
 `systemctl --user import-environment DISPLAY XAUTHORITY` from a terminal inside the desktop, then
 restart the service. Wayland is not supported yet.
 
+Install `tesseract-ocr` there too (`sudo apt install tesseract-ocr`). With it HQ can read the words on the screen, wait
+for them and press them by name.
+
 A computer needs a release with screen control before it shows up as able to do it.
 
 ## Set up an Android phone, once
@@ -127,7 +130,12 @@ and words) and press or fill one by its name, such as **Authorize**. This needs 
 the model. A name has to match as a whole. When two things share it, HQ has to say which.
 
 Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list only when
-asked, so the first read of a page may come back short. Linux computers have pictures and positions only.
+asked, so the first read of a page may come back short.
+
+A Linux computer cannot say what is a button or a field. With `tesseract-ocr` installed, HQ instead reads the lines of
+text off the picture, on that computer, and can wait for one or click one. It cannot fill a field by name there, and it
+may miss or misread a word, small or faint print most of all. It then looks at the picture and uses positions. Without
+`tesseract-ocr`, Linux computers have pictures and positions only.
 
 ## Waiting
 
@@ -230,7 +238,7 @@ Typing into a terminal on a screen runs commands, so a yes is close to handing o
 ## Limits
 
 - A computer in lockdown refuses both looking and clicking.
-- No video codec and no voice yet. Linux computers cannot list names.
+- No video codec and no voice yet. Linux computers list only the words HQ can read off the screen, in English.
 - A second phone, one HQ does not run on, still needs a computer next to it.
 - A display that has switched itself off is woken by the first look, which waits a few seconds for it. A closed laptop
   lid with no other screen has no display to show.
