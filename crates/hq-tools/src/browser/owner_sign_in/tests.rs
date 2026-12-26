@@ -43,7 +43,7 @@ fn a_login_that_is_off_or_missing_is_refused_before_anything_opens() {
 }
 
 #[test]
-fn only_a_signed_yes_opens_the_card_it_counts_once_and_stop_everything_voids_it() {
+fn only_a_signed_yes_opens_the_card_once_and_a_stop_voids_it() {
     let (_dir, db) = db();
     let lives = Duration::from_secs(60);
     let ask = |key: &str| door::chrome::file(&db, key, "Sign in?", "Login: Shop", lives).unwrap();
