@@ -46,6 +46,11 @@ pub(crate) fn adb_program() -> Option<PathBuf> {
     runner::program()
 }
 
+/// Whether the phone is on and unlocked, from its `dumpsys power` and `dumpsys window policy`.
+pub(crate) fn is_open(power: &str, policy: &str) -> bool {
+    read::screen(power, policy) == Screen::Open
+}
+
 /// The apps the phone's focus lines name; empty when a line names none it can read.
 pub(crate) fn front_apps(dump: &str) -> Vec<String> {
     read::foreground(dump)

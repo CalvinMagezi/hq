@@ -177,7 +177,7 @@ impl Script {
 fn start_sends_only_names_and_origins_to_the_host() {
     let script = Script::new(json!({"lane":"l9-1","target":"http://localhost:3000","profiles":1}));
     let ask = |m: &str, p: Value| script.ask(m, p);
-    let out = act(&ask, "macbook", "start", &start(), Map::new()).unwrap();
+    let out = act(&ask, "macbook", "start", &start(), Map::new(), None).unwrap();
     let seen = script.seen.lock().unwrap();
     assert_eq!(seen[0].0, "e2e.open");
     assert_eq!(seen[0].1["target"], "http://localhost:3000");
@@ -205,7 +205,7 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
         for (k, v) in extra.as_object().unwrap() {
             args[k] = v.clone();
         }
-        let out = act(&ask, "macbook", action, &args, Map::new()).unwrap();
+        let out = act(&ask, "macbook", action, &args, Map::new(), None).unwrap();
         assert_eq!(out["ok"], true);
         assert!(out["note"].as_str().unwrap().contains("untrusted"));
         let seen = ok.seen.lock().unwrap();
@@ -231,6 +231,7 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
         "look",
         &json!({"action":"look","lane":lane}),
         Map::new(),
+        None,
     )
     .unwrap();
     assert_eq!(out["ok"], false);
@@ -250,7 +251,7 @@ fn compare_lists_only_what_the_two_engines_disagree_on() {
     };
     let args = json!({"action":"compare","lane":"l1-1","other":"l1-2"});
     assert!(refusal(&args).is_none());
-    let out = act(&ask, "macbook", "compare", &args, Map::new()).unwrap();
+    let out = act(&ask, "macbook", "compare", &args, Map::new(), None).unwrap();
     assert_eq!(out["same"], false);
     assert_eq!(out["only_in_lane"], json!(["  - text \"hello\""]));
     assert_eq!(out["only_in_other"], json!(["  - link \"More\""]));
@@ -265,7 +266,7 @@ fn compare_lists_only_what_the_two_engines_disagree_on() {
         Ok(json!({"ok":true,"result":{"text": format!("- button \"Go\" [{r}]")}}))
     };
     assert_eq!(
-        act(&same, "m", "compare", &args, Map::new()).unwrap()["same"],
+        act(&same, "m", "compare", &args, Map::new(), None).unwrap()["same"],
         true
     );
     for bad in [
@@ -404,7 +405,7 @@ fn a_host_too_old_for_phones_ends_the_run_it_opened_at_desktop_size() {
     };
     let args =
         json!({"action":"start","target":"http://localhost:3000","title":"t","device":"phone"});
-    let err = act(&ask, "macbook", "start", &args, Map::new()).unwrap_err();
+    let err = act(&ask, "macbook", "start", &args, Map::new(), None).unwrap_err();
     assert!(err.to_string().contains("host_update"), "{err}");
     assert_eq!(*calls.lock().unwrap(), vec!["e2e.open", "e2e.close"]);
 }
@@ -417,7 +418,7 @@ fn a_lane_that_cannot_take_pictures_says_what_to_do() {
     };
     let host = |_: &str, _: Value| -> Result<Value> { bail!("bad_request: a lane takes open") };
     for ask in [&engine as Ask, &host as Ask] {
-        let err = act(ask, "macbook", "screenshot", &args, Map::new()).unwrap_err();
+        let err = act(ask, "macbook", "screenshot", &args, Map::new(), None).unwrap_err();
         assert!(err.to_string().contains("host_update"), "{err}");
     }
 }
@@ -448,7 +449,73 @@ fn a_host_from_before_says_to_update_it() {
         let mut args = json!({"action":"start","target":"http://localhost:3000","title":"t",
             "engine":"ekyuma"});
         args[extra.0] = extra.1;
-        let err = act(&ask, "macbook", "start", &args, Map::new()).unwrap_err();
+        let err = act(&ask, "macbook", "start", &args, Map::new(), None).unwrap_err();
         assert!(err.to_string().contains("host_update"), "{err}");
     }
+}
+
+#[test]
+fn a_run_on_a_phone_says_so_and_never_falls_back_to_the_computer() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    // A computer whose program answers with what is in the file `there`.
+    let air = |there: Value| -> Host {
+        let script = dir.path().join("host");
+        let text = format!("#!/bin/sh\ncat <<'E'\n{}\nE\n", json!({ "result": there }));
+        std::fs::write(&script, text).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::sync::Arc::new(crate::agent_host::scripted::ScriptedHost::new(script).named("air"))
+    };
+    let pixel = |id: &str, app: &str| json!({ "name": "Pixel 9", "id": id, "browser": { "app": app, "name": "Chrome Dev" } });
+
+    let mut call = start();
+    call["phone"] = json!("Pixel 9");
+    call["host"] = json!("air");
+    call["profiles"] = json!([]);
+    assert!(refusal(&call).is_none());
+    assert_eq!(engine_of(&call), "chromium");
+    let first = air(json!({ "phones": [pixel("AAA1", "com.chrome.dev")] }));
+    let found = phone::find(&first, &call).unwrap();
+    assert_eq!(found, phone::seen(&call));
+    let card = describe(&call).unwrap();
+    assert!(card.contains("the phone Pixel 9, plugged into"), "{card}");
+    assert!(card.contains("Your own Chrome, its tabs"), "{card}");
+    assert!(card.contains("The test browser is Chrome Dev,"), "{card}");
+    assert!(phone::same(&first, &call, found.as_ref()).is_ok());
+    assert!(phone::same(&first, &call, None).is_err(), "nobody was told");
+
+    yes::remember(&call, "air");
+    assert!(yes::covers(&call));
+    // The same name, but not what the owner said yes to.
+    for (id, app) in [("BBB2", "com.chrome.dev"), ("AAA1", "com.chrome.canary")] {
+        let swapped = air(json!({ "phones": [pixel(id, app)] }));
+        let e = phone::same(&swapped, &call, found.as_ref()).unwrap_err();
+        assert!(e.to_string().contains("start again"), "{e}");
+        assert!(!yes::covers(&call), "{id} {app}");
+    }
+    for other in ["", "Galaxy"] {
+        call["phone"] = json!(other);
+        assert!(!yes::covers(&call), "{other}");
+    }
+    call["phone"] = json!("Pixel 9");
+    call["engine"] = json!("ekyuma");
+    assert!(refusal(&call).is_some());
+    call["engine"] = json!("");
+    call["phone"] = json!("a; reboot");
+    assert!(refusal(&call).is_some());
+
+    // A computer whose program knows nothing of phones would open the page on itself.
+    let old = air(json!({ "lanes": [] }));
+    let why = phone::find(&old, &json!({ "phone": "Pixel 9" })).unwrap_err();
+    assert!(why.contains("needs an update"), "{why}");
+    assert_eq!(phone::find(&old, &start()), Ok(None));
+}
+
+#[test]
+fn a_list_gives_a_phones_id_only_when_its_name_is_not_enough() {
+    let of = |name: &str, id: &str| json!({ "name": name, "id": id, "browser": null });
+    let one = plain_list(&json!({ "phones": [of("Pixel 9", "AAA1"), of("Galaxy", "BBB2")] }));
+    assert!(!one.to_string().contains("AAA1"), "{one}");
+    let two = plain_list(&json!({ "phones": [of("Pixel 9", "AAA1"), of("Pixel 9", "BBB2")] }));
+    assert_eq!(two["phones"][1]["id"], "BBB2");
 }
