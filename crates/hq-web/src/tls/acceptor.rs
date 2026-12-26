@@ -459,7 +459,7 @@ fn status(code: axum::http::StatusCode) -> axum::response::Response {
 
 /// A server config on rustls' aws-lc provider, named here because the process links two and
 /// rustls panics when it must pick one.
-fn server_config(
+pub(super) fn server_config(
     resolver: Arc<dyn ResolvesServerCert>,
     alpn: Vec<Vec<u8>>,
 ) -> Result<Arc<ServerConfig>, TlsError> {

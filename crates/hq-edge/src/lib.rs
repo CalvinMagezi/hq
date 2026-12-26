@@ -40,6 +40,19 @@ pub use server::{Edge, Stats, StatsSnapshot};
 /// stream carrying the client's raw TLS bytes from the first byte, with no framing of our own.
 pub const EDGE_ALPN: &[u8] = b"hq/edge/1";
 
+/// Whether `name` can be the app part of `<app>-<device label>.<domain>`: lowercase letters,
+/// digits and single hyphens inside it, up to 32. The device applies the same rule to the apps it
+/// lists (`edge_apps` in its config).
+pub fn is_app_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+}
+
 /// How many leading bytes of a device's endpoint id make its DNS label. The full 32-byte id is 64
 /// hex characters, longer than the 63 a DNS label may have; 8 bytes give 16 characters and a
 /// space too large to grind for a collision (and the registry refuses a collision outright).

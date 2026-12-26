@@ -223,6 +223,56 @@ async fn a_tls_alpn_01_connection_passes_through_to_the_device() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_app_name_and_a_name_of_the_owners_own_reach_the_device() {
+    let key = SecretKey::generate();
+    let label = hq_edge::device_label(&key.public());
+    let app = format!("notes-{}", name_of(&key.public()));
+    let own = "site.example.org";
+    let rig = rig(&[key.public()], |config| {
+        config
+            .domains
+            .insert("Site.Example.Org".into(), label.clone());
+    })
+    .await;
+    let (acceptor, _) = tls_pair(&app, &[]);
+    let device = start_device(key, &rig.relay_url, rig.edge_id, Behavior::Greet, acceptor).await;
+
+    for name in [app.as_str(), own] {
+        let mut tcp = rig.connect().await;
+        tcp.write_all(&client_hello(name)).await.unwrap();
+        let mut first = [0u8; 1];
+        tokio::time::timeout(10 * SECOND, tcp.read_exact(&mut first))
+            .await
+            .unwrap_or_else(|_| panic!("{name} never reached the device"))
+            .unwrap();
+    }
+    assert_eq!(device.streams(), 2);
+
+    // A name shaped like an app of a device nobody registered, and a label under the own name.
+    let stranger = SecretKey::generate().public();
+    for name in [
+        format!("notes-{}", name_of(&stranger)),
+        format!("a--b-{}", name_of(&device.id())),
+        format!("www.{own}"),
+    ] {
+        let mut tcp = rig.connect().await;
+        tcp.write_all(&client_hello(&name)).await.unwrap();
+        let (got, _) = read_until_closed(&mut tcp, 3 * SECOND).await;
+        assert!(got.is_empty(), "{name} got {} bytes back", got.len());
+    }
+    assert_eq!(device.streams(), 2);
+
+    // Revoking the device ends its own name too.
+    assert!(revoke_device(&rig.list, &device.id()).unwrap());
+    tokio::time::sleep(2 * SECOND).await;
+    let mut tcp = rig.connect().await;
+    tcp.write_all(&client_hello(own)).await.unwrap();
+    let (got, _) = read_until_closed(&mut tcp, 3 * SECOND).await;
+    assert!(got.is_empty());
+    assert_eq!(device.streams(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_unregistered_or_foreign_name_is_closed_without_any_answer() {
     let (rig, device, _) = http_world(&[]).await;
     let stranger = SecretKey::generate().public();
