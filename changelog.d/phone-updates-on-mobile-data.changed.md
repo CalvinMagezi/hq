@@ -1,0 +1,1 @@
+**Your phone updates itself on mobile data too.** New versions now download on any connection except roaming, not only on Wi-Fi, so a phone that is out all day no longer falls behind. Each download is about 70 MB.

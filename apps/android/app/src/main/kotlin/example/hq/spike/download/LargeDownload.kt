@@ -109,6 +109,16 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
         }
     }
 
+    /**
+     * An app update HQ fetches by itself. The owner said these may use mobile data or a paid Wi-Fi, so nothing is asked; roaming
+     * still waits, and so does an owner who asks to be asked about every network. One they paused or cancelled stays that way.
+     */
+    @Synchronized fun requestByItself() {
+        if (flow.value is DlState.PausedOwner || flow.value is DlState.Cancelled) return
+        if (!env.askAnyNetwork()) consent = true
+        request()
+    }
+
     /** The ask's answer: Download · {size} is consent for this download only. */
     @Synchronized fun accept() {
         val ask = flow.value as? DlState.Asking ?: return

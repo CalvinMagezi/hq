@@ -531,7 +531,7 @@
     <string name="upd_back_allowed">Installs allowed, downloading the update.</string>
     <string name="upd_leave_page">You can leave this page. The download goes on. With the switch above on, the update installs once you have been out of HQ for 10 minutes.</string>
     <string name="upd_auto_title">Update by itself while I am away</string>
-    <string name="upd_auto_sub">Downloads on Wi-Fi and installs once you have been out of HQ for 10 minutes and nothing is running. Not more than once in 6 hours.</string>
+    <string name="upd_auto_sub">Downloads on Wi-Fi or mobile data (not while roaming) and installs once you have been out of HQ for 10 minutes and nothing is running. Not more than once in 6 hours.</string>
     <string name="upd_close_title">AgentHQ closes while it updates</string>
     <string name="upd_close_body">It stays shut for a few seconds. When the new version is ready a notice pops up: tap it to come back. What you typed is kept.</string>
     <string name="upd_close_go">Update now</string>

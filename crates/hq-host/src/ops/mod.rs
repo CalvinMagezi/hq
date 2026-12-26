@@ -9,6 +9,7 @@
 //! acts only on an id that is still on it. Nothing a caller sends becomes a command line, a unit
 //! name or a signal target on its own. Program names are the only thing said about a process.
 
+pub(crate) mod follow;
 mod power;
 mod procs;
 mod services;
@@ -33,6 +34,18 @@ pub(crate) enum Platform {
     Mac,
     Linux,
     Other,
+}
+
+impl Platform {
+    fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else if cfg!(target_os = "linux") {
+            Self::Linux
+        } else {
+            Self::Other
+        }
+    }
 }
 
 /// What a fixed command answered.
@@ -93,13 +106,7 @@ impl Env {
             .map_err(|e| error("workspace_unavailable", format!("no HQ folder: {e}")))?;
         let worktrees = root.join(crate::worktree::WORKTREES_DIR);
         Ok(Self {
-            platform: if cfg!(target_os = "macos") {
-                Platform::Mac
-            } else if cfg!(target_os = "linux") {
-                Platform::Linux
-            } else {
-                Platform::Other
-            },
+            platform: Platform::current(),
             home,
             user: std::env::var("USER").unwrap_or_default(),
             uid: nix::unistd::geteuid().as_raw(),
@@ -187,6 +194,30 @@ fn busy_refusal(env: &Env, even_if_busy: bool) -> Option<String> {
             env.busy
         )
     })
+}
+
+/// Brings the other HQ services on this computer onto the host's build ([`follow`]).
+pub(crate) fn follow_host(host: &follow::Host<'_>, dir: &Path) {
+    let Some(home) = crate::workspace::home_dir() else {
+        return;
+    };
+    let env = Env {
+        platform: Platform::current(),
+        home,
+        user: String::new(),
+        uid: nix::unistd::geteuid().as_raw(),
+        self_pid: std::process::id(),
+        worktrees: PathBuf::new(),
+        panes: Vec::new(),
+        busy: 0,
+    };
+    let machine = Real::for_services(&|| {});
+    for f in follow::follow(&env, &machine, host, dir) {
+        eprintln!(
+            "hq host: after the update, {}: {} {}",
+            f.service, f.did, f.why
+        );
+    }
 }
 
 /// The two host methods. An apply is refused on a locked-down host, like every act on the machine.

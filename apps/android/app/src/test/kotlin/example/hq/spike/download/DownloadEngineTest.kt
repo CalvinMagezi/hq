@@ -123,6 +123,23 @@ class LargeDownloadTest {
         assertTrue(env.counted.all { it.first })
     }
 
+    @Test fun anUpdateFetchedByItselfUsesMobileDataWithoutAsking() {
+        val env = Env(data).also { it.net = NetKind.Mobile }
+        val d = make(env)
+        d.requestByItself()
+        assertEquals(DlState.Done(data.size.toLong()), d.state.value)
+    }
+
+    @Test fun anUpdateFetchedByItselfStillWaitsOnRoamingAndForSomeoneWhoWantsToBeAsked() {
+        val roaming = make(Env(data).also { it.net = NetKind.Roaming })
+        roaming.requestByItself()
+        assertEquals(DlState.Asking(AskKind.Roaming, 0), roaming.state.value)
+        val asked = make(Env(data).also { it.net = NetKind.Mobile; it.any = true })
+        asked.requestByItself()
+        assertEquals(DlState.Asking(AskKind.Mobile, 0), asked.state.value)
+        assertEquals(0L, asked.kept())
+    }
+
     @Test fun notEnoughSpaceShowsHowMuchToFree() {
         val env = Env(data).also { it.free = 5_000_000 }
         val d = make(env)
