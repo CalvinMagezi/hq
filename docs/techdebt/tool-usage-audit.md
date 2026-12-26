@@ -14,4 +14,4 @@
 - `never_called` compares names verbatim, so retired aliases are not merged, and native-only tools
   are not in the catalogue it compares against.
 - A shell-enabled session on the same machine can run `hq audit`, which puts its counts in a prompt.
-- `tool_usage` has no retention.
+- `tool_usage` is kept for ever unless `usage_ledger.tool_call_days` is set.
