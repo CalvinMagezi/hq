@@ -23,6 +23,8 @@ use tokio::{
     task::JoinHandle,
 };
 
+mod chain;
+
 use crate::{
     EDGE_ALPN, LABEL_BYTES,
     config::{EdgeConfig, LimitsConfig},
@@ -65,6 +67,7 @@ pub struct Stats {
     ended_cancelled: AtomicU64,
     revoked_closed: AtomicU64,
     alias_no_leader: AtomicU64,
+    failed_over: AtomicU64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -93,6 +96,8 @@ pub struct StatsSnapshot {
     pub revoked_closed: u64,
     /// Closed because the hub alias had no leader with a live lease to go to.
     pub alias_no_leader: u64,
+    /// Connections for a name with several devices that went to one other than the first listed.
+    pub failed_over: u64,
 }
 
 fn inc(counter: &AtomicU64) {
@@ -117,6 +122,7 @@ impl Stats {
             ended_cancelled: get(&self.ended_cancelled),
             revoked_closed: get(&self.revoked_closed),
             alias_no_leader: get(&self.alias_no_leader),
+            failed_over: get(&self.failed_over),
         }
     }
 }
@@ -133,6 +139,8 @@ struct DeviceState {
     retired: Mutex<Vec<(Connection, std::time::Instant)>>,
     /// Whether the device answered the last time, so the log says when it stops and starts.
     link: Mutex<Link>,
+    /// Set while the device is not answering, to when it is next dialed (`chain`).
+    down: Mutex<Option<std::time::Instant>>,
 }
 
 impl DeviceState {
@@ -245,8 +253,8 @@ struct RelayRoute {
 
 struct Shared {
     domain_suffix: String,
-    /// The owner's own names and the device label each is sent to (`edge.domains`).
-    own_names: BTreeMap<String, String>,
+    /// The owner's own names and the device labels each is sent to, in order (`edge.domains`).
+    own_names: BTreeMap<String, Vec<String>>,
     registry: Arc<dyn Registry>,
     limits: LimitsConfig,
     pending: Arc<PendingLimiter>,
@@ -262,6 +270,8 @@ struct Shared {
 
 enum Route {
     Device(Registered),
+    /// A name of the owner's own that lists several devices, those still registered, in order.
+    Chain(Vec<Registered>),
     /// The hub alias: whichever registered device holds the lease.
     Alias,
     Relay,
@@ -553,6 +563,7 @@ impl Shared {
         match self.route(&hello.name) {
             Route::Relay => self.forward_to_relay(tcp, peer, hello.bytes).await,
             Route::Device(device) => self.forward_to_device(tcp, hello.bytes, device, None).await,
+            Route::Chain(devices) => self.forward_to_chain(tcp, hello.bytes, devices).await,
             Route::Alias => self.forward_to_leader(tcp, hello.bytes).await,
             Route::Unknown => inc(&self.stats.unknown_name),
         }
@@ -592,10 +603,15 @@ impl Shared {
         }
         // A name of the owner's own is still looked up in the registry, so revoking its device
         // ends it too.
-        if let Some(label) = self.own_names.get(name) {
-            return match self.registry.lookup(label) {
-                Some(device) => Route::Device(device),
-                None => Route::Unknown,
+        if let Some(labels) = self.own_names.get(name) {
+            let mut devices: Vec<Registered> = labels
+                .iter()
+                .filter_map(|label| self.registry.lookup(label))
+                .collect();
+            return match devices.len() {
+                0 => Route::Unknown,
+                1 => devices.pop().map_or(Route::Unknown, Route::Device),
+                _ => Route::Chain(devices),
             };
         }
         let Some(label) = name.strip_suffix(&self.domain_suffix) else {
@@ -628,6 +644,7 @@ impl Shared {
                     conn: tokio::sync::Mutex::new(None),
                     retired: Mutex::new(Vec::new()),
                     link: Mutex::new(Link::default()),
+                    down: Mutex::new(None),
                 })
             })
             .clone()
@@ -657,7 +674,7 @@ impl Shared {
         mut tcp: TcpStream,
         hello: Vec<u8>,
         device: Registered,
-        mut follow: Option<Follow>,
+        follow: Option<Follow>,
     ) {
         let state = self.device_state(&device.id);
         let Ok(_slot) = state.slots.clone().try_acquire_owned() else {
@@ -680,7 +697,21 @@ impl Shared {
             state.note_unreachable(&label);
             return;
         };
+        state.mark_up();
         state.note_reached(&label);
+        self.carry(tcp, send, recv, &state, &label, follow).await;
+    }
+
+    /// Pipes a client to the stream a device has answered on, until either ends.
+    async fn carry(
+        &self,
+        tcp: TcpStream,
+        send: SendStream,
+        recv: RecvStream,
+        state: &DeviceState,
+        label: &str,
+        mut follow: Option<Follow>,
+    ) {
         inc(&self.stats.forwarded);
         tracing::debug!(device = &label[..LOG_PREFIX], "forwarding a connection");
         let end = pipe(

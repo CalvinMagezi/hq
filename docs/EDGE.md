@@ -187,9 +187,55 @@ Things to know before you publish:
   connections at once (apps are served over HTTP/1.1). Raise `edge.limits` for more visitors.
 - **Quiet connections are closed** after two minutes, so a websocket needs to send pings.
 - **The computer has to be on.** A stopped app answers "not running"; a sleeping computer does not
-  answer at all.
+  answer at all. A name of your own can be served by more than one (below).
 - Certificate names are public (Certificate Transparency), so do not put anything private in an app
   name. Let's Encrypt limits how many certificates one domain gets in a week.
+
+## One name, several computers
+
+A name of your own can be served by a chain of computers, so the site stays up when one of them
+closes. It suits sites and apps that only hand out the same files to everybody: nothing keeps the
+computers' data in step, and nothing chooses a writer.
+
+1. Put the same app, the same version, on each computer and list the name under `domains` in each
+   one's `edge_apps`, with `step_aside: true`:
+
+   ```yaml
+   edge_apps:
+     domain: edge.example.com
+     agree_to_ca_terms: true
+     apps:
+       site:
+         port: 3000
+         domains: [example.org]
+         step_aside: true       # other computers serve this name too
+   ```
+
+2. On the forwarder, list every computer's label for the name, the one you prefer first, and
+   restart it:
+
+   ```yaml
+   edge:
+     domains:
+       example.org: ["0123456789abcdef", "fedcba9876543210"]
+   ```
+
+A visitor goes to the first computer listed that answers. The forwarder passes on to the next one
+when a computer cannot be reached within `failover_secs`, already has all its connections, or closes
+without a byte: it has no certificate yet, or `step_aside` is on and the app is not running. A
+computer that did not answer goes to the back of the line, is dialed again every four
+`failover_secs`, and takes its place back when it answers.
+
+- **Each computer gets its own certificate** and keeps its own key. The CA's check arrives like any
+  visitor and is passed along until it reaches the computer that asked. Let's Encrypt allows five
+  certificates a week for exactly the same name, so a chain is a few computers, never many (the
+  forwarder allows five).
+- **The first visitor after a computer goes away waits** about `failover_secs`. A visitor who was
+  in the middle of a page on that computer has to load it again.
+- **Keep the copies the same.** A page from a newer copy can ask for files an older one does not have.
+- `<app>-<label>.<domain>` names still reach their one computer, and only that one.
+- The forwarder is still one machine. If it stops, the name is unreachable however many computers
+  are listed.
 
 ## Limits
 
@@ -204,6 +250,7 @@ All defaults are in `edge.limits`; a connection that breaks a limit is closed, n
 | `bytes_per_second`, `burst_bytes` | 2 MiB, 1 MiB | A device's traffic, both directions together |
 | `idle_timeout_secs` | 120 | No bytes either way |
 | `dial_timeout_secs` | 10 | Setting up one forwarded connection: reaching the device, opening a stream, sending the ClientHello (also charged to the device's byte budget) and getting the first bytes of its answer, redialing included |
+| `failover_secs` | 4 | For a name listing several computers: how long one has to answer before the next is tried (the last one that may answer gets `dial_timeout_secs`) |
 | `reply_timeout_secs` | 3 | How long a connection the edge already holds gets to answer before it is replaced by a fresh one (at most half of `dial_timeout_secs` is used). A path that died, such as a phone that changed network, leaves the connection looking alive for far longer |
 | `max_relay_connections` | 128 | Concurrent connections to the co-hosted relay |
 

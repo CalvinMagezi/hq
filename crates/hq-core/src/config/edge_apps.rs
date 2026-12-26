@@ -54,6 +54,13 @@ pub struct EdgeApp {
     /// at the forwarder and be listed under `edge.domains` there.
     #[serde(default)]
     pub domains: Vec<String>,
+
+    /// Other computers serve this app's `domains` too (the forwarder lists several devices for
+    /// each). While the app here is not answering, a visitor to one of those names is closed
+    /// without a reply, so the forwarder tries the next computer instead of showing them an error
+    /// from this one. Off by default.
+    #[serde(default)]
+    pub step_aside: bool,
 }
 
 /// The settings once checked.
@@ -71,6 +78,7 @@ pub struct EdgeAppSettings {
     pub port: u16,
     /// Lowercased.
     pub domains: Vec<String>,
+    pub step_aside: bool,
 }
 
 impl EdgeAppsSettings {
@@ -212,6 +220,7 @@ impl HqConfig {
                 name: name.clone(),
                 port: app.port,
                 domains,
+                step_aside: app.step_aside,
             });
         }
         // The connector's own door answers its name; an app must not claim it too.

@@ -84,9 +84,16 @@ pub(super) struct Forwarder {
     pub label: String,
     pub edge_dir: tempfile::TempDir,
     pub device_dir: tempfile::TempDir,
+    /// The second computer a shared name lists, when there is one: its label and its folder.
+    pub second: Option<(String, tempfile::TempDir)>,
 }
 
 pub(super) async fn forwarder() -> Forwarder {
+    forwarder_sharing(None).await
+}
+
+/// A forwarder that sends `shared` to two registered devices, the first before the second.
+pub(super) async fn forwarder_sharing(shared: Option<&str>) -> Forwarder {
     let edge_dir = tempfile::tempdir().unwrap();
     let device_dir = tempfile::tempdir().unwrap();
 
@@ -103,6 +110,17 @@ pub(super) async fn forwarder() -> Forwarder {
         },
     )
     .unwrap();
+    let mut domains = std::collections::BTreeMap::new();
+    let second = shared.map(|name| {
+        let dir = tempfile::tempdir().unwrap();
+        let id = hq_bridge::key::load_or_create_key(&dir.path().join("bridge.key"))
+            .expect("the second device's key")
+            .public();
+        allow_device(&list, Registered { id, relay: None }).unwrap();
+        let chain = vec![device_label(&device_id), device_label(&id)];
+        domains.insert(name.to_string(), hq_edge::Devices::Chain(chain));
+        (device_label(&id), dir)
+    });
     let edge_key = load_or_create_key(&edge_dir.path().join("edge.key")).unwrap();
     let edge_id = edge_key.public();
     let registry = Arc::new(AllowlistFile::open(&list).unwrap());
@@ -125,6 +143,7 @@ pub(super) async fn forwarder() -> Forwarder {
             listen: "127.0.0.1:0".parse().unwrap(),
             dir: edge_dir.path().to_path_buf(),
             iroh_bind: "127.0.0.1:0".parse().unwrap(),
+            domains,
             ..EdgeConfig::default()
         },
         registry,
@@ -140,18 +159,29 @@ pub(super) async fn forwarder() -> Forwarder {
         label: device_label(&device_id),
         edge_dir,
         device_dir,
+        second,
     }
 }
 
 impl Forwarder {
     /// The device's bridge, registered with this edge, piping the edge's streams to `door`.
     pub async fn bridge(&self, door: hq_bridge::DoorTarget) -> Bridge {
+        self.bridge_of(&self.label, self.device_dir.path(), door)
+            .await
+    }
+
+    pub async fn bridge_of(
+        &self,
+        label: &str,
+        dir: &std::path::Path,
+        door: hq_bridge::DoorTarget,
+    ) -> Bridge {
         let db = Database::open_memory().unwrap();
-        let hostname = format!("{}.{DOMAIN}", self.label);
+        let hostname = format!("{label}.{DOMAIN}");
         peers::edge_set(&db, &self.edge_id, DOMAIN, &hostname, None).unwrap();
         Bridge::start_with_edge_door(
             BridgeConfig {
-                key: self.device_dir.path().join("bridge.key"),
+                key: dir.join("bridge.key"),
                 bind: vec!["127.0.0.1:0".parse().unwrap()],
                 relay: self.relay.clone(),
                 name: "phone".into(),
