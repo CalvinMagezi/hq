@@ -507,6 +507,59 @@ async fn a_device_cannot_exceed_its_connection_cap() {
     );
 }
 
+/// Holds `count` connections open for `hello`, and waits until the device has `streams` of them.
+async fn hold(
+    rig: &Rig,
+    device: &Device,
+    hello: &[u8],
+    count: usize,
+    streams: u64,
+) -> Vec<TcpStream> {
+    let mut open = Vec::new();
+    for _ in 0..count {
+        let mut tcp = rig.connect().await;
+        tcp.write_all(hello).await.unwrap();
+        open.push(tcp);
+    }
+    eventually(10 * SECOND, "the connections to reach the device", || {
+        device.streams() == streams
+    })
+    .await;
+    open
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn visitors_to_a_site_do_not_use_up_what_the_owner_reaches_the_device_by() {
+    let (rig, device, own) = raw_world(Behavior::Hold, |c| {
+        c.limits.max_connections_per_device = 2;
+    })
+    .await;
+    let site = client_hello(&format!("blog-{}", device.name()));
+    let _visitors = hold(&rig, &device, &site, 2, 2).await;
+
+    let mut extra = rig.connect().await;
+    extra.write_all(&site).await.unwrap();
+    assert!(read_until_closed(&mut extra, 3 * SECOND).await.0.is_empty());
+    assert_eq!(rig.edge.stats().device_busy, 1);
+
+    let _owner = hold(&rig, &device, &own, 1, 3).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_address_cannot_hold_every_connection_of_a_device() {
+    let (rig, device, hello) = raw_world(Behavior::Hold, |c| {
+        c.limits.max_connections_per_device = 4;
+    })
+    .await;
+    let _open = hold(&rig, &device, &hello, 3, 3).await;
+
+    let mut extra = rig.connect().await;
+    extra.write_all(&hello).await.unwrap();
+    assert!(read_until_closed(&mut extra, 3 * SECOND).await.0.is_empty());
+    assert_eq!(rig.edge.stats().device_busy, 1);
+    assert_eq!(device.streams(), 3);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn finished_connections_free_their_slot_for_the_next() {
     const CAP: usize = 2;

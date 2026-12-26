@@ -19,7 +19,7 @@ use iroh::{
 use tokio::{
     io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
-    sync::{Semaphore, watch},
+    sync::watch,
     task::JoinHandle,
 };
 
@@ -127,9 +127,33 @@ impl Stats {
     }
 }
 
-struct DeviceState {
-    slots: Arc<Semaphore>,
+/// What a device may take at once for one kind of name.
+struct Lane {
+    /// Forwarded connections, in all and from one source.
+    connections: Arc<PendingLimiter>,
     bucket: Arc<TokenBucket>,
+}
+
+impl Lane {
+    fn new(limits: &LimitsConfig) -> Self {
+        let all = limits.max_connections_per_device;
+        Self {
+            // One address never holds them all.
+            connections: PendingLimiter::new(all, all - all / 4),
+            bucket: Arc::new(TokenBucket::new(
+                limits.bytes_per_second,
+                limits.burst_bytes,
+            )),
+        }
+    }
+}
+
+struct DeviceState {
+    /// The device's own name and the hub alias, which its owner reaches it by.
+    own: Lane,
+    /// The names it serves to anybody (`edge.domains`, `<app>-<label>`). Counted apart, so that
+    /// visitors to a site cannot use up what the owner needs.
+    public: Lane,
     /// One QUIC connection per device, with a stream per forwarded connection. The lock also
     /// serializes dialing, so a burst of connections dials once.
     conn: tokio::sync::Mutex<Option<Connection>>,
@@ -270,6 +294,8 @@ struct Shared {
 
 enum Route {
     Device(Registered),
+    /// A site the device serves to anybody, by one of the names above.
+    Site(Registered),
     /// A name of the owner's own that lists several devices, those still registered, in order.
     Chain(Vec<Registered>),
     /// The hub alias: whichever registered device holds the lease.
@@ -562,9 +588,16 @@ impl Shared {
         };
         match self.route(&hello.name) {
             Route::Relay => self.forward_to_relay(tcp, peer, hello.bytes).await,
-            Route::Device(device) => self.forward_to_device(tcp, hello.bytes, device, None).await,
-            Route::Chain(devices) => self.forward_to_chain(tcp, hello.bytes, devices).await,
-            Route::Alias => self.forward_to_leader(tcp, hello.bytes).await,
+            Route::Device(device) => {
+                self.forward_to_device(tcp, peer, hello.bytes, device, false, None)
+                    .await
+            }
+            Route::Site(device) => {
+                self.forward_to_device(tcp, peer, hello.bytes, device, true, None)
+                    .await
+            }
+            Route::Chain(devices) => self.forward_to_chain(tcp, peer, hello.bytes, devices).await,
+            Route::Alias => self.forward_to_leader(tcp, peer, hello.bytes).await,
             Route::Unknown => inc(&self.stats.unknown_name),
         }
     }
@@ -610,7 +643,7 @@ impl Shared {
                 .collect();
             return match devices.len() {
                 0 => Route::Unknown,
-                1 => devices.pop().map_or(Route::Unknown, Route::Device),
+                1 => devices.pop().map_or(Route::Unknown, Route::Site),
                 _ => Route::Chain(devices),
             };
         }
@@ -619,12 +652,13 @@ impl Shared {
         };
         // `<app>-<device label>` is one app on a device. Which apps it has is the device's
         // business: it closes a name it does not serve.
-        let label = match label.rsplit_once('-') {
-            Some((app, device)) if is_app_name(app) => device,
-            _ => label,
+        let (label, site) = match label.rsplit_once('-') {
+            Some((app, device)) if is_app_name(app) => (device, true),
+            _ => (label, false),
         };
         let shaped = label.len() == LABEL_BYTES * 2 && label.bytes().all(|b| b.is_ascii_hexdigit());
         match shaped.then(|| self.registry.lookup(label)).flatten() {
+            Some(device) if site => Route::Site(device),
             Some(device) => Route::Device(device),
             None => Route::Unknown,
         }
@@ -636,11 +670,8 @@ impl Shared {
             .entry(*id)
             .or_insert_with(|| {
                 Arc::new(DeviceState {
-                    slots: Arc::new(Semaphore::new(self.limits.max_connections_per_device)),
-                    bucket: Arc::new(TokenBucket::new(
-                        self.limits.bytes_per_second,
-                        self.limits.burst_bytes,
-                    )),
+                    own: Lane::new(&self.limits),
+                    public: Lane::new(&self.limits),
                     conn: tokio::sync::Mutex::new(None),
                     retired: Mutex::new(Vec::new()),
                     link: Mutex::new(Link::default()),
@@ -652,7 +683,7 @@ impl Shared {
 
     /// The hub alias: the registered device that holds a live lease, and only while it does. The
     /// connection is cut when the seat moves or the lease runs out, so an old leader keeps nothing.
-    async fn forward_to_leader(&self, tcp: TcpStream, hello: Vec<u8>) {
+    async fn forward_to_leader(&self, tcp: TcpStream, peer: SocketAddr, hello: Vec<u8>) {
         let Some(hub) = &self.hub else { return };
         let (leader, follow) = hub.follow();
         let device = leader.and_then(|l| {
@@ -662,7 +693,7 @@ impl Shared {
         });
         match device {
             Some(device) => {
-                self.forward_to_device(tcp, hello, device, Some(follow))
+                self.forward_to_device(tcp, peer, hello, device, false, Some(follow))
                     .await
             }
             None => inc(&self.stats.alias_no_leader),
@@ -672,12 +703,15 @@ impl Shared {
     async fn forward_to_device(
         &self,
         mut tcp: TcpStream,
+        peer: SocketAddr,
         hello: Vec<u8>,
         device: Registered,
+        site: bool,
         follow: Option<Follow>,
     ) {
         let state = self.device_state(&device.id);
-        let Ok(_slot) = state.slots.clone().try_acquire_owned() else {
+        let lane = if site { &state.public } else { &state.own };
+        let Some(_slot) = lane.connections.try_enter(peer.ip()) else {
             inc(&self.stats.device_busy);
             return;
         };
@@ -685,7 +719,7 @@ impl Shared {
         // a device that grants no stream credit or never answers must not pin the slot and the
         // socket.
         let setup = async {
-            let reached = self.reach_device(&state, &device, &hello).await?;
+            let reached = self.reach_device(&state, lane, &device, &hello).await?;
             tcp.write_all(&reached.first).await?;
             Ok::<_, anyhow::Error>(reached)
         };
@@ -699,7 +733,7 @@ impl Shared {
         };
         state.mark_up();
         state.note_reached(&label);
-        self.carry(tcp, send, recv, &state, &label, follow).await;
+        self.carry(tcp, send, recv, lane, &label, follow).await;
     }
 
     /// Pipes a client to the stream a device has answered on, until either ends.
@@ -708,7 +742,7 @@ impl Shared {
         tcp: TcpStream,
         send: SendStream,
         recv: RecvStream,
-        state: &DeviceState,
+        lane: &Lane,
         label: &str,
         mut follow: Option<Follow>,
     ) {
@@ -719,7 +753,7 @@ impl Shared {
             (recv, send),
             PipeLimits {
                 idle: self.limits.idle_timeout(),
-                bucket: Some(state.bucket.clone()),
+                bucket: Some(lane.bucket.clone()),
             },
             async {
                 match follow.as_mut() {
@@ -790,12 +824,13 @@ impl Shared {
     async fn reach_device(
         &self,
         state: &DeviceState,
+        lane: &Lane,
         device: &Registered,
         hello: &[u8],
     ) -> Result<Reached> {
         if let Some(held) = state.live_connection().await {
             match self
-                .hello_and_reply(state, &held, hello, self.held_reply_wait())
+                .hello_and_reply(lane, &held, hello, self.held_reply_wait())
                 .await
             {
                 Ok(reached) => return Ok(reached),
@@ -811,7 +846,7 @@ impl Shared {
             }
         }
         let fresh = self.dial(state, device).await?;
-        self.hello_and_reply(state, &fresh, hello, self.limits.dial_timeout())
+        self.hello_and_reply(lane, &fresh, hello, self.limits.dial_timeout())
             .await
             .map_err(|Stale(e)| e)
     }
@@ -829,12 +864,12 @@ impl Shared {
     /// edge back is not a silent device.
     async fn hello_and_reply(
         &self,
-        state: &DeviceState,
+        lane: &Lane,
         conn: &Connection,
         hello: &[u8],
         wait: Duration,
     ) -> Result<Reached, Stale> {
-        state.bucket.take(hello.len()).await;
+        lane.bucket.take(hello.len()).await;
         let exchange = async {
             let (mut send, mut recv) = conn.open_bi().await.map_err(|e| Stale(e.into()))?;
             match send.write_all(hello).await {
@@ -862,7 +897,7 @@ impl Shared {
         let reached = tokio::time::timeout(wait, exchange)
             .await
             .map_err(|_| Stale(anyhow!("no answer within {wait:?}")))??;
-        state.bucket.take(reached.first.len()).await;
+        lane.bucket.take(reached.first.len()).await;
         Ok(reached)
     }
 
