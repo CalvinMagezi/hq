@@ -36,7 +36,7 @@ pub fn hold(conn: &Connection, topic: &TopicRow) -> Result<Option<Hold>> {
     if topic.kept_open {
         return Ok(Some(Hold::KeptOpen));
     }
-    if store::needs_owner(conn, topic)? {
+    if store::has_open_work(conn, topic)? {
         return Ok(Some(Hold::NeedsOwner));
     }
     if store::running(conn, topic)? {

@@ -310,9 +310,16 @@ pub(super) fn task_ids(conn: &Connection, topic: &TopicRow) -> Result<Vec<String
     Ok(ids)
 }
 
-/// Something of this topic waits on the owner: a blocked task, one ready for review, or an inbox
-/// item still open for one of its tasks.
+/// Something of this topic waits on the owner himself ([`super::open_work::owner_waits`]): what
+/// its "Needs you" mark means.
 pub fn needs_owner(conn: &Connection, topic: &TopicRow) -> Result<bool> {
+    let waiting = super::open_work::owner_waits(conn)?;
+    Ok(task_ids(conn, topic)?.iter().any(|t| waiting.contains(t)))
+}
+
+/// Something of this topic is unfinished, whoever it waits on: a blocked task, one ready for
+/// review, or an inbox item still open for one of its tasks. Such a topic does not settle.
+pub fn has_open_work(conn: &Connection, topic: &TopicRow) -> Result<bool> {
     let now = Utc::now().to_rfc3339();
     for task in task_ids(conn, topic)? {
         let waiting: bool = conn.query_row(
@@ -366,6 +373,11 @@ pub fn to_wire(conn: &Connection, topic: &TopicRow) -> Result<Topic> {
         message_count: message_count(conn, &topic.id)?,
         folded: is_folded(conn, &topic.id)?,
         needs_owner: needs_owner(conn, topic)?,
+        open_work: super::open_work::headline(
+            &task_ids(conn, topic)?,
+            &super::open_work::left(conn)?,
+            &super::open_work::owner_waits(conn)?,
+        ),
         running: running(conn, topic)?,
         line: super::summary::valid(conn, &topic.id)?
             .map(|s| s.line)

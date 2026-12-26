@@ -93,7 +93,6 @@ private fun Topics(all: List<Topic>, topics: TopicsUi, onOpen: (TopicRef) -> Uni
     Column(Modifier.fillMaxSize()) {
         TopicSearchField(query, R.string.topic_list_search, onChange = { query = it }, onClear = { query = "" })
         LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list) {
-            if (!searching) item(key = "about") { Note(stringResource(R.string.topic_list_about)) }
             if (shown.none) item(key = "none") { Note(stringResource(R.string.topic_list_none)) }
             group(R.string.topic_needs_you, shown.needs, now, onOpen)
             group(R.string.topic_list_unread, shown.unread, now, onOpen)
@@ -156,7 +155,8 @@ private fun TopicRow(topic: Topic, now: Instant, onOpen: (TopicRef) -> Unit) {
     val messages = pluralStringResource(R.plurals.topic_messages, topic.messageCount, topic.messageCount)
     val facts = if (topic.state == TopicState.Settled) stringResource(R.string.topic_search_settled, TopicWords.shortDate(topic.settledAt ?: topic.lastActivityAt), messages)
     else stringResource(R.string.topic_search_active, TopicWords.shortDate(topic.lastActivityAt), messages)
-    val stands = remember(topic.line) { TopicPages.stands(topic.line) }
+    // What is open now, from the task list, over what HQ wrote when it last read the topic.
+    val stands = topic.openWork?.let { openWorkLine(it) } ?: remember(topic.line) { TopicPages.stands(topic.line) }
     Column(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button) { onOpen(topic.ref) }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -169,7 +169,7 @@ private fun TopicRow(topic: Topic, now: Instant, onOpen: (TopicRef) -> Unit) {
             if (TopicListRules.isNew(topic, now)) NewMark()
         }
         if (stands != null) Text(stands, style = HqType.BodySm, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(stringResource(R.string.topic_search_hit, topic.tag, facts), style = HqType.Caption, color = Mts.InkMuted)
+        Text(facts, style = HqType.Caption, color = Mts.InkMuted)
     }
 }
 

@@ -6012,7 +6012,6 @@
     <string name="topic_list_search">Search topics</string>
     <string name="topic_list_recent">Recent</string>
     <string name="topic_list_settled">Settled</string>
-    <string name="topic_list_about">HQ sorts your chat into topics while you\'re away. Tap one to see where it stands and carry on.</string>
     <string name="topic_list_empty">No topics yet. HQ makes one when you\'ve talked about a subject for a while and then stepped away.</string>
     <string name="topic_list_none">No topic matches.</string>
     <string name="topic_list_unread">New answers</string>
@@ -6042,6 +6041,20 @@
         <item quantity="other">Read all %1$s messages so far</item>
     </plurals>
     <string name="topic_last_said">Last said</string>
+    <string name="topic_open_title">Still open</string>
+    <string name="topic_open_yours">Waiting on you</string>
+    <string name="topic_open_review">Ready to review</string>
+    <string name="topic_open_blocked">Stuck</string>
+    <string name="topic_open_blocked_on">Stuck, waiting for %1$s</string>
+    <string name="topic_open_line_review">To review: %1$s</string>
+    <string name="topic_open_line_blocked">Stuck: %1$s</string>
+    <string name="topic_open_line_more">%1$s (+%2$s more)</string>
+    <string name="topic_open_ask_review">Show me what is ready on %1$s</string>
+    <string name="topic_open_ask_blocked">What is blocking %1$s\?</string>
+    <plurals name="topic_open_rest">
+        <item quantity="one">%1$s more task</item>
+        <item quantity="other">%1$s more tasks</item>
+    </plurals>
     <string name="topic_starters_label">Ready to send</string>
     <string name="topic_card_offer">Carry on in %1$s\?</string>
     <string name="topic_card_offer_new">Start a topic: %1$s\?</string>

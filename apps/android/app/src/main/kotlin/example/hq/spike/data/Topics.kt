@@ -46,6 +46,8 @@ data class Topic(
     val chat: TopicChat? = null,
     /** One line of where it stands; null until HQ has written one, and from an HQ that does not send it. */
     val line: String? = null,
+    /** What is still blocked or in review, from HQ's own task list. */
+    val openWork: OpenWork? = null,
 ) {
     val id: String get() = ref.id
     val name: String get() = ref.name
@@ -69,6 +71,7 @@ data class Topic(
                 running = o.optBoolean("running", false),
                 chat = TopicChat.from(o.optJSONObject("chat")),
                 line = o.optStringOrNull("line"),
+                openWork = o.optJSONObject("open_work")?.let { OpenWork(it.optString("title"), it.optString("status"), it.optInt("count", 1)) },
             )
         }
 
@@ -142,7 +145,10 @@ data class TopicsView(val flat: Boolean, val rev: Long, val items: List<TopicIte
  */
 data class Placement(val topic: TopicRef?, val foldId: String?, val settled: Boolean, val threadId: String? = null, val itemId: String? = null)
 
-data class LinkedTask(val id: String, val displayId: String, val title: String, val status: String)
+data class LinkedTask(val id: String, val displayId: String, val title: String, val status: String, val needsOwner: Boolean = false, val waitingOn: String? = null)
+
+/** The one task to name for a topic and how many are left in all. */
+data class OpenWork(val title: String, val status: String, val count: Int)
 data class LinkedSession(val id: String, val name: String, val state: String)
 data class RelatedTopic(val topic: TopicRef, val kind: String, val score: Double)
 
@@ -263,7 +269,7 @@ object TopicsWire {
         val topic = Topic.from(o.optJSONObject("topic"))?.let { it.copy(chat = TopicChat.from(o.optJSONObject("chat"))) } ?: return null
         return TopicDetail(
             topic, o.optInt("stretches", 0),
-            o.optJSONArray("tasks").objectsLenient().map { LinkedTask(it.optString("id"), it.optString("display_id"), it.optString("title"), it.optString("status")) },
+            o.optJSONArray("tasks").objectsLenient().map { LinkedTask(it.optString("id"), it.optString("display_id"), it.optString("title"), it.optString("status"), it.optBoolean("needs_owner", false), it.optStringOrNull("waiting_on")) },
             o.optJSONArray("sessions").objectsLenient().map { LinkedSession(it.optString("id"), it.optString("name"), it.optString("state")) },
             o.optJSONArray("pull_requests").strings(),
             o.optJSONArray("related").objectsLenient().mapNotNull { r -> TopicRef.from(r.optJSONObject("topic"))?.let { RelatedTopic(it, r.optString("kind"), r.optDouble("score", 0.0)) } },

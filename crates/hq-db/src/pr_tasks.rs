@@ -34,6 +34,23 @@ pub fn open_pr_tasks(conn: &Connection, window_days: u32, limit: usize) -> Resul
     Ok(rows)
 }
 
+/// Whether a merge alone settles this task when no chat is following its pull request: it still
+/// waits for review, HQ wrote the link itself, and no commit on another branch came after it.
+pub fn merge_settles(conn: &Connection, task_id: &str, pr_url: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(
+           SELECT 1 FROM tasks t JOIN task_links l ON l.task_id = t.id
+           WHERE t.id = ?1 AND t.status = 'ready_for_review' AND t.archived_at IS NULL
+             AND l.kind = 'pr' AND l.direction = 'produced' AND l.ref = ?2
+             AND l.created_by IN ('hq-finish-record', 'hq-edge')
+             AND NOT EXISTS (SELECT 1 FROM task_links c
+               WHERE c.task_id = t.id AND c.kind = 'commit' AND c.direction = 'produced'
+                 AND c.id > l.id AND l.label LIKE 'branch %' AND c.label <> l.label))",
+        params![task_id, pr_url],
+        |r| r.get(0),
+    )?)
+}
+
 /// Tasks of an initiative that are not complete, and how many there are in all (archived ones
 /// excluded).
 pub fn initiative_progress(conn: &Connection, initiative: &str) -> Result<(i64, i64)> {

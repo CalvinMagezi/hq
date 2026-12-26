@@ -42,7 +42,7 @@ pub enum Now {
 }
 
 fn now_of(conn: &Connection, topic: &store::TopicRow) -> Result<Option<Now>> {
-    if store::needs_owner(conn, topic)? {
+    if store::has_open_work(conn, topic)? {
         return Ok(Some(Now::NeedsOwner));
     }
     let passed_on = match super::chat::thread_of(conn, &topic.id)? {

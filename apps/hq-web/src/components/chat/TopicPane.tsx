@@ -28,6 +28,7 @@ import { newestSaved } from './useTopicsFeed'
 import { loadMessages } from '~/lib/threadApi'
 import type { useChatOutbox } from './useChatOutbox'
 import type { useSharedConnection } from '~/lib/connection'
+import { TopicOpenWork } from './TopicOpenWork'
 import { TopicStands } from './TopicStands'
 import { TopicStarters } from './TopicStarters'
 import { showTopicChat } from '~/lib/chatsShown'
@@ -182,6 +183,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
                 ))}
               </div>
             )}
+            <TopicOpenWork tasks={d?.tasks ?? []} onSay={(text) => void chat.submit(text)} />
             <TopicStands summary={d?.summary} />
             {d?.notes && (
               <details className="hq-topic-notes">

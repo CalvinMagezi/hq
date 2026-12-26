@@ -60,12 +60,13 @@ fun TopicChatBar(topic: TopicRef, onBack: () -> Unit, onHistory: () -> Unit) {
     }
 }
 
-/** The top of a topic's own chat: where the topic stands, what was last said about it, the way to all of it, and what writing here does. [onRead] opens all of it, at a message when one is named. */
+/** The top of a topic's own chat: what is still open, where the topic stands, what was last said about it, the way to all of it, and what writing here does. [onRead] opens all of it, at a message when one is named. */
 @Composable
-fun TopicChatIntro(detail: TopicDetail?, blocks: BlockActions, onRead: (String?) -> Unit) {
+fun TopicChatIntro(detail: TopicDetail?, blocks: BlockActions, onSay: (String) -> Unit, onRead: (String?) -> Unit) {
     val said = detail?.topic?.messageCount ?: 0
     val recent = detail?.recent.orEmpty()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OpenWorkBox(detail?.tasks.orEmpty(), onSay)
         TopicStandsBox(detail, blocks)
         if (recent.isNotEmpty()) LastSaid(recent, onRead)
         // With the last words on screen, "History" in the bar is the way to the rest, and the box below speaks for itself.
@@ -113,9 +114,9 @@ fun TopicStarterRow(items: List<String>, onSay: (String) -> Unit, modifier: Modi
 /** A topic's chat with nothing written in it yet: the intro and the ready messages, over the box. */
 @Composable
 fun EmptyTopicChat(detail: TopicDetail?, blocks: BlockActions, onSay: (String) -> Unit, onRead: (String?) -> Unit) {
-    // The ready messages stay in reach beside the box; what is above them scrolls, and the end of it shows first.
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState(Int.MAX_VALUE))) { TopicChatIntro(detail, blocks, onRead) }
+    // It reads as a page from the top: what is open comes first. The ready messages stay in reach beside the box.
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { TopicChatIntro(detail, blocks, onSay, onRead) }
         detail?.starters?.takeIf { it.after == null && it.items.isNotEmpty() }?.let { TopicStarterRow(it.items, onSay) }
     }
 }
