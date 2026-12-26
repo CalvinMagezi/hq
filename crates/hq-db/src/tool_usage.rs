@@ -129,6 +129,29 @@ pub fn record_tool_call(
     )
 }
 
+/// The fewest days of calls that clearing may leave: the weekly digests, the scorecard and
+/// `hq audit` read this far back.
+pub const MIN_KEEP_DAYS: i64 = 90;
+
+/// Deletes calls older than `keep_days` days before `now` (never fewer than [`MIN_KEEP_DAYS`]) and
+/// returns how many went. The first and last call of each tool, caller and outcome are kept however
+/// old, so "has this ever been used", "when first" and "when last" answer as before.
+pub fn clear_old_calls(conn: &Connection, now: i64, keep_days: i64) -> Result<usize> {
+    let cutoff = now - keep_days.max(MIN_KEEP_DAYS) * 86_400;
+    Ok(conn.execute(
+        "DELETE FROM tool_usage WHERE timestamp < ?1 AND rowid NOT IN (
+           SELECT rid FROM (
+             SELECT rowid AS rid,
+               ROW_NUMBER() OVER (PARTITION BY tool_name, agent_name, success
+                                  ORDER BY timestamp, rowid) AS from_first,
+               ROW_NUMBER() OVER (PARTITION BY tool_name, agent_name, success
+                                  ORDER BY timestamp DESC, rowid DESC) AS from_last
+             FROM tool_usage)
+           WHERE from_first = 1 OR from_last = 1)",
+        params![cutoff],
+    )?)
+}
+
 /// Current Unix time in seconds.
 pub fn now_epoch() -> i64 {
     std::time::SystemTime::now()
@@ -147,6 +170,56 @@ mod tests {
         let dir = tempdir().unwrap();
         let db = Database::open(&dir.path().join("_data").join("vault.db")).unwrap();
         (dir, db)
+    }
+
+    #[test]
+    fn clearing_keeps_recent_calls_and_the_first_and_last_of_each_old_one() -> Result<()> {
+        let (_dir, db) = temp_db();
+        let now = 1_800_000_000;
+        let ago = |days: i64| now - days * 86_400;
+        db.with_conn(|conn| {
+            for (tool, days, success) in [
+                ("tool-a", 400, true),
+                ("tool-a", 300, true),
+                ("tool-a", 200, true),
+                ("tool-a", 250, false),
+                ("tool-a", 10, false),
+                ("tool-b", 300, true),
+                ("tool-b", 100, true),
+                ("tool-b", 1, true),
+            ] {
+                conn.execute(
+                    "INSERT INTO tool_usage (tool_name, agent_name, session_id, timestamp, success)
+                     VALUES (?1, 'hq', 's', ?2, ?3)",
+                    params![tool, ago(days), success],
+                )?;
+            }
+            // Asking for one day still leaves the floor's worth.
+            assert_eq!(clear_old_calls(conn, now, 1)?, 2);
+            let mut stmt = conn.prepare(
+                "SELECT tool_name, (?1 - timestamp) / 86400 FROM tool_usage
+                  ORDER BY tool_name, timestamp",
+            )?;
+            let left = stmt
+                .query_map(params![now], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let left: Vec<(&str, i64)> = left.iter().map(|(t, d)| (t.as_str(), *d)).collect();
+            // Gone: tool-a's middle success and tool-b's middle one. Its failures are both edges.
+            assert_eq!(
+                left,
+                [
+                    ("tool-a", 400),
+                    ("tool-a", 250),
+                    ("tool-a", 200),
+                    ("tool-a", 10),
+                    ("tool-b", 300),
+                    ("tool-b", 1),
+                ]
+            );
+            Ok(())
+        })
     }
 
     #[test]

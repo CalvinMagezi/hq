@@ -1,0 +1,1 @@
+**You can have HQ clear old tool-call records.** Set `usage_ledger.tool_call_days` (90 or more) and the daily upkeep deletes older rows, keeping the first and last use of each tool. It is off unless you set it, so nothing is deleted by updating.

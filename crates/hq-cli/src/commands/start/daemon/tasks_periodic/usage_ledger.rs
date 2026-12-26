@@ -4,6 +4,7 @@
 use anyhow::Result;
 use hq_core::config::HqConfig;
 use hq_db::Database;
+use hq_db::tool_usage::clear_old_calls;
 use hq_db::usage_ledger::rollup_and_prune;
 use hq_llm::reconcile::Verdict;
 use tracing::{info, warn};
@@ -20,6 +21,13 @@ pub async fn run_usage_ledger(db: &Database, config: &HqConfig) -> Result<()> {
             retain_days = retain,
             "usage ledger: folded old rows into daily totals"
         );
+    }
+    let keep = config.usage_ledger.tool_call_days;
+    if keep > 0 {
+        let cleared = db.with_conn(|conn| clear_old_calls(conn, now, keep))?;
+        if cleared > 0 {
+            info!(rows = cleared, "tool usage: cleared old call records");
+        }
     }
     let (dropped, unscoped) = (hq_agent::dropped_outcomes(), hq_llm::unscoped_calls());
     if dropped > 0 || unscoped > 0 {
