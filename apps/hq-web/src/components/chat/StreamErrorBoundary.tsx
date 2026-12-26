@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from 'react'
 import { RotateCw } from 'lucide-react'
+import { reportFault } from '~/lib/faults'
 import { t } from '~/strings'
 
 interface Props {
@@ -24,6 +25,7 @@ export class StreamErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: unknown) {
     console.error('StreamErrorBoundary: a chat message failed to render', error)
+    reportFault(error)
   }
 
   componentDidUpdate(prev: Props) {
