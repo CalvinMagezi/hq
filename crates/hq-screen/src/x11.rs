@@ -8,12 +8,13 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConnectionExt as _, CreateWindowAux, ImageFormat, ImageOrder, Window, WindowClass,
+    AtomEnum, ConnectionExt as _, CreateWindowAux, ImageFormat, ImageOrder, InputFocus, MapState,
+    Window, WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
-use crate::{Button, Display, Fail, Key, Modifier, Screen};
+use crate::{Button, Display, Fail, Key, Modifier, Screen, private};
 
 const KEY_PRESS: u8 = 2;
 const KEY_RELEASE: u8 = 3;
@@ -135,6 +136,47 @@ impl X11 {
             .xtest_fake_input(kind, detail, 0, self.root, clamp(x), clamp(y), 0)
             .map_err(failed)?;
         self.sync()
+    }
+
+    /// The app a window belongs to, and whether it or something in it has the keyboard. A window
+    /// manager's frame carries no name of its own: the app's window is inside it.
+    fn app_of(&self, window: Window, focus: Window, depth: u8) -> (Option<String>, bool) {
+        let class = self
+            .conn
+            .get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .and_then(|reply| {
+                // The instance name, then the class name, each ended by a zero byte.
+                let names: Vec<String> = reply
+                    .value
+                    .split(|b| *b == 0)
+                    .filter(|n| !n.is_empty())
+                    .map(|n| String::from_utf8_lossy(n).into_owned())
+                    .collect();
+                let private = names.iter().find(|n| private::is_private(n));
+                private.or(names.last()).cloned()
+            });
+        let mut found = (class, window == focus);
+        if depth == 0 {
+            return found;
+        }
+        let children = self
+            .conn
+            .query_tree(window)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|reply| reply.children)
+            .unwrap_or_default();
+        for child in children {
+            let (class, focused) = self.app_of(child, focus, depth - 1);
+            let private = class.as_deref().is_some_and(private::is_private);
+            if found.0.is_none() || private {
+                found.0 = class.or(found.0);
+            }
+            found.1 |= focused;
+        }
+        found
     }
 
     /// The keyboard as the server has it: first keycode, keysyms per keycode, keysyms.
@@ -300,6 +342,53 @@ fn key_keysym(key: Key) -> u32 {
 }
 
 impl Screen for X11 {
+    fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {
+        let tree = self
+            .conn
+            .query_tree(self.root)
+            .map_err(failed)?
+            .reply()
+            .map_err(failed)?;
+        let mut focus = self
+            .conn
+            .get_input_focus()
+            .map_err(failed)?
+            .reply()
+            .map_err(failed)?
+            .focus;
+        // "Wherever the pointer is", which a bare X server starts with.
+        if focus == u32::from(InputFocus::POINTER_ROOT) {
+            let pointed = self.conn.query_pointer(self.root).map_err(failed)?;
+            focus = pointed.reply().map_err(failed)?.child;
+        }
+        let mut windows = Vec::new();
+        // The server lists them back to front. One that closes while it is asked about is left out.
+        for window in tree.children.into_iter().rev() {
+            let attributes = self.conn.get_window_attributes(window).map_err(failed)?;
+            let geometry = self.conn.get_geometry(window).map_err(failed)?;
+            let (Ok(attributes), Ok(geometry)) = (attributes.reply(), geometry.reply()) else {
+                continue;
+            };
+            if attributes.map_state != MapState::VIEWABLE
+                || attributes.class == WindowClass::INPUT_ONLY
+            {
+                continue;
+            }
+            let (app, focused) = self.app_of(window, focus, 3);
+            let edge = u32::from(geometry.border_width) * 2;
+            windows.push(private::Window {
+                app: app.unwrap_or_default(),
+                x: i32::from(geometry.x),
+                y: i32::from(geometry.y),
+                width: u32::from(geometry.width) + edge,
+                height: u32::from(geometry.height) + edge,
+                solid: !attributes.override_redirect,
+                focused,
+            });
+        }
+        Ok(windows)
+    }
+
     fn can_copy(&self) -> bool {
         true
     }

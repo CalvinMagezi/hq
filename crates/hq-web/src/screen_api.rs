@@ -31,8 +31,8 @@ const ACT_PARAMS: &[&str] = &["display", "actions"];
 
 /// What goes to the host for one look or act: the computer's own screen, or a phone plugged into
 /// it when the page names one. These routes are the owner's, which the host is told (a phone lets
-/// them into every app, a computer does not count them as HQ's), except while HQ is at a screen:
-/// it could be HQ looking through this page.
+/// them into every app, a computer does not count their steps as HQ's and shows them its password
+/// apps), except while HQ is at a screen: it could be HQ looking through this page.
 fn route(body: &Value, act: bool, hq_driving: bool) -> (&'static str, Value) {
     let keys = if act { ACT_PARAMS } else { LOOK_PARAMS };
     let mut params = only(body, keys);
@@ -49,9 +49,7 @@ fn route(body: &Value, act: bool, hq_driving: bool) -> (&'static str, Value) {
     if !phone.is_empty() {
         params["phone"] = json!(phone);
     }
-    if act || !phone.is_empty() {
-        params["owner"] = json!(!hq_driving);
-    }
+    params["owner"] = json!(!hq_driving);
     (method, params)
 }
 
@@ -269,6 +267,10 @@ mod tests {
         );
         let (_, while_hq_drives) = route(&json!({"phone": "R58AB12"}), false, true);
         assert_eq!(while_hq_drives["owner"], json!(false));
+        // A computer's picture too: password apps are blacked out of any that is not the owner's.
+        let (method, params) = route(&json!({"owner": true}), false, false);
+        assert_eq!((method, params), ("screen.look", json!({"owner": true})));
+        assert_eq!(route(&json!({}), false, true).1["owner"], json!(false));
     }
 
     #[test]

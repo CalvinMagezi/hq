@@ -24,6 +24,7 @@ mod live;
 mod phone;
 mod phone_ui;
 mod picture;
+mod private;
 mod run;
 mod takeover;
 mod unlock;
@@ -113,6 +114,11 @@ pub(crate) trait Screen {
     }
     fn can_copy(&self) -> bool {
         false
+    }
+    /// The windows on the screen, front to back, for keeping HQ out of password apps
+    /// ([`private`]). A screen that cannot say lists none.
+    fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {
+        Ok(Vec::new())
     }
     /// The lock of this computer, where HQ can open it with a stored password.
     fn lock(&mut self) -> Option<&'static dyn unlock::Lock> {
