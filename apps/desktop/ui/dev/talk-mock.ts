@@ -12,7 +12,7 @@ const ready: Status = {
   thinks: { is: 'with', model: 'gemma4:e4b' },
   hub: 'ready',
   going: false,
-  choices: { voice: 0, ears: 'nemotron', listening: 'auto' },
+  choices: { voice: 0, ears: 'nemotron', listening: 'auto', lend: false },
   usual: { answers: 50, half_within: 1140, most_within: 2210 },
 }
 const first: Status = {
@@ -63,6 +63,7 @@ startPage({
   fetch: async () => {},
   stopFetching: async () => {},
   choose: async () => {},
+  lend: async () => {},
   begin: async () => {},
   act: async () => true,
   forget: async () => {},

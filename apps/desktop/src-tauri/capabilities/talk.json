@@ -6,6 +6,7 @@
     "allow-talk-fetch",
     "allow-talk-stop-fetching",
     "allow-talk-choose",
+    "allow-talk-lend",
     "allow-talk-begin",
     "allow-talk-act",
     "allow-talk-forget",

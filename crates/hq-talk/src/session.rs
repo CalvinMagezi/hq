@@ -27,6 +27,11 @@ use tokio::time::{Instant, sleep_until, timeout};
 pub trait FrontModel: Send + Sync {
     /// Writes an answer to `messages`, a little at a time.
     async fn write(&self, messages: Vec<Message>) -> Result<BoxStream<'static, Result<String>>>;
+
+    /// Gets ready to answer, so the first answer of a talk is not a slow one.
+    async fn warm(&self, _known: &str) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// HQ's own side of the talk: its record, what it knows, and the work it takes on. There is nothing

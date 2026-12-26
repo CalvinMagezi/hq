@@ -4,9 +4,13 @@
 
 use crate::{Bridge, DoorTarget, ForwardListener, ForwardOptions, Services, run_forward};
 use anyhow::{Context, Result, anyhow, bail};
-use hq_core::config::{BridgeServicesConfig, DoorTarget as ConfigTarget, SHARED_MODEL_SERVICE};
+use hq_core::config::{
+    BridgeServicesConfig, DoorTarget as ConfigTarget, SHARED_MODEL_SERVICE, TALK_MODEL_SERVICE,
+    TALK_MODEL_SOCKET,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
+use std::path::Path;
 use tokio::task::JoinHandle;
 
 /// The services in `bridge.services`, checked, or `None` when there are none. A service may not
@@ -39,25 +43,48 @@ pub fn services_from_config(
     if let Some(target) = shared {
         let target = door_target(target, "bridge.share_model", ws_port)?;
         out.insert(SHARED_MODEL_SERVICE.to_string(), target);
-        let mut also = BTreeSet::new();
-        for id in config.configured_hubs() {
-            match id.to_ascii_lowercase().parse::<iroh::EndpointId>() {
-                Ok(id) => {
-                    also.insert(id);
-                }
-                Err(_) => tracing::warn!(
-                    peer = %id,
-                    "bridge.share_model: a web forward's peer is not a machine id; it is not counted as a hub"
-                ),
-            }
-        }
-        hubs_only.insert(SHARED_MODEL_SERVICE.to_string(), also);
+        hubs_only.insert(SHARED_MODEL_SERVICE.to_string(), hubs_by_hand(config));
     }
     Ok(Some(Services {
         peers,
         hubs_only,
         ..Services::new(out)
     }))
+}
+
+/// Hubs named in the config rather than set up by pairing.
+fn hubs_by_hand(config: &BridgeServicesConfig) -> BTreeSet<iroh::EndpointId> {
+    let mut hubs = BTreeSet::new();
+    for id in config.configured_hubs() {
+        match id.to_ascii_lowercase().parse::<iroh::EndpointId>() {
+            Ok(id) => {
+                hubs.insert(id);
+            }
+            Err(_) => tracing::warn!(
+                peer = %id,
+                "a web forward's peer is not a machine id; it is not counted as a hub"
+            ),
+        }
+    }
+    hubs
+}
+
+/// Lets this machine's hubs, and nobody else, ask for its quick model during a talk. The desktop
+/// app answers on [`TALK_MODEL_SOCKET`] in `bridge_dir`, and only while the owner has that switched
+/// on; without it the service has nothing behind it and every ask is refused.
+pub fn offer_talk_model(
+    services: Option<Services>,
+    bridge_dir: &Path,
+    config: &BridgeServicesConfig,
+) -> Services {
+    let mut services = services.unwrap_or_else(|| Services::new(BTreeMap::new()));
+    let name = TALK_MODEL_SERVICE.to_string();
+    if !services.targets.contains_key(&name) {
+        let socket = DoorTarget::Unix(bridge_dir.join(TALK_MODEL_SOCKET));
+        services.targets.insert(name.clone(), socket);
+        services.hubs_only.insert(name, hubs_by_hand(config));
+    }
+    services
 }
 
 fn door_target(target: ConfigTarget, what: &str, ws_port: u16) -> Result<DoorTarget> {
@@ -162,6 +189,15 @@ mod tests {
                 .collect(),
             ..BridgeServicesConfig::default()
         }
+    }
+
+    #[test]
+    fn the_quick_model_is_offered_to_hubs_alone_and_through_the_app_s_own_socket() {
+        let config = BridgeServicesConfig::default();
+        let services = offer_talk_model(None, Path::new("/hq/bridge"), &config);
+        let target = DoorTarget::Unix("/hq/bridge/talk-model.sock".into());
+        assert_eq!(services.targets.get(TALK_MODEL_SERVICE), Some(&target));
+        assert!(services.hubs_only.contains_key(TALK_MODEL_SERVICE));
     }
 
     #[test]

@@ -159,17 +159,6 @@ impl Ollama {
         }
         Ok(answer)
     }
-
-    /// Loads the model and has it read the rules, so the first answer of a talk is not a slow one.
-    pub async fn warm(&self, known: &str) -> Result<()> {
-        let messages = [
-            front::told(known, &[], &[]),
-            Message::new(front::Role::User, "Hello."),
-        ];
-        let answer = self.ask(&self.body(&messages, 1)).await?;
-        answer.bytes().await?;
-        Ok(())
-    }
 }
 
 #[derive(Deserialize)]
@@ -247,6 +236,17 @@ impl FrontModel for Ollama {
             }
         })
         .boxed())
+    }
+
+    /// Loads the model and has it read the rules, so the first answer of a talk is not a slow one.
+    async fn warm(&self, known: &str) -> Result<()> {
+        let messages = [
+            front::told(known, &[], &[]),
+            Message::new(front::Role::User, "Hello."),
+        ];
+        let answer = self.ask(&self.body(&messages, 1)).await?;
+        answer.bytes().await?;
+        Ok(())
     }
 }
 

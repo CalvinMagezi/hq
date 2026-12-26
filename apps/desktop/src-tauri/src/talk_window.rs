@@ -153,6 +153,16 @@ pub async fn talk_choose(
     talks.choose(voice, ears, listening).map_err(shown)
 }
 
+/// Lets talks on the owner's phone think with this Mac's model, or stops it.
+#[tauri::command]
+pub async fn talk_lend(
+    talks: State<'_, Arc<Talks>>,
+    desktop: State<'_, Arc<Desktop>>,
+    on: bool,
+) -> Reply<()> {
+    talks.lend(&desktop, on).map_err(shown)
+}
+
 /// Opens the microphone and begins. An error is one of the reasons the page has words for.
 #[tauri::command]
 pub async fn talk_begin(

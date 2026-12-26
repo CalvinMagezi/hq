@@ -16,7 +16,9 @@ use crate::bridge::{Dialer, Live, LiveGuard, refused};
 use crate::services::{ForwardListener, ForwardOptions, run_forward};
 use crate::setup::{read_msg, write_msg};
 use anyhow::{Context, Result, bail};
-use hq_core::config::{SHARED_MODEL_SERVICE, SHARED_MODELS_FILE, SharedBackend};
+use hq_core::config::{
+    SHARED_MODEL_SERVICE, SHARED_MODELS_FILE, SharedBackend, TALK_MODEL_SERVICE, TALK_SOCKET_SUFFIX,
+};
 use hq_db::{Database, bridge_setup as rows};
 use iroh::{
     EndpointId,
@@ -340,6 +342,74 @@ pub fn spawn_shared_forwards(dialer: Dialer, bridge_dir: PathBuf) -> JoinHandle<
             changes.wait(HUB_FALLBACK).await;
         }
     })
+}
+
+/// The hub's side of talks: a socket to the quick model of every machine it set up, for the web
+/// server to open one connection on per talk. A machine that does not lend refuses the stream, so
+/// there is nothing to announce, and nothing leaves until a talk begins.
+pub fn spawn_talk_forwards(dialer: Dialer, bridge_dir: PathBuf) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut open = OpenTalks(HashMap::new());
+        let mut changes = dialer.db().changes();
+        loop {
+            let db = dialer.db().clone();
+            if let Ok(Ok(rows)) = tokio::task::spawn_blocking(move || rows::list(&db)).await {
+                let wanted: Vec<(String, PathBuf)> = rows
+                    .into_iter()
+                    .filter(|s| !s.is_hub())
+                    .map(|s| {
+                        let socket = format!("{}{TALK_SOCKET_SUFFIX}", s.peer_name);
+                        (s.peer_id, bridge_dir.join(socket))
+                    })
+                    .collect();
+                open.reconcile(&dialer, &wanted);
+            }
+            changes.wait(HUB_FALLBACK).await;
+        }
+    })
+}
+
+/// The sockets of [`spawn_talk_forwards`], by machine. They go with its task.
+struct OpenTalks(HashMap<String, (PathBuf, JoinHandle<()>)>);
+
+impl Drop for OpenTalks {
+    fn drop(&mut self) {
+        for (socket, task) in self.0.values() {
+            task.abort();
+            let _ = std::fs::remove_file(socket);
+        }
+    }
+}
+
+impl OpenTalks {
+    fn reconcile(&mut self, dialer: &Dialer, wanted: &[(String, PathBuf)]) {
+        self.0.retain(|peer, (socket, task)| {
+            let keep = wanted.iter().any(|(p, s)| p == peer && s == socket) && !task.is_finished();
+            if !keep {
+                task.abort();
+                let _ = std::fs::remove_file(socket);
+            }
+            keep
+        });
+        for (peer, socket) in wanted {
+            if self.0.contains_key(peer) {
+                continue;
+            }
+            match listen(socket) {
+                Ok(listener) => {
+                    let task = tokio::spawn(run_forward(
+                        dialer.clone(),
+                        peer.clone(),
+                        TALK_MODEL_SERVICE.to_string(),
+                        listener,
+                        ForwardOptions::default(),
+                    ));
+                    self.0.insert(peer.clone(), (socket.clone(), task));
+                }
+                Err(e) => tracing::debug!(socket = %socket.display(), "bridge talk forward: {e:#}"),
+            }
+        }
+    }
 }
 
 /// The forwards the hub opened for lent models. Dropped with its task (the bridge stops), it

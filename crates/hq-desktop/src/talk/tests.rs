@@ -98,3 +98,25 @@ fn its_key_and_menu_id_are_its_own() {
         .any(|i| i.accelerator == MENU_ACCELERATOR || i.id == MENU_ID);
     assert!(!taken);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_model_is_lent_only_while_the_door_is_open() {
+    use hq_talk::loan::{Borrowed, No, NotLent};
+    use tokio::net::UnixStream;
+    let dir = tempfile::tempdir().unwrap();
+    let talks = talks(dir.path());
+    assert!(!talks.choices().lend, "off until the owner turns it on");
+    let bridge = dir.path().join("bridge");
+    let socket = bridge.join(hq_core::config::TALK_MODEL_SOCKET);
+    // Nothing answers on this port, so there is no model to lend, and it says so.
+    let open = lend::open(talks.clone(), &bridge, "127.0.0.1:1".into()).unwrap();
+    let ask = Borrowed::open(UnixStream::connect(&socket).await.unwrap()).await;
+    assert!(matches!(ask.err(), Some(NotLent::No(No::NoModel))));
+    let (say, _going) = unbounded_channel();
+    talks.now.lock().unwrap().going = Some(say);
+    let ask = Borrowed::open(UnixStream::connect(&socket).await.unwrap()).await;
+    assert!(matches!(ask.err(), Some(NotLent::No(No::Busy))));
+    drop(open);
+    assert!(UnixStream::connect(&socket).await.is_err());
+}

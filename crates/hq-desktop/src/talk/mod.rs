@@ -7,6 +7,7 @@
 //! button in the talk window, and the microphone is closed again when the talk ends.
 
 pub mod desk;
+mod lend;
 pub mod model;
 pub mod parts;
 pub mod voice;
@@ -14,7 +15,7 @@ pub mod voice;
 use crate::Desktop;
 use crate::window_place::Rect;
 use desk::{HubDesk, NoDesk};
-use hq_talk::session::{self, Input, Setup};
+use hq_talk::session::{self, FrontModel, Input, Setup};
 pub use hq_talk::session::{Act, Shown};
 use hq_talk::timing::Timing;
 pub use hq_talk::wire::{EarsKind, Listening};
@@ -73,6 +74,8 @@ pub struct Choices {
     pub listening: Listening,
     /// A model of the person's own choice, by Ollama's name for it.
     pub model: Option<String>,
+    /// The owner's phone may think with this computer's model while it is in a talk.
+    pub lend: bool,
     /// Every wait of a talk. There is no screen for it: it is changed in the file.
     pub timing: Timing,
 }
@@ -84,6 +87,7 @@ impl Default for Choices {
             ears: EarsKind::default(),
             listening: Listening::default(),
             model: None,
+            lend: false,
             timing: Timing::default(),
         }
     }
@@ -184,6 +188,8 @@ pub struct Talks {
     now: Mutex<Now>,
     /// Whether a talk is going on, for whoever waits for its end.
     on: watch::Sender<bool>,
+    /// Open while the model may be lent.
+    lending: Mutex<Option<lend::Lending>>,
 }
 
 fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> T {
@@ -214,6 +220,7 @@ impl Talks {
             sink,
             now: Mutex::default(),
             on: watch::Sender::new(false),
+            lending: Mutex::default(),
         }
     }
 
@@ -248,6 +255,47 @@ impl Talks {
             let _ = going.send(Input::Act(Act::Listening { how }));
         }
         Ok(())
+    }
+
+    /// Lets talks on the owner's phone think with this computer's model, or stops that at once,
+    /// also for a talk that is going on. Kept for the next time the app opens.
+    pub fn lend(self: &Arc<Self>, desktop: &Desktop, on: bool) -> std::io::Result<()> {
+        let next = Choices {
+            lend: on,
+            ..self.choices()
+        };
+        if on {
+            self.open_door(desktop)?;
+        }
+        write(&self.dir.join("choices.json"), &next)?;
+        self.choices.lock().unwrap().lend = on;
+        if !on {
+            self.lending.lock().unwrap().take();
+        }
+        Ok(())
+    }
+
+    /// Opens the door again after the app was closed, if the owner had it open.
+    pub fn lend_as_before(self: &Arc<Self>, desktop: &Desktop) {
+        if self.choices().lend
+            && let Err(e) = self.open_door(desktop)
+        {
+            tracing::warn!("this computer's model is not lent to talks: {e}");
+        }
+    }
+
+    fn open_door(self: &Arc<Self>, desktop: &Desktop) -> std::io::Result<()> {
+        let mut lending = self.lending.lock().unwrap();
+        if lending.is_none() {
+            let server = desktop.pairing.model_server();
+            let dir = desktop.pairing.bridge_dir();
+            *lending = Some(lend::open(self.clone(), &dir, server)?);
+        }
+        Ok(())
+    }
+
+    fn going(&self) -> bool {
+        self.now.lock().unwrap().going.is_some()
     }
 
     fn left(&self, ears: EarsKind) -> u64 {

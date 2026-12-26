@@ -163,6 +163,7 @@ fn main() {
             .join("desktop"),
     ));
     let talks = talk_window::talks(&hq_core::config::HqConfig::hq_dir().join("desktop"));
+    let talks_for_setup = talks.clone();
     let updater = open_updater(&desktop);
     let updater_for_setup = updater.clone();
     let for_setup = desktop.clone();
@@ -212,6 +213,8 @@ fn main() {
                 }
             });
             let launch = for_setup.clone();
+            let (lender, lends) = (talks_for_setup.clone(), for_setup.clone());
+            tauri::async_runtime::spawn(async move { lender.lend_as_before(&lends) });
             let renamed = for_setup.clone();
             let renamed_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {

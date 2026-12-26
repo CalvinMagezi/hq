@@ -23,7 +23,7 @@ export interface Status {
   thinks: { is: 'with'; model: string } | { is: 'no_model'; get: string } | { is: 'no_server' }
   hub: 'ready' | 'sign_in' | 'away'
   going: boolean
-  choices: { voice: number; ears: Ears; listening: Listening }
+  choices: { voice: number; ears: Ears; listening: Listening; lend: boolean }
   usual: { answers: number; half_within: number; most_within: number } | null
 }
 
@@ -61,6 +61,8 @@ export interface Backend {
   fetch(): Promise<void>
   stopFetching(): Promise<void>
   choose(voice: number, ears: Ears, listening: Listening): Promise<void>
+  /** Lets talks on the phone think with this computer's model. */
+  lend(on: boolean): Promise<void>
   begin(): Promise<void>
   act(act: Act): Promise<boolean>
   forget(): Promise<void>

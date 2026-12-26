@@ -93,6 +93,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::talk_window::talk_fetch,
         crate::talk_window::talk_stop_fetching,
         crate::talk_window::talk_choose,
+        crate::talk_window::talk_lend,
         crate::talk_window::talk_begin,
         crate::talk_window::talk_act,
         crate::talk_window::talk_forget,

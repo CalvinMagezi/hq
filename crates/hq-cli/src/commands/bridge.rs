@@ -385,7 +385,12 @@ fn bridge_services(
             .entry(name.to_string())
             .or_insert_with(|| addr.to_string().into());
     }
-    hq_bridge::services_from_config(&bridge, config.ws_port)
+    let services = hq_bridge::services_from_config(&bridge, config.ws_port)?;
+    if role != Some(Role::Machine) {
+        return Ok(services);
+    }
+    let dir = HqConfig::hq_dir().join(BRIDGE_SUBDIR);
+    Ok(Some(hq_bridge::offer_talk_model(services, &dir, &bridge)))
 }
 
 /// The host gate's address when the hub can use it through the bridge: on loopback, and admitting

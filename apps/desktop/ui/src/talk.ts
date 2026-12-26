@@ -9,6 +9,7 @@ const app: Backend = {
   fetch: () => invoke('talk_fetch'),
   stopFetching: () => invoke('talk_stop_fetching'),
   choose: (voice, ears, listening) => invoke('talk_choose', { voice, ears, listening }),
+  lend: (on) => invoke('talk_lend', { on }),
   begin: () => invoke('talk_begin'),
   act: (act) => invoke('talk_act', { act }),
   forget: () => invoke('talk_forget'),

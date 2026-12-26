@@ -67,6 +67,7 @@ const COMMANDS: &[&str] = &[
     "talk_fetch",
     "talk_stop_fetching",
     "talk_choose",
+    "talk_lend",
     "talk_begin",
     "talk_act",
     "talk_forget",

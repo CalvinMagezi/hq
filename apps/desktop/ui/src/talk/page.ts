@@ -6,6 +6,10 @@ import { apply, newTalk, percent, seconds, size, type Job, type Talk } from './s
 import type { Backend, Ears, Ended, Have, Listening, NoTalk, Push, Shown, Status } from './types'
 
 const VOICES: [number, StringKey][] = [[0, 'talk_voice_one'], [5, 'talk_voice_two']]
+const LENDS: [boolean, StringKey][] = [
+  [false, 'talk_lend_off'],
+  [true, 'talk_lend_on'],
+]
 const SOUNDS: [Listening, StringKey][] = [
   ['auto', 'talk_sound_auto'],
   ['earbuds', 'talk_sound_earbuds'],
@@ -106,6 +110,11 @@ export function startPage(app: Backend) {
     return guarded(() => app.choose(next.voice, next.ears, next.listening))
   }
 
+  async function lend(on: boolean) {
+    await guarded(() => app.lend(on))
+    await look()
+  }
+
   async function begin() {
     talk = newTalk()
     draw()
@@ -183,7 +192,10 @@ export function startPage(app: Backend) {
             false,
           )
     const hub = { ready: 'talk_need_hq_here', sign_in: 'talk_need_hq_sign_in', away: 'talk_need_hq_away' } as const
-    return [el('h2', 'a-label', t('talk_need_title')), parts(s), model, need(t('talk_need_hq'), t(hub[s.hub]), s.hub === 'ready')]
+    const out = [el('h2', 'a-label', t('talk_need_title')), parts(s), model, need(t('talk_need_hq'), t(hub[s.hub]), s.hub === 'ready')]
+    // The phone needs only the model of this computer, so this does not wait for the rest.
+    if (thinks.is === 'with') out.push(lending(s))
+    return out
   }
 
   function choice<T>(title: string, of: [T, StringKey][], now: T, pick: (value: T) => void, note = ''): HTMLElement {
@@ -201,11 +213,14 @@ export function startPage(app: Backend) {
     return box
   }
 
+  const lending = (s: Status) => choice(t('talk_lend'), LENDS, s.choices.lend, (on) => void lend(on), t('talk_lend_note'))
+
   function choices(s: Status): HTMLElement[] {
     const { voice, listening } = s.choices
     const out = [
       choice(t('talk_voice'), VOICES, voice, (v) => void choose({ voice: v })),
       choice(t('talk_sound'), SOUNDS, listening, (v) => void choose({ listening: v }), t('talk_sound_note')),
+      lending(s),
     ]
     const usual = s.usual
     if (usual) out.push(el('p', 'talk-note', t('talk_usual', { half: seconds(usual.half_within), most: seconds(usual.most_within) })))
