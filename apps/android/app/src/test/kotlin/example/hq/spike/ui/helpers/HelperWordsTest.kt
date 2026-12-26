@@ -304,6 +304,13 @@ class HelperWordsTest {
         val offline = HelperWords.card(w, row(agent = "unknown", reachable = false, alive = null, host = "laptop", detail = error), null, now)
         assertEquals("This phone has no key to reach your laptop yet", offline.line)
         assertEquals("HQ cannot reach your mac-mini right now", HelperWords.card(w, row(agent = "unknown", reachable = false, alive = null), null, now).line)
+        // A lost key has a way out, pairing the computer again, and an ordinary outage does not.
+        assertTrue(offline.noKey)
+        assertFalse(HelperWords.card(w, row(agent = "unknown", reachable = false, alive = null), null, now).noKey)
+        val phone = HqClient.HelperHost("local", reachable = false, error = null)
+        assertEquals("laptop", HelperWords.pairAgain(listOf(phone, HqClient.HelperHost("laptop", reachable = false, error = error))))
+        assertNull(HelperWords.pairAgain(listOf(phone, HqClient.HelperHost("laptop", reachable = false, error = "connection refused"))))
+        assertNull(HelperWords.pairAgain(null))
     }
 
     @Test fun withOnlyThisPhoneListedTheSheetSaysToPairAComputer() {
