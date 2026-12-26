@@ -10,8 +10,12 @@
 
 use std::cell::Cell;
 use std::future::Future;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::OnceLock;
 use std::task::{Context, Poll};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 thread_local! {
     static GUARDED: Cell<u32> = const { Cell::new(0) };
@@ -42,6 +46,52 @@ fn is_reader_gone(said: &str) -> bool {
     said.starts_with("failed printing to stdout") && said.contains("Broken pipe")
 }
 
+/// Where panics are written down, and the build that says so. Set by [`record_to`].
+static RECORD: OnceLock<(PathBuf, String)> = OnceLock::new();
+
+/// A record this large is left as it is: whoever reads it takes it away, so it only grows this far
+/// when nobody does, and a process that panics in a loop must not fill the disk.
+const MAX_RECORD_BYTES: u64 = 64 * 1024;
+
+/// From now on every panic of this process adds a line to `path`: the Unix time, `build` and the
+/// place in the code (`file:line`), tab separated. Never the message, which may quote what was
+/// being worked on. HQ reads the file to notice its own bugs (`hq_tools::kept::release`).
+pub fn record_to(path: PathBuf, build: &str) {
+    let _ = RECORD.set((path, build.to_string()));
+}
+
+/// `crates/x/src/a.rs:12` for our own code, `crate-1.2/src/a.rs:12` for a dependency, whose path
+/// on the machine that built HQ says nothing and may name a person.
+fn place(file: &str, line: u32) -> String {
+    let file = file.replace('\\', "/");
+    let short = match file.split_once("/registry/src/") {
+        Some((_, rest)) => rest.split_once('/').map_or(rest, |(_, inside)| inside),
+        None => match file.find("crates/") {
+            Some(at) => &file[at..],
+            None if file.starts_with('/') => file.rsplit('/').next().unwrap_or(&file),
+            None => &file,
+        },
+    };
+    format!("{short}:{line}")
+}
+
+fn write_down(path: &Path, build: &str, place: &str) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() >= MAX_RECORD_BYTES) {
+        return;
+    }
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        // One write, so two processes never mix their lines. A failure is not worth a second panic.
+        let _ = f.write_all(format!("{at}\t{build}\t{place}\n").as_bytes());
+    }
+}
+
 /// Makes a panic outside a guarded scope end the process, after the usual message. Called once,
 /// first thing in `main`.
 pub fn end_the_process_unless_guarded() {
@@ -53,6 +103,9 @@ pub fn end_the_process_unless_guarded() {
             std::process::exit(READER_GONE_EXIT);
         }
         report(info);
+        if let (Some((path, build)), Some(at)) = (RECORD.get(), info.location()) {
+            write_down(path, build, &place(at.file(), at.line()));
+        }
         // `try_with`: a thread that is already going away has no guard.
         if GUARDED.try_with(Cell::get).unwrap_or(0) == 0 {
             std::process::abort();
@@ -118,6 +171,32 @@ mod tests {
         let gone = tokio::spawn(guarded_task(async { panic!("on purpose") })).await;
         assert!(gone.unwrap_err().is_panic());
         assert_eq!(depth(), 0);
+    }
+
+    #[test]
+    fn a_panic_is_written_as_a_place_and_the_record_stops_growing() {
+        assert_eq!(
+            place("/home/alice/hq/crates/hq-web/src/ws/mod.rs", 7),
+            "crates/hq-web/src/ws/mod.rs:7"
+        );
+        assert_eq!(
+            place(
+                "/home/alice/.cargo/registry/src/index-1/serde-1.0.0/src/a.rs",
+                3
+            ),
+            "serde-1.0.0/src/a.rs:3"
+        );
+        assert_eq!(place("/opt/somewhere/a.rs", 1), "a.rs:1");
+        assert_eq!(place("crates/hq-db/src/a.rs", 2), "crates/hq-db/src/a.rs:2");
+        let path = std::env::temp_dir().join(format!("hq-panics-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        write_down(&path, "main.1", "a.rs:1");
+        let line = std::fs::read_to_string(&path).unwrap();
+        assert!(line.ends_with("\tmain.1\ta.rs:1\n"), "{line:?}");
+        std::fs::write(&path, vec![b'x'; MAX_RECORD_BYTES as usize]).unwrap();
+        write_down(&path, "main.1", "a.rs:1");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), MAX_RECORD_BYTES);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

@@ -177,6 +177,10 @@ pub const HOST_SILENT_SOURCE: &str = "host_silent";
 /// plain ids, never a path, and it is shown on the owner's devices only. It counts against the nudge
 /// budget. It offers `host_clean`, which asks once before anything is removed.
 pub const HOST_DISK_SOURCE: &str = "host_disk";
+/// Source of what HQ noticed about itself: a bug or a slowdown since an update, or a disk that is
+/// filling up. It names places in HQ and computers, and it is shown on the owner's devices only. It
+/// counts against the nudge budget.
+pub const SELF_WATCH_SOURCE: &str = "self_watch";
 /// Source of the morning, midday and evening briefs. Task titles are in the stored brief, so they
 /// are shown on the owner's devices only. They keep their own daily cap and back-off
 /// (`hq_core::briefs`), so they are not in the shared nudge budget: a quiet day's brief can never
@@ -189,6 +193,7 @@ pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     HOST_BEHIND_SOURCE,
     HOST_SILENT_SOURCE,
     HOST_DISK_SOURCE,
+    SELF_WATCH_SOURCE,
     DESK_WAIT_SOURCE,
     SUITE_REFRESH_SOURCE,
     VAULT_HEALTH_SOURCE,
@@ -364,6 +369,7 @@ mod tests {
             HOST_BEHIND_SOURCE,
             HOST_SILENT_SOURCE,
             HOST_DISK_SOURCE,
+            SELF_WATCH_SOURCE,
             LANE_QUOTA_SOURCE,
             DESK_WAIT_SOURCE,
             RULE_SUGGESTION_SOURCE,
