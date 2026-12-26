@@ -22,10 +22,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod desk_arm;
+mod options;
 mod pane_token;
 mod params;
 mod reload;
 mod wait;
+pub use options::McpUrlFix;
 use params::*;
 
 const SOCKET_FILE: &str = "host.sock";
@@ -138,6 +140,8 @@ pub struct Server {
     handoff: Arc<AtomicBool>,
     /// The file `host.reload` becomes; without it the method is refused.
     reload: Option<PathBuf>,
+    /// Corrects the address HQ hands an agent for calling back, on the machine that knows.
+    mcp_url_fix: Option<McpUrlFix>,
     /// A new build waiting to be confirmed: `serve` starts the clock on it.
     probation: bool,
     /// The highest hub term seen on an order (see `term_fence`).
@@ -244,6 +248,7 @@ impl Server {
             probation: false,
             handoff: Arc::new(AtomicBool::new(false)),
             reload: None,
+            mcp_url_fix: None,
             fence: Arc::new(hq_lease::TermFence::open(
                 dir.join(crate::term_fence::TERM_FILE),
             )?),
@@ -257,48 +262,6 @@ impl Server {
             restart: self.restart.clone(),
             handoff: self.handoff.clone(),
         }
-    }
-
-    /// Opens the Chrome bridge socket so the Agent HQ extension can connect and `browser.*` works.
-    /// Only the machine's own `hq host serve` calls it, never the desktop app's terminal host: Chrome
-    /// has one bridge, and it belongs to the host HQ asks. A failure is reported and the host carries
-    /// on without it.
-    pub fn with_chrome_bridge(self) -> Self {
-        if let Err(e) = crate::browser::start() {
-            eprintln!("hq host: Chrome bridge not started: {e}");
-        }
-        self
-    }
-
-    /// Lets HQ ask this host to update itself (`host.update_check`, `host.update_apply`,
-    /// `host.update_confirm`). Without it those methods answer `update_unavailable`.
-    /// `probation` is true when the build now running was just swapped in and is waiting for
-    /// HQ's confirmation (see [`crate::update::on_boot`]).
-    pub fn with_updates(mut self, support: crate::update::Support, probation: bool) -> Self {
-        self.updates = Some(Arc::new(crate::update::State::new(support)));
-        self.probation = probation;
-        self
-    }
-
-    /// Records why this host cannot update itself, so `host.update_*` and `host.status` say why
-    /// and what would fix it, instead of a bare refusal.
-    pub fn with_updates_off(mut self, off: crate::update::Off) -> Self {
-        self.updates_off = Some(Arc::new(off));
-        self
-    }
-
-    /// Makes `host.hold_awake` count: HQ's asks to stay awake for a job go into `book`, which the
-    /// host's assertion thread reads. Without it the method answers that it is not honoured.
-    pub fn with_awake(mut self, book: Arc<crate::AwakeBook>) -> Self {
-        self.awake = Some(book);
-        self
-    }
-
-    /// Lets `host.reload` move the running terminals to `exe`, the file this host was started
-    /// from. Only for a caller of [`Server::serve_until_replaced`].
-    pub fn with_reload(mut self, exe: PathBuf) -> Self {
-        self.reload = Some(exe);
-        self
     }
 
     /// Accepts connections until stopped, then stops the agents.
@@ -398,6 +361,7 @@ impl Server {
             fence: self.fence.clone(),
             stop_after_reply: Cell::new(false),
             reload: self.reload.clone(),
+            mcp_url_fix: self.mcp_url_fix,
             reload_after_reply: Cell::new(false),
             restart_after_reply: Cell::new(false),
         };
@@ -487,6 +451,7 @@ struct Conn {
     fence: Arc<hq_lease::TermFence>,
     stop_after_reply: Cell<bool>,
     reload: Option<PathBuf>,
+    mcp_url_fix: Option<McpUrlFix>,
     reload_after_reply: Cell<bool>,
     restart_after_reply: Cell<bool>,
 }
@@ -1120,7 +1085,7 @@ impl Conn {
                 spec.model = p.model;
                 spec.meta = crate::spawn_params::clean_meta(p.meta).map_err(host_err)?;
                 spec.mcp = p.mcp.map(|m| McpEndpoint {
-                    url: m.url,
+                    url: self.mcp_url(m.url),
                     token: m.token,
                 });
                 Ok(info_json(&host.spawn(spec).map_err(host_err)?))
@@ -1139,7 +1104,8 @@ impl Conn {
             }
             "agent.mcp_config" => {
                 let p: McpConfigParams = parse(params)?;
-                done(host.write_mcp_config(&p.name, &p.agent, &p.url, &p.token))
+                let url = self.mcp_url(p.url);
+                done(host.write_mcp_config(&p.name, &p.agent, &url, &p.token))
             }
             "agent.hook_flags" => {
                 let p: HookFlagsParams = parse(params)?;
@@ -1216,7 +1182,7 @@ impl Conn {
                 let p: ResumeParams = parse(params)?;
                 let env = p.env.into_iter().collect();
                 let mcp = p.mcp.map(|m| McpEndpoint {
-                    url: m.url,
+                    url: self.mcp_url(m.url),
                     token: m.token,
                 });
                 let resumed = host.resume_with(&p.name, env, mcp);
