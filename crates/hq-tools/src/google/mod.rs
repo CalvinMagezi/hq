@@ -118,6 +118,14 @@ impl Call {
     fn care(&self) -> Care {
         care::of(self)
     }
+
+    fn needs(&self) -> Access {
+        match self.care() {
+            Care::Look => Access::Read,
+            Care::Private => Access::Change,
+            Care::Ask => Access::Act,
+        }
+    }
 }
 
 fn wants_help(args: &Value) -> bool {
@@ -127,6 +135,19 @@ fn wants_help(args: &Value) -> bool {
 /// Whether the owner is asked first. A call that cannot be read counts as one to ask about.
 pub fn needs_owner(args: &Value) -> bool {
     !wants_help(args) && Call::parse(args).map_or(true, |c| c.care() == Care::Ask)
+}
+
+/// Whether a call changes nothing, at Google or in the vault.
+pub fn only_looks(args: &Value) -> bool {
+    wants_help(args)
+        || Call::parse(args)
+            .is_ok_and(|c| c.care() == Care::Look && c.file.is_empty() && c.save_as.is_empty())
+}
+
+/// The sign-in a call uses and how far it goes with it. `None` when it uses none, or cannot run.
+pub(crate) fn wants(lockbox: &Lockbox, args: &Value) -> Option<(hq_lockbox::Meta, Access)> {
+    let call = Call::parse(args).ok().filter(|_| !wants_help(args))?;
+    Some((pick(lockbox, &call.account).ok()?, call.needs()))
 }
 
 /// Whether a call reaches somebody else, and whether it deletes for good: what `skip_permissions`
@@ -464,7 +485,7 @@ impl GoogleTool {
         };
 
         let item = pick(lockbox, &call.account)?;
-        let access = if looks { Access::Read } else { Access::Change };
+        let access = call.needs();
         let open = || {
             self.door
                 .open(lockbox, args, &item, access, &call.method, asked)

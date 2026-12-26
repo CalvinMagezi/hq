@@ -155,6 +155,51 @@ fn a_permission_ends_when_it_said_it_would() {
     assert!(b.grants().unwrap().is_empty());
 }
 
+/// A level holds up to where the owner set it, and Off holds nothing.
+#[test]
+fn a_level_opens_as_far_as_it_goes_and_off_opens_nothing() {
+    let r = rig();
+    let b = &r.lockbox;
+    b.put(&new_key("acme"), &value(VALUE), false).unwrap();
+    let all = [Access::Read, Access::Change, Access::Act];
+    for (level, opens) in [
+        (Access::Off, 0),
+        (Access::Read, 1),
+        (Access::Change, 2),
+        (Access::Act, 3),
+    ] {
+        b.allow(agent(), "acme", level, None).unwrap();
+        for (i, wanted) in all.into_iter().enumerate() {
+            let ok = b.open("acme", &agent(), wanted, "x").is_ok();
+            assert_eq!(ok, i < opens, "{level:?} {wanted:?}");
+            assert_eq!(b.may(&agent(), "acme", wanted).unwrap(), ok);
+        }
+        assert_eq!(b.grants().unwrap().len(), 1, "a new level replaces the old");
+    }
+}
+
+/// What is said of all helpers holds for each, until one kind has a line of its own.
+#[test]
+fn a_helper_goes_by_its_own_line_and_then_by_the_one_for_all_helpers() {
+    let r = rig();
+    let b = &r.lockbox;
+    b.put(&new_key("acme"), &value(VALUE), false).unwrap();
+    let helper = Who::Helper("claude helpers on air".into());
+    let open = |who: &Who| b.open("acme", who, Access::Read, "x").is_ok();
+    assert!(!open(&helper));
+    b.allow(Who::Helpers, "acme", Access::Read, None).unwrap();
+    assert!(open(&helper));
+    assert!(!open(&agent()), "an outside agent is no helper");
+    b.allow(helper.clone(), "acme", Access::Off, None).unwrap();
+    assert!(!open(&helper));
+    assert!(open(&Who::Helper("codex helpers on air".into())));
+    // Kept under the name a permission from a card always had, and taken back by it.
+    let kept = Who::Agent("claude helpers on air".into());
+    assert!(b.grants().unwrap().iter().any(|g| g.who == kept));
+    assert!(b.disallow(&kept, "acme").unwrap());
+    assert!(open(&helper));
+}
+
 /// Someone who can write files but has no key cannot give themselves a permission.
 #[test]
 fn a_forged_list_of_permissions_gives_nothing() {

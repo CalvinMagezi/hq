@@ -1,6 +1,6 @@
 //! The owner's screen of the Lockbox (`docs/security/LOCKBOX.md`): what is in it, what used it,
-//! putting an item in, taking one out, switching one off, and opening it again after Stop
-//! everything.
+//! putting an item in, taking one out, switching one off, how far each caller goes with each item, and
+//! opening it again after Stop everything.
 //!
 //! Owner-only, like `secrets_api`: every route refuses an API key and an instance with no web
 //! sign-in. No answer carries a value. Nothing in the tools, the agent or the MCP gateway names
@@ -15,7 +15,8 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use hq_lockbox::{Lockbox, LockboxError, Who};
+use hq_lockbox::{Access, Kind, Lockbox, LockboxError, Who};
+use hq_tools::lockbox::door::levels;
 use hq_tools::secret_intake::LockboxTarget;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,6 +37,7 @@ pub(crate) fn routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/lockbox/items/{name}", delete(remove))
         .route("/api/lockbox/items/{name}/on", post(set_on))
         .route("/api/lockbox/shut", post(set_shut))
+        .route("/api/lockbox/permissions", post(set_level))
         .route("/api/lockbox/permissions/remove", post(disallow))
 }
 
@@ -60,10 +62,16 @@ async fn owner(
     credential: Owner,
     f: impl FnOnce(&Lockbox) -> hq_lockbox::Result<Value> + Send + 'static,
 ) -> Response {
+    let db = state.db.clone();
     if let Some(refused) = require_owner(state, headers, credential.as_ref().map(|e| &e.0)).await {
         return refused;
     }
-    let done = tokio::task::spawn_blocking(move || f(&*hq_lockbox::installed()?)).await;
+    let done = tokio::task::spawn_blocking(move || {
+        let mut out = f(&*hq_lockbox::installed()?)?;
+        add_callers(&db, &mut out);
+        hq_lockbox::Result::Ok(out)
+    })
+    .await;
     match done {
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err(e)) => api_error(e).into_response(),
@@ -84,6 +92,109 @@ pub(crate) fn picture(b: &Lockbox) -> Value {
     })
 }
 
+/// Everybody the owner can set a level for, for the same answer.
+pub(crate) fn add_callers(db: &hq_db::Database, picture: &mut Value) {
+    match levels::callers(db) {
+        Ok(callers) => picture["callers"] = json!(callers),
+        Err(e) => tracing::warn!(error = %e, "lockbox: who is connected could not be read"),
+    }
+}
+
+/// How far one caller goes, as the owner picked it on a sheet.
+#[derive(Clone, Deserialize)]
+pub(crate) struct Chosen {
+    who: Who,
+    access: Access,
+}
+
+/// The picks, checked against who is connected now: a level for a name nobody has would wait for
+/// whoever takes that name.
+pub(crate) fn checked(db: &hq_db::Database, chosen: &[Chosen]) -> hq_lockbox::Result<()> {
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    let callers = levels::callers(db).map_err(|e| LockboxError::Invalid(e.to_string()))?;
+    for c in chosen {
+        let Some(caller) = callers.iter().find(|k| k.who == c.who) else {
+            return Err(LockboxError::Invalid(format!(
+                "{} is not connected to HQ any more",
+                c.who
+            )));
+        };
+        if c.access > caller.max {
+            return Err(LockboxError::Invalid(format!(
+                "{} can go no further than \"{}\"",
+                caller.name,
+                levels::word(caller.max)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Writes the picks for one item.
+pub(crate) fn give(b: &Lockbox, item: &str, chosen: &[Chosen]) -> hq_lockbox::Result<()> {
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    if b.meta(item)?.kind == Kind::WebsiteLogin {
+        return Err(LockboxError::Invalid(
+            "a website login is never given to an agent: HQ signs in for it and asks you".into(),
+        ));
+    }
+    for c in chosen {
+        if c.who == Who::Helpers {
+            // What a card once gave one kind of helper would go before what the owner says of all.
+            for g in b.grants()? {
+                if g.item == item && levels::is_one_kind_of_helper(&g.who) {
+                    b.disallow(&g.who, item)?;
+                }
+            }
+        }
+        b.allow(c.who.clone(), item, c.access, None)?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct LevelBody {
+    who: Who,
+    access: Access,
+    /// None for every tool and key there is.
+    #[serde(default)]
+    item: Option<String>,
+}
+
+async fn set_level(
+    State(state): State<Arc<WsState>>,
+    headers: HeaderMap,
+    who: Owner,
+    Json(body): Json<LevelBody>,
+) -> Response {
+    let db = state.db.clone();
+    owner(&state, &headers, who, move |b| {
+        let chosen = [Chosen {
+            who: body.who,
+            access: body.access,
+        }];
+        checked(&db, &chosen)?;
+        let items: Vec<String> = match body.item {
+            Some(item) => vec![item],
+            None => b
+                .list()
+                .into_iter()
+                .filter(|m| m.kind != Kind::WebsiteLogin)
+                .map(|m| m.name)
+                .collect(),
+        };
+        for item in &items {
+            give(b, item, &chosen)?;
+        }
+        Ok(picture(b))
+    })
+    .await
+}
+
 async fn show(State(state): State<Arc<WsState>>, headers: HeaderMap, who: Owner) -> Response {
     owner(&state, &headers, who, |b| Ok(picture(b))).await
 }
@@ -99,6 +210,9 @@ struct PutBody {
     values: Values,
     #[serde(default)]
     replace: bool,
+    /// How far each caller may go with it.
+    #[serde(default)]
+    agents: Vec<Chosen>,
 }
 
 /// What the owner typed, wiped when the request is over.
@@ -120,10 +234,12 @@ async fn put(
     body: String,
 ) -> Response {
     let body = Zeroizing::new(body);
+    let db = state.db.clone();
     owner(&state, &headers, who, move |b| {
         let bad = |m: &str| LockboxError::Invalid(m.into());
         let body: PutBody =
             serde_json::from_str(&body).map_err(|_| bad("this form was not understood"))?;
+        checked(&db, &body.agents)?;
         let send_as = hq_lockbox::SendAs::parse(&body.send_as)?;
         let mut values = Vec::new();
         for (field, label) in send_as.fields() {
@@ -142,6 +258,7 @@ async fn put(
             more: Vec::new(),
         }
         .store(b, &values)?;
+        give(b, body.name.trim(), &body.agents)?;
         Ok(picture(b))
     })
     .await
@@ -244,6 +361,8 @@ async fn disallow(
 }
 
 #[cfg(all(test, unix))]
+mod level_tests;
+#[cfg(all(test, unix))]
 mod request_tests;
 #[cfg(all(test, unix))]
-mod tests;
+pub(crate) mod tests;

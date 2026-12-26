@@ -4,7 +4,8 @@
 //! over MCP (a coding helper, an outside agent with its own key, a claude.ai connection, a program on
 //! another of the owner's devices) is named from what the gateway proved, never from what the call
 //! says, and needs the owner's permission for each item. The first use files one card; the owner's
-//! signed yes becomes a permission that lasts until they take it back in Settings.
+//! signed yes becomes a permission that lasts until they take it back in Settings. The owner can also say
+//! ahead of time how far each caller goes with each item (`levels`); what they said there wins.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use anyhow::{Context as _, Result, bail};
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::actors::{self, Kind};
 use hq_db::{Database, approval_requests, value_items};
-use hq_lockbox::{Access, Lockbox, Meta, Opened, Who};
+use hq_lockbox::{Access, Lockbox, LockboxError, Meta, Opened, Who};
 use serde_json::Value;
 use value_items::RequestState;
 
@@ -39,6 +40,14 @@ const KEY_MARK_CHARS: usize = 12;
 pub const NOT_FROM_HERE: &str = "Not done: from here only looking runs. Sending, sharing, \
     deleting and other changes to the owner's accounts are done by HQ in the owner's chat, which asks \
     them first. Say in your report what should be done.";
+
+/// Set by the gateway on a call whose tool this caller has only through a level the owner gave it: an item
+/// without one is then no business of its own, and nobody is asked.
+pub const BY_LEVEL_ARG: &str = "_hq_by_level";
+
+pub(crate) fn by_level(args: &Value) -> bool {
+    args.get(BY_LEVEL_ARG) == Some(&Value::Bool(true))
+}
 
 /// The way a call came in.
 #[derive(Clone)]
@@ -68,13 +77,27 @@ impl Door {
             return Ok(lockbox.open(&item.name, &Who::Hq, access, what)?);
         };
         let who = caller(db, args.get(actors::ACTOR_ARG).and_then(Value::as_str))?;
+        let level = lockbox.standing(&who, &item.name)?.map(|g| g.access);
+        if level.is_none() && by_level(args) {
+            return Err(LockboxError::NotFound(item.name.clone()).into());
+        }
         if approved {
+            if let Some(level) = level.filter(|l| *l < access || *l == Access::Off) {
+                bail!(levels::too_far(&who, item, level));
+            }
             return Ok(lockbox.open_approved(&item.name, &who, what)?);
+        }
+        // A level to act is leave to ask each time, never leave to do it.
+        if access == Access::Act {
+            bail!(NOT_FROM_HERE);
         }
         let deadline = tokio::time::Instant::now() + WAIT;
         loop {
             match ask(db, lockbox, &who, item, access)? {
                 Answer::Yes => return Ok(lockbox.open(&item.name, &who, access, what)?),
+                Answer::No if level == Some(Access::Off) => {
+                    bail!(levels::too_far(&who, item, Access::Off))
+                }
                 Answer::No => bail!(
                     "The owner declined this for {}. Do not ask again; ask them what they want instead.",
                     item.label
@@ -101,7 +124,7 @@ pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
             let row = db
                 .with_conn(|c| hq_db::harness_sessions_registry::get(c, id))?
                 .context("that helper is not running")?;
-            Who::Agent(format!(
+            Who::Helper(format!(
                 "{} helpers on {}",
                 told_apart(&row.harness),
                 told_apart(&row.host)
@@ -176,13 +199,21 @@ pub fn ask(
     if lockbox.may(who, &item.name, access)? {
         return Ok(Answer::Yes);
     }
+    let set = lockbox.standing(who, &item.name)?;
+    if set.as_ref().is_some_and(|g| g.access == Access::Off) {
+        return Ok(Answer::No);
+    }
     let word = match access {
         Access::Read => "read",
         Access::Change => "change",
+        // Sending and deleting are asked call by call, never for good.
+        Access::Off | Access::Act => bail!(NOT_FROM_HERE),
     };
-    // The item's own time is part of the key: a yes for one key is not a yes for its successor.
+    // The item's own time is part of the key: a yes for one key is not a yes for its successor. So is
+    // the time of what the owner said before: a yes from then does not undo what they said since.
+    let since = set.map_or(String::new(), |g| format!("{KEY_SEP}{}", g.at));
     let key = format!(
-        "{}{}{KEY_SEP}{word}{KEY_SEP}{}",
+        "{}{}{KEY_SEP}{word}{KEY_SEP}{}{since}",
         prefix(who),
         item.name,
         item.created_at
@@ -196,7 +227,10 @@ pub fn ask(
         }
         Some(answer) => Ok(answer),
         None => {
-            let title = format!("Let {who} use {}?", item.label);
+            let title = match access {
+                Access::Read => format!("Let {who} use {}?", item.label),
+                _ => format!("Let {who} save in {}?", item.label),
+            };
             file(db, who, key, title, words(who, item, access))
         }
     }
@@ -245,13 +279,18 @@ fn file(db: &Database, who: &Who, key: String, title: String, body: String) -> R
 
 fn words(who: &Who, item: &Meta, access: Access) -> String {
     let may = match access {
-        Access::Read => {
+        Access::Off | Access::Read => {
             "It could read whatever this sign-in or key can read. It could not send, share, change or \
              delete anything."
         }
-        Access::Change => {
+        Access::Change | Access::Act if levels::is_tool(item) => {
+            "It could read whatever this sign-in can read, and add or edit things there. Where a place is \
+             shared, others see that. Sending, sharing and deleting stay out of its reach, or ask you \
+             each time."
+        }
+        Access::Change | Access::Act => {
             "It could read whatever this sign-in or key can read, and save things only you can see. \
-             Sending, sharing and deleting would still ask you each time."
+             Sending, sharing and deleting stay out of its reach, or ask you each time."
         }
     };
     format!(
@@ -264,6 +303,7 @@ fn words(who: &Who, item: &Meta, access: Access) -> String {
 
 pub(crate) mod chrome;
 pub(crate) mod from_file;
+pub mod levels;
 pub(crate) mod test_run;
 
 #[cfg(test)]

@@ -16,6 +16,7 @@ use tracing::debug;
 
 use crate::egress;
 use crate::ledger;
+use crate::reach::Reach;
 
 /// Parameters for the `hq_discover` tool.
 #[derive(Debug, Default, Deserialize)]
@@ -167,13 +168,23 @@ pub fn create_gateway_tools(registry: &ToolRegistry) -> Vec<Tool> {
 /// told only about the categories that hold a tool it may use, so the tool
 /// description does not enumerate the rest of the catalog.
 pub fn create_gateway_tools_scoped(registry: &ToolRegistry, allowed: Option<&[&str]>) -> Vec<Tool> {
+    create_gateway_tools_for(registry, allowed, &Reach::default())
+}
+
+/// [`create_gateway_tools_scoped`] for a caller whose levels in the Lockbox add to its profile or take
+/// from it.
+pub fn create_gateway_tools_for(
+    registry: &ToolRegistry,
+    allowed: Option<&[&str]>,
+    reach: &Reach,
+) -> Vec<Tool> {
     let categories = match allowed {
-        None => registry.categories(),
-        Some(allowed) => {
+        None if *reach == Reach::default() => registry.categories(),
+        _ => {
             let mut cats: Vec<String> = registry
                 .discover(None, None)
                 .into_iter()
-                .filter(|t| allowed.contains(&t.name.as_str()))
+                .filter(|t| reach.has(allowed, &t.name))
                 .map(|t| t.category)
                 .collect();
             cats.sort();
@@ -249,7 +260,8 @@ pub fn create_gateway_tools_scoped(registry: &ToolRegistry, allowed: Option<&[&s
         ),
     ];
     // A key that reaches only read tools has nothing to write with.
-    let reads_only = allowed.is_some_and(|a| a.iter().all(|t| traits::has(t, Trait::ReadOnly)));
+    let reads_only = !reach.opens()
+        && allowed.is_some_and(|a| a.iter().all(|t| traits::has(t, Trait::ReadOnly)));
     if !reads_only {
         tools.push(
             Tool::new(
@@ -294,7 +306,7 @@ pub(crate) fn handle_discover(
     arguments: Option<&serde_json::Map<String, Value>>,
     allowed: Option<&[&str]>,
 ) -> Result<CallToolResult, ErrorData> {
-    run_discover(registry, arguments, allowed).map(|(result, _)| result)
+    run_discover(registry, arguments, allowed, &Reach::default()).map(|(result, _)| result)
 }
 
 /// [`handle_discover`], also saying how many tools matched a query (`None` for a call with no
@@ -303,6 +315,7 @@ fn run_discover(
     registry: &ToolRegistry,
     arguments: Option<&serde_json::Map<String, Value>>,
     allowed: Option<&[&str]>,
+    reach: &Reach,
 ) -> Result<(CallToolResult, Option<usize>), ErrorData> {
     let args: DiscoverArgs = match arguments {
         Some(obj) => serde_json::from_value(Value::Object(obj.clone()))
@@ -311,9 +324,7 @@ fn run_discover(
     };
 
     let mut results = registry.discover(args.category.as_deref(), args.query.as_deref());
-    if let Some(allowed) = allowed {
-        results.retain(|r| allowed.contains(&r.name.as_str()));
-    }
+    results.retain(|r| reach.has(allowed, &r.name));
 
     // The whole catalog with schemas runs past 100k characters, more than a client
     // wants by default; a bare call gets the index and narrows from there.
@@ -550,10 +561,7 @@ pub async fn dispatch_as(
         session: caller_session,
         connector,
         principal,
-        actor: None,
-        origin: None,
-        client_name: None,
-        read_only: false,
+        ..Default::default()
     };
     dispatch_for(registry, name, arguments, db, allowed, caller).await
 }
@@ -568,21 +576,25 @@ pub async fn dispatch_for(
     allowed: Option<&[&str]>,
     caller: Caller<'_>,
 ) -> Result<CallToolResult, ErrorData> {
+    let none = Reach::default();
+    let reach = caller.reach.unwrap_or(&none);
     let result = match name {
-        "hq_discover" => run_discover(registry, arguments, allowed).map(|(result, matched)| {
-            if let Some(n) = matched {
-                note_routing(
-                    db,
-                    if n > 0 {
-                        hq_db::tool_routing::SEARCH_HIT
-                    } else {
-                        hq_db::tool_routing::SEARCH_MISS
-                    },
-                    "",
-                );
-            }
-            result
-        }),
+        "hq_discover" => {
+            run_discover(registry, arguments, allowed, reach).map(|(result, matched)| {
+                if let Some(n) = matched {
+                    note_routing(
+                        db,
+                        if n > 0 {
+                            hq_db::tool_routing::SEARCH_HIT
+                        } else {
+                            hq_db::tool_routing::SEARCH_MISS
+                        },
+                        "",
+                    );
+                }
+                result
+            })
+        }
         // `hq_call` is the first form and stays for every client and prompt written for it. The
         // other two are the same call with a name a client can tell apart: `hq_read` carries
         // `readOnlyHint` (a client that honours it runs it without asking) and refuses any tool
@@ -655,6 +667,8 @@ pub struct Caller<'a> {
     /// The name the client gave when it connected (stdio, which sends no `origin`). Read only by
     /// the folder rules.
     pub client_name: Option<&'a str>,
+    /// What the owner's levels in the Lockbox change about the tools it has.
+    pub reach: Option<&'a Reach>,
     /// The call came in through `hq_read`: only tools that change nothing run (see
     /// [`Trait::ReadOnly`]). Set by [`dispatch_for`], never by a transport.
     pub read_only: bool,
@@ -694,7 +708,10 @@ pub(crate) async fn handle_call_as(
 
     // A tool outside the key's scope is answered exactly like one that does not exist, so a
     // scoped key cannot learn which tools HQ has beyond its own list by probing names.
-    let in_scope = allowed.is_none_or(|allowed| allowed.contains(&args.tool.as_str()));
+    let in_scope = match caller.reach {
+        Some(reach) => reach.has(allowed, &args.tool),
+        None => allowed.is_none_or(|allowed| allowed.contains(&args.tool.as_str())),
+    };
     let tool = registry
         .get(&args.tool)
         .filter(|_| in_scope)
@@ -711,7 +728,14 @@ pub(crate) async fn handle_call_as(
             );
             ErrorData::invalid_params(format!("unknown tool: {}.{suggestion}", args.tool), None)
         })?;
-    if caller.read_only && !traits::has(&args.tool, Trait::ReadOnly) {
+    if caller.read_only
+        && !traits::has(&args.tool, Trait::ReadOnly)
+        && !crate::reach::only_looks(
+            registry,
+            &args.tool,
+            args.args.as_ref().unwrap_or(&Value::Null),
+        )
+    {
         return Err(ErrorData::invalid_params(
             format!(
                 "{} can change things, so it does not run through hq_read. Call it through hq_write.",
@@ -780,6 +804,13 @@ pub(crate) async fn handle_call_as(
     );
     attest_caller(&mut call_args, caller.session);
     attest_actor(&mut call_args, caller.actor, caller.origin);
+    if caller
+        .reach
+        .is_some_and(|r| r.only_by_level(allowed, &args.tool))
+        && let Some(obj) = call_args.as_object_mut()
+    {
+        obj.insert(hq_tools::lockbox::door::BY_LEVEL_ARG.into(), json!(true));
+    }
     // Every call has a trace id: the caller's own when it sent a `traceparent`, else a fresh one.
     // The gateway's ledger row and the rows a tool writes itself (field changes) share it.
     let trace_id = caller
@@ -1005,7 +1036,8 @@ fn touches_owner_only_folder(tool: &str, args: &Value) -> bool {
 }
 
 /// Whether a connector's call to `tool` with `args` waits for the owner's approval. Remote MCP
-/// servers proxy the owner's accounts, and `hq_ask` in full mode hands the question to HQ's own
+/// servers proxy the owner's accounts (one used with a sign-in from the Lockbox has the owner's permission
+/// for looking and saving instead, see `remote_mcp::call_asks_owner`), and `hq_ask` in full mode hands the question to HQ's own
 /// agent with every tool, so both count.
 pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Value) -> bool {
     // A batch waits when any step in it would; the card then shows every step.
@@ -1062,10 +1094,7 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     if connector_confirm_tools().contains(&tool) {
         return true;
     }
-    let is_remote = registry
-        .get(tool)
-        .is_some_and(|t| t.category() == hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY);
-    is_remote
+    crate::reach::is_remote(registry, tool)
         && hq_tools_web::remote_mcp::asks_owner(
             hq_tools_web::remote_mcp::RemoteMcpCaller::Connector,
             tool,

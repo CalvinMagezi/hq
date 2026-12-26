@@ -270,13 +270,16 @@ async fn run(state: Arc<WsState>, grant: GrantAccess, actor: String, task: Task,
         let (state, body) = (state.clone(), body.clone());
         tokio::spawn(async move {
             let call = Call::of(&body);
+            let allowed = grant_allowlist(grant.grant_scope);
+            // As the owner's levels are now, not as they were when it was asked.
+            let reach = hq_mcp::reach::Reach::of(&state.db, &actor, allowed);
             let caller = CallCaller {
                 connector: Some(&grant.label),
                 actor: Some(&actor),
+                reach: Some(&reach),
                 ..CallCaller::default()
             };
             let attested = attested_body(&state, &call, &body);
-            let allowed = grant_allowlist(grant.grant_scope);
             call_tool(
                 &state,
                 Value::Null,

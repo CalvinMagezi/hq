@@ -15,7 +15,7 @@ const VALUE: &str = "planted-fake-key-0123456789";
 
 /// One Lockbox for this test process, as in a real one. Each test uses names of its own; the ones
 /// that shut it hold the lock.
-pub(super) fn lockbox() -> (Arc<Lockbox>, std::path::PathBuf) {
+pub(crate) fn lockbox() -> (Arc<Lockbox>, std::path::PathBuf) {
     static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
     let dir = DIR.get_or_init(|| {
         let tmp = tempfile::tempdir().unwrap();
@@ -28,7 +28,7 @@ pub(super) fn lockbox() -> (Arc<Lockbox>, std::path::PathBuf) {
     (hq_lockbox::installed().unwrap(), dir.path().to_path_buf())
 }
 
-pub(super) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(super) struct Rig {
     pub(super) state: Arc<WsState>,
@@ -94,6 +94,7 @@ async fn only_the_owner_gets_in() {
         ("POST", "/api/lockbox/logins/import"),
         ("POST", "/api/lockbox/items/x/on"),
         ("POST", "/api/lockbox/shut"),
+        ("POST", "/api/lockbox/permissions"),
         ("POST", "/api/lockbox/permissions/remove"),
         ("POST", "/api/lockbox/google/connect"),
         ("POST", "/api/lockbox/google/finish"),
@@ -110,7 +111,7 @@ async fn only_the_owner_gets_in() {
                 b = b.header("x-api-key", "k");
             }
             b.body(Body::from(
-                json!({"on": true, "shut": true, "who": "hq", "item": "x", "address": "x", "reach": "read"}).to_string(),
+                json!({"on": true, "shut": true, "who": "hq", "item": "x", "access": "read", "address": "x", "reach": "read"}).to_string(),
             ))
             .unwrap()
         };

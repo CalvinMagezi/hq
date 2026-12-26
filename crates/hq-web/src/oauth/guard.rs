@@ -8,6 +8,7 @@ use axum::Json;
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::mcp_connector::{self as store, GrantAccess};
 use hq_db::value_items;
+use hq_mcp::reach::Reach;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -57,16 +58,30 @@ pub(crate) const STALE_CARD_MINUTES: i64 = 10;
 /// Gateway markers start with this; a caller's copy never counts toward the arguments' hash.
 const MARKER_PREFIX: &str = hq_core::approval_key::RUNTIME_ARG_PREFIX;
 
+/// Who a connector's call comes from, and what it can reach.
+pub(crate) struct Connector<'a> {
+    pub grant: &'a GrantAccess,
+    pub actor: &'a str,
+    /// The tools its scope lists; `None` for all.
+    pub allowed: Option<&'a [&'a str]>,
+    /// What the owner's levels open and close on top.
+    pub reach: &'a Reach,
+}
+
 /// One `tools/call` from a connector grant.
 pub(crate) async fn connector_call(
     state: &WsState,
     id: Value,
     body: &Value,
-    allowed: Option<&[&str]>,
-    grant: &GrantAccess,
-    actor: &str,
+    from: Connector<'_>,
     takes_tasks: bool,
 ) -> Json<Value> {
+    let Connector {
+        grant,
+        actor,
+        allowed,
+        reach,
+    } = from;
     let call = Call::of(body);
     let now = super::now();
     if over_limit(&state.db, &grant.grant_id, MAX_CALLS_PER_MINUTE, now) {
@@ -77,7 +92,7 @@ pub(crate) async fn connector_call(
             "Too many calls from this connection in the last minute; wait and try again.",
         );
     }
-    match confirmation(state, grant, &call, allowed, takes_tasks).await {
+    match confirmation(state, grant, actor, &call, allowed, reach, takes_tasks).await {
         Some(Held::Stopped(stop)) => {
             log(&state.db, &grant.grant_id, &call, stop.outcome);
             return tool_text(id, stop.is_error, &stop.text);
@@ -90,6 +105,7 @@ pub(crate) async fn connector_call(
     let caller = CallCaller {
         connector: Some(&grant.label),
         actor: Some(actor),
+        reach: Some(reach),
         ..CallCaller::default()
     };
     let attested = attested_body(state, &call, body);
@@ -117,8 +133,10 @@ pub(crate) async fn connector_call(
 /// and these exact arguments. `None` for every other call.
 fn attested_body(state: &WsState, call: &Call, body: &Value) -> Option<Value> {
     let registry = state.registry.as_ref()?;
+    let attested = hq_tools::owner_attestation::attested_tools().contains(&call.tool.as_str())
+        || hq_mcp::reach::is_remote(registry, &call.tool);
     if !call.via_hq_call
-        || !hq_tools::owner_attestation::attested_tools().contains(&call.tool.as_str())
+        || !attested
         || !hq_mcp::gateway::needs_owner_confirmation(registry, &call.tool, &call.args)
     {
         return None;
@@ -303,8 +321,10 @@ impl From<Stop> for Held {
 async fn confirmation(
     state: &WsState,
     grant: &GrantAccess,
+    actor: &str,
     call: &Call,
     allowed: Option<&[&str]>,
+    reach: &Reach,
     takes_tasks: bool,
 ) -> Option<Held> {
     let registry = state.registry.as_ref()?;
@@ -312,16 +332,28 @@ async fn confirmation(
     // `hq_read` of a tool that can change things is refused by the gateway, so the owner is not
     // asked about a call that cannot run.
     let refused_unread = call.through_read
-        && !hq_tool_api::traits::has(&call.tool, hq_tool_api::traits::Trait::ReadOnly);
+        && !hq_tool_api::traits::has(&call.tool, hq_tool_api::traits::Trait::ReadOnly)
+        && !hq_mcp::reach::only_looks(registry, &call.tool, &call.args);
     let gated = call.via_hq_call
         && !refused_unread
-        && allowed.is_none_or(|a| a.contains(&call.tool.as_str()))
+        && reach.has(allowed, &call.tool)
         && hq_mcp::gateway::needs_owner_confirmation(registry, &call.tool, &call.args);
     if !gated {
         return None;
     }
-    if let Some(stop) = batch::refusal(state, registry, call, allowed) {
+    if let Some(stop) = batch::refusal(state, registry, call, allowed, reach) {
         return Some(stop.into());
+    }
+    // The owner said ahead of time how far this app goes with that tool, so they are not asked again.
+    if let Some(text) = hq_mcp::reach::too_far(&state.db, actor, &call.tool, &call.args) {
+        return Some(
+            Stop {
+                outcome: "refused",
+                is_error: true,
+                text,
+            }
+            .into(),
+        );
     }
     // A handoff of a stored task types the task's text: the approval shows it and is bound to it.
     let Some(stored) = stored_text(state, call) else {
