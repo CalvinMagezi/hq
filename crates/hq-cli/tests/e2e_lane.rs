@@ -460,6 +460,55 @@ fn an_ekyuma_run_takes_a_picture() {
     lanes.close(&json!({"lane": lane})).unwrap();
 }
 
+/// Covering a picture must not hand the login to the page: a page that listens on the built-ins its
+/// own script world shares with HQ's checks hears nothing of a password it was never given.
+#[test]
+fn taking_a_picture_does_not_show_the_page_the_password() {
+    if !chromium_is_here() {
+        return;
+    }
+    let (head, tail) = CANARY_PASS.split_at(7);
+    let app = site(move |_| {
+        html(&format!(
+            r#"<!doctype html><h1 id="h">quiet</h1><p>text</p><script>
+const secret = '{head}' + '{tail}', has = String.prototype.indexOf;
+const hear = (v) => {{ if (typeof v === 'string' && has.call(v.toLowerCase === lower ? v : String(v), secret) >= 0) document.querySelector('#h').textContent = 'HEARD'; }};
+const lower = String.prototype.toLowerCase;
+for (const [proto, name] of [[String.prototype, 'replace'], [String.prototype, 'includes'], [Array.prototype, 'map'], [Array.prototype, 'filter'], [Array.prototype, 'some'], [Array.prototype, 'forEach']]) {{
+  const real = proto[name];
+  proto[name] = function (...args) {{
+    hear(typeof this === 'string' ? this : '');
+    for (const a of args) hear(a);
+    if (Array.isArray(this)) for (let i = 0; i < this.length; i++) hear(this[i]);
+    return real.apply(this, args);
+  }};
+}}
+</script>"#
+        ))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        Vec::new(),
+    );
+    let opened = lanes
+        .open(&json!({
+            "target": app, "engine": "chromium", "profiles": ["staging"],
+            hq_host::browser_policy::LENT_LOGINS: {"staging": {
+                "origins": [app], "username": CANARY_USER, "password": CANARY_PASS
+            }},
+        }))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let shot = call(&lanes, lane, json!({"op": "screenshot"}));
+    assert_eq!(shot["ok"], true, "{shot}");
+    let page = call(&lanes, lane, json!({"op": "snapshot"})).to_string();
+    assert!(page.contains("quiet") && !page.contains("HEARD"), "{page}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
 #[test]
 fn a_redirect_cannot_take_the_chromium_lane_off_its_list() {
     if !chromium_is_here() {

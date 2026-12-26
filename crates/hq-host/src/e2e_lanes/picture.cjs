@@ -15,45 +15,80 @@ const MAX_BYTES = 600 * 1024;
 // One paint colour, so a reader knows what is covered and what is the page.
 const PAINT = '#7a7a7a';
 
-// Runs in the page. Marks what shows one of `values` and says how many were newly marked.
-function cover({ values, mark }) {
+// Runs in the page: every element there is, open shadow roots included.
+function everything() {
+  const found = [];
+  const visit = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      found.push(el);
+      if (el.shadowRoot) visit(el.shadowRoot);
+    }
+  };
+  visit(document);
+  return found;
+}
+
+// Runs in the page: what each element shows. Its own text and the places of its children, in order.
+function contents(elements) {
+  const place = new Map(elements.map((el, i) => [el, i]));
+  return elements.map((el) => {
+    const tag = el.localName;
+    const hidden = tag === 'script' || tag === 'style' || tag === 'head' || tag === 'title' || tag === 'meta';
+    const parts = [];
+    if (!hidden) {
+      for (const node of el.childNodes) {
+        if (node.nodeType === 3) parts.push(node.nodeValue);
+        else if (place.has(node)) parts.push(place.get(node));
+      }
+    }
+    const field = tag === 'input' || tag === 'textarea' || tag === 'select';
+    const values = field ? [el.value, el.placeholder, ...(tag === 'select' ? [...el.selectedOptions].map((o) => o.textContent) : [])] : [el.getAttribute('alt')];
+    return { field, password: el.type === 'password', values, parts };
+  });
+}
+
+// Runs here, not in the page: the login's values are never handed to a script world a page shares.
+// Says which elements show one.
+function showing(seen, values) {
   const flat = (t) => String(t || '').replace(/[\s\u200b-\u200d\u2060\ufeff]/g, '').toLowerCase();
   const wanted = values.map(flat).filter(Boolean);
   const shows = (t) => {
     const f = flat(t);
     return wanted.some((v) => f.includes(v));
   };
-  let fresh = 0;
-  const put = (el) => {
-    if (!el.hasAttribute(mark)) {
-      el.setAttribute(mark, '');
-      fresh += 1;
-    }
-  };
-  const visit = (root) => {
-    for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) visit(el.shadowRoot);
-      const tag = el.localName;
-      if (tag === 'script' || tag === 'style' || tag === 'head' || tag === 'title' || tag === 'meta') continue;
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-        const chosen = tag === 'select' ? [...el.selectedOptions].map((o) => o.textContent).join(' ') : '';
-        if (el.type === 'password' || shows(el.value) || shows(el.placeholder) || shows(chosen)) put(el);
-        continue;
-      }
-      if (el.getAttribute('alt') && shows(el.getAttribute('alt'))) put(el);
-      // The deepest element whose text holds it, which also finds a value split across spans.
-      if (shows(el.textContent) && ![...el.children].some((c) => shows(c.textContent))) put(el);
-    }
-  };
-  visit(document);
-  return fresh;
+  const text = new Array(seen.length).fill('');
+  const holds = new Array(seen.length).fill(false);
+  const marked = [];
+  // Children come after their parents, so from the end each child is read before its parent.
+  for (let i = seen.length - 1; i >= 0; i -= 1) {
+    const { field, password, values: own, parts } = seen[i];
+    text[i] = parts.map((p) => (typeof p === 'string' ? p : text[p])).join('');
+    holds[i] = shows(text[i]);
+    const inside = parts.some((p) => typeof p === 'number' && holds[p]);
+    // The deepest element whose text holds it, which also finds a value split across spans.
+    if (field ? password || own.some(shows) : own.some(shows) || (holds[i] && !inside)) marked.push(i);
+  }
+  return marked;
 }
 
+// Marks what shows a value in every frame, and says how many were newly marked.
 async function coverAll(page, values, Refusal) {
   let fresh = 0;
   for (const frame of page.frames()) {
     try {
-      fresh += await frame.evaluate(cover, { values, mark: MARK });
+      const elements = await frame.evaluateHandle(everything);
+      const marked = showing(await elements.evaluate(contents), values);
+      fresh += await elements.evaluate((all, { places, mark }) => {
+        let count = 0;
+        for (const i of places) {
+          if (!all[i].hasAttribute(mark)) {
+            all[i].setAttribute(mark, '');
+            count += 1;
+          }
+        }
+        return count;
+      }, { places: marked, mark: MARK });
+      await elements.dispose();
     } catch {
       // A frame that cannot be looked into could show anything.
       if (!frame.isDetached()) throw new Refusal('cannot_cover', 'part of this page cannot be checked for the login, so no picture was taken: try again');
