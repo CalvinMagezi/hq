@@ -19,6 +19,8 @@ struct Fake {
     restarted: RefCell<u32>,
     /// Processes that ignore a polite request.
     stubborn: Vec<u32>,
+    /// Whether the host can become the build on disk.
+    reloads: bool,
 }
 
 impl Fake {
@@ -42,6 +44,9 @@ impl Machine for Fake {
     }
     fn restart_host(&self) {
         *self.restarted.borrow_mut() += 1;
+    }
+    fn host_reloads(&self) -> bool {
+        self.reloads
     }
     fn processes(&self) -> Vec<Raw> {
         self.procs.borrow().clone()
@@ -338,6 +343,29 @@ fn a_host_started_by_hand_is_listed_and_cannot_be_restarted() {
     assert_eq!(look.services[0].id, "host");
     assert!(!look.services[0].can_restart);
     assert!(!look.power.comes_back);
+}
+
+#[test]
+fn a_host_started_by_hand_restarts_by_becoming_the_build_on_disk() {
+    let machine = Fake {
+        reloads: true,
+        ..Fake::default()
+    };
+    let env = env(Platform::Linux);
+    let look = look(&env, &machine);
+    assert!(look.services[0].can_restart, "{:?}", look.services);
+    // The computer would still not bring it back after a reboot.
+    assert!(!look.power.comes_back);
+    let report = apply(
+        &env,
+        &machine,
+        &Op::RestartService {
+            service: "host".into(),
+            even_if_busy: false,
+        },
+    );
+    assert_eq!(report.results[0].outcome, Outcome::Scheduled);
+    assert_eq!(*machine.restarted.borrow(), 1);
 }
 
 #[test]
