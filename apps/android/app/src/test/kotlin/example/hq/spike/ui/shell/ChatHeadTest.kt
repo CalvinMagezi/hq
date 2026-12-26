@@ -156,6 +156,15 @@ class ChatHeadTest {
         rule.onNodeWithText("page Chat").assertIsDisplayed()
     }
 
+    @Test fun onlyATapOnTheBarIsReportedAsATabTapWithWhetherThatPlaceWasOnScreen() {
+        val taps = mutableListOf<Pair<Place, Boolean>>()
+        rule.setContent { HqTheme { HqShell(onTab = { place, reselected -> taps += place to reselected }) { place -> Text("page $place") } } }
+        val tab = androidx.compose.ui.test.hasText("Topics") and androidx.compose.ui.test.isSelectable()
+        rule.onNode(tab).performClick()
+        rule.onNode(tab).performClick()
+        rule.runOnIdle { assertEquals(listOf(Place.Topics to false, Place.Topics to true), taps) }
+    }
+
     @Test fun thePillAgainPutsTheLayerAway() {
         rule.setContent { HqTheme { HqShell(needs = 2) { place -> Text("page $place") } } }
         rule.onNodeWithText("2 need you").performClick()

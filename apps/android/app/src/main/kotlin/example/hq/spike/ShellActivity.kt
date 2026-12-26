@@ -727,8 +727,9 @@ class ShellActivity : ComponentActivity() {
                     onSpending = { openSpending() }, spendingHint = UsageSheetWords.menuHint(usageWords, usageDetail),
                     notesDot = notesState.dot, status = shown,
                     topicsDot = example.hq.spike.ui.chat.TopicListRules.anyRunning(chatState.topics), topicsUnread = example.hq.spike.ui.chat.TopicListRules.unreadCount(chatState.topics), topicOpen = chatState.topics.chat != null,
-                    // The Chat tab is always the main chat, and the Topics tab opens on the list: a topic's chat is left behind when the owner moves.
-                    onGo = { to -> if (to == Place.Chat || to == Place.Topics) chat.leaveTopicChat() },
+                    // The Chat tab is always the main chat. The Topics tab goes back into the topic that was left for it, and a second tap shows the list.
+                    onGo = { to -> if (to == Place.Chat) chat.leaveTopicChat() },
+                    onTab = { to, reselected -> if (to == Place.Topics) { if (reselected) chat.closeTopicChat() else chat.returnToTopic() } },
                     onSearch = { openSearch(example.hq.spike.ui.search.SearchStart()) }, onOpenSearch = ::openSearch, onSettings = settings.actions.onOpen, updateDot = settingsState.updateDot,
                     subline = { place ->
                         when {
@@ -768,7 +769,7 @@ class ShellActivity : ComponentActivity() {
                     when (place) {
                         Place.Chat -> chatPlace()
                         // The list keeps its place and what was typed while a topic's chat is open, so Back returns to the same row.
-                        Place.Topics -> if (chatState.topics.chat != null) chatPlace() else topicsKept.SaveableStateProvider("topics") {
+                        Place.Topics -> if (chatState.topics.chat != null) chatPlace() else if (chatState.topics.opening != null) example.hq.spike.ui.chat.TopicOpening(chatState.topics.opening!!, onBack = chat::closeTopicChat) else topicsKept.SaveableStateProvider("topics") {
                             TopicsScreen(
                                 chatState.topics, onOpen = { ref -> chat.showTopic(ref); if (!chatState.topics.hasChats) requested = Place.Chat },
                                 onOpenHit = { hit -> if (!chat.openHit(hit)) requested = Place.Chat }, onSearch = chat.actions.onTopicsSearch,

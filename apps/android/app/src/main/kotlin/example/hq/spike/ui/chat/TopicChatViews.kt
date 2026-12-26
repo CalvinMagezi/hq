@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
@@ -49,15 +51,27 @@ private val PillShape = RoundedCornerShape(24.dp)
 
 /** Over a topic's chat: the way back to the list, its name, and the way to everything said about it, what was filed from main included. */
 @Composable
-fun TopicChatBar(topic: TopicRef, onBack: () -> Unit, onHistory: () -> Unit) {
+fun TopicChatBar(topic: TopicRef, onBack: () -> Unit, onHistory: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onBack, Modifier.size(48.dp)) { Icon(HqIcons.ArrowBack, stringResource(R.string.topic_chat_back), Modifier.size(24.dp), tint = Mts.Ink) }
         Text(topic.name, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
-        val history = stringResource(R.string.topic_chat_history)
-        Box(
-            Modifier.heightIn(min = 48.dp).clip(PillShape).clickable(role = Role.Button, onClick = onHistory).padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text(history, style = HqType.BodySmBold, color = Mts.BrandBlue) }
+        if (onHistory != null) {
+            val history = stringResource(R.string.topic_chat_history)
+            Box(
+                Modifier.heightIn(min = 48.dp).clip(PillShape).clickable(role = Role.Button, onClick = onHistory).padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(history, style = HqType.BodySmBold, color = Mts.BrandBlue) }
+        }
+    }
+}
+
+/** A topic just tapped whose chat is still being made: its name and the way back, at once. */
+@Composable
+fun TopicOpening(topic: TopicRef, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize()) {
+        TopicChatBar(topic, onBack, onHistory = null)
+        Text(stringResource(R.string.topic_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center)
     }
 }
 
