@@ -603,7 +603,8 @@ pub fn create_host_tools_with_extras(db: Arc<Database>) -> Vec<Box<dyn HqTool>> 
     create_host_tools_in_chat(db, None)
 }
 
-/// The same tools for a session that answers one web chat, so a `pr_watch` it makes wakes that chat.
+/// The same tools for a session that answers one web chat, so what it starts (a `pr_watch`, a
+/// background run) reports back there.
 pub fn create_host_tools_in_chat(
     db: Arc<Database>,
     owner_thread: Option<String>,
@@ -632,7 +633,9 @@ pub fn create_host_tools_in_chat(
     tools.push(Box::new(crate::job_card::JobCardTool::new(db.clone())));
     tools.push(Box::new(crate::charter::CharterTool::new(db.clone())));
     tools.push(Box::new(
-        crate::host_run::HostRunTool::new().with_db(db.clone()),
+        crate::host_run::HostRunTool::new()
+            .with_db(db.clone())
+            .in_chat(owner_thread.clone()),
     ));
     tools.push(Box::new(crate::host_terminal::HostTerminalTool));
     tools.push(Box::new(crate::my_tool::MyTool::new(db.clone())));

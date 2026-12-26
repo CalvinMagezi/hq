@@ -390,9 +390,13 @@ fn background_call() -> Value {
 }
 
 fn main_chat(db: &hq_db::Database) -> Vec<String> {
+    let main = db.with_conn(hq_db::chat::main_thread).unwrap();
+    chat_lines(db, &main.thread_id)
+}
+
+fn chat_lines(db: &hq_db::Database, thread: &str) -> Vec<String> {
     db.with_conn(|c| {
-        let main = hq_db::chat::main_thread(c)?;
-        Ok(hq_db::chat::get_messages(c, &main.thread_id, 50)?
+        Ok(hq_db::chat::get_messages(c, thread, 50)?
             .into_iter()
             .map(|m| m.content)
             .collect())
@@ -431,7 +435,7 @@ fn with_bg_timeout() -> Value {
 fn a_background_run_starts_a_pane_says_its_end_once_and_is_cleared_a_day_later() {
     let db = hq_db::Database::open_memory().unwrap();
     let (dir, host) = job_host();
-    let started = jobs::start(&db, &host, &background_call(), false).unwrap();
+    let started = jobs::start(&db, &host, &background_call(), false, None).unwrap();
     assert_eq!(started["background"], true);
     let pane = started["pane"].as_str().unwrap().to_string();
     let log = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
@@ -486,7 +490,7 @@ fn a_background_run_starts_a_pane_says_its_end_once_and_is_cleared_a_day_later()
 fn a_pane_that_vanished_is_said_once_and_a_silent_host_is_given_up_after_a_week() {
     let db = hq_db::Database::open_memory().unwrap();
     let (_dir, host) = job_host();
-    let pane = jobs::start(&db, &host, &background_call(), false).unwrap()["pane"]
+    let pane = jobs::start(&db, &host, &background_call(), false, None).unwrap()["pane"]
         .as_str()
         .unwrap()
         .to_string();
@@ -498,7 +502,7 @@ fn a_pane_that_vanished_is_said_once_and_a_silent_host_is_given_up_after_a_week(
     assert_eq!(jobs::sweep(&db, &resolve, t0 + 5).unwrap().ended, 1);
     assert!(main_chat(&db)[0].contains("is gone"));
 
-    let other = jobs::start(&db, &host, &background_call(), false).unwrap()["pane"]
+    let other = jobs::start(&db, &host, &background_call(), false, None).unwrap()["pane"]
         .as_str()
         .unwrap()
         .to_string();
@@ -514,6 +518,28 @@ fn a_pane_that_vanished_is_said_once_and_a_silent_host_is_given_up_after_a_week(
         .unwrap()
         .unwrap();
     assert_eq!(job.end_reason.as_deref(), Some("lost"));
+}
+
+#[test]
+fn a_run_asked_for_in_a_topic_chat_reports_its_end_there() {
+    let db = hq_db::Database::open_memory().unwrap();
+    let (_dir, host) = job_host();
+    let topic = db
+        .with_conn(|c| {
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            let by = hq_db::topics::store::NameSource::Owner;
+            hq_db::topics::store::create(c, &main, "Cattle farm", by, None)?;
+            Ok(hq_db::topics::chat::open(c, "cattle-farm")?
+                .unwrap()
+                .thread_id)
+        })
+        .unwrap();
+    jobs::start(&db, &host, &background_call(), false, Some(&topic)).unwrap();
+    let resolve = |_: &str| -> Result<Host> { Ok(host.clone()) };
+    let now = chrono::Utc::now().timestamp();
+    assert_eq!(jobs::sweep(&db, &resolve, now + 5).unwrap().ended, 1);
+    assert!(chat_lines(&db, &topic)[0].contains("is gone"));
+    assert!(main_chat(&db).is_empty());
 }
 
 /// A rule's marker is not an approval: without the owner's own marker for exactly these words,

@@ -452,6 +452,10 @@ archived, and is not listed by `GET /api/threads`.
   owner's words and HQ's replies that read nothing from outside. Replies that did are counted and
   left to `topic_read`, so opening a topic chat never taints it. Nothing else of the main chat.
   Work started from a topic chat (a helper handed a task) reports into that chat.
+* **What reports back.** What a topic chat starts that ends later comes back to it: a background
+  command's last line, what a pull request watch or a watch found (and the turn a watch asked for),
+  and work parked until a computer is connected. Started anywhere else, or from the chat of a topic
+  removed since, it goes to the main chat.
 * **Allows.** Folder, command and site allows given in the main chat or a topic chat apply to all of
   them, and they share one cap on waiting requests. Every other rule stays per chat, including what a
   chat has read from outside: a topic chat that reads a web page does not mark the main chat.

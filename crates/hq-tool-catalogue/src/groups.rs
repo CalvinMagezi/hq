@@ -512,7 +512,7 @@ fn routines(s: &ToolServices) -> Tools {
 fn watcher(s: &ToolServices) -> Tools {
     let senses =
         hq_tools::watcher::senses(std::sync::Arc::new(web::WatchReach), s.vault_path.clone());
-    hq_tools::watcher::create_watcher_tools(s.db(), senses)
+    hq_tools::watcher::create_watcher_tools(s.db(), senses, s.web_thread())
 }
 
 /// Remote MCP servers from `remote_mcp:`. The guardian drops the ones marked
@@ -648,7 +648,7 @@ fn notify(s: &ToolServices) -> Tools {
 }
 
 fn wake(s: &ToolServices) -> Tools {
-    hq_tools::wake::create_wake_tools(s.db())
+    hq_tools::wake::create_wake_tools(s.db(), s.web_thread())
 }
 
 /// Finished non-code work waits for the owner's one tap. The tool only stages.

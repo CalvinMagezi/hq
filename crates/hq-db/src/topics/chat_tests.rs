@@ -188,3 +188,18 @@ fn allows_are_shared_with_the_main_chat_and_no_other() {
     crate::fetch_sites::allow_whole_site(&conn, "example.com", &format!("web:{chat}")).unwrap();
     assert!(crate::fetch_sites::is_allowed(&conn, "example.com", &main_scope).unwrap());
 }
+
+#[test]
+fn only_a_live_topics_chat_hears_about_what_it_started() {
+    let conn = migrated();
+    let (main, id) = topic(&conn);
+    let chat = open(&conn, &id).unwrap().unwrap().thread_id;
+    let to = |asked: Option<&str>| report_thread(&conn, asked).unwrap();
+    assert_eq!(to(Some(&chat)), chat);
+    assert_eq!(to(Some("some-other-chat")), main);
+    assert_eq!(to(Some(&main)), main);
+    assert_eq!(to(None), main);
+    // The chat of a removed topic is nobody's to read results in.
+    actions::remove(&conn, &id, Ctx::owner(None)).unwrap();
+    assert_eq!(to(Some(&chat)), main);
+}

@@ -66,6 +66,8 @@ const SPEC_KEYS: &[&str] = &[
 pub struct WatcherTool {
     db: Arc<Database>,
     senses: Arc<Senses>,
+    /// The web chat this session answers, which hears what a watch it makes finds.
+    chat: Option<String>,
 }
 
 /// The senses of a running HQ: the web as `web` reads it, the vault at `vault`, and the owner's
@@ -78,8 +80,12 @@ pub fn senses(web: Arc<dyn hq_core::watch::WatchWeb>, vault: std::path::PathBuf)
     })
 }
 
-pub fn create_watcher_tools(db: Arc<Database>, senses: Arc<Senses>) -> Vec<Box<dyn HqTool>> {
-    vec![Box::new(WatcherTool { db, senses })]
+pub fn create_watcher_tools(
+    db: Arc<Database>,
+    senses: Arc<Senses>,
+    chat: Option<String>,
+) -> Vec<Box<dyn HqTool>> {
+    vec![Box::new(WatcherTool { db, senses, chat })]
 }
 
 fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -316,6 +322,7 @@ impl WatcherTool {
                 first_check_at: now + every,
                 status,
                 state: &state.to_json(),
+                owner_thread: self.chat.as_deref(),
             },
             MAX_OPEN,
         )?;

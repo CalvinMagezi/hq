@@ -95,6 +95,17 @@ pub fn front_thread(conn: &Connection, chat: Option<&str>) -> Result<Option<Stri
     Ok(crate::chat::find_main_thread(conn)?.map(|t| t.thread_id))
 }
 
+/// The chat that hears how something started from `chat` went: that chat when it is a live topic's
+/// own, else the main chat (also for a topic removed since).
+pub fn report_thread(conn: &Connection, chat: Option<&str>) -> Result<String> {
+    if let Some(thread) = chat
+        && topic_of(conn, thread)?.is_some()
+    {
+        return Ok(thread.to_string());
+    }
+    Ok(crate::chat::main_thread(conn)?.thread_id)
+}
+
 /// Files a message just written in a topic chat in its topic. Does nothing in any other chat, and
 /// never files a message off the record.
 pub fn file_message(

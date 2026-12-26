@@ -132,15 +132,19 @@ impl Fixture {
     }
 
     fn chat_lines(&self) -> Vec<String> {
+        let main = self.db.with_conn(hq_db::chat::main_thread).unwrap();
+        self.lines_in(&main.thread_id)
+    }
+
+    fn lines_in(&self, thread: &str) -> Vec<String> {
         self.db
             .with_conn(|c| {
-                let main = hq_db::chat::main_thread(c)?;
                 let mut stmt = c.prepare(
                     "SELECT content FROM chat_messages WHERE thread_id = ?1 \
                      AND json_extract(meta, '$.notice.kind') = ?2 ORDER BY rowid",
                 )?;
                 let rows = stmt
-                    .query_map(rusqlite::params![main.thread_id, NOTICE_KIND], |r| r.get(0))?
+                    .query_map(rusqlite::params![thread, NOTICE_KIND], |r| r.get(0))?
                     .collect::<rusqlite::Result<Vec<String>>>()?;
                 Ok(rows)
             })
@@ -277,6 +281,27 @@ fn all_green_is_said_once_and_ends_the_watch() {
     assert_eq!(f.sweep(1_000 + 10 * POLL_SECS), Swept::default());
     assert_eq!(f.calls(), calls);
     assert_eq!((f.items().len(), f.chat_lines().len()), (1, 1));
+}
+
+#[test]
+fn a_watch_made_in_a_topic_chat_says_the_result_there() {
+    let mut f = fixture();
+    let topic =
+        f.db.with_conn(|c| {
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            let by = hq_db::topics::store::NameSource::Owner;
+            hq_db::topics::store::create(c, &main, "Cattle farm", by, None)?;
+            Ok(hq_db::topics::chat::open(c, "cattle-farm")?
+                .unwrap()
+                .thread_id)
+        })
+        .unwrap();
+    f.owner = Some(topic.clone().leak());
+    f.set(1, "OPEN", PASS);
+    f.watch("w-topic", &[1], 1_000, 60);
+    assert_eq!(f.sweep(1_000 + POLL_SECS).finished, 1);
+    assert_eq!(f.lines_in(&topic).len(), 1);
+    assert!(f.chat_lines().is_empty(), "nothing in the main chat");
 }
 
 #[test]
