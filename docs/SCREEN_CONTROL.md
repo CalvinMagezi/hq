@@ -51,8 +51,13 @@ When HQ runs on an Android phone (Android 11 or newer), the HQ app can show and 
    (13 and newer), open AgentHQ's app settings, choose **Allow restricted settings** from the menu at the top, and try again.
 
 It then shows on the Screen page and to HQ's chat as **This phone**. It stays on for 12 hours, also with the screen off, then
-turns itself off; turn it on again before you leave. Stop on the "HQ is acting" notice turns it off at once. Typing takes any
-language on Android 13 and newer. It cannot unlock a locked phone.
+turns itself off; turn it on again before you leave. Typing takes any language on Android 13 and newer. It cannot unlock a
+locked phone.
+
+While HQ is looking at or using the phone, a red **Stop HQ** button floats at the top of whatever app is in front. Pressing
+it ends HQ's control of the screen at once, looking included, keeps it off for a minute, and HQ asks again before coming
+back. Screen control stays on. HQ's pictures leave the button out and HQ's taps go through it. Stop on the "HQ is acting"
+notice is the bigger one: it turns screen control off.
 
 ## From your phone or the web
 

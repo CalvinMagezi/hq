@@ -103,6 +103,8 @@ accessibility setting and the Screen control switch. Android 11 or newer.
   today) keeps its own permission checks and is not gated.
 - While any action runs, an ongoing **HQ is acting** notice shows with a **Stop** button that works from the shade and the lock
   screen. If the owner has blocked this app's notices, no action starts: HQ does not drive the phone unseen.
+- While HQ looks at or uses the screen, the screen service also floats a **Stop HQ** button over the app in front. It is the
+  narrow one: the phone refuses HQ's looks and touches for a minute and HQ's yes for this screen ends. No rung goes off.
 - **Stop** ends every action and turns every rung off, as Stop everything takes back every grant. The owner turns back on what they want. The Stop everything button in Helpers calls it first, before it reaches
   the server, so it works with HQ out of reach.
 - The launcher reads a `control` object in the HQ state: `rungs` (1 to 4, on or off), `acting`, `actingRung`, `expiresAt`,

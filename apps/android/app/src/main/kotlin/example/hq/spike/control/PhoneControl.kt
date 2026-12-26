@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /** What the device-action handler asks before it runs an action that belongs to a rung. Tests give it a fake. */
 interface ControlGate {
@@ -103,6 +104,15 @@ object PhoneControl : ControlGate {
         ControlChip.sync(c, next)
         before.acting.values.toSet().ifEmpty { setOf(Rung.Shell) }.forEach { audit(it, "stop", AuditLine.Phase.Stopped, AuditLine.Outcome.Ok, c) }
         listeners.forEach { runCatching { it.onStop(c) } }
+    }
+
+    /**
+     * The Stop floating over the app HQ is working in: HQ's control of this phone's screen ends and it asks again next time.
+     * The screen service refuses HQ meanwhile, whether or not this reaches HQ. Screen control itself stays on.
+     */
+    fun screenStopped(c: Context = ctx()) {
+        audit(Rung.Operator, "stop", AuditLine.Phase.Stopped, AuditLine.Outcome.Ok, c)
+        scope.launch { runCatching { HqServices.get(c.applicationContext).client.postJson("/api/screen/this-phone/stop", JSONObject()) } }
     }
 
     /** The screen went off: rung 3 does not outlive it. */
