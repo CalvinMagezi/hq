@@ -25,6 +25,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 use url::Url;
 
+use crate::lockbox::door::levels::Theirs;
 use crate::lockbox::door::{self, Door};
 use crate::owner_attestation;
 use care::Care;
@@ -118,6 +119,14 @@ impl Call {
     fn care(&self) -> Care {
         care::of(self)
     }
+
+    fn needs(&self) -> Access {
+        match self.care() {
+            Care::Look => Access::Read,
+            Care::Private => Access::Change,
+            Care::Ask => Access::Act,
+        }
+    }
 }
 
 fn wants_help(args: &Value) -> bool {
@@ -127,6 +136,19 @@ fn wants_help(args: &Value) -> bool {
 /// Whether the owner is asked first. A call that cannot be read counts as one to ask about.
 pub fn needs_owner(args: &Value) -> bool {
     !wants_help(args) && Call::parse(args).map_or(true, |c| c.care() == Care::Ask)
+}
+
+/// Whether a call changes nothing, at Google or in the vault.
+pub fn only_looks(args: &Value) -> bool {
+    wants_help(args)
+        || Call::parse(args)
+            .is_ok_and(|c| c.care() == Care::Look && c.file.is_empty() && c.save_as.is_empty())
+}
+
+/// The sign-in a call uses and how far it goes with it. `None` when it uses none, or cannot run.
+pub(crate) fn wants(lockbox: &Lockbox, args: &Value) -> Option<(hq_lockbox::Meta, Access)> {
+    let call = Call::parse(args).ok().filter(|_| !wants_help(args))?;
+    Some((pick(lockbox, &call.account).ok()?, call.needs()))
 }
 
 /// Whether a call reaches somebody else, and whether it deletes for good: what `skip_permissions`
@@ -187,15 +209,22 @@ pub fn describe(args: &Value) -> Option<String> {
 
 /// The sign-in a call uses: the one named, or the only one there is.
 fn pick(lockbox: &Lockbox, account: &str) -> Result<hq_lockbox::Meta> {
+    pick_of(lockbox, account, &Theirs::All)
+}
+
+/// [`pick`] for a caller that may not hear of every sign-in. With several there, one has to be named even
+/// when the caller knows of one only, so that the owner's card says whose account it is.
+fn pick_of(lockbox: &Lockbox, account: &str, theirs: &Theirs) -> Result<hq_lockbox::Meta> {
     let mut all: Vec<_> = lockbox
         .list()
         .into_iter()
         .filter(sign_in::is_google)
         .collect();
+    let told = |m: &hq_lockbox::Meta| theirs.may(&m.name).is_some();
     if !account.is_empty() {
         return all
             .into_iter()
-            .find(|m| m.name == account)
+            .find(|m| m.name == account && told(m))
             .with_context(|| format!("there is no Google sign-in called {account:?}"));
     }
     match all.len() {
@@ -204,6 +233,7 @@ fn pick(lockbox: &Lockbox, account: &str) -> Result<hq_lockbox::Meta> {
         _ => {
             let names: Vec<String> = all
                 .iter()
+                .filter(|m| told(m))
                 .map(|m| format!("{} ({})", m.name, m.label))
                 .collect();
             bail!("say which `account`: {}", names.join(", "))
@@ -463,8 +493,9 @@ impl GoogleTool {
             (None, None) => None,
         };
 
-        let item = pick(lockbox, &call.account)?;
-        let access = if looks { Access::Read } else { Access::Change };
+        let theirs = Theirs::of(&self.door, lockbox, args)?;
+        let item = pick_of(lockbox, &call.account, &theirs)?;
+        let access = call.needs();
         let open = || {
             self.door
                 .open(lockbox, args, &item, access, &call.method, asked)
@@ -541,11 +572,15 @@ fn shown(method: &str, answer: &Answer, token: &str) -> Value {
 }
 
 /// What a method takes, or the methods of a service. Needs no sign-in.
-async fn help(name: &str) -> Result<Value> {
+async fn help(name: &str, door: &Door, args: &Value) -> Result<Value> {
     if name.is_empty() {
         let all: Vec<&str> = methods::SERVICES.iter().map(|(n, _)| *n).collect();
-        let accounts = hq_lockbox::installed().map(|b| sign_in::accounts(&b));
-        return Ok(json!({"services": all, "accounts": accounts.unwrap_or_default()}));
+        let mut accounts = Vec::new();
+        if let Ok(b) = hq_lockbox::installed() {
+            let theirs = Theirs::of(door, &b, args)?;
+            accounts = sign_in::accounts(&b, |name| theirs.may(name).is_some());
+        }
+        return Ok(json!({"services": all, "accounts": accounts}));
     }
     let service = methods::service(name).await?;
     if name.contains('.') {
@@ -604,7 +639,8 @@ impl HqTool for GoogleTool {
             return None;
         }
         match hq_lockbox::installed() {
-            Ok(b) if b.trouble().is_none() => pick(&b, &arg_str(args, "account"))
+            Ok(b) if b.trouble().is_none() => Theirs::of(&self.door, &b, args)
+                .and_then(|theirs| pick_of(&b, &arg_str(args, "account"), &theirs))
                 .err()
                 .map(|e| e.to_string()),
             Ok(b) => b.trouble(),
@@ -614,7 +650,7 @@ impl HqTool for GoogleTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         if wants_help(&args) {
-            return help(&arg_str(&args, "method")).await;
+            return help(&arg_str(&args, "method"), &self.door, &args).await;
         }
         let call = Call::parse(&args)?;
         let ask = call.care() == Care::Ask;
@@ -654,7 +690,9 @@ impl GoogleTool {
     async fn check(&self, args: &Value) -> Result<()> {
         let call = Call::parse(args)?;
         self.outside_limits(&call, args)?;
-        let meta = pick(&*hq_lockbox::installed()?, &call.account)?;
+        let lockbox = hq_lockbox::installed()?;
+        let theirs = Theirs::of(&self.door, &lockbox, args)?;
+        let meta = pick_of(&lockbox, &call.account, &theirs)?;
         if !meta.on {
             return Err(hq_lockbox::LockboxError::Off(meta.name).into());
         }

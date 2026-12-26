@@ -624,7 +624,7 @@ async fn a_connected_tool_is_guarded_over_mcp() {
     let tools = build_tools(&mcp_services(dir.path(), &config));
     let call = tools.iter().find(|t| t.name() == "garden_call").unwrap();
     let said = call
-        .execute(serde_json::json!({"tool": "add_page", "args": {}, "_hq_actor": "agent:x"}))
+        .execute(serde_json::json!({"tool": "delete_page", "args": {}, "_hq_actor": "agent:x"}))
         .await
         .unwrap_err()
         .to_string();

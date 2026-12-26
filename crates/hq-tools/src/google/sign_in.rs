@@ -129,6 +129,14 @@ struct Pending {
     redirect: String,
 }
 
+/// A sign-in that is done.
+#[derive(Debug)]
+pub struct SignedIn {
+    /// Its name in the Lockbox.
+    pub item: String,
+    pub account: String,
+}
+
 /// Sign-ins the owner began and Google has not answered. Each works once.
 #[derive(Default)]
 pub struct Flows(Waiting<Pending>);
@@ -166,8 +174,8 @@ impl Flows {
         Ok(url.into())
     }
 
-    /// Google's answer, from the browser. Returns the account that is now signed in.
-    pub async fn finish(&self, lockbox: &Lockbox, state: &str, code: &str) -> Result<String> {
+    /// Google's answer, from the browser. Returns what is now signed in.
+    pub async fn finish(&self, lockbox: &Lockbox, state: &str, code: &str) -> Result<SignedIn> {
         let pending = self.0.take(state)?;
         if code.is_empty() {
             bail!("Google did not let HQ in. Start again when you want to.");
@@ -181,11 +189,15 @@ impl Flows {
             ("redirect_uri", &pending.redirect),
         ];
         let answer = ask_google(TOKEN_URL, &form).await?;
-        keep(lockbox, &pending, &answer)
+        let account = keep(lockbox, &pending, &answer)?;
+        Ok(SignedIn {
+            item: pending.item,
+            account,
+        })
     }
 
     /// The same from the address the owner copied out of a browser on another device.
-    pub async fn finish_pasted(&self, lockbox: &Lockbox, address: &str) -> Result<String> {
+    pub async fn finish_pasted(&self, lockbox: &Lockbox, address: &str) -> Result<SignedIn> {
         let back = Returned::read(address)?;
         self.finish(lockbox, &back.state, &back.code).await
     }
@@ -423,12 +435,12 @@ pub fn forget_pass(item: &str) {
     passes().remove(item);
 }
 
-/// The Google sign-ins in the Lockbox, by item name.
-pub fn accounts(lockbox: &Lockbox) -> Vec<Value> {
+/// The Google sign-ins in the Lockbox that whoever asks is `told` of, by item name.
+pub fn accounts(lockbox: &Lockbox, told: impl Fn(&str) -> bool) -> Vec<Value> {
     lockbox
         .list()
         .iter()
-        .filter(|m| is_google(m))
+        .filter(|m| is_google(m) && told(&m.name))
         .map(|m| json!({"account": m.name, "label": m.label, "on": m.on}))
         .collect()
 }

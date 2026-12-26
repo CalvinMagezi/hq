@@ -1,9 +1,12 @@
 package example.hq.spike.ui.settings
 
 import example.hq.spike.R
+import example.hq.spike.data.LockboxAccess
+import example.hq.spike.data.LockboxChosen
 import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxState
 import example.hq.spike.data.LockboxUse
+import example.hq.spike.data.LockboxWho
 import example.hq.spike.data.NewLockboxKey
 import example.hq.spike.ui.shell.Words
 import java.text.Normalizer
@@ -44,21 +47,31 @@ object LockboxFacts {
 
     fun sites(text: String): List<String> = text.split(BETWEEN).filter { it.isNotEmpty() }
 
+    fun may(access: LockboxAccess): Int = when (access) {
+        LockboxAccess.Off -> R.string.lockbox_may_off
+        LockboxAccess.Look -> R.string.lockbox_may_read
+        LockboxAccess.Save -> R.string.lockbox_may_change
+        LockboxAccess.Act -> R.string.lockbox_may_act
+    }
+
     /** Google's downloaded file, pasted whole, holds the secret too. */
     fun needsClientSecret(clientId: String): Boolean = clientId.isNotBlank() && !clientId.trimStart().startsWith("{")
 
     /** What the form sends, or null while something it needs is missing. */
-    fun newKey(label: String, sites: String, send: LockboxSend, header: String, values: Map<String, String>, box: LockboxState?): NewLockboxKey? {
+    fun newKey(label: String, sites: String, send: LockboxSend, header: String, values: Map<String, String>, box: LockboxState?, agents: List<LockboxChosen> = emptyList()): NewLockboxKey? {
         val name = nameFrom(label, send)
         val where = sites(sites)
         val typed = send.fields.associateWith { values[it].orEmpty().trim() }
         if (name.isEmpty() || where.isEmpty() || typed.values.any { it.isEmpty() }) return null
         if (send == LockboxSend.Header && header.isBlank()) return null
         val sendAs = if (send == LockboxSend.Header) "header:${header.trim()}" else send.name.lowercase()
-        return NewLockboxKey(name, label.trim(), where, sendAs, typed, replace = box?.items.orEmpty().any { it.name == name })
+        return NewLockboxKey(name, label.trim(), where, sendAs, typed, replace = box?.items.orEmpty().any { it.name == name }, agents = agents)
     }
 
-    /** "Claude · GET api.example.com · 5 min ago", with "refused" before the time when HQ said no. */
+    /** Who used something, as HQ writes it in the list of uses. */
+    fun usedAs(who: LockboxWho): String = if (who.kind == "helpers") "coding helpers" else who.name
+
+    /** "GET api.example.com \u00b7 5 min ago", with "refused" before the time when HQ said no. */
     fun useLine(w: Words, u: LockboxUse, now: Instant): String =
-        listOf(u.who, u.what, if (u.ok) "" else w.s(R.string.lockbox_refused), AccessWords.ago(w, u.at, now)).filter { it.isNotBlank() }.joinToString(" \u00b7 ")
+        listOf(u.what, if (u.ok) "" else w.s(R.string.lockbox_refused), AccessWords.ago(w, u.at, now)).filter { it.isNotBlank() }.joinToString(" \u00b7 ")
 }

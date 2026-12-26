@@ -1,12 +1,32 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { SettingsSkeleton } from '~/components/settings/SettingsSkeleton'
 import { useHqAnswers } from '~/lib/connection'
-import { LOCKBOX_QUERY_KEY, lockboxApi, signInGoing, type BrowserChoice, type Begin, type Done, type LockboxChange, type SetAgain } from '~/lib/lockboxApi'
+import { finishedSince, type UnderWay } from '~/lib/lockboxLevels'
+import { LOCKBOX_QUERY_KEY, TOOL_OPEN, lockboxApi, signInGoing, type BrowserChoice, type Begin, type Done, type LockboxChange } from '~/lib/lockboxApi'
 import { executeNotificationAction } from '~/lib/notificationsApi'
 import { t } from '~/strings'
 import type { SignInShown } from './LockboxSignIn'
-import { LockboxView } from './LockboxView'
+import { LockboxView, type LockboxSheet, type LockboxTab } from './LockboxView'
+
+/** From here the tool's name and five agents fit side by side. */
+const TABLE_FROM_PX = 820
+/** How often to look whether a sign-in at a tool is finished. */
+const LOOK_AGAIN_MS = 3000
+
+/** Whether what the ref names has room for the table. The page sits beside a list, so the window's own width does not say. */
+function useRoom() {
+  const at = useRef<HTMLDivElement>(null)
+  const [room, setRoom] = useState(false)
+  useEffect(() => {
+    const el = at.current
+    if (!el) return
+    const seen = new ResizeObserver(([e]) => setRoom((e?.contentRect.width ?? 0) >= TABLE_FROM_PX))
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [])
+  return [at, room] as const
+}
 
 /** Settings > Lockbox: loads it and runs each change. Every change answers with the whole of it. */
 export function LockboxSection() {
@@ -14,10 +34,19 @@ export function LockboxSection() {
   const reachable = useHqAnswers()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [adding, setAdding] = useState(false)
-  const [google, setGoogle] = useState<string | null>(null)
-  const [tool, setTool] = useState<string | null>(null)
-  const box = useQuery({ queryKey: LOCKBOX_QUERY_KEY, queryFn: lockboxApi.show, retry: 1 })
+  const [tab, setTab] = useState<LockboxTab>('tools')
+  const [sheet, setSheet] = useState<LockboxSheet | null>(null)
+  const [frame, wide] = useRoom()
+  // Set while the owner signs in at a tool. The tool's page comes back to HQ in a tab of its
+  // own, or on another device, so this page looks for itself until the sign-in is there.
+  const [underWay, setUnderWay] = useState<UnderWay | null>(null)
+  const box = useQuery({ queryKey: LOCKBOX_QUERY_KEY, queryFn: lockboxApi.show, retry: 1, refetchInterval: underWay ? LOOK_AGAIN_MS : false, refetchOnWindowFocus: underWay ? 'always' : true })
+  const finished = underWay && box.data ? finishedSince(underWay, box.data.items) : undefined
+  useEffect(() => {
+    if (!finished) return
+    setUnderWay(null)
+    setSheet({ kind: 'item', name: finished, fresh: true })
+  }, [finished])
   const [signIn, setSignIn] = useState<SignInShown | null>(null)
   // HQ signs in by itself once the card is answered, here or on the phone: this only watches.
   const watched = signIn?.run && signInGoing(signIn.run) ? signIn.run.id : null
@@ -70,11 +99,13 @@ export function LockboxSection() {
   }
 
   /** Begins a sign-in: the address to open, or null when HQ said no. */
-  const begin = async (at: Begin) => {
+  const begin = async (again: string, at: Begin) => {
     setBusy(true)
     setError(null)
     try {
-      return await at()
+      const to = await at()
+      if (to !== TOOL_OPEN) setUnderWay({ before: box.data?.items ?? [], again })
+      return to
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : t('memory_action_failed'))
       return null
@@ -82,55 +113,61 @@ export function LockboxSection() {
       setBusy(false)
     }
   }
-  const show = (set: SetAgain): SetAgain => (again) => {
+  const show = (next: LockboxSheet | null) => {
     setError(null)
-    set(again)
     // The browser may have come back to HQ in its own tab, which this page does not hear about.
-    if (again === null) void box.refetch()
+    if (next === null && (sheet?.kind === 'google' || sheet?.kind === 'tool')) void box.refetch()
+    setUnderWay(null)
+    setSheet(next)
+  }
+  const close = () => {
+    setUnderWay(null)
+    setSheet(null)
   }
 
-  if (!box.data) {
-    return box.error ? (
-      <div className="a-card" role="status">
-        <b>{t('lockbox_load_failed')}</b>
-        <span className="a-muted">{t('settings_failed_body')}</span>
-        <button type="button" className="a-btn secondary" onClick={() => void box.refetch()}>
-          {t('settings_try_again')}
-        </button>
-      </div>
-    ) : (
-      <SettingsSkeleton label={t('settings_loading')} />
-    )
-  }
+  const waiting = box.error ? (
+    <div className="a-card" role="status">
+      <b>{t('lockbox_load_failed')}</b>
+      <span className="a-muted">{t('settings_failed_body')}</span>
+      <button type="button" className="a-btn secondary" onClick={() => void box.refetch()}>
+        {t('settings_try_again')}
+      </button>
+    </div>
+  ) : (
+    <SettingsSkeleton label={t('settings_loading')} />
+  )
   return (
-    <LockboxView
-      box={box.data}
-      busy={busy}
-      canChange={reachable}
-      error={error}
-      adding={adding}
-      onAdding={(on) => {
-        setError(null)
-        setAdding(on)
-      }}
-      onAdd={(key) => void run(() => lockboxApi.put(key), () => setAdding(false))}
-      onRemove={(name) => void run(() => lockboxApi.remove(name))}
-      onSwitch={(name, on) => void run(() => lockboxApi.setOn(name, on))}
-      onShut={(shut) => void run(() => lockboxApi.setShut(shut))}
-      google={google}
-      onGoogle={show(setGoogle)}
-      onBeginGoogle={(s) => begin(() => lockboxApi.connectGoogle(s))}
-      onFinishGoogle={(address) => void run(() => lockboxApi.finishGoogle(address), () => setGoogle(null))}
-      tool={tool}
-      onTool={show(setTool)}
-      onBeginTool={(s) => begin(() => lockboxApi.connectTool(s))}
-      onFinishTool={(address) => void run(() => lockboxApi.finishTool(address), () => setTool(null))}
-      onImport={(csv) => void run(() => lockboxApi.importLogins(csv))}
-      onDisallow={(p) => void run(() => lockboxApi.disallow(p))}
-      signIn={shown}
-      onSignIn={(name, where) => void startSignIn(name, where)}
-      onAnswerSignIn={(card, yes) => void answerSignIn(card, yes)}
-      onCloseSignIn={() => setSignIn(null)}
-    />
+    <div ref={frame}>
+      {box.data ? (
+        <LockboxView
+          box={box.data}
+          tab={tab}
+          onTab={setTab}
+          wide={wide}
+          busy={busy}
+          canChange={reachable}
+          error={error}
+          sheet={sheet}
+          onSheet={show}
+          onAdd={(key) => void run(() => lockboxApi.put(key), close)}
+          onRemove={(name) => void run(() => lockboxApi.remove(name), close)}
+          onSwitch={(name, on) => void run(() => lockboxApi.setOn(name, on))}
+          onShut={(shut) => void run(() => lockboxApi.setShut(shut))}
+          onLevel={(caller, access, item, back) => void run(() => lockboxApi.setLevel(caller.who, access, item), () => setSheet(back))}
+          onDisallow={(p) => void run(() => lockboxApi.disallow(p))}
+          onImport={(csv) => void run(() => lockboxApi.importLogins(csv))}
+          onBeginGoogle={(s) => begin(s.again, () => lockboxApi.connectGoogle(s))}
+          onFinishGoogle={(address) => void run(() => lockboxApi.finishGoogle(address))}
+          onBeginTool={(s) => begin(s.again ?? '', () => lockboxApi.connectTool(s))}
+          onFinishTool={(address) => void run(() => lockboxApi.finishTool(address))}
+          signIn={shown}
+          onSignIn={(name, where) => void startSignIn(name, where)}
+          onAnswerSignIn={(card, yes) => void answerSignIn(card, yes)}
+          onCloseSignIn={() => setSignIn(null)}
+        />
+      ) : (
+        waiting
+      )}
+    </div>
   )
 }

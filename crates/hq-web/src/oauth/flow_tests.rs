@@ -1119,6 +1119,9 @@ async fn a_grant_is_its_own_actor() {
 
 #[cfg(test)]
 mod batch;
+
+#[cfg(unix)]
+mod level_tests;
 #[cfg(test)]
 mod registry;
 

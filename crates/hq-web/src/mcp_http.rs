@@ -4,6 +4,7 @@ use crate::WsState;
 use crate::mcp_modern::{self, Era, OLDER_VERSIONS, Reply};
 use axum::Json;
 use axum::extract::State;
+use hq_mcp::reach::Reach;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -298,6 +299,16 @@ async fn handle_mcp(
         (None, None) => Some(hq_mcp::gateway::session_allowlist()),
     };
 
+    // What the owner's levels in the Lockbox add for an app, an agent or a helper they can name.
+    let named = grant.is_some()
+        || principal.is_some()
+        || (session.is_some() && !session_is_desktop(state, session.as_deref()));
+    let reach = if named && identity.is_none() {
+        Reach::of(&state.db, &actor, allowed)
+    } else {
+        Reach::default()
+    };
+
     let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("");
     tracing::debug!(method = %method, "mcp_http: handling json-rpc method");
     // Read after the caller is known, so an unknown one still gets the 401 that starts a sign-in.
@@ -315,14 +326,14 @@ async fn handle_mcp(
     let reply = match method {
         "initialize" => rpc_ok(
             id,
-            initialize_result(state.registry.as_deref(), allowed, &body),
+            initialize_result(state.registry.as_deref(), allowed, &reach, &body),
         ),
         // Only an approval a connector call waits on becomes a task, so only a grant is offered
         // them.
         "server/discover" if current => rpc_ok(
             id,
             mcp_modern::discover_result(
-                instructions(state.registry.as_deref(), allowed),
+                instructions(state.registry.as_deref(), allowed, &reach),
                 grant.is_some(),
             ),
         ),
@@ -343,16 +354,23 @@ async fn handle_mcp(
                 .registry
                 .as_ref()
                 .and_then(|r| {
-                    serde_json::to_value(hq_mcp::gateway::create_gateway_tools_scoped(r, allowed))
-                        .ok()
+                    serde_json::to_value(hq_mcp::gateway::create_gateway_tools_for(
+                        r, allowed, &reach,
+                    ))
+                    .ok()
                 })
                 .unwrap_or(json!([]));
             rpc_ok(id, json!({"tools": tools}))
         }
         "tools/call" => match &grant {
             Some(g) => {
-                crate::oauth::guard::connector_call(state, id, &body, allowed, g, &actor, tasks)
-                    .await
+                let from = crate::oauth::guard::Connector {
+                    grant: g,
+                    actor: &actor,
+                    allowed,
+                    reach: &reach,
+                };
+                crate::oauth::guard::connector_call(state, id, &body, from, tasks).await
             }
             None => {
                 // A proven session is also marked as spawned, so it can never start more.
@@ -369,6 +387,7 @@ async fn handle_mcp(
                     connector: None,
                     principal: principal.as_ref().map(|p| p.id.as_str()),
                     actor: Some(&actor),
+                    reach: Some(&reach),
                 };
                 match session.as_deref() {
                     Some(sid) => {
@@ -551,6 +570,8 @@ pub(crate) struct CallCaller<'a> {
     pub principal: Option<&'a str>,
     /// The caller as one `hq_db::actors` id.
     pub actor: Option<&'a str>,
+    /// What the owner's levels in the Lockbox add to its profile or take from it.
+    pub reach: Option<&'a Reach>,
 }
 
 pub(crate) async fn call_tool(
@@ -596,6 +617,7 @@ pub(crate) async fn call_tool(
             principal: caller.principal,
             actor: caller.actor,
             origin: Some(&origin),
+            reach: caller.reach,
             ..Default::default()
         },
     )
@@ -619,6 +641,7 @@ pub(crate) async fn call_tool(
 fn initialize_result(
     registry: Option<&hq_tool_api::registry::ToolRegistry>,
     allowed: Option<&[&str]>,
+    reach: &Reach,
     request: &Value,
 ) -> Value {
     let mut result = json!({
@@ -626,7 +649,7 @@ fn initialize_result(
         "capabilities": {"tools": {}},
         "serverInfo": {"name": "agent-hq", "version": env!("CARGO_PKG_VERSION")}
     });
-    if let Some(text) = instructions(registry, allowed) {
+    if let Some(text) = instructions(registry, allowed, reach) {
         result["instructions"] = text.into();
     }
     result
@@ -638,8 +661,9 @@ fn initialize_result(
 fn instructions(
     registry: Option<&hq_tool_api::registry::ToolRegistry>,
     allowed: Option<&[&str]>,
+    reach: &Reach,
 ) -> Option<String> {
-    match (registry, allowed) {
+    let profile = match (registry, allowed) {
         (Some(registry), None) => Some(hq_mcp::gateway::server_instructions(registry)),
         (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::tasks_allowlist() => {
             Some(hq_mcp::gateway::tasks_scope_instructions())
@@ -651,6 +675,10 @@ fn instructions(
             Some(hq_mcp::gateway::session_scope_instructions())
         }
         _ => None,
+    };
+    match (profile, reach.words()) {
+        (Some(text), Some(more)) => Some(format!("{text}\n\n{more}")),
+        (text, more) => text.or(more),
     }
 }
 
@@ -741,16 +769,19 @@ mod tests {
         let registry = hq_tool_api::registry::ToolRegistry::new();
         let req = json!({});
         assert!(
-            initialize_result(None, None, &req)
+            initialize_result(None, None, &Reach::default(), &req)
                 .get("instructions")
                 .is_none()
         );
         assert!(
-            initialize_result(Some(&registry), Some(spark), &req)
+            initialize_result(Some(&registry), Some(spark), &Reach::default(), &req)
                 .get("instructions")
                 .is_none()
         );
-        assert!(initialize_result(Some(&registry), None, &req)["instructions"].is_string());
+        assert!(
+            initialize_result(Some(&registry), None, &Reach::default(), &req)["instructions"]
+                .is_string()
+        );
     }
 
     #[test]
@@ -762,7 +793,7 @@ mod tests {
         assert_eq!(negotiated_version(&ask("2099-01-01")), OLDER_VERSIONS[0]);
         assert_eq!(negotiated_version(&json!({})), OLDER_VERSIONS[0]);
         assert_eq!(
-            initialize_result(None, None, &ask("2025-11-25"))["protocolVersion"],
+            initialize_result(None, None, &Reach::default(), &ask("2025-11-25"))["protocolVersion"],
             "2025-11-25"
         );
     }

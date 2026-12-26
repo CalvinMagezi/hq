@@ -1,30 +1,35 @@
 import { useId, useState, type FormEvent } from 'react'
 import { Sheet } from '~/components/ui/Sheet'
-import { TOOL_OPEN, type BeginTool, type KnownTool, type LockboxItem } from '~/lib/lockboxApi'
+import { TOOL_OPEN, type BeginTool, type KnownTool, type LockboxCaller, type LockboxItem } from '~/lib/lockboxApi'
+import { chosenFrom } from '~/lib/lockboxLevels'
 import { t } from '~/strings'
+import { LockboxPick, type Picks } from './LockboxPick'
 
 // The shape to copy, the same in every language.
 const URL_EXAMPLE = 'https://mcp.example.com/mcp'
 
 /** Connecting a tool that has an MCP server. Its own page opens in a tab of its own and comes back to HQ by itself, or the owner pastes the address it stopped at. */
-export function ConnectTool({ again, known, busy, error, onBegin, onFinish, onClose }: {
+export function ConnectTool({ again, known, callers, busy, error, onBegin, onFinish, onClose }: {
   /** The sign-in to renew; none for a new one. */
   again?: LockboxItem
-  known: KnownTool[]
+  /** One HQ knows the address of: there is nothing to type. */
+  known?: KnownTool
+  callers: LockboxCaller[]
   busy: boolean
   error: string | null
   onBegin: BeginTool
   onFinish: (address: string) => void
   onClose: () => void
 }) {
-  const [label, setLabel] = useState(again?.label ?? '')
-  const [url, setUrl] = useState('')
+  const [label, setLabel] = useState(again?.label ?? known?.label ?? '')
+  const [url, setUrl] = useState(known?.url ?? '')
   const [ownIdea, setOwnIdea] = useState(true)
   const [ownClient, setOwnClient] = useState(false)
   const [clientId, setClientId] = useState('')
   const [secret, setSecret] = useState('')
   const [to, setTo] = useState<string | null>(null)
   const [address, setAddress] = useState('')
+  const [picks, setPicks] = useState<Picks>({})
   const id = useId()
   const name = label.trim()
   const open = to === TOOL_OPEN
@@ -41,7 +46,7 @@ export function ConnectTool({ again, known, busy, error, onBegin, onFinish, onCl
     const next = await onBegin(
       again
         ? { again: again.name }
-        : { label: name, url: url.trim(), client_id: ownClient ? clientId.trim() : '', client_secret: ownClient ? secret.trim() : '', on_its_own: ownIdea },
+        : { label: name, url: url.trim(), client_id: ownClient ? clientId.trim() : '', client_secret: ownClient ? secret.trim() : '', on_its_own: ownIdea, agents: chosenFrom(callers, picks, false) },
     )
     if (next === null) return
     setSecret('')
@@ -51,8 +56,8 @@ export function ConnectTool({ again, known, busy, error, onBegin, onFinish, onCl
 
   return (
     <Sheet
-      title={t('lockbox_tool')}
-      placement="side"
+      title={name && (again || known) ? t('lockbox_connect_one', { name }) : t('lockbox_tool')}
+      placement={known ? 'center' : 'side'}
       busy={busy}
       onClose={onClose}
       footer={
@@ -72,17 +77,9 @@ export function ConnectTool({ again, known, busy, error, onBegin, onFinish, onCl
     >
       <form id={id} onSubmit={(e) => void submit(e)} autoComplete="off" className="flex flex-col gap-3">
         {open && <p role="status">{t('lockbox_tool_open', { name })}</p>}
-        {to === null && <p className="a-body-sm a-muted">{t('lockbox_tool_body')}</p>}
-        {to === null && again === undefined && (
+        {to === null && <p className="a-muted">{again || known ? t('lockbox_connect_body', { name }) : t('lockbox_tool_body')}</p>}
+        {to === null && again === undefined && !known && (
           <>
-            <div className="flex flex-wrap gap-2">
-              {known.map((k) => (
-                <button key={k.url} type="button" className="a-btn secondary" aria-pressed={url === k.url} onClick={() => { setLabel(k.label); setUrl(k.url) }}>
-                  {k.label}
-                </button>
-              ))}
-              <button type="button" className="a-btn secondary" onClick={() => { setLabel(''); setUrl('') }}>{t('lockbox_tool_other')}</button>
-            </div>
             <div className="a-field">
               <label className="a-field-label" htmlFor={`${id}-name`}>{t('lockbox_tool_name')}</label>
               <input id={`${id}-name`} className="a-input" value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -92,10 +89,6 @@ export function ConnectTool({ again, known, busy, error, onBegin, onFinish, onCl
               <input id={`${id}-url`} className="a-input a-mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={URL_EXAMPLE} spellCheck={false} />
               <span className="a-muted a-body-sm">{t('lockbox_tool_url_hint')}</span>
             </div>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={ownIdea} onChange={(e) => setOwnIdea(e.target.checked)} />
-              <span>{t('lockbox_tool_own')}</span>
-            </label>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={ownClient} onChange={(e) => setOwnClient(e.target.checked)} />
               <span>{t('lockbox_tool_client')}</span>
@@ -112,6 +105,15 @@ export function ConnectTool({ again, known, busy, error, onBegin, onFinish, onCl
                 </div>
               </>
             )}
+          </>
+        )}
+        {to === null && again === undefined && (
+          <>
+            <LockboxPick callers={callers} picks={picks} disabled={busy} onPick={setPicks} />
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={ownIdea} onChange={(e) => setOwnIdea(e.target.checked)} />
+              <span>{t('lockbox_tool_own')}</span>
+            </label>
           </>
         )}
         {to !== null && !open && (

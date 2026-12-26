@@ -219,9 +219,12 @@ async fn decide(state: &Arc<WsState>, grant: &GrantAccess, actor: &str, task: &T
                Check whether the call already ran before asking again."
             .into(),
     };
+    let allowed = grant_allowlist(grant.grant_scope);
+    let reach = hq_mcp::reach::Reach::of(&state.db, actor, allowed);
+    let marked = |tool: &str, args: &Value| reach.marked(allowed, actor, tool, args);
     // Looked at before the approval is spent: a computer that is off leaves the yes unused.
     if let Some(registry) = state.registry.as_ref()
-        && let Some(why) = why_not_now(registry, &call).await
+        && let Some(why) = why_not_now(registry, &call, &marked).await
     {
         let Ok(latest) = value_items::latest_engagement_by_dedup(&state.db, &task.approval_key)
         else {
@@ -270,13 +273,16 @@ async fn run(state: Arc<WsState>, grant: GrantAccess, actor: String, task: Task,
         let (state, body) = (state.clone(), body.clone());
         tokio::spawn(async move {
             let call = Call::of(&body);
+            let allowed = grant_allowlist(grant.grant_scope);
+            // As the owner's levels are now, not as they were when it was asked.
+            let reach = hq_mcp::reach::Reach::of(&state.db, &actor, allowed);
             let caller = CallCaller {
                 connector: Some(&grant.label),
                 actor: Some(&actor),
+                reach: Some(&reach),
                 ..CallCaller::default()
             };
             let attested = attested_body(&state, &call, &body);
-            let allowed = grant_allowlist(grant.grant_scope);
             call_tool(
                 &state,
                 Value::Null,
