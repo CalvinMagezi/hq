@@ -95,6 +95,23 @@ export interface KnownTool {
   url: string
 }
 
+/** A browser HQ can sign in to, when it has to ask which. */
+export interface BrowserChoice {
+  computer: string
+  profile: string
+  label: string
+}
+
+/** Where a "Sign in" press stands. */
+export type SignInRun = { id: string } & (
+  | { state: 'waiting'; card: string; title: string; text: string }
+  | { state: 'signing_in' | 'declined' | 'expired' }
+  | { state: 'done' | 'failed'; message: string }
+  | { state: 'choose'; choices: BrowserChoice[] }
+)
+
+export const signInGoing = (run: SignInRun | undefined): boolean => run?.state === 'waiting' || run?.state === 'signing_in'
+
 /** One change; HQ answers it with the whole Lockbox as it now is. */
 export type LockboxChange = () => Promise<Lockbox>
 export type Done = () => void
@@ -112,6 +129,10 @@ export const lockboxApi = {
   importLogins: (csv: string) => hqFetch('/api/lockbox/logins/import', { method: 'POST', body: csv }).then((r) => readJson<Lockbox>(r)),
   remove: (name: string) => hqJson<Lockbox>(item(name), 'DELETE'),
   setOn: (name: string, on: boolean) => hqJson<Lockbox>(`${item(name)}/on`, 'POST', { on }),
+  /** Signs in to the login's site in the owner's Chrome, asking first. */
+  signIn: (name: string, where?: BrowserChoice) =>
+    hqJson<SignInRun>(`${item(name)}/sign-in`, 'POST', where ? { computer: where.computer, profile: where.profile } : {}),
+  signInStatus: (id: string) => hqJson<SignInRun>(`/api/lockbox/sign-ins/${encodeURIComponent(id)}`),
   setShut: (shut: boolean) => hqJson<Lockbox>('/api/lockbox/shut', 'POST', { shut }),
   /** The address at Google the owner signs in at. */
   connectGoogle: (s: GoogleSignIn) => hqJson<{ url: string }>('/api/lockbox/google/connect', 'POST', s).then((r) => r.url),

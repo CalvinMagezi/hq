@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type Lockbox } from '~/lib/lockboxApi'
+import { LockboxSignIn } from './LockboxSignIn'
 import { LockboxView } from './LockboxView'
 
 const none = () => {}
@@ -16,7 +17,7 @@ const box = (over: Partial<Lockbox> = {}): Lockbox => ({
 })
 const show = (b: Lockbox, adding = false, google: string | null = null, tool: string | null = null) =>
   renderToStaticMarkup(
-    <LockboxView box={b} busy={false} canChange error={null} adding={adding} onAdding={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onDisallow={none} onImport={none} google={google} onGoogle={none} onBeginGoogle={async () => null} onFinishGoogle={none} tool={tool} onTool={none} onBeginTool={async () => null} onFinishTool={none} />,
+    <LockboxView box={b} busy={false} canChange error={null} adding={adding} onAdding={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onDisallow={none} onImport={none} google={google} onGoogle={none} onBeginGoogle={async () => null} onFinishGoogle={none} tool={tool} onTool={none} onBeginTool={async () => null} onFinishTool={none} onSignIn={none} onAnswerSignIn={none} onCloseSignIn={none} />,
   )
 
 describe('the Lockbox screen', () => {
@@ -88,5 +89,22 @@ describe('the Lockbox screen', () => {
     expect(sitesFrom('a.example.com, b.example.com\n')).toEqual(['a.example.com', 'b.example.com'])
     expect(siteName('https://a.example.com')).toBe('a.example.com')
     expect(whoName({ device: 'Air' })).toBe('Air')
+  })
+
+  test('a login that is on can be signed in from here, and the card it raises is shown whole', () => {
+    const login = (on: boolean) => ({ name: 'shop', label: 'Shop', kind: 'website_login', origins: ['https://shop.example.com'], send_as: 'nowhere', on, updated_at: 0 })
+    expect(show(box({ items: [login(true)] }))).toContain('Sign in on Chrome')
+    expect(show(box({ items: [login(false)] }))).not.toContain('Sign in on Chrome')
+    expect(show(box({ items: [login(true)], shut: true }))).not.toContain('Sign in on Chrome')
+    expect(show(box())).not.toContain('Sign in on Chrome')
+
+    const asked = renderToStaticMarkup(
+      <LockboxSignIn shown={{ name: 'shop', error: null, run: { id: '1', state: 'waiting', card: 'val_1', title: 'Sign in to shop.example.com with Shop?', text: 'Login: Shop (shop)' } }} busy={false} onAnswer={none} onChoose={none} onClose={none} />,
+    )
+    for (const words of ['Sign in to shop.example.com with Shop?', 'Login: Shop (shop)', 'Allow', 'Not now']) expect(asked).toContain(words)
+    const which = renderToStaticMarkup(
+      <LockboxSignIn shown={{ name: 'shop', error: null, run: { id: '1', state: 'choose', choices: [{ computer: 'desk', profile: 'p1', label: 'Work' }] } }} busy={false} onAnswer={none} onChoose={none} onClose={none} />,
+    )
+    expect(which).toContain('Work on desk')
   })
 })

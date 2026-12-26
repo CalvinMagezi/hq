@@ -57,6 +57,7 @@ mod list_etag;
 mod lock_guard;
 mod lockbox_api;
 mod lockbox_pass;
+mod lockbox_sign_in_api;
 mod mcp_http;
 mod meeting_new;
 mod memory_api;
