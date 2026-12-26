@@ -23,6 +23,7 @@ const GATE_SOURCES: &[&str] = &[
     "sandbox-grants",
     "session-folders",
     "session-command",
+    "screen-control",
     "job-envelope",
     "helper-setup",
 ];
@@ -42,7 +43,7 @@ pub fn gate_of(source: &str, tool: Option<&str>) -> Option<Gate> {
         "session-merge" => Gate::Merge,
         "session-publish" => Gate::Publish,
         "device-sign-in" | "mcp-connector" => Gate::Login,
-        "sandbox-grants" | "session-folders" | "helper-setup" => Gate::Access,
+        "sandbox-grants" | "session-folders" | "helper-setup" | "screen-control" => Gate::Access,
         "session-command" => Gate::Command,
         "job-envelope" => Gate::Card,
         _ => return None,

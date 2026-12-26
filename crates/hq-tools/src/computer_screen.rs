@@ -9,7 +9,8 @@
 //! While HQ's hands are on a screen ([`driving`]) the web server takes no yes from anyone, so HQ
 //! cannot answer its own card by clicking on it.
 //! The grant lives in this process's memory only, so a restart ends it too. A helper, a team or a
-//! connector can do none of it. What is on a screen is outside text: it is marked as such, and the
+//! connector can do none of it through this tool: outside agents ask through [`outside`], with a
+//! card of their own. What is on a screen is outside text: it is marked as such, and the
 //! description tells the model to stop and ask before anything that cannot be taken back.
 
 use std::collections::HashMap;
@@ -29,10 +30,13 @@ use crate::phone_app;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
+mod outside;
+pub use outside::OutsideScreenTool;
+
 pub const TOOL: &str = "computer_screen";
 
 /// First line of the card when the chat has read outside text from beyond the owner's computers.
-pub const TAINT_NOTE: &str = "This chat has read outside text (a web page, a mail or another agent), which someone else could have written. Check that this is what you asked for: it clicks and types on your computer.";
+pub const TAINT_NOTE: &str = "This chat has read outside text (a web page, a mail or another agent), which someone else could have written. Check that this is what you asked for: one yes covers every click and keystroke for the next thirty minutes.";
 
 /// How long one yes lets HQ click and type on one computer.
 const GRANT: Duration = Duration::from_secs(30 * 60);
@@ -43,16 +47,24 @@ const SETTLE: Duration = Duration::from_millis(800);
 /// Pictures older than this are removed on the next one.
 const KEEP_PICTURES: Duration = Duration::from_secs(3600);
 
-/// Computers HQ may click and type on, and until when.
-static GRANTS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// Who holds a grant when it is HQ's own chat. Outside agents are named by their actor id.
+const OWN: &str = "";
 
-fn grants() -> std::sync::MutexGuard<'static, HashMap<String, Instant>> {
+/// Who may use which screen, and until when: (who, seat).
+static GRANTS: LazyLock<Mutex<HashMap<(String, String), Instant>>> =
+    LazyLock::new(Default::default);
+
+fn grants() -> std::sync::MutexGuard<'static, HashMap<(String, String), Instant>> {
     GRANTS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn live(host: &str) -> bool {
+fn open(who: &str, seat: &str) {
+    grants().insert((who.to_string(), seat.to_string()), Instant::now() + GRANT);
+}
+
+fn live(who: &str, seat: &str) -> bool {
     grants()
-        .get(host)
+        .get(&(who.to_string(), seat.to_string()))
         .is_some_and(|until| *until > Instant::now())
 }
 
@@ -109,7 +121,7 @@ pub fn take_over(host: &str) {
 /// Ends the control of one computer and every phone on it.
 fn close(host: &str) {
     let theirs = format!("{host}/");
-    grants().retain(|held, _| held != host && !held.starts_with(&theirs));
+    grants().retain(|(_, seat), _| seat != host && !seat.starts_with(&theirs));
 }
 
 /// Why HQ may not click or type on `host` just now, or `None`.
@@ -231,7 +243,7 @@ fn has_effect(args: &Value) -> bool {
 /// Whether the owner is asked: clicking or typing on a computer with no open control, or a step
 /// that pays, sends or deletes.
 pub fn needs_owner_card(args: &Value) -> bool {
-    drives(args) && refusal(args).is_none() && (!live(&seat(args)) || has_effect(args))
+    drives(args) && refusal(args).is_none() && (!live(OWN, &seat(args)) || has_effect(args))
 }
 
 /// Why a call may not be asked about or run at all, or `None`. Checked before any card is made.
@@ -248,6 +260,12 @@ pub fn refusal(args: &Value) -> Option<String> {
                 .into(),
         );
     }
+    shape_refusal(args)
+}
+
+/// What is wrong with the call itself, whoever makes it.
+fn shape_refusal(args: &Value) -> Option<String> {
+    let action = action_of(args);
     if matches!(action.as_str(), "look" | "read" | "act") && host_of(args).is_empty() {
         return Some("name the computer in `host` (action computers lists them)".into());
     }
@@ -259,8 +277,22 @@ pub fn refusal(args: &Value) -> Option<String> {
         if list.is_none_or(|a| a.is_empty() || a.len() > 32) {
             return Some("act needs `actions`, a list of 1 to 32".into());
         }
+        // Caught here, so nobody is asked about a step the computer would turn down.
+        if let Some(off) = list.into_iter().flatten().find_map(outside_the_picture) {
+            return Some(format!(
+                "x and y are fractions of the picture, from 0 to 1, not pixels (got {off}): divide by the picture's width and height"
+            ));
+        }
     }
     None
+}
+
+/// A position in a step that is not a fraction of the picture.
+fn outside_the_picture(step: &Value) -> Option<f64> {
+    ["x", "y", "to_x", "to_y"]
+        .iter()
+        .filter_map(|k| step.get(k).and_then(Value::as_f64))
+        .find(|v| !(0.0..=1.0).contains(v))
 }
 
 fn place(step: &Value, x: &str, y: &str) -> String {
@@ -304,20 +336,68 @@ fn step_words(step: &Value) -> String {
     }
 }
 
+/// What a yes would open, in words.
+fn screen_words(args: &Value) -> String {
+    let host = host_of(args);
+    match phone_of(args) {
+        phone if phone.is_empty() && host == phone_app::HOST => "this phone".into(),
+        phone if phone.is_empty() => host,
+        phone => format!("the phone {phone} plugged into {host}"),
+    }
+}
+
+fn steps_of(args: &Value) -> impl Iterator<Item = &Value> {
+    args.get("actions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(32)
+}
+
+/// The card's title.
+pub fn title(args: &Value) -> String {
+    let screen = screen_words(args);
+    if has_effect(args) {
+        format!("HQ wants to pay, send or delete on {screen}")
+    } else {
+        format!(
+            "HQ wants to use {screen} for {} minutes",
+            GRANT.as_secs() / 60
+        )
+    }
+}
+
+/// The card's rows: the screen, what it is for, and what the yes allows. Where the clicks land says
+/// nothing to a person, so it is left to the details.
+pub(crate) fn summary(args: &Value) -> Vec<(&'static str, String)> {
+    let mut rows = vec![("Screen", screen_words(args))];
+    let reason = arg_str(args, "reason").trim().to_string();
+    if !reason.is_empty() {
+        rows.push(("For", reason));
+    }
+    if has_effect(args) {
+        let steps: Vec<String> = steps_of(args)
+            .filter(|s| effect_of(s).is_some())
+            .map(step_words)
+            .collect();
+        rows.push(("It will", steps.join(", then ")));
+    }
+    rows.push((
+        "Allows",
+        format!(
+            "Clicking and typing there for {} minutes. No more cards unless a step pays, sends or deletes.",
+            GRANT.as_secs() / 60
+        ),
+    ));
+    rows
+}
+
 /// The card's words.
 pub fn describe(args: &Value) -> String {
-    let steps: Vec<String> = args
-        .get("actions")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().take(32).map(step_words).collect())
-        .unwrap_or_default();
+    let steps: Vec<String> = steps_of(args).map(step_words).collect();
     format!(
         "Yes lets HQ click and type on {} for {} minutes without asking at each step. Stop everything ends it sooner. It starts with: {}.",
-        match phone_of(args) {
-            phone if phone.is_empty() && host_of(args) == phone_app::HOST => "this phone".into(),
-            phone if phone.is_empty() => host_of(args),
-            phone => format!("the phone {phone} plugged into {}", host_of(args)),
-        },
+        screen_words(args),
         GRANT.as_secs() / 60,
         steps.join(", then ")
     )
@@ -367,7 +447,7 @@ impl Target {
         };
         answer.map_err(|(taken, why)| {
             if taken {
-                grants().remove(seat);
+                grants().retain(|(_, held), _| held != seat);
             }
             why
         })
@@ -499,8 +579,8 @@ fn permit(args: &Value, approved: bool, skipping: bool) -> Result<()> {
         return Ok(());
     }
     if approved {
-        grants().insert(name, Instant::now() + GRANT);
-    } else if !live(&name) || has_effect(args) {
+        open(OWN, &name);
+    } else if !live(OWN, &name) || has_effect(args) {
         bail!(owner_attestation::REFUSED);
     }
     Ok(())
@@ -521,7 +601,7 @@ fn run(args: &Value, approved: bool, skipping: bool, dir: &Path) -> Result<Value
             drop(grants);
             close(&name);
         } else {
-            grants.remove(&phone);
+            grants.retain(|(_, held), _| *held != phone);
         }
         return Ok(json!({ "stopped": true }));
     }
@@ -536,13 +616,18 @@ fn run(args: &Value, approved: bool, skipping: bool, dir: &Path) -> Result<Value
         bail!(why);
     }
     permit(args, approved, skipping)?;
+    drive(&target, args, dir)
+}
+
+/// The clicks and typing of a call that was let through, and a picture of what came of them.
+fn drive(target: &Target, args: &Value, dir: &Path) -> Result<Value> {
     let _hands = Hands::on();
-    taken().0.clone_from(&name);
+    taken().0 = host_of(args);
     let (method, ask) = ask(args, Kind::Act, json!({ "actions": args["actions"] }));
     target.screen(&seat(args), method, &ask)?;
     std::thread::sleep(SETTLE);
     // What it looks like now, so the next step is chosen from the screen as it is.
-    match look(&target, args, dir) {
+    match look(target, args, dir) {
         Ok(mut after) => {
             after["done"] = json!(args["actions"].as_array().map_or(0, Vec::len));
             Ok(after)
@@ -581,9 +666,10 @@ impl HqTool for ComputerScreenTool {
                 "host": {"type": "string", "description": "The computer, as `computers` names it."},
                 "phone": {"type": "string", "description": "A phone's serial, from that computer's `phones`; leave out for the computer's own screen."},
                 "display": {"type": "integer", "description": "Which display; the main one when left out."},
+                "reason": {"type": "string", "description": "What you are doing there, in a few plain words. The owner reads it on the card."},
                 "actions": {
                     "type": "array",
-                    "description": "For act, in order. {type:press,name,role?,nth?} and {type:fill,name,text,role?,nth?} go by the names `read` gives (Mac and Android). {type:click,x,y,button?,count?}, {type:drag,x,y,to_x,to_y}, {type:scroll,x,y,dx,dy} (lines, dy>0 is down), {type:type,text} (newline presses Return), {type:key,key,mods?} (key: return, tab, escape, backspace, up, a...; a phone also has back, homescreen, recents, wake, and takes only copy, cut and paste with ctrl; mods: cmd, ctrl, alt, shift). Add effect: pay, send or delete to the step that does it.",
+                    "description": "For act, in order. {type:press,name,role?,nth?} and {type:fill,name,text,role?,nth?} go by the names `read` gives (Mac and Android). {type:click,x,y,button?,count?} (x and y from 0 to 1), {type:drag,x,y,to_x,to_y}, {type:scroll,x,y,dx,dy} (lines, dy>0 is down), {type:type,text} (newline presses Return), {type:key,key,mods?} (key: return, tab, escape, backspace, up, a...; a phone also has back, homescreen, recents, wake, and takes only copy, cut and paste with ctrl; mods: cmd, ctrl, alt, shift). Add effect: pay, send or delete to the step that does it.",
                     "items": {"type": "object"}
                 }
             },
@@ -615,6 +701,16 @@ impl HqTool for ComputerScreenTool {
     }
 }
 
+/// The grants are one list for the process: a test that empties it, and one that relies on a grant
+/// across several calls, take turns.
+#[cfg(test)]
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+fn my_turn() -> std::sync::MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,12 +725,13 @@ mod tests {
 
     #[test]
     fn clicking_asks_once_for_each_computer_and_looking_never_does() {
+        let _turn = my_turn();
         assert!(needs_owner_card(&act("desk-a")));
         assert!(!needs_owner_card(
             &json!({"action": "look", "host": "desk-a"})
         ));
         assert!(!needs_owner_card(&json!({"action": "computers"})));
-        grants().insert("desk-a".into(), Instant::now() + GRANT);
+        open(OWN, "desk-a");
         assert!(!needs_owner_card(&act("desk-a")));
         assert!(needs_owner_card(&act("desk-b")));
         // Stop everything takes it back.
@@ -646,7 +743,7 @@ mod tests {
     fn a_phone_is_opened_apart_from_the_computer_it_is_plugged_into() {
         let mut phone = act("bench");
         phone["phone"] = json!("R58AB12");
-        grants().insert("bench".into(), Instant::now() + GRANT);
+        open(OWN, "bench");
         assert!(needs_owner_card(&phone));
         assert!(describe(&phone).contains("the phone R58AB12 plugged into bench"));
         assert!(permit(&phone, true, false).is_ok());
@@ -665,7 +762,7 @@ mod tests {
     fn a_step_that_pays_sends_or_deletes_asks_again() {
         let mut pay = act("till");
         pay["actions"][0]["effect"] = json!("pay");
-        grants().insert("till".into(), Instant::now() + GRANT);
+        open(OWN, "till");
         assert!(!needs_owner_card(&act("till")));
         assert!(needs_owner_card(&pay));
         assert!(permit(&pay, false, false).is_err());
@@ -687,7 +784,7 @@ mod tests {
         }
         // A click on a place carries only its own mark.
         assert_eq!(effect_of(&json!({"type": "click", "name": "Send"})), None);
-        grants().insert("named".into(), Instant::now() + GRANT);
+        open(OWN, "named");
         let send = json!({"action": "act", "host": "named", "actions": [press("Send")]});
         assert!(needs_owner_card(&send));
         assert!(describe(&send).contains("press the \"Send\" on screen (this sends something)"));
@@ -695,15 +792,16 @@ mod tests {
 
     #[test]
     fn the_owner_taking_over_ends_hqs_control_of_that_computer() {
-        grants().insert("grabbed".into(), Instant::now() + GRANT);
-        grants().insert("grabbed/R1".into(), Instant::now() + GRANT);
+        let _turn = my_turn();
+        open(OWN, "grabbed");
+        open(OWN, "grabbed/R1");
         // Only the screen HQ is on.
         take_over("grabbed");
         assert!(!needs_owner_card(&act("grabbed")));
         taken().0 = "grabbed".into();
         take_over("grabbed");
         assert!(needs_owner_card(&act("grabbed")));
-        assert!(!live("grabbed/R1"));
+        assert!(!live(OWN, "grabbed/R1"));
         assert!(held_off("grabbed").is_some());
         assert!(held_off("elsewhere").is_none());
     }

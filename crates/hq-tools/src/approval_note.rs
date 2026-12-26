@@ -105,6 +105,7 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
             crate::browser::sign_in::summary(args).map(Some)
         }
         crate::host_run::TOOL => Some(crate::host_run::summary(args)),
+        crate::computer_screen::TOOL => Some(Some(crate::computer_screen::summary(args))),
         crate::host_terminal::TOOL => Some(crate::host_terminal::summary(args)),
         crate::host_file::TOOL => Some(crate::host_file::summary(args)),
         crate::config_edit::CONFIG_TOOL => Some(crate::config_edit::summary(args)),
@@ -416,12 +417,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::charter::TOOL => "work on one thing without asking at every step",
         crate::e2e::TOOL => "test a web app in a browser",
         crate::phone_adb::TOOL => "change your phone through USB debugging",
-        crate::computer_screen::TOOL => {
-            return Some(match host() {
-                Some(h) => format!("HQ wants to click and type on {h}"),
-                None => "HQ wants to click and type on a computer".into(),
-            });
-        }
+        crate::computer_screen::TOOL => return Some(crate::computer_screen::title(args)),
         crate::helper_setup::TOOL => "install coding helpers",
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
             return Some(if crate::harness_session::unsandboxed::requested(args) {
