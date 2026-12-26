@@ -35,6 +35,9 @@ export interface ScreenPicture {
   etag: string
   unchanged: boolean
   jpeg_b64?: string
+  /** A live answer: held until something changed, and sent as the parts that did. */
+  live?: boolean
+  patches?: { x: number; y: number; jpeg_b64: string }[]
 }
 
 export type ScreenButton = 'left' | 'right' | 'middle'
@@ -52,7 +55,17 @@ const at = (host: string) => `/api/screen/${encodeURIComponent(host)}`
 
 export const fetchScreens = () => hqJson<{ computers: ScreenComputer[] }>('/api/screen')
 
-export const lookAtScreen = (host: string, ask: { phone?: string; display?: number; max_width: number; since?: string }) =>
+export interface LookAsk {
+  phone?: string
+  display?: number
+  max_width: number
+  quality?: number
+  since?: string
+  patches?: boolean
+  wait_ms?: number
+}
+
+export const lookAtScreen = (host: string, ask: LookAsk) =>
   hqJson<ScreenPicture>(`${at(host)}/look`, 'POST', ask)
 
 export const actOnScreen = (host: string, display: number | undefined, actions: ScreenAction[], phone?: string) =>

@@ -802,3 +802,68 @@ fn the_phone_apps_tree_is_listed_and_a_press_it_cannot_do_is_tapped() {
     assert_eq!(asked[1]["op"], "tap");
     assert_eq!((&asked[1]["x"], &asked[1]["y"]), (&json!(250), &json!(250)));
 }
+
+/// A picture of one grey, with one square of it another.
+fn shades(dot: Option<(u32, u32)>) -> RgbImage {
+    RgbImage::from_fn(640, 384, |x, y| match dot {
+        Some((dx, dy)) if x >= dx && x < dx + 8 && y >= dy && y < dy + 8 => Rgb([250, 0, 0]),
+        _ => Rgb([90, 90, 90]),
+    })
+}
+
+#[test]
+fn only_the_squares_that_changed_are_listed_and_neighbours_are_joined() {
+    let before = shades(None);
+    assert!(crate::live::changed(&before, &before).is_empty());
+    assert_eq!(
+        crate::live::changed(&before, &shades(Some((70, 10)))),
+        [(64, 0, 64, 64)]
+    );
+    // Over a corner: four squares, one rectangle.
+    assert_eq!(
+        crate::live::changed(&before, &shades(Some((124, 60)))),
+        [(64, 0, 128, 128)]
+    );
+}
+
+#[test]
+fn a_live_look_sends_the_whole_picture_once_and_then_only_what_moved() {
+    let first = crate::live::answer(shades(None), 60, None).unwrap();
+    assert!(first["jpeg_b64"].is_string(), "{first}");
+    let tag = first["etag"].as_str().unwrap();
+    let same = crate::live::answer(shades(None), 60, Some(tag)).unwrap();
+    assert_eq!(same["unchanged"], true);
+    let moved = crate::live::answer(shades(Some((300, 200))), 60, Some(tag)).unwrap();
+    assert_eq!(moved["patches"].as_array().unwrap().len(), 1, "{moved}");
+    assert_eq!(moved["patches"][0]["x"], 256);
+    assert_eq!(moved["patches"][0]["y"], 192);
+    assert!(moved.get("jpeg_b64").is_none());
+    // A picture this end no longer has: all of it again.
+    let lost = crate::live::answer(shades(None), 60, Some("gone")).unwrap();
+    assert!(lost["jpeg_b64"].is_string());
+}
+
+#[test]
+fn a_look_that_waits_answers_when_something_changes_or_the_time_is_up() {
+    let params = json!({ "patches": true, "wait_ms": 5000 });
+    let mut looks = 0;
+    let out = crate::live::waiting("screen.look", &params, || {
+        looks += 1;
+        Ok(json!({ "unchanged": looks < 3 }))
+    })
+    .unwrap();
+    assert_eq!((looks, &out["unchanged"]), (3, &json!(false)));
+    // An act never waits, and neither does a plain look.
+    for (method, params) in [
+        ("screen.act", params.clone()),
+        ("screen.look", json!({ "wait_ms": 5000 })),
+    ] {
+        let mut looks = 0;
+        crate::live::waiting(method, &params, || {
+            looks += 1;
+            Ok(json!({ "unchanged": true }))
+        })
+        .unwrap();
+        assert_eq!(looks, 1);
+    }
+}

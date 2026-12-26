@@ -7065,6 +7065,8 @@
     <string name="screen_type_label">Type here</string>
     <string name="screen_type_send">Type</string>
     <string name="screen_type_enter">Type and Enter</string>
+    <string name="screen_data_saver">Use less data</string>
+    <string name="screen_data_used">%1$s MB received</string>
     <string name="screen_help">Tap to click. Hold for a right click, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom.</string>
     <string name="watches_title">Watches</string>
     <string name="watches_home_status">What HQ is waiting to happen</string>

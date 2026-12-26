@@ -13,7 +13,7 @@ use crate::action::{Button, Key, Modifier};
 use crate::elements::{self, Element, Tree};
 use crate::phone::{Gesture, finger, scrolled};
 use crate::picture::{self, Picture};
-use crate::{Display, Fail, Screen, TURN, run};
+use crate::{Display, Fail, Screen, TURN, live, run};
 
 /// Deepest tree taken from the app.
 const MAX_DEPTH: usize = 48;
@@ -31,6 +31,10 @@ pub fn call_app(
     params: &Value,
     owner: bool,
 ) -> Result<Value, Fail> {
+    live::waiting(method, params, || call_once(link, method, params, owner))
+}
+
+fn call_once(link: &dyn AppLink, method: &str, params: &Value, owner: bool) -> Result<Value, Fail> {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let mut screen = AppScreen {
         link,

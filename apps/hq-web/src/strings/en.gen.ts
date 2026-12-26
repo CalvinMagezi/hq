@@ -4214,5 +4214,7 @@ export const en = {
   screen_type_label: "Type here",
   screen_type_send: "Type",
   screen_type_enter: "Type and Enter",
+  screen_data_saver: "Use less data",
+  screen_data_used: "{mb} MB received",
   screen_help: "Tap to click. Hold for a right click, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom.",
 } as const

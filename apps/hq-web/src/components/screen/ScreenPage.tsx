@@ -4,13 +4,13 @@ import { LoadFailed } from '~/components/ui/LoadFailed'
 import { PaneHead, Panes } from '~/components/ui/Panes'
 import { failWords } from '~/lib/failWords'
 import { actOnScreen, fetchScreens, lookAtScreen, type ScreenAction, type ScreenComputer, type ScreenModifier } from '~/lib/screenApi'
+import { gapMs, keepSaver, lookSize, megabytes, paint, receivedBytes, savedSaver, WAIT_MS } from '~/lib/screenLive'
 import { screenTargets, THIS_PHONE, type ScreenTarget } from '~/lib/screenTargets'
 import { addAction, Gestures, HOLD_MS, keyAction, type Gesture, type Point } from '~/lib/screenGestures'
 import { t } from '~/strings'
 
-/** How soon the next look follows a picture that changed, and one that did not. */
-const BUSY_MS = 200
-const STILL_MS = 1200
+/** How long a hidden page waits between checks, and how long after a failure the next look comes. */
+const HIDDEN_MS = 1200
 const RETRY_MS = 4000
 /** Most actions one call carries (hq-screen). */
 const BATCH = 32
@@ -108,14 +108,17 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
 function Remote({ target }: { target: ScreenTarget }) {
   const { host, phone, displays, canAct } = target
   const [display, setDisplay] = useState<number | undefined>(undefined)
-  const [picture, setPicture] = useState<string | null>(null)
+  const [seen, setSeen] = useState(false)
+  const [saver, setSaver] = useState(savedSaver)
+  /** Bytes of picture received since this screen was opened. */
+  const [received, setReceived] = useState(0)
   /** Width over height of what is shown: a tall picture is narrowed so its keys stay in reach. */
   const [shape, setShape] = useState(1)
   const [failure, setFailure] = useState<string | null>(null)
   const [view, setView] = useState<View>(FIT)
   const [text, setText] = useState('')
   const stage = useRef<HTMLDivElement>(null)
-  const image = useRef<HTMLImageElement>(null)
+  const image = useRef<HTMLCanvasElement>(null)
   const gestures = useRef(new Gestures())
   const queue = useRef<ScreenAction[]>([])
   const sending = useRef(false)
@@ -149,20 +152,27 @@ function Remote({ target }: { target: ScreenTarget }) {
       while (alive) {
         // Nobody is looking: ask for nothing, so the computer and the connection rest.
         if (document.hidden) {
-          await pause(STILL_MS)
+          await pause(HIDDEN_MS)
           continue
         }
         poked = false
         try {
-          const width = (stage.current?.clientWidth ?? 800) * window.devicePixelRatio * (zoomed ? 2 : 1)
-          const max_width = Math.min(2560, Math.max(800, Math.round(width / 200) * 200))
-          const got = await lookAtScreen(host, { phone, display, max_width, since })
+          const width = (stage.current?.clientWidth ?? 800) * window.devicePixelRatio
+          const got = await lookAtScreen(host, { phone, display, ...lookSize(width, zoomed, saver), since, patches: true, wait_ms: WAIT_MS })
           if (!alive) return
-          since = got.etag
-          setShape(got.width / got.height)
-          if (got.jpeg_b64) setPicture(`data:image/jpeg;base64,${got.jpeg_b64}`)
+          const canvas = image.current
+          const painted = canvas ? await paint(canvas, got) : false
+          if (!alive) return
+          // Parts that did not fit what is there: ask for the whole picture.
+          since = painted ? got.etag : undefined
+          if (painted) {
+            setSeen(true)
+            setShape(got.width / got.height)
+          }
+          const bytes = receivedBytes(got)
+          if (bytes > 0) setReceived((n) => n + bytes)
           setFailure(null)
-          if (!poked) await pause(got.unchanged ? STILL_MS : BUSY_MS)
+          if (!poked) await pause(gapMs(got, saver, bytes))
         } catch (e) {
           if (!alive) return
           setFailure(failWords(e))
@@ -174,7 +184,7 @@ function Remote({ target }: { target: ScreenTarget }) {
       alive = false
       wake?.()
     }
-  }, [host, phone, display, zoomed])
+  }, [host, phone, display, zoomed, saver])
 
   const flush = async () => {
     if (sending.current) return
@@ -351,11 +361,22 @@ function Remote({ target }: { target: ScreenTarget }) {
           send(action)
         }}
       >
-        {picture ? (
-          <img ref={image} className="hq-screen-picture" src={picture} alt="" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }} />
-        ) : (
-          !failure && <p className="hq-screen-note a-body-sm">{t('screen_looking')}</p>
-        )}
+        <canvas ref={image} className="hq-screen-picture" hidden={!seen} style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }} />
+        {!seen && !failure && <p className="hq-screen-note a-body-sm">{t('screen_looking')}</p>}
+      </div>
+      <div className="hq-screen-data a-body-sm">
+        <label>
+          <input
+            type="checkbox"
+            checked={saver}
+            onChange={(e) => {
+              setSaver(e.target.checked)
+              keepSaver(e.target.checked)
+            }}
+          />
+          {t('screen_data_saver')}
+        </label>
+        {received > 0 && <span>{t('screen_data_used', { mb: megabytes(received) })}</span>}
       </div>
       {canAct ? (
         <>
