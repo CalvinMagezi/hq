@@ -176,6 +176,8 @@ mod tests {
             "phone.status",
             "screen.look",
             "screen.phone_look",
+            "screen.ui",
+            "screen.phone_ui",
             "screen.status",
             "agent.kill",
             "host.clean_look",

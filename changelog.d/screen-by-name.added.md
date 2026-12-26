@@ -1,0 +1,1 @@
+HQ can read what is on a Mac or Android screen by name and press or fill a button or field by that name, so it no longer has to guess positions from a picture. A button named Send, Pay or Delete asks you again. Your own input stops it: move the mouse on the computer, touch the phone HQ runs on, or click on that screen from the Screen page.

@@ -10,16 +10,20 @@ use image::RgbImage;
 use serde_json::{Value, json};
 
 use crate::action::{Button, Key, Modifier};
+use crate::elements::{self, Element, Tree};
 use crate::phone::{Gesture, finger, scrolled};
 use crate::picture::{self, Picture};
 use crate::{Display, Fail, Screen, TURN, run};
+
+/// Deepest tree taken from the app.
+const MAX_DEPTH: usize = 48;
 
 /// One request to the app and its answer.
 pub trait AppLink {
     fn ask(&self, request: Value) -> Result<Value, Fail>;
 }
 
-/// Answers `screen.status`, `screen.look` and `screen.act` for the phone HQ runs on. `owner` is
+/// Answers `screen.status`, `screen.look`, `screen.ui` and `screen.act` for the phone HQ runs on. `owner` is
 /// true only for the owner's own requests, which the app does not keep out of any app.
 pub fn call_app(
     link: &dyn AppLink,
@@ -34,6 +38,7 @@ pub fn call_app(
         size: None,
         press: None,
         ctrl: false,
+        nodes: Vec::new(),
     };
     run::call(&mut screen, method, params)
 }
@@ -44,6 +49,46 @@ struct AppScreen<'a> {
     size: Option<(u32, u32)>,
     press: Option<((i32, i32), Button)>,
     ctrl: bool,
+    /// The app's number for each element of the last read.
+    nodes: Vec<u64>,
+}
+
+/// One node of the app's tree.
+fn tree(node: &Value, depth: usize) -> Tree<u64> {
+    let word = |key: &str| {
+        node.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let number = |key: &str| {
+        node.get(key)
+            .and_then(Value::as_i64)
+            .unwrap_or_default()
+            .clamp(-100_000, 100_000) as i32
+    };
+    let flag = |key: &str| node.get(key).and_then(Value::as_bool) == Some(true);
+    let children = node
+        .get("children")
+        .and_then(Value::as_array)
+        .filter(|_| depth < MAX_DEPTH)
+        .map(|c| c.iter().map(|child| tree(child, depth + 1)).collect())
+        .unwrap_or_default();
+    Tree {
+        element: Element {
+            role: word("role"),
+            name: word("name"),
+            value: word("value"),
+            x: number("x"),
+            y: number("y"),
+            width: number("w").max(0) as u32,
+            height: number("h").max(0) as u32,
+            disabled: flag("disabled"),
+            focused: flag("focused"),
+        },
+        handle: node.get("id").and_then(Value::as_u64).unwrap_or_default(),
+        children,
+    }
 }
 
 /// The app's name for a key, for the ones a phone has.
@@ -110,7 +155,22 @@ impl AppScreen<'_> {
         self.send(request).map(drop)
     }
 
-    fn press(&self, name: &str) -> Result<(), Fail> {
+    /// Acts on element `index` of the last read. The app checks it is still where and what it
+    /// was, and says whether it could do it itself.
+    fn on_node(&self, mut request: Value, index: usize, element: &Element) -> Result<bool, Fail> {
+        let Some(id) = self.nodes.get(index) else {
+            return Ok(false);
+        };
+        request["id_on_screen"] = json!(id);
+        request["role"] = json!(element.role);
+        request["x"] = json!(element.x);
+        request["y"] = json!(element.y);
+        request["w"] = json!(element.width);
+        request["h"] = json!(element.height);
+        Ok(self.send(request)?.get("done").and_then(Value::as_bool) == Some(true))
+    }
+
+    fn key_named(&self, name: &str) -> Result<(), Fail> {
         self.send(json!({ "op": "key", "key": name })).map(drop)
     }
 }
@@ -167,6 +227,30 @@ impl Screen for AppScreen<'_> {
         }))
     }
 
+    fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
+        let answer = self.send(json!({ "op": "elements" }))?;
+        let mut out = Vec::new();
+        for root in answer
+            .get("windows")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            elements::flatten(tree(root, 0), false, &mut out);
+        }
+        let (found, nodes) = out.into_iter().unzip();
+        self.nodes = nodes;
+        Ok(found)
+    }
+
+    fn press(&mut self, index: usize, element: &Element) -> Result<bool, Fail> {
+        self.on_node(json!({ "op": "press" }), index, element)
+    }
+
+    fn fill(&mut self, index: usize, element: &Element, text: &str) -> Result<bool, Fail> {
+        self.on_node(json!({ "op": "fill", "text": text }), index, element)
+    }
+
     fn pointer(&mut self, _: (i32, i32), _: Option<Button>) -> Result<(), Fail> {
         // A phone has no pointer to move. A held finger's path is sent when it lifts.
         Ok(())
@@ -201,7 +285,7 @@ impl Screen for AppScreen<'_> {
             return Ok(());
         }
         if self.ctrl {
-            return self.press(match key {
+            return self.key_named(match key {
                 Key::Char('a') => "select_all",
                 Key::Char('c') => "copy",
                 Key::Char('x') => "cut",
@@ -218,7 +302,7 @@ impl Screen for AppScreen<'_> {
             Key::Space => self.text(" "),
             Key::Char(c) => self.text(c.encode_utf8(&mut [0; 4])),
             other => match key_name(other) {
-                Some(name) => self.press(name),
+                Some(name) => self.key_named(name),
                 None => Err(("invalid", "a phone has no such key".into())),
             },
         }

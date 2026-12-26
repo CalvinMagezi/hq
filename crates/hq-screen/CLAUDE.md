@@ -1,7 +1,7 @@
 # hq-screen
 
 See and control the screen of the computer this process runs on. `pub fn call(method, params)` is the
-only way in: `screen.status`, `screen.look`, `screen.act`. It is served by the host (`hq-host`,
+only way in: `screen.status`, `screen.look`, `screen.ui` (what is on screen by name), `screen.act`. It is served by the host (`hq-host`,
 `server/desk_arm.rs`), allowed through the gate, fenced for `screen.act` (`hq-lease`) and reached
 from two places: `hq-web/src/screen_api.rs` (the owner) and `hq-tools/src/computer_screen.rs` (HQ,
 chat only, one owner card per computer). Keep it out of the MCP registry.
@@ -11,10 +11,13 @@ chat only, one owner card per computer). Keep it out of the MCP registry.
 - The phone HQ runs on is listed as `this-phone` and is not a host: `hq-tools/src/phone_app.rs` holds
   the socket the app's `screen/HqScreenService.kt` connects to. The app decides what HQ is kept out
   of; every request says whether it is the owner's own.
-- Phones have their own methods (`screen.phone_look`, `screen.phone_act`), so a host too old to know
+- Names: a platform returns `Element`s (`mac_ax.rs`, `phone_ui.rs`, the app's `screen/ScreenTree.kt`); `elements.rs`
+  flattens, matches and lists them once for all. A name matches whole, never in part: it is what gets judged before a press.
+- A call not marked `owner` stops when the pointer is not where HQ left it (`takeover.rs`). Only the web routes mark it.
+- Phones have their own methods (`screen.phone_look`, `screen.phone_ui`, `screen.phone_act`), so a host too old to know
   them refuses instead of acting on its own screen. `hq-host/src/screen_phone.rs` finds `adb` and
   keeps HQ out of some apps unless the call is marked `owner`, which only the web routes do.
-- Test against a real X server: `xvfb-run -a cargo test -p hq-screen -- --ignored`.
+- Test against a real X server: `xvfb-run -a -s -noreset cargo test -p hq-screen -- --ignored`.
 - Coordinates on the wire are fractions of the display (0 to 1), never pixels.
 - A failed action releases whatever it was holding down. Keep that when adding actions.
 - With Skip permissions on, `skip_permissions.rs` judges a call from its `effect` marks and typed text.

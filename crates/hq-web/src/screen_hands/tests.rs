@@ -196,3 +196,11 @@ fn letting_something_in_is_stopped_and_taking_it_back_is_not() {
         assert!(!stopped(method, path), "{method} {path}");
     }
 }
+
+#[test]
+fn a_click_on_a_screen_names_the_computer_it_would_take_over() {
+    assert_eq!(clicked_screen("/api/screen/desk/act"), Some("desk"));
+    for other in ["/api/screen/desk/look", "/api/model", "/api/screen/desk"] {
+        assert_eq!(clicked_screen(other), None, "{other}");
+    }
+}

@@ -84,6 +84,11 @@ accessibility setting and the Screen control switch. Android 11 or newer.
   itself (`ScreenRules.allow`, the same words as `ScreenContextRules.DENIED_WORDS`, less the parts of Android a screen passes
   through). Back, Home, Recent apps and Wake always work, so it can leave. The owner's own requests from the Screens page are
   kept out of nothing.
+- **HQ can read the screen as names** (buttons, links, fields, words) and press or fill one by name. It is a look: the same
+  guard, notice and audit line, and no password field's text is read.
+- **The person holding the phone comes first.** While HQ has been working, one invisible pixel (`HandsOn`,
+  `FLAG_WATCH_OUTSIDE_TOUCH`) is told that a touch happened somewhere else. It is told nothing about where or on what. A touch
+  that is not one of HQ's own gestures refuses HQ's taps and typing for a minute after the last one, and ends its yes.
 - **Every touch, key and typed word, and every look by HQ, goes through `PhoneControl`**: the HQ is acting notice with its
   Stop, and one audit line of ids and codes. The owner's own looks are not listed one by one.
 - **Nothing is kept or sent elsewhere.** No picture or word is written to a file or a log, and the package opens no network

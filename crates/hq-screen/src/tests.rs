@@ -4,7 +4,12 @@
 use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 
-use crate::{Adb, Button, Display, Fail, Key, Modifier, Screen, call_phone, phones, run};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::elements::{self, Tree};
+use crate::takeover::Watch;
+use crate::{Adb, Button, Display, Element, Fail, Key, Modifier, Screen, call_phone, phones, run};
 
 #[derive(Default)]
 struct Fake {
@@ -13,6 +18,11 @@ struct Fake {
     fail_at: Option<usize>,
     missing: Vec<&'static str>,
     shade: u8,
+    elements: Vec<Element>,
+    /// Whether it presses by itself, as a Mac and the app do.
+    native: bool,
+    pointer: Option<(i32, i32)>,
+    watch: Option<&'static Mutex<Watch>>,
 }
 
 impl Fake {
@@ -59,7 +69,25 @@ impl Screen for Fake {
             Rgb([shade, (x % 256) as u8, 0])
         }))
     }
+    fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
+        Ok(self.elements.clone())
+    }
+    fn press(&mut self, index: usize, _: &Element) -> Result<bool, Fail> {
+        if self.native {
+            self.note(format!("press {index}"))?;
+        }
+        Ok(self.native)
+    }
+    fn pointer_at(&mut self) -> Option<(i32, i32)> {
+        self.pointer
+    }
+    fn watch(&mut self) -> Option<&'static Mutex<Watch>> {
+        self.watch
+    }
     fn pointer(&mut self, at: (i32, i32), held: Option<Button>) -> Result<(), Fail> {
+        if self.pointer.is_some() {
+            self.pointer = Some(at);
+        }
         let held = held.map_or("", |_| " dragging");
         self.note(format!("move {},{}{held}", at.0, at.1))
     }
@@ -241,7 +269,7 @@ fn a_display_that_is_not_there_is_refused() {
 /// The whole road on a real X server: a terminal window is clicked, typed into and looked at.
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "needs an X display and xterm: xvfb-run -a cargo test -p hq-screen -- --ignored"]
+#[ignore = "needs an X display and xterm: xvfb-run -a -s -noreset cargo test -p hq-screen -- --ignored"]
 fn a_real_x_display_takes_a_click_and_typing() {
     use std::process::Command;
     use std::time::Duration;
@@ -272,6 +300,13 @@ fn a_real_x_display_takes_a_click_and_typing() {
     );
     std::thread::sleep(Duration::from_secs(1));
     let after = crate::call("screen.look", &json!({"since": before["etag"]}));
+    // HQ's own pointer is where it left it; then a person moves it, and HQ stops.
+    let at = |x: f64| json!({"actions": [{"type": "move", "x": x, "y": x}]});
+    let again = crate::call("screen.act", &at(0.2));
+    let mut theirs = at(0.7);
+    theirs["owner"] = json!(true);
+    let moved = crate::call("screen.act", &theirs);
+    let stopped = crate::call("screen.act", &at(0.3));
     let _ = xterm.kill();
     let _ = xterm.wait();
     let typed = std::fs::read_to_string(&out);
@@ -280,6 +315,9 @@ fn a_real_x_display_takes_a_click_and_typing() {
     assert_eq!(done.unwrap()["done"], 3);
     assert_eq!(typed.unwrap(), "Hello, HQ! {é ☃} 123\nsecond line\n");
     assert_eq!(after.unwrap()["unchanged"], false);
+    again.unwrap();
+    moved.unwrap();
+    assert_eq!(stopped.unwrap_err().0, "taken_over");
 }
 
 /// An `adb` that writes down what it is asked and answers from a script.
@@ -475,6 +513,15 @@ impl crate::AppLink for FakeApp {
                 let jpeg = base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 7, 7]);
                 json!({ "jpeg_b64": jpeg, "width": 576, "height": 1280 })
             }
+            Some("elements") => json!({ "windows": [
+                { "id": 0, "role": "other", "name": "", "x": 0, "y": 0, "w": 1080, "h": 2400, "children": [
+                    { "id": 1, "role": "button", "name": "", "x": 100, "y": 200, "w": 300, "h": 100, "children": [
+                        { "id": 2, "role": "text", "name": "Allow", "x": 120, "y": 220, "w": 90, "h": 40 }
+                    ]}
+                ]}
+            ]}),
+            // The app could not press it itself.
+            Some("press") => json!({ "done": false }),
             _ => json!({}),
         })
     }
@@ -532,4 +579,226 @@ fn the_phone_apps_picture_passes_through_and_is_not_sent_twice() {
     let second = crate::call_app(&app, "screen.look", &again, true).unwrap();
     assert_eq!(second["unchanged"], json!(true));
     assert!(second.get("jpeg_b64").is_none());
+}
+
+fn thing(role: &str, name: &str, x: i32, y: i32) -> Element {
+    Element {
+        role: role.into(),
+        name: name.into(),
+        x,
+        y,
+        width: 100,
+        height: 20,
+        ..Element::default()
+    }
+}
+
+/// On the main display, which starts at 101.
+fn page() -> Vec<Element> {
+    vec![
+        thing("text", "Sign in", 300, 100),
+        thing("button", "Authorize", 500, 300),
+        thing("link", "Authorize", 500, 400),
+        thing("field", "Email", 500, 200),
+        thing("button", "Elsewhere", 0, 0),
+    ]
+}
+
+#[test]
+fn a_named_thing_is_clicked_in_its_middle_unless_the_screen_can_press_it() {
+    let mut fake = Fake {
+        elements: page(),
+        ..Fake::default()
+    };
+    act(
+        &mut fake,
+        json!([{"type": "press", "name": " authorize ", "role": "button"}]),
+    )
+    .unwrap();
+    assert_eq!(fake.log, ["move 550,310", "Left down 1", "Left up 1"]);
+    fake.log.clear();
+    fake.native = true;
+    act(
+        &mut fake,
+        json!([{"type": "press", "name": "Authorize", "nth": 2}]),
+    )
+    .unwrap();
+    assert_eq!(fake.log, ["press 2"]);
+}
+
+#[test]
+fn a_name_that_is_shared_missing_or_on_another_display_presses_nothing() {
+    let mut fake = Fake {
+        elements: page(),
+        ..Fake::default()
+    };
+    let why = |fake: &mut Fake, step: Value| act(fake, json!([step])).unwrap_err().1;
+    let two = why(&mut fake, json!({"type": "press", "name": "Authorize"}));
+    assert!(two.contains("button, link"), "{two}");
+    // Part of a name is not the name.
+    let part = why(&mut fake, json!({"type": "press", "name": "Author"}));
+    assert!(part.contains("nothing on the screen is called"), "{part}");
+    why(&mut fake, json!({"type": "press", "name": "Elsewhere"}));
+    why(&mut fake, json!({"type": "press", "name": " "}));
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+}
+
+#[test]
+fn filling_a_field_replaces_what_it_held() {
+    let mut fake = Fake {
+        elements: page(),
+        ..Fake::default()
+    };
+    act(
+        &mut fake,
+        json!([{"type": "fill", "name": "Email", "text": "me@example.com"}]),
+    )
+    .unwrap();
+    assert_eq!(
+        fake.log,
+        [
+            "move 550,210",
+            "Left down 1",
+            "Left up 1",
+            "Ctrl down",
+            "Char('a') down",
+            "Char('a') up",
+            "Ctrl up",
+            "text me@example.com",
+        ]
+    );
+}
+
+#[test]
+fn the_list_names_what_is_on_the_display_and_numbers_what_shares_a_name() {
+    let mut fake = Fake {
+        elements: vec![
+            thing("button", "Open", 101, 0),
+            thing("button", "Open", 101, 500),
+            thing("other", "", 200, 200),
+            thing("button", "Off screen", -500, 0),
+        ],
+        ..Fake::default()
+    };
+    let out = run::call(&mut fake, "screen.ui", &json!({})).unwrap();
+    let rows = out["elements"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{out}");
+    assert_eq!(rows[0]["nth"], 1);
+    assert_eq!(rows[1]["nth"], 2);
+    assert_eq!(rows[1]["x"], json!(0.025));
+    assert_eq!(out["more"], false);
+}
+
+#[test]
+fn a_control_is_named_by_the_words_inside_it_and_they_are_not_listed_twice() {
+    let node = |role: &str, name: &str, children| Tree {
+        element: thing(role, name, 200, 200),
+        handle: name.to_string(),
+        children,
+    };
+    let tree = node(
+        "other",
+        "",
+        vec![
+            node("button", "", vec![node("text", "Sign in", vec![])]),
+            node("link", "Help", vec![node("text", "Help", vec![])]),
+            node("text", "Welcome", vec![]),
+        ],
+    );
+    let mut out = Vec::new();
+    elements::flatten(tree, false, &mut out);
+    let named: Vec<(&str, &str)> = out
+        .iter()
+        .map(|(e, _)| (e.role.as_str(), e.name.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [("button", "Sign in"), ("link", "Help"), ("text", "Welcome")]
+    );
+}
+
+#[test]
+fn hq_stops_when_the_person_moves_the_pointer_and_stays_away_for_a_while() {
+    let start = Instant::now();
+    let later = |seconds| start + Duration::from_secs(seconds);
+    let mut watch = Watch::new();
+    assert!(watch.check((0, 0), start).is_ok());
+    watch.left((100, 100), start);
+    assert!(watch.check((102, 101), later(1)).is_ok());
+    assert_eq!(
+        watch.check((300, 100), later(2)).unwrap_err().0,
+        "taken_over"
+    );
+    // Still theirs while they are moving, and for a minute after.
+    assert!(watch.check((300, 100), later(30)).is_err());
+    assert!(watch.check((400, 100), later(50)).is_err());
+    assert!(watch.check((400, 100), later(100)).is_err());
+    assert!(watch.check((400, 100), later(111)).is_ok());
+    // A pointer moved long after HQ finished says nothing.
+    watch.left((1, 1), later(120));
+    assert!(watch.check((900, 900), later(120 + 3600)).is_ok());
+}
+
+#[test]
+fn a_moved_pointer_stops_hqs_next_step_and_never_the_owners_own() {
+    static WATCH: Mutex<Watch> = Mutex::new(Watch::new());
+    let mut fake = Fake {
+        pointer: Some((0, 0)),
+        watch: Some(&WATCH),
+        ..Fake::default()
+    };
+    let click = json!([{"type": "click", "x": 0.5, "y": 0.5}]);
+    act(&mut fake, click.clone()).unwrap();
+    fake.pointer = Some((5, 5));
+    fake.log.clear();
+    let (code, why) = act(&mut fake, click.clone()).unwrap_err();
+    assert_eq!(code, "taken_over", "{why}");
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+    let owners = json!({ "actions": click, "owner": true });
+    run::call(&mut fake, "screen.act", &owners).unwrap();
+}
+
+#[test]
+fn a_phone_dump_lists_its_buttons_and_fields() {
+    let dump = r#"<?xml version='1.0'?><hierarchy rotation="0"><node index="0" text="" class="android.widget.FrameLayout" content-desc="" bounds="[0,0][1000,2000]"><node text="" class="android.widget.LinearLayout" clickable="true" enabled="true" bounds="[0,100][1000,200]"><node text="Tom &amp; Jerry" class="android.widget.TextView" enabled="true" bounds="[10,110][500,190]" /></node><node text="secret" class="android.widget.EditText" content-desc="Password" password="true" enabled="true" bounds="[0,300][1000,400]" /><node text="Wi-Fi" class="android.widget.Switch" checkable="true" checked="true" enabled="false" bounds="[0,500][1000,600]" /></node></hierarchy>UI hierchary dumped to: /dev/tty"#;
+    let found = crate::phone_ui::parse(dump);
+    let rows: Vec<(&str, &str, &str, bool)> = found
+        .iter()
+        .map(|e| {
+            (
+                e.role.as_str(),
+                e.name.as_str(),
+                e.value.as_str(),
+                e.disabled,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("button", "Tom & Jerry", "", false),
+            ("field", "Password", "", false),
+            ("checkbox", "Wi-Fi", "on", true),
+        ]
+    );
+    assert_eq!((found[0].y, found[0].height), (100, 100));
+    // Rubbish and a cut dump do not panic.
+    crate::phone_ui::parse("<node text=\"a\" bounds=\"[1][\"><node </node></node><");
+}
+
+#[test]
+fn the_phone_apps_tree_is_listed_and_a_press_it_cannot_do_is_tapped() {
+    let app = FakeApp::default();
+    let listed = crate::call_app(&app, "screen.ui", &json!({}), false).unwrap();
+    assert_eq!(listed["elements"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed["elements"][0]["name"], "Allow");
+    let press = json!({ "actions": [{ "type": "press", "name": "allow" }] });
+    crate::call_app(&app, "screen.act", &press, false).unwrap();
+    let did = app.did();
+    let asked = &did[did.len() - 2..];
+    assert_eq!(asked[0]["op"], "press");
+    assert_eq!(asked[0]["id_on_screen"], 1);
+    assert_eq!((&asked[0]["x"], &asked[0]["w"]), (&json!(100), &json!(300)));
+    assert_eq!(asked[1]["op"], "tap");
+    assert_eq!((&asked[1]["x"], &asked[1]["y"]), (&json!(250), &json!(250)));
 }

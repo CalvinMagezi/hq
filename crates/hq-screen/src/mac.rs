@@ -14,7 +14,7 @@ use objc2_core_graphics::{
     CGRequestPostEventAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
 };
 
-use crate::{Button, Display, Fail, Key, Modifier, Screen};
+use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax};
 
 const MAX_DISPLAYS: usize = 16;
 const CAPTURE_LIMIT: Duration = Duration::from_secs(10);
@@ -24,6 +24,8 @@ const AWAKE_SECS: u64 = 30;
 pub(crate) struct Mac {
     source: Option<CFRetained<CGEventSource>>,
     flags: CGEventFlags,
+    /// The elements of the last read, to press by.
+    handles: Vec<mac_ax::Handle>,
 }
 
 fn failed(what: &str) -> Fail {
@@ -35,6 +37,7 @@ impl Mac {
         Ok(Self {
             source: CGEventSource::new(CGEventSourceStateID::HIDSystemState),
             flags: CGEventFlags::empty(),
+            handles: Vec::new(),
         })
     }
 
@@ -286,6 +289,34 @@ impl Screen for Mac {
         image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
             .map(|picture| picture.into_rgb8())
             .map_err(|e| broke(e.to_string()))
+    }
+
+    fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
+        if !CGPreflightPostEventAccess() {
+            return Err((
+                "accessibility_permission",
+                "HQ is not allowed to read this screen by name yet. On the Mac: System Settings, \
+                 Privacy and Security, Accessibility, then turn on hq."
+                    .into(),
+            ));
+        }
+        let (elements, handles) = mac_ax::read()?.into_iter().unzip();
+        self.handles = handles;
+        Ok(elements)
+    }
+
+    fn press(&mut self, index: usize, _: &Element) -> Result<bool, Fail> {
+        Ok(self.handles.get(index).is_some_and(|h| mac_ax::press(h)))
+    }
+
+    fn pointer_at(&mut self) -> Option<(i32, i32)> {
+        let event = CGEvent::new(None)?;
+        let at = CGEvent::location(Some(&event));
+        Some((at.x.round() as i32, at.y.round() as i32))
+    }
+
+    fn watch(&mut self) -> Option<&'static std::sync::Mutex<crate::takeover::Watch>> {
+        Some(&crate::takeover::COMPUTER)
     }
 
     fn pointer(&mut self, at: (i32, i32), held: Option<Button>) -> Result<(), Fail> {
