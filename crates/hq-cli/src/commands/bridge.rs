@@ -451,8 +451,13 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         net.bind.clone()
     };
     let relay = relay_mode(&resolve_relay(net.relay_or(DEFAULT_RELAY), &db)?)?;
-    let door = if serve { edge_door(net)? } else { None };
+    let mut door = if serve { edge_door(net)? } else { None };
     let config = HqConfig::load().ok();
+    let edge_apps = if serve {
+        super::bridge_edge_apps::plan(config.as_ref(), &mut door)
+    } else {
+        None
+    };
     let mut services = if serve {
         bridge_services(config.as_ref(), setup)?
     } else {
@@ -512,6 +517,9 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     }
     if let Some(listener) = lease {
         bridge.hold(listener);
+    }
+    if let Some(planned) = edge_apps {
+        planned.start(&bridge)?;
     }
     bridge.share(hook);
     Ok(bridge)

@@ -231,6 +231,9 @@ pub use host::{
     AcpFacts, Answered, AwaitingInfo, BurstLimit, Host, McpEndpoint, PANE_TOKEN_ENV, PaneInfo,
     PaneStatus, RUN_DIR_ENV, ReadSource, RestoreReport, SpawnSpec, Transport, valid_name,
 };
+/// See [`hq_screen::hold_reachable`].
+#[cfg(unix)]
+pub use hq_screen::hold_reachable as hold_screen_reachable;
 #[cfg(unix)]
 pub use keys::encode_key;
 #[cfg(unix)]

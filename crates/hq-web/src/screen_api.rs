@@ -81,6 +81,10 @@ fn host_error(e: AgentHostError) -> ApiError {
             | "taken_over"
             | "not_leader"
             | "screen_failed"
+            | "owner_only"
+            | "unlock_not_set"
+            | "unlock_paused"
+            | "unlock_failed"
             | "capture_failed"
             | "screen_recording_permission"
             | "accessibility_permission" => ApiError::Conflict(message.clone()),
@@ -173,6 +177,22 @@ async fn forward(name: String, method: &'static str, params: Value, owner: bool)
         Ok(value) => ([("cache-control", "no-store")], Json(value)).into_response(),
         Err(e) => e.into_response(),
     }
+}
+
+/// `POST /api/screen/{host}/clipboard`: what was last copied on that computer, for the owner.
+pub(crate) async fn clipboard_handler(AxumPath(name): AxumPath<String>) -> Response {
+    owners_alone(name, "screen.clipboard").await
+}
+
+/// `POST /api/screen/{host}/unlock`: type the password stored on that computer into its lock screen.
+pub(crate) async fn unlock_handler(AxumPath(name): AxumPath<String>) -> Response {
+    owners_alone(name, "screen.unlock").await
+}
+
+/// A method the host does for the owner and nobody else, so not while HQ is at a screen.
+async fn owners_alone(name: String, method: &'static str) -> Response {
+    let owner = !hq_tools::computer_screen::driving();
+    forward(name, method, json!({ "owner": owner }), owner).await
 }
 
 /// `POST /api/screen/{host}/look`: one picture, or `unchanged` when the page already has it.

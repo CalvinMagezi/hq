@@ -34,6 +34,7 @@ use hq_tool_api::util::arg_str;
 
 pub mod answers;
 mod outside;
+mod phone;
 mod yes;
 
 pub use outside::{OUTSIDE_TOOL, TestBrowserTool, end_all_runs};
@@ -260,6 +261,20 @@ fn mistake(args: &Value) -> Option<String> {
             if args.get("data_limit_kb").is_some() && word(args, "engine") == "ekyuma" {
                 return Some("counting data needs the chromium engine".into());
             }
+            let phone = word(args, "phone");
+            if !phone.is_empty()
+                && (!plain(&phone, &['-', '_', '.', ':', ' ']) || engine_of(args) != "chromium")
+            {
+                return Some(
+                    "phone is a phone's name or id as `list` shows it, and its browser is chromium"
+                        .into(),
+                );
+            }
+            if !phone.is_empty() && !matches!(word(args, "device").as_str(), "" | "phone") {
+                return Some(
+                    "a real phone has its own screen and speed: leave `device` out".into(),
+                );
+            }
             for key in ["scripts", "services"] {
                 if args.get(key).is_some_and(|v| !v.is_boolean()) {
                     return Some(format!("{key} is true or false"));
@@ -334,6 +349,8 @@ pub fn describe(args: &Value) -> Option<String> {
     } else {
         crate::helper_setup::place_of(&host).to_string()
     };
+    let named = word(args, "phone");
+    let on = phone::place(&named, &on);
     let reach = addresses(args)
         .iter()
         .map(|o| format!("- {o}"))
@@ -350,10 +367,13 @@ pub fn describe(args: &Value) -> Option<String> {
         )
     };
     let chromium = engine_of(args) == "chromium";
-    let engine_line = if chromium {
-        "The test browser is a real Chromium that HQ starts for this test, not your own Chrome. If that computer has no browser driver yet, HQ fetches one from npm the first time."
+    let engine_line = if !named.is_empty() {
+        let browser = phone::seen(args).map_or("the browser for tests".into(), |p| p.browser);
+        phone::card_line(&browser)
+    } else if chromium {
+        "The test browser is a real Chromium that HQ starts for this test, not your own Chrome. If that computer has no browser driver yet, HQ fetches one from npm the first time.".into()
     } else {
-        "The test browser is HQ's own engine (Ekyuma)."
+        "The test browser is HQ's own engine (Ekyuma).".into()
     };
     let script_line = if services_on(args) {
         "It runs the page's own scripts, and pages may load what they are built on from other public addresses. It keeps no files after the test."
@@ -365,7 +385,7 @@ pub fn describe(args: &Value) -> Option<String> {
         "It runs no scripts from pages."
     };
     let as_phone = match device_of(args) {
-        "phone" => " It acts as a small Android phone.".to_string(),
+        "phone" if named.is_empty() => " It acts as a small Android phone.".to_string(),
         "weak_phone" => " It acts as a small, slow Android phone.".to_string(),
         _ => String::new(),
     };
@@ -472,6 +492,11 @@ fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
                     | "lane_protocol"
                     | "lane_init"
                     | "spawn_failed"
+                    | "adb_missing"
+                    | "no_phone"
+                    | "phone_busy"
+                    | "phone_failed"
+                    | "phone_locked"
             ) =>
         {
             anyhow::anyhow!("{message}")
@@ -583,13 +608,15 @@ fn after_sign_in(result: &Value) -> &'static str {
     }
 }
 
-/// Runs one already-checked action against the host behind `ask`. `lent`: the logins a start hands over.
+/// Runs one already-checked action against the host behind `ask`. `lent`: the logins a start hands
+/// over. `on_phone`: the phone it is for.
 fn act(
     ask: Ask,
     computer: &str,
     action: &str,
     args: &Value,
     lent: Map<String, Value>,
+    on_phone: Option<&phone::Phone>,
 ) -> Result<Value> {
     match action {
         "start" => {
@@ -602,6 +629,8 @@ fn act(
                     "target": origin_of(&word(args, "target")),
                     "allow": list_of(args, "allow"),
                     "profiles": list_of(args, "profiles"),
+                    "phone": on_phone.map_or("", |p| &p.id),
+                    "phone_app": on_phone.map_or("", |p| &p.app),
                     "title": word(args, "title"),
                     "started_by": "hq",
             });
@@ -656,7 +685,7 @@ fn act(
                 json!({ "lane": word(args, "lane"), "outcome": outcome }),
             )
         }
-        "list" => ask("e2e.list", json!({})).map(|r| plain_list(&r)),
+        "list" => ask("e2e.list", json!({ "phones": true })).map(|r| plain_list(&r)),
         "logins" => Ok(
             json!({ "logins": lockbox::logins::list(&word(args, "target")), "note": NOTE_LOGINS }),
         ),
@@ -687,11 +716,12 @@ fn act(
     }
 }
 
-/// The size a run is at.
+/// The size a run is at. A real phone is one.
 fn device_of(args: &Value) -> &'static str {
     match word(args, "device").as_str() {
         "phone" => "phone",
         "weak_phone" => "weak_phone",
+        _ if !word(args, "phone").is_empty() => "phone",
         _ => "desktop",
     }
 }
@@ -824,7 +854,12 @@ fn plain_list(reply: &Value) -> Value {
             })
         })
         .collect();
-    json!({ "lanes": lanes, "max": reply["max"] })
+    let mut out = json!({ "lanes": lanes, "max": reply["max"] });
+    let phones = phone::plain(&reply["phones"]);
+    if !phones.is_empty() {
+        out["phones"] = json!(phones);
+    }
+    out
 }
 
 pub struct E2eTool;
@@ -864,6 +899,7 @@ impl HqTool for E2eTool {
                 "data_limit_kb": { "type": "integer", "description": "start: fail the run past this much data. Replies give `data_kb`, counting every load as a first visit." },
                 "reference": { "type": "string", "description": "screenshot: an element to scroll to first." },
                 "services": { "type": "boolean", "description": "start, chromium: pages may load what they are built on from other public addresses (default true)." },
+                "phone": { "type": "string", "description": "start: test on this real Android phone, plugged into the computer (`list` names them)." },
                 "login": { "type": "string", "description": "sign_in: which of the run's logins, when it has more than one." },
                 "lane": { "type": "string", "description": "sign_in, open, look, changes, act, screenshot, wait, log, compare, finish: the id start returned." },
                 "other": { "type": "string", "description": "compare: the second lane's id." },
@@ -911,6 +947,7 @@ impl HqTool for E2eTool {
         }
         let host = word(args, "host");
         let named = list_of(args, "profiles");
+        let asked = args.clone();
         crate::host_ready::blocked_then(&host, crate::host_ready::Needs::Unlocked, move |host| {
             // A host too old to know how says so to any call, so a look finds out.
             let there = match host.lane("e2e.list", &json!({})) {
@@ -921,7 +958,9 @@ impl HqTool for E2eTool {
                 Err(e) if crate::host_ready::too_old(&e) => Some(host_error(host, &e).to_string()),
                 Err(_) => None,
             };
-            there.or_else(|| kept_here(host, &named))
+            there
+                .or_else(|| kept_here(host, &named))
+                .or_else(|| phone::find(host, &asked).err())
         })
         .await
     }
@@ -935,6 +974,7 @@ impl HqTool for E2eTool {
             other => other.to_string(),
         };
         let asked = changes_computer(&args);
+        let asked_about = phone::seen(&args);
         owner_attestation::require_when(asked, &args)?;
         let named = word(&args, "host");
         let host = if named.is_empty() {
@@ -950,11 +990,13 @@ impl HqTool for E2eTool {
             }
         }
         blocking(move || {
+            let mut on_phone = None;
             let lent = if starts(&args) {
                 let names = list_of(&args, "profiles");
                 if let Some(why) = kept_here(&host, &names) {
                     bail!(why);
                 }
+                on_phone = phone::same(&host, &args, asked_about.as_ref())?;
                 lockbox::logins::lend(names, &addresses(&args))?
             } else {
                 Map::new()
@@ -963,7 +1005,7 @@ impl HqTool for E2eTool {
                 host.lane(method, &params)
                     .map_err(|e| host_error(&host, &e))
             };
-            act(&ask, host.name(), &action, &args, lent)
+            act(&ask, host.name(), &action, &args, lent, on_phone.as_ref())
         })
         .await?
     }

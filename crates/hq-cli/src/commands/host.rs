@@ -78,6 +78,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         }
         "lockdown" => lockdown(&dir, arg.as_deref()),
         "unlock" => unlock(&dir),
+        "screen-password" => screen_password(&dir, arg.as_deref()),
         "report" => report(dir_arg),
         "policy-check" => policy_check(arg.as_deref()),
         "gate" => gate(&dir),
@@ -97,7 +98,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         "authorize" => super::host_install::authorize(key.as_deref(), from.as_deref()),
         "gate-key" => gate_key_command(arg.as_deref()),
         other => bail!(
-            "unknown subcommand '{other}': use serve, status, stop, reload, lockdown, unlock, install, sign, update, authorize, gate-key, report, policy-check or gate"
+            "unknown subcommand '{other}': use serve, status, stop, reload, lockdown, unlock, screen-password, install, sign, update, authorize, gate-key, report, policy-check or gate"
         ),
     }
 }
@@ -244,6 +245,8 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
             held.reason
         );
     }
+    // A Mac that can be unlocked from afar has to be awake to be reached.
+    hq_host::hold_screen_reachable();
     let gate_config = plan_gate()?;
     refresh_chrome_extension();
     let mut server = match &inherited {
@@ -749,6 +752,36 @@ fn unlock(dir: &std::path::Path) -> Result<()> {
         ),
         (true, None) => println!("hq host unlocked"),
         (false, _) => println!("hq host was not locked down"),
+    }
+    Ok(())
+}
+
+/// Stores (or with `forget`, drops) the password HQ types into this Mac's lock screen. It is read
+/// here without being shown, goes to the running host over its local socket, and the host puts it
+/// in the Keychain. No remote caller can do this: the gate does not pass these methods on.
+fn screen_password(dir: &std::path::Path, arg: Option<&str>) -> Result<()> {
+    let mut client = Client::connect(dir)
+        .map_err(|e| anyhow::anyhow!("host not running in {}: {e}", dir.display()))?;
+    match arg {
+        Some("forget") => {
+            client.call("screen.unlock_forget", json!({}))?;
+            println!("The password is forgotten. HQ can no longer unlock this Mac.");
+        }
+        Some(other) => bail!(
+            "say `hq host screen-password` or `hq host screen-password forget`, not {other:?}"
+        ),
+        None => {
+            eprint!("The password you unlock this Mac with (not shown): ");
+            let first = rpassword::read_password()?;
+            eprint!("Once more: ");
+            if rpassword::read_password()? != first {
+                bail!("the two did not match, so nothing was stored");
+            }
+            client.call("screen.unlock_set", json!({ "password": first }))?;
+            println!(
+                "Stored in this Mac's Keychain. You can unlock it from the Screen page, and while it is plugged in it will not sleep by itself."
+            );
+        }
     }
     Ok(())
 }

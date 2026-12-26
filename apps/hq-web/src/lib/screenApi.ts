@@ -25,6 +25,8 @@ export interface ScreenComputer {
   can_act?: boolean
   missing?: string[]
   note?: string
+  can_copy?: boolean
+  unlock?: boolean
   phones?: ScreenPhone[]
 }
 
@@ -67,6 +69,10 @@ export interface LookAsk {
 
 export const lookAtScreen = (host: string, ask: LookAsk) =>
   hqJson<ScreenPicture>(`${at(host)}/look`, 'POST', ask)
+
+export const copiedOnScreen = (host: string) => hqJson<{ text: string; cut: boolean }>(`${at(host)}/clipboard`, 'POST', {})
+
+export const unlockScreen = (host: string) => hqJson<{ was_locked: boolean }>(`${at(host)}/unlock`, 'POST', {})
 
 export const actOnScreen = (host: string, display: number | undefined, actions: ScreenAction[], phone?: string) =>
   hqJson<{ done: number }>(`${at(host)}/act`, 'POST', { phone, display, actions })

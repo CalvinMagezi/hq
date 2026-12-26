@@ -126,6 +126,7 @@ async fn async_main() -> Result<()> {
                 | "sandbox-init"
                 | "lockdown"
                 | "unlock"
+                | "screen-password"
                 | "sign"
                 | "reload"
                 | "handoff-version"

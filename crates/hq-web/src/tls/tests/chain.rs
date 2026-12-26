@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-const DOMAIN: &str = "edge.test";
+pub(super) const DOMAIN: &str = "edge.test";
 const RELAY_HOSTNAME: &str = "relay.edge.test";
 const GIVE_UP: Duration = Duration::from_secs(45);
 const GONE: Duration = Duration::from_secs(20);
@@ -68,7 +68,7 @@ impl Chain {
     }
 }
 
-async fn eventually(what: &str, mut ready: impl FnMut() -> bool) {
+pub(super) async fn eventually(what: &str, mut ready: impl FnMut() -> bool) {
     let started = Instant::now();
     while !ready() {
         assert!(started.elapsed() < GIVE_UP, "{what}");
@@ -76,16 +76,23 @@ async fn eventually(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-/// An edge with one registered device, that device's bridge with the edge door, and the web
-/// server's door behind it, with no certificate ordered yet.
-async fn chain() -> Chain {
+/// An edge with one registered device whose key is on disk, waiting for that device's bridge.
+pub(super) struct Forwarder {
+    pub edge: Edge,
+    edge_id: String,
+    relay: RelayMode,
+    pub label: String,
+    pub edge_dir: tempfile::TempDir,
+    pub device_dir: tempfile::TempDir,
+}
+
+pub(super) async fn forwarder() -> Forwarder {
     let edge_dir = tempfile::tempdir().unwrap();
     let device_dir = tempfile::tempdir().unwrap();
 
     let device_key = hq_bridge::key::load_or_create_key(&device_dir.path().join("bridge.key"))
         .expect("the device key");
     let device_id = device_key.public();
-    let hostname = format!("{}.{DOMAIN}", device_label(&device_id));
 
     let list = edge_dir.path().join("devices.txt");
     allow_device(
@@ -110,7 +117,7 @@ async fn chain() -> Chain {
     )
     .await
     .unwrap();
-    let relay_url = relay.url().clone();
+    let relay_mode = RelayMode::custom([relay.url().clone()]);
     let edge = Edge::start_with(
         EdgeConfig {
             enabled: true,
@@ -126,30 +133,55 @@ async fn chain() -> Chain {
     )
     .await
     .unwrap();
+    Forwarder {
+        edge,
+        edge_id: edge_id.to_string(),
+        relay: relay_mode,
+        label: device_label(&device_id),
+        edge_dir,
+        device_dir,
+    }
+}
+
+impl Forwarder {
+    /// The device's bridge, registered with this edge, piping the edge's streams to `door`.
+    pub async fn bridge(&self, door: hq_bridge::DoorTarget) -> Bridge {
+        let db = Database::open_memory().unwrap();
+        let hostname = format!("{}.{DOMAIN}", self.label);
+        peers::edge_set(&db, &self.edge_id, DOMAIN, &hostname, None).unwrap();
+        Bridge::start_with_edge_door(
+            BridgeConfig {
+                key: self.device_dir.path().join("bridge.key"),
+                bind: vec!["127.0.0.1:0".parse().unwrap()],
+                relay: self.relay.clone(),
+                name: "phone".into(),
+                with_addrs: false,
+                advertise: vec![],
+            },
+            db,
+            None,
+            Some(EdgeDoor::new(door)),
+        )
+        .await
+        .unwrap()
+    }
+}
+
+/// An edge with one registered device, that device's bridge with the edge door, and the web
+/// server's door behind it, with no certificate ordered yet.
+async fn chain() -> Chain {
+    let fwd = forwarder().await;
+    let hostname = format!("{}.{DOMAIN}", fwd.label);
 
     let world = world_at(&hostname);
     let DoorTarget::Unix(socket) = DoorListen::Default.resolve(world._vault.path()) else {
         panic!("the default door is a unix socket")
     };
-    let db = Database::open_memory().unwrap();
-    peers::edge_set(&db, &edge_id.to_string(), DOMAIN, &hostname, None).unwrap();
-    let bridge = Bridge::start_with_edge_door(
-        BridgeConfig {
-            key: device_dir.path().join("bridge.key"),
-            bind: vec!["127.0.0.1:0".parse().unwrap()],
-            relay: RelayMode::custom([relay_url]),
-            name: "phone".into(),
-            with_addrs: false,
-            advertise: vec![],
-        },
-        db,
-        None,
-        Some(EdgeDoor::new(hq_bridge::DoorTarget::Unix(socket.clone()))),
-    )
-    .await
-    .unwrap();
+    let bridge = fwd
+        .bridge(hq_bridge::DoorTarget::Unix(socket.clone()))
+        .await;
 
-    let ca = TestCa::start(edge.local_addr()).await;
+    let ca = TestCa::start(fwd.edge.local_addr()).await;
     let store_dir = tempfile::tempdir().unwrap();
     let tls = Arc::new(build_tls_for(&hostname, &world, &ca, &store_dir, |_| {}));
     let serving = tokio::spawn(crate::tls::listener::serve_door(
@@ -158,14 +190,14 @@ async fn chain() -> Chain {
     ));
     eventually("the door never bound its socket", || socket.exists()).await;
     Chain {
-        edge,
+        edge: fwd.edge,
         bridge,
         ca,
         tls,
         hostname,
         serving,
         _world: world,
-        _dirs: (edge_dir, device_dir, store_dir),
+        _dirs: (fwd.edge_dir, fwd.device_dir, store_dir),
     }
 }
 
