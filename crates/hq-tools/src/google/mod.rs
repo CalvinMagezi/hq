@@ -9,7 +9,6 @@
 //! save HQ looks whether the file or folder is shared, and stops if it is.
 
 mod care;
-pub mod found;
 pub mod lend;
 mod methods;
 mod reply;

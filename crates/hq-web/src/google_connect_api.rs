@@ -13,8 +13,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use hq_core::config::HqConfig;
 use hq_lockbox::Lockbox;
+use hq_tools::agent_host::google_client::{self, Place};
 use hq_tools::github::app::{finished_page, message_page};
-use hq_tools::google::found::{self, Place};
 use hq_tools::google::sign_in::{Client, DEFAULT_ITEM, Flows, RETURN_PATH, Reach, is_google};
 use serde::Deserialize;
 use serde_json::json;
@@ -87,7 +87,7 @@ fn begin(lockbox: &Lockbox, body: &ConnectBody, base: &str) -> anyhow::Result<St
         body.again.clone()
     };
     let client = if let Some(place) = &body.from {
-        found::fetch(place)?
+        google_client::fetch(place)?
     } else if !body.client_id.trim().is_empty() {
         Client::from_typed(&body.client_id, &body.client_secret)?
     } else if there.contains(&item) {
@@ -131,7 +131,7 @@ async fn on_computers(
     if let Some(refused) = require_owner(&state, &headers, who.as_ref().map(|e| &e.0)).await {
         return refused;
     }
-    match tokio::task::spawn_blocking(found::everywhere).await {
+    match tokio::task::spawn_blocking(google_client::everywhere).await {
         Ok(found) => Json(json!({ "found": found })).into_response(),
         Err(e) => ApiError::internal(e).into_response(),
     }

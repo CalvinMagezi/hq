@@ -3,7 +3,7 @@
 //!
 //! For the owner's own Lockbox page alone: no tool reaches this. A look says on which computers there
 //! is one. The client itself comes only when the owner presses for it, over a link a login may take
-//! (`agent_host/native/private_link.rs`), and goes into the Lockbox with the sign-in made from it.
+//! (`native/private_link.rs`), and goes into the Lockbox with the sign-in made from it.
 //! The computer's half is `crates/hq-host/src/credential_intake/google.rs`.
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use super::sign_in::Client;
-use crate::agent_host::{self, AgentHostError, OLD_LINK_CODE};
+use super::{AgentHostError, OLD_LINK_CODE, all_hosts};
+use crate::google::sign_in::Client;
 
 const LOOK: &str = "host.google_client_look";
 const TAKE: &str = "host.google_client_take";
@@ -32,7 +32,7 @@ type Answer = std::result::Result<Value, AgentHostError>;
 
 /// Every client on a computer that answers. One that is off or has an older HQ has none to offer.
 pub fn everywhere() -> Vec<Place> {
-    let Ok(hosts) = agent_host::all_hosts() else {
+    let Ok(hosts) = all_hosts() else {
         return Vec::new();
     };
     // One thread per computer, so ones that are off do not add up their timeouts.
@@ -65,7 +65,7 @@ fn places(computer: &str, answer: Answer) -> Vec<Place> {
 
 /// The client at `place`. Only on the owner's press.
 pub fn fetch(place: &Place) -> Result<Client> {
-    let host = agent_host::all_hosts()?
+    let host = all_hosts()?
         .into_iter()
         .find(|h| h.name() == place.computer)
         .with_context(|| format!("HQ knows no computer called {}", place.computer))?;
