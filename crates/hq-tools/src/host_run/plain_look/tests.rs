@@ -139,3 +139,19 @@ fn every_file_a_step_may_read_is_named_in_full() {
     // A relative name that is fine here and not there is not fine.
     assert_eq!(of(&line("/home/alice/app", "cd /etc; cat tool.conf")), None);
 }
+
+/// What one shell reads as a redirect and another as something else, the line reader does not
+/// guess: `sh` is dash on many Linux computers, where the words after `&>` run as a second command.
+#[test]
+fn a_redirect_that_shells_read_differently_is_never_a_look() {
+    for text in [
+        "echo &>/dev/null touch proof",
+        "ls &>/dev/null",
+        "grep -r needle 3>/dev/null",
+        "ls 10>/dev/null",
+    ] {
+        assert_eq!(of(&line("/home/alice/app", text)), None, "{text}");
+    }
+    // A search of a whole folder is not a line of looks, with or without a number before `>`.
+    assert_eq!(of(&line("/home/alice/app", "diff -r one two")), None);
+}

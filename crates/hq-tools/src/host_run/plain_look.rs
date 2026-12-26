@@ -150,8 +150,11 @@ fn reads(argv: &[&str]) -> Option<(Vec<String>, bool)> {
         Kind::Reads => {
             let walks = probe::walks_down(argv);
             // A search of whole folders skips the files that hold logins only as a call of its own,
-            // and so does git with what a repository tells it to run.
-            if matches!(argv[0], "git" | "gh" | "rg") || (argv[0] == "grep" && walks) {
+            // and so does git with what a repository tells it to run. `diff -r` prints what is
+            // behind a link wherever it leads, which nothing below can check.
+            if matches!(argv[0], "git" | "gh" | "rg")
+                || (matches!(argv[0], "grep" | "diff") && walks)
+            {
                 return None;
             }
             let mut named: Vec<String> = probe::file_words(argv)

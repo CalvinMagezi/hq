@@ -74,6 +74,8 @@ pub(in crate::host_run) fn steps_from(line: &str, home: Option<&str>) -> Option<
     let mut joined = Joined::First;
     // The word being read; `Some("")` once a quote opened it, so `''` is a word.
     let mut word: Option<String> = None;
+    // Whether any of it was in quotes: `'1'>x` is the word `1`, `1>x` is not.
+    let mut quoted = false;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -81,6 +83,7 @@ pub(in crate::host_run) fn steps_from(line: &str, home: Option<&str>) -> Option<
             '\'' => {
                 let end = (i + 1..chars.len()).find(|j| chars[*j] == '\'')?;
                 word.get_or_insert_default().extend(&chars[i + 1..end]);
+                quoted = true;
                 i = end;
             }
             '"' => {
@@ -90,24 +93,26 @@ pub(in crate::host_run) fn steps_from(line: &str, home: Option<&str>) -> Option<
                     return None;
                 }
                 word.get_or_insert_default().extend(inner);
+                quoted = true;
                 i = end;
             }
-            ' ' | '\t' => argv.extend(word.take()),
+            ' ' | '\t' => {
+                argv.extend(word.take());
+                quoted = false;
+            }
             '>' => {
-                i = output_sent(&chars, i, &mut word, &mut argv, &mut writes)?;
+                i = output_sent(&chars, i, quoted, &mut word, &mut argv, &mut writes)?;
+                quoted = false;
                 continue;
             }
             '&' | '|' | ';' | '\n' => {
                 argv.extend(word.take());
+                quoted = false;
                 let twice = chars.get(i + 1) == Some(&c);
                 let next = match (c, twice) {
                     ('&', true) => Joined::And,
                     ('|', true) => Joined::Or,
                     ('|', false) if chars.get(i + 1) != Some(&'&') => Joined::Pipe,
-                    ('&', false) if chars.get(i + 1) == Some(&'>') => {
-                        i += 1;
-                        continue;
-                    }
                     (';', false) | ('\n', _) => Joined::Then,
                     _ => return None,
                 };
@@ -165,21 +170,26 @@ pub(in crate::host_run) fn steps_from(line: &str, home: Option<&str>) -> Option<
     (!out.is_empty() && out.len() <= MAX_STEPS).then_some(out)
 }
 
-/// `>/dev/null`, `2>/dev/null`, `&>/dev/null`, `2>&1` and `> build.log`, from the `>` at `at`. Gives
-/// where reading goes on. A file it writes is added to `writes`; one named by a full path, a
+/// `>/dev/null`, `2>/dev/null`, `2>&1` and `> build.log`, from the `>` at `at`. Gives
+/// where reading goes on. Only what every shell reads alike: `&>` is not here, since dash takes it
+/// for `&` and runs the words that follow, and no other number may stand before the `>`. A file it writes is added to `writes`; one named by a full path, a
 /// variable or in quotes is not read.
 fn output_sent(
     chars: &[char],
     at: usize,
+    quoted: bool,
     word: &mut Option<String>,
     argv: &mut Vec<String>,
     writes: &mut Vec<String>,
 ) -> Option<usize> {
-    let numbered = matches!(word.as_deref(), Some("1" | "2"));
-    if numbered {
-        *word = None;
-    } else {
+    let number = !quoted
+        && word
+            .as_deref()
+            .is_some_and(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()));
+    if !number {
         argv.extend(word.take());
+    } else if !matches!(word.take().as_deref(), Some("1" | "2")) {
+        return None;
     }
     let rest: String = chars[at + 1..].iter().collect();
     let (skipped, tail) = match rest.strip_prefix('>') {
@@ -331,12 +341,10 @@ mod tests {
                 (Joined::Then, "make·c".into()),
             ])
         );
+        // In quotes a number stays a word, as the shell keeps it.
         assert_eq!(
-            argvs("make a &>/dev/null && make b"),
-            Some(vec![
-                (Joined::First, "make·a".into()),
-                (Joined::And, "make·b".into()),
-            ])
+            argvs("make '1'>/dev/null"),
+            Some(vec![(Joined::First, "make·1".into())])
         );
         assert_eq!(
             argvs("grep \"a b\" x.txt"),
@@ -375,6 +383,12 @@ mod tests {
             "echo 'open",
             "",
             "{ make a; }",
+            // `sh` may be dash: there `&>` leaves `make a` running and starts the next word.
+            "make a &>/dev/null",
+            "echo &>/dev/null make a",
+            // A number before `>` other than 1 or 2 is a file descriptor, not a word.
+            "make a 3>/dev/null",
+            "make a 12>out.log",
         ] {
             assert_eq!(steps(line), None, "{line:?}");
         }
