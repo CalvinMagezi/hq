@@ -28,6 +28,19 @@ Design and reasons: `docs/plans/e2e-browser-testing-and-desktop.md` (the study) 
    and for 24 hours after it ends. The run's event log (visited addresses with queries removed, no
    page text) is saved under `~/.hq/browser/runs/<id>/`.
 
+## On the phone HQ lives on
+
+HQ on a phone can run a test itself, with no computer on: ask for it "on this phone" (`host:
+this-device`). The card says so, the saved logins never leave the phone, and Stop everything ends its
+lanes.
+If no computer is connected and none is named, HQ says this and asks you on a new card.
+
+Only HQ's own engine (Ekyuma) runs there, so `engine chromium`, `device` and `phone` are refused, and a
+page built by its own scripts needs `scripts: true`. `test_browser`, for helpers and outside agents,
+still tests on your computers only. Two things differ from a computer: the engine's memory is not
+capped yet (`docs/techdebt/phone-lanes-have-no-memory-cap.md`), and a lane is a process of the HQ app,
+so it can read the files the app can read if a flaw in the engine let a page take it over.
+
 ## Journeys: a tester that acts like a person
 
 A plain test checks the steps somebody already thought of. A journey gives the tester a goal and lets
@@ -35,7 +48,7 @@ it find its own way, then HQ says where the app got in the way. Ask in the main 
 "walk this on a phone over 3g as a first-time user: stop HQ buzzing my phone at night".
 
 - `start` takes `goal` and `done_when`: words the app shows only once the goal is met, or a path like
-  `/inbox`. A journey always runs on Chromium unless `engine` says otherwise. The tester is told to
+  `/inbox`. A journey runs on Chromium unless `engine` says otherwise (on a phone, on Ekyuma). The tester is told to
   act only on what is on screen.
 - At `finish`, HQ reads the last page itself. What the tester claims does not decide the outcome:
   words still sitting in a field do not count, and a check that was already true at the start fails.

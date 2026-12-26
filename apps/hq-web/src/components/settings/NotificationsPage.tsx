@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { SettingsCard } from '~/components/chat/SettingsCard'
+import { fetchHello } from '~/lib/hello'
 import { isSharedComputer } from '~/lib/sharedComputer'
 import { readClock, deviceTimeZone, useClockZone } from '~/lib/clock'
 import { useHubPhone, useInHub } from '~/lib/hubWindow'
@@ -30,14 +33,18 @@ interface ViewProps {
   onTest: () => void
   /** The window shows HQ on a paired phone, which shows its own notifications. */
   phone?: boolean
+  /** A lite HQ must also allow push out, or it refuses to start. */
+  lite?: boolean
 }
 
 const BLOCKERS: Partial<Record<PushState, { title: StringKey; body: StringKey } | { line: StringKey }>> = {
   denied: { title: 'notif_blocked_title', body: 'notif_blocked_body' },
   'needs-install': { title: 'notif_install_title', body: 'notif_install_body' },
-  'server-off': { line: 'notif_server_off' },
   unsupported: { line: 'notif_unsupported' },
 }
+
+/** What turns push on, as it is typed into the config file (docs/WEB_PUSH.md). */
+const PUSH_ON = 'web_push:\n  enabled: true'
 
 function SwitchRow({ title, line, on, disabled, onToggle }: { title: string; line: string; on: boolean; disabled: boolean; onToggle: () => void }) {
   return (
@@ -52,7 +59,7 @@ function SwitchRow({ title, line, on, disabled, onToggle }: { title: string; lin
 }
 
 /** Notifications for this browser (N1 to N5, H9); the page's logic is in `NotificationsPage`. */
-export function NotificationsView({ mode, prefs, busy, host, testLine, onToggle, onTest, phone }: ViewProps) {
+export function NotificationsView({ mode, prefs, busy, host, testLine, onToggle, onTest, phone, lite }: ViewProps) {
   if (mode === null) return null
   if (mode === 'hub') {
     return (
@@ -77,6 +84,20 @@ export function NotificationsView({ mode, prefs, busy, host, testLine, onToggle,
       <div className="a-card" role="status">
         <b>{t('notif_shared_title')}</b>
         <span className="a-muted">{t('notif_shared_body')}</span>
+      </div>
+    )
+  }
+  // HQ itself has push off, so no switch here can work: say what turns it on instead.
+  if (mode === 'server-off') {
+    return (
+      <div className="a-card" role="status">
+        <b>{t('notif_server_off')}</b>
+        <span className="a-muted">{t('notif_server_off_how')}</span>
+        <pre className="whitespace-pre-wrap break-words a-body-sm">
+          <code>{PUSH_ON}</code>
+        </pre>
+        <span className="a-muted">{t('notif_server_off_then')}</span>
+        {lite && <span className="a-muted">{t('notif_server_off_lite')}</span>}
       </div>
     )
   }
@@ -142,6 +163,7 @@ export function NotificationsView({ mode, prefs, busy, host, testLine, onToggle,
 export function NotificationsPage() {
   const hub = useInHub()
   const phone = useHubPhone()
+  const lite = useQuery({ queryKey: ['hello'], queryFn: ({ signal }) => fetchHello(signal) }).data?.edition === 'lite'
   const zone = useClockZone() || deviceTimeZone()
   const [state, setState] = useState<PushState | null>(null)
   const [prefs, setPrefs] = useState<PushPrefs>(DEFAULT_PUSH_PREFS)
@@ -195,11 +217,14 @@ export function NotificationsPage() {
   const mode: NotificationsMode = hub ? 'hub' : isSharedComputer() ? 'shared' : state
   return (
     <>
-      <NotificationsView mode={mode} phone={phone} prefs={prefs} busy={busy} host={typeof location === 'undefined' ? '' : location.host} testLine={testLine} onToggle={(k) => void toggle(k)} onTest={() => void test()} />
+      <NotificationsView mode={mode} phone={phone} lite={lite} prefs={prefs} busy={busy} host={typeof location === 'undefined' ? '' : location.host} testLine={testLine} onToggle={(k) => void toggle(k)} onTest={() => void test()} />
       {loadFailed && mode === null && <LoadFailed text={t('notif_load_failed')} onRetry={look} />}
       {failed && <p className="a-muted a-body-sm" role="alert">{t('notif_failed')}</p>}
       <div className="mt-6">
         <SilenceSection />
+      </div>
+      <div className="mt-4">
+        <SettingsCard id="notifications" only="quiet" />
       </div>
     </>
   )

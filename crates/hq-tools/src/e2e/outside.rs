@@ -59,6 +59,11 @@ fn outside_refusal(args: &Value) -> Option<String> {
     if args["act"]["type"] == json!("fill_secret") {
         return Some("HQ types a login itself: call `sign_in`.".into());
     }
+    if here::named(args) {
+        return Some(
+            "This tool tests on the owner's computers: name one, or leave host out.".into(),
+        );
+    }
     mistake(args, false)
 }
 
@@ -314,6 +319,16 @@ pub fn end_all_runs() -> Vec<String> {
     forget_all();
     journey::forget_all();
     let mut failed = Vec::new();
+    if here::offered()
+        && let Ok(running) = here::lane("e2e.list", &json!({}))
+    {
+        for lane in running["lanes"].as_array().into_iter().flatten() {
+            let _ = here::lane(
+                "e2e.close",
+                &json!({ "lane": lane["id"], "outcome": "stopped" }),
+            );
+        }
+    }
     for host in crate::agent_host::all_hosts().unwrap_or_default() {
         // A computer that is off or too old to know the call has none running.
         let Ok(running) = host.lane("e2e.list", &json!({})) else {

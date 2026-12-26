@@ -9,7 +9,7 @@
 //! the fixture app's address and `{{ref:text}}` the reference on the line of the last snapshot that
 //! contains `text`. In an expected reply the string `"<any>"` matches any value; references and the
 //! address are compared in normalised form.
-#![cfg(all(unix, not(target_os = "android")))]
+#![cfg(unix)]
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};

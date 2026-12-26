@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.Build
 import androidx.core.content.ContextCompat
 import example.hq.spike.control.PhoneControl
+import example.hq.spike.data.FaultReports
 import example.hq.spike.data.HqServices
 import example.hq.spike.safe.CrashMarker
 import example.hq.spike.voice.VoiceEngines
@@ -25,7 +26,10 @@ import java.io.File
 class HqApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        if (!isMainProcess() || CrashMarker.tripped(filesDir)) return
+        if (!isMainProcess()) return
+        // Before the check below, so a launch that keeps crashing is written down too.
+        FaultReports.install(filesDir)
+        if (CrashMarker.tripped(filesDir)) return
         val app = this
         PhoneControl.attach(app)
         // A mode HQ set is put back when the owner presses Stop or turns the switch off.
