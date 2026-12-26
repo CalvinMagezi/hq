@@ -168,6 +168,10 @@ pub const DESK_WAIT_SOURCE: &str = "desk_agent_waiting";
 /// a call for being too old. It names the computer and the two builds, and it is shown on the
 /// owner's devices only. It counts against the nudge budget.
 pub const HOST_BEHIND_SOURCE: &str = "host_behind";
+/// Source of the item that says one of the owner's computers has not answered for a day, so HQ
+/// cannot keep it current. It names the computer only, is shown on the owner's devices only, and
+/// counts against the nudge budget.
+pub const HOST_SILENT_SOURCE: &str = "host_silent";
 /// Source of the item that says one of the owner's computers is under the free disk space it keeps,
 /// how much HQ could give back there and what that costs to get back. It names the computer and
 /// plain ids, never a path, and it is shown on the owner's devices only. It counts against the nudge
@@ -183,6 +187,7 @@ pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     crate::pulse::RETURN_SOURCE,
     crate::handoff::SOURCE,
     HOST_BEHIND_SOURCE,
+    HOST_SILENT_SOURCE,
     HOST_DISK_SOURCE,
     DESK_WAIT_SOURCE,
     SUITE_REFRESH_SOURCE,
@@ -357,6 +362,7 @@ mod tests {
         for urgent in [
             BACKUP_DIGEST_SOURCE,
             HOST_BEHIND_SOURCE,
+            HOST_SILENT_SOURCE,
             HOST_DISK_SOURCE,
             LANE_QUOTA_SOURCE,
             DESK_WAIT_SOURCE,

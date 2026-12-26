@@ -927,7 +927,9 @@ impl Conn {
             "host.credential_look"
             | "host.credential_take"
             | "host.credential_clean"
-            | "host.credential_sweep" => {
+            | "host.credential_sweep"
+            | "host.google_client_look"
+            | "host.google_client_take" => {
                 if let Some(lock) = self.host.lockdown_status() {
                     return Err(body(
                         "locked_down",

@@ -18,7 +18,7 @@ pub fn key(host: &str) -> String {
 /// Expires every open item of the source for a host in `settled`. The reason reads `disk_ok`; the
 /// row stays and shows in Activity as no longer waiting. Returns how many.
 pub fn settle(db: &Database, settled: &HashSet<String>, now: DateTime<Utc>) -> Result<usize> {
-    crate::host_behind::settle_source(db, HOST_DISK_SOURCE, key, "disk_ok", settled, now)
+    crate::host_behind::settle_source(db, HOST_DISK_SOURCE, &key, "disk_ok", settled, now)
 }
 
 #[cfg(test)]

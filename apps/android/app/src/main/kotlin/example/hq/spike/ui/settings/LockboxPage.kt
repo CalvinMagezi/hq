@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import example.hq.spike.R
 import example.hq.spike.data.BrowserChoice
+import example.hq.spike.data.GooglePlace
 import example.hq.spike.data.GoogleSignIn
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
@@ -64,6 +65,7 @@ import example.hq.spike.data.answerNotification
 import example.hq.spike.data.connectGoogle
 import example.hq.spike.data.connectTool
 import example.hq.spike.data.finishGoogle
+import example.hq.spike.data.googleFound
 import example.hq.spike.data.finishTool
 import example.hq.spike.data.importLogins
 import example.hq.spike.data.lockbox
@@ -111,6 +113,8 @@ internal class LockboxActions(
     /** Begins a sign-in and opens Google; whether it got that far. */
     val onGoogle: suspend (GoogleSignIn) -> Boolean = { false },
     val onFinishGoogle: suspend (String) -> Boolean = { false },
+    /** Where the owner has a Google client already; none when HQ cannot say. */
+    val googleFound: suspend () -> List<GooglePlace> = { emptyList() },
     /** The same for another tool, which may want no sign-in at all. */
     val onTool: suspend (ToolSignIn) -> ToolStep = { ToolStep.Failed },
     val onFinishTool: suspend (String) -> Boolean = { false },
@@ -264,6 +268,7 @@ internal fun LockboxPage() {
             onRetry = { scope.launch { load() } },
             onGoogle = { s -> begin(s.again) { connectGoogle(s) } == ToolStep.SignIn },
             onFinishGoogle = { address -> change { finishGoogle(address) } },
+            googleFound = { try { client.googleFound() } catch (e: HqUnavailable) { emptyList() } },
             onTool = { s -> begin(s.again) { connectTool(s) } },
             onFinishTool = { address -> change { finishTool(address) } },
             onOpenAgain = { openWeb(context, page) },

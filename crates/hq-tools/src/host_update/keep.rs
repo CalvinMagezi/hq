@@ -10,6 +10,10 @@
 //! refuses a downgrade and goes back by itself when the new build fails, exactly as when the owner
 //! asks for it in chat. It is never forced, so it waits while a helper or a command runs there. The
 //! computer HQ itself runs on is left to its own updater.
+//!
+//! A host is told when its build is too old for what HQ asks of it, or has been behind for a day
+//! (`kept::computers`, which also checks afterwards, from what the host itself answers, that it
+//! did become current).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -25,11 +29,60 @@ use crate::host_builds::{Build, Reading, behind, record};
 const TRY_AGAIN_SECS: i64 = 30 * 60;
 /// After an update that did not hold. The host itself skips a build that failed for a day.
 const AFTER_A_FAILURE_SECS: i64 = 6 * 60 * 60;
+/// How long "its channel has nothing newer" stands before the host is asked again.
+const NOTHING_NEWER_SECS: i64 = 24 * 60 * 60;
 
 /// Hosts whose last look said they cannot take a release (their update is off, or they were built
 /// from source): the owner is told about those (`host_builds::behind`).
 static CANNOT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static NOT_BEFORE: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+/// Per host, the build its own channel check said was the newest offered to it, and when.
+static NEWEST_FOR_IT: OnceLock<Mutex<HashMap<String, (String, i64)>>> = OnceLock::new();
+/// Per host, why the last try did not start, in plain words.
+static LAST_SAID: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn note_newest(host: &str, version: Option<&str>, now: i64) {
+    let mut seen = NEWEST_FOR_IT
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match version {
+        Some(v) => seen.insert(host.to_string(), (v.to_string(), now)),
+        None => seen.remove(host),
+    };
+}
+
+/// Whether `host` itself said, within the last day, that `version` is the newest build offered to
+/// it: a release can be missing one platform, and then there is nothing to move it to.
+pub fn has_newest_offered(host: &str, version: &str, now: i64) -> bool {
+    NEWEST_FOR_IT
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(host)
+        .is_some_and(|(v, at)| v == version && now - at < NOTHING_NEWER_SECS)
+}
+
+fn say(host: &str, why: Option<String>) {
+    let mut said = LAST_SAID
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match why {
+        Some(w) => said.insert(host.to_string(), w),
+        None => said.remove(host),
+    };
+}
+
+/// Why the last try to update `host` did not start, if it did not.
+pub fn last_said(host: &str) -> Option<String> {
+    LAST_SAID
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(host)
+        .cloned()
+}
 
 fn wait_until(host: &str, at: i64) {
     let mut times = NOT_BEFORE
@@ -70,11 +123,12 @@ pub fn sees_to(host: &str) -> bool {
             .contains(host)
 }
 
-/// The hosts to bring up to date now: too old by the last look, on another computer, and not tried
-/// a moment ago.
-pub fn due(rows: &[HostBuild], own: &Build, now: i64) -> Vec<String> {
+/// The hosts to bring up to date now: too old by the last look or named in `also` (behind for too
+/// long), on another computer, and not tried a moment ago.
+pub fn due(rows: &[HostBuild], own: &Build, also: &HashSet<String>, now: i64) -> Vec<String> {
     rows.iter()
-        .filter(|r| behind::is_stale(r, own, now) && !hq_core::config::is_own_host(&r.host))
+        .filter(|r| behind::is_stale(r, own, now) || (r.reachable && also.contains(&r.host)))
+        .filter(|r| !hq_core::config::is_own_host(&r.host))
         .filter(|r| may_try(&r.host, now))
         .map(|r| r.host.clone())
         .collect()
@@ -83,7 +137,9 @@ pub fn due(rows: &[HostBuild], own: &Build, now: i64) -> Vec<String> {
 /// Why an update was not started.
 #[derive(Debug, PartialEq, Eq)]
 enum NotNow {
-    /// Busy, away, or nothing newer: the next look may differ.
+    /// Its channel offers nothing newer than the build it runs.
+    Newest(String),
+    /// Busy or away: the next look may differ.
     Later(String),
     /// The host cannot take a release at all.
     Cannot(String),
@@ -96,8 +152,13 @@ fn start(link: &impl follow::Link) -> Result<(String, String, follow::Started), 
         .map_err(|e| NotNow::Later(super::brief(&e)))?;
     let version = |side: &str| found[side]["version"].as_str().unwrap_or_default();
     let (from, to) = (version("current"), version("latest"));
-    if from.is_empty() || to.is_empty() || from == to {
-        return Err(NotNow::Later("its channel has nothing newer".into()));
+    if !from.is_empty() && from == to {
+        return Err(NotNow::Newest(from.to_string()));
+    }
+    if from.is_empty() || to.is_empty() {
+        return Err(NotNow::Later(
+            "it could not say what its channel offers".into(),
+        ));
     }
     if !found["can_update"].as_bool().unwrap_or(false) {
         let why = found["cannot_because"].as_str().unwrap_or_default();
@@ -119,10 +180,18 @@ fn bring_up(db: &Arc<Database>, host: Host, now: i64) {
     let (from, to, started) = match start(&link) {
         Ok(s) => {
             cannot(&name, false);
+            note_newest(&name, None, now);
+            say(&name, None);
             s
         }
         Err(why) => {
             cannot(&name, matches!(why, NotNow::Cannot(_)));
+            let (newest, words) = match &why {
+                NotNow::Newest(v) => (Some(v.as_str()), None),
+                NotNow::Later(w) | NotNow::Cannot(w) => (None, Some(w.clone())),
+            };
+            note_newest(&name, newest, now);
+            say(&name, words);
             tracing::info!(host = %name, ?why, "host-keep: not updated now");
             return;
         }
@@ -143,11 +212,17 @@ fn bring_up(db: &Arc<Database>, host: Host, now: i64) {
 }
 
 /// Starts an update on every host that is due, each on its own thread, and returns at once.
-pub fn pass(db: &Arc<Database>, hosts: Vec<Host>, own: &Build, now: i64) -> anyhow::Result<usize> {
+pub fn pass(
+    db: &Arc<Database>,
+    hosts: Vec<Host>,
+    own: &Build,
+    also: &HashSet<String>,
+    now: i64,
+) -> anyhow::Result<usize> {
     if !super::keeps_others_current() {
         return Ok(0);
     }
-    let due = due(&hq_db::host_builds::list(db)?, own, now);
+    let due = due(&hq_db::host_builds::list(db)?, own, also, now);
     let mut begun = 0;
     for host in hosts
         .into_iter()

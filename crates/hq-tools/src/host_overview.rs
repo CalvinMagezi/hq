@@ -150,7 +150,7 @@ pub(crate) fn overview_on(hosts: Vec<Host>, inputs: &Inputs, phone_hub: bool) ->
         })
         .collect();
     let now = Utc::now().timestamp();
-    json!({
+    let mut out = json!({
         "generated_at": Utc::now(),
         "mode": if inputs.refresh { "refresh" } else { "cached" },
         // The registry: what each machine is for and what it last said about itself, with how old
@@ -158,7 +158,12 @@ pub(crate) fn overview_on(hosts: Vec<Host>, inputs: &Inputs, phone_hub: bool) ->
         // one reason from a closed list and, where a host is too old, how to update it.
         "machines": machine_views(&inputs.db, &rows, now, phone_hub),
         "hosts": rows,
-    })
+    });
+    // Whether every computer answers and is current, as the last check found it.
+    if let Some(kept) = crate::kept::computers::view(&inputs.db, now) {
+        out["kept"] = kept;
+    }
+    out
 }
 
 /// The host row for the phone HQ itself runs on: it has no terminal host, which is a fact about

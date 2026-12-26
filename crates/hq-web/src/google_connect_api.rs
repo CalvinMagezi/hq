@@ -13,6 +13,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use hq_core::config::HqConfig;
 use hq_lockbox::Lockbox;
+use hq_tools::agent_host::google_client::{self, Place};
 use hq_tools::github::app::{finished_page, message_page};
 use hq_tools::google::sign_in::{Client, DEFAULT_ITEM, Flows, RETURN_PATH, Reach, is_google};
 use serde::Deserialize;
@@ -34,6 +35,7 @@ const BACK_TO_APP: &str = "hq://settings/lockbox";
 pub(crate) fn routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
         .route("/api/lockbox/google/connect", post(connect))
+        .route("/api/lockbox/google/found", get(on_computers))
         .route("/api/lockbox/google/finish", post(finish))
         .route(RETURN_PATH, get(returned))
 }
@@ -47,6 +49,9 @@ struct ConnectBody {
     client_id: String,
     #[serde(default)]
     client_secret: String,
+    /// The owner's client on one of their computers, instead of one typed here.
+    #[serde(default)]
+    from: Option<Place>,
     reach: Reach,
     /// How far each caller may go with it once it is connected.
     #[serde(default)]
@@ -61,8 +66,8 @@ impl Drop for ConnectBody {
     }
 }
 
-/// Which item a sign-in goes to and the client it uses: the one typed, else the one of a sign-in
-/// that is already there.
+/// Which item a sign-in goes to and the client it uses: the one the owner picked on a computer or
+/// typed, else the one of a sign-in that is already there.
 fn begin(lockbox: &Lockbox, body: &ConnectBody, base: &str) -> anyhow::Result<String> {
     let there: Vec<String> = lockbox
         .list()
@@ -81,7 +86,9 @@ fn begin(lockbox: &Lockbox, body: &ConnectBody, base: &str) -> anyhow::Result<St
     } else {
         body.again.clone()
     };
-    let client = if !body.client_id.trim().is_empty() {
+    let client = if let Some(place) = &body.from {
+        google_client::fetch(place)?
+    } else if !body.client_id.trim().is_empty() {
         Client::from_typed(&body.client_id, &body.client_secret)?
     } else if there.contains(&item) {
         Client::of_item(lockbox, &item)?
@@ -113,6 +120,21 @@ pub(crate) fn base(state: &WsState, headers: &HeaderMap) -> String {
             .map_or_else(|| HqConfig::default().ws_port, |c| c.ws_port)
     });
     format!("http://127.0.0.1:{port}")
+}
+
+/// On which computers the owner has a client already. Says nothing of the client.
+async fn on_computers(
+    State(state): State<Arc<WsState>>,
+    headers: HeaderMap,
+    who: Owner,
+) -> Response {
+    if let Some(refused) = require_owner(&state, &headers, who.as_ref().map(|e| &e.0)).await {
+        return refused;
+    }
+    match tokio::task::spawn_blocking(google_client::everywhere).await {
+        Ok(found) => Json(json!({ "found": found })).into_response(),
+        Err(e) => ApiError::internal(e).into_response(),
+    }
 }
 
 async fn connect(

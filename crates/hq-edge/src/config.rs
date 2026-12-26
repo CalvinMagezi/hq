@@ -22,6 +22,9 @@ const MIB: u64 = 1024 * 1024;
 const MAX_COUNT: u64 = 1_000_000;
 const MAX_SECONDS: u64 = 24 * 60 * 60;
 const MAX_BYTES: u64 = 1024 * 1024 * MIB;
+/// Most devices one name may list: enough for a chain, few enough that a visitor is not kept
+/// waiting through all of them.
+const MAX_CHAIN: usize = 5;
 const HOSTNAME_MAX: usize = 253;
 const LABEL_MAX: usize = 63;
 /// The default UDP port for the iroh relay's address discovery (QUIC).
@@ -63,13 +66,44 @@ pub struct EdgeConfig {
     /// Addresses to put in the invitation when the machine's own are not the ones a device can
     /// reach (a cloud machine behind NAT: its public `ip:port`, with `invite_bind` fixed).
     pub invite_advertise: Vec<SocketAddr>,
-    /// Names of the owner's own, each sent to one device: `example.org` to that device's label
-    /// (the first part of the name `hq edge list` shows). The name must resolve to this machine,
-    /// and the device ends TLS for it. Empty by default.
-    pub domains: BTreeMap<String, String>,
+    /// Names of the owner's own, each sent to a device: `example.org` to that device's label (the
+    /// first part of the name `hq edge list` shows), or to a list of labels, most preferred first.
+    /// With a list, a device that does not answer, or closes without a byte, hands the visitor to
+    /// the next one, so every device listed must serve the same site. The name must resolve to
+    /// this machine, and each device ends TLS for it with its own certificate. Empty by default.
+    pub domains: BTreeMap<String, Devices>,
     /// The edge's part in the hub lease: a voter, and one stable name for whichever device leads.
     pub hub: HubConfig,
     pub limits: LimitsConfig,
+}
+
+/// Where a name of the owner's own goes: one device, or several in the order they are preferred.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Devices {
+    One(String),
+    Chain(Vec<String>),
+}
+
+impl Devices {
+    pub fn labels(&self) -> &[String] {
+        match self {
+            Self::One(label) => std::slice::from_ref(label),
+            Self::Chain(labels) => labels,
+        }
+    }
+}
+
+impl From<&str> for Devices {
+    fn from(label: &str) -> Self {
+        Self::One(label.into())
+    }
+}
+
+impl From<String> for Devices {
+    fn from(label: String) -> Self {
+        Self::One(label)
+    }
 }
 
 /// The hub lease on the edge (`docs/HUB_LEASE.md`). Off by default.
@@ -137,6 +171,9 @@ pub struct LimitsConfig {
     /// looking alive until QUIC's own timeout, which is far longer than this. At most half of
     /// `dial_timeout_secs` is used, so a redial always has time left.
     pub reply_timeout_secs: u64,
+    /// For a name sent to several devices: how long one of them has to answer before the next is
+    /// tried. The last one that may still answer gets `dial_timeout_secs`.
+    pub failover_secs: u64,
     /// Concurrent connections to the co-hosted relay.
     pub max_relay_connections: usize,
 }
@@ -185,6 +222,7 @@ impl Default for LimitsConfig {
             idle_timeout_secs: 120,
             dial_timeout_secs: 10,
             reply_timeout_secs: 3,
+            failover_secs: 4,
             max_relay_connections: 128,
         }
     }
@@ -196,6 +234,9 @@ impl LimitsConfig {
     }
     pub fn idle_timeout(&self) -> Duration {
         Duration::from_secs(self.idle_timeout_secs)
+    }
+    pub fn failover(&self) -> Duration {
+        Duration::from_secs(self.failover_secs)
     }
     pub fn dial_timeout(&self) -> Duration {
         Duration::from_secs(self.dial_timeout_secs)
@@ -279,6 +320,7 @@ impl EdgeConfig {
             ("idle_timeout_secs", limits.idle_timeout_secs),
             ("dial_timeout_secs", limits.dial_timeout_secs),
             ("reply_timeout_secs", limits.reply_timeout_secs),
+            ("failover_secs", limits.failover_secs),
         ];
         for (name, value) in seconds {
             if value == 0 || value > MAX_SECONDS {
@@ -341,14 +383,18 @@ impl EdgeConfig {
 }
 
 impl EdgeConfig {
-    /// `domains` as the router reads it: lowercased names to lowercased device labels.
-    pub(crate) fn own_names(&self) -> BTreeMap<String, String> {
+    /// `domains` as the router reads it: lowercased names to lowercased device labels, in order.
+    pub(crate) fn own_names(&self) -> BTreeMap<String, Vec<String>> {
         self.domains
             .iter()
-            .map(|(name, label)| {
+            .map(|(name, devices)| {
                 (
                     name.trim().to_ascii_lowercase(),
-                    label.trim().to_ascii_lowercase(),
+                    devices
+                        .labels()
+                        .iter()
+                        .map(|l| l.trim().to_ascii_lowercase())
+                        .collect(),
                 )
             })
             .collect()
@@ -360,7 +406,7 @@ impl EdgeConfig {
             bail!("edge.domains lists one name twice");
         }
         let relay = normalize_hostname(&self.relay.hostname).ok();
-        for (name, label) in &own {
+        for (name, labels) in &own {
             let name = normalize_hostname(name)
                 .with_context(|| format!("edge.domains: {name} is not a hostname"))?;
             if name.split('.').count() < 2 {
@@ -372,12 +418,20 @@ impl EdgeConfig {
             if self.relay.enabled && relay.as_deref() == Some(name.as_str()) {
                 bail!("edge.domains: {name} is the relay's name");
             }
-            if label.len() != LABEL_BYTES * 2 || !label.bytes().all(|b| b.is_ascii_hexdigit()) {
-                bail!(
-                    "edge.domains: {name} must be sent to a device label ({} hex characters), as \
-                     `hq edge list` shows it",
-                    LABEL_BYTES * 2
-                );
+            if labels.is_empty() || labels.len() > MAX_CHAIN {
+                bail!("edge.domains: {name} must list between 1 and {MAX_CHAIN} devices");
+            }
+            for (at, label) in labels.iter().enumerate() {
+                if label.len() != LABEL_BYTES * 2 || !label.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    bail!(
+                        "edge.domains: {name} must be sent to a device label ({} hex characters), \
+                         as `hq edge list` shows it",
+                        LABEL_BYTES * 2
+                    );
+                }
+                if labels[..at].contains(label) {
+                    bail!("edge.domains: {name} lists a device twice");
+                }
             }
         }
         Ok(())
@@ -483,6 +537,26 @@ mod tests {
         twice.domains.insert("example.org".into(), LABEL.into());
         twice.domains.insert("Example.org".into(), LABEL.into());
         assert!(twice.validate().is_err());
+    }
+
+    #[test]
+    fn a_name_may_list_several_devices_in_order() {
+        let chain = |labels: &str| {
+            let yaml = format!(
+                "enabled: true\ndomain: edge.example.com\ndomains:\n  example.org: {labels}\n"
+            );
+            let config: EdgeConfig = serde_yaml::from_str(&yaml).unwrap();
+            config.validate().map(|()| config.own_names())
+        };
+        let own = chain("[aaaaaaaaaaaaaaaa, BBBBBBBBBBBBBBBB]").unwrap();
+        assert_eq!(own["example.org"], ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"]);
+        // One label still reads as it always did.
+        assert_eq!(chain("aaaaaaaaaaaaaaaa").unwrap()["example.org"].len(), 1);
+        assert!(chain("[]").is_err());
+        assert!(chain("[aaaaaaaaaaaaaaaa, AAAAAAAAAAAAAAAA]").is_err());
+        assert!(chain("[aaaaaaaaaaaaaaaa, not-a-label]").is_err());
+        let many: Vec<String> = (0..=MAX_CHAIN).map(|i| format!("{i:016x}")).collect();
+        assert!(chain(&format!("[\"{}\"]", many.join("\", \""))).is_err());
     }
 
     #[test]

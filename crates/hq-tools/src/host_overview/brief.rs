@@ -46,11 +46,15 @@ pub(super) fn brief(overview: &Value, hub_version: &str, state: bool) -> Value {
                 r
             }),
     );
-    json!({
+    let mut out = json!({
         "generated_at": overview["generated_at"],
         "hub_build": hub_version,
         "computers": rows,
-    })
+    });
+    if !overview["kept"].is_null() {
+        out["kept"] = overview["kept"].clone();
+    }
+    out
 }
 
 fn row(host: &Value, machine: Option<&Value>, newest: Option<u64>, state: bool) -> Value {

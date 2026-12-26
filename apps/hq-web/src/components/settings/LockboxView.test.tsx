@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type Lockbox, type LockboxCaller } from '~/lib/lockboxApi'
+import { loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type GooglePlace, type Lockbox, type LockboxCaller } from '~/lib/lockboxApi'
 import { chosenFrom, companyOf, finishedSince, levelOf, levelsFor, whoKey } from '~/lib/lockboxLevels'
+import { GoogleFound } from './ConnectGoogle'
 import { LockboxSignIn } from './LockboxSignIn'
 import { LockboxView, type LockboxSheet, type LockboxTab } from './LockboxView'
 
@@ -88,6 +89,15 @@ describe('the Lockbox screen', () => {
     expect(again).toContain('Use another client ID')
     expect(again).not.toContain('Who may use it')
     expect(show(box({ items: [google] }), { sheet: { kind: 'item', name: 'google' } })).toContain('Sign in again')
+  })
+
+  test('a Google client HQ found on a computer is said by the computer it is on', () => {
+    const [one, two] = [{ computer: 'laptop', setup: 'gws' }, { computer: 'native', setup: 'gws' }]
+    const found = (places: GooglePlace[], picked: GooglePlace) => renderToStaticMarkup(<GoogleFound places={places} picked={picked} disabled={false} onPick={none} />)
+    expect(found([one], one)).toContain('HQ found yours on laptop')
+    expect(found([one], one)).not.toContain('<select')
+    expect(found([one, two], two)).toContain('HQ found yours on this computer')
+    expect(found([one, two], two)).toContain('laptop, gws')
   })
 
   test('website logins stand apart, say whose they are, and a long list is searched', () => {

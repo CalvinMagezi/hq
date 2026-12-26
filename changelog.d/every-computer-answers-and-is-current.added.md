@@ -1,0 +1,1 @@
+**HQ checks that every computer answers and is current.** A computer that stays a day behind is updated once nothing is working on it, one that has not answered for a day is raised once in Needs you, and `host_overview` says whether all of them hold. The phone now looks for its own updates every six hours instead of once a day.

@@ -1,7 +1,7 @@
 //! The owner's apps behind the forwarder: names ordered their own certificates, bytes piped to
 //! a local port, every other name passed to the connector's door untouched.
 
-use super::chain::{DOMAIN, eventually, forwarder};
+use super::chain::{DOMAIN, eventually, forwarder, forwarder_sharing};
 use super::support::{Target, client_config, connect, exchange};
 use super::test_ca::TestCa;
 use crate::tls::acme::AcmeHttp;
@@ -57,6 +57,7 @@ fn settings(ca: &TestCa, apps: Vec<EdgeAppSettings>, domain: &str) -> EdgeAppsSe
 
 fn entry(name: &str, port: u16, domains: &[&str]) -> EdgeAppSettings {
     EdgeAppSettings {
+        step_aside: false,
         name: name.into(),
         port,
         domains: domains.iter().map(|d| d.to_string()).collect(),
@@ -190,6 +191,31 @@ async fn an_app_that_is_not_running_says_so() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_steps_aside_says_nothing_on_a_shared_name_when_it_is_down() {
+    const OWN: &str = "site.example.org";
+    let mut notes = entry("notes", dead_port().await, &[OWN]);
+    notes.step_aside = true;
+    let door = door(vec![notes], None).await;
+
+    // Its own name is nobody else's to answer, so it still says what is wrong.
+    let reply = door.get(&format!("notes-{LABEL}.{DOMAIN}"), "/").await;
+    assert_eq!(reply.status, 502, "{reply:?}");
+
+    // On the shared name not even a handshake: the forwarder goes to the next computer.
+    let mut client = TcpStream::connect(door.addr).await.unwrap();
+    client.write_all(&hello(OWN, &door.ca.root)).await.unwrap();
+    let mut got = Vec::new();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        client.read_to_end(&mut got),
+    )
+    .await
+    .expect("still open")
+    .ok();
+    assert!(got.is_empty(), "{} bytes came back", got.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn every_other_name_reaches_the_connectors_door_byte_for_byte() {
     let connector = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target = DoorTarget::Tcp(connector.local_addr().unwrap());
@@ -244,6 +270,64 @@ async fn a_visitor_reaches_an_app_through_the_forwarder() {
     let reply = exchange(target, "GET", Some(&host), "/hello", &[], "").await;
     assert_eq!(reply.body, "notes: GET /hello HTTP/1.1", "{reply:?}");
     drop(bridge);
+}
+
+/// Serves a door's streams and keeps its certificates ordered.
+fn serve(apps: &Arc<AppDoor>, mut streams: hq_bridge::InProcessListener) {
+    let routing = apps.clone();
+    tokio::spawn(async move {
+        while let Some(stream) = streams.accept().await {
+            let apps = routing.clone();
+            tokio::spawn(async move {
+                let _ = apps.route(stream, None).await;
+            });
+        }
+    });
+    let renewing = apps.clone();
+    tokio::spawn(async move { renewing.run().await });
+}
+
+/// Two computers serve one name. Each gets its own certificate through the forwarder, and when
+/// the first goes away the visitor is served by the second.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_name_is_served_by_the_second_computer_when_the_first_goes_away() {
+    let fwd = forwarder_sharing(Some(OWN)).await;
+    let (second_label, second_dir) = fwd.second.as_ref().unwrap();
+    let ca = TestCa::start(fwd.edge.local_addr()).await;
+
+    let mut computers = Vec::new();
+    for (label, dir, port) in [
+        (&fwd.label, fwd.device_dir.path(), app("first").await),
+        (second_label, second_dir.path(), app("second").await),
+    ] {
+        let (door, streams) = hq_bridge::in_process();
+        let bridge = fwd
+            .bridge_of(label, dir, hq_bridge::DoorTarget::InProcess(door))
+            .await;
+        let store = tempfile::tempdir().unwrap();
+        let mut site = entry("site", port, &[OWN]);
+        site.step_aside = true;
+        let apps = door_for(&settings(&ca, vec![site], DOMAIN), label, &store);
+        // One after the other. The second one's validation reaches the first computer first,
+        // which has no order pending, so the forwarder passes it on.
+        serve(&apps, streams);
+        all_valid(&apps).await;
+        computers.push((bridge, apps, store));
+    }
+    assert_eq!(ca.stats().validations_failed, 0);
+
+    let target = || Target {
+        addr: fwd.edge.local_addr(),
+        root: &ca.root,
+        sni: OWN,
+    };
+    let reply = exchange(target(), "GET", Some(OWN), "/", &[], "").await;
+    assert_eq!(reply.body, "first: GET / HTTP/1.1", "{reply:?}");
+
+    let (bridge, _apps, _store) = computers.remove(0);
+    bridge.shutdown().await;
+    let reply = exchange(target(), "GET", Some(OWN), "/", &[], "").await;
+    assert_eq!(reply.body, "second: GET / HTTP/1.1", "{reply:?}");
 }
 
 #[test]

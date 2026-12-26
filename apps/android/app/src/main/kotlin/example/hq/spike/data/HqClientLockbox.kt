@@ -80,8 +80,18 @@ class NewLockboxKey(val name: String, val label: String, val sites: List<String>
     override fun toString() = "NewLockboxKey($name)"
 }
 
+/** Where the owner has a Google client already: the computer, and its name for the setup there. */
+data class GooglePlace(val computer: String, val setup: String) {
+    /** The computer HQ itself runs on. */
+    val here: Boolean get() = computer == "native" || computer == "local"
+}
+
 /** A Google sign-in to begin: a new one, or [again] with the name of one that is there. Its words never carry what was typed. */
-class GoogleSignIn(val again: String, val clientId: String, val clientSecret: String, val maySave: Boolean, val agents: List<LockboxChosen> = emptyList()) {
+class GoogleSignIn(
+    val again: String, val clientId: String, val clientSecret: String, val maySave: Boolean, val agents: List<LockboxChosen> = emptyList(),
+    /** Use the client that is there, instead of one typed here. */
+    val from: GooglePlace? = null,
+) {
     override fun toString() = "GoogleSignIn($again)"
 }
 
@@ -89,7 +99,16 @@ class GoogleSignIn(val again: String, val clientId: String, val clientSecret: St
 suspend fun HqClient.connectGoogle(s: GoogleSignIn): String {
     val body = JSONObject().put("again", s.again).put("client_id", s.clientId).put("client_secret", s.clientSecret)
         .put("reach", if (s.maySave) "read_and_save" else "read").putAgents(s.agents)
+    s.from?.let { body.put("from", JSONObject().put("computer", it.computer).put("setup", it.setup)) }
     return send(authed("/api/lockbox/google/connect").post(json(body)).build()) { JSONObject(it).getString("url") }
+}
+
+/** On which computers the owner has a client. It says nothing of the client. */
+suspend fun HqClient.googleFound(): List<GooglePlace> = send(authed("/api/lockbox/google/found").build()) { parseGoogleFound(it) }
+
+internal fun parseGoogleFound(text: String): List<GooglePlace> {
+    val found = JSONObject(text).optJSONArray("found") ?: return emptyList()
+    return List(found.length()) { found.getJSONObject(it) }.map { GooglePlace(it.getString("computer"), it.getString("setup")) }
 }
 
 suspend fun HqClient.finishGoogle(address: String): LockboxState = lockboxPost("google/finish", JSONObject().put("address", address))

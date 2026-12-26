@@ -51,4 +51,11 @@ class LockboxWireTest {
         assertTrue(parseLoginRun("""{"id":"1","state":"signing_in"}""").going)
         assertFalse(parseLoginRun("""{"id":"1","state":"expired"}""").going)
     }
+
+    @Test fun whereAGoogleClientIsReadsAsThePlaces() {
+        val found = parseGoogleFound("""{"found": [{"computer": "laptop", "setup": "gws-work"}, {"computer": "native", "setup": "gws"}]}""")
+        assertEquals(listOf(GooglePlace("laptop", "gws-work"), GooglePlace("native", "gws")), found)
+        assertEquals(listOf(false, true), found.map { it.here })
+        assertTrue(parseGoogleFound("{}").isEmpty())
+    }
 }
