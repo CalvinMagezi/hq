@@ -190,6 +190,10 @@ pub struct HqHost {
     /// from a host that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<bool>,
+    /// HQ can ask this host to update itself, however it was started. `None` from a build that
+    /// only did so under a service manager (see `service`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates_itself: Option<bool>,
 }
 
 /// Bytes one app moved, by the kind of link they took.

@@ -211,6 +211,11 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     if caps.max_agents == 0 || caps.max_starts == 0 {
         bail!("--max-agents and --max-starts must be at least 1");
     }
+    // Started as the guard of an update on a host run by hand: it only waits, and comes back
+    // here as the old build if that host is lost.
+    if let Some(job) = hq_host::update::guard::from_env() {
+        guard(&dir, job)?;
+    }
     // Before anything is started, so no program inherits the terminals handed over.
     let inherited = match Inherited::from_env() {
         None => None,
@@ -316,6 +321,32 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     Ok(())
 }
 
+/// Waits for an update to be settled ([`hq_host::update::guard`]). Returns only on an error;
+/// otherwise this process exits, or becomes the old build as the host.
+fn guard(dir: &std::path::Path, job: hq_host::update::guard::Job) -> Result<()> {
+    use hq_host::update::guard::{self, Verdict};
+    if job.detach()? {
+        std::process::exit(0);
+    }
+    match job.wait(dir) {
+        Verdict::StandDown => std::process::exit(0),
+        Verdict::TakeOver(why) => {
+            let exe = guard::take_over(dir, &why)?;
+            eprintln!("hq host: {why}; the previous build is back and starting");
+            Err(become_build(&exe).into())
+        }
+    }
+}
+
+/// Replaces this program with `exe`, run with the same arguments. Returns only when it cannot.
+fn become_build(exe: &std::path::Path) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env_remove(hq_host::update::guard::GUARD_ENV)
+        .exec()
+}
+
 /// Whether this host can update itself when HQ asks, and if not, why (HQ is told, not only stderr).
 enum UpdateSetup {
     On(hq_host::update::Support, bool),
@@ -357,10 +388,15 @@ fn update_support(dir: &std::path::Path) -> Result<UpdateSetup> {
         Boot::Normal => false,
         Boot::Probation => true,
         Boot::Rollback(why) => {
-            match update::roll_back(dir, &why) {
-                Ok(_) => eprintln!(
-                    "hq host: putting the previous build back: {why}; the service manager starts it"
-                ),
+            match update::guard::take_over(dir, &why) {
+                Ok(exe) => {
+                    eprintln!("hq host: putting the previous build back: {why}");
+                    // With no service manager, exiting would leave this computer with no host.
+                    if !managed {
+                        let e = become_build(&exe);
+                        eprintln!("hq host: could not start the previous build: {e}");
+                    }
+                }
                 Err(e) => eprintln!("hq host: could not put the previous build back ({why}): {e}"),
             }
             std::process::exit(update::RESTART_EXIT_CODE);

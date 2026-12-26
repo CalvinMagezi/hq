@@ -350,6 +350,10 @@ impl Server {
                 .unwrap_or_default();
             return Some(crate::handoff::Handover::new(self.host, self.lock, dir));
         }
+        // Stopped on purpose: a guard left by an unconfirmed update must not start it again.
+        if let Some(updates) = &self.updates {
+            crate::update::stood_down(&updates.support.dir);
+        }
         // Stop the agents but leave them listed for the next start.
         self.host.shutdown();
         None
@@ -696,6 +700,7 @@ impl Conn {
                         .as_ref()
                         .map(|u| u.service_managed())
                         .or_else(|| self.updates_off.as_ref().map(|o| o.service_managed)),
+                    updates_itself: Some(self.updates.is_some()),
                 };
                 serde_json::to_value(crate::facts::read(Some(hq)))
                     .map_err(|e| body("internal", format!("encoding facts: {e}")))
@@ -1378,6 +1383,11 @@ fn take_lock(dir: &Path) -> std::io::Result<File> {
         )),
         Err(TryLockError::Error(e)) => Err(e),
     }
+}
+
+/// Whether no host holds `dir` right now.
+pub(crate) fn folder_is_free(dir: &Path) -> bool {
+    take_lock(dir).is_ok()
 }
 
 /// What a restart would cut off: agents that are working or waiting, and plain commands.
