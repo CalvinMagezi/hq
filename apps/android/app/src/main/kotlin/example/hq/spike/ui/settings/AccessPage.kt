@@ -126,7 +126,7 @@ internal fun AccessContent(
         Text(stringResource(R.string.grants_allowed_intro), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
         if (data.failed) {
             Text(stringResource(R.string.grants_load_failed), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp))
-            TapRow(onRetry) { Text(stringResource(R.string.settings_try_again), style = HqType.BodyBold, color = Mts.Ink) }
+            TapRow(onRetry) { Text(stringResource(R.string.settings_try_again), style = HqType.BodyBold, color = Mts.BrandBlue) }
         }
         if (revokeFailed) Text(stringResource(R.string.grants_revoke_failed), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp))
 
@@ -186,7 +186,7 @@ private fun LearnedRulesSection(state: LearnedRulesState, removing: Long?, remov
         LearnedRulesState.Loading -> Text(stringResource(R.string.rules_learned_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         LearnedRulesState.Failed -> {
             Text(stringResource(R.string.rules_learned_load_failed), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp))
-            if (onRetry != null) TapRow(onRetry) { Text(stringResource(R.string.settings_try_again), style = HqType.BodyBold, color = Mts.Ink) }
+            if (onRetry != null) TapRow(onRetry) { Text(stringResource(R.string.settings_try_again), style = HqType.BodyBold, color = Mts.BrandBlue) }
         }
         is LearnedRulesState.Loaded -> if (state.rules.isEmpty()) {
             Text(stringResource(R.string.rules_learned_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))

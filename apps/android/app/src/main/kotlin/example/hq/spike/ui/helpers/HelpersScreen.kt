@@ -228,7 +228,7 @@ private fun FinishedRow(past: List<HelperCard>, open: Boolean, onToggle: () -> U
     ) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.helpers_finished), style = HqType.BodyBold, color = Mts.Ink)
-            Text(listOf(past.first().title, past.first().time).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
+            if (!open) Text(listOf(past.first().title, past.first().time).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
         }
         Text("${past.size}", style = HqType.BodySm, color = Mts.InkMuted)
         Icon(if (open) HqIcons.ChevronUp else HqIcons.ChevronRight, null, Modifier.size(20.dp), tint = Mts.InkMuted)
