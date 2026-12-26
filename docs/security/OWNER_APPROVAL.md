@@ -662,6 +662,11 @@ say everything, how old it is), never from words a model wrote:
   what HQ calls low risk (R0 or R1) with nothing to read first and no outside text. The lock screen and the
   watch also stop after ten minutes.
 - A request from a connection has no tool row, so it is R2: it is allowed only where its whole text fits.
+- A Lockbox request has no tool row either. The code that files it words the whole of it in one line from HQ's
+  own facts (`approval_requests::file_with_line`; never the asker's reason). Moving a login or key from a
+  file and testing a web app signed in may be allowed where that line fits. A permission that lasts (a
+  helper's use of a login) and taking a value out of a file (no undo) are only declined there. Never from a
+  lock screen, a watch or a general notice.
 - Declining is never held back, and Open is always there.
 
 An answer that names its place (`from`: `shade`, `home`, `bar`, `desktop`, `lock`, `wrist`) is checked again on

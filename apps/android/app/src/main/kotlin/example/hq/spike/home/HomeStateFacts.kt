@@ -68,7 +68,9 @@ internal fun approvalItem(item: HqClient.InboxItem): HqState.ApprovalItem? {
     val reach = item.reach
     val summary = reach?.line ?: approvalSummary(item, card, helper)
     if (summary.isBlank()) return null
-    return HqState.ApprovalItem(item.id, helper, summary, reach?.at(ReachFacts.HOME))
+    // A request HQ did not judge and that is cut short here may be refused from the home screen, not allowed: the rest was not read.
+    val cut = reach == null && item.approval == null && approvalRoute(item) == ApprovalRoute.Approval && summary.endsWith("…")
+    return HqState.ApprovalItem(item.id, helper, summary, if (cut) ReachFacts.DECLINE else reach?.at(ReachFacts.HOME))
 }
 
 internal fun approvalRoute(item: HqClient.InboxItem): ApprovalRoute? {

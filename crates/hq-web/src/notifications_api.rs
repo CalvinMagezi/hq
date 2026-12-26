@@ -501,6 +501,12 @@ fn notification_from_row(
     if later_offer {
         extra.insert("open_label".to_string(), LATER_OPEN_LABEL.to_string());
     }
+    if let Some(line) = row.get::<_, Option<String>>(31)? {
+        extra.insert(crate::approval_reach::PLAIN_LINE.to_string(), line);
+        if row.get::<_, bool>(32)? {
+            extra.insert(crate::approval_reach::MAY_ALLOW.to_string(), "yes".into());
+        }
+    }
     if source_for_group == crate::pairing_pending::PAIRING_SOURCE {
         extra.insert(
             "desktop_link".to_string(),

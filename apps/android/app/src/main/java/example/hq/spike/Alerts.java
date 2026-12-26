@@ -416,7 +416,10 @@ final class Alerts {
         }
         if (status == 401) HubService.recoverToken(c);
         if (status != 200) throw new IOException("status " + status);
-        return itemsOf(read(h.getInputStream()), "");
+        String body = read(h.getInputStream());
+        // Kept for the app to show at once when this notice is tapped, before its own first read is back.
+        example.hq.spike.data.InboxCache.save(c, body);
+        return itemsOf(body, "");
     }
 
     /** The items of a notifications reply, newest first, keyed by id with [prefix] put in front of it. */
