@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import example.hq.spike.data.GoogleSignIn
+import example.hq.spike.data.LockboxAccess
 import example.hq.spike.data.LockboxImported
 import example.hq.spike.data.KnownTool
 import example.hq.spike.data.LockboxItem
@@ -46,7 +47,7 @@ class LockboxPageTest {
     private val now = Instant.parse("2026-12-24T12:00:00Z")
     private val box = LockboxState(
         items = listOf(LockboxItem("notes", "Notes, work", listOf("api.example.com"), true)), shut = false, trouble = null,
-        permissions = listOf(LockboxPermission(JSONObject().put("agent", "Claude"), "Claude", "notes", mayChange = false)),
+        permissions = listOf(LockboxPermission(JSONObject().put("agent", "Claude"), "Claude", "notes", LockboxAccess.Look)),
         uses = listOf(LockboxUse(now.epochSecond - 300, "HQ", "notes", "GET api.example.com", ok = false)),
     )
     private val done = mutableListOf<String>()
@@ -183,7 +184,7 @@ class LockboxPageTest {
         rule.onNodeWithTag("tool-go").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals("wiki", tool!!.again)
-        rule.onNodeWithText("Wiki is connected. It wanted no sign-in.").performScrollTo().assertExists()
+        rule.onNodeWithText("Wiki is connected. It wanted no sign-in. An agent asks you each time it uses it.").performScrollTo().assertExists()
         assertFalse(ToolSignIn(label = "Wiki", clientSecret = "s-test").toString().contains("s-test"))
     }
 

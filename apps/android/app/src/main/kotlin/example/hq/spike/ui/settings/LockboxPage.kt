@@ -259,7 +259,7 @@ internal fun LockboxContent(box: LockboxState?, unread: Boolean, busy: Boolean, 
             Group {
                 box.permissions.forEachIndexed { i, p ->
                     if (i > 0) Divider()
-                    Line(p.whoName, stringResource(if (p.mayChange) R.string.lockbox_may_change else R.string.lockbox_may_read, box.labelOf(p.item))) {
+                    Line(p.whoName, stringResource(LockboxFacts.may(p.access), box.labelOf(p.item))) {
                         OutlineButton(stringResource(R.string.grants_revoke), enabled = !busy, color = Mts.Danger) { actions.onTakeBack(p) }
                     }
                 }

@@ -1,6 +1,7 @@
 package example.hq.spike.ui.settings
 
 import example.hq.spike.R
+import example.hq.spike.data.LockboxAccess
 import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxState
 import example.hq.spike.data.LockboxUse
@@ -43,6 +44,13 @@ object LockboxFacts {
         box.items.filter { it.login && "${it.label} ${it.sites.joinToString(" ")} ${it.account}".contains(find.trim(), ignoreCase = true) }
 
     fun sites(text: String): List<String> = text.split(BETWEEN).filter { it.isNotEmpty() }
+
+    fun may(access: LockboxAccess): Int = when (access) {
+        LockboxAccess.Off -> R.string.lockbox_may_off
+        LockboxAccess.Look -> R.string.lockbox_may_read
+        LockboxAccess.Save -> R.string.lockbox_may_change
+        LockboxAccess.Act -> R.string.lockbox_may_act
+    }
 
     /** Google's downloaded file, pasted whole, holds the secret too. */
     fun needsClientSecret(clientId: String): Boolean = clientId.isNotBlank() && !clientId.trimStart().startsWith("{")

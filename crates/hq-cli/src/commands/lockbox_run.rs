@@ -59,7 +59,7 @@ async fn pass(config: &HqConfig, account: &str) -> Result<Zeroizing<String>> {
         return from_hub(&url, &key, account).await;
     }
     let lockbox = hq_lockbox::installed()?;
-    if !sign_in::accounts(&lockbox).is_empty() {
+    if !sign_in::accounts(&lockbox, |_| true).is_empty() {
         return Ok(lend::to_owner(&lockbox, account).await?.token);
     }
     let hubs = hq_db::bridge_setup::hub_remotes(&hq_db::bridge_setup::setups_of(config));

@@ -15,8 +15,11 @@ data class LockboxItem(val name: String, val label: String, val sites: List<Stri
 
 private const val GOOGLE_SITE = "oauth2.googleapis.com"
 
-/** Somebody other than HQ and the owner who may use an item. [who] goes back to HQ as it came. */
-data class LockboxPermission(val who: JSONObject, val whoName: String, val item: String, val mayChange: Boolean)
+/** How far somebody may go with an item, least first (docs/security/LOCKBOX.md, "Levels"). */
+enum class LockboxAccess(val wire: String) { Off("off"), Look("read"), Save("change"), Act("act") }
+
+/** How far somebody other than HQ and the owner may go with an item. [who] goes back to HQ as it came. */
+data class LockboxPermission(val who: JSONObject, val whoName: String, val item: String, val access: LockboxAccess)
 
 data class LockboxUse(val at: Long, val who: String, val item: String, val what: String, val ok: Boolean)
 
@@ -114,7 +117,9 @@ internal fun parseLockbox(text: String): LockboxState {
             // HQ and the owner need none, so what is listed is always a helper or a device: {"agent": name} or {"device": name}.
             val who = p.optJSONObject("who") ?: return@mapNotNull null
             val name = who.optStringOrNull("agent") ?: who.optStringOrNull("device") ?: return@mapNotNull null
-            LockboxPermission(who, name, p.optString("item", ""), p.optString("access", "") == "change")
+            // A level this app does not know is not shown as one it does.
+            val access = LockboxAccess.entries.firstOrNull { it.wire == p.optString("access", "") } ?: return@mapNotNull null
+            LockboxPermission(who, name, p.optString("item", ""), access)
         },
         uses = o.optJSONArray("uses").objects().map { u ->
             LockboxUse(u.optLong("at", 0), u.optString("who", ""), u.optString("item", ""), u.optString("what", ""), u.optBoolean("ok", false))
