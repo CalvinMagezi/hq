@@ -120,7 +120,7 @@ test("an act reports the boxes, errors and downloads it set off, and nothing whe
     downloads.start(other);
     const say = (e) => t.listeners.popup({ hq_page_event: JSON.stringify(e) }, { id: "ext", tab: { id: 7 }, url: "https://example.com/a" }, () => {});
     say({ kind: "dialog", type: "confirm", message: "Send it?", accepted: false });
-    say({ kind: "error", text: "token=abcdef0123456789abcdef0123456789" });
+    say({ kind: "error", text: `token=${"abcdef0123456789".repeat(2)}` }); // made up, built here
   };
   const busy = await act();
   assert.equal(busy.diff.pop_ups[0].answered, "cancel");
