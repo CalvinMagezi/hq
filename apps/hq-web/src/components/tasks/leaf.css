@@ -28,3 +28,6 @@
 .l-choice{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 16px;border:1px solid var(--line);border-radius:var(--radius-md);cursor:pointer}
 .l-choice.is-on{border-color:var(--ink)}
 .l-choice input{accent-color:var(--ink);width:20px;height:20px}
+/* The number to type into an authenticator is read across a desk, so it is far larger than anything else on its card. */
+.a-card.is-ask>.a-display{font-size:56px;line-height:64px;margin:0;text-align:center;letter-spacing:.06em;font-variant-numeric:tabular-nums}
+.a-card.is-ask>.hq-signin-do{margin:0}
