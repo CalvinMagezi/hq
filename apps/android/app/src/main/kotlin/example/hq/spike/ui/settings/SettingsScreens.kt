@@ -701,13 +701,16 @@ private fun HelperPolicy(current: SettingsWords.HelperPolicy?) {
 
 // ---------------------------------------------------------------- AI service and keys
 
-/** The one row that opens the model sheet. */
+/** The rows that open the model sheets. With [current] the first row names the AI in use, so it is not said twice. */
 @Composable
-private fun ModelPickRow(actions: SettingsActions) {
+private fun ModelPickRow(actions: SettingsActions, current: String? = null) {
     var connecting by remember { mutableStateOf(false) }
     Group(spaced = true) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = actions.onModelOpen).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.settings_model_row), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(if (current == null) R.string.settings_model_row else R.string.settings_which_ai_uses), style = HqType.BodyBold, color = Mts.Ink)
+                current?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
+            }
             Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
         }
         Divider()
@@ -748,8 +751,10 @@ private fun Keys(ui: SettingsUi, actions: SettingsActions) {
         // HQ's part of the page needs HQ; the keys on this phone do not, so they show whatever HQ says.
         if (SettingsWords.KeysPart.Hq in SettingsWords.keysParts(s) && s != null) {
             Label(stringResource(R.string.settings_label_model), Modifier.sectionTarget(scroller, ScrollTarget.KeysModel))
-            Facts(listOf(FactRow(w.s(R.string.settings_which_ai_uses), SettingsWords.activeModel(w, s)), FactRow(w.s(R.string.settings_local_only), SettingsWords.onOff(w, s.optJSONObject("model")?.optBoolean("local_only") == true))))
-            if (actions.live) ModelPickRow(actions)
+            val using = SettingsWords.activeModel(w, s)
+            val localOnly = FactRow(w.s(R.string.settings_local_only), SettingsWords.onOff(w, s.optJSONObject("model")?.optBoolean("local_only") == true))
+            Facts(if (actions.live) listOf(localOnly) else listOf(FactRow(w.s(R.string.settings_which_ai_uses), using), localOnly))
+            if (actions.live) ModelPickRow(actions, using)
             val ai = SettingsWords.aiRows(w, ui.snap)
             if (ai.isNotEmpty()) {
                 Label(stringResource(R.string.settings_label_which_answers), Modifier.sectionTarget(scroller, ScrollTarget.KeysWhichAnswers))

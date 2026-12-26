@@ -1787,7 +1787,7 @@
     </plurals>
     <string name="bk_off_copy_small">Copy saved off this phone %1$s.</string>
     <string name="bk_body_here_one">Last backup %1$s. Save a copy off this phone.</string>
-    <string name="bk_lock_line">Save a copy now makes a file with no password. Anyone with it can read your Vault. Your keys are not in it.</string>
+    <string name="bk_lock_line">\"Save a copy now\" makes a file with no password. Anyone with it can read your Vault. Your keys are not in it.</string>
     <string name="bk_body_waiting">No backup has finished yet. A new one is made every %1$s hours.</string>
     <string name="bk_body_failed">Your newest changes are not in a backup. The newest good one is from %1$s.</string>
     <string name="bk_body_failed_none">No backup has finished yet.</string>
@@ -1918,7 +1918,6 @@
     <string name="settings_server_hq_title">Your server HQ</string>
     <string name="settings_update_toggle_on">On</string>
     <string name="settings_update_toggle_off">Off</string>
-    <string name="settings_safety_say_yes">Let HQ say yes to its requests</string>
     <plurals name="settings_no_progress_after">
         <item quantity="one">%1$s answer</item>
         <item quantity="other">%1$s answers</item>
@@ -6469,6 +6468,7 @@
     <string name="lockbox_tool_client">I have a client ID for this tool</string>
     <string name="lockbox_tool_secret">Client secret, if it has one</string>
     <string name="lockbox_tool_go">Continue to %1$s</string>
+    <string name="lockbox_tool_go_unnamed">Continue</string>
     <string name="lockbox_tool_waiting">Finish at %1$s, then come back here.</string>
     <string name="lockbox_tool_open">%1$s is connected. It wanted no sign-in. An agent asks you each time it uses it.</string>
     <string name="lockbox_tab_tools">Tools</string>

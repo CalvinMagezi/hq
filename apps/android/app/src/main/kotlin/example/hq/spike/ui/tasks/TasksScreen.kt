@@ -242,7 +242,7 @@ private fun WorkingStrip(sessions: List<example.hq.spike.data.HqClient.WorkSessi
     val count = sessions.size
     val line = TasksLogic.stripLine(w, sessions, tasks)
     Row(
-        Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp).fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 16.dp),
+        Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp).fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(8.dp).background(Mts.Amber, CircleShape))
@@ -437,7 +437,7 @@ internal fun TaskRow(t: TaskItem, today: LocalDate, actions: TasksActions, now: 
             }
             // The button opens the task, as the row does, so at a large text size the title gets its room.
             if (t.status == "ready_for_review" && androidx.compose.ui.platform.LocalDensity.current.fontScale < LARGE_TEXT) Box(
-                Modifier.padding(top = 14.dp, start = 8.dp).heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onOpen(t) }.padding(horizontal = 14.dp),
+                Modifier.padding(top = 14.dp, bottom = 8.dp, start = 8.dp).heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onOpen(t) }.padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(stringResource(R.string.tasks_check_it), style = HqType.BodySmBold, color = Mts.Ink) }
         }

@@ -69,7 +69,7 @@ internal fun ConnectTool(s: SheetScope, again: LockboxItem?, known: KnownTool?) 
         when (step) {
             ToolStep.Open -> PrimaryButton(stringResource(R.string.close), Modifier.fillMaxWidth(), onClick = close)
             ToolStep.SignIn -> OutlineButton(stringResource(R.string.spend_cancel), Modifier.fillMaxWidth(), enabled = !s.busy, onClick = close)
-            else -> PrimaryButton(stringResource(R.string.lockbox_tool_go, name.ifEmpty { stringResource(R.string.lockbox_tool_other) }), Modifier.fillMaxWidth().testTag("tool-go"), enabled = ready && !s.busy, busy = s.busy, onClick = ::go)
+            else -> PrimaryButton(if (name.isEmpty()) stringResource(R.string.lockbox_tool_go_unnamed) else stringResource(R.string.lockbox_tool_go, name), Modifier.fillMaxWidth().testTag("tool-go"), enabled = ready && !s.busy, busy = s.busy, onClick = ::go)
         }
     }) {
         if (step == ToolStep.Open) {

@@ -3781,6 +3781,7 @@ export const en = {
   lockbox_tool_client: "I have a client ID for this tool",
   lockbox_tool_secret: "Client secret, if it has one",
   lockbox_tool_go: "Continue to {name}",
+  lockbox_tool_go_unnamed: "Continue",
   lockbox_tool_waiting: "Finish at {name}, then come back here.",
   lockbox_tool_open: "{name} is connected. It wanted no sign-in. An agent asks you each time it uses it.",
   lockbox_tab_tools: "Tools",
