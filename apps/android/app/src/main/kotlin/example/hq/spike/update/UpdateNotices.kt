@@ -22,8 +22,13 @@ object UpdateNotices {
     private const val ID = 7_950
     private const val BACK_SHOWN_MS = 10L * 60 * 1000
 
-    /** Whether to post now: the first time a version is seen, then once a week, and an urgent one once a day. [firstAt] and [lastAt] are 0 until posted. */
-    fun due(firstAt: Long, lastAt: Long, now: Long, urgent: Boolean): Kind? = when {
+    /**
+     * Whether to post now: the first time a version is seen, then once a week, and an urgent one once a day. [firstAt] and
+     * [lastAt] are 0 until posted for this version. [anyLastAt] is when a notice about any version was last posted: new
+     * versions arrive several times a day, and unless one is urgent they are told at most once a day.
+     */
+    fun due(firstAt: Long, lastAt: Long, now: Long, urgent: Boolean, anyLastAt: Long = 0): Kind? = when {
+        firstAt <= 0 && !urgent && anyLastAt > 0 && now - anyLastAt in 0 until DAY_MS -> null
         firstAt <= 0 -> Kind.Found
         now < lastAt -> null
         now - lastAt >= (if (urgent) DAY_MS else REMIND_MS) -> Kind.Reminder

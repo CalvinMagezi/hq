@@ -943,12 +943,20 @@ approval card names the computer, the change ("from 0.9.1-main.4 to 0.9.1-main.5
 the old build. A few minutes later the chat inbox says it is done, rolled back or failed.
 
 **HQ keeps your other computers up to date by itself** (`host_update/keep.rs`). On the ten-minute look
-below, a host that is about a day of builds behind, or that refused something for being too old, is told
-to take its channel's release, on the same terms: never forced, so it waits while anything works there.
-A host that said no is asked again after half an hour, and one whose update failed after six hours. You
-hear about it only when an update fails or a computer cannot take one. The computer HQ runs on has its
-own updater. `agent_host.update.keep_others_current: false` in HQ's own config turns this off, and an
-update asked for in chat then waits for a card.
+below, a host that has been behind for a day, is about a day of builds behind, or refused something for
+being too old, is told to take its channel's release, on the same terms: never forced, so it waits while
+anything works there. A host that said no is asked again after half an hour, and one whose update failed
+after six hours. You hear about it only when an update fails, a computer cannot take one, or it is still
+behind after three days. The computer HQ runs on has its own updater.
+`agent_host.update.keep_others_current: false` in HQ's own config turns this off, and an update asked
+for in chat then waits for a card.
+
+**"Every computer answers and runs a current build"** is a result HQ keeps (`kept/computers.rs`). The
+same look checks it, from what each computer itself answered and never from what an update reported.
+A computer is current when it is no more than a day behind the newest build any of yours runs, or its
+own channel has nothing newer for it. A computer that has not answered for a day is raised once in Needs
+you, because nothing can repair it from here; a laptop asleep overnight says nothing. `host_overview`
+says under `kept` whether the result holds, what does not, since when and what HQ is doing about it.
 
 **What happens on the host**, in order:
 

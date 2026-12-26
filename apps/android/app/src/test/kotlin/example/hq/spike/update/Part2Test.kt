@@ -33,6 +33,13 @@ class UpdateNoticesDueTest {
     }
 
     @Test fun aClockThatWentBackPostsNothing() = assertNull(UpdateNotices.due(100, 500, 200, false))
+
+    @Test fun newerVersionsAreToldAtMostOnceADayUnlessUrgent() {
+        assertNull(UpdateNotices.due(0, 0, 100 + day - 1, false, anyLastAt = 100))
+        assertEquals(UpdateNotices.Kind.Found, UpdateNotices.due(0, 0, 100 + day, false, anyLastAt = 100))
+        assertEquals(UpdateNotices.Kind.Found, UpdateNotices.due(0, 0, 101, true, anyLastAt = 100))
+        assertEquals(UpdateNotices.Kind.Found, UpdateNotices.due(0, 0, 50, false, anyLastAt = 100))
+    }
 }
 
 class ProblemKindTest {

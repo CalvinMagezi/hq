@@ -20,14 +20,14 @@ pub fn key(host: &str) -> String {
 /// behind). A host that did not answer says nothing, so its item stays. Returns how many.
 /// The reason reads `host_updated`; the row stays and shows in Activity as no longer waiting.
 pub fn settle(db: &Database, settled: &HashSet<String>, now: DateTime<Utc>) -> Result<usize> {
-    settle_source(db, HOST_BEHIND_SOURCE, key, "host_updated", settled, now)
+    settle_source(db, HOST_BEHIND_SOURCE, &key, "host_updated", settled, now)
 }
 
 /// The same for any source whose items are one per computer, keyed by `key(host)`.
 pub(crate) fn settle_source(
     db: &Database,
     source: &str,
-    key: fn(&str) -> String,
+    key: &dyn Fn(&str) -> String,
     reason: &str,
     settled: &HashSet<String>,
     now: DateTime<Utc>,

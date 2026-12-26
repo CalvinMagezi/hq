@@ -130,7 +130,8 @@ object UpdateLogic {
     private val RELEASES_URL get() = "https://github.com/$repo/releases/"
     val APK_URL_PREFIX get() = RELEASES_URL + "download/"
     const val CHANNEL_FILE = "android-channel.json"
-    const val CHECK_EVERY_MS = 24L * 60 * 60 * 1000
+    /** HQ releases several times a day and the ask is a few KB, so a fix is not a day late being seen. */
+    const val CHECK_EVERY_MS = 6L * 60 * 60 * 1000
 
     /** A manifest is a few hundred bytes; this stops a wrong or hostile answer from filling memory. */
     const val MANIFEST_MAX_BYTES = 16L * 1024
@@ -378,7 +379,7 @@ object UpdateLogic {
         else -> null
     }
 
-    /** True when it has been a day since the last check, or the clock moved back past it. */
+    /** True when [CHECK_EVERY_MS] has passed since the last check, or the clock moved back past it. */
     fun due(lastCheckMs: Long, nowMs: Long): Boolean = lastCheckMs <= 0 || nowMs < lastCheckMs || nowMs - lastCheckMs >= CHECK_EVERY_MS
 
     /** Opening the app asks again once the last answer is this old, so a new version shows without a trip to Settings. */
