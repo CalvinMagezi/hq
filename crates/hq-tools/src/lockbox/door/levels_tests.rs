@@ -130,3 +130,18 @@ async fn the_door_goes_by_the_level_the_owner_set() {
     let e = open(Access::Act, false, Value::Null).await.unwrap_err();
     assert!(e.contains("only looking runs"), "{e}");
 }
+
+#[test]
+fn a_computer_named_with_a_bracket_still_has_its_helper_permission_cleared() {
+    let agent = |name: &str| Who::Agent(name.to_string());
+    for one in ["claude helpers on air", "claude helpers on MacBook (work)"] {
+        assert!(is_one_kind_of_helper(&agent(one)), "{one}");
+    }
+    for other in [
+        "claude helpers on air (its own key)",
+        "claude helpers on air (connection ab12)",
+        "Claude",
+    ] {
+        assert!(!is_one_kind_of_helper(&agent(other)), "{other}");
+    }
+}

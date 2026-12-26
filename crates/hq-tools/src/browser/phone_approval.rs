@@ -3,7 +3,7 @@
 //! providers on that list.
 
 use anyhow::{Result, anyhow, bail};
-use hq_core::sign_in_prompt::{PageSignIn, page_address, provider_of, read};
+use hq_core::sign_in_prompt::{PageSignIn, page_address, provider_host, provider_of, read};
 use serde_json::{Value, json};
 
 use super::{host_error, live_profile, only_chrome_host, without_reserved, word};
@@ -117,8 +117,8 @@ pub(super) fn hint(raw: &Value, acted_on: &str, reply: &mut Value) {
     let url = page_address(&lines)
         .or_else(|| raw["diff"]["url"]["to"].as_str())
         .unwrap_or(acted_on);
-    // A bare origin has no path: GitHub's sign-in pages are told apart by theirs.
-    if provider_of(url).is_some() && matches!(read(&lines), PageSignIn::Waiting { .. }) {
+    // A bare origin has no path, and this only suggests the call that checks the whole address.
+    if provider_host(url).is_some() && matches!(read(&lines), PageSignIn::Waiting { .. }) {
         reply["sign_in"] = json!(HINT);
     }
 }
@@ -131,7 +131,7 @@ mod tests {
         json!({ "tabs": [
             { "id": 1, "active": true, "url": "https://example.com/" },
             { "id": 2, "active": false, "url": "https://login.microsoftonline.com/a" },
-            { "id": 3, "active": false, "url": "https://accounts.google.com/b" },
+            { "id": 3, "active": false, "url": "https://accounts.google.com/v3/signin/challenge/dp" },
         ]})
     }
 

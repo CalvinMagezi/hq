@@ -282,17 +282,16 @@ All defaults are in `edge.limits`; a connection that breaks a limit is closed, n
 | `hello_timeout_secs` | 10 | Total time from accept to a complete ClientHello (a client that drips bytes is cut at this deadline, not per read) |
 | `max_pending` | 256 | Connections that have not finished their ClientHello, in total |
 | `max_pending_per_source` | 16 | The same from one address (one /64 for IPv6); also the most relay connections from one source |
-| `max_connections_per_device` | 16 | Concurrent forwarded connections per device |
-| `bytes_per_second`, `burst_bytes` | 2 MiB, 1 MiB | A device's traffic, both directions together |
+| `max_connections_per_device` | 16 | Concurrent forwarded connections per device, counted apart for its own name (with the hub alias) and for the sites it serves. One address holds at most three quarters of either |
+| `bytes_per_second`, `burst_bytes` | 2 MiB, 1 MiB | A device's traffic, both directions together, also counted apart |
 | `idle_timeout_secs` | 120 | No bytes either way |
 | `dial_timeout_secs` | 10 | Setting up one forwarded connection: reaching the device, opening a stream, sending the ClientHello (also charged to the device's byte budget) and getting the first bytes of its answer, redialing included |
 | `failover_secs` | 4 | For a name listing several computers: how long one has to answer before the next is tried (the last one that may answer gets `dial_timeout_secs`) |
 | `reply_timeout_secs` | 3 | How long a connection the edge already holds gets to answer before it is replaced by a fresh one (at most half of `dial_timeout_secs` is used). A path that died, such as a phone that changed network, leaves the connection looking alive for far longer |
 | `max_relay_connections` | 128 | Concurrent connections to the co-hosted relay |
 
-The ClientHello is also capped at 18 KiB. The limits are per process and per device, not per client:
-whoever reaches a device through the edge shares that device's budget, which is the point of an
-invite-only edge.
+The ClientHello is also capped at 18 KiB. The limits are per process and per device. Visitors to a
+site share that site budget between them, and never the one the owner reaches the device by.
 
 ## One stable name for whichever device leads (the hub alias)
 
