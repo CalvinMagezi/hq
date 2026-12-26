@@ -11,7 +11,7 @@ tool with exactly those arguments in their inbox (web app, web push, phone app).
 | Web chat, an owner turn | Yes |
 | Telegram and Discord chat turns | Yes |
 | Sub-agents a chat starts (`spawn_subagents`), at any depth | Yes, under the chat's approvals |
-| `hq_ask` from an MCP client | No. The connector gate already asks for the calls it guards |
+| `hq_ask` from an MCP client | No. A connector's full ask is one card, and that yes covers the reply's own calls (sends, files, commands), which the card says. Calls that always ask (`host_run` and the like) are refused, and no ask can change HQ's settings, skills, slash commands or watches |
 | `hq chat` in a terminal | Not yet (see below) |
 | Daemon tasks, `/watch` firings, web chat Drive and follow-up turns, task verification | No |
 | A web chat turn the owner's answer to a parked request started | Yes, and a new asking call parks (below) |
