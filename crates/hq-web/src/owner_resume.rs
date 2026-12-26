@@ -324,7 +324,7 @@ where
         "mode": RESUME_MODE,
         "approved": mine.iter().filter(|(_, v)| *v == Verdict::Approved).count(),
         "declined": mine.iter().filter(|(_, v)| *v == Verdict::Declined).count(),
-        "allow_tools": approved_tools(&mine),
+        "allow_tools": allowed_tools(&state.db, &mine),
     });
     match start(thread.to_string(), prompt, meta, still_wanted).await {
         DriverStart::Started => {
@@ -377,6 +377,24 @@ pub(crate) fn approved_tools(answered: &[(Parked, Verdict)]) -> Vec<String> {
         if *v == Verdict::Approved && row.tool != ASK_OWNER_TOOL && !tools.contains(&row.tool) {
             tools.push(row.tool.clone());
         }
+    }
+    tools
+}
+
+/// Every tool the resumed turn lists because of what the owner answered: the approved calls, and
+/// the browser after "Try again" on a sign-in card. HQ wrote this turn, so without it the browser
+/// is withheld and the link that sends a new request cannot be pressed.
+fn allowed_tools(db: &hq_db::Database, answered: &[(Parked, Verdict)]) -> Vec<String> {
+    let mut tools = approved_tools(answered);
+    let browser = hq_tools::browser::TOOL.to_string();
+    if !tools.contains(&browser)
+        && answered.iter().any(|(row, v)| {
+            row.tool == ASK_OWNER_TOOL
+                && *v == Verdict::Approved
+                && crate::ask_api::asks_for_a_new_sign_in(db, &row.dedup_key)
+        })
+    {
+        tools.push(browser);
     }
     tools
 }
@@ -470,6 +488,8 @@ pub(crate) fn prompt_for(db: &hq_db::Database, answered: &[(Parked, Verdict)]) -
 mod tests {
     use super::*;
     use chrono::{Duration as D, Utc};
+    use hq_core::ask::{Answer, Answers, AskSpec, SIGN_IN_AGAIN, SIGN_IN_STOP};
+    use hq_db::owner_asks::{self, Ask};
 
     fn row(expires_in: i64) -> Parked {
         Parked {
@@ -508,6 +528,61 @@ mod tests {
             (call("host_update"), Verdict::Approved),
         ];
         assert_eq!(approved_tools(&list), ["config_edit", "host_update"]);
+    }
+
+    fn asked(db: &hq_db::Database, key: &str, spec: &AskSpec, picked: &str) -> (Parked, Verdict) {
+        let answers = Answers::from([(
+            "sign_in".to_string(),
+            Answer {
+                options: vec![picked.to_string()],
+                other: None,
+            },
+        )]);
+        owner_asks::insert(
+            db,
+            &Ask {
+                id: key.into(),
+                scope: "web:t1".into(),
+                dedup_key: key.into(),
+                item_id: None,
+                title: spec.title.clone(),
+                context: spec.context.clone(),
+                urgency: "now".into(),
+                risk: "R1".into(),
+                task_id: None,
+                initiative_id: None,
+                confidence: None,
+                questions_json: serde_json::to_string(&spec.questions).unwrap(),
+                default_after_json: None,
+                answers_json: Some(serde_json::to_string(&answers).unwrap()),
+                snoozed_until: None,
+                created_at: 0,
+                answered_at: Some(1),
+                expires_at: Utc::now().timestamp() + 3600,
+            },
+        )
+        .unwrap();
+        let row = Parked {
+            tool: ASK_OWNER_TOOL.into(),
+            dedup_key: key.into(),
+            ..row(3600)
+        };
+        (row, Verdict::Approved)
+    }
+
+    #[test]
+    fn only_try_again_on_a_sign_in_card_gives_the_resumed_turn_the_browser() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let sign_in = AskSpec::sign_in_unfinished("Microsoft", "Azure login");
+        let again = asked(&db, "a", &sign_in, SIGN_IN_AGAIN);
+        assert_eq!(allowed_tools(&db, &[again]), ["browser"]);
+        let leave = asked(&db, "b", &sign_in, SIGN_IN_STOP);
+        assert!(allowed_tools(&db, &[leave]).is_empty());
+        // The same option id on a question the model wrote is not a sign-in.
+        let mut other = sign_in.clone();
+        other.questions[0].sign_in = None;
+        let forged = asked(&db, "c", &other, SIGN_IN_AGAIN);
+        assert!(allowed_tools(&db, &[forged]).is_empty());
     }
 
     #[test]

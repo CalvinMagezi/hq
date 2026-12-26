@@ -420,7 +420,13 @@ impl AskSpec {
             consequence: None,
         };
         let why: String = one_line(why).chars().take(MAX_WHY_CHARS).collect();
-        let context = format!("{why} Only approve a sign-in you expected.");
+        // The model's few words come without a full stop, and the two read as one sentence.
+        let full_stop = if why.is_empty() || why.ends_with(['.', '!', '?', '…']) {
+            ""
+        } else {
+            "."
+        };
+        let context = format!("{why}{full_stop} Only approve a sign-in you expected.");
         Self {
             title: title.chars().take(MAX_TITLE_CHARS).collect(),
             context: context.trim().to_string(),
@@ -567,6 +573,26 @@ pub fn answers_text(questions: &[AskQuestion], answers: &Answers) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_card_keeps_its_buttons_and_reads_as_two_sentences() {
+        let card = AskSpec::sign_in_unfinished("Microsoft", "Azure login");
+        let labels: Vec<_> = card.questions[0]
+            .options
+            .iter()
+            .map(|o| o.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Try again", "Leave it"]);
+        assert_eq!(
+            card.context,
+            "Azure login. Only approve a sign-in you expected."
+        );
+        let ended = AskSpec::sign_in_waiting("Microsoft", None, "Why not?");
+        assert_eq!(
+            ended.context,
+            "Why not? Only approve a sign-in you expected."
+        );
+    }
 
     fn args() -> Value {
         json!({
