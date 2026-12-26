@@ -304,6 +304,7 @@ impl Edge {
                     cache_dir: config.acme_cache_dir(),
                 },
                 quic_bind: config.relay.quic_bind,
+                also_admit: config.other_edge_ids()?,
             };
             Some(RelayHost::spawn(params, registry.clone(), key.public()).await?)
         } else {

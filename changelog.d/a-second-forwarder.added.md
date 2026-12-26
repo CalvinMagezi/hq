@@ -1,0 +1,1 @@
+**A second forwarder.** A device can now be registered with more than one `hq edge` (`hq bridge register <link> --also`, or "Add a second edge" on a phone), so a name of your own keeps working when one forwarder is down. See "A second forwarder" in docs/EDGE.md.

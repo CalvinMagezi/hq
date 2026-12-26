@@ -129,6 +129,8 @@ data class BridgeState(
     val edge: EdgeState = EdgeState.Idle,
     /** Null until the bridge has said, or when no edge is recorded. */
     val edgeInfo: EdgeInfo? = null,
+    /** The names this phone is reached at through further edges. */
+    val edgeAlso: List<String> = emptyList(),
     /** Null until the bridge has said, or when no website is served. */
     val site: SiteInfo? = null,
     val connector: ConnectorInfo? = null,
@@ -215,7 +217,8 @@ object BridgeReducer {
         is BridgeEvent.CopilotFailed -> s.copy(copilot = CopilotState.Failed(e.reason, e.message, e.next))
         is BridgeEvent.EdgeDigits -> s.copy(edge = EdgeState.ShowDigits(e.value))
         is BridgeEvent.EdgeRegistered -> s.copy(edge = EdgeState.Idle, edgeInfo = EdgeInfo(e.domain, e.hostname, e.relay))
-        is BridgeEvent.EdgeStatus -> s.copy(edgeInfo = if (e.registered) EdgeInfo(e.domain, e.hostname, e.relay) else null)
+        is BridgeEvent.EdgeStatus -> s.copy(edgeInfo = if (e.registered) EdgeInfo(e.domain, e.hostname, e.relay) else null, edgeAlso = e.also)
+        is BridgeEvent.EdgeAdded -> s.copy(edge = EdgeState.Idle, edgeAlso = (s.edgeAlso + e.hostname).distinct())
         is BridgeEvent.EdgeFailed -> s.copy(edge = EdgeState.Failed(e.why))
         is BridgeEvent.ConnectorEnabled -> s.copy(connector = ConnectorInfo(e.publicUrl, null, emptyList()), line = null, lineIsError = false)
         BridgeEvent.ConnectorDisabled -> s.copy(connector = null)
@@ -225,7 +228,7 @@ object BridgeReducer {
         BridgeEvent.ConnectorDisarmed -> s.copy(connector = s.connector?.copy(armedUntilMs = null))
         is BridgeEvent.ConnectorRevoked -> s.copy(connector = s.connector?.let { c -> c.copy(grants = c.grants.filterNot { it.id == e.id }) })
         is BridgeEvent.ConnectorOff -> s.copy(connector = s.connector?.copy(armedUntilMs = null, grants = emptyList()))
-        is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
+        is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null, edgeAlso = emptyList())
         is BridgeEvent.Site -> s.copy(site = if (e.on) SiteInfo(e.domain, e.port) else null, line = null, lineIsError = false)
         is BridgeEvent.FollowAllowed -> s.copy(followers = if (e.allow) s.followers + e.id else s.followers - e.id)
         is BridgeEvent.StandbyAllowed -> s.copy(peers = s.peers?.map { if (it.id.equals(e.id, ignoreCase = true)) it.copy(keepsCopy = e.allow) else it })

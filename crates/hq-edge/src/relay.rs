@@ -52,7 +52,14 @@ pub struct RelayParams {
     pub tls: RelayTls,
     /// UDP address for QUIC address discovery; needs TLS.
     pub quic_bind: Option<SocketAddr>,
+    /// The owner's other forwarders (`edge.other_edges`), which may connect too: each reaches a
+    /// device whose home relay is this one.
+    pub also_admit: Vec<EndpointId>,
 }
+
+/// Who may use the relay without being a registered device: the edge itself, then its owner's
+/// other forwarders.
+type Own = Arc<[EndpointId]>;
 
 /// A running relay and the loopback address the edge forwards its connections to.
 pub struct RelayHost {
@@ -93,10 +100,11 @@ impl RelayHost {
         ensure_default_crypto_provider();
         let denied = Arc::new(AtomicU64::new(0));
         let admitted = Admitted::default();
+        let own: Own = std::iter::once(edge_id).chain(params.also_admit).collect();
         let mut relay = RelayConfig::new((LOOPBACK, 0));
         relay.access = Arc::new(RegisteredOnly {
             registry: registry.clone(),
-            edge_id,
+            own: own.clone(),
             denied: denied.clone(),
             admitted: admitted.clone(),
         });
@@ -143,9 +151,10 @@ impl RelayHost {
             (None, Some(http)) => (http, format!("http://{http}").parse::<RelayUrl>()?),
             (None, None) => return Err(anyhow!("the relay bound no address")),
         };
-        let sweeper = server.relay_service().cloned().map(|service| {
-            tokio::spawn(sweep_revoked(service, registry, edge_id, admitted.clone()))
-        });
+        let sweeper = server
+            .relay_service()
+            .cloned()
+            .map(|service| tokio::spawn(sweep_revoked(service, registry, own, admitted.clone())));
         Ok(Self {
             _server: Some(server),
             hostname: params.hostname,
@@ -206,7 +215,7 @@ impl RelayHost {
 async fn sweep_revoked(
     service: iroh_relay::server::RelayService,
     registry: Arc<dyn Registry>,
-    edge_id: EndpointId,
+    own: Own,
     admitted: Admitted,
 ) {
     loop {
@@ -218,7 +227,7 @@ async fn sweep_revoked(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .keys()
-            .filter(|id| **id != edge_id && !registry.is_registered(id))
+            .filter(|id| !own.contains(id) && !registry.is_registered(id))
             .copied()
             .collect();
         for id in stale {
@@ -231,7 +240,7 @@ async fn sweep_revoked(
 #[derive(Debug)]
 struct RegisteredOnly {
     registry: Arc<dyn Registry>,
-    edge_id: EndpointId,
+    own: Own,
     denied: Arc<AtomicU64>,
     admitted: Admitted,
 }
@@ -245,7 +254,7 @@ impl std::fmt::Debug for dyn Registry {
 impl AccessControl for RegisteredOnly {
     async fn on_connect(&self, request: &ClientRequest) -> Access {
         let id = request.endpoint_id();
-        if id == self.edge_id || self.registry.is_registered(&id) {
+        if self.own.contains(&id) || self.registry.is_registered(&id) {
             *self
                 .admitted
                 .lock()

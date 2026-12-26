@@ -63,6 +63,8 @@ data class PairingUi(
     val liveCopyAtMs: Long? = null,
     /** The device the owner is about to let keep a copy of this HQ, while the question is up. */
     val copyAsk: BridgePeer? = null,
+    /** The edge screen is registering a further edge, beside the one on record. */
+    val addingEdge: Boolean = false,
 )
 
 /** A try that changed nothing leaves the dialog open with the reason in it; anything later closes it and says so on the screen. */
@@ -109,7 +111,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         }
         pendingEdge?.let {
             pendingEdge = null
-            BridgeSupervisor.registerEdge(it, replace = b.edgeInfo != null)
+            sendEdge(it, b)
         }
         pendingJoin?.let {
             pendingJoin = null
@@ -140,7 +142,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun go(screen: PairingScreen) {
-        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "", entry = null, callback = null, repeatLink = false) }
+        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "", entry = null, callback = null, repeatLink = false, addingEdge = false) }
         if (BridgeSupervisor.state.value.lineIsError) BridgeSupervisor.dismissLine()
     }
 
@@ -225,7 +227,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         }
         BridgeSupervisor.dropEdgeResult()
         runForPairing()
-        if (bridge.value.running) BridgeSupervisor.registerEdge(link, replace = bridge.value.edgeInfo != null) else pendingEdge = link
+        if (bridge.value.running) sendEdge(link, bridge.value) else pendingEdge = link
         mutableUi.update { it.copy(link = "", line = null, lineIsError = false) }
     }
 
@@ -243,6 +245,16 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disableConnector() {
         if (!BridgeSupervisor.turnConnectorOff()) mutableUi.update { it.copy(line = PairingWords.CONNECTOR_NOT_SENT, lineIsError = true) }
+    }
+
+    fun addEdge() {
+        go(PairingScreen.Edge)
+        mutableUi.update { it.copy(addingEdge = true) }
+    }
+
+    private fun sendEdge(link: String, b: BridgeState) {
+        val also = mutableUi.value.addingEdge
+        BridgeSupervisor.registerEdge(link, replace = !also && b.edgeInfo != null, also = also)
     }
 
     fun serveSite(domain: String, port: Int) {

@@ -570,6 +570,39 @@ async fn registering_with_another_edge_closes_the_one_it_replaces() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn registering_a_further_edge_lets_both_reach_the_door() {
+    let (first, second) = (Machine::edge().await, Machine::edge().await);
+    let door = echo_door().await;
+    let device = device_behind(&first, EdgeDoor::new(DoorTarget::Tcp(door))).await;
+    let held = with_timeout(first.bridge.endpoint().connect(device.addr(), EDGE_ALPN))
+        .await
+        .unwrap();
+    assert!(echo_on(&held, b"hello").await.is_some());
+
+    let open = open(&second, Purpose::Register, false).await;
+    let ticket = open.ticket.clone();
+    let _confirming = confirm(open);
+    let result = with_timeout(device.bridge.register_also(&ticket, &tuning(), |_| {}))
+        .await
+        .unwrap();
+    assert!(matches!(result, JoinResult::Paired(_)), "{result:?}");
+
+    let ids: Vec<String> = peers::edges(&device.db)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(ids, [first.id(), second.id()]);
+    assert!(echo_on(&held, b"still here").await.is_some());
+    assert!(through_edge(&second, &device, b"hello").await.is_some());
+
+    // Taking one off leaves the other.
+    assert!(peers::edge_remove(&device.db, &first.id()).unwrap());
+    assert_eq!(through_edge(&first, &device, b"hello").await, None);
+    assert!(through_edge(&second, &device, b"hello").await.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_door_the_edge_must_not_be_pointed_at_is_refused_at_start() {
     let dir = tempfile::tempdir().unwrap();
     for target in [

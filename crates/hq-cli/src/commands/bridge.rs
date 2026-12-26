@@ -139,18 +139,25 @@ pub enum BridgeAction {
         link: Option<String>,
         /// Replace the edge this device is already registered with. Without it, a registered
         /// device is left as it is: a pasted link must not swap the real edge for another
-        #[arg(long)]
+        #[arg(long, conflicts_with = "also")]
         replace: bool,
+        /// Register with a further edge and keep the ones this device has, so that one edge
+        /// stopping does not take its names down
+        #[arg(long)]
+        also: bool,
         #[command(flatten)]
         net: NetArgs,
     },
-    /// Show the edge this device is registered with
+    /// Show the edges this device is registered with
     Edge {
         #[arg(long)]
         json: bool,
     },
-    /// Forget the edge. A running `serve` stops serving it at its next stream
-    ForgetEdge,
+    /// Forget every edge, or the one named. A running `serve` stops serving it at its next stream
+    ForgetEdge {
+        /// The edge's id, as `hq bridge edge` shows it
+        id: Option<String>,
+    },
     /// Keep this machine reachable by its paired peers until interrupted: the echo service, the
     /// services in `bridge.services` and the local ports in `bridge.forwards`
     Serve {
@@ -243,7 +250,7 @@ fn resolve_relay(text: &str, db: &Database) -> Result<String> {
     if text != "auto" {
         return Ok(text.to_string());
     }
-    if let Some(relay) = peers::edge_get(db)?.and_then(|edge| edge.relay) {
+    if let Some(relay) = edge_relays(db)?.into_iter().next() {
         return Ok(relay);
     }
     Ok(peer_relay(&peers::list(db, false)?).unwrap_or_else(|| "none".to_string()))
@@ -267,6 +274,32 @@ fn peer_relay(peers: &[peers::Peer]) -> Option<String> {
     seen.into_iter()
         .max_by_key(|(_, count, paired)| (*count, *paired))
         .map(|(url, ..)| url.to_string())
+}
+
+/// [`relay_mode`], except that naming one edge's relay means every registered edge's relay: the
+/// bridge then stays on whichever of them answers, so a device is still found when one edge stops.
+fn edge_relay_mode(text: &str, db: &Database) -> Result<RelayMode> {
+    let relays = edge_relays(db)?;
+    let named = text.trim_end_matches('/');
+    if relays.len() < 2 || !relays.iter().any(|r| r.trim_end_matches('/') == named) {
+        return relay_mode(text);
+    }
+    let urls = relays
+        .iter()
+        .map(|r| r.parse().context("an edge's relay is not a relay URL"))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(RelayMode::custom(urls))
+}
+
+/// The relays the registered edges offer, the first edge's first, each once.
+fn edge_relays(db: &Database) -> Result<Vec<String>> {
+    let mut relays: Vec<String> = peers::edges(db)?
+        .into_iter()
+        .filter_map(|e| e.relay)
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    relays.retain(|r| seen.insert(r.trim_end_matches('/').to_string()));
+    Ok(relays)
 }
 
 pub(crate) fn relay_mode(text: &str) -> Result<RelayMode> {
@@ -457,7 +490,7 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     } else {
         net.bind.clone()
     };
-    let relay = relay_mode(&resolve_relay(net.relay_or(DEFAULT_RELAY), &db)?)?;
+    let relay = edge_relay_mode(&resolve_relay(net.relay_or(DEFAULT_RELAY), &db)?, &db)?;
     let mut door = if serve { edge_door(net)? } else { None };
     let config = HqConfig::load().ok();
     let edge_apps = if serve {
@@ -785,11 +818,14 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
             super::bridge_setup::finish(net.relay_or(super::bridge_setup::SETUP_RELAY));
             Ok(())
         }
-        BridgeAction::Register { link, replace, net } => {
-            register(&net, db, &read_link(link)?, replace).await
-        }
+        BridgeAction::Register {
+            link,
+            replace,
+            also,
+            net,
+        } => register(&net, db, &read_link(link)?, replace, also).await,
         BridgeAction::Edge { json } => show_edge(&db, json),
-        BridgeAction::ForgetEdge => forget_edge(&db),
+        BridgeAction::ForgetEdge { id } => forget_edge(&db, id.as_deref()),
         BridgeAction::Serve { net } => serve(&net, db).await,
         BridgeAction::Run { net } => run_control(&net, db).await,
         BridgeAction::Ping { peer, count, net } => ping(&net, db, &peer, count).await,
@@ -1033,29 +1069,42 @@ async fn join(net: &NetArgs, db: Database, link: &str) -> Result<()> {
 }
 
 /// Registers with an edge and says what that gives this device, and what it does not yet.
-async fn register(net: &NetArgs, db: Database, link: &str, replace: bool) -> Result<()> {
+async fn register(
+    net: &NetArgs,
+    db: Database,
+    link: &str,
+    replace: bool,
+    also: bool,
+) -> Result<()> {
     let ticket = Ticket::parse(link)?;
     if let Some(current) = peers::edge_get(&db)?
         && !replace
+        && !also
     {
         bail!(
-            "this device is already registered with {} ({}). To register with another edge instead, run this again with --replace; `hq bridge forget-edge` removes the current one",
+            "this device is already registered with {} ({}). To be reached through another edge as well, run this again with --also; to move to another one, --replace; `hq bridge forget-edge` removes it",
             printable(&current.domain, SHOWN_CHARS),
             current.id
         );
     }
     let bridge = start(net, db.clone(), false, None).await?;
-    let result = bridge
-        .register(&ticket, &Tuning::default(), |sas| {
-            println!(
-                "Digits: {sas}   (type them on the edge machine; it registers this device only if they match)"
-            );
-        })
-        .await;
+    let show = |sas: &str| {
+        println!(
+            "Digits: {sas}   (type them on the edge machine; it registers this device only if they match)"
+        );
+    };
+    let tuning = Tuning::default();
+    let result = if also {
+        bridge.register_also(&ticket, &tuning, show).await
+    } else {
+        bridge.register(&ticket, &tuning, show).await
+    };
     bridge.shutdown().await;
     match result? {
         JoinResult::Paired(joined) => {
-            let edge = peers::edge_get(&db)?
+            let edge = peers::edges(&db)?
+                .into_iter()
+                .find(|e| e.id == joined.card.id)
                 .ok_or_else(|| anyhow!("the edge was accepted but is not recorded"))?;
             println!(
                 "Registered with the edge \"{}\" ({}).",
@@ -1066,6 +1115,9 @@ async fn register(net: &NetArgs, db: Database, link: &str, replace: bool) -> Res
             println!(
                 "To let Claude connect, enable the connector's TLS door for that name: see docs/CLAUDE_CONNECTOR.md. Run `hq bridge serve --relay auto` to stay reachable."
             );
+            if also {
+                println!("Restart the bridge so that it uses this edge's relay too.");
+            }
         }
         JoinResult::Refused(why) => {
             bail!("refused: {why}. Ask the other side for a new pairing and try again")
@@ -1078,32 +1130,46 @@ async fn register(net: &NetArgs, db: Database, link: &str, replace: bool) -> Res
 }
 
 fn show_edge(db: &Database, json: bool) -> Result<()> {
-    let edge = peers::edge_get(db)?;
+    let edges = peers::edges(db)?;
     if json {
-        let out = edge.map(|e| {
+        let out = |e: &peers::EdgeRecord| {
             serde_json::json!({
                 "id": e.id, "domain": e.domain, "hostname": e.hostname,
                 "relay": e.relay, "registered_at": e.registered_at,
             })
+        };
+        // The first edge as before, and any further ones under `also`.
+        let value = edges.split_first().map(|(first, rest)| {
+            let mut value = out(first);
+            value["also"] = rest.iter().map(out).collect();
+            value
         });
-        println!("{}", serde_json::to_string_pretty(&out)?);
+        println!("{}", serde_json::to_string_pretty(&value)?);
         return Ok(());
     }
-    match edge {
-        Some(e) => println!(
+    if edges.is_empty() {
+        println!("Not registered with an edge.");
+    }
+    for e in edges {
+        println!(
             "Registered with {} ({}); reached at https://{}",
             printable(&e.domain, SHOWN_CHARS),
             e.id,
             e.hostname
-        ),
-        None => println!("Not registered with an edge."),
+        );
     }
     Ok(())
 }
 
-fn forget_edge(db: &Database) -> Result<()> {
-    if peers::edge_clear(db)? {
+fn forget_edge(db: &Database, id: Option<&str>) -> Result<()> {
+    let forgot = match id {
+        Some(id) => peers::edge_remove(db, id)?,
+        None => peers::edge_clear(db)?,
+    };
+    if forgot {
         println!("Forgot the edge. A machine serving it stops at its next stream.");
+    } else if id.is_some() {
+        println!("No edge with that id is registered.");
     } else {
         println!("Not registered with an edge.");
     }
@@ -1692,6 +1758,44 @@ mod tests {
             "https://relay.edge.example.com/"
         );
         assert_eq!(resolve_relay("none", &db).unwrap(), "none");
+    }
+
+    #[test]
+    fn naming_one_edges_relay_uses_every_edges_relay() {
+        let db = Database::open_memory().unwrap();
+        let relays = |text: &str| -> usize {
+            match edge_relay_mode(text, &db).unwrap() {
+                RelayMode::Custom(map) => map.len(),
+                _ => 0,
+            }
+        };
+        let (a, b) = (
+            "https://relay.edge.example.com/",
+            "https://relay.edge.example.net/",
+        );
+        peers::edge_set(
+            &db,
+            "ed01",
+            "edge.example.com",
+            "aa.edge.example.com",
+            Some(a),
+        )
+        .unwrap();
+        assert_eq!(relays(a), 1);
+        peers::edge_add(
+            &db,
+            "ed02",
+            "edge.example.net",
+            "aa.edge.example.net",
+            Some(b),
+        )
+        .unwrap();
+        for named in [a, b, "https://relay.edge.example.net"] {
+            assert_eq!(relays(named), 2, "{named}");
+        }
+        assert_eq!(resolve_relay("auto", &db).unwrap(), a);
+        assert_eq!(relays("https://relay.other.example.org"), 1);
+        assert_eq!(relays("none"), 0);
     }
 
     #[test]

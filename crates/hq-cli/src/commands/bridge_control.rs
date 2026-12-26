@@ -139,6 +139,9 @@ enum Command {
     EdgeRegister {
         link: String,
         replace: Option<bool>,
+        /// Register with a further edge and keep the ones this phone has; answered by
+        /// `edge_added`, and takes effect for its relay when the bridge restarts.
+        also: Option<bool>,
     },
     EdgeStatus,
     EdgeForget,
@@ -449,9 +452,11 @@ impl Control {
             Command::CopilotSignin { host } => self.copilot_signin(host),
             Command::CopilotSaved => self.copilot_saved().await,
             Command::CopilotCancel => self.copilot_cancel(),
-            Command::EdgeRegister { link, replace } => {
-                self.edge_register(link, replace.unwrap_or(false))
-            }
+            Command::EdgeRegister {
+                link,
+                replace,
+                also,
+            } => self.edge_register(link, replace.unwrap_or(false), also.unwrap_or(false)),
             Command::EdgeStatus => self.edge_status().await,
             Command::EdgeForget => self.edge_forget().await,
             Command::ConnectorEnable { agree_to_ca_terms } => {
@@ -1727,6 +1732,17 @@ mod tests {
         fn accept(&self, _: &hq_bridge::Joiner) -> Result<Option<Value>> {
             Err(anyhow!("not under test"))
         }
+    }
+
+    #[tokio::test]
+    async fn the_status_names_every_edge() {
+        let mut phone = Side::new("phone").await;
+        peers::edge_set(&phone.db, "ed01", "example.com", "aa.example.com", None).unwrap();
+        peers::edge_add(&phone.db, "ed02", "example.net", "aa.example.net", None).unwrap();
+        phone.send(json!({"cmd": "edge_status"})).await;
+        let status = phone.until("edge_status").await;
+        assert_eq!(status["hostname"], "aa.example.com");
+        assert_eq!(status["also"], json!(["aa.example.net"]));
     }
 
     #[tokio::test]

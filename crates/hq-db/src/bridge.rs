@@ -226,7 +226,41 @@ pub struct EdgeRecord {
     pub registered_at: i64,
 }
 
-/// Records the edge this device registered with, replacing any other: a device has one.
+/// How many forwarders one device may be registered with.
+pub const MAX_EDGES: usize = 3;
+
+const EDGE_COLUMNS: &str = "id, domain, hostname, relay, registered_at";
+
+fn edge_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EdgeRecord> {
+    Ok(EdgeRecord {
+        id: r.get(0)?,
+        domain: r.get(1)?,
+        hostname: r.get(2)?,
+        relay: r.get(3)?,
+        registered_at: r.get(4)?,
+    })
+}
+
+fn put_edge(
+    c: &rusqlite::Connection,
+    slot: i64,
+    id: &str,
+    domain: &str,
+    hostname: &str,
+    relay: Option<&str>,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "INSERT INTO bridge_edge (slot, id, domain, hostname, relay, registered_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+         ON CONFLICT(slot) DO UPDATE SET id = excluded.id, domain = excluded.domain, \
+         hostname = excluded.hostname, relay = excluded.relay, \
+         registered_at = excluded.registered_at",
+        params![slot, id, domain, hostname, relay, now()],
+    )
+}
+
+/// Records the edge this device registered with as its first one, in place of the first it had.
+/// Any further ones stay; if this edge was one of them it moves up.
 pub fn edge_set(
     db: &Database,
     id: &str,
@@ -235,51 +269,85 @@ pub fn edge_set(
     relay: Option<&str>,
 ) -> Result<()> {
     db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO bridge_edge (slot, id, domain, hostname, relay, registered_at) \
-             VALUES (1, ?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT(slot) DO UPDATE SET id = excluded.id, domain = excluded.domain, \
-             hostname = excluded.hostname, relay = excluded.relay, \
-             registered_at = excluded.registered_at",
-            params![id, domain, hostname, relay, now()],
+        let tx = crate::write_tx::immediate(c)?;
+        tx.execute(
+            "DELETE FROM bridge_edge WHERE id = ?1 AND slot <> 1",
+            params![id],
         )?;
+        put_edge(&tx, 1, id, domain, hostname, relay)?;
+        tx.commit()?;
         Ok(())
     })
 }
 
-pub fn edge_get(db: &Database) -> Result<Option<EdgeRecord>> {
+/// Records a further edge and keeps the ones this device has. An edge already on record is
+/// brought up to date where it stands. An error when every slot is taken.
+pub fn edge_add(
+    db: &Database,
+    id: &str,
+    domain: &str,
+    hostname: &str,
+    relay: Option<&str>,
+) -> Result<()> {
     db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT id, domain, hostname, relay, registered_at FROM bridge_edge WHERE slot = 1",
-            [],
-            |r| {
-                Ok(EdgeRecord {
-                    id: r.get(0)?,
-                    domain: r.get(1)?,
-                    hostname: r.get(2)?,
-                    relay: r.get(3)?,
-                    registered_at: r.get(4)?,
-                })
-            },
-        )
-        .optional()?)
+        let tx = crate::write_tx::immediate(c)?;
+        let taken: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare("SELECT slot, id FROM bridge_edge")?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let slot = taken
+            .iter()
+            .find(|(_, held)| held == id)
+            .map(|(slot, _)| *slot)
+            .or_else(|| {
+                (1..=MAX_EDGES as i64).find(|slot| taken.iter().all(|(used, _)| used != slot))
+            });
+        let Some(slot) = slot else {
+            anyhow::bail!("this device is already registered with {MAX_EDGES} edges");
+        };
+        put_edge(&tx, slot, id, domain, hostname, relay)?;
+        tx.commit()?;
+        Ok(())
     })
 }
 
-/// Whether `id` is the registered edge. The gate treats an error as "no".
+/// The first edge this device is registered with.
+pub fn edge_get(db: &Database) -> Result<Option<EdgeRecord>> {
+    Ok(edges(db)?.into_iter().next())
+}
+
+/// Every edge this device is registered with, the first one first.
+pub fn edges(db: &Database) -> Result<Vec<EdgeRecord>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {EDGE_COLUMNS} FROM bridge_edge ORDER BY slot"
+        ))?;
+        Ok(stmt
+            .query_map([], edge_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+/// Whether `id` is a registered edge. The gate treats an error as "no".
 pub fn is_edge(db: &Database, id: &str) -> Result<bool> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM bridge_edge WHERE slot = 1 AND id = ?1)",
+            "SELECT EXISTS(SELECT 1 FROM bridge_edge WHERE id = ?1)",
             params![id],
             |r| r.get(0),
         )?)
     })
 }
 
-/// Forgets the edge. Returns whether there was one.
+/// Forgets every edge. Returns whether there was one.
 pub fn edge_clear(db: &Database) -> Result<bool> {
-    db.with_conn(|c| Ok(c.execute("DELETE FROM bridge_edge WHERE slot = 1", [])? > 0))
+    db.with_conn(|c| Ok(c.execute("DELETE FROM bridge_edge", [])? > 0))
+}
+
+/// Forgets one edge, by id. Returns whether it was on record.
+pub fn edge_remove(db: &Database, id: &str) -> Result<bool> {
+    db.with_conn(|c| Ok(c.execute("DELETE FROM bridge_edge WHERE id = ?1", params![id])? > 0))
 }
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
@@ -331,7 +399,7 @@ mod tests {
     const ID: &str = "aa11";
 
     #[test]
-    fn a_device_has_one_edge_and_registering_again_replaces_it() {
+    fn registering_again_replaces_the_first_edge() {
         let db = Database::open_memory().unwrap();
         assert_eq!(edge_get(&db).unwrap(), None);
         assert!(!is_edge(&db, "ed01").unwrap());
@@ -365,6 +433,44 @@ mod tests {
         assert!(edge_clear(&db).unwrap());
         assert_eq!(edge_get(&db).unwrap(), None);
         assert!(!is_edge(&db, "ed02").unwrap());
+    }
+
+    #[test]
+    fn further_edges_are_trusted_beside_the_first_until_the_slots_are_full() {
+        let db = Database::open_memory().unwrap();
+        let add = |id: &str| edge_add(&db, id, "example.com", "aa.example.com", None);
+        let ids = || -> Vec<String> { edges(&db).unwrap().into_iter().map(|e| e.id).collect() };
+
+        add("ed01").unwrap();
+        add("ed02").unwrap();
+        add("ed03").unwrap();
+        assert_eq!(ids(), ["ed01", "ed02", "ed03"]);
+        assert!(add("ed04").is_err());
+        add("ed02").unwrap();
+        assert_eq!(
+            ids(),
+            ["ed01", "ed02", "ed03"],
+            "known, so brought up to date"
+        );
+        for id in ["ed01", "ed02", "ed03"] {
+            assert!(is_edge(&db, id).unwrap());
+        }
+
+        // Replacing the first keeps the others, and a further one can move up without doubling.
+        edge_set(&db, "ed03", "example.com", "aa.example.com", None).unwrap();
+        assert_eq!(ids(), ["ed03", "ed02"]);
+        assert!(!is_edge(&db, "ed01").unwrap());
+        assert_eq!(edge_get(&db).unwrap().unwrap().id, "ed03");
+
+        assert!(edge_remove(&db, "ed03").unwrap());
+        assert!(!edge_remove(&db, "ed03").unwrap());
+        assert_eq!(
+            edge_get(&db).unwrap().unwrap().id,
+            "ed02",
+            "the next moves first"
+        );
+        assert!(edge_clear(&db).unwrap());
+        assert!(ids().is_empty());
     }
 
     #[test]

@@ -661,6 +661,37 @@ async fn the_relay_admits_registered_devices_and_the_edge_and_nobody_else() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_relay_admits_the_owners_other_forwarder() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry =
+        std::sync::Arc::new(hq_edge::AllowlistFile::open(dir.path().join("devices.txt")).unwrap());
+    let other = SecretKey::generate();
+    let relay = hq_edge::RelayHost::spawn(
+        hq_edge::RelayParams {
+            hostname: RELAY_NAME.into(),
+            tls: hq_edge::RelayTls::PlainHttp,
+            quic_bind: None,
+            also_admit: vec![other.public()],
+        },
+        registry,
+        SecretKey::generate().public(),
+    )
+    .await
+    .unwrap();
+    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .secret_key(other)
+        .relay_mode(iroh::RelayMode::custom([relay.url().clone()]))
+        .clear_ip_transports()
+        .bind()
+        .await
+        .unwrap();
+    tokio::time::timeout(10 * SECOND, endpoint.online())
+        .await
+        .expect("the other forwarder was kept off the relay");
+    assert_eq!(relay.denied(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_the_edge_may_open_streams_on_the_edge_protocol() {
     // The device side of the contract: a peer that is not the edge is turned away. The relay
     // already keeps strangers off, so the caller here is another registered device. The harness
@@ -726,6 +757,7 @@ async fn the_lets_encrypt_relay_starts_offline_and_binds_loopback_only() {
                 cache_dir: dir.path().join("acme"),
             },
             quic_bind: None,
+            also_admit: Vec::new(),
         },
         registry,
         SecretKey::generate().public(),
