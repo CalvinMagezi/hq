@@ -14,6 +14,8 @@
 //! - One small file per lane, `~/.hq/desktop/lanes/<id>.json`, tells the desktop app what is
 //!   running. It holds titles and origins HQ chose, never page text and never a secret.
 //!
+//! - A lane may run on an Android phone plugged into this computer instead (`phone`): in a browser app
+//!   kept for tests, never the owner's Chrome.
 //! - A lane belongs to whoever opened it (`holder`), as HQ proved who that is. Nobody else can use it.
 //!
 //! The model never reaches this module by itself: `e2e` and `test_browser` (hq-tools) have the owner's
@@ -29,6 +31,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod phone;
 mod setup;
 
 type Failure = (&'static str, String);
@@ -53,12 +56,13 @@ const MAX_PER_HOLDER: usize = 3;
 /// Who holds a lane when the caller names nobody: HQ's own chat.
 const HQ: &str = "hq";
 /// What the Chromium worker may inherit: where node and the browser are, and nothing else.
-const CHROMIUM_ENV: [&str; 5] = [
+const CHROMIUM_ENV: [&str; 6] = [
     "PATH",
     "HOME",
     "NODE_PATH",
     "PLAYWRIGHT_BROWSERS_PATH",
     "HQ_E2E_NO_SANDBOX",
+    "ANDROID_ADB_SERVER_PORT",
 ];
 
 fn now() -> u64 {
@@ -142,6 +146,7 @@ struct Lane {
     next_id: u64,
     last_used: Instant,
     meta: Map<String, Value>,
+    phone: Option<phone::Phone>,
 }
 
 impl Lane {
@@ -190,6 +195,9 @@ impl Lane {
 
     fn kill(&mut self) {
         self.worker.kill();
+        if let Some(phone) = &self.phone {
+            phone.stop();
+        }
     }
 }
 
@@ -227,6 +235,8 @@ pub struct Lanes {
     command: Vec<String>,
     /// The node program for the chromium engine; `None` looks for one.
     node: Option<String>,
+    /// How `adb` is found.
+    adb: fn() -> Option<PathBuf>,
     map: Mutex<HashMap<String, Lane>>,
     counter: Mutex<u64>,
 }
@@ -238,6 +248,7 @@ impl Lanes {
             browser,
             command,
             node: None,
+            adb: crate::phone_adb::adb_program,
             map: Mutex::new(HashMap::new()),
             counter: Mutex::new(0),
         }
@@ -247,6 +258,13 @@ impl Lanes {
     #[cfg(test)]
     pub fn with_node(mut self, node: &str) -> Self {
         self.node = Some(node.to_string());
+        self
+    }
+
+    /// Uses this for `adb` (tests; otherwise it is looked for).
+    #[cfg(test)]
+    pub fn with_adb(mut self, adb: fn() -> Option<PathBuf>) -> Self {
+        self.adb = adb;
         self
     }
 
@@ -477,6 +495,17 @@ impl Lanes {
         if allow.len() > 6 {
             return Err(("bad_target", "at most 6 origins per lane".into()));
         }
+        let on_phone = match p["phone"].as_str().unwrap_or("") {
+            "" => None,
+            _ if engine != "chromium" => {
+                return Err(("unsupported", "a phone takes the chromium engine".into()));
+            }
+            id => {
+                let app = p["phone_app"].as_str().unwrap_or("");
+                let notes = self.browser.join("phones");
+                Some(phone::Phone::find((self.adb)(), id, app, &notes)?)
+            }
+        };
         let holder = holder_of(p).to_string();
         let mut profiles = Vec::new();
         for name in p
@@ -553,6 +582,9 @@ impl Lanes {
             )),
         );
         meta.insert("target".into(), json!(target));
+        if let Some(phone) = &on_phone {
+            meta.insert("phone".into(), json!(short(&phone.name)));
+        }
         meta.insert("state".into(), json!("starting"));
         meta.insert("step".into(), json!("starting"));
         meta.insert("steps_done".into(), json!(0));
@@ -576,6 +608,7 @@ impl Lanes {
             next_id: 0,
             last_used: Instant::now(),
             meta,
+            phone: on_phone,
         };
         let (own, private): (Vec<_>, Vec<_>) =
             allow.iter().cloned().partition(|o| !is_private_host(o));
@@ -592,7 +625,10 @@ impl Lanes {
             policy["target"] = json!(target);
             policy["device"] = json!(device);
         }
-        let init = json!({ "op": "init", "policy": policy, "profiles": profiles });
+        let mut init = json!({ "op": "init", "policy": policy, "profiles": profiles });
+        if let Some(phone) = &lane.phone {
+            init["phone"] = phone.for_worker();
+        }
         let reply = match lane.ask(&init) {
             Ok(r) if r["ok"] == json!(true) => r,
             Ok(r) => {
@@ -729,6 +765,8 @@ impl Lanes {
     pub fn list(&self, p: &Value) -> Value {
         self.tidy();
         let holder = holder_of(p);
+        // Asked before the lanes are held: adb can take its time.
+        let phones = (p["phones"] == json!(true)).then(|| phone::ready((self.adb)()));
         let map = self.lock();
         let mut lanes: Vec<Value> = map
             .values()
@@ -741,6 +779,9 @@ impl Lanes {
         let mut out = json!({ "lanes": lanes, "max": MAX_LANES, "holders": true });
         if holder == HQ {
             out["profiles"] = json!(self.profile_names());
+        }
+        if let Some(phones) = phones {
+            out["phones"] = json!(phones);
         }
         out
     }

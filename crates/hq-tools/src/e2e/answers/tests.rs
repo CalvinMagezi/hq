@@ -33,6 +33,7 @@ fn rig() -> (Database, hq_lockbox::Who, test_run::Run) {
     let who = lockbox::door::caller(&db, Some(&actors::helper("hs-1"))).unwrap();
     let run = test_run::Run {
         computer: "macbook".into(),
+        phone: None,
         addresses: vec![TARGET.into()],
         services: true,
         logins: Vec::new(),

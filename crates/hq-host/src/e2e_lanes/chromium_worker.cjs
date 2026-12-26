@@ -3,6 +3,7 @@
 // one that can run pages that need scripts. HQ's host starts it only when a run asks for the
 // chromium engine, and puts the driver beside it (`setup.rs`). The browser is Playwright's own when it
 // is installed, else the Chrome on this computer, started with an empty profile that is thrown away.
+// A run on a phone has its browser there instead (`phone.cjs`).
 //
 // Rules it keeps, the same as the engine's:
 // - Secrets arrive only in `init`, are typed only on the origins their profile lists, and are
@@ -19,6 +20,7 @@ const readline = require('readline');
 const { openDoor, publicAddress } = require('./door.cjs');
 const { signIn } = require('./sign_in.cjs');
 const { takePicture } = require('./picture.cjs');
+const { openPhone, NO_WAY_ROUND } = require('./phone.cjs');
 
 const PROTOCOL = 1;
 const MAX_LINE = 1 << 20;
@@ -44,12 +46,13 @@ const version = (() => {
 })();
 
 let browser = null;
+let phone = null; // the phone the tab is on, when it is not on this computer
 let context = null;
 let page = null;
 let allowed = new Set();
 let allowedPrivate = new Set();
 let services = false;
-let phone = false; // the run is as a phone: its screen size, touch and user agent
+let phoneSized = false; // the run is as a phone: its screen size, touch and user agent
 let target = ''; // the app's own address
 let sentElsewhere = null; // the origin a page tried to move the tab to, off the list
 let stopped = new Set(); // origins a page asked for and did not get, since the last reply
@@ -144,15 +147,17 @@ class Refusal extends Error {
   }
 }
 
+// The door, as the driver is told of it.
+const way = ({ server, username, password }) => ({ server, username, password });
+
 // Playwright's own Chromium, or the Chrome that is installed. Either starts with an empty profile.
-async function launch() {
+async function launch(door) {
   // Loopback too goes through the door, and nothing goes round it.
-  const args = ['--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
+  const args = ['--proxy-bypass-list=<-loopback>', ...NO_WAY_ROUND];
   if (process.env.HQ_E2E_NO_SANDBOX) args.push('--no-sandbox');
-  const proxy = await openDoor({ listed: [...allowed, ...allowedPrivate], services });
   for (const channel of [undefined, 'chrome', 'msedge']) {
     try {
-      return await playwright.chromium.launch({ headless: true, args, channel, proxy });
+      return await playwright.chromium.launch({ headless: true, args, channel, proxy: way(door) });
     } catch (e) {
       if (process.env.HQ_E2E_DEBUG) console.error(e);
     }
@@ -160,19 +165,31 @@ async function launch() {
   throw new Refusal('no_browser', 'no browser starts on this computer: install Google Chrome, then ask again');
 }
 
-async function ensureBrowser() {
+// The browser for tests on a phone (`phone.cjs`), and what its private context is made with.
+async function launchOnPhone(door, asked) {
+  phone = await openPhone({ ...asked, door, Refusal });
+  const onPhone = await playwright.chromium.connectOverCDP(phone.endpoint, { timeout: 20000 });
+  return [onPhone, { viewport: null, proxy: { ...way(door), server: 'http://127.0.0.1:' + phone.doorOnPhone } }];
+}
+
+async function ensureBrowser(asked) {
   if (browser) return;
-  browser = await launch();
+  const door = await openDoor({ listed: [...allowed, ...allowedPrivate], services });
   // Playwright's own description of a small Android phone: size, touch, pixel ratio and user agent.
-  const device = phone ? playwright.devices['Pixel 7'] : { viewport: { width: 1280, height: 800 } };
+  let where = phoneSized ? playwright.devices['Pixel 7'] : { viewport: { width: 1280, height: 800 } };
+  if (asked) [browser, where] = await launchOnPhone(door, asked);
+  else browser = await launch(door);
   context = await browser.newContext({
-    ...device,
     acceptDownloads: false,
     serviceWorkers: 'block',
     permissions: [],
     javaScriptEnabled: true,
+    ...where,
   });
-  note({ kind: 'screen', device: phone ? 'phone' : 'desktop', width: device.viewport.width, height: device.viewport.height });
+  // Before the rules below, which would not let the page of the proof through.
+  const first = await context.newPage();
+  if (phone) await phone.prove(first);
+  note({ kind: 'screen', device: phone || phoneSized ? 'phone' : 'desktop', ...where.viewport });
   await context.route('**/*', async (route) => {
     const url = route.request().url();
     if (url.startsWith('data:') || url.startsWith('about:')) return route.continue();
@@ -197,7 +214,7 @@ async function ensureBrowser() {
     const opener = await p.opener().catch(() => null);
     if (opener) { note({ kind: 'refused', url: 'popup' }); await p.close().catch(() => {}); }
   });
-  page = await context.newPage();
+  page = first;
   // A redirect is followed without the route above: a tab that ended up off the list is emptied.
   page.on('framenavigated', (f) => {
     const url = f.url();
@@ -212,6 +229,15 @@ async function ensureBrowser() {
       note({ kind: 'response', status: r.status(), url: redact(r.url()) });
     }
   });
+}
+
+// Ends the browser. On a phone it is the test browser that stops, and its way out goes.
+async function end() {
+  const [was, on] = [browser, phone];
+  browser = null;
+  phone = null;
+  if (was) await was.close().catch(() => {});
+  if (on) await on.close();
 }
 
 function onList() {
@@ -380,7 +406,7 @@ async function handle(req) {
       allowed = new Set((pol.allow || []).map(originOf).filter(Boolean));
       allowedPrivate = new Set((pol.allow_private || []).map(originOf).filter(Boolean));
       services = pol.services === true;
-      phone = pol.device === 'phone';
+      phoneSized = pol.device === 'phone';
       target = String(pol.target || '');
       profiles = new Map();
       for (const p of req.profiles || []) {
@@ -389,7 +415,12 @@ async function handle(req) {
           if (typeof value === 'string' && value.length > 0) secrets.push({ label, value });
         }
       }
-      await ensureBrowser();
+      try {
+        await ensureBrowser(req.phone);
+      } catch (e) {
+        await end();
+        throw e;
+      }
       return ok({ profiles: profiles.size });
     }
     if (!browser) return fail('not_initialized', 'send init first');
@@ -438,8 +469,10 @@ async function handle(req) {
       case 'log':
         return ok({ events: log.slice(Math.max(0, Number(req.since) || 0)) });
       case 'close':
+        // Before the answer: the host ends this process once it has it.
+        if (phone) await end();
         ok({});
-        await browser.close().catch(() => {});
+        await end();
         process.exit(0);
         return;
       default:
@@ -473,6 +506,6 @@ rl.on('line', (line) => {
 });
 rl.on('close', async () => {
   await chain;
-  if (browser) await browser.close().catch(() => {});
+  await end();
   process.exit(0);
 });
