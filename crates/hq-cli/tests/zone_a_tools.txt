@@ -28,11 +28,13 @@
 # trace_export copies ledger rows the owner can already read with `trace` into a new file on the owner's own disk (`_data/ledger/exports/`, mode 0600). It sends nothing out, changes no existing file and reaches only the MCP door on the full key.
 # google and lockbox_call ask for some arguments: what sends, shares, changes or deletes waits for the owner, looking does not. Anyone but HQ's own chat needs the owner's yes per key before the first look (`hq_tools::lockbox::door`).
 # trail_marks keeps one-line warnings between agents about a repository in HQ's own database: capped per author and per place, fading by itself, refused when it looks like a secret, never sent anywhere, and shown to a reader as a claim.
+# computer_screen files its own owner card: an outside agent needs a yes for each screen (30 minutes) and another for a step that pays, sends or deletes, and the chat's tool asks the same way (`hq_tools::computer_screen`). A zone would ask twice.
 agent_delegate
 brand_assets_add
 canvas
 canvas_look
 command_request
+computer_screen
 context_note_write
 convert_from_markdown
 desktop_mod
