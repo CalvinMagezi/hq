@@ -18,7 +18,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use hq_core::types::ValidationResult;
-use hq_lockbox::{Access, Kind, Lockbox, SendAs};
+use hq_lockbox::{Access, Kind, Lockbox, LockboxError, SendAs};
 use reqwest::Method;
 use serde_json::{Value, json};
 use url::Url;
@@ -140,6 +140,14 @@ impl Call {
         }
     }
 
+    fn needs(&self) -> Access {
+        if self.only_reads() {
+            Access::Read
+        } else {
+            Access::Act
+        }
+    }
+
     fn what(&self) -> String {
         format!("{} {}", self.method, self.url.host_str().unwrap_or("?"))
     }
@@ -192,6 +200,12 @@ fn header_is_plain(name: &str) -> bool {
 /// something.
 pub fn changes_something(args: &Value) -> bool {
     Call::parse(args).map_or(true, |c| !c.only_reads())
+}
+
+/// The item a request uses and how far it goes with it.
+pub(crate) fn wants(lockbox: &Lockbox, args: &Value) -> Option<(hq_lockbox::Meta, Access)> {
+    let call = Call::parse(args).ok()?;
+    Some((lockbox.meta(&call.item).ok()?, call.needs()))
 }
 
 /// What a request that changes something goes to, for the Skip permissions switch: the site and path,
@@ -266,7 +280,7 @@ async fn read_reply(mut resp: reqwest::Response) -> Result<Vec<u8>> {
 /// Sends `call` with its item on it. The value lives from here to the end of this function.
 async fn send(lockbox: &Lockbox, call: Call, door: &Door, args: &Value) -> Result<Value> {
     let looks = call.only_reads();
-    let access = if looks { Access::Read } else { Access::Change };
+    let access = call.needs();
     let item = lockbox.meta(&call.item)?;
     if item.kind == Kind::WebsiteLogin {
         bail!(
@@ -411,21 +425,27 @@ impl HqTool for LockboxTool {
             }
             return Ok(json!({"uses": lockbox.uses(MAX_USES)}));
         }
+        let theirs = door::levels::Theirs::of(&self.door, &lockbox, &args)?;
         let items: Vec<Value> = lockbox
             .list()
             .iter()
             // There can be hundreds, and which sites the owner has accounts on is nobody's to list:
             // `browser` names the ones they switched on.
             .filter(|m| m.kind != Kind::WebsiteLogin)
-            .map(|m| {
-                json!({
+            .filter_map(|m| Some((m, theirs.may(&m.name)?)))
+            .map(|(m, may)| {
+                let mut one = json!({
                     "item": m.name,
                     "label": m.label,
                     "kind": m.kind,
                     "sites": m.origins,
                     "sent_as": send_words(&m.send_as),
                     "on": m.on,
-                })
+                });
+                if !may.is_empty() {
+                    one["you_may"] = json!(may);
+                }
+                one
             })
             .collect();
         let mut out = json!({"items": items});
@@ -471,7 +491,7 @@ impl HqTool for LockboxCallTool {
     }
 
     async fn validate(&self, args: &Value) -> ValidationResult {
-        ValidationResult::of(check(args))
+        ValidationResult::of(check(args, &self.door))
     }
 
     /// Said before the owner is asked: a card for a call that could never run wastes their tap.
@@ -493,9 +513,16 @@ impl HqTool for LockboxCallTool {
 }
 
 /// A mistake in a call, said before anybody is asked: the item is there, on, and for that site.
-fn check(args: &Value) -> Result<()> {
+fn check(args: &Value, door: &Door) -> Result<()> {
     let call = Call::parse(args)?;
-    let meta = hq_lockbox::installed()?.meta(&call.item)?;
+    let lockbox = hq_lockbox::installed()?;
+    let meta = lockbox.meta(&call.item)?;
+    if door::levels::Theirs::of(door, &lockbox, args)?
+        .may(&meta.name)
+        .is_none()
+    {
+        return Err(LockboxError::NotFound(meta.name).into());
+    }
     if meta.kind == Kind::WebsiteLogin {
         bail!("{:?} is a website login, not a key for requests", meta.name);
     }

@@ -263,6 +263,9 @@ fn values_are_opened_only_where_they_are_put_on_a_request() {
         "hq-tools/src/google/sign_in.rs",
         "hq-tools/src/lockbox.rs",
         "hq-tools/src/lockbox/door.rs",
+        // Says how far a caller may go, and how far a call goes. Neither opens anything.
+        "hq-tools/src/lockbox/door/levels.rs",
+        "hq-tools-web/src/remote_mcp/marks.rs",
         "hq-tools-web/src/remote_mcp.rs",
         "hq-tools-web/src/remote_mcp/sign_in.rs",
         // Lends a website login to the computer that types it, for one call or one test.

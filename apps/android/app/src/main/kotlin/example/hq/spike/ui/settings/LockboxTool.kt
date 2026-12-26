@@ -1,39 +1,27 @@
 package example.hq.spike.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.KnownTool
+import example.hq.spike.data.LockboxAccess
 import example.hq.spike.data.LockboxItem
+import example.hq.spike.data.LockboxWho
 import example.hq.spike.data.ToolSignIn
 import example.hq.spike.ui.firstrun.PlainField
 import example.hq.spike.ui.firstrun.SecretField
 import example.hq.spike.ui.helpers.OutlineButton
+import example.hq.spike.ui.inbox.PrimaryButton
 import example.hq.spike.ui.secrets.SecretEntryGuard
 import example.hq.spike.ui.shell.HqIcons
-import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.launch
 
@@ -44,81 +32,84 @@ private const val URL_EXAMPLE = "https://mcp.example.com/mcp"
 internal enum class ToolStep { Failed, SignIn, Open }
 
 /**
- * Connecting a tool that has an MCP server. Its own page opens in the browser. When HQ runs on this phone the browser
- * comes back by itself; from another device the owner pastes the address it stopped at.
+ * Connecting a tool that has an MCP server: one HQ knows ([known]) with nothing to type, any other by its address, or one
+ * that is there ([again]) once more. Its own page opens in the browser, and the Lockbox notices by itself when it is
+ * done. From another device the owner can paste the address it stopped at.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ConnectTool(again: LockboxItem?, known: List<KnownTool>, busy: Boolean, actions: LockboxActions, onClose: () -> Unit) {
+internal fun ConnectTool(s: SheetScope, again: LockboxItem?, known: KnownTool?) {
     val scope = rememberCoroutineScope()
-    var label by remember { mutableStateOf(again?.label.orEmpty()) }
-    var url by remember { mutableStateOf("") }
+    var label by remember { mutableStateOf(again?.label ?: known?.label.orEmpty()) }
+    var url by remember { mutableStateOf(known?.url.orEmpty()) }
     var onItsOwn by remember { mutableStateOf(true) }
     var ownClient by remember { mutableStateOf(false) }
     var clientId by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(false) }
     var step by remember { mutableStateOf<ToolStep?>(null) }
-    var address by remember { mutableStateOf("") }
+    var picks by remember { mutableStateOf<Map<LockboxWho, LockboxAccess>>(emptyMap()) }
     val name = label.trim()
+    val close = { s.onSheet(null) }
+    val typing = again == null && known == null
+    val ready = again != null || (name.isNotEmpty() && url.isNotBlank() && (!ownClient || clientId.isNotBlank()))
+    fun go() {
+        val signIn = if (again != null) ToolSignIn(again = again.name)
+        else ToolSignIn("", name, url.trim(), if (ownClient) clientId.trim() else "", if (ownClient) secret.trim() else "", onItsOwn, LockboxLevels.chosen(s.box.callers, picks, key = false))
+        scope.launch {
+            val got = s.actions.onTool(signIn)
+            if (got != ToolStep.Failed) {
+                secret = ""
+                step = got
+            }
+        }
+    }
     SecretEntryGuard(secret.isNotEmpty())
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("tool-form"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val title = if (typing) stringResource(R.string.lockbox_tool) else stringResource(R.string.lockbox_connect_one, name)
+    LockboxSheetFrame(title, "tool-form", s.error, close, mark = if (typing) null else ({ ToolMark(name) }), buttons = {
+        when (step) {
+            ToolStep.Open -> PrimaryButton(stringResource(R.string.close), Modifier.fillMaxWidth(), onClick = close)
+            ToolStep.SignIn -> OutlineButton(stringResource(R.string.spend_cancel), Modifier.fillMaxWidth(), enabled = !s.busy, onClick = close)
+            else -> PrimaryButton(stringResource(R.string.lockbox_tool_go, name.ifEmpty { stringResource(R.string.lockbox_tool_other) }), Modifier.fillMaxWidth().testTag("tool-go"), enabled = ready && !s.busy, busy = s.busy, onClick = ::go)
+        }
+    }) {
         if (step == ToolStep.Open) {
-            Text(stringResource(R.string.lockbox_tool_open, name), style = HqType.BodySm, color = Mts.Ink)
-            OutlineButton(stringResource(R.string.close), onClick = onClose)
-            return@Column
+            Said(stringResource(R.string.lockbox_tool_open, name), Mts.Ink)
+            return@LockboxSheetFrame
         }
         if (step == ToolStep.SignIn) {
-            Text(stringResource(R.string.lockbox_tool_waiting, name), style = HqType.BodySm, color = Mts.Ink)
-            PlainField(stringResource(R.string.lockbox_google_paste), address, "", !busy, fieldModifier = Modifier.testTag("tool-address")) { address = it }
-            SignInButtons("tool-go", busy, onClose, stringResource(R.string.lockbox_google_paste_done), address.isNotBlank()) {
-                scope.launch { if (actions.onFinishTool(address.trim())) onClose() }
-            }
-            return@Column
+            Waiting(s, stringResource(R.string.lockbox_tool_waiting, name), stringResource(R.string.lockbox_tool_go, name), "tool") { s.actions.onFinishTool(it) }
+            return@LockboxSheetFrame
         }
-        Text(stringResource(R.string.lockbox_tool_body), style = HqType.BodySm, color = Mts.InkMuted)
-        if (again == null) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (k in known) OutlineButton(k.label, enabled = !busy) { label = k.label; url = k.url }
-                OutlineButton(stringResource(R.string.lockbox_tool_other), enabled = !busy) { label = ""; url = "" }
-            }
-            PlainField(stringResource(R.string.lockbox_tool_name), label, "", !busy, fieldModifier = Modifier.testTag("tool-name")) { label = it }
-            PlainField(stringResource(R.string.lockbox_tool_url), url, URL_EXAMPLE, !busy, fieldModifier = Modifier.testTag("tool-url")) { url = it }
-            Text(stringResource(R.string.lockbox_tool_url_hint), style = HqType.Caption, color = Mts.InkMuted)
-            Tick(stringResource(R.string.lockbox_tool_own), onItsOwn, busy) { onItsOwn = it }
-            Tick(stringResource(R.string.lockbox_tool_client), ownClient, busy) { ownClient = it }
+        Said(if (typing) stringResource(R.string.lockbox_tool_body) else stringResource(R.string.lockbox_connect_body, name))
+        if (typing) {
+            PlainField(stringResource(R.string.lockbox_tool_name), label, "", !s.busy, fieldModifier = Modifier.testTag("tool-name")) { label = it }
+            PlainField(stringResource(R.string.lockbox_tool_url), url, URL_EXAMPLE, !s.busy, fieldModifier = Modifier.testTag("tool-url")) { url = it }
+            Said(stringResource(R.string.lockbox_tool_url_hint))
+            Tick(stringResource(R.string.lockbox_tool_client), ownClient, !s.busy) { ownClient = it }
             if (ownClient) {
-                PlainField(stringResource(R.string.lockbox_google_client), clientId, "", !busy, fieldModifier = Modifier.testTag("tool-client")) { clientId = it }
+                PlainField(stringResource(R.string.lockbox_google_client), clientId, "", !s.busy, fieldModifier = Modifier.testTag("tool-client")) { clientId = it }
                 val said = stringResource(R.string.lockbox_tool_secret)
                 SecretField(
-                    label = said, value = secret, hint = "", show = shown, enabled = !busy, fieldModifier = Modifier.testTag("tool-secret"),
+                    label = said, value = secret, hint = "", show = shown, enabled = !s.busy, fieldModifier = Modifier.testTag("tool-secret"),
                     showLabel = stringResource(R.string.secret_request_show, said), hideLabel = stringResource(R.string.secret_request_hide, said),
                     onShow = { shown = !shown }, onChange = { secret = it },
                 )
             }
         }
-        val ready = again != null || (name.isNotEmpty() && url.isNotBlank() && (!ownClient || clientId.isNotBlank()))
-        SignInButtons("tool-go", busy, onClose, stringResource(R.string.lockbox_tool_go, name.ifEmpty { stringResource(R.string.lockbox_tool_other) }), ready) {
-            val s = if (again != null) ToolSignIn(again = again.name)
-            else ToolSignIn("", name, url.trim(), if (ownClient) clientId.trim() else "", if (ownClient) secret.trim() else "", onItsOwn)
-            scope.launch {
-                val got = actions.onTool(s)
-                if (got != ToolStep.Failed) {
-                    secret = ""
-                    step = got
-                }
-            }
+        if (again == null) {
+            LockboxPick(s.box.callers, name, key = false, picks, !s.busy) { picks = it }
+            Tick(stringResource(R.string.lockbox_tool_own), onItsOwn, !s.busy) { onItsOwn = it }
         }
     }
 }
 
+/** While the owner signs in at the tool: the way back there, and for a browser on another device a line for the address it stopped at. */
 @Composable
-private fun Tick(words: String, on: Boolean, busy: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, enabled = !busy, role = Role.Checkbox, onValueChange = onChange),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(words, style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f))
-        if (on) Icon(HqIcons.Check, null, Modifier.size(18.dp), tint = Mts.BrandGreen)
-    }
+internal fun Waiting(s: SheetScope, words: String, openAgain: String, tag: String, onFinish: suspend (String) -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var address by remember { mutableStateOf("") }
+    Said(words, Mts.Ink)
+    OutlineButton(openAgain, Modifier.fillMaxWidth(), enabled = !s.busy, onClick = s.actions.onOpenAgain)
+    PlainField(stringResource(R.string.lockbox_google_paste), address, "", !s.busy, fieldModifier = Modifier.testTag("$tag-address")) { address = it }
+    if (address.isNotBlank()) PrimaryButton(stringResource(R.string.lockbox_google_paste_done), Modifier.fillMaxWidth().testTag("$tag-finish"), enabled = !s.busy, busy = s.busy) { scope.launch { onFinish(address.trim()) } }
 }

@@ -106,9 +106,9 @@ stopped at (`http://127.0.0.1…/connect/return`).
   tick "I have a client ID for this tool".
 - The server says who runs its sign-in, so those addresses are held to what the owner typed: https and
   public only, no redirect followed, S256 and the issuer checked.
-- The tool gives HQ `<name>_discover` and `<name>_call`. `lockbox_call` refuses these sign-ins. What the
-  server marks as only looking runs without asking, and everything else shows the owner a card. Helpers
-  and other callers are held to "Who may use it" below.
+- The tool gives HQ `<name>_discover` and `<name>_call`. `lockbox_call` refuses these sign-ins. In the
+  owner's own chat looking and private saves run without asking, and sending, sharing and deleting show a
+  card. Helpers and other callers are held to "Who may use it" below.
 - Removing the item, or taking the tool out of the settings, ends HQ's use of it. Take HQ out at the
   service too: HQ does not do that for you.
 
@@ -129,6 +129,37 @@ devices. Who it is comes from what the gateway proved, never from what the call 
 | the same, from a helper or an agent key | nothing: it is refused, and HQ does it in the owner's chat |
 
 | test one of the owner's web apps, signed in (`test_browser`) | one card for that computer, those addresses and that login, then nothing for a day |
+
+#### Levels
+
+The owner can say it ahead of time, for each caller and each tool or key: on the sheet that connects a tool,
+or later in Settings, Lockbox (`POST /api/lockbox/permissions`). `crates/hq-lockbox/src/grants.rs`,
+`crates/hq-tools/src/lockbox/door/levels.rs`.
+
+| Level | What the caller can do |
+|---|---|
+| Off | nothing: the tool is not in its list, and asking for it by name finds nothing |
+| Look | reads and searches, with no card |
+| Save | also saves what stays with the owner, with no card |
+| Act | also sends, shares and deletes, with a card for that exact call each time |
+
+- **A level the owner set wins.** With none set, the table above applies: the first use asks.
+- **A connection that may only use notes and tasks can be given one tool on top** (`hq_mcp::reach`). It gets
+  that tool and nothing else, and its other limits stay as they were.
+- **A call past the level** is refused with words that say how the owner can raise it. A save files one card,
+  "Let ChatGPT save in Todoist?". An act files none: only the owner's screen gives Act.
+- **How far a level can go** depends on who it is. Only a connection can act, since only it can put a card
+  for one call in front of the owner. A connection that only reads can only look. Helpers and agent keys stop
+  at Save. A connection for tasks only is not listed.
+- **All coding helpers share one line** ("Coding helpers"). Setting it takes away what a card once gave one
+  kind of helper.
+- **A website login has no level.** It is never given to an agent: HQ signs in and asks the owner.
+- **What a caller reads goes to the company that runs it.** The sheet says so.
+- An older HQ on another computer that cannot read a level lets nobody in on it.
+
+How a connected tool's calls are sorted into looking, saving and acting: "Connected tools" in
+`docs/security/OWNER_APPROVAL.md`. For `google`, the same three kinds come from its own list of actions; a
+key from the Lockbox looks or acts, with nothing between.
 
 A yes counts only when it is signed (`docs/security/OWNER_APPROVAL.md`), is for that item and not for a
 later one of the same name, and is used up when it becomes a permission. `file` and `save_as` of the

@@ -2,7 +2,7 @@
 //! `remote_mcp:` as two gateway tools, `<name>_discover` (tools/list with an
 //! optional substring filter) and `<name>_call` (tools/call).
 //!
-//! `wire` speaks to the server, `sign_in` gets and renews the sign-in of one that wants it.
+//! `wire` speaks to the server, `marks` says how far a call goes, `sign_in` gets and renews the sign-in of one that wants it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,11 +12,13 @@ use anyhow::Result;
 use async_trait::async_trait;
 use hq_core::config::{RemoteMcpAsk, RemoteMcpServer};
 use hq_core::types::ValidationResult;
+use hq_lockbox::Access;
 use hq_tool_api::connected::{self, Reach};
 use serde_json::{Value, json};
 
 use crate::registry::HqTool;
 
+mod marks;
 mod params;
 pub mod sign_in;
 mod wire;
@@ -26,6 +28,7 @@ pub fn header_text(value: &str) -> String {
     wire::encoded(value)
 }
 
+pub use marks::{is_listed, item_of, needs, tools_of};
 use wire::{Fault, Wire};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -48,15 +51,19 @@ const LOCKBOX_REF: &str = "lockbox:";
 /// Who stands between a caller from outside HQ and the owner's sign-ins (`hq_tools::lockbox::door`).
 #[async_trait]
 pub trait Keeper: Send + Sync {
-    /// Opens `item` for whoever made the call with `args`, or says why not. `looks`: the call
-    /// changes nothing.
+    /// Opens `item` for whoever made the call with `args`, or says why not. `needs`: how far the call
+    /// goes ([`needs`]).
     async fn open(
         &self,
         item: &str,
         args: &Value,
-        looks: bool,
+        needs: Access,
         what: &str,
     ) -> Result<hq_lockbox::Opened>;
+}
+
+fn lockbox_item(server: &RemoteMcpServer) -> Option<&str> {
+    Some(server.api_key.as_ref()?.strip_prefix(LOCKBOX_REF)?.trim())
 }
 
 struct RemoteMcpClient {
@@ -82,13 +89,7 @@ enum Work<'a> {
 impl RemoteMcpClient {
     /// The Lockbox item this server is used with.
     fn item(&self) -> Option<&str> {
-        Some(
-            self.server
-                .api_key
-                .as_ref()?
-                .strip_prefix(LOCKBOX_REF)?
-                .trim(),
-        )
+        lockbox_item(&self.server)
     }
 
     fn what(&self) -> String {
@@ -99,10 +100,10 @@ impl RemoteMcpClient {
     }
 
     /// What the keeper opened for a caller from outside; none when HQ itself calls, or no item is used.
-    async fn asked(&self, args: &Value, looks: bool) -> Result<Option<hq_lockbox::Opened>> {
+    async fn asked(&self, args: &Value, needs: Access) -> Result<Option<hq_lockbox::Opened>> {
         match (&self.keeper, self.item()) {
             (Some(keeper), Some(item)) => {
-                let opened = keeper.open(item, args, looks, &self.what()).await?;
+                let opened = keeper.open(item, args, needs, &self.what()).await?;
                 Ok(Some(opened))
             }
             _ => Ok(None),
@@ -132,12 +133,9 @@ impl RemoteMcpClient {
         let mut opened = match (asked, refused.and_then(|p| p.opened.as_ref())) {
             (Some(opened), _) => opened,
             (None, Some(before)) => before.clone(),
-            (None, None) => lockbox.open(
-                item,
-                &hq_lockbox::Who::Hq,
-                hq_lockbox::Access::Change,
-                &self.what(),
-            )?,
+            (None, None) => {
+                lockbox.open(item, &hq_lockbox::Who::Hq, Access::Change, &self.what())?
+            }
         };
         opened.meta.require(&url)?;
         if sign_in::is_tool_sign_in(&opened) {
@@ -275,18 +273,20 @@ pub fn reach(gateway_tool: &str, args: &Value) -> Reach {
     connected::reach(gateway_tool, args)
 }
 
-/// Whether a call to `gateway_tool` with `args` waits for the owner under `caller` and `mode`.
-/// Connector callers always ask; in the owner's own session only a call that acts does
-/// (`hq_tool_api::connected`): sends, shares, deletes, spends or cannot be told.
+/// Whether a call to `gateway_tool` with `args` waits for the owner under `caller` and `mode`. In the
+/// owner's own session only a call that acts does (`hq_tool_api::connected`): sends, shares, deletes,
+/// spends or cannot be told. A connector always asks, unless the server is used with a sign-in from the
+/// Lockbox: there its permission covers what goes no further than saving (`hq_tools::lockbox::door`),
+/// and only a call that acts asks here.
 pub fn call_asks_owner(
     caller: RemoteMcpCaller,
     mode: RemoteMcpAsk,
     gateway_tool: &str,
     args: &Value,
 ) -> bool {
-    caller == RemoteMcpCaller::Connector
-        || mode == RemoteMcpAsk::All
-        || reach(gateway_tool, args) == Reach::Acts
+    let acts = reach(gateway_tool, args) == Reach::Acts;
+    let covered = caller == RemoteMcpCaller::Agent || item_of(gateway_tool).is_some();
+    mode == RemoteMcpAsk::All || acts || !covered
 }
 
 /// Whether the owner set every connected tool to ask (`remote_mcp_ask: all`).
@@ -375,12 +375,11 @@ impl HqTool for RemoteMcpTool {
         if !self.discover {
             let tool = remote_tool(&args)?;
             let tool_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
-            let looks = reach(&self.name, &args) == Reach::Looks;
-            let asked = self.client.asked(&args, looks).await?;
+            let asked = self.client.asked(&args, needs(&self.name, &args)).await?;
             return self.client.call_tool(tool, tool_args, asked).await;
         }
 
-        let asked = self.client.asked(&args, true).await?;
+        let asked = self.client.asked(&args, Access::Read).await?;
         let tools = self.client.list(asked).await?;
         let Some(q) = args
             .get("query")
@@ -429,6 +428,9 @@ pub fn create_remote_mcp_tools(
     for server in servers {
         let name = server.name.clone();
         connected::add_server(&name);
+        if keeper.is_some() {
+            marks::keep_item(&name, lockbox_item(server));
+        }
         let client = Arc::new(RemoteMcpClient {
             http: http.clone(),
             server: server.clone(),
@@ -689,21 +691,21 @@ mod tests {
         assert!(asks_owner(RemoteMcpCaller::Connector, "listed_call", &read));
     }
 
-    /// Asked before anything is sent, and told whether the call only looks.
+    /// Asked before anything is sent, and told how far the call goes.
     #[tokio::test]
     async fn a_keeper_is_asked_first_and_its_no_ends_the_call() {
         #[derive(Default)]
-        struct No(std::sync::Mutex<Vec<(String, bool)>>);
+        struct No(std::sync::Mutex<Vec<(String, Access)>>);
         #[async_trait]
         impl Keeper for No {
             async fn open(
                 &self,
                 item: &str,
                 _: &Value,
-                looks: bool,
+                needs: Access,
                 _: &str,
             ) -> Result<hq_lockbox::Opened> {
-                self.0.lock().unwrap().push((item.into(), looks));
+                self.0.lock().unwrap().push((item.into(), needs));
                 anyhow::bail!("not for you")
             }
         }
@@ -721,6 +723,16 @@ mod tests {
             "kept",
             &[json!({"name": "get", "annotations": {"readOnlyHint": true}})],
         );
+        assert_eq!(item_of("kept_call").as_deref(), Some("garden"));
+        assert_eq!(tools_of("garden"), ["kept_discover", "kept_call"]);
+        // Its permission covers looking; what acts waits for the owner each time.
+        for (tool, waits) in [("get", false), ("put", true)] {
+            let args = json!({"tool": tool});
+            assert_eq!(
+                asks_owner(RemoteMcpCaller::Connector, "kept_call", &args),
+                waits
+            );
+        }
         assert!(tools[0].execute(json!({})).await.is_err());
         for tool in ["get", "put"] {
             let said = tools[1].execute(json!({"tool": tool})).await.unwrap_err();
@@ -729,7 +741,7 @@ mod tests {
         let asked = keeper.0.lock().unwrap().clone();
         assert_eq!(
             asked,
-            [true, true, false].map(|looks| ("garden".to_string(), looks))
+            [Access::Read, Access::Read, Access::Act].map(|needs| ("garden".to_string(), needs))
         );
         assert!(mock.received_requests().await.unwrap().is_empty());
     }

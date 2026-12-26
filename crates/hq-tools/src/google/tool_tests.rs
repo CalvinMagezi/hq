@@ -403,3 +403,54 @@ fn a_card_names_the_file_google_named() {
     assert!(card.contains("fileId: id-of-budget (Budget)"), "{card}");
     assert!(card.contains("a@example.com"));
 }
+
+/// Two accounts, and a caller the owner let use only one: it never hears whose the other is, and still has
+/// to name the one it means, so the owner's card says so.
+#[tokio::test]
+async fn a_caller_hears_only_of_the_accounts_it_was_given() {
+    let mut r = rig("mine", "x").await;
+    let other = NewItem {
+        name: "other".into(),
+        label: "Google, private@example.com".into(),
+        kind: Kind::SignIn,
+        origins: vec!["oauth2.googleapis.com".into()],
+        send_as: SendAs::Bearer,
+        on: true,
+    };
+    let secret = Secret::new().with("client_id", "x".to_string()).unwrap();
+    r.lockbox.put(&other, &secret, false).unwrap();
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO mcp_oauth_grants
+                 (id, client_id, client_name, label, grant_scope, scope, resource, created_at, expires_at)
+             VALUES ('g1', 'c', 'c', 'Claude', 'full', 's', 'r', 1, 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let actor = hq_db::actors::grant("g1");
+    let who = door::caller(&db, Some(&actor)).unwrap();
+    r.lockbox
+        .allow(who.clone(), "mine", Access::Read, None)
+        .unwrap();
+    r.lockbox.allow(who, "other", Access::Off, None).unwrap();
+    r.tool = GoogleTool::new(r.tool.vault.clone(), Door::Mcp(db.clone()));
+
+    let look = |account: &str| json!({"method": "drive.files.list", "account": account, hq_db::actors::ACTOR_ARG: actor});
+    let unnamed = r.run(look(""), false).await.unwrap_err().to_string();
+    assert!(unnamed.contains("mine ("), "{unnamed}");
+    for (account, said) in [("", unnamed.as_str()), ("other", "no Google sign-in")] {
+        let e = r.run(look(account), false).await.unwrap_err().to_string();
+        assert!(e.contains(said), "{e}");
+        assert!(!e.contains("private@"), "{e}");
+    }
+    let theirs = Theirs::of(&r.tool.door, &r.lockbox, &look("")).unwrap();
+    let told = sign_in::accounts(&r.lockbox, |n| theirs.may(n).is_some());
+    assert_eq!(told.len(), 1);
+
+    r.answers("GET", "/drive/v3/files", 1, ok(json!({"files": []})))
+        .await;
+    r.run(look("mine"), false).await.unwrap();
+}

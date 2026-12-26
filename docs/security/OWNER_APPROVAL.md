@@ -90,8 +90,10 @@ to. The exception is a web address the chat made up, given to a tool as a field 
 On a turn with nobody to ask, after outside text, a look runs and a save does not.
 
 The card says what happens in words ("HQ wants to send an email in Zoho") with the call's own facts under
-it, and the exact call under Details. The claude.ai connector still asks for every remote tool
-(`needs_owner_confirmation` in `crates/hq-mcp/src/gateway.rs`), because its caller is remote. Set
+it, and the exact call under Details. An app connected from outside is held to the level the
+owner set for it (`docs/security/LOCKBOX.md`, "Levels"). For a tool used without a sign-in from the Lockbox
+there is no level, so there it asks for every call (`needs_owner_confirmation` in
+`crates/hq-mcp/src/gateway.rs`). Set
 `remote_mcp_ask: all` (or `HQ_GOVERNANCE__REMOTE_MCP_ASK=all`) to ask for every call. The names and labels
 come from the server you configured, so only connect servers you trust.
 

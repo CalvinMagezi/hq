@@ -17,13 +17,33 @@ export interface LockboxItem {
   updated_at: number
 }
 
-/** `hq` and `owner`, or a named helper or device. */
-export type LockboxWho = 'hq' | 'owner' | { agent: string } | { device: string }
+/** `hq` and `owner`, all coding helpers together, or a named agent or device. */
+export type LockboxWho = 'hq' | 'owner' | 'helpers' | { agent: string } | { device: string }
+
+/** How far somebody may go with an item, least first: Off, Look, Save and Act on the screen. */
+export type Access = 'off' | 'read' | 'change' | 'act'
+
+/** Somebody the owner can set a level for. */
+export interface LockboxCaller {
+  who: LockboxWho
+  name: string
+  kind: 'connection' | 'key' | 'helpers'
+  /** The furthest level it can have. */
+  max: Access
+  /** Where the owner said nothing, its first use asks them. Otherwise it does not know the item. */
+  asks: boolean
+}
+
+/** A level picked on the sheet that adds an item. */
+export interface Chosen {
+  who: LockboxWho
+  access: Access
+}
 
 export interface LockboxPermission {
   who: LockboxWho
   item: string
-  access: 'read' | 'change'
+  access: Access
   until?: number
 }
 
@@ -53,6 +73,7 @@ export interface Lockbox {
   /** Why nothing in it can be used now, in words. */
   trouble: string | null
   permissions: LockboxPermission[]
+  callers?: LockboxCaller[]
   uses: LockboxUse[]
   known_tools?: KnownTool[]
 }
@@ -64,6 +85,7 @@ export interface NewKey {
   send_as: string
   values: Record<string, string>
   replace: boolean
+  agents?: Chosen[]
 }
 
 /** A Google sign-in to begin: a new one, or `again` with the name of one that is there. */
@@ -72,6 +94,7 @@ export interface GoogleSignIn {
   client_id: string
   client_secret: string
   reach: 'read' | 'read_and_save'
+  agents?: Chosen[]
 }
 /** Gives the address at Google to open, or null when HQ said no. */
 export type BeginGoogle = (s: GoogleSignIn) => Promise<string | null>
@@ -84,6 +107,7 @@ export interface ToolSignIn {
   client_id?: string
   client_secret?: string
   on_its_own?: boolean
+  agents?: Chosen[]
 }
 /** The address to sign in at, `'open'` when the tool wanted no sign-in, or null when HQ said no. */
 export type BeginTool = (s: ToolSignIn) => Promise<string | null>
@@ -117,8 +141,6 @@ export type LockboxChange = () => Promise<Lockbox>
 export type Done = () => void
 /** Asks HQ for the address to sign in at. */
 export type Begin = () => Promise<string>
-/** Which sign-in is being made: a name to renew, empty for a new one, null for none. */
-export type SetAgain = (again: string | null) => void
 
 const item = (name: string) => `/api/lockbox/items/${encodeURIComponent(name)}`
 
@@ -139,17 +161,24 @@ export const lockboxApi = {
   finishGoogle: (address: string) => hqJson<Lockbox>('/api/lockbox/google/finish', 'POST', { address }),
   connectTool: (s: ToolSignIn) => hqJson<{ url: string | null }>('/api/lockbox/tools/connect', 'POST', s).then((r) => r.url ?? TOOL_OPEN),
   finishTool: (address: string) => hqJson<Lockbox>('/api/lockbox/tools/finish', 'POST', { address }),
+  /** One caller's level for one item, or for every tool and key when no item is named. */
+  setLevel: (who: LockboxWho, access: Access, item?: string) => hqJson<Lockbox>('/api/lockbox/permissions', 'POST', { who, access, item }),
   disallow: (p: LockboxPermission) => hqJson<Lockbox>('/api/lockbox/permissions/remove', 'POST', { who: p.who, item: p.item }),
 }
 
+// As HQ writes them in the list of uses.
+const WHO_WORDS = { hq: 'HQ', owner: 'the owner', helpers: 'coding helpers' } as const
+
 export const whoName = (who: LockboxWho): string =>
-  typeof who === 'string' ? who : 'agent' in who ? who.agent : who.device
+  typeof who === 'string' ? WHO_WORDS[who] : 'agent' in who ? who.agent : who.device
 
 const GOOGLE_SITE = 'oauth2.googleapis.com'
 export const isGoogle = (i: LockboxItem): boolean => i.kind === 'sign_in' && i.origins.some((o) => siteName(o) === GOOGLE_SITE)
 
 /** A sign-in to a tool that is not Google. */
 export const isTool = (i: LockboxItem): boolean => i.kind === 'sign_in' && !isGoogle(i)
+
+export const isKey = (i: LockboxItem): boolean => i.kind === 'api_key'
 
 export const isLogin = (i: LockboxItem): boolean => i.kind === 'website_login'
 

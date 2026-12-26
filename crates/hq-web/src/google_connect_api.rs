@@ -22,7 +22,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::WsState;
 use crate::error::ApiError;
 use crate::github_connect_api::page;
-use crate::lockbox_api::{Owner, api_error, picture};
+use crate::lockbox_api::{Chosen, Owner, add_callers, api_error, checked, picture};
+use crate::lockbox_picks::PICKS;
 use crate::secrets_api::require_owner;
 
 static FLOWS: LazyLock<Flows> = LazyLock::new(Flows::default);
@@ -47,6 +48,9 @@ struct ConnectBody {
     #[serde(default)]
     client_secret: String,
     reach: Reach,
+    /// How far each caller may go with it once it is connected.
+    #[serde(default)]
+    agents: Vec<Chosen>,
 }
 
 /// The client may come as one pasted file, so both are wiped.
@@ -86,7 +90,9 @@ fn begin(lockbox: &Lockbox, body: &ConnectBody, base: &str) -> anyhow::Result<St
     } else {
         anyhow::bail!("the client ID is empty");
     };
-    FLOWS.begin(client, &item, body.reach, base)
+    let url = FLOWS.begin(client, &item, body.reach, base)?;
+    PICKS.wait(&item, &body.agents);
+    Ok(url)
 }
 
 /// The port of a request that came straight to this machine, whatever the settings say it is.
@@ -123,6 +129,9 @@ async fn connect(
     let Ok(body) = serde_json::from_str::<ConnectBody>(&body) else {
         return ApiError::Unprocessable("this form was not understood".into()).into_response();
     };
+    if let Err(e) = checked(&state.db, &body.agents) {
+        return api_error(e).into_response();
+    }
     let base = base(&state, &headers);
     let done = tokio::task::spawn_blocking(move || {
         let lockbox = hq_lockbox::installed().map_err(api_error)?;
@@ -155,7 +164,14 @@ async fn finish(
         Err(e) => return api_error(e).into_response(),
     };
     match FLOWS.finish_pasted(&lockbox, &body.address).await {
-        Ok(_) => Json(picture(&lockbox)).into_response(),
+        Ok(done) => {
+            if let Err(e) = PICKS.give(&lockbox, &done.item) {
+                return api_error(e).into_response();
+            }
+            let mut now = picture(&lockbox);
+            add_callers(&state.db, &mut now);
+            Json(now).into_response()
+        }
         Err(e) => ApiError::Unprocessable(e.to_string()).into_response(),
     }
 }
@@ -180,7 +196,13 @@ pub(crate) fn finished(headers: &HeaderMap, title: &str, words: &str) -> Respons
 
 async fn returned(headers: HeaderMap, Query(q): Query<ReturnQuery>) -> Response {
     let done = match hq_lockbox::installed() {
-        Ok(lockbox) => FLOWS.finish(&lockbox, &q.state, &q.code).await,
+        Ok(lockbox) => match FLOWS.finish(&lockbox, &q.state, &q.code).await {
+            Ok(done) => PICKS
+                .give(&lockbox, &done.item)
+                .map(|()| done.account)
+                .map_err(Into::into),
+            Err(e) => Err(e),
+        },
         Err(e) => Err(e.into()),
     };
     match done {

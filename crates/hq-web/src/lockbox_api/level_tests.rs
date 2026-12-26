@@ -1,0 +1,177 @@
+//! "Who may use it": the owner sets how far each caller goes with each tool.
+
+use super::tests::{Rig, TURN, call, lockbox, rig};
+use super::*;
+use axum::http::StatusCode;
+
+/// Connects an app under `label`, as finishing its approval does.
+fn connected(r: &Rig, id: &str, label: &str, scope: &str) -> Value {
+    r.db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO mcp_oauth_grants
+                 (id, client_id, client_name, label, grant_scope, scope, resource, created_at, expires_at)
+             VALUES (?1, 'c', 'c', ?2, ?3, 's', 'r', unixepoch(), unixepoch() + 900)",
+            [id, label, scope],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    who(r, label)
+}
+
+fn who(r: &Rig, name: &str) -> Value {
+    let all = levels::callers(&r.db).unwrap();
+    json!(all.iter().find(|c| c.name == name).unwrap().who)
+}
+
+fn level(item: &str, who: &Value) -> Option<Access> {
+    let who: Who = serde_json::from_value(who.clone()).unwrap();
+    let (lockbox, _) = lockbox();
+    lockbox.standing(&who, item).unwrap().map(|g| g.access)
+}
+
+fn key(name: &str, agents: Value) -> Value {
+    json!({"name": name, "label": "Acme", "sites": ["https://api.example.com"],
+           "values": {"key": "planted-fake-key-0123456789"}, "agents": agents})
+}
+
+async fn set(r: &Rig, body: Value) -> (StatusCode, String) {
+    call(&r.app, "POST", "/api/lockbox/permissions", body).await
+}
+
+#[tokio::test]
+async fn the_owner_says_who_may_use_a_key_as_it_goes_in_and_changes_it_later() {
+    let _turn = TURN.lock().await;
+    let r = rig();
+    let chatgpt = connected(&r, "grant-lv-1", "ChatGPT", "notes");
+    let reader = connected(&r, "grant-lv-2", "Reader", "read_only");
+    let picked = json!([{"who": chatgpt, "access": "read"}, {"who": "helpers", "access": "off"}]);
+    let (status, text) = call(&r.app, "POST", "/api/lockbox/items", key("lv-a", picked)).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(level("lv-a", &chatgpt), Some(Access::Read));
+    assert_eq!(level("lv-a", &json!("helpers")), Some(Access::Off));
+    assert_eq!(level("lv-a", &reader), None);
+    let shown: Value = serde_json::from_str(&text).unwrap();
+    let names: Vec<_> = shown["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].clone())
+        .collect();
+    assert!(
+        names.contains(&json!("ChatGPT")) && names.contains(&json!("Coding helpers")),
+        "{names:?}"
+    );
+
+    let (status, text) = set(&r, json!({"who": chatgpt, "access": "act", "item": "lv-a"})).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(level("lv-a", &chatgpt), Some(Access::Act));
+
+    // Further than its connection goes, somebody who is not connected, and a word there is not.
+    for (body, says) in [
+        (
+            json!({"who": reader, "access": "change", "item": "lv-a"}),
+            "no further",
+        ),
+        (
+            json!({"who": {"agent": "gone"}, "access": "read", "item": "lv-a"}),
+            "not connected",
+        ),
+        (
+            json!({"who": "helpers", "access": "act", "item": "lv-a"}),
+            "no further",
+        ),
+        (json!({"who": chatgpt, "access": "all", "item": "lv-a"}), ""),
+    ] {
+        let (status, text) = set(&r, body.clone()).await;
+        assert!(
+            status.is_client_error() && text.contains(says),
+            "{body}: {status} {text}"
+        );
+    }
+    assert_eq!(level("lv-a", &reader), None);
+
+    // A pick that cannot be kept stops the key from going in at all.
+    let wrong = json!([{"who": reader, "access": "act"}]);
+    let (status, _) = call(&r.app, "POST", "/api/lockbox/items", key("lv-b", wrong)).await;
+    assert!(status.is_client_error());
+    assert!(lockbox().0.meta("lv-b").is_err());
+}
+
+#[tokio::test]
+async fn one_tap_shuts_an_app_out_of_every_tool_and_no_login_is_given() {
+    let _turn = TURN.lock().await;
+    let r = rig();
+    let gemini = connected(&r, "grant-lv-3", "Gemini", "agent");
+    let picked = json!([{"who": gemini, "access": "read"}]);
+    for name in ["lv-c", "lv-d"] {
+        let (status, text) = call(
+            &r.app,
+            "POST",
+            "/api/lockbox/items",
+            key(name, picked.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+    }
+    let login = "lv_login".to_string();
+    let new = hq_lockbox::NewItem {
+        name: login.clone(),
+        label: "Shop".into(),
+        kind: Kind::WebsiteLogin,
+        origins: vec!["https://shop.example.com".into()],
+        send_as: hq_lockbox::SendAs::Nowhere,
+        on: true,
+    };
+    let secret = hq_lockbox::Secret::new()
+        .with(hq_lockbox::field::PASSWORD, "planted-fake-pass".to_string())
+        .unwrap();
+    lockbox().0.put(&new, &secret, true).unwrap();
+
+    let (status, text) = set(&r, json!({"who": gemini, "access": "off"})).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    for name in ["lv-c", "lv-d"] {
+        assert_eq!(level(name, &gemini), Some(Access::Off), "{name}");
+    }
+    assert_eq!(level(&login, &gemini), None);
+    let (status, text) = set(&r, json!({"who": gemini, "access": "read", "item": login})).await;
+    assert!(
+        status.is_client_error() && text.contains("never given"),
+        "{text}"
+    );
+    assert_eq!(level(&login, &gemini), None);
+}
+
+/// What was picked on the sheet waits for the sign-in, and the newest sheet is the one that counts.
+#[tokio::test]
+async fn picks_wait_for_the_sign_in() {
+    let _turn = TURN.lock().await;
+    let r = rig();
+    let app = connected(&r, "grant-lv-4", "Claude", "full");
+    let pick = |access: &str| -> Vec<Chosen> {
+        serde_json::from_value(json!([{"who": app, "access": access}])).unwrap()
+    };
+    let picks = &crate::lockbox_picks::PICKS;
+    picks.wait("lv-e", &pick("act"));
+    picks.wait("lv-e", &pick("read"));
+    assert_eq!(
+        level("lv-e", &app),
+        None,
+        "nothing before the tool answered"
+    );
+    let (status, _) = call(&r.app, "POST", "/api/lockbox/items", key("lv-e", json!([]))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (lockbox, _) = lockbox();
+    picks.give(&lockbox, "lv-e").unwrap();
+    assert_eq!(level("lv-e", &app), Some(Access::Read));
+    lockbox
+        .allow(
+            serde_json::from_value(app.clone()).unwrap(),
+            "lv-e",
+            Access::Off,
+            None,
+        )
+        .unwrap();
+    picks.give(&lockbox, "lv-e").unwrap();
+    assert_eq!(level("lv-e", &app), Some(Access::Off), "given once");
+}

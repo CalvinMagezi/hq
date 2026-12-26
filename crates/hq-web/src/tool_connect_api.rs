@@ -29,7 +29,8 @@ use crate::WsState;
 use crate::error::ApiError;
 use crate::github_connect_api::page;
 use crate::google_connect_api::{base, finished};
-use crate::lockbox_api::{Owner, api_error, picture};
+use crate::lockbox_api::{Chosen, Owner, add_callers, api_error, checked, picture};
+use crate::lockbox_picks::PICKS;
 use crate::secrets_api::require_owner;
 
 static FLOWS: LazyLock<Flows> = LazyLock::new(Flows::default);
@@ -43,6 +44,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("Todoist", "https://ai.todoist.net/mcp"),
     ("Supabase", "https://mcp.supabase.com/mcp"),
     ("Canva", "https://mcp.canva.com/mcp"),
+    ("Trello", "https://mcp.trello.com/v1"),
 ];
 
 pub(crate) fn known_tools() -> Vec<Value> {
@@ -86,6 +88,9 @@ struct ConnectBody {
     client_secret: String,
     #[serde(default)]
     on_its_own: bool,
+    /// How far each caller may go with it once it is connected.
+    #[serde(default)]
+    agents: Vec<Chosen>,
 }
 
 impl Drop for ConnectBody {
@@ -169,8 +174,12 @@ async fn begin(
 ) -> anyhow::Result<Option<String>> {
     let tool = tool_of(lockbox, body)?;
     check_signed_in(&settings(), &entry(&tool, true))?;
+    let name = tool.name.clone();
     match FLOWS.begin(lockbox, tool, base).await? {
-        Begun::SignIn(url) => Ok(Some(url)),
+        Begun::SignIn(url) => {
+            PICKS.wait(&name, &body.agents);
+            Ok(Some(url))
+        }
         Begun::Open(tool) => {
             put_signed_in(&settings(), &entry(&tool, false))?;
             Ok(None)
@@ -181,6 +190,7 @@ async fn begin(
 async fn done(lockbox: &Lockbox, back: &Returned) -> anyhow::Result<Tool> {
     let tool = FLOWS.finish(lockbox, back).await?;
     put_signed_in(&settings(), &entry(&tool, true))?;
+    PICKS.give(lockbox, &tool.name)?;
     Ok(tool)
 }
 
@@ -202,6 +212,9 @@ async fn connect(
         Ok(b) => b,
         Err(e) => return api_error(e).into_response(),
     };
+    if let Err(e) = checked(&state.db, &body.agents) {
+        return api_error(e).into_response();
+    }
     match begin(&lockbox, &body, &base(&state, &headers)).await {
         Ok(url) => Json(json!({"url": url})).into_response(),
         Err(e) => ApiError::Unprocessable(e.to_string()).into_response(),
@@ -228,7 +241,11 @@ async fn finish(
     };
     let end = async { done(&lockbox, &Returned::read(&body.address)?).await };
     match end.await {
-        Ok(_) => Json(picture(&lockbox)).into_response(),
+        Ok(_) => {
+            let mut now = picture(&lockbox);
+            add_callers(&state.db, &mut now);
+            Json(now).into_response()
+        }
         Err(e) => ApiError::Unprocessable(e.to_string()).into_response(),
     }
 }

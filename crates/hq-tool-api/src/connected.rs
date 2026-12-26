@@ -79,6 +79,11 @@ pub fn record_labels(server: &str, tools: &[Value]) {
     }
 }
 
+/// Whether `server` has listed its tools since HQ started.
+pub fn is_listed(server: &str) -> bool {
+    LABELS.read().is_ok_and(|all| all.contains_key(server))
+}
+
 fn label(server: &str, tool: &str) -> Option<Label> {
     LABELS.read().ok()?.get(server)?.get(tool).copied()
 }

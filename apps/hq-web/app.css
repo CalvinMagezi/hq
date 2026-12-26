@@ -356,6 +356,57 @@ html[data-embed="1"] .a-rail {
 .sp-bar .a-prog{grid-column:1/3}
 .sp-meter>u{background:var(--ink-muted)}
 
+/* The Lockbox: every tool against every agent where there is room, a list where there is not. */
+.st-body .a-wrap:has(.lb){max-width:1240px}
+.lb-grp.a-grp{padding:8px 0 0}
+.a-set.lb-framed{margin:0;border:1px solid var(--hairline)}
+.lb-tile{flex:none;width:40px;height:40px;border-radius:var(--radius-md);background:var(--surface-200);border:1px solid var(--hairline);display:flex;align-items:center;justify-content:center;font:700 18px/1 var(--font-sans);color:var(--ink)}
+.lb-agent{font:700 16px/1 var(--font-sans)}
+.lb-off{color:var(--ink-muted);border-color:var(--line)}
+.lb-look{color:var(--text-blue);border-color:var(--text-blue)}
+.lb-save{color:var(--text-green);border-color:var(--text-green)}
+.lb-act{color:var(--warn);border-color:var(--warn)}
+.lb-level{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:92px;padding:0 12px;border-width:1px;border-style:solid;border-radius:var(--radius-pill);font:700 14px/20px var(--font-sans);white-space:nowrap}
+.lb-level:hover{background:var(--surface-200)}
+.lb-level:disabled{opacity:.5;cursor:not-allowed}
+.lb-level .a-ic{width:16px;height:16px}
+.lb-level select{appearance:none;background:transparent;border:0;color:inherit;font:inherit;min-height:42px;padding:0 4px;outline:0;cursor:pointer}
+.lb-level select option{background:var(--surface-100);color:var(--ink)}
+.lb-level:has(select:focus-visible){outline:3px solid var(--focus-ring);outline-offset:3px}
+.lb-scroll{overflow-x:auto}
+.lb-table{width:100%;border-collapse:collapse}
+.lb-table th,.lb-table td{padding:8px 12px;text-align:left;vertical-align:middle;font-weight:400;border-top:1px solid var(--hairline)}
+.lb-table thead th{border-top:0;font:700 14px/20px var(--font-sans);color:var(--ink-muted)}
+.lb-head{display:flex;align-items:center;gap:8px;min-height:44px;font:700 14px/20px var(--font-sans);color:var(--ink);text-align:left}
+.lb-head .a-av{width:32px;height:32px;font-size:12px}
+button.lb-head:hover,.lb-tool:hover b{text-decoration:underline}
+.lb-tool{display:flex;align-items:center;gap:12px;flex:1 1 0;min-width:0;min-height:48px;text-align:left;color:var(--ink)}
+.lb-table .lb-tool{min-width:180px;width:100%}
+.lb-legend{display:flex;flex-wrap:wrap;gap:8px 24px;font:400 14px/20px var(--font-sans);color:var(--ink-muted)}
+.lb-legend li{display:flex;align-items:center;gap:8px}
+.lb-legend b{color:var(--ink)}
+.lb-legend .a-ic{width:18px;height:18px;flex:none}
+.lb-picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+.lb-pick{min-height:104px;padding:12px 8px;border-radius:var(--radius-md);background:var(--surface-100);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font:700 14px/20px var(--font-sans);color:var(--ink);text-align:center}
+.lb-pick:hover{background:var(--surface-200)}
+.lb-pick:disabled{opacity:.5;cursor:not-allowed}
+.lb-choices{display:flex;flex-direction:column;gap:10px}
+.lb-choices legend{padding-bottom:10px}
+.lb-choice{display:flex;align-items:center;gap:12px;min-height:68px;padding:10px 14px;border:1px solid var(--hairline);border-radius:var(--radius-md);cursor:pointer}
+.lb-choice:has(input:checked){border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
+.lb-choice b{color:var(--ink)}
+.lb-choice .a-li-main span{white-space:normal}
+.lb-choice input{appearance:none;flex:none;width:22px;height:22px;border-radius:50%;border:2px solid var(--line)}
+.lb-choice input:checked{border-color:currentColor;background:radial-gradient(circle,currentColor 42%,transparent 48%)}
+.lb-fresh{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:var(--radius-md);border:1px solid var(--text-green)}
+.lb-fresh .a-ic{color:var(--text-green)}
+.lb-fresh .a-li-main span,.lb-tool .a-li-main span{white-space:normal;overflow-wrap:anywhere}
+.lb-top{display:flex;align-items:center;gap:12px}
+.lb-top .a-tabs{flex:1 1 0}
+.lb-instead{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px;border-radius:var(--radius-md);border:1px solid var(--text-blue)}
+.lb-instead .a-li-main{flex-basis:200px}
+.lb-instead .a-li-main span{white-space:normal}
+
 /* The shared sheet is a modal <dialog>: undo the browser's own dialog box so `.a-sheet` places it. */
 dialog.hq-sheet{margin:0;border:0;color:var(--ink);max-width:none;width:auto;height:auto;inset:auto;left:0;right:0;bottom:0;position:fixed}
 dialog.hq-sheet::backdrop{background:var(--scrim)}

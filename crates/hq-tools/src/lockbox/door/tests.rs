@@ -318,6 +318,30 @@ async fn a_lasting_use_has_a_line_and_is_not_allowed_from_a_notice() {
     assert!(!lines[0].1);
 }
 
+/// On a tool others use too, the line says who sees what an agent adds, as the card does.
+#[test]
+fn a_line_to_save_in_a_tool_says_that_others_may_see_it() {
+    let (_tmp, _lockbox, _db, key) = rig();
+    let who = Who::Agent("claude".into());
+    let tool = Meta {
+        kind: Kind::SignIn,
+        ..key.clone()
+    };
+    let shared = "others see where a place is shared";
+    assert!(
+        super::line(&who, &tool, Access::Change)
+            .text
+            .contains(shared)
+    );
+    assert!(super::words(&who, &tool, Access::Change).contains("others see that"));
+    assert!(
+        !super::line(&who, &key, Access::Change)
+            .text
+            .contains(shared)
+    );
+    assert!(!super::line(&who, &tool, Access::Change).may_allow);
+}
+
 /// A move of one login, worded as long as a real one gets: its line still fits a phone's notice.
 #[test]
 fn a_move_says_everything_it_covers_in_one_line() {
