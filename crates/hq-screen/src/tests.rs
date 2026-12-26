@@ -1,6 +1,7 @@
 //! The portable half against a screen that only writes down what it is told, plus one live run
 //! against a real X display.
 
+use base64::Engine;
 use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 
@@ -28,6 +29,7 @@ struct Fake {
     lock: Option<&'static FakeLock>,
     /// How many times it is asked for its displays before it has any: asleep, then awake.
     dark: u32,
+    windows: Vec<crate::private::Window>,
 }
 
 /// A lock that says what it is told to, one answer per question; the last one stays.
@@ -124,6 +126,9 @@ impl Screen for Fake {
     }
     fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
         Ok(self.elements.clone())
+    }
+    fn windows(&mut self) -> Result<Vec<crate::private::Window>, Fail> {
+        Ok(self.windows.clone())
     }
     fn press(&mut self, index: usize, _: &Element) -> Result<bool, Fail> {
         if self.native {
@@ -1122,4 +1127,72 @@ fn a_look_that_waits_answers_when_something_changes_or_the_time_is_up() {
         .unwrap();
         assert_eq!(looks, 1);
     }
+}
+
+/// A password window over the middle of the main display (101..2102 across, 0..1001 down).
+fn vault() -> crate::private::Window {
+    crate::private::Window {
+        app: "Bitwarden".into(),
+        x: 601,
+        y: 201,
+        width: 600,
+        height: 400,
+        solid: true,
+        focused: false,
+    }
+}
+
+#[test]
+fn a_password_window_is_black_in_every_picture_but_the_owners() {
+    let mut fake = Fake {
+        shade: 200,
+        windows: vec![vault()],
+        ..Fake::default()
+    };
+    let middle = |fake: &mut Fake, params: Value| {
+        let out = run::call(fake, "screen.look", &params).unwrap();
+        let jpeg = base64::engine::general_purpose::STANDARD
+            .decode(out["jpeg_b64"].as_str().unwrap())
+            .unwrap();
+        let picture = image::load_from_memory(&jpeg).unwrap().into_rgb8();
+        picture.get_pixel(800, 400).0
+    };
+    let seen = middle(&mut fake, json!({"max_width": 2001}));
+    assert!(seen.iter().all(|c| *c < 20), "{seen:?}");
+    let owners = middle(&mut fake, json!({"max_width": 2001, "owner": true}));
+    assert!(owners[0] > 150, "{owners:?}");
+}
+
+#[test]
+fn hq_cannot_click_into_a_password_window_type_into_it_or_read_it() {
+    let mut fake = Fake {
+        windows: vec![vault()],
+        ..Fake::default()
+    };
+    let refused = |fake: &mut Fake, params: Value, method: &str| {
+        run::call(fake, method, &params).unwrap_err().0
+    };
+    let inside = json!({"actions": [{"type": "click", "x": 0.4, "y": 0.4}]});
+    assert_eq!(
+        refused(&mut fake, inside.clone(), "screen.act"),
+        "private_app"
+    );
+    let typing = json!({"actions": [{"type": "type", "text": "x"}]});
+    assert_eq!(refused(&mut fake, typing, "screen.act"), "private_app");
+    assert_eq!(refused(&mut fake, json!({}), "screen.ui"), "private_app");
+    assert!(
+        fake.log.is_empty(),
+        "nothing reached the computer: {:?}",
+        fake.log
+    );
+    // It can still leave, and click beside it.
+    let away = json!({"actions": [
+        {"type": "key", "key": "tab", "mods": ["alt"]},
+        {"type": "click", "x": 0.05, "y": 0.05},
+    ]});
+    run::call(&mut fake, "screen.act", &away).unwrap();
+    // The owner is not kept out of anything.
+    let mut owners = inside;
+    owners["owner"] = json!(true);
+    run::call(&mut fake, "screen.act", &owners).unwrap();
 }

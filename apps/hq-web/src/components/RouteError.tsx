@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { hqAnswers, useSharedConnection } from '~/lib/connection'
+import { reportFault } from '~/lib/faults'
 import { isStaleBuildError, recoverPage, type Recovery } from '~/lib/staleBuild'
 import { t } from '~/strings'
 
@@ -15,7 +16,8 @@ export function RouteError({ error }: ErrorComponentProps) {
   const look = useCallback(() => void recoverPage().then(setFound), [])
   useEffect(() => {
     if (codeMissing) look()
-  }, [codeMissing, look])
+    else reportFault(error)
+  }, [codeMissing, look, error])
   useEffect(() => {
     if (found === 'down' && hqAnswers(connection)) look()
   }, [found, connection, look])

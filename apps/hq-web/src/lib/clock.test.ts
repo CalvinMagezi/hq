@@ -1,5 +1,13 @@
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { availableTimeZones, clockLine, isValidTimeZone, readClock, zoneCity } from './clock'
+
+const globals = globalThis as { localStorage?: unknown }
+const originalStorage = globals.localStorage
+
+// A stored zone left behind changes the day in every test file that runs later.
+afterEach(() => {
+  globals.localStorage = originalStorage
+})
 
 test('isValidTimeZone accepts IANA names and rejects junk', () => {
   expect(isValidTimeZone('Africa/Kampala')).toBe(true)
@@ -36,7 +44,7 @@ test('availableTimeZones is sorted, unique and includes UTC', () => {
 
 test('the old clock key moves to hq-display-tz on first read', async () => {
   const store = new Map<string, string>([['hq.clock.timeZone', 'Africa/Kampala']])
-  ;(globalThis as { localStorage?: unknown }).localStorage = {
+  globals.localStorage = {
     getItem: (k: string) => store.get(k) ?? null,
     setItem: (k: string, v: string) => void store.set(k, v),
     removeItem: (k: string) => void store.delete(k),

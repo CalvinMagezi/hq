@@ -2,7 +2,7 @@
 //! `hq_host::Lanes`, a profile file on disk, the engine's fixture site. The test signs in with a
 //! profile name and then looks for the secret in every reply, every file the lane left, and the
 //! run's event log. It must appear nowhere: that is what makes it safe to let a model drive a lane.
-#![cfg(all(unix, not(target_os = "android")))]
+#![cfg(unix)]
 
 use hq_host::Lanes;
 use serde_json::{Value, json};

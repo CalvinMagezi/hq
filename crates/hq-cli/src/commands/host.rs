@@ -418,6 +418,7 @@ fn update_support(dir: &std::path::Path) -> Result<UpdateSetup> {
         running,
         service_managed: managed,
         confirm_window: Duration::from_secs(cfg.confirm_window_secs()),
+        bring_others: true,
     };
     Ok(UpdateSetup::On(support, probation))
 }

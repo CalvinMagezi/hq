@@ -7,7 +7,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::action::{self, Action, Button, Key, Modifier, Place};
-use crate::{Display, Element, Fail, Named, Screen, elements, live, picture, unlock};
+use crate::{Display, Element, Fail, Named, Screen, elements, live, picture, private, unlock};
 
 /// Longest copied text sent to the owner.
 const MAX_COPIED_CHARS: usize = 20_000;
@@ -123,11 +123,21 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     screen.wake();
     screen.may(None)?;
     let display = pick(screen, params)?;
+    // Password apps are blacked out of every picture that is not the owner's own.
+    let owner = owners(params);
+    let before = match owner {
+        true => Vec::new(),
+        false => screen.windows()?,
+    };
     if live::asked(params) {
-        let image = match screen.encoded(&display, max_width, quality, None) {
+        let whole = match private::any(&before) {
+            true => None,
+            false => screen.encoded(&display, max_width, quality, None),
+        };
+        let image = match whole {
             Some(shot) => decoded(&shot?)?,
             None => {
-                let captured = screen.capture(&display)?;
+                let captured = capture(screen, &display, owner, &before)?;
                 picture::shrink(&captured, max_width).unwrap_or(captured)
             }
         };
@@ -135,9 +145,18 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         out["display"] = json!(display.index);
         return Ok(out);
     }
-    let shot = match screen.encoded(&display, max_width, quality, since) {
+    let whole = match private::any(&before) {
+        true => None,
+        false => screen.encoded(&display, max_width, quality, since),
+    };
+    let shot = match whole {
         Some(shot) => shot?,
-        None => picture::picture(screen.capture(&display)?, max_width, quality, since)?,
+        None => picture::picture(
+            capture(screen, &display, owner, &before)?,
+            max_width,
+            quality,
+            since,
+        )?,
     };
     let mut out = json!({
         "display": display.index,
@@ -150,6 +169,27 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         out["jpeg_b64"] = json!(jpeg);
     }
     Ok(out)
+}
+
+/// Whether this request is the owner's own: only the web routes say so.
+fn owners(params: &Value) -> bool {
+    params.get("owner").and_then(Value::as_bool) == Some(true)
+}
+
+/// A picture of the display, with what `before` listed blacked out, and what is there now too: a
+/// window can open or close while the picture is taken.
+fn capture(
+    screen: &mut dyn Screen,
+    display: &Display,
+    owner: bool,
+    before: &[private::Window],
+) -> Result<image::RgbImage, Fail> {
+    let mut image = screen.capture(display)?;
+    if !owner {
+        private::blank(&mut image, display, before);
+        private::blank(&mut image, display, &screen.windows()?);
+    }
+    Ok(image)
 }
 
 /// The pixels of a picture a screen encoded itself, to compare with the last one.
@@ -175,6 +215,9 @@ fn ui(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     screen.wake();
     screen.may(None)?;
     let display = pick(screen, params)?;
+    if !owners(params) {
+        private::may_type(&screen.windows()?)?;
+    }
     let (rows, more) = elements::list(&screen.elements(&display)?, &display);
     Ok(json!({ "display": display.index, "elements": rows, "more": more }))
 }
@@ -206,7 +249,7 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     screen.wake();
     let display = pick(screen, params)?;
     // Only a call marked as the owner's own is not watched: a caller that forgets is.
-    let owner = params.get("owner").and_then(Value::as_bool) == Some(true);
+    let owner = owners(params);
     let watch = screen.watch().filter(|_| !owner);
     let watching = || watch.map(|w| w.lock().unwrap_or_else(|e| e.into_inner()));
     // Where HQ believes the pointer is, after its own steps.
@@ -219,6 +262,10 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         let mut held = Held::default();
         let result = stopped
             .and_then(|()| screen.may(Some(action)))
+            .and_then(|()| match owner {
+                true => Ok(()),
+                false => keep_out(screen, &display, action),
+            })
             .and_then(|()| perform(screen, &display, action, &mut held));
         // Always, also after a failure: nothing HQ pressed stays down.
         let released = held.release(screen);
@@ -237,6 +284,36 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         screen.pause(30);
     }
     Ok(json!({ "done": actions.len() }))
+}
+
+/// Refuses a step that would reach a password app's window.
+fn keep_out(screen: &mut dyn Screen, display: &Display, action: &Action) -> Result<(), Fail> {
+    let windows = screen.windows()?;
+    if !private::any(&windows) {
+        return Ok(());
+    }
+    let at = |place: Place| private::may_point(&windows, point(display, place));
+    match action {
+        Action::Move { .. } => Ok(()),
+        Action::Click { at: place, .. } | Action::Scroll { at: place, .. } => at(*place),
+        Action::Drag { from, to, .. } => at(*from).and_then(|()| at(*to)),
+        // The keys that leave it, or close its popup.
+        Action::Key { key, mods } if leaves(*key, mods) => Ok(()),
+        Action::Type { .. } | Action::Key { .. } | Action::Press { .. } | Action::Fill { .. } => {
+            private::may_type(&windows)
+        }
+    }
+}
+
+/// Switching to another app, hiding or minimising this one, or Escape.
+fn leaves(key: Key, mods: &[Modifier]) -> bool {
+    let with = |m: Modifier| mods.contains(&m);
+    match key {
+        Key::Escape => mods.is_empty(),
+        Key::Tab => with(Modifier::Cmd) || with(Modifier::Alt),
+        Key::Char('h' | 'm') => mods == [Modifier::Cmd],
+        _ => false,
+    }
 }
 
 /// What is pressed right now.

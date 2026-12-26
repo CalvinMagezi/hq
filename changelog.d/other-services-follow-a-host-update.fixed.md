@@ -1,0 +1,1 @@
+**A computer update reaches its bridge and background service.** Updating a computer from your phone now moves its bridge and background service to the new build too, not only the helper host. They used to stay on the old one until something restarted them.

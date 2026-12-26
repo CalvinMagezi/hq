@@ -55,12 +55,12 @@ fun tasksFixture(name: String?): TasksUi? {
 private fun realTasks(today: LocalDate): List<TaskItem> {
     val days = listOf(9L, 8L, 6L, 5L, 3L, 3L, 2L, 2L, 1L, 1L)
     val subjects = listOf(
-        "Security: public user lookups return full user records (emails and phones) with no sign-in",
-        "Production API: rollout stuck since last week (migrations init container crash-loops, 512 restarts); prod still serves the old image",
-        "Phase 0: switch CI on for main (allow-list safe actions, pinned toolchain, required checks)",
-        "Quick win: UTF-8 safe truncation (worker panic on multibyte instruction) and audit the route extractor",
-        "Contracts import check lets a department-scoped admin import the master list",
-        "Decide and apply the approval stage for imported contracts (all 93 are in draft)",
+        "Garden: the north beds flood after heavy rain (check the drain, the slope and the gutter outlet)",
+        "Bakery orders: the Saturday list has been wrong since last week (two late changes were missed, 14 loaves short); the old sheet is still on the wall",
+        "Stage 0: write the opening checklist for the shop (keys, lights, float, cold room temperature)",
+        "Quick win: shorten the delivery slip so long names fit, and check the printed route cards",
+        "Seed catalogue lets a helper reorder the whole list when only one shelf is theirs",
+        "Decide which recipes go on the autumn menu (all 93 are still marked as ideas)",
     )
     val ready = (1..74).map { i ->
         val ago = LocalDateTime.now(ZoneOffset.UTC).minusDays(days[i % days.size]).toString().replace('T', ' ').substringBefore('.')
@@ -69,11 +69,11 @@ private fun realTasks(today: LocalDate): List<TaskItem> {
     fun open(id: String, title: String, status: String, priority: String? = null, start: LocalDate? = null, due: LocalDate? = null, steps: Pair<Int, Int> = 0 to 0) =
         TaskItem(id, "FR-$id", title, "", status, priority, due?.toString(), start?.toString(), emptyList(), emptyList(), null, steps.second, steps.first, null, null, "2026-10-0${id.takeLast(1)} 10:00:00")
     return ready + listOf(
-        open("901", "Phase 0: reconcile the two branches, port the access rules, audit, add the network policy and the image scan gate into main", "in_progress", "urgent"),
-        open("902", "Harden the script runner: environment allowlist, process-group kill, resource limits, separate user", "in_progress", "high"),
-        open("903", "Move the app to Gradle with Kotlin and Compose enabled, no behaviour change", "to_do", "high", start = today),
-        open("904", "Push-to-talk loop latency through the chat API", "to_do", "high", start = today.minusDays(1)),
-        open("905", "Cut over from the old cloud host to self-hosted infrastructure", "to_do", "urgent", due = today.minusDays(7), steps = 2 to 12),
-        open("906", "Compliance pack for the first paying customer (tax, folio, register, privacy)", "to_do", "high", start = today.minusDays(20), due = today.plusDays(46), steps = 4 to 11),
+        open("901", "Stage 0: merge the two price lists, copy over the discount rules, check the totals, add the allergen notes and print the new board", "in_progress", "urgent"),
+        open("902", "Service the bread oven: door seal, thermostat calibration, steam valve, spare fuse", "in_progress", "high"),
+        open("903", "Move the order book from paper to the shared sheet, same columns, no new rules", "to_do", "high", start = today),
+        open("904", "Time how long the morning deliveries take now", "to_do", "high", start = today.minusDays(1)),
+        open("905", "Move the stall from the old market pitch to the new one by the bus park", "to_do", "urgent", due = today.minusDays(7), steps = 2 to 12),
+        open("906", "Paperwork pack for the first school order (invoice, allergen sheet, delivery log, contacts)", "to_do", "high", start = today.minusDays(20), due = today.plusDays(46), steps = 4 to 11),
     )
 }
