@@ -96,6 +96,14 @@ pub(crate) trait Screen {
     }
     /// Keeps the display on while somebody is looking at it.
     fn wake(&mut self) {}
+    /// Whether there is no display only because it is switched off and looking will wake it.
+    fn asleep(&mut self) -> bool {
+        false
+    }
+    /// Why [`Screen::displays`] is empty, and what to do about it.
+    fn no_display(&mut self) -> String {
+        "HQ finds no display on this computer.".into()
+    }
     /// The text last copied. Screens whose clipboard HQ cannot read say so.
     fn copied(&mut self) -> Result<String, Fail> {
         Err((

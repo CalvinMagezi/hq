@@ -13,6 +13,9 @@ use crate::{Display, Element, Fail, Named, Screen, elements, live, picture, unlo
 const MAX_COPIED_CHARS: usize = 20_000;
 /// Wrong unlocks in a row, for as long as the host runs.
 static STRIKES: AtomicU32 = AtomicU32::new(0);
+/// How often, and how long apart, a display that was just woken is looked for again.
+const WAKE_TRIES: u32 = 8;
+const WAKE_WAIT_MS: u64 = 500;
 /// Steps a drag takes between where it starts and ends, so an app sees it move.
 const DRAG_STEPS: i32 = 12;
 
@@ -51,10 +54,12 @@ fn clipboard(screen: &mut dyn Screen) -> Result<Value, Fail> {
 fn status(screen: &mut dyn Screen) -> Result<Value, Fail> {
     let displays = screen.displays()?;
     let missing = screen.missing();
-    let can_look = !displays.is_empty() && !missing.contains(&"screen_recording");
-    let can_act =
-        !displays.is_empty() && !missing.contains(&"accessibility") && !missing.contains(&"input");
-    Ok(json!({
+    // A status never wakes anything: a display that is only asleep can still be looked at.
+    let asleep = displays.is_empty() && screen.asleep();
+    let there = !displays.is_empty() || asleep;
+    let can_look = there && !missing.contains(&"screen_recording");
+    let can_act = there && !missing.contains(&"accessibility") && !missing.contains(&"input");
+    let mut out = json!({
         "platform": screen.platform(),
         "supported": true,
         "displays": displays,
@@ -63,22 +68,44 @@ fn status(screen: &mut dyn Screen) -> Result<Value, Fail> {
         "missing": missing,
         "can_copy": screen.can_copy(),
         "unlock": screen.lock().is_some_and(|lock| lock.is_set()),
-    }))
+    });
+    if asleep {
+        out["note"] = json!("The display is asleep; looking wakes it.");
+    } else if displays.is_empty() {
+        out["note"] = json!(screen.no_display());
+    }
+    Ok(out)
 }
 
 /// The asked-for display, or the main one.
 fn pick(screen: &mut dyn Screen, params: &Value) -> Result<Display, Fail> {
     let mut displays = screen.displays()?;
-    let at = match params.get("display").and_then(Value::as_u64) {
+    // A display that was asleep takes a moment to come back after the wake.
+    for _ in 0..WAKE_TRIES {
+        if !displays.is_empty() {
+            break;
+        }
+        screen.pause(WAKE_WAIT_MS);
+        displays = screen.displays()?;
+    }
+    if displays.is_empty() {
+        return Err(("display", screen.no_display()));
+    }
+    let asked = params.get("display").and_then(Value::as_u64);
+    let at = match asked {
         Some(asked) => displays.iter().position(|d| d.index as u64 == asked),
-        None => displays
-            .iter()
-            .position(|d| d.main)
-            .or_else(|| (!displays.is_empty()).then_some(0)),
+        None => Some(displays.iter().position(|d| d.main).unwrap_or(0)),
     };
     match at {
         Some(at) => Ok(displays.swap_remove(at)),
-        None => Err(("invalid", "that computer has no such display".into())),
+        None => Err((
+            "invalid",
+            format!(
+                "that computer has no display {}: it has {}, and 0 is the first. Leave `display` out for the main one.",
+                asked.unwrap_or_default(),
+                displays.len()
+            ),
+        )),
     }
 }
 

@@ -10,8 +10,9 @@ use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGError, CGEvent, CGEventField, CGEventFlags,
     CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType, CGGetActiveDisplayList,
-    CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess,
-    CGRequestPostEventAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
+    CGGetOnlineDisplayList, CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess,
+    CGPreflightScreenCaptureAccess, CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
+    CGScrollEventUnit, CGSessionCopyCurrentDictionary,
 };
 
 use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax};
@@ -231,6 +232,35 @@ impl Screen for Mac {
             .enumerate()
             .map(|(index, id)| bounds(*id, index, main))
             .collect())
+    }
+
+    fn asleep(&mut self) -> bool {
+        if CGSessionCopyCurrentDictionary().is_none() {
+            return false;
+        }
+        let mut ids = [0 as CGDirectDisplayID; MAX_DISPLAYS];
+        let mut online = 0u32;
+        // SAFETY: the list has room for MAX_DISPLAYS entries, which is the limit passed.
+        let listed =
+            unsafe { CGGetOnlineDisplayList(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &mut online) };
+        listed == CGError::Success && online > 0
+    }
+
+    fn no_display(&mut self) -> String {
+        // No session dictionary: the process was started outside the desktop, over SSH say.
+        if CGSessionCopyCurrentDictionary().is_none() {
+            return "HQ on this Mac is not running in the signed-in desktop session, so it has no \
+                    screen. On that Mac, signed in, open Terminal and run `hq host install`."
+                .into();
+        }
+        if self.asleep() {
+            "The Mac's display is asleep and did not wake in time. Try again in a few seconds."
+                .into()
+        } else {
+            "macOS reports no display on this Mac: its lid may be closed with no other screen \
+             connected."
+                .into()
+        }
     }
 
     fn missing(&mut self) -> Vec<&'static str> {

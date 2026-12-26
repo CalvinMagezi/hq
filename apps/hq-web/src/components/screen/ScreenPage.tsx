@@ -46,7 +46,8 @@ function missingWords(c: ScreenComputer): string[] {
     ...(missing.includes('screen_recording') ? [t('screen_missing_recording', { name })] : []),
     ...(missing.includes('accessibility') || missing.includes('input') ? [t('screen_missing_accessibility', { name })] : []),
   ]
-  if (words.length === 0 && !c.supported) words.push(t('screen_cannot', { name, reason: c.note ?? '' }))
+  // A computer that answers but has nothing to show says why in its note.
+  if (words.length === 0 && (!c.supported || (c.can_look === false && c.note))) words.push(t('screen_cannot', { name, reason: c.note ?? '' }))
   return words
 }
 

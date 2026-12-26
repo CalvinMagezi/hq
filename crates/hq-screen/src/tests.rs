@@ -26,6 +26,8 @@ struct Fake {
     pointer: Option<(i32, i32)>,
     watch: Option<&'static Mutex<Watch>>,
     lock: Option<&'static FakeLock>,
+    /// How many times it is asked for its displays before it has any: asleep, then awake.
+    dark: u32,
 }
 
 /// A lock that says what it is told to, one answer per question; the last one stays.
@@ -84,7 +86,14 @@ impl Screen for Fake {
     fn platform(&self) -> &'static str {
         "fake"
     }
+    fn asleep(&mut self) -> bool {
+        self.dark > 0
+    }
     fn displays(&mut self) -> Result<Vec<Display>, Fail> {
+        if self.dark > 0 {
+            self.dark -= 1;
+            return Ok(Vec::new());
+        }
         Ok(vec![
             Display {
                 index: 0,
@@ -311,6 +320,42 @@ fn a_display_that_is_not_there_is_refused() {
     let mut fake = Fake::default();
     let failed = run::call(&mut fake, "screen.look", &json!({ "display": 7 })).unwrap_err();
     assert_eq!(failed.0, "invalid");
+    assert!(failed.1.contains("no display 7: it has 2"), "{}", failed.1);
+}
+
+#[test]
+fn a_display_that_was_asleep_is_waited_for() {
+    let mut fake = Fake {
+        dark: 3,
+        ..Fake::default()
+    };
+    let look = run::call(&mut fake, "screen.look", &json!({})).unwrap();
+    assert_eq!(look["display"], 1);
+}
+
+#[test]
+fn a_status_says_a_sleeping_display_can_be_looked_at_without_waking_it() {
+    let mut fake = Fake {
+        dark: 2,
+        ..Fake::default()
+    };
+    let status = run::call(&mut fake, "screen.status", &json!({})).unwrap();
+    assert_eq!(status["can_look"], true);
+    assert_eq!(status["can_act"], true);
+    assert!(status["note"].as_str().unwrap().contains("asleep"));
+    // Only the status's own question was asked: nothing was woken or waited for.
+    assert_eq!(fake.dark, 1);
+}
+
+#[test]
+fn a_computer_with_no_display_says_why() {
+    let mut fake = Fake {
+        dark: u32::MAX,
+        ..Fake::default()
+    };
+    let failed = run::call(&mut fake, "screen.look", &json!({})).unwrap_err();
+    assert_eq!(failed.0, "display");
+    assert!(failed.1.contains("no display"), "{}", failed.1);
 }
 
 fn typed(fake: &Fake) -> Vec<&str> {
