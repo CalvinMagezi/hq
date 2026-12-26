@@ -23,6 +23,9 @@ suspend fun HqClient.unwatchSession(id: String) {
 /** Every helper, newest first, including stopped ones. */
 suspend fun HqClient.helpers(): List<HqClient.HelperRow> = send(authed("/api/harness-sessions").build()) { helperRows(it) }
 
+/** Only the helpers HQ has down as running. For readers that drop the ended ones anyway: a long history makes [helpers] slow. */
+suspend fun HqClient.runningHelpers(): List<HqClient.HelperRow> = send(authed("/api/harness-sessions?status=running").build()) { helperRows(it) }
+
 suspend fun HqClient.helperScreen(id: String, lines: Int = HqClient.SCREEN_LINES): HqClient.HelperScreen =
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/screen?lines=$lines").build()) {
         val o = JSONObject(it)

@@ -83,13 +83,27 @@ fn to_sample(raw: Raw) -> Option<Sample> {
 }
 
 /// The newest reading of every (host, lane), ordered by host then lane.
+///
+/// The helper list asks this once for every row, and the table holds weeks of readings, so the
+/// query must not read them all. `pairs` steps through the index from one (host, lane) to the
+/// next, and each pair's newest row is one seek.
 pub fn latest_per_lane(conn: &Connection) -> Result<Vec<Sample>> {
     let mut stmt = conn.prepare(
-        "SELECT s.host, s.lane, s.observed_at, s.account, s.source, s.confidence, s.windows, s.reason
-           FROM lane_quota_samples s
-          WHERE s.id = (SELECT id FROM lane_quota_samples
-                         WHERE host = s.host AND lane = s.lane
-                         ORDER BY observed_at DESC, id DESC LIMIT 1)
+        "WITH RECURSIVE pairs(host, lane) AS (
+           SELECT host, lane FROM
+             (SELECT host, lane FROM lane_quota_samples ORDER BY host, lane LIMIT 1)
+           UNION ALL
+           SELECT n.host, n.lane FROM pairs p JOIN lane_quota_samples n ON n.id = COALESCE(
+             (SELECT id FROM lane_quota_samples
+               WHERE host = p.host AND lane > p.lane ORDER BY lane LIMIT 1),
+             (SELECT id FROM lane_quota_samples
+               WHERE host > p.host ORDER BY host, lane LIMIT 1))
+         )
+         SELECT s.host, s.lane, s.observed_at, s.account, s.source, s.confidence, s.windows, s.reason
+           FROM pairs p
+           JOIN lane_quota_samples s ON s.id = (
+             SELECT id FROM lane_quota_samples WHERE host = p.host AND lane = p.lane
+              ORDER BY observed_at DESC, id DESC LIMIT 1)
           ORDER BY s.host, s.lane",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -170,6 +184,40 @@ mod tests {
             assert_eq!(keys, [("a", "claude"), ("a", "codex"), ("b", "claude")]);
             assert_eq!(latest[0].quota.windows[0].used_percent, Some(20.0));
             assert_eq!(latest[0].quota.source, QuotaSource::Api);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn walks_every_pair_and_an_empty_table_has_none() {
+        let db = Database::open_memory().unwrap();
+        let now = Utc::now();
+        db.with_conn(|c| {
+            assert!(latest_per_lane(c)?.is_empty());
+            // Hosts and lanes with different sets, inserted out of order.
+            let pairs = [
+                ("c", "codex"),
+                ("a", "grok"),
+                ("b", "claude"),
+                ("a", "claude"),
+            ];
+            for (i, (host, lane)) in pairs.iter().cycle().take(40).enumerate() {
+                let at = now - Duration::minutes(40 - i as i64);
+                insert(c, host, &reading(lane, at, i as f64))?;
+            }
+            let latest: Vec<_> = latest_per_lane(c)?
+                .into_iter()
+                .map(|s| (s.host, s.quota.lane, s.quota.windows[0].used_percent))
+                .collect();
+            let want = [
+                ("a", "claude", 39.0),
+                ("a", "grok", 37.0),
+                ("b", "claude", 38.0),
+                ("c", "codex", 36.0),
+            ]
+            .map(|(h, l, u)| (h.to_string(), l.to_string(), Some(u)));
+            assert_eq!(latest, want);
             Ok(())
         })
         .unwrap();

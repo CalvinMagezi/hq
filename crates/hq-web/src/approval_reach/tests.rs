@@ -237,3 +237,52 @@ async fn a_connection_request_cannot_be_allowed_from_a_place_that_cannot_show_it
     assert_eq!(answer(&state, &small, "approve", Some("lock")).await, 403);
     assert_eq!(answer(&state, &small, "approve", Some("home")).await, 200);
 }
+
+fn line_ask(state: &WsState, text: &str, may_allow: bool) -> String {
+    let item = ValueItem::new(
+        "lockbox",
+        ValueKind::ActionNeeded,
+        "Let a helper move a login into the Lockbox?",
+        "The whole card, which is longer than a notice has room for.",
+    );
+    let line = hq_db::approval_requests::PlainLine {
+        text: text.into(),
+        may_allow,
+    };
+    hq_db::approval_requests::file_with_line(&state.db, &item, &line).unwrap();
+    format!("val_{}", item.id)
+}
+
+#[tokio::test]
+async fn a_request_with_its_own_line_may_be_answered_where_that_line_shows_whole() {
+    let (_dir, state) = state();
+    let id = line_ask(&state, "Keep a login for a@example.com.", true);
+    let item = item_of(&state, &id);
+    for s in [Surface::App, Surface::Home, Surface::Shade, Surface::Bar] {
+        assert_eq!(at(&item, s), Reach::Allow, "{}", s.key());
+    }
+    // It names logins: not from a locked phone, a general notice or a watch.
+    assert_eq!(at(&item, Surface::Lock), Reach::Open);
+    assert_eq!(at(&item, Surface::Desktop), Reach::Open);
+    assert_eq!(at(&item, Surface::Wrist), Reach::Decline);
+    let reach = item.reach.as_ref().unwrap();
+    assert_eq!(reach["line"], "Keep a login for a@example.com.");
+    assert_eq!(answer(&state, &id, "approve", Some("shade")).await, 200);
+}
+
+#[tokio::test]
+async fn a_long_line_or_a_lasting_yes_is_only_declined_from_a_notice() {
+    let (_dir, state) = state();
+    let long = line_ask(&state, &"x".repeat(401), true);
+    let lasting = line_ask(&state, "Use it until you take it back.", false);
+    for id in [&long, &lasting] {
+        let item = item_of(&state, id);
+        for s in [Surface::Home, Surface::Shade, Surface::Bar] {
+            assert_eq!(at(&item, s), Reach::Decline, "{}", s.key());
+        }
+        assert_eq!(at(&item, Surface::App), Reach::Allow);
+        assert_eq!(answer(&state, id, "approve", Some("shade")).await, 403);
+    }
+    assert_eq!(answer(&state, &lasting, "approve", None).await, 200);
+    assert_eq!(answer(&state, &long, "reject", Some("shade")).await, 200);
+}

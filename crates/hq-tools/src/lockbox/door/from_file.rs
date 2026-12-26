@@ -104,6 +104,58 @@ impl Move {
         said.join("; ")
     }
 
+    /// All the card decides, in one line. The asker's reason is its own words and stays on the card.
+    fn line(&self, who: &Who) -> PlainLine {
+        let items = self.target.items();
+        let things = match items.len() {
+            1 => format!("a {}", self.thing()),
+            n => format!("{n} {}s", self.thing()),
+        };
+        let kept: Vec<String> = items
+            .iter()
+            .zip(&self.known)
+            .map(|(item, known)| {
+                let Some(account) = &item.account else {
+                    return format!("\"{}\"", item.label);
+                };
+                let check = match known {
+                    Known::WithValue => "",
+                    Known::InFile => " (check it: named elsewhere in the file)",
+                    Known::No => " (check it: not listed in the file)",
+                };
+                format!("\"{}\" for {account}{check}", item.label)
+            })
+            .collect();
+        let use_of = if self.target.send_as == SendAs::Nowhere {
+            "type it into sign-in forms on"
+        } else {
+            "send it to"
+        };
+        let replaces = if self.target.replaces {
+            " It replaces what is in the Lockbox under that name."
+        } else {
+            ""
+        };
+        let doubtful = if self.doubtful {
+            " It may not be the password exactly."
+        } else {
+            ""
+        };
+        PlainLine {
+            text: opening(&format!(
+                "{} keep {things} from {} line {} on {} in the Lockbox: {}. HQ would only {use_of} \
+                 {}.{replaces}{doubtful} The file is not changed.",
+                asks(who),
+                from_home(&self.path),
+                self.line,
+                self.computer,
+                kept.join(", "),
+                hosts(&self.target.sites)
+            )),
+            may_allow: true,
+        }
+    }
+
     fn words(&self, who: &Who, reason: &str) -> String {
         let use_of = if self.target.send_as == SendAs::Nowhere {
             "HQ would only type it into a sign-in form on"
@@ -136,7 +188,14 @@ pub(crate) fn ask(db: &Database, who: &Who, mv: &Move, reason: &str) -> Result<A
     let key = mv.key(who)?;
     match standing(db, &key)? {
         Some(answer) => Ok(answer),
-        None => file(db, who, key, mv.title(who), mv.words(who, reason)),
+        None => file(
+            db,
+            who,
+            key,
+            mv.title(who),
+            mv.words(who, reason),
+            mv.line(who),
+        ),
     }
 }
 
@@ -198,6 +257,22 @@ impl Clean {
         )
     }
 
+    /// It cannot be undone, so a yes is given with the card open.
+    fn line(&self, who: &Who) -> PlainLine {
+        PlainLine {
+            text: opening(&format!(
+                "{} take \"{}\" out of {} line {} on {}, leaving its name there. This cannot be \
+                 undone, and the Lockbox may then hold the only copy.",
+                asks(who),
+                self.item.label,
+                from_home(&self.path),
+                self.line,
+                self.computer
+            )),
+            may_allow: false,
+        }
+    }
+
     fn words(&self, who: &Who, reason: &str) -> String {
         format!(
             "{} take the value on line {} out of {} on {}, and wherever else in that file \
@@ -227,7 +302,14 @@ pub(crate) fn ask_to_clean(
     let key = clean.key(who)?;
     match standing(db, &key)? {
         Some(answer) => Ok(answer),
-        None => file(db, who, key, clean.title(), clean.words(who, reason)),
+        None => file(
+            db,
+            who,
+            key,
+            clean.title(),
+            clean.words(who, reason),
+            clean.line(who),
+        ),
     }
 }
 

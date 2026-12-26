@@ -127,6 +127,31 @@ pub fn file(db: &Database, item: &ValueItem) -> Result<Filed> {
     })
 }
 
+/// HQ's own wording of a whole request in one line, for the places with room for a line and not for
+/// the card. Only code that words it from HQ's facts may make one.
+pub struct PlainLine {
+    pub text: String,
+    /// Whether a yes may be given from a notice or the home screen. False for a permission that
+    /// lasts and for a step that cannot be undone: those are allowed with the card open.
+    pub may_allow: bool,
+}
+
+/// [`file`] for a request that also has its [`PlainLine`].
+pub fn file_with_line(db: &Database, item: &ValueItem, line: &PlainLine) -> Result<Filed> {
+    db.with_conn(|c| {
+        let tx = crate::write_tx::immediate(c)?;
+        let filed = file_on(&tx, item)?;
+        if filed == Filed::New {
+            tx.execute(
+                "UPDATE value_items SET notice_line = ?2, notice_may_allow = ?3 WHERE id = ?1",
+                params![item.id, line.text, line.may_allow],
+            )?;
+        }
+        tx.commit()?;
+        Ok(filed)
+    })
+}
+
 /// The held call behind a request, as `owner_approvals` keeps it.
 pub struct HeldCall<'a> {
     pub tool: &'a str,

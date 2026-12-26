@@ -5,7 +5,7 @@ import android.os.PowerManager
 import android.util.Log
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
-import example.hq.spike.data.helpers
+import example.hq.spike.data.runningHelpers
 import java.util.function.BooleanSupplier
 import kotlinx.coroutines.runBlocking
 
@@ -89,7 +89,7 @@ object WorkWake {
     }
 
     private fun liveHelpers(app: Context): Int {
-        val rows: List<HqClient.HelperRow> = runBlocking { HqServices.get(app).client.helpers() }
+        val rows: List<HqClient.HelperRow> = runBlocking { HqServices.get(app).client.runningHelpers() }
         return WorkWakeRules.liveHelpers(rows)
     }
 
