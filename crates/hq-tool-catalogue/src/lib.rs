@@ -88,6 +88,16 @@ pub fn build_tools(services: &ToolServices) -> Vec<Box<dyn HqTool>> {
     out
 }
 
+/// The tools of the group `id` alone, for a server that rebuilds one group while it runs.
+pub fn build_group(id: &str, services: &ToolServices) -> Vec<Box<dyn HqTool>> {
+    catalogue()
+        .iter()
+        .filter(|s| s.id == id && s.surfaces.includes(services.surface))
+        .filter(|s| !s.needs_db || services.db.is_some())
+        .flat_map(|s| (s.build)(services))
+        .collect()
+}
+
 /// Which group builds `tool` for the surface in `services`, and the tool's category. It builds
 /// every group to find out, so it is for tests and the `explain_tool_visibility` call, not a hot
 /// path.

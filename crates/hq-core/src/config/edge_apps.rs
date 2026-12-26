@@ -16,6 +16,9 @@ pub const MAX_APP_NAME: usize = 32;
 pub const MAX_APPS: usize = 16;
 /// Names of the owner's own one app may also answer on.
 pub const MAX_APP_DOMAINS: usize = 4;
+/// Ports that hand over the device itself, so a mistyped app port must not publish one: adb over
+/// the network, and the SSH server Termux runs on a phone.
+const DEVICE_CONTROL_PORTS: [u16; 2] = [5555, 8022];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -127,6 +130,7 @@ impl HqConfig {
     /// trusts whoever reaches it from this computer.
     fn ports_never_published(&self) -> BTreeSet<u16> {
         let mut ports: BTreeSet<u16> = PROTECTED_LOCAL_PORTS.iter().copied().collect();
+        ports.extend(DEVICE_CONTROL_PORTS);
         ports.insert(self.ws_port);
         ports.extend(self.bridge.web_listen().ok().flatten().map(|a| a.port()));
         ports.extend(
@@ -306,7 +310,7 @@ mod tests {
 
     #[test]
     fn hqs_own_ports_are_never_published() {
-        for port in [0, 22, 5678, 11434] {
+        for port in [0, 22, 5555, 5678, 8022, 11434] {
             assert!(refused(&format!("{{ a: {{ port: {port} }} }}")).contains("never published"));
         }
         let mut moved = config(&format!("{BASE}apps: {{ a: {{ port: 6000 }} }}"));

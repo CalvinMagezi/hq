@@ -154,8 +154,6 @@ function RootComponent() {
         <CatchUpQueries />
         <VaultShell embedded={embedded} />
         <ScreenWatch />
-        {/* The app has its own quick note screen. */}
-        {!embedded && <QuickNoteOverlay />}
       </WebSocketProvider>
     </RootDocument>
   )
@@ -467,6 +465,8 @@ function VaultShell({ embedded }: { embedded: boolean }) {
           {!signedOut && <WhatsNewPopup />}
           {/* The one Search, inside .a-app so it takes the design's widths. */}
           <SearchOverlay />
+          {/* The app has its own quick note screen. Inside .a-app too: outside it the sheet stayed a phone's. */}
+          <QuickNoteOverlay />
         </>
       )}
       {/* One sheet for every note link, whatever page it was clicked in; inside .a-app so it takes the design's widths. */}

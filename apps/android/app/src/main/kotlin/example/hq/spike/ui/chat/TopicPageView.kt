@@ -210,7 +210,6 @@ private fun TopicTop(page: TopicPage, blocks: BlockActions) {
             }
         }
         TopicStandsBox(page.detail, blocks)
-        Text(stringResource(R.string.topic_edit_off), style = HqType.Caption, color = Mts.InkMuted)
     }
 }
 

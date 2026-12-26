@@ -223,8 +223,8 @@ async fn decide(state: &Arc<WsState>, grant: &GrantAccess, actor: &str, task: &T
     let reach = hq_mcp::reach::Reach::of(&state.db, actor, allowed);
     let marked = |tool: &str, args: &Value| reach.marked(allowed, actor, tool, args);
     // Looked at before the approval is spent: a computer that is off leaves the yes unused.
-    if let Some(registry) = state.registry.as_ref()
-        && let Some(why) = why_not_now(registry, &call, &marked).await
+    if let Some(registry) = state.registry()
+        && let Some(why) = why_not_now(&registry, &call, &marked).await
     {
         let Ok(latest) = value_items::latest_engagement_by_dedup(&state.db, &task.approval_key)
         else {

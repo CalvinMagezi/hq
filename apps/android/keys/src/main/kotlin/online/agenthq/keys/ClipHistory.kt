@@ -13,6 +13,7 @@ internal class ClipHistory {
 
     /** The newest copy already looked at, so one that was removed does not come back from the system clipboard. */
     private var seenUpTo = 0L
+    private var pastedAt = -1L
 
     /** Whether there is anything in [save] that was not there last time. */
     var changed = false
@@ -46,8 +47,14 @@ internal class ClipHistory {
         return clips.sortedWith(compareByDescending<Clip> { it.pinned }.thenByDescending { it.copiedAt })
     }
 
-    /** A copy made in the last [FRESH_MS], to offer above the keys. */
-    fun fresh(now: Long): Clip? = clips.maxByOrNull { it.copiedAt }?.takeIf { now - it.copiedAt < FRESH_MS }
+    /** A copy made in the last [FRESH_MS] and not yet pasted from here, to offer above the keys. */
+    fun fresh(now: Long): Clip? =
+        clips.maxByOrNull { it.copiedAt }?.takeIf { now - it.copiedAt < FRESH_MS && it.copiedAt != pastedAt }
+
+    /** The owner pasted this copy, so it is not offered again in the next box. It stays in the list. */
+    fun pasted(copiedAt: Long) {
+        pastedAt = copiedAt
+    }
 
     fun togglePin(text: String, now: Long) {
         val i = clips.indexOfFirst { it.text == text }

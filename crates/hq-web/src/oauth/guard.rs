@@ -132,7 +132,7 @@ pub(crate) async fn connector_call(
 /// sets it: [`confirmation`] let the call through only after the owner approved this exact tool
 /// and these exact arguments. `None` for every other call.
 fn attested_body(state: &WsState, call: &Call, body: &Value) -> Option<Value> {
-    let registry = state.registry.as_ref()?;
+    let registry = &state.registry()?;
     let attested = hq_tools::owner_attestation::attested_tools().contains(&call.tool.as_str())
         || hq_mcp::reach::is_remote(registry, &call.tool);
     if !call.via_hq_call
@@ -327,7 +327,7 @@ async fn confirmation(
     reach: &Reach,
     takes_tasks: bool,
 ) -> Option<Held> {
-    let registry = state.registry.as_ref()?;
+    let registry = &state.registry()?;
     // A tool outside the grant's scope is refused by the gateway; the owner is never asked.
     // `hq_read` of a tool that can change things is refused by the gateway, so the owner is not
     // asked about a call that cannot run.

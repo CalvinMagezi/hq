@@ -260,7 +260,10 @@ pub fn callers(db: &Database) -> Result<Vec<Caller>> {
 
 /// A permission for one kind of helper on one computer, given on a card.
 pub fn is_one_kind_of_helper(who: &Who) -> bool {
-    matches!(who, Who::Agent(n) if n.contains(" helpers on ") && !n.ends_with(')'))
+    // A computer's own name may end in a bracket, so only the marks HQ adds to other callers count.
+    matches!(who, Who::Agent(n) if n.contains(" helpers on ")
+        && !n.ends_with(" (its own key)")
+        && !(n.ends_with(')') && n.contains(" (connection ")))
 }
 
 #[cfg(test)]

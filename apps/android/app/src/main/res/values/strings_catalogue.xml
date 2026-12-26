@@ -99,7 +99,10 @@
     </plurals>
     <string name="needs_folded">%1$s more waiting for you</string>
     <string name="needs_folded_body">Open HQ to see them.</string>
-    <string name="updates_folded">%1$s updates from HQ</string>
+    <plurals name="updates_folded">
+        <item quantity="one">%1$s update from HQ</item>
+        <item quantity="other">%1$s updates from HQ</item>
+    </plurals>
     <string name="updates_folded_body">Tap to read.</string>
     <string name="shared_computer_label">This is a shared computer</string>
     <string name="signin_title">Sign in to HQ</string>
@@ -1784,7 +1787,7 @@
     </plurals>
     <string name="bk_off_copy_small">Copy saved off this phone %1$s.</string>
     <string name="bk_body_here_one">Last backup %1$s. Save a copy off this phone.</string>
-    <string name="bk_lock_line">Save a copy now makes a file with no password. Anyone with it can read your Vault. Your keys are not in it.</string>
+    <string name="bk_lock_line">\"Save a copy now\" makes a file with no password. Anyone with it can read your Vault. Your keys are not in it.</string>
     <string name="bk_body_waiting">No backup has finished yet. A new one is made every %1$s hours.</string>
     <string name="bk_body_failed">Your newest changes are not in a backup. The newest good one is from %1$s.</string>
     <string name="bk_body_failed_none">No backup has finished yet.</string>
@@ -1915,7 +1918,6 @@
     <string name="settings_server_hq_title">Your server HQ</string>
     <string name="settings_update_toggle_on">On</string>
     <string name="settings_update_toggle_off">Off</string>
-    <string name="settings_safety_say_yes">Let HQ say yes to its requests</string>
     <plurals name="settings_no_progress_after">
         <item quantity="one">%1$s answer</item>
         <item quantity="other">%1$s answers</item>
@@ -4280,7 +4282,6 @@
     <string name="notes_move_folder">Move</string>
     <string name="notes_share">Share</string>
     <string name="notes_too_long_share">This note is too long to share as text.</string>
-    <string name="notes_may_be_moved">It may have been moved or deleted. %1$s</string>
     <string name="notes_folders">Folders</string>
     <string name="vault_nav_label">Where you are in the Vault</string>
     <string name="vault_up">Up to %1$s</string>
@@ -5931,6 +5932,7 @@
     <string name="ask_answered_not_sent">Answered, but your message did not go to HQ</string>
     <string name="ask_notice_line_not_sent_body">Answered. Open HQ to send your message.</string>
     <string name="ask_notice_not_sent_body">Open HQ to answer it.</string>
+    <string name="ask_notice_you_wrote">You wrote: %1$s</string>
     <string name="chat_approval_approved">Approved</string>
     <string name="chat_approval_denied">Declined</string>
     <string name="chat_stub_open">Open %1$s in Needs you</string>
@@ -6465,6 +6467,7 @@
     <string name="lockbox_tool_client">I have a client ID for this tool</string>
     <string name="lockbox_tool_secret">Client secret, if it has one</string>
     <string name="lockbox_tool_go">Continue to %1$s</string>
+    <string name="lockbox_tool_go_unnamed">Continue</string>
     <string name="lockbox_tool_waiting">Finish at %1$s, then come back here.</string>
     <string name="lockbox_tool_open">%1$s is connected. It wanted no sign-in. An agent asks you each time it uses it.</string>
     <string name="lockbox_tab_tools">Tools</string>
@@ -6699,13 +6702,13 @@
     <string name="edge_diff_not_listed">Files not listed: %1$s</string>
     <string name="edge_phase_paused_offline">Paused (offline)</string>
     <string name="edge_action_steer">Steer</string>
-    <string name="edge_action_steer_hint">Tell the worker what to do next</string>
+    <string name="edge_action_steer_hint">Tell the helper what to do next</string>
     <string name="edge_action_stop">Stop</string>
     <string name="edge_action_review_diff">Review Diff</string>
     <string name="edge_action_open_chat">Open Chat</string>
-    <string name="edge_steer_sent">Sent to worker</string>
-    <string name="edge_stop_sent">Worker stopped</string>
-    <string name="edge_action_failed">Couldn\'t reach worker</string>
+    <string name="edge_steer_sent">Sent to the helper</string>
+    <string name="edge_stop_sent">Helper stopped</string>
+    <string name="edge_action_failed">Couldn\'t reach the helper</string>
     <string name="edge_diff_title">Changes</string>
     <string name="edge_diff_empty">No file changes recorded yet.</string>
     <string name="edge_diff_out_of_scope">Out of scope</string>
@@ -7198,7 +7201,7 @@
     <string name="watch_turn_on_title">Turn on a watch\?</string>
     <string name="watch_turn_on_body">%1$s: this phone will watch until %2$s. Message words stay on this phone.</string>
     <string name="watch_fired_public">A watch you set happened</string>
-    <string name="watch_fired_battery">Battery at %1$s%</string>
+    <string name="watch_fired_battery">Battery at %1$s%%</string>
     <string name="watch_fired_plugged">Charger plugged in</string>
     <string name="watch_fired_unplugged">Charger unplugged</string>
 </resources>

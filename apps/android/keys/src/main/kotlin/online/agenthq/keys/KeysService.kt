@@ -146,6 +146,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
 
     private fun paste(clip: Clip) {
         typist.paste(clip.text)
+        clipboard?.pasted(clip)
         clips = null
         offeredClip = null
     }

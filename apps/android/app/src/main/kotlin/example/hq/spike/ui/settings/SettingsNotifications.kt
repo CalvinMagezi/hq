@@ -1,5 +1,6 @@
 package example.hq.spike.ui.settings
 
+import example.hq.spike.ui.inbox.PrimaryButton
 import example.hq.spike.ui.shell.AttentionKind
 import example.hq.spike.ui.shell.AttentionOrInline
 import example.hq.spike.ui.shell.SnackbarRow
@@ -109,6 +110,12 @@ import kotlinx.coroutines.delay
 import example.hq.spike.ui.theme.HqKeyboard
 
 // Notifications, silences and the server HQ section of Settings. Split from SettingsScreens.kt; the code is as it was.
+/** The one thing to do while notifications are off, so it is drawn as a button and not as a line of words. */
+@Composable
+private fun TurnOnButton(onClick: () -> Unit) {
+    PrimaryButton(stringResource(R.string.notify_turn_on), Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp), onClick = onClick)
+}
+
 @Composable
 internal fun Notifications(ui: SettingsUi, actions: SettingsActions) {
     val n = ui.notif
@@ -123,10 +130,10 @@ internal fun Notifications(ui: SettingsUi, actions: SettingsActions) {
         val turnOn: () -> Unit = { notif?.turnOn(NotifOrigin.Later) ?: if (n.allowed) actions.onChannel(AlertPoster.NEEDS) else actions.onFix(PhoneFix.Notifications) }
         if (!n.allowed) {
             Box(Modifier.padding(top = 4.dp)) { NoticeCard(stringResource(R.string.notify_app_off_title), stringResource(R.string.notify_app_off_body), true) }
-            Box(Modifier.padding(start = 16.dp, top = 8.dp)) { DialogButton(stringResource(R.string.notify_turn_on), onClick = turnOn) }
+            TurnOnButton(turnOn)
         } else if (n.needsImportance == 0) {
             Box(Modifier.padding(top = 4.dp)) { NoticeCard(stringResource(R.string.notify_needs_off_title), stringResource(R.string.notify_needs_off_body), true) }
-            Box(Modifier.padding(start = 16.dp, top = 8.dp)) { DialogButton(stringResource(R.string.notify_turn_on), onClick = turnOn) }
+            TurnOnButton(turnOn)
         } else if (n.needsImportance in 1..3) {
             Text(
                 stringResource(if (n.needsImportance == 3) R.string.notify_needs_default_note else R.string.notify_needs_quiet_note),

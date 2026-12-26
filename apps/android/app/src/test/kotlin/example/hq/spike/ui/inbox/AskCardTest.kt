@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTextInput
 import example.hq.spike.data.AskFacts
 import example.hq.spike.data.AskOption
 import example.hq.spike.data.AskQuestion
+import example.hq.spike.data.AskSignIn
 import example.hq.spike.ui.theme.HqTheme
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -97,5 +98,23 @@ class AskCardTest {
         show(InboxActions())
         rule.onNodeWithText("Allow once").assertDoesNotExist()
     }
-}
 
+    @Test fun aSignInIsAnsweredWithOneTapAndAsksNothingElse() {
+        var got: JSONObject? = null
+        var words = ""
+        val signIn = ask.copy(
+            risk = "R1", signIn = AskSignIn("Microsoft", "47"),
+            questions = listOf(
+                AskQuestion("sign_in", "Sign-in", "Enter the number in your authenticator app. HQ carries on by itself.", false, listOf(AskOption("again", "Send a new one"), AskOption("stop", "Stop"))),
+            ),
+        )
+        rule.setContent { HqTheme { AskAnswerRow(card().copy(ask = signIn), false, offline = false, actions = InboxActions(onAskAnswer = { _, answers, w -> got = answers; words = w })) } }
+        rule.onNodeWithText("47").assertIsDisplayed()
+        rule.onNodeWithText("Stop").assertIsEnabled()
+        for (tag in listOf("ask-send", "ask-not-now", "ask-other-sign_in")) rule.onNodeWithTag(tag).assertDoesNotExist()
+        rule.onNodeWithText("Medium risk").assertDoesNotExist()
+        rule.onNodeWithText("Send a new one").performClick()
+        assertEquals("again", got!!.getJSONObject("sign_in").getJSONArray("options").getString(0))
+        assertEquals("Send a new one", words)
+    }
+}

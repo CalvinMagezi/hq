@@ -3,6 +3,7 @@ package online.agenthq.home
 import android.content.Context
 import android.content.Intent
 import android.provider.CalendarContract
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -38,6 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 private val WidgetHeadingSize = 16.sp
 private val WidgetBodySize = 14.sp
@@ -57,6 +62,7 @@ internal fun TodayWidgetGroup(
     onOpenVault: () -> Unit,
     onOpenHelper: (String?) -> Unit,
     onOpenCalendar: () -> Unit,
+    onOpenTasks: () -> Unit,
 ) {
     if (!rows.hasContent) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
@@ -65,7 +71,7 @@ internal fun TodayWidgetGroup(
         }
         if (rows.asks.isNotEmpty()) AsksWidget(rows.asks, pendingApprovalId, onAskChoice, onOpenAsks)
         if (rows.helpers.isNotEmpty()) RunningHelpersWidget(rows.helpers, onOpenHelper)
-        rows.taskLine?.let { TaskLine(it) }
+        rows.taskLine?.let { TaskLine(it, onOpenTasks) }
         if (rows.vault.isNotEmpty()) RecentVaultWidget(rows.vault, onOpenNote, onOpenVault)
         if (rows.calendar.isNotEmpty()) CalendarWidget(rows.calendar, nowMs, onOpenCalendar)
     }
@@ -79,8 +85,8 @@ private fun ApprovalsWidget(
     onVerdict: (String, ApprovalVerdict) -> Unit,
     onOpen: () -> Unit,
 ) {
-    // An amber edge means something is waiting on the owner.
-    WidgetCard(stringResource(R.string.widget_approvals), edge = Tokens.Waiting) {
+    // An amber edge means something is waiting on the owner. The card lists three; the heading opens them all.
+    WidgetCard(stringResource(R.string.widget_approvals), onHeaderClick = onOpen, edge = Tokens.Waiting) {
         if (rows.approvalCount > 0) {
             WidgetDetail(pluralStringResource(R.plurals.panel_pending_count, rows.approvalCount, rows.approvalCount))
         }
@@ -213,7 +219,7 @@ private fun HelperRowView(row: HelperWidgetRow, onOpenHelper: (String?) -> Unit)
         )
         Column(Modifier.weight(1f)) {
             BasicText(
-                row.label,
+                row.label.ifEmpty { stringResource(R.string.widget_helper) },
                 style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = WidgetBodySize),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -240,16 +246,21 @@ private fun HelperRowView(row: HelperWidgetRow, onOpenHelper: (String?) -> Unit)
 }
 
 @Composable
-private fun TaskLine(row: TaskWidgetRow) {
+private fun TaskLine(row: TaskWidgetRow, onOpen: () -> Unit) {
     val running = pluralStringResource(R.plurals.widget_tasks_running, row.running, row.running)
     val text = row.activeTitle?.let { stringResource(R.string.widget_tasks_line, running, it) } ?: running
-    BasicText(
-        text,
-        Modifier.fillMaxWidth().padding(horizontal = Tokens.Inset, vertical = Tokens.Gap),
-        style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = WidgetDetailSize),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).clip(RoundedCornerShape(Tokens.SmallRadius))
+            .clickable(role = Role.Button, onClick = onOpen).padding(horizontal = Tokens.Inset),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        BasicText(
+            text,
+            style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = WidgetDetailSize),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable
@@ -326,14 +337,52 @@ private fun CalendarWidget(rows: List<CalendarWidgetRow>, nowMs: Long, onOpenCal
     }
 }
 
+/** How far off an event's day is, which decides how much of it has to be said. */
+internal enum class CalendarDay { AllDayToday, AllDayTomorrow, AllDayThisWeek, Running, Today, Tomorrow, ThisWeek, Later }
+
+private const val DAYS_IN_WEEK = 7
+
+internal fun calendarDay(startMs: Long, allDay: Boolean, nowMs: Long, zone: ZoneId): CalendarDay {
+    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    // An all-day event is stored at midnight UTC of its date, whatever zone the phone is in.
+    val date = Instant.ofEpochMilli(startMs).atZone(if (allDay) ZoneOffset.UTC else zone).toLocalDate()
+    val daysAway = ChronoUnit.DAYS.between(today, date)
+    return when {
+        allDay && daysAway <= 0 -> CalendarDay.AllDayToday
+        allDay && daysAway == 1L -> CalendarDay.AllDayTomorrow
+        allDay && daysAway < DAYS_IN_WEEK -> CalendarDay.AllDayThisWeek
+        // Started on an earlier day and not over yet.
+        daysAway < 0 -> CalendarDay.Running
+        daysAway == 0L -> CalendarDay.Today
+        daysAway == 1L -> CalendarDay.Tomorrow
+        daysAway < DAYS_IN_WEEK -> CalendarDay.ThisWeek
+        else -> CalendarDay.Later
+    }
+}
+
+/**
+ * When [row] is, in as few words as say it: a time alone means today. Another day is named, so next week's
+ * meeting never reads as one that is about to start.
+ */
 @Composable
 internal fun calendarTime(row: CalendarWidgetRow, nowMs: Long): String {
-    if (row.allDay) return stringResource(R.string.calendar_all_day)
+    val context = LocalContext.current
     val zone = ZoneId.systemDefault()
-    val start = Instant.ofEpochMilli(row.startMs).atZone(zone)
-    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-    val time = LocalContext.current.timeOfDay(row.startMs)
-    return if (start.toLocalDate() == today.plusDays(1)) stringResource(R.string.calendar_tomorrow, time) else time
+    val locale = LocalConfiguration.current.locales[0]
+    fun named(skeleton: String): String {
+        val at = Instant.ofEpochMilli(row.startMs).atZone(if (row.allDay) ZoneOffset.UTC else zone)
+        return DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(at)
+    }
+    return when (calendarDay(row.startMs, row.allDay, nowMs, zone)) {
+        CalendarDay.AllDayToday -> stringResource(R.string.calendar_all_day)
+        CalendarDay.AllDayTomorrow -> stringResource(R.string.calendar_tomorrow_all_day)
+        CalendarDay.AllDayThisWeek -> named("EEE")
+        CalendarDay.Running -> stringResource(R.string.event_now)
+        CalendarDay.Today -> context.timeOfDay(row.startMs)
+        CalendarDay.Tomorrow -> stringResource(R.string.calendar_tomorrow, context.timeOfDay(row.startMs))
+        CalendarDay.ThisWeek -> "${named("EEE")} ${context.timeOfDay(row.startMs)}"
+        CalendarDay.Later -> named("dMMM")
+    }
 }
 
 @Composable
