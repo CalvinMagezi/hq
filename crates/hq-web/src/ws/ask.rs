@@ -925,6 +925,7 @@ mod tests {
                 shared: None,
                 new_stream: false,
                 talk: None,
+                adds_to: None,
             },
         )
         .await;

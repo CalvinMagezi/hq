@@ -94,6 +94,7 @@ fn what_was_shared_stays_in_the_saved_message_so_the_owner_sees_what_hq_was_give
         shared: Some(shared(Some("Chrome"))),
         new_stream: false,
         talk: None,
+        adds_to: None,
     };
     let saved = stored_text(&req);
     assert!(saved.contains("> a passage"));
@@ -120,6 +121,7 @@ fn passage(tid: &str, replace_from: Option<String>) -> ChatRequest {
         shared: None,
         new_stream: false,
         talk: None,
+        adds_to: None,
     }
 }
 

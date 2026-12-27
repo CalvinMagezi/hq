@@ -205,6 +205,12 @@ pub(super) fn try_steer(
         return Ok(());
     };
     let text = super::with_quote(state, Some(&thread_id), &req);
+    // Saved with what it was added to, so it is not read as a new ask.
+    let mut req = req;
+    if req.adds_to.is_none() {
+        let record = slot.record.lock().unwrap_or_else(|e| e.into_inner());
+        req.adds_to = record.user_message().map(str::to_string);
+    }
     let frame = SteerAccepted {
         thread_id: Some(thread_id.clone()),
         client_id: req.client_id.clone(),

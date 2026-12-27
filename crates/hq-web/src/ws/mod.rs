@@ -58,6 +58,7 @@ mod topic_dispatch_tests;
 mod topic_tests;
 use record::SharedRecord;
 pub(crate) use record::TurnRecord;
+use request::ADDS_TO_KEY;
 pub(crate) use request::TALK_KEY;
 #[cfg(test)]
 use request::stored_text;
@@ -73,7 +74,10 @@ pub(crate) use stream::{
 };
 #[cfg(test)]
 pub(crate) use talk::with_talk;
-pub(crate) use talk::{Standing, TalkPart, hand as hand_from_talk, standing};
+pub(crate) use talk::{
+    Standing, TalkPart, add_to as add_to_handed, hand as hand_from_talk, standing,
+    take_back as take_back_handed,
+};
 pub(crate) use topic_dispatch::{
     Report, WebTopicSender, create as create_topic, report_after_restart, send as send_to_topic,
     sweep as sweep_topic_work, take_back as take_back_topic,
@@ -88,6 +92,17 @@ pub(crate) struct ChatTurnSlot {
 }
 
 impl ChatTurnSlot {
+    /// [`Self::never_ending`], for a reply to the message `asked`.
+    #[cfg(test)]
+    pub(crate) fn never_ending_for(asked: &str) -> Self {
+        let slot = Self::never_ending();
+        slot.record
+            .lock()
+            .unwrap()
+            .set_user_message(Some(asked.to_string()));
+        slot
+    }
+
     /// A reply that never ends on its own, for tests of what waits on a busy chat.
     #[cfg(test)]
     pub(crate) fn never_ending() -> Self {
@@ -357,6 +372,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                         shared: request::SharedShare::from_frame(shared),
                         new_stream,
                         talk: None,
+                        adds_to: None,
                     },
                 )
                 .await;
@@ -1666,6 +1682,7 @@ mod tests {
             shared: None,
             new_stream: false,
             talk: None,
+            adds_to: None,
         }
     }
 

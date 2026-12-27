@@ -848,6 +848,8 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/talk/{id}/lines", post(talk_api::lines_handler))
         .route("/api/talk/{id}/look", post(talk_api::look_handler))
         .route("/api/talk/{id}/hand", post(talk_api::hand_handler))
+        .route("/api/talk/{id}/change", post(talk_api::change_handler))
+        .route("/api/talk/{id}/stop", post(talk_api::stop_handler))
         .route("/api/talk/{id}/news", post(talk_api::news_handler))
         .route("/api/talk/{id}/end", post(talk_api::end_handler))
         // HQ beside a desk: one read-only turn, never typed into the desk. Owner-only; Lite does not serve it.

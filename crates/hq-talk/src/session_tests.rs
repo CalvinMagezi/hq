@@ -29,6 +29,10 @@ struct Hq {
     saved: Mutex<Vec<Line>>,
     looked: Mutex<Vec<String>>,
     handed: Mutex<Vec<String>>,
+    stopped: Mutex<Vec<String>>,
+    changed: Mutex<Vec<(String, String)>>,
+    /// What a stop comes to, when it is not simply stopped.
+    stop_says: Mutex<Option<Stopped>>,
     closed: Mutex<Option<Summary>>,
     news: tokio::sync::Mutex<Option<UnboundedReceiver<News>>>,
     away: std::sync::atomic::AtomicBool,
@@ -51,10 +55,27 @@ impl Desk for Hq {
         let saved = self.saved.lock().unwrap();
         let line = saved.iter().find(|l| l.n == line).expect("saved first");
         assert_eq!(line.who, Who::Owner);
-        self.handed.lock().unwrap().push(line.text.clone());
+        let mut handed = self.handed.lock().unwrap();
+        handed.push(line.text.clone());
         Ok(Job {
-            id: "job-1".into(),
+            id: format!("job-{}", handed.len()),
             words: line.text.clone(),
+        })
+    }
+    async fn stop(&self, job: &str) -> Result<Stopped> {
+        self.stopped.lock().unwrap().push(job.into());
+        Ok(self.stop_says.lock().unwrap().unwrap_or(Stopped::Stopped))
+    }
+    async fn change(&self, job: &str, line: u64) -> Result<Job> {
+        let saved = self.saved.lock().unwrap();
+        let line = saved.iter().find(|l| l.n == line).expect("saved first");
+        self.changed
+            .lock()
+            .unwrap()
+            .push((job.into(), line.text.clone()));
+        Ok(Job {
+            id: job.into(),
+            words: "as before".into(),
         })
     }
     async fn news(&self) -> Result<Vec<News>> {
@@ -284,6 +305,106 @@ async fn what_was_heard_before_they_cut_in_is_what_hq_said() {
             .content
             .ends_with("[They cut in here.]")
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn scratch_that_stops_the_last_work_handed_over_and_needs_no_model() {
+    let mut room = room(&["HAND\nOn it.", "HAND\nThat too."]);
+    room.heard(1, "Compare the solar quotes.");
+    room.hear_out().await;
+    room.heard(
+        2,
+        "Draft a note to the roofer about the leak over the back door.",
+    );
+    room.hear_out().await;
+    room.heard(3, "Scratch that.");
+    assert_eq!(room.hear_out().await, "Okay.");
+    let dropped = room.until(|s| matches!(s, Shown::Dropped { .. })).await;
+    assert_eq!(
+        dropped,
+        Shown::Dropped {
+            job: "job-2".into()
+        }
+    );
+    assert_eq!(
+        room.hear_out().await,
+        "Stopped: Draft a note to the roofer about the."
+    );
+    let (_, hq, model) = room.end().await;
+    assert_eq!(*hq.stopped.lock().unwrap(), ["job-2"]);
+    // Two asks and the summary: taking it back asked the model nothing.
+    assert_eq!(model.asked.lock().unwrap().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn scratch_that_before_an_answer_is_heard_drops_those_words_and_no_older_work() {
+    let mut room = room(&["HAND\nOn it.", "HAND\nSending."]);
+    room.heard(1, "Compare the solar quotes.");
+    room.hear_out().await;
+    room.heard(2, "Send them to Sam.");
+    room.reply().await;
+    room.heard(3, "Scratch that.");
+    assert_eq!(room.hear_out().await, "Okay, never mind that.");
+    let (_, hq, _) = room.end().await;
+    assert_eq!(*hq.handed.lock().unwrap(), ["Compare the solar quotes."]);
+    assert!(hq.stopped.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_stopped_when_nothing_was_handed_over() {
+    let mut room = room(&[]);
+    room.heard(1, "Cancel that.");
+    assert_eq!(room.hear_out().await, "Okay.");
+    assert_eq!(
+        room.hear_out().await,
+        "I'm not on anything of yours that I can stop."
+    );
+    let (_, hq, _) = room.end().await;
+    assert!(hq.stopped.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn work_that_could_not_be_stopped_stays_listed() {
+    let mut room = room(&["HAND\nOn it."]);
+    *room.hq.stop_says.lock().unwrap() = Some(Stopped::Helpers);
+    room.heard(1, "Compare the solar quotes.");
+    room.hear_out().await;
+    room.heard(2, "Stop that job.");
+    room.hear_out().await;
+    assert!(room.hear_out().await.contains("Stop them in HQ."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_correction_goes_to_the_work_under_way_in_the_persons_own_words() {
+    let mut room = room(&["HAND\nOn it.", "CHANGE\nI'll tell it."]);
+    room.heard(1, "Write to Sam about Friday.");
+    room.hear_out().await;
+    room.heard(2, "Actually make that Thursday.");
+    assert_eq!(room.hear_out().await, "I'll tell it.");
+    room.heard(3, "Scratch that.");
+    room.hear_out().await;
+    room.hear_out().await;
+    let (_, hq, _) = room.end().await;
+    assert_eq!(
+        *hq.changed.lock().unwrap(),
+        [(
+            "job-1".to_string(),
+            "Actually make that Thursday.".to_string()
+        )]
+    );
+    assert_eq!(hq.handed.lock().unwrap().len(), 1);
+    assert_eq!(*hq.stopped.lock().unwrap(), ["job-1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_correction_with_no_work_under_way_is_work_of_its_own() {
+    let mut room = room(&["CHANGE"]);
+    room.heard(1, "Make the meeting Thursday.");
+    assert_eq!(room.hear_out().await, "Okay, I'll pass that on.");
+    room.until(|s| matches!(s, Shown::Handed { .. })).await;
+    let (_, hq, _) = room.end().await;
+    assert_eq!(*hq.handed.lock().unwrap(), ["Make the meeting Thursday."]);
+    assert!(hq.changed.lock().unwrap().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

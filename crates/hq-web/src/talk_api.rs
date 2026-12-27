@@ -23,13 +23,13 @@ use hq_db::chat::StoredMessage;
 use hq_db::chat_snippet;
 use hq_db::talks::{self, Line, Talk};
 use hq_talk::front::Summary;
-use hq_talk::session::{Came, Job, News, Who};
+use hq_talk::session::{Came, Job, News, Stopped, Who};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::WsState;
 use crate::error::ApiError;
-use crate::ws::{Standing, TalkPart, hand_from_talk, standing};
+use crate::ws::{Standing, TalkPart, add_to_handed, hand_from_talk, standing, take_back_handed};
 
 const MOST_LINES: usize = 200;
 const LINE_CHARS: usize = 4_000;
@@ -407,6 +407,96 @@ fn before(talk: &Talk, lines: &[Line]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Change {
+    job: String,
+    line: i64,
+}
+
+/// `POST /api/talk/{id}/change`: gives handed work the correction said in a line of the owner's.
+pub(crate) async fn change_handler(
+    State(state): State<Arc<WsState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(change): Json<Change>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(json!(
+        change_job(&state, &id, &change.job, change.line).await?
+    )))
+}
+
+/// The work a talk calls `job`: the line it was handed over in, and the message it became.
+fn handed_job(state: &WsState, id: &str, job: &str) -> Result<Option<talks::Job>, ApiError> {
+    let jobs = state.db.with_conn(|c| talks::jobs(c, id))?;
+    Ok(jobs.into_iter().find(|j| j.line.to_string() == job))
+}
+
+async fn change_job(state: &Arc<WsState>, id: &str, job: &str, line: i64) -> Result<Job, ApiError> {
+    let talk = going_on(state, id)?;
+    let lines = state.db.with_conn(|c| talks::lines(c, id))?;
+    let Some(at) = lines
+        .iter()
+        .position(|l| l.n == line && l.who == talks::OWNER)
+    else {
+        return Err(ApiError::bad_request("that is not a line of the owner's"));
+    };
+    if let Some(work) = handed_job(state, id, job)? {
+        let part = TalkPart {
+            id: id.to_string(),
+            before: before(&talk, &lines[..at]),
+        };
+        let words = lines[at].text.clone();
+        let added = add_to_handed(state, &work.message_id, words, line, part)
+            .await
+            .map_err(|e| {
+                tracing::warn!("talk: a correction was not passed on: {e:#}");
+                ApiError::Unavailable("HQ could not pass that on".into())
+            })?;
+        if added {
+            return Ok(Job {
+                id: job.to_string(),
+                words: cut(&work.words, JOB_CHARS),
+            });
+        }
+    }
+    // It is over, so what they said is work of its own.
+    hand_line(state, id, line).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Stop {
+    job: String,
+}
+
+/// `POST /api/talk/{id}/stop`: stops work handed over in this talk.
+pub(crate) async fn stop_handler(
+    State(state): State<Arc<WsState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(stop): Json<Stop>,
+) -> Result<impl IntoResponse, ApiError> {
+    let how = stop_job(&state, &id, &stop.job).await?;
+    Ok(Json(json!({ "stopped": how })))
+}
+
+async fn stop_job(state: &Arc<WsState>, id: &str, job: &str) -> Result<Stopped, ApiError> {
+    going_on(state, id)?;
+    let Some(work) = handed_job(state, id, job)? else {
+        return Ok(Stopped::Over);
+    };
+    let how = take_back_handed(state, &work.message_id)
+        .await
+        .map_err(|e| {
+            tracing::warn!("talk: work was not stopped: {e:#}");
+            ApiError::Unavailable("HQ could not stop that".into())
+        })?;
+    // Off the talk, so it is neither told as finished nor listed on the card.
+    if matches!(how, Stopped::Stopped | Stopped::CardLeft) {
+        state.db.with_conn(|c| talks::drop_job(c, id, work.line))?;
+    }
+    Ok(how)
 }
 
 #[derive(Deserialize)]
