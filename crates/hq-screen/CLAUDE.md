@@ -16,6 +16,8 @@ caller without that card, or from a process where `driving()` cannot hold the ow
 - Names: a platform returns `Element`s (`mac_ax.rs`, `phone_ui.rs`, the app's `screen/ScreenTree.kt`); `elements.rs`
   flattens, matches and lists them once for all. A name matches whole, never in part: it is what gets judged before a press.
 - A call not marked `owner` stops when the pointer is not where HQ left it (`takeover.rs`). Only the web routes mark it.
+- `ocr.rs`, `tesseract.rs`: where a screen cannot list names (X11), `run.rs` reads them off its picture with `tesseract` on that computer,
+  after the password windows are blacked out. Those are words, not controls: pressed by clicking, never filled.
 - `private.rs`: password and authenticator apps' windows are blacked out of pictures and closed to input for any call not
   marked `owner`. A desktop platform lists its windows front to back in `Screen::windows`.
 - Phones have their own methods (`screen.phone_look`, `screen.phone_ui`, `screen.phone_act`), so a host too old to know

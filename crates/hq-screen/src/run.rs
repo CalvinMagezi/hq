@@ -7,7 +7,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::action::{self, Action, Button, Key, Modifier, Place};
-use crate::{Display, Element, Fail, Named, Screen, elements, live, picture, private, unlock};
+use crate::{Display, Element, Fail, Named, Screen, elements, live, ocr, picture, private, unlock};
 
 /// Longest copied text sent to the owner.
 const MAX_COPIED_CHARS: usize = 20_000;
@@ -218,8 +218,38 @@ fn ui(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     if !owners(params) {
         private::may_type(&screen.windows()?)?;
     }
-    let (rows, more) = elements::list(&screen.elements(&display)?, &display);
-    Ok(json!({ "display": display.index, "elements": rows, "more": more }))
+    let (all, from_picture) = named(screen, &display, owners(params))?;
+    let (rows, more) = elements::list(&all, &display);
+    let mut out = json!({ "display": display.index, "elements": rows, "more": more });
+    if from_picture {
+        out["from_picture"] = json!(true);
+    }
+    Ok(out)
+}
+
+/// What is on the display by name, and whether it was read off a picture of it: the words, where
+/// the screen cannot say what is what.
+fn named(
+    screen: &mut dyn Screen,
+    display: &Display,
+    owner: bool,
+) -> Result<(Vec<Element>, bool), Fail> {
+    let cannot = match screen.elements(display) {
+        Ok(all) => return Ok((all, false)),
+        Err(fail) if fail.0 == "unsupported" => fail,
+        Err(fail) => return Err(fail),
+    };
+    // Password apps are black in it before it is read.
+    let before = screen.windows()?;
+    let picture = capture(screen, display, owner, &before)?;
+    let Some(read) = screen.read_picture(&picture) else {
+        return Err(cannot);
+    };
+    let (tsv, scale) = read?;
+    Ok((
+        ocr::elements(&tsv, scale, display, picture.dimensions()),
+        true,
+    ))
 }
 
 fn point(display: &Display, at: Place) -> (i32, i32) {
@@ -266,7 +296,7 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
                 true => Ok(()),
                 false => keep_out(screen, &display, action),
             })
-            .and_then(|()| perform(screen, &display, action, &mut held));
+            .and_then(|()| perform(screen, &display, action, &mut held, owner));
         // Always, also after a failure: nothing HQ pressed stays down.
         let released = held.release(screen);
         if let Ok(moved) = &result {
@@ -362,6 +392,7 @@ fn perform(
     display: &Display,
     action: &Action,
     held: &mut Held,
+    owner: bool,
 ) -> Result<Option<(i32, i32)>, Fail> {
     match action {
         Action::Move { at } => {
@@ -418,8 +449,8 @@ fn perform(
             Ok(None)
         }
         Action::Press { what } => {
-            let (index, element) = locate(screen, display, what)?;
-            if screen.press(index, &element)? {
+            let (index, element, from_picture) = locate(screen, display, what, owner)?;
+            if !from_picture && screen.press(index, &element)? {
                 return Ok(None);
             }
             let at = element.middle();
@@ -428,7 +459,16 @@ fn perform(
             Ok(Some(at))
         }
         Action::Fill { what, text } => {
-            let (index, element) = locate(screen, display, what)?;
+            let (index, element, from_picture) = locate(screen, display, what, owner)?;
+            // Words off a picture are not fields: typing over one would replace who knows what.
+            if from_picture {
+                return Err((
+                    "unsupported",
+                    "HQ reads this screen from its picture, so it cannot fill a field by name: \
+                     click into the field and type"
+                        .into(),
+                ));
+            }
             if screen.fill(index, &element, text)? {
                 return Ok(None);
             }
@@ -457,10 +497,11 @@ fn locate(
     screen: &mut dyn Screen,
     display: &Display,
     what: &Named,
-) -> Result<(usize, Element), Fail> {
-    let mut all = screen.elements(display)?;
+    owner: bool,
+) -> Result<(usize, Element, bool), Fail> {
+    let (mut all, from_picture) = named(screen, display, owner)?;
     let at = elements::find(&all, display, what)?;
-    Ok((at, all.swap_remove(at)))
+    Ok((at, all.swap_remove(at), from_picture))
 }
 
 fn click(
