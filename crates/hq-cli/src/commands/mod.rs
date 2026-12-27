@@ -155,6 +155,7 @@ pub mod vault;
 pub mod vault_freshness;
 pub mod vault_health;
 pub mod vault_import;
+pub mod vault_score;
 pub mod verify;
 
 /// A moment on this machine's own clock, the way every command prints one.

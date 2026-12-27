@@ -543,7 +543,7 @@ pub(crate) enum Commands {
     },
 
     // ─── Vault Operations ────────────────────────────────────────────
-    /// Vault operations (list, read, write, export, export-pdf, inventory, import, stats, context)
+    /// Vault operations (list, read, write, export, export-pdf, inventory, import, score, stats, context)
     Vault {
         /// Subcommand: list, tree, read, write, export, export-pdf, inventory, import, stats, context
         #[arg(default_value = "stats")]
