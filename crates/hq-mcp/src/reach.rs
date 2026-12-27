@@ -86,7 +86,8 @@ impl Reach {
         (!names.is_empty()).then(|| {
             format!(
                 "You may use the owner's own tools through HQ: {}. HQ signs in itself: never ask for a key or \
-                 a password. A `_discover` tool lists what its `_call` tool takes.",
+                 a password. A `_discover` tool lists what its `_call` tool takes. Run a `_call` that only \
+                 looks through `hq_read`.",
                 names.join(", ")
             )
         })
