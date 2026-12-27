@@ -25,6 +25,15 @@ pub enum TaskCmd {
         space: Option<String>,
         #[arg(long)]
         initiative: Option<String>,
+        /// Most tasks in one reply
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Tasks to skip: `next_offset` of the reply before
+        #[arg(long)]
+        offset: Option<u32>,
+        /// `created` keeps the order still while you page
+        #[arg(long)]
+        sort: Option<String>,
     },
     /// Show one task by id or display id (JSON)
     Get { id: String },
@@ -148,11 +157,20 @@ fn call_for(
             status,
             space,
             initiative,
+            limit,
+            offset,
+            sort,
         } => {
             let mut a = Map::new();
             put(&mut a, "status", status);
             put(&mut a, "space_id", space);
             put(&mut a, "initiative_id", initiative);
+            put(&mut a, "sort", sort);
+            for (k, n) in [("limit", limit), ("offset", offset)] {
+                if let Some(n) = n {
+                    a.insert(k.into(), json!(n));
+                }
+            }
             ("task_list", Value::Object(a))
         }
         TaskCmd::Get { id } => ("task_get", json!({ "id": id })),
@@ -404,6 +422,9 @@ mod tests {
                 status: None,
                 space: None,
                 initiative: None,
+                limit: None,
+                offset: None,
+                sort: None,
             },
             TaskCmd::Next {
                 actor: "me".into(),
@@ -427,6 +448,23 @@ mod tests {
             let (tool, _) = call_for(&cmd, &mut no_stdin).unwrap();
             assert!(hq_mcp::gateway::tasks_allowlist().contains(&tool), "{tool}");
         }
+    }
+
+    #[test]
+    fn a_list_can_be_read_page_by_page() {
+        let page = TaskCmd::List {
+            status: None,
+            space: None,
+            initiative: None,
+            limit: Some(500),
+            offset: Some(19),
+            sort: Some("created".into()),
+        };
+        let (_, args) = call_for(&page, &mut no_stdin).unwrap();
+        assert_eq!(
+            args,
+            json!({ "limit": 500, "offset": 19, "sort": "created" })
+        );
     }
 
     #[test]

@@ -616,10 +616,12 @@ pub fn decide_bound(
         }
     }
     if checks_words || public {
-        match &limits.words {
-            Err(why) => return ask(why.as_str()),
+        match limits.words.clone().map(|w| w.for_repo(&slug)) {
+            Err(why) => return ask(why),
             Ok(w) if [&headers, &names, &patch].iter().any(|t| w.found_in(t)) => {
-                return ask("it holds a word from your private list");
+                return ask(
+                    "it holds a word from your private list or the wording of one of your tasks",
+                );
             }
             Ok(_) => {}
         }
