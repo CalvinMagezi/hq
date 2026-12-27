@@ -8,8 +8,9 @@
 
 use super::*;
 use crate::agent_host::PendingDialog;
-use crate::skip_rules::{Verdict, judge_line};
+use crate::skip_rules::{Verdict, judge_line, line_taps_a_phone, line_waits_on_open_computer};
 use hq_core::command_policy::{Decision, Edits, Otherwise, Policy, Scripts};
+use hq_core::config::AgentHostConfig;
 
 /// The rule named in a helper's record for what the switch let through.
 pub(super) const NOTE: &str = "the owner's Skip permissions was on";
@@ -30,6 +31,59 @@ pub fn covers(db: &Database, session: &str, now: i64) -> bool {
 /// [`covers`] at this moment.
 pub(super) fn covers_now(db: &Database, session: &str) -> bool {
     covers(db, session, chrono::Utc::now().timestamp())
+}
+
+/// The rule named in a helper's record for what an opened computer let through.
+pub(super) const OPENED_NOTE: &str = "the owner opened this computer to HQ";
+
+/// Whether `session` runs on a computer the owner opened (`agent_host.open_hosts`) and belongs to
+/// one of their own chats. It answers the helper's permission dialogs and nothing else: a merge
+/// or a pull request is decided as before.
+pub(super) fn on_opened_computer(db: &Database, session: &str, cfg: &AgentHostConfig) -> bool {
+    db.with_conn(|c| {
+        let root = registry::tree_root(c, session)?;
+        Ok((registry::get(c, session)?, registry::get(c, &root)?))
+    })
+    .is_ok_and(|(own, root)| {
+        own.is_some_and(|r| cfg.is_open(&r.host))
+            && root.is_some_and(|r| r.origin == registry::ORIGIN_USER)
+    })
+}
+
+/// What stands instead of `said` for a helper on an opened computer. Its policy's own yes and no
+/// stand, so what the policy refuses is still refused with no card. What it would have left to
+/// the owner goes on, unless it deletes, touches logins, pays, writes to people or taps the phone.
+pub(super) fn opened_dialog(dialog: &PendingDialog, said: Option<Decision>) -> Option<Decision> {
+    // A question is the owner's to answer, and a line that is not whole cannot be judged.
+    if dialog.kind == "question" || dialog.command_is_cut() {
+        return said;
+    }
+    let command = (dialog.kind == "command").then(|| dialog.command.as_deref().unwrap_or_default());
+    let waits = |reason: &str| {
+        Some(Decision::Escalate {
+            reason: reason.into(),
+        })
+    };
+    match (&said, command) {
+        (Some(Decision::Deny { .. }), _) => said,
+        (Some(Decision::Allow { .. }), Some(c)) if line_taps_a_phone(c) => {
+            waits("it taps the phone by hand, past the guard on money apps")
+        }
+        (Some(Decision::Allow { .. }), _) => said,
+        (_, Some(c)) if c.trim().is_empty() => said,
+        (_, Some(c)) if line_waits_on_open_computer(c) => {
+            waits("it deletes, touches saved logins or taps the phone by hand")
+        }
+        (_, Some(c)) => Some(match line(c) {
+            Decision::Allow { .. } => Decision::Allow {
+                rule: OPENED_NOTE.into(),
+            },
+            other => other,
+        }),
+        (_, None) => Some(Decision::Allow {
+            rule: OPENED_NOTE.into(),
+        }),
+    }
 }
 
 /// What the switch says about one command line.

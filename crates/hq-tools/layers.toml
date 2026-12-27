@@ -145,6 +145,7 @@ contacts = 19
 context_gateway = 19
 device_actions = 19
 skip_permissions = 19
+open_computers = 19
 finance = 19
 handoff = 19
 team_rollup = 19

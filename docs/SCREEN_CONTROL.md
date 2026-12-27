@@ -82,6 +82,8 @@ so never tap Allow on a question you did not expect.
   `adb -s 127.0.0.1:5555 shell settings put global settings_enable_monitor_phantom_procs false` instead.
 - **It cannot start a phone that is switched off.** A phone whose battery ran out stays off until someone presses the
   power button.
+- **Fewer cards.** You can [open that host to HQ](security/OPEN_COMPUTERS.md), so work on it from your chat stops
+  asking. Read what that reaches first.
 - Not yet tried on a real phone.
 
 ## The phone HQ runs on, with no computer

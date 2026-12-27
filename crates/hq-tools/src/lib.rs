@@ -15,6 +15,7 @@ pub mod lane_gate;
 pub mod lane_pace;
 pub mod lane_quotas;
 pub mod lockbox;
+pub mod open_computers;
 pub mod presence;
 pub mod subagent_runs;
 

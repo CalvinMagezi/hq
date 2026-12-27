@@ -172,6 +172,9 @@ pub fn standing(
     if super::skip_cover::covers_now(db, session) {
         return super::skip_cover::dialog(policy, dialog, said);
     }
+    if super::skip_cover::on_opened_computer(db, session, &super::agent_host_config()) {
+        return super::skip_cover::opened_dialog(dialog, said);
+    }
     said
 }
 

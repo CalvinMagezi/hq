@@ -93,6 +93,8 @@ pub struct Key {
 /// way through from a phone, and the card names the one repository and what it lets HQ do.
 /// `agent_host.unsandboxed.trusted_hosts` (2026-12-25) is the owner's standing yes for a computer
 /// that cannot sandbox at all; its card says so in capitals.
+/// `agent_host.open_hosts` (2026-12-27) is the owner's standing yes for work on a computer of
+/// theirs (`crate::open_computers`); its card says in capitals what stops asking.
 /// `egress.rules` can tighten or loosen who reads a folder, so its card says which way loosens.
 pub const KEYS: &[Key] = &[
     Key {
@@ -219,6 +221,11 @@ pub const KEYS: &[Key] = &[
         path: "agent_host.unsandboxed.trusted_hosts",
         ty: Ty::List(ListKind::Name),
         what: "computers, by their host name, where any session on your HQ connector may start a helper with no sandbox and no card. For a machine that cannot sandbox. Empty: only your own chat can, with a card each time",
+    },
+    Key {
+        path: "agent_host.open_hosts",
+        ty: Ty::List(ListKind::Name),
+        what: "computers, by their host name, that are open to HQ: commands, files, typing, screen steps and helpers from your own chat run there with no card. Payments, messages, deletes outside a project and tapping a phone by hand still ask",
     },
     Key {
         path: "agent_host.publish.merge.on_green",
@@ -576,23 +583,32 @@ pub fn write_key(path: &Path, key: &Key, value: &Value) -> Result<(Value, Value,
     Ok((before, now, done))
 }
 
-const TRUSTED_HOSTS_KEY: &str = "agent_host.unsandboxed.trusted_hosts";
+/// The lists of computers that hold a standing yes: unsandboxed helpers for a connector, and
+/// open to HQ.
+const STANDING_HOST_KEYS: &[&str] = &[
+    "agent_host.unsandboxed.trusted_hosts",
+    "agent_host.open_hosts",
+];
 
-/// Stop everything: empties the list of computers trusted to start unsandboxed helpers with no
-/// card. Returns how many were on it. Nothing is written when it was already empty.
+/// Stop everything: empties both lists of computers that run something with no card. Returns how
+/// many entries were on them. Nothing is written for a list that was already empty.
 pub fn forget_trusted_hosts() -> Result<usize> {
     forget_trusted_hosts_in(&HqConfig::config_file_path())
 }
 
 fn forget_trusted_hosts_in(path: &Path) -> Result<usize> {
-    let Some(key) = key(TRUSTED_HOSTS_KEY) else {
-        bail!("{TRUSTED_HOSTS_KEY} is not a setting HQ knows");
-    };
-    let held = current(path, key.path).as_array().map_or(0, Vec::len);
-    if held > 0 {
-        write_key(path, key, &json!([]))?;
+    let mut forgotten = 0;
+    for name in STANDING_HOST_KEYS {
+        let Some(key) = key(name) else {
+            bail!("{name} is not a setting HQ knows");
+        };
+        let held = current(path, key.path).as_array().map_or(0, Vec::len);
+        if held > 0 {
+            write_key(path, key, &json!([]))?;
+        }
+        forgotten += held;
     }
-    Ok(held)
+    Ok(forgotten)
 }
 
 /// The value in force for a listed key in the real config file, `null` when it cannot be read.
@@ -639,6 +655,14 @@ fn sandbox_warning(key: &Key, rendered: &str) -> Option<&'static str> {
              your HQ connector can start a helper with no sandbox, which can read every file and \
              saved login there and reach any network. Stop everything takes this back, and so does \
              removing the computer from the list.",
+        ),
+        ("agent_host.open_hosts", list) if list != "[]" => Some(
+            "THIS STOPS MOST CARDS FOR EACH COMPUTER LISTED. Commands, files, typing, screen steps \
+             and helpers from your own chat run there without asking, helpers with no sandbox. A \
+             web page or mail that fools HQ could run a command there. On a phone's own Linux that \
+             reaches the whole phone. Payments, messages, deletes outside a project, sending keys \
+             out and tapping the phone by hand still ask, judged from the words of a command, which \
+             a script can hide. Stop everything takes this back, and so does removing the computer.",
         ),
         ("agent_host.publish.merge.on_green", list) if list != "[]" => Some(
             "THIS ALLOWS MERGES WITH NO CARD. In the repositories listed, when HQ's own pipeline's \

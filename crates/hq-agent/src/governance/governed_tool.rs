@@ -1000,6 +1000,13 @@ impl GovernedTool {
             Self::mark_pushed_scanned(tool_name, args);
             return None;
         }
+        // A computer the owner opened (`open_cover.rs`): the yes a card would have got, for a call
+        // of their own chat. Never past a rule that would refuse the call outright.
+        if !held && instead.is_none() && self.on_opened_computer(approval, args) {
+            self.mark_let_through(args);
+            Self::mark_pushed_scanned(tool_name, args);
+            return None;
+        }
         // A command that works inside a project, in one of the owner's work folders, needs no
         // allow: the same shapes, the same marker, and not for a turn with nobody to ask.
         if !held && host_workspace_unasked(tool_name, args, &self.taint) {

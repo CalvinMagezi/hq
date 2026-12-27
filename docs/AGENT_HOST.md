@@ -794,7 +794,8 @@ over with nothing to start it again.
 Without a sandbox program such a computer also needs `--allow-unsandboxed`, and a helper there
 starts only with `sandbox: "none"`: approved in HQ's own chat, or from your connector once you list
 the computer in `agent_host.unsandboxed.trusted_hosts` (see "Starting a helper unsandboxed" in
-`AGENT_SESSIONS.md`).
+`AGENT_SESSIONS.md`). To stop most cards for work there from your own chat as well, open the computer to HQ
+(`security/OPEN_COMPUTERS.md`).
 
 ### Reloading without stopping terminals
 

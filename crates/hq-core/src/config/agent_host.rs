@@ -14,6 +14,17 @@ pub fn is_own_host(host: &str) -> bool {
     host == LOCAL_HOST || host == NATIVE_HOST
 }
 
+impl AgentHostConfig {
+    /// Whether the owner opened `host` to HQ (`open_hosts`). Never HQ's own computer or phone.
+    pub fn is_open(&self, host: &str) -> bool {
+        let host = host.trim();
+        !host.is_empty()
+            && !is_own_host(host)
+            && host != "this-phone"
+            && self.open_hosts.iter().any(|open| open.trim() == host)
+    }
+}
+
 /// Where the owner keeps agent state rule files that replace or add to the
 /// built-in ones (`<id>.toml`, the same format). The host reads them at start, so
 /// a CLI that changes its screens is fixed with a file instead of a release.
@@ -147,6 +158,15 @@ pub struct AgentHostConfig {
     /// itself), so a repository you downloaded elsewhere still asks.
     #[serde(default)]
     pub host_run_work_roots: Vec<String>,
+
+    /// Computers you opened to HQ, by their host name. On one of these, a call from your own chat
+    /// that would have shown a card runs without it, and so do the permission prompts of helpers
+    /// your chat starts there. Payments, messages to other people and tapping a phone by hand
+    /// still ask; from HQ's chat so do deletes outside a project, sending keys out and changes to
+    /// HQ's own security. Empty by default, and `Stop everything` empties it. HQ's own computer
+    /// is never one of them (`hq_tools::open_computers`).
+    #[serde(default)]
+    pub open_hosts: Vec<String>,
 
     /// Instructions (prompts, keys) the driver may send one session before Drive
     /// switches itself off, counted from the last time the user turned Drive on.
@@ -1260,6 +1280,7 @@ impl Default for AgentHostConfig {
             update: Default::default(),
             host_run_unasked_in_work_folders: default_host_run_unasked_in_work_folders(),
             host_run_work_roots: Vec::new(),
+            open_hosts: Vec::new(),
             driver_nudge_budget: default_driver_nudge_budget(),
             driver_no_progress_limit: default_driver_no_progress_limit(),
             driver_key_allowance: default_driver_key_allowance(),
