@@ -640,3 +640,33 @@ fn a_part_of_a_model_is_changed_by_id() {
     assert_eq!(s.pieces.len(), 3);
     assert!((s.bounds.size()[1] - 74.0).abs() < 0.01);
 }
+
+#[test]
+fn a_stool_beside_a_top_with_no_legs_is_standing() {
+    let s = solid(
+        r#"<model><part id="top" w="100" h="10" d="100">
+             <part id="stool" w="20" h="40" d="20" side="left" gap="50" align="floor"/>
+           </part></model>"#,
+    );
+    assert!(floating(&s).is_empty());
+}
+
+#[test]
+fn a_ring_of_a_row_stays_round_the_upright() {
+    let s = solid(
+        r#"<model><part w="100" h="10" d="100">
+             <part w="10" h="10" d="10" side="top" repeat="3" axis="x" ring="4"/>
+           </part></model>"#,
+    );
+    assert!(
+        (s.bounds.size()[1] - 20.0).abs() < 0.01,
+        "{:?}",
+        s.bounds.size()
+    );
+}
+
+#[test]
+fn a_hole_far_outside_a_huge_outline_is_refused() {
+    let written = r#"<model><part shape="extrude" points="-50000,-50000 50000,-49999 0,50000" d="10" holes="16965.501953125,16070.8388671875,1,1"/></model>"#;
+    assert!(parse(written).is_err());
+}

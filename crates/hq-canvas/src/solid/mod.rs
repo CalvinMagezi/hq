@@ -7,6 +7,7 @@ mod raster;
 mod shapes;
 mod sheet;
 
+use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::CanvasError;
@@ -215,9 +216,11 @@ fn path(el: &Element) -> Result<Vec<Vec3>, CanvasError> {
 type Flat = (f32, f32);
 
 fn inside_outline(outline: &[Flat], at: Flat) -> bool {
+    let wide = |p: Flat| (f64::from(p.0), f64::from(p.1));
+    let at = wide(at);
     let mut inside = false;
     for i in 0..outline.len() {
-        let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+        let (a, b) = (wide(outline[i]), wide(outline[(i + 1) % outline.len()]));
         if (a.1 > at.1) != (b.1 > at.1) && at.0 < a.0 + (b.0 - a.0) * (at.1 - a.1) / (b.1 - a.1) {
             inside = !inside;
         }
@@ -558,8 +561,9 @@ fn copies(el: &Element, group: Vec<Piece>, host: &Bounds) -> Result<Vec<Piece>, 
     let ring = count("ring")?;
     if ring > 1 {
         room(&group, ring)?;
-        let about =
-            axis(el.attr("axis").unwrap_or("y")).ok_or_else(|| wrong(el, "`axis` is x, y or z"))?;
+        // With `repeat`, `axis` is the row's, and the ring stays round the upright.
+        let written = el.attr("axis").filter(|_| repeat <= 1).unwrap_or("y");
+        let about = axis(written).ok_or_else(|| wrong(el, "`axis` is x, y or z"))?;
         let mut centre = host.centre();
         centre[about] = 0.0;
         let template = group;
@@ -653,20 +657,19 @@ fn aligned(el: &Element) -> impl Iterator<Item = &str> {
 
 /// Lowers what stands on the floor to the lowest point of the model. It never raises anything.
 fn stand(pieces: &mut [Piece]) {
-    let low = |pieces: &[Piece], keep: &dyn Fn(&Piece) -> bool| {
-        let points = pieces.iter().filter(|p| keep(p));
-        points
-            .flat_map(|p| p.triangles.iter().flatten())
-            .fold(f32::MAX, |low, p| low.min(p[1]))
-    };
-    let floor = low(pieces, &|_| true);
-    let mut groups: Vec<usize> = pieces.iter().filter_map(|p| p.stands).collect();
-    groups.sort_unstable();
-    groups.dedup();
-    for group in groups {
-        let drop = floor - low(pieces, &|p| p.stands == Some(group));
-        for piece in pieces.iter_mut().filter(|p| p.stands == Some(group)) {
-            shift(&mut piece.triangles, [0.0, drop, 0.0]);
+    let mut floor = f32::MAX;
+    let mut lows: BTreeMap<usize, f32> = BTreeMap::new();
+    for piece in pieces.iter() {
+        let low = Bounds::of(&piece.triangles).min[1];
+        floor = floor.min(low);
+        if let Some(group) = piece.stands {
+            let lowest = lows.entry(group).or_insert(low);
+            *lowest = lowest.min(low);
+        }
+    }
+    for piece in pieces {
+        if let Some(low) = piece.stands.and_then(|group| lows.get(&group)) {
+            shift(&mut piece.triangles, [0.0, floor - low, 0.0]);
         }
     }
 }
@@ -711,23 +714,21 @@ pub(crate) fn floating(solid: &Solid) -> Vec<(&str, usize)> {
         .map(|p| Bounds::of(&p.triangles))
         .collect();
     let slack = solid.bounds.size().into_iter().fold(0.0, f32::max) / 1000.0;
-    let mut group = vec![usize::MAX; boxes.len()];
+    // Those not yet in a group, so that a model held together is walked once.
+    let mut loose: Vec<usize> = (0..boxes.len()).collect();
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    for start in 0..boxes.len() {
-        if group[start] != usize::MAX {
-            continue;
-        }
-        group[start] = groups.len();
-        let mut joined = vec![start];
+    while !loose.is_empty() {
+        let mut joined = vec![loose.remove(0)];
         let mut next = 0;
         while next < joined.len() {
             let from = boxes[joined[next]];
-            for (i, other) in boxes.iter().enumerate() {
-                if group[i] == usize::MAX && from.touches(other, slack) {
-                    group[i] = groups.len();
+            loose.retain(|&i| {
+                let held = from.touches(&boxes[i], slack);
+                if held {
                     joined.push(i);
                 }
-            }
+                !held
+            });
             next += 1;
         }
         groups.push(joined);
@@ -738,11 +739,16 @@ pub(crate) fn floating(solid: &Solid) -> Vec<(&str, usize)> {
             .fold(f32::MAX, |low, &i| low.min(boxes[i].min[1]))
     };
     let floor = groups.first().map_or(0.0, |first| low(first));
+    let mut seen = HashSet::new();
     let mut out: Vec<(&str, usize)> = Vec::new();
     for joined in groups.iter().skip(1) {
         let id = solid.pieces[joined[0]].id.as_str();
+        let at = low(joined);
+        // What was stood on the floor may be below the first part's own lowest point.
+        let stood = joined.iter().any(|&i| solid.pieces[i].stands.is_some())
+            && at - solid.bounds.min[1] <= slack;
         // Copies of one part share its id, and one word on it is enough.
-        if (low(joined) - floor).abs() > slack && !out.iter().any(|(seen, _)| *seen == id) {
+        if (at - floor).abs() > slack && !stood && seen.insert(id) {
             out.push((id, joined.len() - 1));
         }
     }
