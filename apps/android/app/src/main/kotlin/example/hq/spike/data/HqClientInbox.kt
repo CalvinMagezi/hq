@@ -91,16 +91,6 @@ suspend fun HqClient.sendSessionKeys(sessionId: String, keys: List<String>) {
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(sessionId, "UTF-8")}/send").post(JSONObject().put("keys", JSONArray(keys)).toString().toRequestBody("application/json".toMediaType())).build()) { }
 }
 
-/** Marks outside-text replies in [threadId] up to [through] as reviewed by the owner; returns how many were cleared. */
-suspend fun HqClient.markThreadReviewed(threadId: String, through: String): Int =
-    send(
-        authed("/api/chat/threads/${java.net.URLEncoder.encode(threadId, "UTF-8")}/reviewed")
-            .post(json(JSONObject().put("through", through)))
-            .build(),
-    ) { text ->
-        JSONObject(text).optInt("reviewed", 0)
-    }
-
 /** The longest a "Not now" waits before HQ asks again, in minutes: the server's own default. */
 const val ASK_SNOOZE_MINUTES = 240
 

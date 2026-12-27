@@ -203,10 +203,6 @@ fun ChatNeeds(
     actions: InboxActions,
     resolved: List<Resolved> = emptyList(),
     threadId: String? = null,
-    through: String? = null,
-    streaming: Boolean = false,
-    onMarkReviewed: (suspend (String, String) -> Unit)? = null,
-    onRefreshThread: () -> Unit = {},
 ) {
     val secrets = secretsOfChat(ui.secrets, threadId)
     val receipts = receiptsOfChat(ui.secretReceipts, threadId)
@@ -216,54 +212,7 @@ fun ChatNeeds(
         for (req in secrets) key(req.requestId) { SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
         for (r in resolved) ResolvedStub(r)
         if (cards.isNotEmpty()) Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
-        for (card in cards) NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = threadId, through = through, streaming = streaming, onMarkReviewed = onMarkReviewed, onRefreshThread = onRefreshThread)
-    }
-}
-
-/** Button shown on a tainted card or the latest tainted HQ reply to call POST /api/chat/threads/{id}/reviewed. */
-@Composable
-fun ReviewedSafeButton(
-    threadId: String,
-    through: String,
-    onMarkReviewed: suspend (String, String) -> Unit,
-    modifier: Modifier = Modifier,
-    streaming: Boolean = false,
-    onRefreshThread: () -> Unit = {},
-) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var busy by remember(threadId) { mutableStateOf(false) }
-    var doneThrough by remember(threadId) { mutableStateOf<String?>(null) }
-    var error by remember(threadId) { mutableStateOf<String?>(null) }
-    val changedMessage = stringResource(R.string.chat_reviewed_changed)
-    if (streaming || through.isBlank() || doneThrough == through) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        example.hq.spike.ui.helpers.OutlineButton(
-            label = stringResource(R.string.chat_reviewed_safe),
-            enabled = !busy,
-        ) {
-            if (busy) return@OutlineButton
-            val tappedThrough = through
-            busy = true
-            error = null
-            scope.launch {
-                try {
-                    onMarkReviewed(threadId, tappedThrough)
-                    doneThrough = tappedThrough
-                } catch (e: example.hq.spike.data.HqUnavailable) {
-                    if (e.status == example.hq.spike.data.HqClient.HTTP_CONFLICT) {
-                        onRefreshThread()
-                        error = changedMessage
-                    } else {
-                        error = e.serverMessage?.ifBlank { null } ?: e.message?.ifBlank { null } ?: "Couldn't mark as reviewed."
-                    }
-                } catch (e: Exception) {
-                    error = e.message?.ifBlank { null } ?: "Couldn't mark as reviewed."
-                } finally {
-                    busy = false
-                }
-            }
-        }
-        error?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
+        for (card in cards) NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = threadId)
     }
 }
 
@@ -356,10 +305,6 @@ internal fun NeedCard(
     onTakeLook: (InboxCard) -> Unit,
     starters: List<SandboxGrantProfile> = emptyList(),
     threadId: String? = null,
-    through: String? = null,
-    streaming: Boolean = false,
-    onMarkReviewed: (suspend (String, String) -> Unit)? = null,
-    onRefreshThread: () -> Unit = {},
 ) {
     HideOverlays()
     val shape = RoundedCornerShape(16.dp)
@@ -391,9 +336,6 @@ internal fun NeedCard(
         } else {
             Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.body, style = HqType.BodySm.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Mts.Ink, maxLines = BODY_LINES, overflow = TextOverflow.Ellipsis)
             ReadFirstNote(card)
-        }
-        if (card.tainted && !streaming && threadId != null && !through.isNullOrBlank() && onMarkReviewed != null) {
-            ReviewedSafeButton(threadId, through, onMarkReviewed, streaming = streaming, onRefreshThread = onRefreshThread)
         }
         (answer as? Answer.Failed)?.let { Text(it.reason, style = HqType.BodySm, color = Mts.Amber) }
         AnswerRow(card, answer, offline, actions, onTakeLook, starters = starters)
