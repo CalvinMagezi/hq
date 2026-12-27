@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <!-- Power cuts (docs/POWER_CUTS.md): the phone that stays at home turns its own hotspot on while home Wi-Fi is gone. Android
+       asks the owner for "Modify system settings" first, and nothing happens until they also turn HQ's switch on. -->
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+  <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions"/>
   <uses-permission android:name="android.permission.CAMERA"/>
   <uses-feature android:name="android.hardware.camera" android:required="false"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -180,6 +184,7 @@
     </receiver>
     <receiver android:name=".edge.EdgeActionReceiver" android:exported="false"/>
     <receiver android:name=".ReminderWakeReceiver" android:exported="false"/>
+    <receiver android:name=".hotspot.PowerCutReceiver" android:exported="false"/>
     <receiver android:name=".watches.WatchArmReceiver" android:exported="false"/>
     <!-- The phone's assistant slot. Only the system can bind the first two (BIND_VOICE_INTERACTION). -->
     <service android:name=".voice.AssistantService" android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION">
