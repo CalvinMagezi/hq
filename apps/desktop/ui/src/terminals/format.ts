@@ -66,11 +66,19 @@ export function dotColor(spaceId: string): string {
   return DOTS[(Number.isFinite(n) ? n : 0) % DOTS.length]
 }
 
-/** What a tab is called: its own name, else the title its pane set, else the shell's name. */
-export function tabLabel(tab: Tab, info: PaneInfo | undefined): string {
+/** A title without the status glyph an agent puts in front of it (Claude Code's `✳` and its braille spinner).
+ * The sidebar and the strip already show the status; the glyph takes room, and a spinning one redraws them. */
+export function cleanTitle(title: string | undefined): string {
+  return (title ?? '').replace(/^\s*[✢✳✶✻✽\u2800-\u28ff]+\s+/u, '').trim()
+}
+
+/** What a tab is called: its own name, else the title its pane set, else the folder its shell moved to
+ * (`floor` is the floor's own folder), else the shell's name. */
+export function tabLabel(tab: Tab, info: PaneInfo | undefined, floor?: string): string {
   if (tab.name) return tab.name
-  const title = info?.title?.trim()
+  const title = cleanTitle(info?.title)
   if (title) return title
+  if (floor && info?.cwd && folderName(info.cwd) !== folderName(floor)) return folderName(info.cwd)
   return 'zsh'
 }
 
@@ -117,10 +125,11 @@ export function agentRows(view: View): AgentRow[] {
   return rows
 }
 
-/** The space's name, and when it holds several agents, what this one is doing. */
+/** The space's name. When it holds several agents, what this one is doing comes first: a narrow sidebar cuts the
+ * end, and the floor's name is the part they share. */
 export function rowLabel(space: string, title: string | undefined, several: boolean): string {
-  const t = title?.trim()
-  return several && t ? `${space} · ${t}` : space
+  const t = cleanTitle(title)
+  return several && t && t !== space ? `${t} · ${space}` : space
 }
 
 export interface Groups {
