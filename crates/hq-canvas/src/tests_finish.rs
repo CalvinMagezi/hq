@@ -180,7 +180,7 @@ fn a_long_link_turns_between_ranks_and_not_through_a_neighbours_words() {
             continue; // an arrowhead
         }
         let numbers: Vec<f32> = d.split(' ').filter_map(|n| n.parse().ok()).collect();
-        let points: Vec<&[f32]> = numbers.chunks_exact(2).collect();
+        let points = numbers.as_chunks::<2>().0;
         for run in points.windows(2) {
             let (from, to) = (run[0], run[1]);
             let level = (from[1] - to[1]).abs() < 0.1;
