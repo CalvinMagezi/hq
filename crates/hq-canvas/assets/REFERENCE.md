@@ -130,6 +130,8 @@ top); `tube dia h wall`; `sphere dia`; `torus dia tube` (lies flat); `lathe poin
 radius,height turned around the upright axis: cups, bowls, knobs, bottles); `extrude points d`
 (a flat outline in x,y pushed `d` deep: brackets, letters, gables; no holes).
 
+The first part takes no placing or copying. Further parts written beside it attach to it.
+
 Placing, against the part it is nested in: `side` = top (default), bottom, left, right, front,
 back or center. `align` = faces to line up (`"left front"`), with `inset` in from them. `gap`
 away from the face (negative sinks in). `offset="x y z"` is a last nudge. `turn="x y z"` turns

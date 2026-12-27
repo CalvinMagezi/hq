@@ -16,6 +16,9 @@ const AMBIENT: f32 = 0.45;
 const CREASE: f32 = 0.82;
 /// How dark the lines around parts and creases are.
 const LINE_SHADE: f32 = 0.45;
+/// The most samples tested for one picture, about two seconds of a phone's core. Real objects use
+/// a small part of it; thousands of large faces stacked on each other stop here.
+const MAX_TESTED: usize = 150_000_000;
 /// Room around the model in its cell, as a share of the cell.
 const MARGIN: f32 = 0.08;
 
@@ -112,11 +115,12 @@ fn shade(n: Vec3) -> f32 {
     AMBIENT + (1.0 - AMBIENT) * lit.max(0.0)
 }
 
-fn fill(buffer: &mut [Sample], w: usize, h: usize, t: &[Vec3; 3], with: Sample) {
+/// Returns how many samples it tested.
+fn fill(buffer: &mut [Sample], w: usize, h: usize, t: &[Vec3; 3], with: Sample) -> usize {
     let [a, b, c] = *t;
     let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     if area.abs() < 1e-6 {
-        return;
+        return 0;
     }
     let low = |v: f32, max: usize| (v.floor().max(0.0) as usize).min(max);
     let high = |v: f32, max: usize| (v.ceil().max(0.0) as usize).min(max);
@@ -146,6 +150,7 @@ fn fill(buffer: &mut [Sample], w: usize, h: usize, t: &[Vec3; 3], with: Sample) 
             }
         }
     }
+    x1.saturating_sub(x0) * y1.saturating_sub(y0)
 }
 
 /// Whether a line is drawn between two neighbouring samples.
@@ -163,6 +168,7 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
     let mut buffer = vec![EMPTY; bw.checked_mul(bh)?];
     let centre = solid.bounds.centre();
     let scale = unit * SAMPLES as f32;
+    let mut left = MAX_TESTED;
     for (i, piece) in solid.pieces.iter().enumerate() {
         for triangle in &piece.triangles {
             let seen = triangle.map(|p| view.apply([0, 1, 2].map(|a| p[a] - centre[a])));
@@ -187,7 +193,9 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
                 normal: n,
                 color,
             };
-            fill(&mut buffer, bw, bh, &on_screen, with);
+            if left > 0 {
+                left = left.saturating_sub(fill(&mut buffer, bw, bh, &on_screen, with));
+            }
         }
     }
 

@@ -85,6 +85,10 @@ fn every_shape_builds_with_its_real_size() {
             r#"shape="extrude" points="0,0 30,0 30,10 10,10 10,40 0,40" d="5""#,
             [30.0, 40.0, 5.0],
         ),
+        (
+            r#"shape="extrude" points="0,0 30,0 30,10 0,10 0,0" d="5""#,
+            [30.0, 10.0, 5.0],
+        ),
         (r#"w="10" h="20" d="30" turn="0 0 90""#, [20.0, 10.0, 30.0]),
     ] {
         let s = solid(&format!("<model><part {attrs}/></model>"));
@@ -99,6 +103,14 @@ fn mistakes_name_the_line_and_the_fix() {
         (r#"<model><part w="1" h="1"/></model>"#, "needs `d`"),
         (r#"<model><part shape="egg"/></model>"#, "no shape `egg`"),
         (r#"<model/>"#, "no <part>"),
+        (
+            r#"<model><part w="1" h="1" d="1" mirror="x"/></model>"#,
+            "takes no `mirror`",
+        ),
+        (
+            r#"<model><part shape="lathe" points="0,0 0,10"/></model>"#,
+            "encloses nothing",
+        ),
         (
             r#"<model><part w="1" h="1" d="1"><part w="1" h="1" d="1" side="up"/></part></model>"#,
             "`side` is",

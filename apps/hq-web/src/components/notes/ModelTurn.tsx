@@ -16,6 +16,7 @@ export function ModelTurn({ path, n }: { path: string; n: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const angle = useRef(START)
   const view = useRef<ReturnType<typeof modelView>>(null)
+  const last = useRef({ x: 0, y: 0 })
   const [failed, setFailed] = useState(false)
 
   const turn = (dYaw: number, dPitch: number) => {
@@ -55,11 +56,15 @@ export function ModelTurn({ path, n }: { path: string; n: number }) {
       tabIndex={0}
       role="img"
       aria-label={t('pages_turn_hint')}
-      onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId)
+        last.current = { x: e.clientX, y: e.clientY }
+      }}
       onPointerMove={(e) => {
         if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
         const perPixel = SWEEP / e.currentTarget.clientWidth
-        turn(e.movementX * perPixel, e.movementY * perPixel)
+        turn((e.clientX - last.current.x) * perPixel, (e.clientY - last.current.y) * perPixel)
+        last.current = { x: e.clientX, y: e.clientY }
       }}
       onKeyDown={(e) => {
         const step = { ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP] }[e.key]

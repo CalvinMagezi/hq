@@ -389,11 +389,25 @@ impl Builder {
 }
 
 /// A model whose parts cannot be built is refused here, with the line, like any other mistake.
-fn check_models(el: &Element) -> Result<(), CanvasError> {
+/// The triangles of all models are counted together, so a canvas cannot use up a phone.
+fn check_models(el: &Element, total: &mut usize) -> Result<(), CanvasError> {
     if el.kind == Kind::Model {
-        return crate::solid::build(el).map(drop);
+        let solid = crate::solid::build(el)?;
+        *total += solid
+            .pieces
+            .iter()
+            .map(|p| p.triangles.len())
+            .sum::<usize>();
+        if *total > crate::solid::MAX_TRIANGLES {
+            return Err(CanvasError::Limit(
+                "the 3D models are too detailed together; split them into two notes".into(),
+            ));
+        }
+        return Ok(());
     }
-    el.children.iter().try_for_each(check_models)
+    el.children
+        .iter()
+        .try_for_each(|child| check_models(child, total))
 }
 
 /// Elements that only make sense inside one parent.
@@ -502,7 +516,7 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
         ));
     }
     b.number(&mut root);
-    check_models(&root)?;
+    check_models(&root, &mut 0)?;
     Ok(Canvas { root })
 }
 

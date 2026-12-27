@@ -151,12 +151,8 @@ fn outline(el: &Element) -> Result<Vec<(f32, f32)>, CanvasError> {
     if flat.len() < 4 || flat.len() % 2 != 0 || flat.len() > MAX_POINTS * 2 {
         return Err(wrong(el, "`points` is pairs like \"0,0 40,0 40,10\""));
     }
-    Ok(flat
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|p| (p[0], p[1]))
-        .collect())
+    let pairs = flat.as_chunks::<2>().0;
+    Ok(pairs.iter().map(|p| (p[0], p[1])).collect())
 }
 
 /// The part's own triangles, centred on the origin, before it is turned or placed.
@@ -220,8 +216,15 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
             }
             revolve(&profile)
         }
-        "extrude" => extrude(&outline(el)?, size(el, "d")?)
-            .ok_or_else(|| wrong(el, "`points` must go round the outline without crossing"))?,
+        "extrude" => {
+            let mut round = outline(el)?;
+            // Closing an outline by writing its first point again is a habit worth allowing.
+            if round.first() == round.last() {
+                round.pop();
+            }
+            extrude(&round, size(el, "d")?)
+                .ok_or_else(|| wrong(el, "`points` must go round the outline without crossing"))?
+        }
         other => {
             return Err(wrong(
                 el,
@@ -232,6 +235,9 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
             ));
         }
     };
+    if triangles.is_empty() {
+        return Err(wrong(el, "encloses nothing; give its `points` some width"));
+    }
     turn(&mut triangles, &numbers(el, "turn")?);
     Ok(triangles)
 }
@@ -414,6 +420,15 @@ pub(crate) fn build(el: &Element) -> Result<Solid, CanvasError> {
     debug_assert_eq!(el.kind, Kind::Model);
     let mut pieces: Vec<Piece> = Vec::new();
     let mut base: Option<Bounds> = None;
+    if let Some(first) = el.children.first() {
+        let placing = [
+            "side", "align", "gap", "inset", "offset", "mirror", "repeat", "ring",
+        ];
+        if let Some(name) = placing.iter().find(|name| first.attr(name).is_some()) {
+            let message = format!("the first part stands on the floor, so it takes no `{name}`");
+            return Err(wrong(first, message));
+        }
+    }
     for child in &el.children {
         let group = part(child, base.as_ref())?;
         base = base.or_else(|| group.first().map(|p| Bounds::of(&p.triangles)));
