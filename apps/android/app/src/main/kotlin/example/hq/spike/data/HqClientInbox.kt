@@ -30,6 +30,7 @@ internal fun inboxList(text: String): HqClient.InboxList {
         if (o.has("needs_you_owner_only")) o.optInt("needs_you_owner_only") else null,
         if (o.has("needs_you_helpers")) o.optInt("needs_you_helpers") else null,
         o.optInt("expired_count", 0),
+        sectioned = o.has("away_count"),
     )
 }
 
@@ -52,6 +53,7 @@ internal fun inboxItem(n: JSONObject): HqClient.InboxItem {
         ask = AskFacts.parse(meta),
         reach = ReachFacts.parse(n.optJSONObject("reach")),
         waiting = WaitingFacts.parse(n.optJSONObject("waiting")),
+        section = n.optStringOrNull("section"),
     )
 }
 

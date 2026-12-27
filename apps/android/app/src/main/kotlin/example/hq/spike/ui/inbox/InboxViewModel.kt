@@ -52,13 +52,8 @@ import example.hq.spike.data.SandboxGrantProfile
 import example.hq.spike.data.sandboxGrantStarters
 import example.hq.spike.data.sandboxGrants
 
-/** The panes of the sheet: Needs you; Activity, whose two views are Updates and Done; and the Tasks and Helpers panes. */
-enum class InboxTab {
-    Needs, Updates, Done, Tasks, Helpers;
-
-    /** Updates and Done are the same tab, Activity, seen two ways. */
-    val inActivity: Boolean get() = this == Updates || this == Done
-}
+/** What the Inbox shows: its first screen ([Needs]), or its history, seen as Updates or as Done. */
+enum class InboxTab { Needs, Updates, Done }
 
 /** Where an answer stands on its card: being sent, or failed with a reason shown above the buttons. */
 sealed interface Answer {
@@ -98,8 +93,8 @@ data class InboxUi(
     val signOutError: String? = null,
     /** HQ's own count of decisions only the owner can make; null from an HQ that does not count them. */
     val ownerOnlyCount: Int? = null,
-    /** The owner chose to see the decisions rather than clear the old helper requests. */
-    val catchUpDismissed: Boolean = false,
+    /** True when this HQ says itself where each item goes. */
+    val sectioned: Boolean = false,
     /** Done rows whose Restore is in flight: the button waits so a second tap cannot repeat it. */
     val restoring: Set<String> = emptySet(),
     /** Shipped starter sets loaded from HQ so sandbox access cards show what a starter includes. */
@@ -121,14 +116,17 @@ data class InboxUi(
     val unreadUpdates: List<InboxCard> get() = ActivityWords.unread(shownUpdates)
     val shownNeeds: List<InboxCard> get() = needs.filter { it.id !in cleared }
     val shownUpdates: List<InboxCard> get() = updates.filter { it.id !in cleared }
-    /** What the bar counts: the requests whose topic the owner has not silenced. */
-    val badge: Int get() = ownerOnlyCount ?: (shownNeeds.count { !it.silenced } + secrets.size)
+    /** What is stopped until the owner acts: the first screen's cards, and what the bar counts. */
+    val mine: List<InboxCard> get() = InboxSections.needs(shownNeeds)
+    /** Still waiting, but never asking for attention: reached from the history. */
+    val alsoWaiting: List<InboxCard> get() = InboxSections.alsoWaiting(shownNeeds)
+    /** The results worth a line under "While you were away"; they go once the owner has seen them. */
+    val away: List<InboxCard> get() = InboxSections.away(shownNeeds, shownUpdates, sectioned)
+    val badge: Int get() = ownerOnlyCount ?: (mine.size + secrets.size)
 
     /** HQ did not answer and nothing was ever read, so an empty Updates or Done tab would read as "nothing happened". */
     val unanswered: Boolean get() = loaded && offline && needs.isEmpty() && updates.isEmpty() && done.isEmpty()
 
-    /** The tab holds the catch-up card: more than a few helper requests, and the owner has not waved it off. */
-    val catchUp: Boolean get() = !catchUpDismissed && NeedsLayout.catchUp(shownNeeds)
 }
 
 /** A voice approval just allowed: [at] is the time it was allowed, [sent] after Keep going has been sent. */
@@ -163,7 +161,6 @@ class InboxActions(
     val onAskSignOut: (InboxCard?) -> Unit = {},
     val onSignOutConfirm: () -> Unit = {},
     val onClearHelpers: () -> Unit = {},
-    val onShowOwner: () -> Unit = {},
     val onRestore: (DoneEntry) -> Unit = {},
     /** A Later row's button: asks HQ to bring the offer back, then [onBroughtBack] takes the person to the chat. */
     val onBringBack: (InboxCard) -> Unit = {},
@@ -217,7 +214,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         onBannerNotNow = { NotifAccess.snooze(getApplication()); refreshBanner() },
         onKeepGoing = ::keepGoing, onAllowedDone = { _state.update { it.copy(allowed = null) } },
         onAskSignOut = { c -> _state.update { it.copy(askSignOut = c, signOutError = null) } }, onSignOutConfirm = ::signOut,
-        onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
+        onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
         onAskAnswer = ::answerAsk, onAskNotNow = ::putOffAsk, onApproveLowRisk = ::approveLowRisk, onFileHandoffs = ::fileHandoffs,
         onSecretFulfill = { id, values -> client.fulfillSecret(id, values) }, onSecretCancel = { id -> client.cancelSecret(id) }, onSecretResolved = ::secretResolved,
@@ -227,7 +224,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // What waited at the last read shows at once; the read below replaces it.
         InboxCache.load(app)?.let { kept ->
-            _state.update { it.copy(needs = inboxLists(kept.items, emptyList()).needs, ownerOnlyCount = kept.needsOwnerOnly) }
+            _state.update { it.copy(needs = inboxLists(kept.items, emptyList()).needs, ownerOnlyCount = kept.needsOwnerOnly, sectioned = kept.sectioned) }
         }
         // The socket says when something waiting moved, so a card shows with its notice. The timer is the fallback: with no
         // socket it reads every beat, with one only once a minute has passed without a read.
@@ -293,7 +290,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             if (frozen || !reads.lands(turn)) return@coroutineScope
             val leaving = queue.pending + answered.ids
             val shown = needs.filter { n -> !leaving.containsAll(n.ids) }
-            _state.update { it.copy(loaded = true, offline = false, needs = shown, updates = waiting.updates.filter { u -> !leaving.containsAll(u.ids) }, details = it.details?.let { d -> shown.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
+            _state.update { it.copy(loaded = true, offline = false, needs = shown, updates = waiting.updates.filter { u -> !leaving.containsAll(u.ids) }, details = it.details?.let { d -> shown.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, sectioned = pending.sectioned, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
             val history = historyRead.await()
             if (frozen) return@coroutineScope
             val starters = if (needs.any { it.kind == CardKind.SandboxGrant }) {

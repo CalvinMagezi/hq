@@ -93,8 +93,6 @@ fun ChatScreen(
     hasNeeds: Boolean = false,
     /** The composer's mic: dictates into the message box from the cursor (the selection's start and end), or opens the page that sets the speech model up. */
     onVoice: (Int, Int) -> Unit = { _, _ -> },
-    /** The "While you were away" card above the conversation, when updates came in unread. */
-    away: @Composable () -> Unit = {},
     /** Calls POST /api/chat/threads/{id}/reviewed from the latest tainted reply. */
     onMarkReviewed: (suspend (String, String) -> Unit)? = null,
     onRefreshThread: () -> Unit = {},
@@ -128,7 +126,6 @@ fun ChatScreen(
             }
             // One circle per helper that runs now; nothing is drawn while none does.
             HelperStoryRow(state.sessions, actions.onOpenSessions, onOpenTeam = actions.onOpenTeam)
-            away()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val topicPage = state.topics.page
                 // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
