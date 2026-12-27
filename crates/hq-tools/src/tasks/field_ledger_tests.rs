@@ -115,9 +115,16 @@ async fn a_long_description_is_kept_clipped_not_whole() {
         .unwrap();
     let id = made["id"].as_str().unwrap().to_string();
     let long = "x".repeat(5_000);
-    w.call("task_update", json!({"id": id, "description": long}))
+    let reply = w
+        .call("task_update", json!({"id": id, "description": long}))
         .await
         .unwrap();
+    // The reply does not send it back, and reading the task still does.
+    assert!(reply.get("description").is_none(), "{reply}");
+    let told = reply["description_left_out"].as_str().unwrap();
+    assert!(told.starts_with("5000 characters"), "{told}");
+    let read = w.call("task_get", json!({"id": id})).await.unwrap();
+    assert_eq!(read["description"].as_str().map(str::len), Some(5_000));
     let history = w.call("task_history", json!({"id": id})).await.unwrap();
     let after = history["changes"][0]["after"].as_str().unwrap();
     assert!(

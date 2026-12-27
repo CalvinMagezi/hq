@@ -323,9 +323,8 @@ impl AppClient {
             );
         }
         format!(
-            "HQ's GitHub App is connected to {} only, so it does not reach {repo}. Install it on {owner} from {}, add {name}, then ask again and the job starts.",
-            record.owner_login,
-            record.install_url()
+            "HQ's GitHub App reaches only {}'s own repositories, so not {repo}. A job on {owner}'s repository runs on a computer that is signed in to GitHub with access to it.",
+            record.owner_login
         )
     }
 

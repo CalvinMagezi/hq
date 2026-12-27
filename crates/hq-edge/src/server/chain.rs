@@ -119,14 +119,16 @@ impl Shared {
                 tracing::debug!(device = &label[..LOG_PREFIX], "it closed without an answer");
                 continue;
             }
+            // Counted before the visitor gets a byte, so whoever reads the figures after an
+            // answer sees it.
+            if Some(device.id) != preferred {
+                inc(&self.stats.failed_over);
+            }
             let written =
                 tokio::time::timeout(self.limits.dial_timeout(), tcp.write_all(&reached.first))
                     .await;
             if !matches!(written, Ok(Ok(()))) {
                 return;
-            }
-            if Some(device.id) != preferred {
-                inc(&self.stats.failed_over);
             }
             let Reached { send, recv, .. } = reached;
             self.carry(tcp, send, recv, &state.public, &label, None)
