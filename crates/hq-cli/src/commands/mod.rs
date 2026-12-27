@@ -4,6 +4,7 @@ pub mod approvals;
 pub mod audit;
 pub mod browser_login;
 pub mod chat;
+pub mod chatgpt;
 pub mod chrome;
 pub mod chrome_bridge;
 pub mod clean;

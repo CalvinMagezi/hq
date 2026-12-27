@@ -361,6 +361,16 @@ fn backend_items(cfg: &HqConfig, items: &mut Vec<EgressItem>) {
                 );
                 items.push(e);
             }
+            BackendKind::ChatgptPlan => {
+                let mut e = item(
+                    "chatgpt-plan",
+                    &format!("ChatGPT plan ({})", b.name),
+                    &["api.openai.com", "auth.openai.com"],
+                    "prompts, through your ChatGPT plan",
+                );
+                e.lite_ok = true;
+                items.push(e);
+            }
             kind => {
                 let endpoint = b.resolved_endpoint();
                 let host = endpoint

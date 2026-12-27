@@ -829,6 +829,53 @@ mod tests {
         assert!(state.active_chat_turns.read().await.is_empty());
     }
 
+    #[tokio::test]
+    async fn a_read_only_ask_into_the_owners_chat_does_not_stop_hqs_own_replies_there() {
+        let state = state();
+        let main = state
+            .db
+            .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+            .unwrap();
+        let (typed, _) = mixed_thread(&state);
+        for thread in [&main, &typed] {
+            state
+                .db
+                .with_conn(|c| {
+                    asks::open(
+                        c,
+                        &asks::NewAsk {
+                            thread: asks::ThreadTarget::Existing(thread),
+                            external_id: None,
+                            scope: "full",
+                            mode: "read_only",
+                            caller: "claude-code",
+                            fingerprint: thread,
+                        },
+                    )
+                })
+                .unwrap();
+            assert!(
+                !state
+                    .db
+                    .with_conn(|c| hq_db::ask_requests::thread_is_read_only_asks(c, thread))
+                    .unwrap()
+            );
+            let started = super::super::start_driver_turn(
+                &state,
+                thread,
+                "p".into(),
+                json!({"session_id": "s"}),
+            )
+            .await;
+            assert_ne!(started, super::super::DriverStart::Refused);
+            state
+                .active_chat_turns
+                .write()
+                .await
+                .remove(thread.as_str());
+        }
+    }
+
     fn mcp_meta(caller: &str) -> serde_json::Value {
         json!({"source": {"kind": "mcp", "caller": caller}})
     }

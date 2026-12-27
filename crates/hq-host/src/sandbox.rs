@@ -231,8 +231,6 @@ pub const VAULT_READONLY_DIRS: &[&str] = &[
 /// The skills folder's spellings, in the order `hq_core::skills_dir` tries them: the
 /// first that exists is the one HQ loads.
 const VAULT_SKILLS_DIRS: &[&str] = &["skills", "Skills", "_skills"];
-/// Beside the config file: its backups start with its name; env files hold keys.
-const ENV_FILE_SUFFIX: &str = ".env";
 /// The env files HQ's own service units load from beside the config
 /// (`deploy/hq.service` and its drop-ins). They are masked whether or not they
 /// exist, so an agent cannot create one for the service to load on its next start.
@@ -282,7 +280,8 @@ impl HqPaths {
             let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
                 continue;
             };
-            for unit_file in UNIT_ENV_FILES.iter().map(|f| dir.join(f)) {
+            let named = UNIT_ENV_FILES.iter().chain(hq_core::config::SIGN_IN_FILES);
+            for unit_file in named.map(|f| dir.join(f)) {
                 if !env_files.contains(&unit_file) {
                     env_files.push(unit_file);
                 }
@@ -294,7 +293,8 @@ impl HqPaths {
             for entry in entries.flatten() {
                 let entry_name = entry.file_name().to_string_lossy().into_owned();
                 let backup = entry_name.starts_with(&name);
-                if (backup || entry_name.ends_with(ENV_FILE_SUFFIX)) && entry.path().is_file() {
+                let secret = hq_core::config::holds_secrets_beside_config(&entry_name);
+                if (backup || secret) && entry.path().is_file() {
                     masked.push(entry.path());
                 }
             }
