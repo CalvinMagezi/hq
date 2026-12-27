@@ -1081,6 +1081,12 @@ impl Cx<'_> {
                 let drawing = diagram::sequence(el, theme, self.findings);
                 self.diagram(drawing, parent)
             }
+            Kind::Model => {
+                let drawing = crate::solid::model(el, theme, self.findings);
+                self.diagram(drawing, parent)
+            }
+            // Drawn by its model; the markup is refused if it is anywhere else.
+            Kind::Part => Block::default(),
         }
     }
 

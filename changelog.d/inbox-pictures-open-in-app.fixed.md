@@ -1,0 +1,1 @@
+**Pictures open inside HQ from the Inbox too.** On Android, a picture attached to an Inbox item, and "Open" on a note exported as a picture, now show full screen with pinch to zoom instead of asking which other app to use.

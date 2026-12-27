@@ -202,9 +202,12 @@ private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): Bloc
     }
 }
 
-/** What sits over the whole shell, bars included: pages, the note sheet and the line at the bottom. */
+/**
+ * What sits over the whole shell, bars included: pages, the note sheet and the line at the bottom. [underPicture] is any
+ * other full page of the shell: it covers the chat's sheets, and a picture opened from it must still cover it.
+ */
 @Composable
-fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String) -> Unit = {}, onOpenInNotes: (String) -> Unit = {}) {
+fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String) -> Unit = {}, underPicture: @Composable () -> Unit = {}, onOpenInNotes: (String) -> Unit = {}) {
     val go = LocalGoTo.current
     val blocks = rememberBlockActions(state, actions)
     val pickers = rememberSystemPickers(actions.onFiles, actions.onNotice)
@@ -252,6 +255,7 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
                 UsedSheet(ReplyUsages.of(m.tools), onOpenNote = { path -> actions.onCloseUsed(); actions.onOpenNote(path) }, onOpenPage = actions.onOpenLink, onClose = actions.onCloseUsed)
             }
         }
+        underPicture()
         (state.page as? Page.Picture)?.let { PicturePage(it.source, actions.onClosePage, actions.onOpenFileOutside) }
         // A page, a sheet or the picker hides the bar, so a notice from here sits at the screen edge, not over the bar.
         val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null || state.topics.groupOpen != null || state.topics.fix != null || state.topics.choice != null

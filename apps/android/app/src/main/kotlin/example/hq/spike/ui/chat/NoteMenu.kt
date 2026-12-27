@@ -44,7 +44,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import example.hq.spike.R
 import example.hq.spike.ui.chat.blocks.Attachment
+import example.hq.spike.ui.chat.blocks.LocalShowPicture
 import example.hq.spike.ui.chat.blocks.NoteText
+import example.hq.spike.ui.chat.blocks.PictureSource
+import example.hq.spike.ui.chat.blocks.Pictures
 import example.hq.spike.ui.chat.blocks.rememberCopier
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
@@ -246,6 +249,7 @@ private fun ReadySheet(state: ExportState.Ready, actions: ExportActions) {
         }
     }
     val kind = Attachment(state.name, "", state.mime, state.size)
+    val show = LocalShowPicture.current
     SheetFrame(actions.onClose, top = null, scrolls = true) {
         Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).background(Mts.Surface200, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { Icon(HqIcons.File, null, Modifier.size(26.dp), tint = Mts.Ink) }
@@ -257,7 +261,7 @@ private fun ReadySheet(state: ExportState.Ready, actions: ExportActions) {
         Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             WideButton(HqIcons.Share, "Share", primary = true) { shareFile(context, state, actions) }
             WideButton(HqIcons.Download, "Save to Files", primary = false) { save.launch(state.name) }
-            Box(Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).clickable(role = Role.Button) { viewFile(context, state, actions) }.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).clickable(role = Role.Button) { if (Pictures.isPicture(state.name)) show(PictureSource.OnPhone(state.file, state.name)) else viewFile(context, state, actions) }.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.notice_action_open), style = HqType.BodySmBold, color = Mts.BrandBlue)
             }
         }

@@ -100,6 +100,8 @@ impl HqTool for VaultWriteNoteTool {
                 "content": { "type": "string", "description": "Markdown content body" },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags", "default": [] },
                 "reason": { "type": "string" },
+                "answers": { "type": "array", "items": { "type": "string" } },
+                "summary": { "type": "string" },
                 "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" }
             },
             "required": ["path", "title", "content"]
@@ -134,11 +136,13 @@ impl HqTool for VaultWriteNoteTool {
         validate_write_path(self.vault.vault_path(), &path)?;
 
         let hq_vault::frontmatter::MergedNote {
-            frontmatter,
+            mut frontmatter,
             title,
             content,
             tags,
         } = hq_vault::frontmatter::merge_leading_frontmatter(title, &content, tags);
+        crate::note_hints::take(&args, &mut frontmatter);
+        let tip = crate::note_hints::tip(&path, &frontmatter, &content);
 
         let note = hq_core::types::Note {
             title: title.clone(),
@@ -197,6 +201,9 @@ impl HqTool for VaultWriteNoteTool {
         let mut result = json!({ "ok": true, "path": path_ret, "abs_path": abs_path.to_string_lossy(), "content_hash": content_hash });
         if !filing.is_empty() {
             result["filing"] = serde_json::to_value(&filing)?;
+        }
+        if let Some(tip) = tip {
+            result["tip"] = json!(tip);
         }
         Ok(with_warnings(result, warnings))
     }
