@@ -17,6 +17,8 @@ pub const LEASE_TOKEN_PREFIX: &str = "hql_";
 pub const END_RELEASED: &str = "released";
 pub const END_EXPIRED: &str = "expired";
 pub const END_SUPERSEDED: &str = "superseded";
+/// The harness recorded on a lease taken and closed in one call, for work already done.
+pub const AFTER_THE_WORK_HARNESS: &str = "claimed-after";
 pub const END_SESSION_ENDED: &str = "session_ended";
 
 /// The `harness` of a row an agent filled in after the fact with its own figure. It is not
@@ -726,6 +728,43 @@ pub fn heartbeat_session(conn: &Connection, harness_session_id: &str) -> Result<
             row_to_lease,
         )
         .map_err(Into::into)
+    })
+}
+
+/// Claims a free task and hands it over in one transaction, for a small job done before anyone
+/// claimed it. A held, complete or archived task is refused as `claim` refuses it. The lease
+/// counts no time: `worked_minutes` is the caller's own figure.
+pub fn claim_after_work(
+    conn: &Connection,
+    task_ref: &str,
+    who: &LeaseIdentity,
+    ttl_secs: i64,
+    status: &str,
+    summary: &str,
+    worked_minutes: Option<i64>,
+) -> Result<Released> {
+    expire_stale_leases(conn, ttl_secs)?;
+    in_write_tx(conn, |conn| {
+        let claimed = claim(conn, task_ref, who, ttl_secs, false)?;
+        let mut done = release(conn, &claimed.token, Some(status), summary, ttl_secs)?;
+        conn.execute(
+            "UPDATE task_work_sessions SET harness = ?1, ended_at = started_at, \
+             last_heartbeat_at = started_at WHERE id = ?2",
+            params![AFTER_THE_WORK_HARNESS, done.session.id],
+        )?;
+        if let Some(minutes) = worked_minutes {
+            record_reported(conn, &done.task.id, &done.session.actor, minutes)?;
+        }
+        add_comment(
+            conn,
+            &done.task.id,
+            &done.session.actor,
+            "Claimed after the work.",
+            None,
+        )?;
+        done.session = lease_by_id(conn, &done.session.id)?
+            .ok_or_else(|| anyhow::anyhow!("lease vanished while releasing"))?;
+        Ok(done)
     })
 }
 

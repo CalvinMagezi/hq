@@ -450,7 +450,7 @@ fn require_block_reason(patch: &t::TaskPatch, previous: &t::Task) -> Result<()> 
 /// The `estimate_minutes` argument: absent is untouched, null clears, a whole number
 /// sets. Anything else (a string, 30.5) is an error, never a silent clear or drop.
 /// `worked_minutes`, within a day, or an error for anything else.
-fn worked_minutes_arg(args: &Value) -> Result<Option<i64>> {
+pub(super) fn worked_minutes_arg(args: &Value) -> Result<Option<i64>> {
     match args.get("worked_minutes") {
         None | Some(Value::Null) => Ok(None),
         Some(v) => match v.as_i64() {
@@ -700,7 +700,6 @@ impl HqTool for TaskUpdateTool {
         let id_for_update = id.clone();
         let hints = ActorHints::from_args(&args, "actor");
         let settings = self.settings.clone();
-        let entering_in_progress = patch.status.as_deref() == Some(t::STATUS_IN_PROGRESS);
         // One transaction: the status and the dependency change commit together
         // or not at all, and "previous" is read under the same write lock.
         let (task, previous, lease_warning, time_warning, queued, peer_review) = self.db.call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
@@ -743,18 +742,20 @@ impl HqTool for TaskUpdateTool {
                     peer_review = true;
                 }
                 require_block_reason(&patch, &previous)?;
-                let started = entering_in_progress && previous.status != t::STATUS_IN_PROGRESS;
+                // Any change of status needs the claim. Reopening finished work does not: it
+                // cannot be claimed until it is open again.
+                let needs_claim = patch.status.as_deref().is_some_and(|s| s != previous.status)
+                    && previous.status != t::STATUS_COMPLETE
+                    && !actor.holds(&previous.id);
                 let mode = if super::tools_lease::must_claim(&scope_args) {
                     settings.require_lease
                 } else {
                     LeaseMode::Off
                 };
-                let lease_warning = lease_policy(
-                    mode,
-                    started,
-                    actor.holds(&previous.id),
-                    &previous.display_id,
-                )?;
+                let lease_warning = lease_policy(mode, needs_claim, || {
+                    let ttl = super::tools_lease::ttl_secs(&settings);
+                    super::tools_claim::claim_first(c, ttl, &previous, &actor.name)
+                })?;
                 let mut task = t::update_task_as(
                     c,
                     &id_for_update,
