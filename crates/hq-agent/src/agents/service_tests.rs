@@ -443,6 +443,25 @@ fn an_explorer_has_only_tools_that_look() {
 }
 
 #[test]
+fn only_a_confined_child_of_a_service_that_asks_for_it_can_check_pages() {
+    let provider: Arc<dyn LlmProvider> = Arc::new(DummyProvider);
+    let config = SessionConfig::default();
+    let root = [std::path::PathBuf::from("/tmp/hq-confined")];
+    let has = |service: AgentService, confined: bool| {
+        service
+            .build_inprocess_tools(&config, &provider, &root, confined, false, false)
+            .iter()
+            .any(|t| t.name() == "web_check")
+    };
+    assert_eq!(
+        has(service_with_fleet().with_page_checks(), true),
+        cfg!(unix)
+    );
+    assert!(!has(service_with_fleet().with_page_checks(), false));
+    assert!(!has(service_with_fleet(), true));
+}
+
+#[test]
 fn confining_a_service_limits_every_child_it_starts() {
     let root = std::path::PathBuf::from("/tmp/hq-confined");
     let service = service_with_fleet().confined_to(Some(root.clone()));

@@ -3,6 +3,10 @@
 //! owner's chat asks. It holds what the pages showed, so it is as private as the account it was made
 //! with: it stays under `~/.hq/browser/runs/<lane>/`, owner only, and is removed after a week. No
 //! request can read it or name a path, only the id of a run that recorded one.
+//!
+//! A **sealed** run is played from answers HQ made itself (`sealed` on `e2e.open`): the files of a
+//! checkout, so that a page can be looked at before it is served anywhere. It gets no login, and the
+//! file is gone once the worker has read it.
 
 use super::{Failure, HQ, Lanes, now, short};
 use serde_json::{Map, Value, json};
@@ -10,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 /// The answers, as the engine writes them.
 const TAPE: &str = "tape.jsonl";
+/// The answers of a sealed run, until its worker has read them.
+const SEALED: &str = "sealed.jsonl";
 /// What HQ needs to say which run a recording is of.
 const ABOUT: &str = "tape.json";
 const KEEP_SECS: u64 = 7 * 24 * 60 * 60;
@@ -19,6 +25,8 @@ pub(super) enum Tape {
     Record,
     /// Plays the one this run made.
     Play(String),
+    /// Plays answers HQ made, one JSON line each.
+    Sealed(String),
 }
 
 impl Tape {
@@ -26,6 +34,22 @@ impl Tape {
     pub(super) fn asked(p: &Value, engine: &str, holder: &str) -> Result<Option<Tape>, Failure> {
         let record = p["record"] == json!(true);
         let play = p["play"].as_str().unwrap_or("");
+        if let Some(answers) = p["sealed"].as_str() {
+            if record || !play.is_empty() {
+                return Err(("unsupported", "a sealed run records nothing".into()));
+            }
+            if engine != "ekyuma" {
+                return Err(("unsupported", "a sealed run needs the ekyuma engine".into()));
+            }
+            if holder != HQ {
+                return Err(("unsupported", "a sealed run is HQ's own".into()));
+            }
+            // Pages nobody served must never be where a saved login is typed.
+            if p["profiles"].as_array().is_some_and(|all| !all.is_empty()) {
+                return Err(("unsupported", "a sealed run takes no login".into()));
+            }
+            return Ok(Some(Tape::Sealed(answers.to_string())));
+        }
         let tape = match (record, play) {
             (false, "") => return Ok(None),
             (true, "") => Tape::Record,
@@ -49,6 +73,16 @@ impl Tape {
         }
         Ok(Some(tape))
     }
+}
+
+/// A file only the owner can read.
+fn private_file(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(file)?.write_all(text.as_bytes())
 }
 
 /// A folder only the owner can enter.
@@ -93,8 +127,26 @@ impl Lanes {
                 }
                 ("--replay", file)
             }
+            Some(Tape::Sealed(answers)) => {
+                let dir = self.run_dir(id);
+                let file = dir.join(SEALED);
+                private_dir(&dir)
+                    .and_then(|()| private_file(&file, answers))
+                    .map_err(|e| {
+                        (
+                            "spawn_failed",
+                            format!("could not set up the sealed run: {e}"),
+                        )
+                    })?;
+                ("--replay", file)
+            }
         };
         Ok(vec![flag.into(), file.to_string_lossy().into_owned()])
+    }
+
+    /// Removes a sealed run's answers: the worker holds them in memory from its first word on.
+    pub(super) fn unseal(&self, id: &str) {
+        let _ = std::fs::remove_file(self.run_dir(id).join(SEALED));
     }
 
     /// Notes what a recording is of, once its lane has started.

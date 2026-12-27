@@ -40,6 +40,23 @@ page built by its own scripts needs `scripts: true`. `test_browser`, for helpers
 still tests on your computers only. One thing differs from a computer: a lane is a process of the HQ
 app, so it can read the files the app can read if a flaw in the engine let a page take it over.
 
+## HQ's own coder looks at its pages (`web_check`)
+
+The coder HQ runs itself (`harness: "hq-edge"`), on a phone as anywhere else, can open a page from its
+checkout and try it before it publishes: fill a field, press a button, say what should be on screen,
+and hear about script errors and broken requests. Steps use the words of Ekyuma's check files
+(`click`, `fill`, `expect_text`, `expect_no_problems` and so on).
+
+The lane is sealed. The checkout's files are handed to the engine as the answers to its requests, so
+there is no server, no open port, no name lookup and no network, and no saved login can be named. It
+cannot reach anything the coder could not already read, so it asks you nothing. It is a tool of that
+coder only: chat, helpers and outside agents use `e2e` and `test_browser`.
+
+It works for pages that run as they are in the repository. A page that needs a build step (JSX,
+TypeScript, Sass) cannot be tried this way, and neither can a server's side of a form or an API. A
+file asked for with a query is found only when the query is written in the site's files. Code:
+`crates/hq-tools/src/e2e/checkout/`.
+
 ## Journeys: a tester that acts like a person
 
 A plain test checks the steps somebody already thought of. A journey gives the tester a goal and lets

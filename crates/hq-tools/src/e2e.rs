@@ -33,6 +33,7 @@ use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
 pub mod answers;
+pub mod checkout;
 mod here;
 mod journey;
 mod outside;

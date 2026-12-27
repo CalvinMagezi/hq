@@ -32,6 +32,12 @@ impl AgentCoder {
     }
 }
 
+/// How the child is told to try a page it changed.
+const PAGES: &str = "If you change a page that works as it is in the repository (HTML, CSS and \
+     JavaScript with no build step), try it with `web_check` before you finish: give it the site's \
+     folder as `root` and steps that use what you changed, and say in your report what passed. A \
+     page that needs a build cannot be tried here: say so rather than claiming it works.\n";
+
 /// What the child is told. The failing step's lines and the owner's notes are the only context
 /// beyond the task: nothing else of the CI log reaches it.
 pub(crate) fn brief(run: &CoderRun) -> String {
@@ -39,8 +45,8 @@ pub(crate) fn brief(run: &CoderRun) -> String {
         "Work only inside {path}. It is a snapshot of {source}, already checked out. It has no .git \
          folder, so do not try to verify the branch or the commit. Do not run commands and do not \
          use a shell. Do not touch .github/.\n\
-         Nothing can be run here, and that is normal: make the change and write its tests by \
-         reading the code. HQ publishes it as a pull request and CI runs the tests, so a request \
+         Nothing can be built or run here but the pages themselves, and that is normal: make the \
+         change and write its tests by reading the code. HQ publishes it as a pull request and CI runs the tests, so a request \
          to run tests, commit or push is HQ's step, not a reason to stop. Reply \
          `local_build_needed: <reason>` only when you cannot write the change at all without \
          running something, such as a code generator, a device or a native toolchain.\n\
@@ -51,6 +57,9 @@ pub(crate) fn brief(run: &CoderRun) -> String {
         path = run.checkout.display(),
         source = run.source
     );
+    if cfg!(unix) {
+        text.push_str(PAGES);
+    }
     if let Some(report) = &run.syntax {
         text.push_str(
             "\nYour change was NOT pushed: a syntax check found files that do not parse. \
@@ -167,6 +176,7 @@ fn service(config: &HqConfig, db: &Arc<Database>, checkout: &Path) -> Result<Age
         Duration::from_secs(config.collaboration.subagent_timeout_secs),
     )
     .confined_to(Some(checkout.to_path_buf()))
+    .with_page_checks()
     .with_db(Some(db.clone())))
 }
 
@@ -299,6 +309,7 @@ mod tests {
         assert_eq!(text.matches(UNTRUSTED_CLOSE).count(), 1);
         assert!(!brief(&run()).contains("was NOT pushed"));
         assert!(text.contains("document_outline") && text.contains("read_symbol"));
+        assert_eq!(text.contains("web_check"), cfg!(unix));
     }
 
     #[test]
