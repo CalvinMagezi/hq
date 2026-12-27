@@ -5,29 +5,39 @@ use anyhow::Result;
 use chrono::{Duration, Utc};
 use rusqlite::{Connection, params};
 
-/// URLs kept per thread; the oldest go first.
-pub const MAX_PER_THREAD: usize = 2000;
+/// URLs kept per thread; the oldest go first. There is one long chat, and one page of a shop can
+/// link to hundreds.
+pub const MAX_PER_THREAD: usize = 10_000;
 /// Days a seen URL lasts.
 pub const EXPIRY_DAYS: i64 = 7;
 
-/// Every unexpired URL the thread saw.
+/// Every unexpired URL the thread saw, the oldest first.
 pub fn load(conn: &Connection, thread_id: &str) -> Result<Vec<String>> {
     let floor = (Utc::now() - Duration::days(EXPIRY_DAYS)).to_rfc3339();
     let urls = conn
-        .prepare("SELECT url FROM thread_seen_urls WHERE thread_id = ?1 AND seen_at >= ?2")?
+        .prepare(
+            "SELECT url FROM thread_seen_urls WHERE thread_id = ?1 AND seen_at >= ?2
+             ORDER BY seen_at, rowid",
+        )?
         .query_map(params![thread_id, floor], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
     Ok(urls)
 }
 
-/// Records `urls` for the thread, drops expired rows and keeps the newest [`MAX_PER_THREAD`].
+/// Records `urls` for the thread as seen now, drops expired rows and keeps the newest [`MAX_PER_THREAD`].
 pub fn add(conn: &Connection, thread_id: &str, urls: &[String]) -> Result<()> {
     let now = Utc::now().to_rfc3339();
+    // One write for the whole page, unless the caller has one open.
+    let all = conn
+        .is_autocommit()
+        .then(|| conn.unchecked_transaction())
+        .transpose()?;
     for url in urls {
-        conn.execute(
-            "INSERT OR IGNORE INTO thread_seen_urls (thread_id, url, seen_at) VALUES (?1, ?2, ?3)",
-            params![thread_id, url, now],
-        )?;
+        conn.prepare_cached(
+            "INSERT INTO thread_seen_urls (thread_id, url, seen_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(thread_id, url) DO UPDATE SET seen_at = excluded.seen_at",
+        )?
+        .execute(params![thread_id, url, now])?;
     }
     let floor = (Utc::now() - Duration::days(EXPIRY_DAYS)).to_rfc3339();
     conn.execute(
@@ -35,11 +45,14 @@ pub fn add(conn: &Connection, thread_id: &str, urls: &[String]) -> Result<()> {
         params![floor],
     )?;
     conn.execute(
-        "DELETE FROM thread_seen_urls WHERE thread_id = ?1 AND rowid NOT IN (
+        "DELETE FROM thread_seen_urls WHERE rowid IN (
              SELECT rowid FROM thread_seen_urls WHERE thread_id = ?1
-             ORDER BY seen_at DESC, rowid DESC LIMIT ?2)",
+             ORDER BY seen_at DESC, rowid DESC LIMIT -1 OFFSET ?2)",
         params![thread_id, MAX_PER_THREAD as i64],
     )?;
+    if let Some(all) = all {
+        all.commit()?;
+    }
     Ok(())
 }
 
@@ -80,5 +93,14 @@ mod tests {
             .collect();
         add(&conn, "a", &urls).unwrap();
         assert_eq!(load(&conn, "a").unwrap().len(), MAX_PER_THREAD);
+        // A full list still takes a new address, and one seen again is not the oldest.
+        add(&conn, "a", &["https://x.example/5".into()]).unwrap();
+        add(&conn, "a", &["https://new.example/".into()]).unwrap();
+        let kept = load(&conn, "a").unwrap();
+        assert_eq!(kept.len(), MAX_PER_THREAD);
+        assert_eq!(
+            kept[MAX_PER_THREAD - 2..],
+            ["https://x.example/5", "https://new.example/"]
+        );
     }
 }

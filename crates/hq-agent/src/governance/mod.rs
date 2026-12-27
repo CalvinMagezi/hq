@@ -36,6 +36,7 @@ mod batch;
 mod bypass_corpus_tests;
 mod card_close;
 mod charter_cover;
+mod composed;
 mod egress;
 mod everyday_cover;
 mod fleet_s1;

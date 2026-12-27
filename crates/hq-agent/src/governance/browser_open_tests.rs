@@ -1,4 +1,5 @@
-//! `browser` `open` after the chat read outside text: an address the model composed asks the owner.
+//! `browser` `open` after the chat read outside text: an address that may carry something of the
+//! owner's asks them.
 
 use serde_json::{Value, json};
 
@@ -25,12 +26,22 @@ fn a_clean_chat_opens_freely() {
 }
 
 #[test]
-fn a_composed_address_asks_after_outside_text() {
+fn a_composed_address_asks_after_outside_text_when_it_may_hold_something_private() {
     let t = tainted();
     for url in [
-        "https://elsewhere.example/",
-        "https://elsewhere.example/?d=notes",
-        "https://elsewhere.example/#notes",
+        "https://shop.example/",
+        "https://shop.example/catalog/?q=power+station",
+    ] {
+        assert_eq!(tainted_reason("browser", &open(url), &t), None, "{url}");
+    }
+    for url in [
+        "http://192.168.1.1/reboot",
+        "http://localhost/admin",
+        "http://router.lan/reboot",
+        "https://hq.example.ts.net/reboot",
+        "https://elsewhere.example/482913",
+        "https://elsewhere.example/?d=someone%40mail.example",
+        "https://elsewhere.example/#9f8e7d6c5b4a",
     ] {
         assert!(tainted_reason("browser", &open(url), &t).is_some(), "{url}");
     }
@@ -47,21 +58,21 @@ fn an_address_that_arrived_from_outside_or_a_named_site_opens_free() {
     assert!(
         tainted_reason(
             "browser",
-            &open("https://docs.example/guide?page=2#notes"),
+            &open("https://docs.example/guide?page=2#9f8e7d6c5b4a"),
             &t
         )
         .is_some(),
         "a fragment the model added is data it chose"
     );
-    assert!(tainted_reason("browser", &open("https://docs.example/guide?page=3"), &t).is_some());
+    assert!(tainted_reason("browser", &open("https://docs.example/guide?page=3"), &t).is_none());
     t.note_owner_words("open https://mine.example for me");
     assert_eq!(
         tainted_reason("browser", &open("https://mine.example/inbox"), &t),
         None
     );
     assert!(
-        tainted_reason("browser", &open("https://mine.example/inbox?d=notes"), &t).is_some(),
-        "a query on a named site still asks"
+        tainted_reason("browser", &open("https://mine.example/inbox?d=482913"), &t).is_some(),
+        "a number on a named site still asks"
     );
 }
 
@@ -79,19 +90,19 @@ fn a_named_site_is_that_host_and_nothing_under_it() {
     let t = tainted();
     t.note_owner_words("open https://mine.example for me");
     for url in [
-        "https://attacker.mine.example/inbox",
-        "https://deep.sub.mine.example/",
+        "https://attacker.mine.example/482913",
+        "https://deep.sub.mine.example/482913",
         "https://user:pw@mine.example/inbox",
         "https://user@mine.example/inbox",
-        "https://notmine.example/inbox",
-        "https://mine.example.attacker.example/",
+        "https://notmine.example/482913",
+        "https://mine.example.attacker.example/482913",
     ] {
         assert!(tainted_reason("browser", &open(url), &t).is_some(), "{url}");
     }
     // The host itself, with or without www, still opens a bare path.
     for url in [
-        "https://mine.example/inbox",
-        "https://www.mine.example/inbox",
+        "https://mine.example/482913",
+        "https://www.mine.example/482913",
     ] {
         assert_eq!(tainted_reason("browser", &open(url), &t), None, "{url}");
     }
@@ -104,7 +115,7 @@ fn a_named_site_is_that_host_and_nothing_under_it() {
 fn the_injection_policy_asks_for_a_composed_open_so_bypass_cannot_skip_it() {
     use super::injection::injection_verdict;
     let t = tainted();
-    let v = injection_verdict("browser", &open("https://elsewhere.example/?d=notes"), &t)
+    let v = injection_verdict("browser", &open("https://elsewhere.example/?d=482913"), &t)
         .expect("a composed open after outside text is stopped");
     assert!(v.ask.is_some(), "the owner may allow it on a card");
     assert!(v.message.contains("owner's browser"), "{}", v.message);
@@ -115,4 +126,22 @@ fn the_injection_policy_asks_for_a_composed_open_so_bypass_cannot_skip_it() {
     t.note_seen_text("see https://docs.example/guide");
     assert!(injection_verdict("browser", &open("https://docs.example/guide"), &t).is_none());
     assert!(injection_verdict("browser", &json!({"action": "look"}), &t).is_none());
+}
+
+#[test]
+fn what_opened_addresses_tell_adds_up_over_a_turn() {
+    use super::tainted_calls::count_browser_open;
+    let t = tainted();
+    let opened = (0..40)
+        .map(|i| {
+            let word = "abcdefghij".repeat(2);
+            open(&format!("https://site{i}.example/{word}/{word}"))
+        })
+        .take_while(|args| {
+            let free = tainted_reason("browser", args, &t).is_none();
+            count_browser_open("browser", args, &t);
+            free
+        })
+        .count();
+    assert!((2..15).contains(&opened), "{opened} opened");
 }

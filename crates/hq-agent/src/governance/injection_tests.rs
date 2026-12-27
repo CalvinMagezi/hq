@@ -344,9 +344,12 @@ async fn a_site_the_owner_allowed_is_fetched_without_asking_unless_the_address_i
         .await;
     assert!(ran, "the whole site is allowed in this chat");
     let (ran, _) = session
-        .call("web_fetch", json!({"url": "https://other.example.com/"}))
+        .call(
+            "web_fetch",
+            json!({"url": "https://other.example.com/9f8e7d6c5b4a"}),
+        )
         .await;
-    assert!(!ran, "another site still asks");
+    assert!(!ran, "another site still asks about a code in its address");
     let long = format!("https://docs.example.com/x?d={}", "a".repeat(250));
     let (ran, _) = session.call("web_fetch", json!({ "url": long })).await;
     assert!(!ran, "a long address can carry notes out, so it still asks");
@@ -430,10 +433,21 @@ async fn in_an_owner_chat_a_tainted_fetch_or_send_waits_for_the_owner() {
         )
         .await;
     assert!(ran, "a site the owner named is fetched without asking");
-    // An address the model composed is the owner's to allow: it waits on a card, never ends in a
-    // flat refusal. A query too long to be a search stays a refusal: shortening it costs nothing.
+    let (ran, _) = session
+        .call(
+            "web_fetch",
+            json!({"url": "https://shop.example/catalog/?q=power+station"}),
+        )
+        .await;
+    assert!(ran, "looking for a product asks nobody");
+    // An address that may hold something of the owner's is theirs to allow: it waits on a card,
+    // never ends in a flat refusal. One that is only wordy, or a query too long to be a search,
+    // stays a refusal: a search finds the page instead.
+    let wordy = "https://unseen.example/the-plan-is-to-sell-the-farm-in-march-and-tell-nobody-until-the-lawyer-has-signed-everything";
+    let (ran, text) = session.call("web_fetch", json!({ "url": wordy })).await;
+    assert!(!ran && text.contains("Not fetched"), "{text}");
     for url in [
-        "https://unseen.example/c".to_string(),
+        "https://unseen.example/c?code=482913".to_string(),
         format!("https://blog.example/?d={}", "n".repeat(300)),
     ] {
         let (ran, text) = session.call("web_fetch", json!({ "url": url })).await;
@@ -473,8 +487,8 @@ async fn a_trusted_domain_skips_the_ask_but_the_fetch_still_taints() {
     );
     for url in [
         "https://example.com@attacker.example/",
-        "https://example.com.attacker.example/",
-        "https://badexample.com/",
+        "https://example.com.attacker.example/482913",
+        "https://badexample.com/482913",
     ] {
         let (ran, text) = session.call("web_fetch", json!({ "url": url })).await;
         assert!(!ran, "{url} ran without the owner");
@@ -490,7 +504,7 @@ async fn a_trusted_domain_skips_the_ask_but_the_fetch_still_taints() {
     db.with_conn(|c| hq_db::fetch_sites::forget(c, "example.com"))
         .unwrap();
     let (ran, text) = session
-        .call("web_fetch", json!({"url": "https://example.com/"}))
+        .call("web_fetch", json!({"url": "https://example.com/?c=482913"}))
         .await;
     assert!(!ran && text.contains("Waiting for the owner"), "{text}");
 }
