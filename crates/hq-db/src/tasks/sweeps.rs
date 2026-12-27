@@ -149,12 +149,16 @@ pub fn tasks_in_scope(
     scope: &SweepScope,
     cfg: &hq_core::config::VerificationConfig,
 ) -> Result<Vec<(Task, u8, i64)>> {
-    let mut stmt = conn.prepare(
+    // A parent HQ put in review has nothing to judge; it is swept only when named.
+    let named = matches!(scope, SweepScope::Tasks { .. });
+    let mut stmt = conn.prepare(concat!(
         "SELECT t.id FROM tasks t WHERE t.status = 'ready_for_review' AND t.archived_at IS NULL \
-         ORDER BY t.created_at, t.id",
-    )?;
+         AND (?1 OR NOT ",
+        quiet_review_sql!(),
+        ") ORDER BY t.created_at, t.id"
+    ))?;
     let ids: Vec<String> = stmt
-        .query_map([], |r| r.get(0))?
+        .query_map(params![named], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let wanted: Option<std::collections::HashSet<String>> = match scope {
         SweepScope::Tasks { ids } => {

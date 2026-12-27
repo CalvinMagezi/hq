@@ -111,7 +111,8 @@ nullable columns on `tasks` (`parent_task_id`, `start_date`) and a
   to in progress when a sub-task is first started, and to ready for review when the last one is
   handed over or completed. A parent in review by that move goes back to in progress when a
   sub-task is reopened or started. That review is left to the owner: the verifier skips it, since
-  a parent has nothing of its own to inspect. A parent that is set aside, archived, blocked,
+  a parent has nothing of its own to inspect. It is not counted as waiting for a check, listed
+  as waiting on the owner or swept. A parent that is set aside, archived, blocked,
   complete or claimed is not moved. While a sub-task has work in it, the parent is not claimed
   and `task_next` does not offer it.
 - **Dependencies** are finish-to-start and soft. Cycles and self-links are

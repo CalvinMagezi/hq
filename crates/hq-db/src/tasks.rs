@@ -568,6 +568,7 @@ pub use related::*;
 pub use reverify::*;
 pub use rework::*;
 pub use rollout::*;
+pub(crate) use rollup::quiet_review_sql;
 pub use rollup::*;
 use rows::*;
 pub use rows::{list_task_events, validate_date};

@@ -15,6 +15,19 @@ const OWNER_DECIDES: &str = "a parent moved by HQ from its sub-tasks: nothing of
 /// Sub-tasks named in a refusal.
 const NAMED_IN_REFUSAL: usize = 3;
 
+/// The SQL test for a parent HQ itself put in review, over a `tasks t` row. Its sub-tasks were
+/// the work, so it is not counted, listed or swept as something waiting for a check.
+macro_rules! quiet_review_sql {
+    () => {
+        "(t.status = 'ready_for_review' \
+          AND EXISTS (SELECT 1 FROM tasks k WHERE k.parent_task_id = t.id) \
+          AND COALESCE((SELECT e.actor FROM task_events e WHERE e.task_id = t.id \
+                        AND e.to_status IS NOT NULL ORDER BY e.id DESC LIMIT 1), '') \
+              IN ('hq-rollup', 'hq-stale-pass'))"
+    };
+}
+pub(crate) use quiet_review_sql;
+
 /// Handed over or done: no work of the sub-task's own is left.
 fn is_finished(status: &str) -> bool {
     status == STATUS_READY_FOR_REVIEW || status == STATUS_COMPLETE

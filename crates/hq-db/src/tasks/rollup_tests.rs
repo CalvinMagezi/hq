@@ -65,6 +65,25 @@ fn a_parent_starts_with_its_first_claim_and_goes_to_review_after_its_last_hand_o
             let shed = get_task(c, "shed")?.unwrap();
             assert_eq!(shed.status, STATUS_READY_FOR_REVIEW);
             assert!(is_skipped(c, "shed")?, "left to the owner, not bounced");
+
+            // It adds nothing to what waits for the owner: the two sub-tasks do, it does not.
+            assert_eq!(review_queue(c)?.waiting, 2);
+            c.execute(
+                "INSERT INTO task_assignees (task_id, assignee) VALUES ('shed', 'owner')",
+                [],
+            )?;
+            assert!(waiting_on_owner(c, 10)?.is_empty());
+            let cfg = hq_core::config::VerificationConfig::default();
+            let swept = tasks_in_scope(c, &SweepScope::All, &cfg)?;
+            assert!(
+                swept.iter().all(|(t, _, _)| t.id != "shed"),
+                "{}",
+                swept.len()
+            );
+            let named = SweepScope::Tasks {
+                ids: vec!["shed".into()],
+            };
+            assert_eq!(tasks_in_scope(c, &named, &cfg)?.len(), 1);
             Ok(())
         })
         .unwrap();
