@@ -93,6 +93,7 @@ pub(super) fn check(
     gh: Option<&Path>,
     words: Words,
 ) -> Result<(), WorktreeError> {
+    let words = words.map(|w| w.for_repo(slug));
     let mut mailbox = None;
     for commit in commits {
         let who = git(path, &["log", "-1", "--format=%ae%n%ce", commit])?;
@@ -122,7 +123,7 @@ pub(super) fn check(
     let no = |what: String| {
         refuse(format!(
             "{slug} is public and {what} holds a word from the owner's private list (a person, a \
-             company, this machine). Take it out of every commit"
+             company, this machine) or the wording of one of their tasks. Take it out of every commit"
         ))
     };
     if let Some((what, _)) = texts.iter().find(|(_, t)| words.found_in(t)) {

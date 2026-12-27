@@ -1,0 +1,1 @@
+**HQ can keep the wording of your other projects' tasks out of a public repository.** Once you run `scripts/task-words.py write`, the git hooks and HQ's own pushes refuse five words in a row from the title of a task about another project. `hq task list` can now be read page by page with `--limit`, `--offset` and `--sort`.

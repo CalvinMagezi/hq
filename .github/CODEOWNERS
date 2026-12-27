@@ -6,6 +6,7 @@
 /scripts/personal-data-baseline.txt @CalvinMagezi
 /scripts/secret-shapes.txt @CalvinMagezi
 /scripts/photo-metadata.py @CalvinMagezi
+/scripts/task-words.py @CalvinMagezi
 /scripts/git-hook.sh @CalvinMagezi
 /scripts/pre-push @CalvinMagezi
 /scripts/commit-msg @CalvinMagezi

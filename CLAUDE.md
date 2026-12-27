@@ -12,12 +12,12 @@ Data lives in `.vault/` (a markdown vault, gitignored).
 ## Working agreements
 
 Treat every change as something a stranger will clone and run. Make no
-assumptions about a specific machine, a specific person's paths, or private
-services being available. Config needs sane generic defaults; anything
-instance-specific (personal API endpoints, a particular deploy target) belongs
-behind an explicit opt-in, never a hardcoded default. Never put real hostnames,
-tokens, chat ids or personal names in code, docs, tests or fixtures; use
-placeholders (`example.com`, `hq.example.ts.net`, `<owner>/<repo>`).
+assumptions about a specific machine, a person's paths, or private services.
+Config needs sane generic defaults; anything instance-specific belongs behind an
+explicit opt-in. Never put real hostnames, tokens, chat ids or personal names in
+code, docs, tests or fixtures; use placeholders (`example.com`, `<owner>/<repo>`).
+**Make up every sample.** Never copy or reword a task, note or message from a live
+HQ into a fixture, doc, commit or PR.
 
 **The bar is: it works when run, and the gates below are clean.**
 
