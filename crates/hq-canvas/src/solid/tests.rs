@@ -828,3 +828,25 @@ fn a_door_needs_a_level_side_and_a_real_width() {
         .filter(|t| t.iter().all(|p| (p[1] - sill.bounds.min[1]).abs() < 0.01));
     assert!(edge.count() >= 2);
 }
+
+#[test]
+fn a_chain_of_on_goes_where_its_first_link_goes() {
+    let s = solid(
+        r#"<model><part id="table" w="800" h="30" d="600">
+             <part id="a" w="40" h="40" d="40"/>
+           </part>
+           <part id="stool" w="300" h="300" d="300" side="left" align="floor">
+             <part id="b" w="20" h="20" d="20" on="a"><part id="e" w="6" h="6" d="6" on="stool"/></part>
+             <part id="c" w="10" h="10" d="10" on="b"/>
+           </part></model>"#,
+    );
+    assert!((low(&s, "c") - low(&s, "b") - 20.0).abs() < 0.01);
+    assert!((low(&s, "e") - low(&s, "stool") - 300.0).abs() < 0.01);
+}
+
+#[test]
+fn a_narrow_door_in_a_very_long_wall_still_cuts() {
+    solid(r#"<model><part w="100000" h="2800" d="200" holes="-1000,-350,1.5,2100"/></model>"#);
+    let step = r#"<model><part shape="extrude" points="0,0 50000,0 50000.5,0.5 100000,0.5 100000,100 0,100" d="10" holes="20000,50,100,40"/></model>"#;
+    assert_eq!(solid(step).bounds.size()[1], 100.0);
+}

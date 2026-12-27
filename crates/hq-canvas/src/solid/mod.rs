@@ -50,11 +50,6 @@ pub(crate) struct Piece {
     pub id: String,
     pub color: Rgba,
     pub finish: Finish,
-    /// Set on a part written `align="floor"` and what is on it: which such part, which moves as
-    /// one, and whether it is underneath its host, as a leg is, and so says where the floor is.
-    stands: Option<(usize, bool)>,
-    /// The part this, or what it is on, was put `on`: it goes where that goes.
-    follows: Option<String>,
     pub triangles: Vec<Triangle>,
     normals: OnceLock<Vec<[Vec3; 3]>>,
 }
@@ -317,9 +312,9 @@ fn holes(el: &Element, outline: &[Flat]) -> Result<(Vec<Flat>, Vec<Vec<Flat>>), 
         all.fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)))
     };
     let ((l, r), (b, t)) = (span(|p| p.0), span(|p| p.1));
-    // Room for rounding: a part of the face's own size, or of how far it is written from 0.
+    // Only the rounding of the numbers as written is forgiven, which grows with their size.
     let far_out = l.abs().max(r.abs()).max(b.abs()).max(t.abs());
-    let slack = ((r - l).max(t - b) * 1e-5).max(far_out * f32::EPSILON * 4.0);
+    let slack = far_out * f32::EPSILON * 4.0;
     if !written.is_empty() {
         outline = level_points_dropped(&outline, slack);
     }
@@ -681,9 +676,8 @@ fn bounds(pieces: &[Piece]) -> Bounds {
         .fold(Bounds::EMPTY, |b, p| b.join(Bounds::of(&p.triangles)))
 }
 
-/// Where a part that some `on` asks for ended up, and whether it stands on the floor. `None` until
-/// it is built.
-type Named<'a> = HashMap<&'a str, Option<(Bounds, Option<(usize, bool)>)>>;
+/// Where a part that some `on` asks for ended up. `None` until it is built.
+type Named<'a> = HashMap<&'a str, Option<Bounds>>;
 
 fn record(named: &mut Named, group: &[Piece]) {
     let mut done = HashSet::new();
@@ -692,23 +686,44 @@ fn record(named: &mut Named, group: &[Piece]) {
         if let Some(slot) = named.get_mut(piece.id.as_str())
             && done.insert(&piece.id)
         {
-            *slot = Some((Bounds::of(&piece.triangles), piece.stands));
+            *slot = Some(Bounds::of(&piece.triangles));
         }
     }
 }
 
 /// A part with everything attached to it, placed against `host`, or against the part it is `on`.
-fn part(el: &Element, host: Option<&Bounds>, named: &mut Named) -> Result<Vec<Piece>, CanvasError> {
+fn part<'a>(
+    el: &'a Element,
+    parent: Option<(&str, &Bounds)>,
+    named: &mut Named<'a>,
+    standing: &mut Standing<'a>,
+) -> Result<Vec<Piece>, CanvasError> {
     let mut triangles = shape(el)?;
     let own = Bounds::of(&triangles);
     let on = match el.attr("on") {
-        Some(name) => Some(named.get(name).copied().flatten().ok_or_else(|| {
-            let message = format!("`on` names `{name}`, which is no part written before this one");
-            wrong(el, message)
-        })?),
+        Some(name) => {
+            let found = named.get(name).copied().flatten().ok_or_else(|| {
+                let message =
+                    format!("`on` names `{name}`, which is no part written before this one");
+                wrong(el, message)
+            })?;
+            Some((name, found))
+        }
         None => None,
     };
-    let host = on.as_ref().map(|on| &on.0).or(host);
+    // What it is put against, which `on` chooses over where it is written.
+    let against = on.as_ref().map(|(name, found)| (*name, found)).or(parent);
+    let host = against.map(|(_, bounds)| bounds);
+    // It goes down with what it is put against, or else stands on the floor itself.
+    let stands = against
+        .and_then(|(name, _)| standing.get(name).copied())
+        .or_else(|| {
+            let floored = aligned(el).any(|word| word == "floor");
+            floored.then(|| (el.span.start, el.attr("side") == Some("bottom")))
+        });
+    if let Some(stands) = stands {
+        standing.insert(el.id.as_str(), stands);
+    }
     // The first part stands on the floor in the middle.
     let by = match host {
         Some(host) => placement(el, &own, host)?,
@@ -725,14 +740,13 @@ fn part(el: &Element, host: Option<&Bounds>, named: &mut Named) -> Result<Vec<Pi
         id: el.id.clone(),
         color,
         finish: finish(el)?,
-        stands: None,
-        follows: None,
         triangles,
         normals: OnceLock::new(),
     }];
     record(named, &group);
     for child in &el.children {
-        group.extend(part(child, Some(&placed), named)?);
+        let under = (el.id.as_str(), &placed);
+        group.extend(part(child, Some(under), named, standing)?);
         let total: usize = group.iter().map(|p| p.triangles.len()).sum();
         if total > MAX_TRIANGLES {
             return Err(wrong(el, "has too much detail; split the model"));
@@ -742,29 +756,7 @@ fn part(el: &Element, host: Option<&Bounds>, named: &mut Named) -> Result<Vec<Pi
         record(named, &group);
         return Ok(group);
     };
-    let mut group = copies(el, group, host)?;
-    let floored = aligned(el).any(|word| word == "floor");
-    // What is put on something that stands on the floor goes down with it.
-    if let Some((name, (_, stands))) = el.attr("on").zip(on)
-        && !floored
-    {
-        for piece in &mut group {
-            piece.stands = stands;
-            piece.follows = Some(name.to_string());
-        }
-    }
-    if floored {
-        let inside: HashSet<String> = group.iter().map(|p| p.id.clone()).collect();
-        let under = el.attr("side") == Some("bottom");
-        // The outermost such part wins, so what stands on it is not pulled off it. What was put
-        // on a part elsewhere stays with that part.
-        let ours = group
-            .iter_mut()
-            .filter(|p| p.follows.as_ref().is_none_or(|on| inside.contains(on)));
-        for piece in ours {
-            piece.stands = Some((el.span.start, under));
-        }
-    }
+    let group = copies(el, group, host)?;
     record(named, &group);
     Ok(group)
 }
@@ -773,23 +765,29 @@ fn aligned(el: &Element) -> impl Iterator<Item = &str> {
     el.attr("align").unwrap_or_default().split_whitespace()
 }
 
+/// For each part that stands on the floor: which `align="floor"` part it moves with, and whether
+/// that one is underneath its host, as a leg is, and so says where the floor is.
+type Standing<'a> = HashMap<&'a str, (usize, bool)>;
+
 /// Puts what stands on the floor level with it. The floor is the lowest point of everything that
 /// is not stood there, and of the legs that are.
-fn stand(pieces: &mut [Piece]) {
+fn stand(pieces: &mut [Piece], standing: &Standing) {
     let mut floor = f32::MAX;
     let mut lows: BTreeMap<usize, f32> = BTreeMap::new();
     for piece in pieces.iter() {
         let low = Bounds::of(&piece.triangles).min[1];
-        if piece.stands.is_none_or(|(_, under)| under) {
+        let stands = standing.get(piece.id.as_str());
+        if stands.is_none_or(|&(_, under)| under) {
             floor = floor.min(low);
         }
-        if let Some((group, _)) = piece.stands {
+        if let Some(&(group, _)) = stands {
             let lowest = lows.entry(group).or_insert(low);
             *lowest = lowest.min(low);
         }
     }
     for piece in pieces {
-        if let Some(low) = piece.stands.and_then(|(group, _)| lows.get(&group)) {
+        let stands = standing.get(piece.id.as_str());
+        if let Some(low) = stands.and_then(|(group, _)| lows.get(group)) {
             shift(&mut piece.triangles, [0.0, floor - low, 0.0]);
         }
     }
@@ -799,7 +797,7 @@ fn stand(pieces: &mut [Piece]) {
 pub(crate) fn build(el: &Element) -> Result<Solid, CanvasError> {
     debug_assert_eq!(el.kind, Kind::Model);
     let mut pieces: Vec<Piece> = Vec::new();
-    let mut base: Option<Bounds> = None;
+    let mut base: Option<(&str, Bounds)> = None;
     if let Some(first) = el.children.first() {
         let placing = [
             "side", "align", "gap", "inset", "offset", "mirror", "repeat", "ring", "on",
@@ -815,9 +813,14 @@ pub(crate) fn build(el: &Element) -> Result<Solid, CanvasError> {
         .iter()
         .filter_map(|e| Some((e.attr("on")?, None)))
         .collect();
+    let mut standing = Standing::new();
     for child in &el.children {
-        let group = part(child, base.as_ref(), &mut named)?;
-        base = base.or_else(|| group.first().map(|p| Bounds::of(&p.triangles)));
+        let under = base.as_ref().map(|(id, bounds)| (*id, bounds));
+        let group = part(child, under, &mut named, &mut standing)?;
+        base = base.or_else(|| {
+            let first = group.first()?;
+            Some((child.id.as_str(), Bounds::of(&first.triangles)))
+        });
         pieces.extend(group);
         let total: usize = pieces.iter().map(|p| p.triangles.len()).sum();
         if total > MAX_TRIANGLES {
@@ -827,7 +830,7 @@ pub(crate) fn build(el: &Element) -> Result<Solid, CanvasError> {
     if pieces.is_empty() {
         return Err(wrong(el, "holds no <part>"));
     }
-    stand(&mut pieces);
+    stand(&mut pieces, &standing);
     let bounds = bounds(&pieces);
     Ok(Solid { pieces, bounds })
 }
