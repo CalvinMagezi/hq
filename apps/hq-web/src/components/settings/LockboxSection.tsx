@@ -148,7 +148,7 @@ export function LockboxSection() {
           onRemove={(name) => void run(() => lockboxApi.remove(name), close)}
           onSwitch={(name, on) => void run(() => lockboxApi.setOn(name, on))}
           onShut={(shut) => void run(() => lockboxApi.setShut(shut))}
-          onLevel={(caller, access, item, back) => void run(() => lockboxApi.setLevel(caller.who, access, item), () => setSheet(back))}
+          onLevel={(caller, access, item, back, forSecs) => void run(() => lockboxApi.setLevel(caller.who, access, item, forSecs), () => setSheet(back))}
           onDisallow={(p) => void run(() => lockboxApi.disallow(p))}
           onImport={(csv) => void run(() => lockboxApi.importLogins(csv))}
           onBeginGoogle={(s) => begin(s.again, () => lockboxApi.connectGoogle(s))}

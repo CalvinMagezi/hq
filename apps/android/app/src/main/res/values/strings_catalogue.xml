@@ -6585,6 +6585,15 @@
     <string name="lockbox_level_unset_body">You have not chosen yet. It asks you before its first use.</string>
     <string name="lockbox_level_title">%1$s in %2$s</string>
     <string name="lockbox_level_question">What may it do there\?</string>
+    <string name="lockbox_for_question">For how long\?</string>
+    <string name="lockbox_for_always">Until I change it</string>
+    <string name="lockbox_for_hour">1 hour</string>
+    <string name="lockbox_for_today">Today</string>
+    <string name="lockbox_for_week">7 days</string>
+    <string name="lockbox_ends">Ends %1$s.</string>
+    <string name="lockbox_after">When the time is up: %1$s.</string>
+    <string name="lockbox_after_asks">it asks you first</string>
+    <string name="lockbox_level_until">%1$s until %2$s</string>
     <string name="lockbox_level_change_one">%1$s in %2$s: %3$s. Change</string>
     <string name="lockbox_level_goes_to">What %1$s reads there goes to %2$s.</string>
     <string name="lockbox_level_goes_to_maker">What it reads there goes to the company that runs it.</string>

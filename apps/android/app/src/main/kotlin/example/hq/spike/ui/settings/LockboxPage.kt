@@ -107,7 +107,8 @@ internal class LockboxActions(
     val onSwitch: (String, Boolean) -> Unit,
     val onShut: (Boolean) -> Unit,
     /** One caller's level for one item, or for every tool when none is named; then back to the sheet it came from. */
-    val onLevel: (LockboxCaller, LockboxAccess, String?, LockboxSheet) -> Unit,
+    /** The last one is how many seconds the level lasts, null for until changed. */
+    val onLevel: (LockboxCaller, LockboxAccess, String?, LockboxSheet, Long?) -> Unit,
     val onTakeBack: (LockboxPermission) -> Unit,
     val onRetry: () -> Unit,
     /** Begins a sign-in and opens Google; whether it got that far. */
@@ -263,7 +264,7 @@ internal fun LockboxPage() {
             onRemove = { name -> scope.launch { if (change { removeLockboxKey(name) }) sheet = null } },
             onSwitch = { name, on -> scope.launch { change { switchLockboxKey(name, on) } } },
             onShut = { shut -> scope.launch { change { shutLockbox(shut) } } },
-            onLevel = { caller, access, item, back -> scope.launch { if (change { setLockboxLevel(caller.who, access, item) }) sheet = back } },
+            onLevel = { caller, access, item, back, forSecs -> scope.launch { if (change { setLockboxLevel(caller.who, access, item, forSecs) }) sheet = back } },
             onTakeBack = { p -> scope.launch { change { takeBackLockbox(p) } } },
             onRetry = { scope.launch { load() } },
             onGoogle = { s -> begin(s.again) { connectGoogle(s) } == ToolStep.SignIn },
