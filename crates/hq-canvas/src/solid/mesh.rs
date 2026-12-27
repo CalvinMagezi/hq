@@ -22,7 +22,7 @@ pub(crate) fn bytes(solid: &Solid) -> Vec<u8> {
         .max(f32::MIN_POSITIVE);
     let mut out = Vec::with_capacity(corners().count() * STRIDE);
     for piece in &solid.pieces {
-        for (triangle, normals) in piece.triangles.iter().zip(&piece.normals) {
+        for (triangle, normals) in piece.triangles.iter().zip(piece.normals()) {
             for (p, n) in triangle.iter().zip(normals) {
                 for v in [0, 1, 2]
                     .map(|a| (p[a] - centre[a]) / radius)

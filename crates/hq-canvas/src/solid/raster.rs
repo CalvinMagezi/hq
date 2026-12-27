@@ -24,7 +24,7 @@ const DARK: u8 = 70;
 const DARK_LIFT: u8 = 50;
 /// How much nearer, in samples, a later face must be to cover an earlier one, so that two faces
 /// in the same plane do not speckle.
-const TIE: f32 = 0.02;
+const TIE: f32 = 0.002;
 /// Faces meeting at a sharper angle than this get a line between them (cosine).
 const CREASE: f32 = 0.82;
 /// How dark the lines around parts and creases are.
@@ -95,6 +95,8 @@ struct Sample {
     piece: u32,
     normal: Vec3,
     color: [u8; 3],
+    /// Whether the part's own colour is dark, which decides the colour of its lines.
+    dark: bool,
 }
 
 const EMPTY: Sample = Sample {
@@ -102,20 +104,22 @@ const EMPTY: Sample = Sample {
     piece: 0,
     normal: [0.0; 3],
     color: [0; 3],
+    dark: false,
 };
 
 /// One triangle as the viewer sees it.
 struct Face {
     piece: u32,
     normal: Vec3,
-    corners: [Vec3; 3],
-    color: [f32; 3],
+    dark: bool,
+    /// The colour at each corner, blended across the face as the apps' views do.
+    corners: [[f32; 3]; 3],
 }
 
-fn lit(color: [f32; 3], n: Vec3) -> [u8; 3] {
+fn lit(color: [f32; 3], n: Vec3) -> [f32; 3] {
     let key = dot(n, LIGHT).max(0.0);
     let shade = AMBIENT + KEY * key + SKY * (0.5 + 0.5 * n[1]);
-    color.map(|c| (c * shade + SHEEN * key * key * 255.0).min(255.0) as u8)
+    color.map(|c| (c * shade + SHEEN * key * key * 255.0).min(255.0))
 }
 
 /// Returns how many samples it tested.
@@ -149,13 +153,13 @@ fn fill(buffer: &mut [Sample], w: usize, h: usize, t: &[Vec3; 3], face: &Face) -
             let depth = wa * a[2] + wb * b[2] + wc * c[2];
             let at = &mut buffer[y * w + x];
             if depth > at.depth + TIE {
-                let [na, nb, nc] = face.corners;
-                let n = normalise([0, 1, 2].map(|i| wa * na[i] + wb * nb[i] + wc * nc[i]));
+                let [ca, cb, cc] = face.corners;
                 *at = Sample {
                     depth,
                     piece: face.piece,
                     normal: face.normal,
-                    color: lit(face.color, n),
+                    dark: face.dark,
+                    color: [0, 1, 2].map(|i| (wa * ca[i] + wb * cb[i] + wc * cc[i]) as u8),
                 };
             }
         }
@@ -181,7 +185,7 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
     let mut left = MAX_TESTED;
     for (i, piece) in solid.pieces.iter().enumerate() {
         let color = [piece.color.r, piece.color.g, piece.color.b].map(f32::from);
-        for (triangle, corners) in piece.triangles.iter().zip(&piece.normals) {
+        for (triangle, corners) in piece.triangles.iter().zip(piece.normals()) {
             let seen = triangle.map(|p| view.apply([0, 1, 2].map(|a| p[a] - centre[a])));
             let mut n = normalise(across(&seen));
             let mut corners = corners.map(|c| view.apply(c));
@@ -200,8 +204,10 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
             let face = Face {
                 piece: i as u32 + 1,
                 normal: n,
-                corners,
-                color,
+                dark: [piece.color.r, piece.color.g, piece.color.b]
+                    .iter()
+                    .all(|c| *c < DARK),
+                corners: corners.map(|c| lit(color, c)),
             };
             if left > 0 {
                 left = left.saturating_sub(fill(&mut buffer, bw, bh, &on_screen, &face));
@@ -223,8 +229,7 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
                 (false, 0) => continue,
                 (true, 0) => [40, 46, 54, 255],
                 (true, _) => {
-                    let dark = at.color.into_iter().all(|c| c < DARK);
-                    let [r, g, b] = at.color.map(|c| match dark {
+                    let [r, g, b] = at.color.map(|c| match at.dark {
                         true => c + DARK_LIFT,
                         false => (f32::from(c) * LINE_SHADE) as u8,
                     });

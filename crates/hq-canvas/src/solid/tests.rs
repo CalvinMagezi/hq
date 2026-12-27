@@ -210,7 +210,7 @@ fn a_curve_is_lit_round_with_no_seam() {
     let can = solid(r#"<model><part shape="cylinder" dia="40" h="10"/></model>"#);
     let piece = &can.pieces[0];
     let mut sides = 0;
-    for (triangle, normals) in piece.triangles.iter().zip(&piece.normals) {
+    for (triangle, normals) in piece.triangles.iter().zip(piece.normals()) {
         for (p, n) in triangle.iter().zip(normals) {
             // The wall's corners look straight out from the axis; the lids' look up or down.
             if n[1].abs() < 0.5 {
@@ -234,7 +234,7 @@ fn a_box_keeps_hard_edges_also_when_mirrored() {
     assert_eq!(pair.pieces.len(), 3);
     for piece in &pair.pieces {
         let centre = Bounds::of(&piece.triangles).centre();
-        for (triangle, normals) in piece.triangles.iter().zip(&piece.normals) {
+        for (triangle, normals) in piece.triangles.iter().zip(piece.normals()) {
             let face = shapes::normalise(shapes::across(triangle));
             let outward = [0, 1, 2].map(|a| triangle[0][a] - centre[a]);
             assert!(
@@ -268,7 +268,11 @@ fn rounding_keeps_the_size_and_never_exceeds_half_of_it() {
         assert!(s.pieces[0].triangles.len() > 12, "{attrs}");
     }
     let e = parse(r#"<model><part shape="sphere" dia="4" round="1"/></model>"#).unwrap_err();
-    assert!(e.to_string().contains("box or a cylinder"), "{e}");
+    assert!(e.to_string().contains("box or a straight cylinder"), "{e}");
+    assert!(
+        parse(r#"<model><part shape="cylinder" dia="4" top="2" h="4" round="1"/></model>"#)
+            .is_err()
+    );
 }
 
 #[test]
@@ -278,5 +282,29 @@ fn every_face_of_a_rounded_box_looks_outward() {
     for t in &soap.pieces[0].triangles {
         let out = [0, 1, 2].map(|a| t.iter().map(|p| p[a]).sum::<f32>() / 3.0 - centre[a]);
         assert!(shapes::dot(shapes::across(t), out) > 0.0, "{t:?}");
+    }
+}
+
+#[test]
+fn a_rounded_part_is_closed_up_to_full_rounding() {
+    for attrs in [
+        r#"w="40" h="20" d="30" round="6""#,
+        r#"w="40" h="20" d="30" round="9.999999""#,
+        r#"w="40" h="20" d="30" round="10""#,
+        r#"shape="cylinder" dia="40" h="10" round="5""#,
+        r#"shape="cylinder" dia="10" h="40" round="5""#,
+    ] {
+        let s = solid(&format!("<model><part {attrs}/></model>"));
+        let key = |p: [f32; 3]| p.map(|v| (v + 0.0).to_bits());
+        // Each edge is walked once each way when nothing is missing.
+        let mut edges = std::collections::HashMap::new();
+        for t in &s.pieces[0].triangles {
+            for i in 0..3 {
+                let (a, b) = (key(t[i]), key(t[(i + 1) % 3]));
+                assert_ne!(a, b, "{attrs}: {t:?} is empty");
+                *edges.entry((a.min(b), a.max(b))).or_insert(0i32) += if a < b { 1 } else { -1 };
+            }
+        }
+        assert!(edges.values().all(|walked| *walked == 0), "{attrs}");
     }
 }

@@ -7,6 +7,8 @@ mod raster;
 mod shapes;
 mod sheet;
 
+use std::sync::OnceLock;
+
 use crate::CanvasError;
 use crate::model::{Element, Kind};
 use crate::theme::{self, Rgba};
@@ -33,8 +35,15 @@ pub(crate) struct Piece {
     pub id: String,
     pub color: Rgba,
     pub triangles: Vec<Triangle>,
-    /// The way each triangle's corners look, filled in once everything is placed.
-    pub normals: Vec<[Vec3; 3]>,
+    normals: OnceLock<Vec<[Vec3; 3]>>,
+}
+
+impl Piece {
+    /// The way each triangle's corners look. Worked out when first drawn, which is after
+    /// everything is placed, so that checking the markup does not pay for it.
+    pub(crate) fn normals(&self) -> &[[Vec3; 3]] {
+        self.normals.get_or_init(|| corner_normals(&self.triangles))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -163,8 +172,9 @@ fn outline(el: &Element) -> Result<Vec<(f32, f32)>, CanvasError> {
 fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
     let kind = el.attr("shape").unwrap_or("box");
     let round = number(el, "round")?.unwrap_or(0.0).max(0.0);
-    if round > 0.0 && kind != "box" && kind != "cylinder" {
-        return Err(wrong(el, "`round` is for a box or a cylinder"));
+    let straight = kind == "box" || (kind == "cylinder" && el.attr("top").is_none());
+    if round > 0.0 && !straight {
+        return Err(wrong(el, "`round` is for a box or a straight cylinder"));
     }
     let mut triangles = match kind {
         "box" if round > 0.0 => {
@@ -418,7 +428,7 @@ fn part(el: &Element, host: Option<&Bounds>) -> Result<Vec<Piece>, CanvasError> 
         id: el.id.clone(),
         color,
         triangles,
-        normals: Vec::new(),
+        normals: OnceLock::new(),
     }];
     for child in &el.children {
         group.extend(part(child, Some(&placed))?);
@@ -460,9 +470,6 @@ pub(crate) fn build(el: &Element) -> Result<Solid, CanvasError> {
         return Err(wrong(el, "holds no <part>"));
     }
     let bounds = bounds(&pieces);
-    for piece in &mut pieces {
-        piece.normals = corner_normals(&piece.triangles);
-    }
     Ok(Solid { pieces, bounds })
 }
 

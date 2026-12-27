@@ -88,7 +88,8 @@ fn quarter(from: f32) -> impl Iterator<Item = (f32, f32)> {
 
 /// A box of half sizes `half` with every edge rounded to `r`, centred on the origin.
 pub(crate) fn rounded_box(half: Vec3, r: f32) -> Vec<Triangle> {
-    let core = half.map(|h| h - r);
+    // All but fully rounded is fully rounded, so that no sliver of a flat face is left.
+    let core = half.map(|h| if h - r > h * 1e-4 { h - r } else { 0.0 });
     let around: Vec<(f32, f32, f32, f32)> = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
         .into_iter()
         .enumerate()
@@ -121,7 +122,8 @@ pub(crate) fn rounded_box(half: Vec3, r: f32) -> Vec<Triangle> {
     for ring in [&rings[0], &rings[rings.len() - 1]] {
         out.extend((1..n - 1).map(|i| [ring[0], ring[i], ring[i + 1]]));
     }
-    out.retain(|t| dot(across(t), across(t)).sqrt() > r * r * 1e-6);
+    // Only faces with two corners in one place go: a thin one still closes the surface.
+    out.retain(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]);
     // Convex and centred, so outward is away from the middle.
     for t in &mut out {
         if dot(across(t), t[0]) < 0.0 {
@@ -138,6 +140,8 @@ pub(crate) fn rounded_profile(radius: f32, h: f32, k: f32) -> Vec<(f32, f32)> {
     out.extend(rim(270.0, k));
     out.extend(rim(0.0, h - k));
     out.push((0.0, h));
+    // At half the height or the whole radius, two points fall on each other.
+    out.dedup();
     out
 }
 
