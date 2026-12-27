@@ -112,6 +112,21 @@ fn known() -> std::sync::MutexGuard<'static, HashMap<(String, String), Arc<Known
     KNOWN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Each tool's input schema from the last listing, by tool name.
+pub(super) type Schemas = HashMap<String, Value>;
+
+type Listings = HashMap<(String, String), Arc<Schemas>>;
+
+/// By the server's name and address. Kept apart from [`KNOWN`], which forgets a server after a
+/// refused call, the very moment its schemas are wanted.
+static LISTED: LazyLock<Mutex<Listings>> = LazyLock::new(Default::default);
+
+/// What the server last listed, when it has been asked since HQ started.
+pub(super) fn listed(name: &str, url: &str) -> Option<Arc<Schemas>> {
+    let all = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+    all.get(&(name.to_string(), url.to_string())).cloned()
+}
+
 /// Forgets how `name` speaks: it is asked again next time.
 pub(super) fn forget(name: &str) {
     known().retain(|(n, _), _| n != name);
@@ -181,6 +196,14 @@ impl Wire<'_> {
             }
         }
         known().insert(self.key(), Arc::new(Known { era, headers }));
+        let schemas: Schemas = good
+            .iter()
+            .filter_map(|t| Some((t["name"].as_str()?.to_string(), t["inputSchema"].clone())))
+            .collect();
+        LISTED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(self.key(), Arc::new(schemas));
         Ok(good)
     }
 
