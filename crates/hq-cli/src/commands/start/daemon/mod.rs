@@ -291,6 +291,8 @@ const LITE_DAEMON_TASKS: &[&str] = &[
     "watchers",
     // No model: Lite has the same bugs and disks to notice.
     "self-watch",
+    // No model of HQ's: a schedule the owner switched on, run by helpers on their computers.
+    "night-tests",
 ];
 
 /// Whether the memory-consolidation task may call a model. It sends saved notes out, so it runs
@@ -651,6 +653,13 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("watchers", Duration::from_secs(60)),
         // HQ's look at its own bugs, speed and disks (`kept::release`, `kept::room`).
         DaemonTask::with_default_timeout("self-watch", Duration::from_secs(900)),
+        // Night testing (`night_tests` in the config, off until the owner lists a repository).
+        // A look can start several helpers, and one start may wait minutes at a dialog.
+        DaemonTask::new(
+            "night-tests",
+            Duration::from_secs(600),
+            Duration::from_secs(900),
+        ),
         // Next steps the owner scheduled, back in their chat at the chosen time.
         DaemonTask::with_default_timeout("scheduled-offers", Duration::from_secs(60)),
         // Links the owner shared, summarised into their notes; `daemon.link_capture`.
@@ -826,6 +835,7 @@ async fn dispatch_task(
         }
         "watchers" => tasks_periodic::run_watchers(vault_path, db).await,
         "self-watch" => tasks_periodic::run_self_watch(vault_path, db).await,
+        "night-tests" => tasks_periodic::run_night_tests(db).await,
         "stack-dispatch" => tasks_periodic::run_stack_dispatch(db, config).await,
         "verify-dispatch" => tasks_periodic::run_verify_dispatch(vault_path, db, config).await,
         "verify-audit" => tasks_periodic::run_verify_audit(vault_path, db, config).await,

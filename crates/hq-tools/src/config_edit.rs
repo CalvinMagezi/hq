@@ -94,6 +94,8 @@ pub struct Key {
 /// `agent_host.unsandboxed.trusted_hosts` (2026-12-25) is the owner's standing yes for a computer
 /// that cannot sandbox at all; its card says so in capitals.
 /// `egress.rules` can tighten or loosen who reads a folder, so its card says which way loosens.
+/// `night_tests.repos` (2026-12-27) lets HQ start helpers by itself at night
+/// (docs/NIGHT_TESTS.md): listing a repository is the opt-in, and the card says so in capitals.
 pub const KEYS: &[Key] = &[
     Key {
         path: "daemon.memory_recall",
@@ -249,6 +251,31 @@ pub const KEYS: &[Key] = &[
         path: "egress.rules",
         ty: Ty::List(ListKind::FolderRule),
         what: "which providers may read which vault folders, one line per folder such as `Notebooks/Finances = anthropic` or `Family = local` (empty: no limits)",
+    },
+    Key {
+        path: NIGHT_REPOS_KEY,
+        ty: Ty::List(ListKind::Repo),
+        what: "projects HQ tests by itself at night on fresh copies and files what it finds (empty: no night testing)",
+    },
+    Key {
+        path: "night_tests.computers",
+        ty: Ty::List(ListKind::Name),
+        what: "computers, by host name, that night tests may run on (empty: every connected computer)",
+    },
+    Key {
+        path: "night_tests.start_hour",
+        ty: Ty::Int(0, 23),
+        what: "hour on the owner's clock from which night test runs start, for five hours",
+    },
+    Key {
+        path: "night_tests.runs_per_night",
+        ty: Ty::Int(1, 12),
+        what: "most night test runs that reach an end in one night",
+    },
+    Key {
+        path: "night_tests.min_allowance_left",
+        ty: Ty::Int(0, 95),
+        what: "night tests use a coding agent only while at least this percentage of its allowance is left",
     },
 ];
 
@@ -577,16 +604,23 @@ pub fn write_key(path: &Path, key: &Key, value: &Value) -> Result<(Value, Value,
 }
 
 const TRUSTED_HOSTS_KEY: &str = "agent_host.unsandboxed.trusted_hosts";
+const NIGHT_REPOS_KEY: &str = "night_tests.repos";
 
 /// Stop everything: empties the list of computers trusted to start unsandboxed helpers with no
 /// card. Returns how many were on it. Nothing is written when it was already empty.
 pub fn forget_trusted_hosts() -> Result<usize> {
-    forget_trusted_hosts_in(&HqConfig::config_file_path())
+    empty_list_in(&HqConfig::config_file_path(), TRUSTED_HOSTS_KEY)
 }
 
-fn forget_trusted_hosts_in(path: &Path) -> Result<usize> {
-    let Some(key) = key(TRUSTED_HOSTS_KEY) else {
-        bail!("{TRUSTED_HOSTS_KEY} is not a setting HQ knows");
+/// Stop everything: ends night testing, the standing yes to helpers HQ starts by itself. Returns
+/// how many repositories were listed.
+pub fn forget_night_tests() -> Result<usize> {
+    empty_list_in(&HqConfig::config_file_path(), NIGHT_REPOS_KEY)
+}
+
+fn empty_list_in(path: &Path, name: &str) -> Result<usize> {
+    let Some(key) = key(name) else {
+        bail!("{name} is not a setting HQ knows");
     };
     let held = current(path, key.path).as_array().map_or(0, Vec::len);
     if held > 0 {
@@ -639,6 +673,13 @@ fn sandbox_warning(key: &Key, rendered: &str) -> Option<&'static str> {
              your HQ connector can start a helper with no sandbox, which can read every file and \
              saved login there and reach any network. Stop everything takes this back, and so does \
              removing the computer from the list.",
+        ),
+        (NIGHT_REPOS_KEY, list) if list != "[]" => Some(
+            "THIS LETS HQ START HELPERS WITHOUT ASKING. Every night HQ starts coding helpers on \
+             your connected computers, using your agents' allowance, to attack and use a fresh \
+             copy of each repository listed. They are told to change nothing outside their own \
+             copy, never to push or publish and only to report. HQ files what they find as tasks \
+             and tells you in the morning. Set the list to empty to stop.",
         ),
         ("agent_host.publish.merge.on_green", list) if list != "[]" => Some(
             "THIS ALLOWS MERGES WITH NO CARD. In the repositories listed, when HQ's own pipeline's \

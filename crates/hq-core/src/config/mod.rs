@@ -30,6 +30,7 @@ mod llm;
 mod mcp_connector;
 mod memory;
 pub mod model_switch;
+mod night_tests;
 mod placement;
 mod profile;
 pub mod protected;
@@ -115,6 +116,7 @@ pub use mcp_connector::{
     DoorListen, DoorTarget, McpConnectorConfig,
 };
 pub use memory::*;
+pub use night_tests::NightTestsConfig;
 pub use placement::PlacementConfig;
 pub use profile::{
     EgressItem, EnvLookup, LiteConfig, MOBILE_REMOVED_TOOL_CATEGORIES, MobileConfig, Profile,
@@ -344,6 +346,10 @@ pub struct HqConfig {
     /// Self-update lifecycle (branch + test + reinstall of HQ's own binary)
     #[serde(default)]
     pub self_update: SelfUpdateConfig,
+
+    /// Testing the owner's projects by night, off until repositories are listed.
+    #[serde(default)]
+    pub night_tests: NightTestsConfig,
 
     /// Disk/build-artifact threshold monitoring (ported from OpenClaw's
     /// disk-watchdog.sh)
@@ -661,6 +667,7 @@ impl Default for HqConfig {
             providers: Vec::new(),
             backends: BackendsConfig::default(),
             self_update: SelfUpdateConfig::default(),
+            night_tests: NightTestsConfig::default(),
             disk_watchdog: DiskWatchdogConfig::default(),
             disk_reserve: DiskReserveConfig::default(),
             tiny_models: TinyModelsConfig::default(),
