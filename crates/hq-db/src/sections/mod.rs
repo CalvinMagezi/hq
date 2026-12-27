@@ -324,7 +324,7 @@ impl SectionIndex {
         &self,
         main: &Connection,
         kinds: &[state::StateKind],
-    ) -> Result<Option<(Vec<(String, state::StateLine)>, state::Marks)>> {
+    ) -> Result<Option<state::Said>> {
         let Some(index) = self.ready(main)? else {
             return Ok(None);
         };

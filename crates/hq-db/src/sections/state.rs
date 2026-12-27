@@ -222,7 +222,7 @@ fn close(found: &mut [StateLine], text: &str) {
         .filter(|(_, enough, _)| *enough)
         .max_by_key(|(_, _, shared)| *shared)
         .map(|(i, _, _)| i);
-    if let Some(i) = named.or_else(|| open.map(|(i, _)| i).last()) {
+    if let Some(i) = named.or_else(|| open.map(|(i, _)| i).next_back()) {
         found[i].closed = true;
     }
 }
@@ -389,6 +389,9 @@ pub fn first_writer(main: &Connection, path: &str, raw: &str) -> Result<Option<T
     }
     Ok(None)
 }
+
+/// State lines, each with its note, and what they say about every note.
+pub type Said = (Vec<(String, StateLine)>, Marks);
 
 /// A result line that names a note.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -165,7 +165,7 @@ impl HqTool for VaultStateTool {
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some("decisions, open items")
+        Some("decisions")
     }
 
     fn description(&self) -> &str {
