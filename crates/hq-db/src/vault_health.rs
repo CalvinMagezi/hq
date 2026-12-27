@@ -361,6 +361,43 @@ pub fn embeddings_by_model(
 // ─── Ignores ─────────────────────────────────────────────────────────────────
 
 /// Leave one item out of the counts from now on. Ignoring it twice is fine.
+/// What the near-duplicate check last compared: each note's stamp, and the pairs it found.
+#[derive(Debug, Default)]
+pub struct Compared {
+    pub stamps: std::collections::HashMap<String, String>,
+    pub pairs: Vec<(String, String, u8)>,
+}
+
+pub fn compared(conn: &Connection) -> Result<Compared> {
+    let mut stmt = conn.prepare("SELECT path, stamp FROM similar_notes")?;
+    let stamps = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare("SELECT a, b, percent FROM similar_pairs")?;
+    let pairs = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Compared { stamps, pairs })
+}
+
+pub fn save_compared(conn: &Connection, now: &Compared) -> Result<()> {
+    let tx = crate::write_tx::immediate(conn)?;
+    tx.execute_batch("DELETE FROM similar_notes; DELETE FROM similar_pairs;")?;
+    {
+        let mut note = tx.prepare("INSERT INTO similar_notes (path, stamp) VALUES (?1, ?2)")?;
+        for (path, stamp) in &now.stamps {
+            note.execute([path, stamp])?;
+        }
+        let mut pair =
+            tx.prepare("INSERT OR REPLACE INTO similar_pairs (a, b, percent) VALUES (?1, ?2, ?3)")?;
+        for (a, b, percent) in &now.pairs {
+            pair.execute(rusqlite::params![a, b, percent])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn add_ignore(conn: &Connection, kind: &str, key: &str, at: &str) -> Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO vault_health_ignores (kind, key, ignored_at) VALUES (?1, ?2, ?3)",
