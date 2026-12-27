@@ -62,6 +62,7 @@ impl VaultReadTool {
 /// Reads the state lines from the section index, for tools that hand a note's text out.
 #[derive(Clone)]
 struct StateOf {
+    vault: VaultClient,
     index: SectionIndex,
     db: Arc<Database>,
 }
@@ -69,9 +70,19 @@ struct StateOf {
 impl StateOf {
     fn new(vault: &VaultClient, db: Arc<Database>) -> Self {
         Self {
+            vault: vault.clone(),
             index: SectionIndex::of_vault(vault.vault_path()),
             db,
         }
+    }
+
+    /// What is true today of the area a hub note fronts. Empty for any other note.
+    fn hub_top(&self, path: &str) -> Option<Value> {
+        hq_memory::brief::hub_top(&self.vault, &self.db, path, false, chrono::Utc::now())
+            .unwrap_or_else(|e| {
+                tracing::warn!("vault_read: live top unreadable: {e:#}");
+                None
+            })
     }
 
     /// Empty while there is no index, and when it cannot be read: a read never fails for it.
@@ -235,6 +246,17 @@ impl HqTool for VaultReadTool {
             && !note.frontmatter.is_empty()
         {
             out["frontmatter"] = json!(note.frontmatter);
+        }
+        // A hub shows what is true of its area now, with its first page. It counts against the
+        // page too, and is no part of the note or its hash.
+        if from == 0
+            && start_col == 0
+            && let Some(top) = self
+                .state
+                .as_ref()
+                .and_then(|s| s.hub_top(path.trim_start_matches("./")))
+        {
+            out["live"] = top;
         }
 
         // What is left of the page after the result's own fields. The gateway cuts the middle out

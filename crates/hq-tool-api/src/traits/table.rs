@@ -251,6 +251,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // terminal
     ("slash_command_manage", &[ConnectorConfirm, ZoneC, NoticeR3]),
     // vault
+    ("brief", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
+    ("brief_check", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
     ("context_packet", &[UntrustedSource, ReadOnly]),
     ("identity_note", &[]),
     ("note_history", &[UntrustedSource, ReadOnly]),
@@ -261,7 +263,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("vault_batch_read", &[UntrustedSource, ReadOnly, KeyAgent]),
     ("vault_bulk", &[KeyAgent, VaultWrite]),
     ("vault_changes", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
-    ("vault_state", &[UntrustedSource, ReadOnly]),
+    ("vault_state", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
     ("vault_context", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
     ("vault_delete", &[VaultWrite]),
     ("find", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, OwnerResult, EagerPhone, ReadOnly]),

@@ -77,6 +77,10 @@ impl HqTool for ContextPacketTool {
         "context_packet"
     }
 
+    fn search_hint(&self) -> Option<&str> {
+        Some("vault excerpts for a task")
+    }
+
     fn description(&self) -> &str {
         "Retrieve a bounded packet of vault excerpts for a task, each with its source path, \
          last-edited and retrieved times, relevance and a freshness verdict (within_policy, stale, \

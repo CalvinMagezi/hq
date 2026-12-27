@@ -13,6 +13,7 @@ pub mod auto_fix_rounds;
 pub mod background_turns;
 pub mod bridge;
 pub mod bridge_setup;
+pub mod brief_receipts;
 pub mod briefs;
 pub mod builder_outcomes;
 pub mod calendar;
