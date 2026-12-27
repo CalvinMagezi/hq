@@ -7261,6 +7261,17 @@
     <string name="screen_this_phone">This phone</string>
     <string name="screen_phone_unauthorized">To use %1$s, unlock it and tap Allow on \"Allow USB debugging\" for %2$s.</string>
     <string name="screen_phone_offline">%1$s is listed on %2$s but not answering. Unplug it and plug it back in.</string>
+    <string name="screen_keyboard">Keyboard</string>
+    <string name="screen_keyboard_close">Close the keyboard</string>
+    <string name="screen_fill">Fill</string>
+    <string name="screen_more">More</string>
+    <string name="screen_key_cmd">Cmd</string>
+    <string name="screen_key_option">Option</string>
+    <string name="screen_key_ctrl">Ctrl</string>
+    <string name="screen_key_alt">Alt</string>
+    <string name="screen_key_shift">Shift</string>
+    <string name="screen_key_super">Super</string>
+    <string name="screen_help_touch">Tap to click. Hold for a right click, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom, and move two fingers to look around. Cmd, Ctrl and Shift hold for the next click or key.</string>
     <string name="screen_help_phone">Tap to tap. Hold for a long press, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom.</string>
     <string name="screen_type_label">Type here</string>
     <string name="screen_type_send">Type</string>

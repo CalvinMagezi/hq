@@ -136,8 +136,19 @@ Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer
 | Swipe | scroll |
 | Pinch with two fingers | zoom your view (nothing is sent) |
 
-Type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab, Escape,
-Backspace, copy, paste and the arrows.
+**On a phone or tablet** the picture takes the whole height and the controls sit under it:
+
+- **Keyboard** opens a typing box above your phone's keyboard, and closes in on the spot you last tapped so you can
+  read what you type. The send arrow types; Enter types and presses Enter.
+- **Cmd, Option, Ctrl and Shift** (Ctrl, Alt, Shift and Super off a Mac) stay held for the next click or key. Tap Cmd,
+  then type `l`, to send Command L.
+- **Fill** zooms the picture to the full height in one tap, and **Fit** takes it back. **Display** moves to the next
+  screen of a computer with more than one.
+- The **three dots** hold Unlock, copied text, Use less data and Check again.
+- While HQ is using the screen, a bar above the picture says what it is doing and has **Stop**.
+
+**With a mouse and keyboard**, type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab,
+Escape, Backspace, copy, paste and the arrows.
 
 ## The live view, and data
 
