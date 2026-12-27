@@ -16,8 +16,13 @@ and no third-party remote desktop.
 
 **macOS.** Run `hq host install` once if you have not. It gives `hq` a signing identity that stays
 the same across updates, so macOS keeps the permissions. Then, in System Settings, Privacy and
-Security, turn on `hq` under **Screen Recording** and under **Accessibility**, and restart the
-host. The Screen page says which of the two is missing.
+Security, turn on `hq` under **Screen Recording** and under **Accessibility**, then run
+`hq host reload`, which keeps its terminals running. The Screen page says which of the two is missing.
+
+If `hq` is on in that list and the Screen page still says it is missing after a reload, the entry
+was probably made for an `hq` signed with an older certificate. macOS keeps showing it as on but
+refuses the new one. Select each `hq` entry and remove it with **−**, add the `hq` that the host
+runs (often `~/bin/hq`) with **+**, and run `hq host reload` again.
 
 **Linux.** The host needs an X11 session and must know where it is. If it runs as a user service
 and the Screen page says there is no screen, run
@@ -182,7 +187,8 @@ What this means:
   itself; the screen still turns off and locks. On battery, or with the lid closed, it sleeps as usual.
 - After a restart, someone has to log in at the Mac once first.
 - After two tries that do not open it, HQ stops until you store the password again, so the account is not locked by retries.
-- Not yet tried on a real Mac. macOS could refuse typing on its lock screen; if it does, Unlock says it did not work.
+- Tried on one Mac so far, with macOS 27.2: it was locked, and Unlock on the phone opened it. Try it on yours before you
+  rely on it. If macOS refuses typing on its lock screen, Unlock says it did not work.
 
 ## One app only
 
