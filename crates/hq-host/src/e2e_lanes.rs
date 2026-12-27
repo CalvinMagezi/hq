@@ -33,6 +33,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod files;
 mod phone;
 mod setup;
 mod tape;
@@ -51,8 +52,9 @@ const HELLO_WAIT: Duration = Duration::from_secs(10);
 /// An ended lane's file stays this long so the owner sees how it ended.
 const ENDED_KEEP_SECS: u64 = 24 * 60 * 60;
 const MAX_TEXT: usize = 120;
-/// The most one line from a worker may be. An engine's picture is a whole PNG.
-const MAX_REPLY_BYTES: usize = 8 * 1024 * 1024;
+/// The most one line from a worker may be. An engine's picture is a whole PNG, and a page as a PDF or
+/// a download comes as one line too.
+const MAX_REPLY_BYTES: usize = 24 * 1024 * 1024;
 /// The largest picture passed on: HQ reads a reply from this host as one line of at most 1 MiB.
 const MAX_PICTURE_B64: usize = 900 * 1024;
 const PROTOCOL: u64 = 1;
@@ -171,6 +173,8 @@ struct Lane {
     last_used: Instant,
     meta: Map<String, Value>,
     phone: Option<phone::Phone>,
+    /// The last file or PDF asked for, in base64, until HQ has read it in pieces.
+    held: Option<String>,
 }
 
 impl Lane {
@@ -510,6 +514,13 @@ impl Lanes {
             return Err(("unsupported", "a lossy link needs the ekyuma engine".into()));
         }
         let data_limit = p.get("data_limit_kb").and_then(Value::as_u64);
+        let keep_files = p.get("keep_files").and_then(Value::as_bool) == Some(true);
+        if keep_files && engine != "ekyuma" {
+            return Err((
+                "unsupported",
+                "keeping files needs the ekyuma engine".into(),
+            ));
+        }
         let target = p.get("target").and_then(Value::as_str).unwrap_or("");
         let target = origin_of(target).ok_or((
             "bad_target",
@@ -647,6 +658,7 @@ impl Lanes {
         meta.insert("network".into(), json!(network));
         meta.insert("data_limit_kb".into(), json!(data_limit));
         meta.insert("data_kb".into(), Value::Null);
+        meta.insert("keep_files".into(), json!(keep_files));
         let mut lane = Lane {
             id: id.clone(),
             holder: holder.clone(),
@@ -655,6 +667,7 @@ impl Lanes {
             last_used: Instant::now(),
             meta,
             phone: on_phone,
+            held: None,
         };
         let (own, private): (Vec<_>, Vec<_>) =
             allow.iter().cloned().partition(|o| !is_private_host(o));
@@ -676,6 +689,9 @@ impl Lanes {
             policy["network"] = json!(link);
         } else if let Some(link) = link {
             policy["network"] = json!(link);
+        }
+        if keep_files {
+            policy["downloads"] = files::download_policy();
         }
         let mut init = json!({ "op": "init", "policy": policy, "profiles": profiles });
         if let Some(phone) = &lane.phone {
@@ -709,12 +725,14 @@ impl Lanes {
         self.lock().insert(id.clone(), lane);
         Ok(
             // `record` and `play` back, so HQ knows a host that took no notice of them.
-            json!({ "lane": id, "engine": engine, "device": device, "network": network, "data_limit_kb": data_limit, "target": target, "holder": holder, "profiles": reply["result"]["profiles"], "record": matches!(tape, Some(Tape::Record)), "play": match &tape { Some(Tape::Play(from)) => Some(from), _ => None } }),
+            json!({ "lane": id, "keep_files": keep_files, "engine": engine, "device": device, "network": network, "data_limit_kb": data_limit, "target": target, "holder": holder, "profiles": reply["result"]["profiles"], "record": matches!(tape, Some(Tape::Record)), "play": match &tape { Some(Tape::Play(from)) => Some(from), _ => None } }),
         )
     }
 
-    /// `e2e.call`: one request to a lane (`open`, `snapshot`, `diff`, `act`, `sign_in`, `screenshot`, `log`). Returns the
-    /// worker's reply as it is: it already scrubs every secret.
+    /// `e2e.call`: one request to a lane (`open`, `snapshot`, `diff`, `act`, `sign_in`, `screenshot`, `log`,
+    /// `fork`, `pdf`, `download`), for the lane itself or one of its branches. Returns the worker's reply
+    /// as it is, which has every secret scrubbed, except that a file's bytes are held and read with
+    /// `piece`.
     pub fn call(&self, p: &Value) -> Result<Value, Failure> {
         self.tidy();
         let id = p
@@ -728,6 +746,11 @@ impl Lanes {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let Ok(branch) = files::branch_of(&request) else {
+            return Err(("bad_request", "branch is a name that fork answered".into()));
+        };
+        let branched = branch.is_some();
+        // `close` here ends one branch. Ending the whole run is `e2e.close`'s job.
         if !matches!(
             op.as_str(),
             "open"
@@ -741,10 +764,15 @@ impl Lanes {
                 | "network"
                 | "problems"
                 | "usage"
-        ) {
+                | "fork"
+                | "pdf"
+                | "download"
+                | "piece"
+        ) && !(op == "close" && branched)
+        {
             return Err((
                 "bad_request",
-                "a lane takes open, snapshot, diff, act, sign_in, screenshot, wait, log, network, problems or usage"
+                "a lane takes open, snapshot, diff, act, sign_in, screenshot, wait, log, network, problems, usage, fork, pdf, download, or close for a branch"
                     .into(),
             ));
         }
@@ -754,6 +782,13 @@ impl Lanes {
             o.remove("id");
         }
         let mut lane = self.take(p, false)?;
+        if op == "piece" {
+            let at = request["at"].as_u64().unwrap_or(0);
+            let reply = files::piece(lane.held.as_deref(), at);
+            lane.last_used = Instant::now();
+            self.lock().insert(id, lane);
+            return Ok(reply);
+        }
         // Our own engine has no way to scroll to an element, and would refuse the word.
         let scrolls = op == "screenshot" && clean.get("reference").is_some();
         let ours = lane.meta["engine"] == json!("ekyuma");
@@ -771,14 +806,20 @@ impl Lanes {
         } else {
             None
         };
+        let cannot = cannot.or_else(|| files::cannot(&op, branched, &lane.meta));
         let result = if let Some(message) = cannot {
             Ok(json!({ "ok": false, "error": { "code": "unsupported", "message": message } }))
         } else {
-            lane.ask(&clean).map(fitted)
+            lane.ask(&clean)
+                .map(fitted)
+                .map(|reply| files::hold(&mut lane, &op, reply))
         };
         match result {
             Ok(mut reply) => {
-                count_data(&mut lane.meta, &mut reply);
+                // A branch counts what it used from the fork on: the run's own total is the trunk's.
+                if !branched {
+                    count_data(&mut lane.meta, &mut reply);
+                }
                 let done = lane.meta["steps_done"].as_u64().unwrap_or(0) + 1;
                 lane.set("steps_done", json!(done));
                 let step = match op.as_str() {

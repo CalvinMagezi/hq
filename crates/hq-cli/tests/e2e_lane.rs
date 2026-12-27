@@ -1079,3 +1079,70 @@ fn an_ekyuma_run_answers_a_pop_up_only_when_told_to_and_searches_a_page() {
     );
     lanes.close(&json!({"lane": lane})).unwrap();
 }
+
+/// Branching, a download and a page as a PDF, through the host and the real engine.
+#[test]
+fn an_ekyuma_run_branches_and_hands_over_files() {
+    let app = site(|request| {
+        if request.starts_with("GET /totals.csv") {
+            return "HTTP/1.1 200 OK\r\ncontent-type: text/csv\r\ncontent-disposition: attachment; filename=\"totals.csv\"\r\nconnection: close\r\ncontent-length: 8\r\n\r\na,b\n1,2\n".to_string();
+        }
+        html("<input aria-label=\"Name\"><a href=\"/totals.csv\">Export</a>")
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "keep_files": true}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+
+    // Only Linux and Android can copy a process.
+    if cfg!(any(target_os = "linux", target_os = "android")) {
+        let forked = call(&lanes, lane, json!({"op": "fork"}));
+        let branch = forked["result"]["branches"][0]
+            .as_str()
+            .unwrap_or_else(|| panic!("no branch: {forked}"))
+            .to_string();
+        let name = ref_on(&text_of(&lanes, lane), "textbox \"Name\"");
+        let typed = call(
+            &lanes,
+            lane,
+            json!({"op": "act", "branch": branch, "action": {"type": "fill", "reference": name, "text": "only here"}}),
+        );
+        assert_eq!(typed["ok"], json!(true), "{typed}");
+        let there = call(&lanes, lane, json!({"op": "snapshot", "branch": branch}));
+        assert!(there.to_string().contains("only here"), "{there}");
+        assert!(!text_of(&lanes, lane).contains("only here"));
+        let closed = call(&lanes, lane, json!({"op": "close", "branch": branch}));
+        assert_eq!(closed["ok"], json!(true), "{closed}");
+    }
+
+    let link = ref_on(&text_of(&lanes, lane), "link \"Export\"");
+    let pressed = call(
+        &lanes,
+        lane,
+        json!({"op": "act", "action": {"type": "click", "reference": link}}),
+    );
+    let file = pressed["downloads"][0]["file"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("no download: {pressed}"));
+    let got = call(&lanes, lane, json!({"op": "download", "file": file}));
+    assert_eq!(got["result"]["name"], "totals.csv", "{got}");
+    let piece = call(&lanes, lane, json!({"op": "piece", "at": 0}));
+    assert_eq!(piece["result"]["data"], "YSxiCjEsMgo=");
+    let pdf = call(&lanes, lane, json!({"op": "pdf"}));
+    assert!(pdf["result"]["held"].as_u64().unwrap() > 100, "{pdf}");
+    let piece = call(&lanes, lane, json!({"op": "piece", "at": 0}));
+    assert!(
+        piece["result"]["data"]
+            .as_str()
+            .unwrap()
+            .starts_with("JVBERi")
+    );
+    lanes.close(&json!({"lane": lane})).unwrap();
+}

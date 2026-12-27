@@ -886,13 +886,22 @@ impl hq_tool_api::office::NoteWriteSeam for DbWriteSeam {
 /// Records a file HQ brought in from an address as imported, so neither reading it nor a later edit
 /// by anyone ever counts it as the owner's own words. Takes the vault-relative path.
 pub fn import_recorder(db: Arc<Database>, vault_path: PathBuf) -> Arc<dyn Fn(&str) + Send + Sync> {
+    import_recorder_for("web_fetch", db, vault_path)
+}
+
+/// [`import_recorder`] naming which of HQ's tools brought the file in.
+pub fn import_recorder_for(
+    tool: &'static str,
+    db: Arc<Database>,
+    vault_path: PathBuf,
+) -> Arc<dyn Fn(&str) + Send + Sync> {
     Arc::new(move |rel: &str| {
         let Ok(bytes) = std::fs::read(vault_path.join(rel)) else {
             return;
         };
         let hash = hq_db::search::content_hash(&String::from_utf8_lossy(&bytes));
         let writer = Writer {
-            actor_id: Some("web_fetch".into()),
+            actor_id: Some(tool.into()),
             source_kind: SourceKind::Imported,
             session_id: None,
             task_id: None,

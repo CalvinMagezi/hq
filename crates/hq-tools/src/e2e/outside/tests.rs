@@ -256,3 +256,16 @@ async fn a_yes_to_a_test_on_a_phone_names_it_and_covers_no_other_place() {
     assert_eq!(cards(&tool.db).len(), 3, "another phone of the same name");
     assert_eq!(sent(dir.path(), "e2e.open").len(), 1);
 }
+
+#[test]
+fn an_outside_tester_may_branch_a_run_but_keeps_no_files() {
+    assert!(outside_refusal(&json!({"action":"fork","lane":"l1-1","count":2})).is_none());
+    assert!(outside_refusal(&json!({"action":"look","lane":"l1-1","branch":"b1"})).is_none());
+    for bad in [
+        json!({"action":"pdf","lane":"l1-1"}),
+        json!({"action":"download","lane":"l1-1","file":1}),
+        json!({"action":"start","target":"http://localhost:3000","title":"t","profiles":[],"keep_files":true}),
+    ] {
+        assert!(outside_refusal(&bad).is_some(), "{bad}");
+    }
+}
