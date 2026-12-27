@@ -37,4 +37,7 @@ who typed it. When old versions may have been dropped, nobody is named.
 An outside agent is told nothing that a note marked `audience: private` says, a result on a public
 plan included.
 
+Limited keys (read, hand-off, notes and agent) are not given `vault_state`: the owner has not been
+asked for that yet. HQ's own chat and full-access connections have it.
+
 All of this starts once the section index has been built, on the charger.
