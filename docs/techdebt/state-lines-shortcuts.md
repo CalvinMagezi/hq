@@ -1,4 +1,9 @@
-# State lines: what is rough
+# State lines read less than a person would
+
+**Reason skipped:** plain rules cover the lines the owner asked for; wider matching waits for real use.
+**Date:** 2026-12-27
+**Where:** `crates/hq-db/src/sections/state.rs`
+**Remove when:** real use shows these limits do not matter, or each is fixed.
 
 - `Closed (date):` closes the open question it shares half its words with, or else the last open one
   above it in the same note. A question cannot be closed from another note.
