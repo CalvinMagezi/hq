@@ -180,7 +180,7 @@ mod tests {
     fn a_program_that_exits_at_once_is_not_waited_for() {
         let dir = tempfile::tempdir().unwrap();
         let started = Instant::now();
-        let err = ensure(Path::new("/bin/true"), dir.path()).unwrap_err();
+        let err = ensure(Path::new("/usr/bin/true"), dir.path()).unwrap_err();
         assert!(matches!(err, OwnHostError::NotReady(_)), "{err}");
         assert!(started.elapsed() < READY_TIMEOUT);
     }

@@ -14,13 +14,16 @@
 //!   Places are fractions of the picture (0 to 1), so a caller never has to know the screen's real
 //!   size. A call not marked `owner` stops when the person moves the pointer (`takeover`).
 //!
-//! Nothing here runs on its own, keeps a picture, or listens. Each call opens the display, does
+//! On a Windows PC whose HQ host runs in WSL2, the calls go to `hq-screen` on the Windows side
+//! ([`serve_windows_link`]). Apart from that link, nothing here runs on its own, keeps a picture,
+//! or listens. Each call opens the display, does
 //! its one thing and lets go, and every key or button it presses it also releases, also when it
 //! fails halfway. Who may call is the host's business (`hq-host`: the gate, lockdown).
 
 mod action;
 mod app;
 mod elements;
+mod link;
 mod live;
 mod ocr;
 mod phone;
@@ -39,6 +42,10 @@ mod mac;
 mod mac_ax;
 #[cfg(target_os = "macos")]
 mod mac_lock;
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+mod win_ui;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -49,6 +56,7 @@ pub use action::{Action, Button, Key, Modifier};
 pub use app::{AppLink, call_app};
 pub use elements::{Element, Named};
 use image::RgbImage;
+pub use link::{Answer, LinkFile, ensure_link_file, read_link_file, run_helper};
 pub use phone::{Adb, AdbProgram, Guard, call_phone, phones};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -173,7 +181,12 @@ fn open() -> Result<mac::Mac, Fail> {
     mac::Mac::open()
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+fn open() -> Result<win::Win, Fail> {
+    Ok(win::Win::default())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn open() -> Result<run::Unsupported, Fail> {
     Err((
         "unsupported",
@@ -190,8 +203,45 @@ pub fn hold_reachable() {
     mac_lock::hold_reachable();
 }
 
+/// The Windows side of this PC, once the host in WSL2 listens for it.
+#[cfg(target_os = "linux")]
+static WINDOWS: std::sync::OnceLock<std::sync::Arc<link::Hub>> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+fn in_wsl() -> bool {
+    std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .is_ok_and(|release| release.to_ascii_lowercase().contains("microsoft"))
+}
+
+/// In WSL2, listens for the program on the Windows side once the owner has set the link up
+/// (`key_file` exists). Anywhere else it does nothing. The host calls it as it starts.
+pub fn serve_windows_link(key_file: std::path::PathBuf) {
+    #[cfg(target_os = "linux")]
+    if in_wsl() {
+        std::thread::spawn(move || {
+            loop {
+                let port = link::read_link_file(&key_file).map(|f| f.port);
+                let listener = port.and_then(|p| {
+                    std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, p)).ok()
+                });
+                if let Some(listener) = listener {
+                    let _ = WINDOWS.set(link::Hub::start(key_file, listener));
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = key_file;
+}
+
 /// Answers a `screen.*` method.
 pub fn call(method: &str, params: &Value) -> Result<Value, Fail> {
+    #[cfg(target_os = "linux")]
+    if let Some(windows) = WINDOWS.get().filter(|w| w.enabled()) {
+        return windows.ask(method, params);
+    }
     live::waiting(method, params, || call_once(method, params))
 }
 
