@@ -47,6 +47,8 @@ pub(crate) struct Piece {
     pub id: String,
     pub color: Rgba,
     pub finish: Finish,
+    /// Set on a part written `align="floor"` and what is on it, which are lowered together.
+    stands: Option<usize>,
     pub triangles: Vec<Triangle>,
     normals: OnceLock<Vec<[Vec3; 3]>>,
 }
@@ -191,7 +193,7 @@ fn points(el: &Element, name: &str, what: &str) -> Result<Vec<Vec<f32>>, CanvasE
             .map(|s| s.parse().ok().filter(|v: &f32| v.abs() <= MAX_SIZE))
             .collect();
         match point {
-            Some(p) if p.len() == 2 || p.len() == 3 => out.push(p),
+            Some(p) if (2..=4).contains(&p.len()) => out.push(p),
             _ => return Err(wrong(el, format!("`{word}` in `{name}` is not {what}"))),
         }
     }
@@ -200,7 +202,7 @@ fn points(el: &Element, name: &str, what: &str) -> Result<Vec<Vec<f32>>, CanvasE
 
 fn path(el: &Element) -> Result<Vec<Vec3>, CanvasError> {
     let written = points(el, "points", "a point like 0,0 or 0,40,10")?;
-    if written.len() < 2 || written.len() > MAX_POINTS {
+    if written.len() < 2 || written.len() > MAX_POINTS || written.iter().any(|p| p.len() > 3) {
         return Err(wrong(
             el,
             "a pipe needs from 2 to 200 `points` like \"0,0 0,40 30,40\"",
@@ -210,59 +212,124 @@ fn path(el: &Element) -> Result<Vec<Vec3>, CanvasError> {
     Ok(written.iter().map(at).collect())
 }
 
-/// Whether `at` is inside the outline and further than `r` from each of its sides.
-fn clear_of(outline: &[(f32, f32)], at: (f32, f32), r: f32) -> bool {
+type Flat = (f32, f32);
+
+fn inside_outline(outline: &[Flat], at: Flat) -> bool {
     let mut inside = false;
     for i in 0..outline.len() {
         let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
         if (a.1 > at.1) != (b.1 > at.1) && at.0 < a.0 + (b.0 - a.0) * (at.1 - a.1) / (b.1 - a.1) {
             inside = !inside;
         }
-        let side = (b.0 - a.0, b.1 - a.1);
-        let long = (side.0 * side.0 + side.1 * side.1).max(f32::MIN_POSITIVE);
-        let t = (((at.0 - a.0) * side.0 + (at.1 - a.1) * side.1) / long).clamp(0.0, 1.0);
-        if (at.0 - a.0 - t * side.0).hypot(at.1 - a.1 - t * side.1) <= r {
-            return false;
-        }
     }
     inside
 }
 
-/// The round holes written as `holes="x,y,dia"`, each inside the outline and apart from the rest.
-fn holes(el: &Element, outline: &[(f32, f32)]) -> Result<Vec<Vec<(f32, f32)>>, CanvasError> {
-    let written = points(el, "holes", "a hole like x,y,dia")?;
+/// Whether any side of one outline touches or crosses a side of the other.
+fn sides_meet(one: &[Flat], other: &[Flat]) -> bool {
+    let sides = |l: &[Flat]| -> Vec<[(f64, f64); 2]> {
+        let at = |p: Flat| (f64::from(p.0), f64::from(p.1));
+        (0..l.len())
+            .map(|i| [at(l[i]), at(l[(i + 1) % l.len()])])
+            .collect()
+    };
+    let turn = |o: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    };
+    let overlap = |a: f64, b: f64, c: f64, d: f64| a.min(b) <= c.max(d) && c.min(d) <= a.max(b);
+    let others = sides(other);
+    sides(one).iter().any(|&[a, b]| {
+        others.iter().any(|&[c, d]| {
+            overlap(a.0, b.0, c.0, d.0)
+                && overlap(a.1, b.1, c.1, d.1)
+                && turn(a, b, c) * turn(a, b, d) <= 0.0
+                && turn(c, d, a) * turn(c, d, b) <= 0.0
+        })
+    })
+}
+
+/// The holes written as `holes="x,y,dia"` (round) or `"x,y,w,h"` (square cornered), each inside
+/// the outline and apart from the rest.
+fn holes(el: &Element, outline: &[Flat]) -> Result<Vec<Vec<Flat>>, CanvasError> {
+    let written = points(el, "holes", "a hole like x,y,dia or x,y,w,h")?;
     if written.len() > MAX_HOLES {
         return Err(wrong(el, "has more than 64 `holes`"));
     }
-    let mut placed: Vec<(f32, f32, f32)> = Vec::new();
-    let mut out = Vec::new();
+    let mut out: Vec<Vec<Flat>> = Vec::new();
     for hole in &written {
-        let [x, y, dia] = hole[..] else {
-            return Err(wrong(el, "each of `holes` is x,y,dia"));
+        let (x, y, w, h) = match hole[..] {
+            [x, y, dia] => (x, y, dia, dia),
+            [x, y, w, h] => (x, y, w, h),
+            _ => return Err(wrong(el, "each of `holes` is x,y,dia or x,y,w,h")),
         };
-        // Far from zero a corner lands less exactly, so holes there keep further apart.
-        let r = dia / 2.0;
-        let spare = r + (x.abs() + y.abs()) * f32::EPSILON * 4.0;
-        if r <= 0.0 || !clear_of(outline, (x, y), spare) {
-            return Err(wrong(
-                el,
-                format!("the hole at {x},{y} is not inside the outline"),
-            ));
-        }
-        if placed
-            .iter()
-            .any(|&(px, py, pr)| (x - px).hypot(y - py) <= spare + pr)
+        let (a, b) = (w / 2.0, h / 2.0);
+        let around: Vec<Flat> = if hole.len() == 4 {
+            vec![
+                (x - a, y - b),
+                (x + a, y - b),
+                (x + a, y + b),
+                (x - a, y + b),
+            ]
+        } else {
+            (0..HOLE_SIDES)
+                .map(|i| {
+                    let (s, c) = (std::f32::consts::TAU * i as f32 / HOLE_SIDES as f32).sin_cos();
+                    (x + a * c, y + a * s)
+                })
+                .collect()
+        };
+        if w <= 0.0
+            || h <= 0.0
+            || !inside_outline(outline, around[0])
+            || sides_meet(&around, outline)
         {
+            let span = |i: fn(&Flat) -> f32| {
+                let all = outline.iter().map(i);
+                all.fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)))
+            };
+            let ((l, r), (b, t)) = (span(|p| p.0), span(|p| p.1));
+            let message = format!(
+                "the hole at {x},{y} is not inside the face, which runs {l} to {r} and {b} to {t}; leave an edge"
+            );
+            return Err(wrong(el, message));
+        }
+        if out.iter().any(|other| {
+            sides_meet(&around, other)
+                || inside_outline(other, around[0])
+                || inside_outline(&around, other[0])
+        }) {
             return Err(wrong(el, format!("the hole at {x},{y} runs into another")));
         }
-        placed.push((x, y, spare));
-        let around = (0..HOLE_SIDES).map(|i| {
-            let (s, c) = (std::f32::consts::TAU * i as f32 / HOLE_SIDES as f32).sin_cos();
-            (x + r * c, y + r * s)
-        });
-        out.push(around.collect());
+        out.push(around);
     }
     Ok(out)
+}
+
+/// A box with holes through its thinnest side, so that a shelf or a grate is holed from above and
+/// a wall from the front. Holes are x then y, or x then front, or front then y.
+fn holed_box(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
+    let size = [size(el, "w")?, size(el, "h")?, size(el, "d")?];
+    let thin = if size[2] <= size[0] && size[2] <= size[1] {
+        2
+    } else if size[1] <= size[0] {
+        1
+    } else {
+        0
+    };
+    let (u, v) = [(2, 1), (0, 2), (0, 1)][thin];
+    let (a, b) = (size[u] / 2.0, size[v] / 2.0);
+    let face = [(-a, -b), (a, -b), (a, b), (-a, b)];
+    let mut triangles = extrude(&face, &holes(el, &face)?, size[thin])
+        .ok_or_else(|| wrong(el, "cannot be drawn"))?;
+    for p in triangles.iter_mut().flatten() {
+        let [x, y, z] = *p;
+        *p = match thin {
+            0 => [-z, y, x],
+            1 => [x, -z, y],
+            _ => [x, y, z],
+        };
+    }
+    Ok(triangles)
 }
 
 fn finish(el: &Element) -> Result<Finish, CanvasError> {
@@ -277,28 +344,24 @@ fn finish(el: &Element) -> Result<Finish, CanvasError> {
 /// The part's own triangles, centred on the origin, before it is turned or placed.
 fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
     let kind = el.attr("shape").unwrap_or("box");
-    let round = number(el, "round")?.unwrap_or(0.0).max(0.0);
-    let straight = kind == "box" || (kind == "cylinder" && el.attr("top").is_none());
-    if round > 0.0 && !straight {
-        return Err(wrong(el, "`round` is for a box or a straight cylinder"));
-    }
     let holed = el.attr("holes").is_some();
-    if holed && !(kind == "extrude" || kind == "box" && round == 0.0) {
-        return Err(wrong(
-            el,
-            "`holes` go through a box without `round`, or an extrude",
-        ));
+    if holed && !matches!(kind, "extrude" | "box") {
+        return Err(wrong(el, "`holes` go through a box or an extrude"));
     }
+    // Rounding is a finish: where it cannot be had the part is drawn square, not refused.
+    let straight = kind == "box" && !holed || kind == "cylinder" && el.attr("top").is_none();
+    let round = number(el, "round")?.unwrap_or(0.0).max(0.0);
+    let round = if straight { round } else { 0.0 };
     let mut triangles = match kind {
         "box" if round > 0.0 => {
             let half = [size(el, "w")?, size(el, "h")?, size(el, "d")?].map(|v| v / 2.0);
             rounded_box(half, half.into_iter().fold(round, f32::min))
         }
+        "box" if holed => holed_box(el)?,
         "box" => {
             let (w, h) = (size(el, "w")? / 2.0, size(el, "h")? / 2.0);
             let face = [(-w, -h), (w, -h), (w, h), (-w, h)];
-            extrude(&face, &holes(el, &face)?, size(el, "d")?)
-                .ok_or_else(|| wrong(el, "cannot be drawn"))?
+            extrude(&face, &[], size(el, "d")?).ok_or_else(|| wrong(el, "cannot be drawn"))?
         }
         "pipe" => {
             let dia = size(el, "dia")?;
@@ -437,12 +500,17 @@ fn placement(el: &Element, own: &Bounds, host: &Bounds) -> Result<Vec3, CanvasEr
         let reach = (host.size()[axis] + size[axis]) / 2.0;
         centre[axis] += way * (reach + gap);
     }
-    for word in el.attr("align").unwrap_or_default().split_whitespace() {
-        if word == "center" || word == "centre" {
+    for word in aligned(el) {
+        // The floor is found once everything is built.
+        if matches!(word, "center" | "centre" | "floor") {
             continue;
         }
-        let (axis, way) = face(word)
-            .ok_or_else(|| wrong(el, "`align` takes left, right, top, bottom, front, back"))?;
+        let (axis, way) = face(word).ok_or_else(|| {
+            wrong(
+                el,
+                "`align` takes left, right, top, bottom, front, back, floor",
+            )
+        })?;
         centre[axis] = at[axis] + way * ((host.size()[axis] - size[axis]) / 2.0 - inset);
     }
     let nudge = numbers(el, "offset")?;
@@ -490,14 +558,19 @@ fn copies(el: &Element, group: Vec<Piece>, host: &Bounds) -> Result<Vec<Piece>, 
     let ring = count("ring")?;
     if ring > 1 {
         room(&group, ring)?;
-        let centre = host.centre();
+        let about =
+            axis(el.attr("axis").unwrap_or("y")).ok_or_else(|| wrong(el, "`axis` is x, y or z"))?;
+        let mut centre = host.centre();
+        centre[about] = 0.0;
         let template = group;
         group = Vec::new();
         for i in 0..ring {
             group.extend(template.iter().cloned().map(|mut p| {
-                shift(&mut p.triangles, [-centre[0], 0.0, -centre[2]]);
-                turn(&mut p.triangles, &[0.0, 360.0 * i as f32 / ring as f32]);
-                shift(&mut p.triangles, [centre[0], 0.0, centre[2]]);
+                let mut degrees = [0.0; 3];
+                degrees[about] = 360.0 * i as f32 / ring as f32;
+                shift(&mut p.triangles, centre.map(|v| -v));
+                turn(&mut p.triangles, &degrees);
+                shift(&mut p.triangles, centre);
                 p
             }));
         }
@@ -551,6 +624,7 @@ fn part(el: &Element, host: Option<&Bounds>) -> Result<Vec<Piece>, CanvasError> 
         id: el.id.clone(),
         color,
         finish: finish(el)?,
+        stands: None,
         triangles,
         normals: OnceLock::new(),
     }];
@@ -561,9 +635,39 @@ fn part(el: &Element, host: Option<&Bounds>) -> Result<Vec<Piece>, CanvasError> 
             return Err(wrong(el, "has too much detail; split the model"));
         }
     }
-    match host {
-        Some(host) => copies(el, group, host),
-        None => Ok(group),
+    let Some(host) = host else {
+        return Ok(group);
+    };
+    let mut group = copies(el, group, host)?;
+    if aligned(el).any(|word| word == "floor") {
+        for piece in &mut group {
+            piece.stands.get_or_insert(el.span.start);
+        }
+    }
+    Ok(group)
+}
+
+fn aligned(el: &Element) -> impl Iterator<Item = &str> {
+    el.attr("align").unwrap_or_default().split_whitespace()
+}
+
+/// Lowers what stands on the floor to the lowest point of the model. It never raises anything.
+fn stand(pieces: &mut [Piece]) {
+    let low = |pieces: &[Piece], keep: &dyn Fn(&Piece) -> bool| {
+        let points = pieces.iter().filter(|p| keep(p));
+        points
+            .flat_map(|p| p.triangles.iter().flatten())
+            .fold(f32::MAX, |low, p| low.min(p[1]))
+    };
+    let floor = low(pieces, &|_| true);
+    let mut groups: Vec<usize> = pieces.iter().filter_map(|p| p.stands).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    for group in groups {
+        let drop = floor - low(pieces, &|p| p.stands == Some(group));
+        for piece in pieces.iter_mut().filter(|p| p.stands == Some(group)) {
+            shift(&mut piece.triangles, [0.0, drop, 0.0]);
+        }
     }
 }
 
@@ -593,32 +697,56 @@ pub(crate) fn build(el: &Element) -> Result<Solid, CanvasError> {
     if pieces.is_empty() {
         return Err(wrong(el, "holds no <part>"));
     }
+    stand(&mut pieces);
     let bounds = bounds(&pieces);
     Ok(Solid { pieces, bounds })
 }
 
-/// The ids of parts that touch nothing else, which a real object would drop.
-pub(crate) fn floating(solid: &Solid) -> Vec<&str> {
+/// Parts that nothing holds up: each group joined neither to the first part nor to the floor it
+/// stands on, as the id of its first part and how many more are in it.
+pub(crate) fn floating(solid: &Solid) -> Vec<(&str, usize)> {
     let boxes: Vec<Bounds> = solid
         .pieces
         .iter()
         .map(|p| Bounds::of(&p.triangles))
         .collect();
     let slack = solid.bounds.size().into_iter().fold(0.0, f32::max) / 1000.0;
-    let mut alone: Vec<&str> = boxes
-        .iter()
-        .enumerate()
-        .filter(|(i, b)| {
-            boxes.len() > 1
-                && !boxes
-                    .iter()
-                    .enumerate()
-                    .any(|(j, other)| *i != j && b.touches(other, slack))
-        })
-        .map(|(i, _)| solid.pieces[i].id.as_str())
-        .collect();
-    alone.dedup();
-    alone
+    let mut group = vec![usize::MAX; boxes.len()];
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for start in 0..boxes.len() {
+        if group[start] != usize::MAX {
+            continue;
+        }
+        group[start] = groups.len();
+        let mut joined = vec![start];
+        let mut next = 0;
+        while next < joined.len() {
+            let from = boxes[joined[next]];
+            for (i, other) in boxes.iter().enumerate() {
+                if group[i] == usize::MAX && from.touches(other, slack) {
+                    group[i] = groups.len();
+                    joined.push(i);
+                }
+            }
+            next += 1;
+        }
+        groups.push(joined);
+    }
+    let low = |joined: &[usize]| {
+        joined
+            .iter()
+            .fold(f32::MAX, |low, &i| low.min(boxes[i].min[1]))
+    };
+    let floor = groups.first().map_or(0.0, |first| low(first));
+    let mut out: Vec<(&str, usize)> = Vec::new();
+    for joined in groups.iter().skip(1) {
+        let id = solid.pieces[joined[0]].id.as_str();
+        // Copies of one part share its id, and one word on it is enough.
+        if (low(joined) - floor).abs() > slack && !out.iter().any(|(seen, _)| *seen == id) {
+            out.push((id, joined.len() - 1));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

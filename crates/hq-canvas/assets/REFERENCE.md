@@ -178,18 +178,22 @@ top); `tube dia h wall`; `sphere dia`; `torus dia tube` (lies flat); `lathe poin
 radius,height turned around the upright axis: cups, bowls, knobs, bottles); `extrude points d`
 (a flat outline in x,y pushed `d` deep: brackets, letters, gables); `pipe points dia` (a round rod
 along points x,y or x,y,z, corners bent to `bend`: handles, bent legs, rails, hooks; repeat the
-first point to close it). `holes="x,y,dia x,y,dia"` cuts round holes through a box or an extrude,
-measured from a box's middle.
+first point to close it; the points give the rod's own shape, placed like any part).
+`holes="x,y,dia x,y,w,h"` cuts round or square-cornered holes (windows, slots) through an extrude,
+or through a box's thinnest side, measured from its middle (x then y, or x then front on a flat
+board). A gable roof is an extrude with a triangle outline, `d` as long as the house, on `top`.
 
 The first part takes no placing or copying. Further parts written beside it attach to it.
 
 Placing, against the part it is nested in: `side` = top (default), bottom, left, right, front,
 back or center. `align` = faces to line up (`"left front"`), with `inset` in from them. `gap`
-away from the face (negative sinks in). `offset="x y z"` is a last nudge. `turn="x y z"` turns
+away from the face (negative sinks in). `align="floor"` stands a part and what is on it on the
+floor, as a stool beside a table. `offset="x y z"` is a last nudge. `turn="x y z"` turns
 the part itself, in degrees. `color` is a hex. `round="r"` rounds the edges of a box or the rims
 of a cylinder; use a little on anything a hand touches. `finish="gloss"` (paint, glaze, plastic)
 or `"metal"` shines; the default is matte.
 
 Copies, each carrying what is nested in it: `mirror="x"`, `"z"` or `"xz"` reflects to the other
-side; `repeat="4" axis="y"` spaces them evenly; `ring="6"` sets them round the upright axis (move
-the first one off centre with `align="right"`).
+side; `repeat="4" axis="y"` spaces them evenly; `ring="6"` sets them round the upright axis, or
+round `axis="x"` or `"z"` for spokes and clock marks (move the first one off centre with `align` or
+`side`).

@@ -267,12 +267,9 @@ fn rounding_keeps_the_size_and_never_exceeds_half_of_it() {
         assert_eq!(s.bounds.size().map(f32::round), want, "{attrs}");
         assert!(s.pieces[0].triangles.len() > 12, "{attrs}");
     }
-    let e = parse(r#"<model><part shape="sphere" dia="4" round="1"/></model>"#).unwrap_err();
-    assert!(e.to_string().contains("box or a straight cylinder"), "{e}");
-    assert!(
-        parse(r#"<model><part shape="cylinder" dia="4" top="2" h="4" round="1"/></model>"#)
-            .is_err()
-    );
+    // A shape that cannot be rounded is drawn as it is, its taper included.
+    let taper = solid(r#"<model><part shape="cylinder" dia="4" top="2" h="4" round="1"/></model>"#);
+    assert_eq!(taper.pieces[0].triangles.len(), 160);
 }
 
 #[test]
@@ -390,6 +387,8 @@ fn holes_go_right_through() {
     }
     let e = parse(r#"<model><part shape="sphere" dia="4" holes="0,0,1"/></model>"#).unwrap_err();
     assert!(e.to_string().contains("`holes` go through"), "{e}");
+    // A rounded box with holes is holed, with square edges.
+    solid(r#"<model><part w="40" h="40" d="4" round="1" holes="0,0,10"/></model>"#);
 }
 
 #[test]
@@ -529,4 +528,115 @@ fn a_hair_wide_notch_is_not_filled_twice() {
         .sum();
     let notch = f64::from(40000.004_f32 - 40000.0) / 2.0;
     assert!((area - (2.0 - notch)).abs() < 1e-6, "{area}");
+}
+
+fn low(s: &Solid, id: &str) -> f32 {
+    let these = s.pieces.iter().filter(|p| p.id == id);
+    let points = these.flat_map(|p| p.triangles.iter().flatten());
+    points.fold(f32::MAX, |low, p| low.min(p[1]))
+}
+
+#[test]
+fn a_part_stands_on_the_floor_with_what_is_on_it() {
+    let table = r#"<model><part id="top" w="800" h="30" d="600">
+        <part id="leg" w="40" h="700" d="40" side="bottom" align="left front" mirror="xz"/>
+        <part id="seat" w="300" h="40" d="300" side="left" gap="100" align="STAND">
+          <part id="stem" w="40" h="410" d="40" side="bottom"/>
+        </part>
+      </part></model>"#;
+    let stood = solid(&table.replace("STAND", "floor"));
+    assert!((low(&stood, "stem") - low(&stood, "leg")).abs() < 0.01);
+    assert!((low(&stood, "seat") - low(&stood, "stem") - 410.0).abs() < 0.01);
+    assert!(floating(&stood).is_empty());
+    // Left in the air, the whole stool is pointed out once.
+    let hung = solid(&table.replace("STAND", "center"));
+    assert_eq!(floating(&hung), [("seat", 1)]);
+}
+
+#[test]
+fn a_ring_turns_about_any_axis() {
+    let wheel = solid(
+        r#"<model><part id="hub" shape="sphere" dia="40">
+             <part id="spoke" w="4" h="100" d="4" side="top" ring="4" axis="z"/>
+           </part></model>"#,
+    );
+    let size = wheel.bounds.size();
+    assert!(
+        (size[0] - 240.0).abs() < 0.1 && (size[1] - 240.0).abs() < 0.1,
+        "{size:?}"
+    );
+    assert!((size[2] - 40.0).abs() < 0.1, "{size:?}");
+}
+
+#[test]
+fn square_holes_make_windows_and_a_flat_board_is_holed_from_above() {
+    let wall =
+        solid(r#"<model><part w="400" h="300" d="20" holes="-100,0,80,120 100,0,60"/></model>"#);
+    assert_eq!(wall.bounds.size().map(f32::round), [400.0, 300.0, 20.0]);
+    // Which of the faces looking along `axis` have their middle within the hole.
+    let across = |s: &Solid, axis: usize, at: [f32; 3]| {
+        s.pieces[0]
+            .triangles
+            .iter()
+            .filter(|t| {
+                let n = shapes::across(t);
+                n[axis].abs() > 0.0 && {
+                    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                    let side = |i: usize| {
+                        let (a, b) = (t[i], t[(i + 1) % 3]);
+                        (b[u] - a[u]) * (at[v] - a[v]) - (b[v] - a[v]) * (at[u] - a[u])
+                    };
+                    (0..3).all(|i| side(i) > 0.0) || (0..3).all(|i| side(i) < 0.0)
+                }
+            })
+            .count()
+    };
+    assert_eq!(across(&wall, 2, [-101.0, 151.0, 0.0]), 0);
+    assert!(across(&wall, 2, [1.0, 151.0, 0.0]) > 0);
+
+    let shelf = solid(r#"<model><part w="400" h="10" d="300" holes="100,80,40,40"/></model>"#);
+    assert_eq!(shelf.bounds.size().map(f32::round), [400.0, 10.0, 300.0]);
+    // The second number is towards the front.
+    assert_eq!(across(&shelf, 1, [101.0, 0.0, 81.0]), 0);
+    assert!(across(&shelf, 1, [101.0, 0.0, -79.0]) > 0);
+
+    let post = solid(r#"<model><part w="10" h="200" d="100" holes="20,50,20"/></model>"#);
+    assert_eq!(post.bounds.size().map(f32::round), [10.0, 200.0, 100.0]);
+    assert_eq!(across(&post, 0, [0.0, 151.0, 20.0]), 0);
+}
+
+#[test]
+fn legs_written_to_the_floor_stay_under_the_top() {
+    let s = solid(
+        r#"<model><part id="top" w="800" h="30" d="600">
+             <part id="leg" w="40" h="700" d="40" side="bottom" align="floor left front"/>
+           </part></model>"#,
+    );
+    assert!((s.bounds.size()[1] - 730.0).abs() < 0.01);
+}
+
+#[test]
+fn a_part_of_a_model_is_changed_by_id() {
+    let written = r#"<model><part id="top" w="80" h="4" d="60"><part id="leg" w="4" h="40" d="4" side="bottom"/></part></model>"#;
+    let changed = crate::edit::apply(
+        written,
+        &[
+            crate::edit::Edit::Set {
+                id: "leg".into(),
+                attrs: vec![("h".into(), Some("70".into()))],
+            },
+            crate::edit::Edit::Copy {
+                id: "leg".into(),
+                place: None,
+            },
+            crate::edit::Edit::Set {
+                id: "leg-2".into(),
+                attrs: vec![("align".into(), Some("left".into()))],
+            },
+        ],
+    )
+    .unwrap();
+    let s = solid(&changed);
+    assert_eq!(s.pieces.len(), 3);
+    assert!((s.bounds.size()[1] - 74.0).abs() < 0.01);
 }
