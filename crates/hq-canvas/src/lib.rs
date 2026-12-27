@@ -35,7 +35,7 @@ pub use parse::{normalize, parse, tidy};
 pub use parts::{Part, Replaced, parts, pin, replace_part};
 pub use render::{Format, Picture, RenderOptions};
 
-pub use edit::{apply, apply_noted};
+pub use edit::{Applied, Place, apply, apply_noted, markup_of};
 pub use tidy::Tidied;
 
 /// The names [`Edit`] and `<icon name="…">` accept.

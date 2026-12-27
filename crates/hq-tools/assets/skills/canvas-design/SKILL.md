@@ -31,7 +31,7 @@ A sheet or a document is still the place for numbers the owner will keep and add
 1. `canvas` with `action: help`. Read the markup once; do not guess element names.
 2. `canvas` with `action: draw`, a `title` and the `markup`. Use real words and numbers in the owner's currency and places, never lorem ipsum. One board per screen or page.
 3. `canvas_look` on the note. Look at the pictures, not only the findings: crowding, weak hierarchy, a button that does not stand out, a mind map with one huge branch.
-4. `canvas` with `action: edit` to fix by element id. Do not redraw a board to change one thing. Look again.
+4. `canvas` with `action: edit` to fix by element id (`read` shows an element's markup). Do not redraw a board to change one thing. To try another take on a screen, `copy` it and change the copy, so both can be compared. Look again.
 5. `canvas` with `action: export` when the owner wants a file (`png` to share, `jpg` for small size, `svg` for design tools). The files show in the chat.
 
 Two rounds of look and fix are usually enough. Stop when the findings are empty and the pictures read well.

@@ -156,6 +156,34 @@ async fn a_draft_in_html_habits_draws_and_says_what_it_left_out() {
 }
 
 #[tokio::test]
+async fn a_board_is_read_back_copied_and_changed() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let out = canvas
+        .execute(json!({"action": "draw", "title": "variants",
+            "markup": "<board name=\"Home\"><button id=\"go\">Pay</button></board>"}))
+        .await
+        .unwrap();
+    let path = out["path"].as_str().unwrap().to_string();
+    let read = canvas
+        .execute(json!({"action": "read", "path": path, "id": "go"}))
+        .await
+        .unwrap();
+    assert_eq!(read["markup"], "<button id=\"go\">Pay</button>");
+    assert_eq!(read["hash"], out["hash"]);
+
+    let out = canvas
+        .execute(json!({"action": "edit", "path": path, "changes": [
+            {"op": "copy", "id": "board1"},
+            {"op": "set", "id": "go-2", "attrs": {"variant": "outline"}},
+        ]}))
+        .await
+        .unwrap();
+    assert_eq!(out["copied"], json!({"board1": "board1-2"}), "{out}");
+    assert_eq!(out["boards"].as_array().unwrap().len(), 2, "{out}");
+}
+
+#[tokio::test]
 async fn every_example_in_the_reference_draws_cleanly() {
     let v = tempfile::tempdir().unwrap();
     let (canvas, _) = tools(v.path());
