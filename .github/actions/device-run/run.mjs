@@ -136,7 +136,7 @@ function driverFor(on) {
   const binary = windows
     ? join(process.env.EdgeWebDriver || '', 'msedgedriver.exe')
     : process.env.DEVICE_RUN_CHROMEDRIVER || 'chromedriver';
-  const options = { args: ['--window-size=1280,800'] };
+  const options = { args: windows ? ['--start-maximized'] : ['--window-size=1280,800'] };
   if (!windows) {
     options.args.push('--headless=new', '--no-sandbox');
     if (process.env.DEVICE_RUN_CHROME) options.binary = process.env.DEVICE_RUN_CHROME;
@@ -148,9 +148,24 @@ function driverFor(on) {
   };
 }
 
+/** A driver on a cold machine can take a good while before it listens. */
+async function listening(child) {
+  const end = Date.now() + 90_000;
+  while (Date.now() < end) {
+    if (child.exitCode !== null) throw new Error(`the browser driver ended with code ${child.exitCode}`);
+    try {
+      await fetch(`http://127.0.0.1:${PORT}/status`, { signal: AbortSignal.timeout(2000) });
+      return;
+    } catch {
+      await sleep(500);
+    }
+  }
+  throw new Error('the browser driver did not start within 90 seconds');
+}
+
 async function openSession(on) {
   const { command, args, capabilities } = driverFor(on);
-  start(command, args, 'driver.log');
+  await listening(start(command, args, 'driver.log'));
   let last;
   // The first session on a cold simulator often times out once or twice.
   for (let attempt = 1; attempt <= 6; attempt += 1) {
@@ -186,6 +201,37 @@ if (kind === 'type') {
 const controls = [...document.querySelectorAll('button, a, summary, label, input[type=submit], input[type=button], [role=button], [role=link], [role=tab], [role=menuitem]')];
 return pick(controls, (el) => [el.innerText, el.value, el.getAttribute('aria-label'), el.title]) ||
   pick([...document.body.querySelectorAll('*')].reverse(), (el) => [el.innerText]) || null;
+`;
+
+// Safari on a simulator drops some WebDriver presses (the keyboard moves the page under them), so
+// there the page presses its own element. Something lying over it still counts as a failure.
+const PRESS = `
+const el = arguments[0];
+el.scrollIntoView({ block: 'center', inline: 'center' });
+const box = el.getBoundingClientRect();
+const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) return 'covered by ' + hit.tagName.toLowerCase() + (hit.id ? '#' + hit.id : '');
+el.click();
+return '';
+`;
+
+const VALUE = `const el = arguments[0]; return el.isContentEditable ? el.innerText : el.value;`;
+
+// The native setter, so a page built with a framework sees the change as typing.
+const FILL = `
+const [el, text] = arguments;
+el.focus();
+if (el.isContentEditable) el.textContent = text;
+else Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, text);
+el.dispatchEvent(new Event('input', { bubbles: true }));
+el.dispatchEvent(new Event('change', { bubbles: true }));
+`;
+
+const ENTER = `
+const el = document.activeElement;
+const key = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+if (el.dispatchEvent(new KeyboardEvent('keydown', key)) && el.form && el.tagName === 'INPUT') el.form.requestSubmit();
+el.dispatchEvent(new KeyboardEvent('keyup', key));
 `;
 
 const WATCH_ERRORS = `
@@ -255,21 +301,31 @@ async function step(one) {
   } else if ('see' in one) await until(`did not see "${one.see}"`, () => seen(one.see));
   else if ('gone' in one) await until(`"${one.gone}" was still there`, async () => !(await seen(one.gone)));
   else if ('click' in one) {
-    await inSession('POST', `/element/${await find('click', one.click)}/click`, {});
+    const target = await find('click', one.click);
+    if (udid) {
+      const why = await script(PRESS, { [ELEMENT]: target });
+      if (why) throw new Error(`${label(one.click)} is ${why}`);
+    } else await inSession('POST', `/element/${target}/click`, {});
     await sleep(500);
     await script(WATCH_ERRORS);
   } else if ('type' in one) {
     const field = await find('type', one.into);
     await inSession('POST', `/element/${field}/clear`, {}).catch(() => {});
-    await inSession('POST', `/element/${field}/value`, { text: one.type });
+    await inSession('POST', `/element/${field}/value`, { text: one.type }).catch(() => {});
+    // A field that did not take the keys is filled by script.
+    if ((await script(VALUE, { [ELEMENT]: field })) !== one.type) await script(FILL, { [ELEMENT]: field }, one.type);
   } else if ('press' in one) {
     const keys = { Enter: '\uE007', Tab: '\uE004', Escape: '\uE00C' };
     if (!keys[one.press]) throw new Error(`press is one of ${Object.keys(keys).join(', ')}`);
+    if (udid && one.press === 'Enter') return script(ENTER);
     const active = await inSession('GET', '/element/active');
     await inSession('POST', `/element/${active[ELEMENT]}/value`, { text: keys[one.press] });
   } else if ('wait' in one) await sleep(Math.min(Number(one.wait) || 0, 60) * 1000);
   else if ('shot' in one) await shot(one.shot);
-  else if ('screen' in one) screen(one.screen);
+  else if ('screen' in one) {
+    await sleep(1500); // Let the window finish drawing.
+    screen(one.screen);
+  }
   else if ('install' in one) {
     if (!udid) throw new Error('"install" puts an .app on an iPhone or iPad simulator; on Windows use "run" or "serve"');
     must('xcrun', ['simctl', 'install', udid, resolve(one.install)]);
