@@ -50,7 +50,9 @@ request from you or from a helper on a computer adds it.
 
 1. HQ calls `device_run` with `action: start`. **One card** shows the repository, where it will run,
    every command and every step. It asks every time, because a command runs with the repository's
-   code and the internet.
+   code and the internet. It tests the default branch, or a `ref` that names a branch or tag of
+   that repository. A commit id or a pull request ref is refused, since either can be a stranger's
+   code.
 2. HQ pushes a branch `hq/device-run-<id>` holding one file, `.device-run.json`.
 3. `action: result` waits for the run, saves the pictures under `_media/device-runs/<date>/<id>/`,
    shows HQ the first four and removes the branch.

@@ -102,3 +102,32 @@ fn an_artifact_is_read_into_the_vault_and_nowhere_else() {
     assert_eq!(summary["page_text"], "Oops");
     assert_eq!(summary["log_tail"], "built");
 }
+
+#[tokio::test]
+async fn ref_is_only_a_branch_or_tag_of_the_repository() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let found = ResponseTemplate::new(200).set_body_json(json!({"sha": "a".repeat(40)}));
+    let none = ResponseTemplate::new(422).set_body_json(json!({"message": "No commit found"}));
+    Mock::given(method("GET"))
+        .and(path("/repos/o/r/commits/tags/v1"))
+        .respond_with(found)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(none)
+        .mount(&server)
+        .await;
+    let api = Api::new(&format!("{}/", server.uri()), "o/r", "t".into()).unwrap();
+
+    assert_eq!(own_commit(&api, "v1").await.unwrap()["sha"], "a".repeat(40));
+    // A fork's commit id is only ever asked for as a branch or tag name, so it is not found.
+    let fork = "b".repeat(40);
+    assert!(own_commit(&api, &fork).await.is_err());
+    let asked = server.received_requests().await.unwrap();
+    assert!(asked.iter().all(
+        |r| r.url.path().contains("/commits/heads/") || r.url.path().contains("/commits/tags/")
+    ));
+}

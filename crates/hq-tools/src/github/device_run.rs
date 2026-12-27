@@ -383,9 +383,10 @@ fn results_are_missing(out: &Value) -> bool {
 /// The commit a run would test, refusing a repository that could not run it.
 async fn head_with_workflow(api: &Api, git_ref: Option<&str>) -> Result<String> {
     let at = git_ref.unwrap_or("HEAD");
-    let head = api
-        .need(Method::GET, &format!("commits/{at}"), None, &[200])
-        .await?;
+    let head = match git_ref {
+        None => api.need(Method::GET, "commits/HEAD", None, &[200]).await?,
+        Some(name) => own_commit(api, name).await?,
+    };
     let head = str_field(&head, "/sha")?.to_string();
     let workflow = format!("contents/{WORKFLOW}?ref={head}");
     if api
@@ -399,6 +400,23 @@ async fn head_with_workflow(api: &Api, git_ref: Option<&str>) -> Result<String> 
         );
     }
     Ok(head)
+}
+
+/// The commit at a branch or tag of this repository. A commit id or a pull request ref is refused:
+/// either can name a fork's commit, whose workflows would then run here with this repository's
+/// rights.
+async fn own_commit(api: &Api, name: &str) -> Result<Value> {
+    for kind in ["heads", "tags"] {
+        let path = format!("commits/{kind}/{name}");
+        let found = api.call(Method::GET, &path, None, &[200, 422]).await?;
+        if let Some(commit) = found.filter(|c| c["sha"].is_string()) {
+            return Ok(commit);
+        }
+    }
+    bail!(
+        "`ref` is a branch or tag of {}; {name} is neither",
+        api.repo
+    )
 }
 
 /// Refuses a word from the owner's private list in a request to a public repository.
@@ -565,7 +583,7 @@ impl HqTool for DeviceRunTool {
                 "serve": {"type": "string", "description": "start: command that keeps serving the app while the steps run"},
                 "shell": {"type": "string", "enum": ["bash", "pwsh"]},
                 "steps": {"type": "array", "items": {"type": "object"}, "description": "start: e.g. [{\"open\": \"http://127.0.0.1:8000\"}, {\"click\": \"Sign in\"}, {\"shot\": \"after\"}]"},
-                "ref": {"type": "string", "description": "start: branch, tag or commit to test"},
+                "ref": {"type": "string", "description": "start: a branch or tag of the repository to test (default branch if left out)"},
                 "id": {"type": "string", "description": "result: what start returned"},
                 "wait": {"type": "boolean", "description": "result: wait for the run to end (default true)"}
             },
