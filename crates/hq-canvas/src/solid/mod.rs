@@ -33,6 +33,8 @@ const PART_COLOR: Rgba = Rgba::rgb(0x8fa3b8);
 /// The most holes in one flat part, and the sides each is drawn with.
 const MAX_HOLES: usize = 64;
 const HOLE_SIDES: usize = 24;
+/// How many times longer a box's other sides are than its thickness for it to be a flat board.
+const FLAT: f32 = 4.0;
 
 /// How a part's surface takes the light. The number is what the apps' views are sent for it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,8 +50,9 @@ pub(crate) struct Piece {
     pub id: String,
     pub color: Rgba,
     pub finish: Finish,
-    /// Set on a part written `align="floor"` and what is on it, which are lowered together.
-    stands: Option<usize>,
+    /// Set on a part written `align="floor"` and what is on it: which such part, which moves as
+    /// one, and whether it is underneath its host, as a leg is, and so says where the floor is.
+    stands: Option<(usize, bool)>,
     pub triangles: Vec<Triangle>,
     normals: OnceLock<Vec<[Vec3; 3]>>,
 }
@@ -308,17 +311,17 @@ fn holes(el: &Element, outline: &[Flat]) -> Result<Vec<Vec<Flat>>, CanvasError> 
     Ok(out)
 }
 
-/// A box with holes through its thinnest side, so that a shelf or a grate is holed from above and
+/// A box with holes from the front, or through a flat board's face, so that a shelf or a grate is holed from above and
 /// a wall from the front. Holes are x then y, or x then front, or front then y.
 fn holed_box(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
     let size = [size(el, "w")?, size(el, "h")?, size(el, "d")?];
-    let thin = if size[2] <= size[0] && size[2] <= size[1] {
-        2
-    } else if size[1] <= size[0] {
-        1
-    } else {
-        0
+    // A flat board is holed through its flat face; anything chunkier from the front.
+    let flat = |a: usize| {
+        (0..3)
+            .filter(|&other| other != a)
+            .all(|other| size[a] * FLAT <= size[other])
     };
+    let thin = [1, 0].into_iter().find(|&a| flat(a)).unwrap_or(2);
     let (u, v) = [(2, 1), (0, 2), (0, 1)][thin];
     let (a, b) = (size[u] / 2.0, size[v] / 2.0);
     let face = [(-a, -b), (a, -b), (a, b), (-a, b)];
@@ -644,8 +647,10 @@ fn part(el: &Element, host: Option<&Bounds>) -> Result<Vec<Piece>, CanvasError> 
     };
     let mut group = copies(el, group, host)?;
     if aligned(el).any(|word| word == "floor") {
+        // The outermost such part wins, so what stands on it is not pulled off it.
+        let under = el.attr("side") == Some("bottom");
         for piece in &mut group {
-            piece.stands.get_or_insert(el.span.start);
+            piece.stands = Some((el.span.start, under));
         }
     }
     Ok(group)
@@ -655,20 +660,23 @@ fn aligned(el: &Element) -> impl Iterator<Item = &str> {
     el.attr("align").unwrap_or_default().split_whitespace()
 }
 
-/// Lowers what stands on the floor to the lowest point of the model. It never raises anything.
+/// Puts what stands on the floor level with it. The floor is the lowest point of everything that
+/// is not stood there, and of the legs that are.
 fn stand(pieces: &mut [Piece]) {
     let mut floor = f32::MAX;
     let mut lows: BTreeMap<usize, f32> = BTreeMap::new();
     for piece in pieces.iter() {
         let low = Bounds::of(&piece.triangles).min[1];
-        floor = floor.min(low);
-        if let Some(group) = piece.stands {
+        if piece.stands.is_none_or(|(_, under)| under) {
+            floor = floor.min(low);
+        }
+        if let Some((group, _)) = piece.stands {
             let lowest = lows.entry(group).or_insert(low);
             *lowest = lowest.min(low);
         }
     }
     for piece in pieces {
-        if let Some(low) = piece.stands.and_then(|group| lows.get(&group)) {
+        if let Some(low) = piece.stands.and_then(|(group, _)| lows.get(&group)) {
             shift(&mut piece.triangles, [0.0, floor - low, 0.0]);
         }
     }
@@ -743,12 +751,8 @@ pub(crate) fn floating(solid: &Solid) -> Vec<(&str, usize)> {
     let mut out: Vec<(&str, usize)> = Vec::new();
     for joined in groups.iter().skip(1) {
         let id = solid.pieces[joined[0]].id.as_str();
-        let at = low(joined);
-        // What was stood on the floor may be below the first part's own lowest point.
-        let stood = joined.iter().any(|&i| solid.pieces[i].stands.is_some())
-            && at - solid.bounds.min[1] <= slack;
         // Copies of one part share its id, and one word on it is enough.
-        if (at - floor).abs() > slack && !stood && seen.insert(id) {
+        if (low(joined) - floor).abs() > slack && seen.insert(id) {
             out.push((id, joined.len() - 1));
         }
     }

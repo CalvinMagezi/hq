@@ -642,13 +642,40 @@ fn a_part_of_a_model_is_changed_by_id() {
 }
 
 #[test]
-fn a_stool_beside_a_top_with_no_legs_is_standing() {
-    let s = solid(
-        r#"<model><part id="top" w="100" h="10" d="100">
-             <part id="stool" w="20" h="40" d="20" side="left" gap="50" align="floor"/>
+fn what_is_stood_on_the_floor_goes_down_or_up_to_it() {
+    let room = solid(
+        r#"<model><part id="sofa" w="900" h="400" d="500">
+             <part id="lamp" w="50" h="1500" d="50" side="left" gap="50" align="floor"/>
+             <part id="stool" w="200" h="100" d="200" side="right" gap="50" align="floor"/>
            </part></model>"#,
     );
-    assert!(floating(&s).is_empty());
+    assert!((low(&room, "lamp") - low(&room, "sofa")).abs() < 0.01);
+    assert!((low(&room, "stool") - low(&room, "sofa")).abs() < 0.01);
+    assert!(floating(&room).is_empty());
+}
+
+#[test]
+fn a_stool_written_to_the_floor_all_over_stays_in_one() {
+    let s = solid(
+        r#"<model><part id="top" w="800" h="30" d="600">
+             <part id="leg" w="40" h="700" d="40" side="bottom" align="left front" mirror="xz"/>
+             <part id="seat" w="300" h="40" d="300" side="left" gap="100" align="floor">
+               <part id="stem" w="40" h="410" d="40" side="bottom" align="floor"/>
+             </part>
+           </part></model>"#,
+    );
+    assert!((low(&s, "seat") - low(&s, "stem") - 410.0).abs() < 0.01);
+    assert!((low(&s, "stem") - low(&s, "leg")).abs() < 0.01);
+}
+
+#[test]
+fn a_chunky_box_is_holed_from_the_front() {
+    let stove = solid(r#"<model><part w="400" h="300" d="400" holes="0,0,160,30"/></model>"#);
+    let through = stove.pieces[0].triangles.iter().filter(|t| {
+        t.iter()
+            .all(|p| (p[0].abs() - 80.0).abs() < 0.1 && p[2].abs() > 199.0)
+    });
+    assert!(through.count() > 0);
 }
 
 #[test]
