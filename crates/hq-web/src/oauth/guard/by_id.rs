@@ -62,5 +62,14 @@ pub(super) fn replayed(
     let mut body = body.clone();
     body["params"]["name"] = json!(hq_mcp::gateway::WRITE_TOOL);
     body["params"]["arguments"] = json!({ "tool": held.tool, "args": held.args });
+    // The approval's key covers the stored text too: with a changed one the gate would find no
+    // approval and ask again, which this must never do.
+    if super::stored_text(state, &Call::of(&body)) != Some(held.stored) {
+        return Err(refused(
+            "Nothing ran: what this call works on changed since the owner was asked. Send the \
+             call again to ask about it as it is now."
+                .into(),
+        ));
+    }
     Ok(Some(body))
 }
