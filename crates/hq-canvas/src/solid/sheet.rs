@@ -128,6 +128,7 @@ pub(crate) fn model(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) ->
     for (id, more) in floating(&solid) {
         let what = match more {
             0 => "touches no other part".to_string(),
+            1 => "touches nothing else but the part joined to it".to_string(),
             n => format!("touches nothing else but the {n} parts joined to it"),
         };
         findings.push(Finding::new(

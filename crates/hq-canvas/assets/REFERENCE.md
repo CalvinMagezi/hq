@@ -179,7 +179,8 @@ radius,height turned around the upright axis: cups, bowls, knobs, bottles); `ext
 (a flat outline in x,y pushed `d` deep: brackets, letters, gables); `pipe points dia` (a round rod
 along points x,y or x,y,z, corners bent to `bend`: handles, bent legs, rails, hooks; repeat the
 first point to close it; the points give the rod's own shape, placed like any part).
-`holes="x,y,dia x,y,w,h"` cuts round or square-cornered holes (windows, slots) through an extrude,
+`holes="x,y,dia x,y,w,h"` cuts round or square-cornered holes (windows, slots), each with some edge left round it, through
+an extrude,
 or through a box from the front (from above on a flat board such as a shelf), measured from
 its middle (x then y, or x then front on a flat board). A gable roof is an extrude with a triangle outline, `d` as long as the
 house, on `top`.
