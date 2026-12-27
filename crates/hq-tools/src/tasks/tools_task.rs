@@ -550,7 +550,7 @@ impl HqTool for TaskUpdateTool {
                 "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                 "estimate_minutes": { "type": ["integer", "null"], "minimum": 1, "description": "Planned minutes" },
                 "blocked_reason": { "type": ["string", "null"], "description": "Required when moving to blocked" },
-                "waiting_on": { "type": ["string", "null"], "description": "Person, task id or thing it waits on" },
+                "waiting_on": { "type": ["string", "null"], "description": "Person or thing it waits on. A task id, pull request, computer or date (YYYY-MM-DD) is watched" },
                 "long_horizon": { "type": "boolean", "description": "See task_create" },
                 "parent_id": { "type": ["string", "null"], "description": "New parent; null makes it top level" },
                 "add_depends_on": { "type": "array", "items": { "type": "string" } },

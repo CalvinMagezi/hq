@@ -461,6 +461,11 @@ status on its own: staleness is reported, never acted on.
   returns an idle in-progress task to `to_do` unless it has open sub-tasks or a checkpoint, as actor
   `hq-stale-pass`. It only counts old `to_do` and review work per list, keeping anything assigned, dated, linked,
   long-horizon, high priority or tagged sensitive; parking a list stays `initiative_shelve`.
+- **Blocked tasks are watched.** The hourly `unblock-watch` reads what a blocked task waits on
+  (`hq_core::unblock`): a date, task ids or a paired computer in `waiting_on`, pull requests there or
+  in `blocked_reason`, or, with neither saying anything, its dependencies. When all of it has
+  happened it comments on the task once, and the morning message names the task for three days. It
+  never moves a task.
 - **Epics are initiatives.** Nesting stays one level. A large piece of work is its own initiative
   with a task per workstream and sub-tasks under those, as this epic is filed. `initiative_progress`
   rolls it up: tasks by status, share complete, summed

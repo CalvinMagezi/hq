@@ -541,6 +541,7 @@ mod tidy;
 #[cfg(test)]
 mod tidy_tests;
 mod time;
+mod unblock;
 mod verification;
 #[cfg(test)]
 mod verification_tests;
@@ -592,6 +593,7 @@ pub use stale_pass::*;
 pub use sweeps::*;
 pub use tidy::*;
 pub use time::*;
+pub use unblock::*;
 pub use verification::*;
 pub use veto::*;
 pub use waits::*;
