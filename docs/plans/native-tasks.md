@@ -275,7 +275,7 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
   card shows "quiet until", then "gone quiet", then the task is free.
 - **Attribution is per task.** A lease names who is acting on any task, but an event is recorded
   under the lease (`work_session_id`) only on the lease's own task.
-- **`tasks.require_lease`** is `off`, `warn` (default) or `enforce`. It covers every agent that
+- **`tasks.require_lease`** is `off`, `warn` or `enforce` (default). It covers every agent that
   changes a task's status with `task_update` or `task_update_many`: any call over MCP (connector,
   agent key, environment key), a launched helper, and HQ's own chat in a turn the owner did not
   start. Reading, commenting, filing, linking, other fields and `task_verify` need no lease, and

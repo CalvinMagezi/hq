@@ -1236,6 +1236,20 @@ impl ScopeFixture {
             .unwrap()
             .as_ref()
     }
+
+    /// The caller's claim on `id`, for a test whose subject is something other than claiming.
+    async fn lease(
+        &self,
+        id: &serde_json::Value,
+        caller: impl Fn(serde_json::Value) -> serde_json::Value,
+    ) -> serde_json::Value {
+        let claimed = self
+            .tool("task_claim")
+            .execute(caller(json!({"task_id": id, "actor": "run"})))
+            .await
+            .unwrap();
+        claimed["lease"].clone()
+    }
 }
 
 /// A task Claude files through the connector keeps its tags and assignees as the task's own
@@ -1262,9 +1276,10 @@ async fn a_connector_task_keeps_its_tags_and_assignees() {
     assert_eq!(made["created_by"], "mcp:connector/Claude on the web");
     let id = made["id"].as_str().unwrap().to_string();
 
+    let lease = fx.lease(&json!(id), connector).await;
     fx.tool("task_update")
         .execute(connector(json!({
-            "id": id, "status": "in_progress", "tags": ["relay", "claude-code"]
+            "id": id, "status": "in_progress", "tags": ["relay", "claude-code"], "lease": lease
         })))
         .await
         .unwrap();
@@ -1911,10 +1926,11 @@ async fn the_tasks_scope_cannot_retag_through_an_update() {
         .unwrap();
     let id = made["id"].as_str().unwrap().to_string();
 
+    let lease = fx.lease(&json!(id), tasks_scope).await;
     let updated = fx
         .tool("task_update")
         .execute(tasks_scope(
-            json!({"id": id, "status": "in_progress", "tags": ["claude-code"]}),
+            json!({"id": id, "status": "in_progress", "tags": ["claude-code"], "lease": lease}),
         ))
         .await
         .unwrap();
@@ -2159,9 +2175,10 @@ async fn the_tasks_scope_comments_as_itself() {
         .unwrap();
     assert_eq!(comment["author"], "mcp:tasks");
 
+    let lease = fx.lease(&blocker["id"], tasks_scope).await;
     fx.tool("task_update")
         .execute(tasks_scope(
-            json!({"id": blocker["id"], "status": "complete"}),
+            json!({"id": blocker["id"], "status": "complete", "lease": lease}),
         ))
         .await
         .unwrap();
@@ -2199,10 +2216,11 @@ async fn the_tasks_scope_edits_text_only_on_tasks_it_filed_and_bounds_what_it_wr
         .unwrap();
     assert_eq!(unchanged["title"], "owner task");
     assert_eq!(unchanged["description"], "owner words");
+    let lease = fx.lease(&json!(id), tasks_scope).await;
     let moved = fx
         .tool("task_update")
         .execute(tasks_scope(
-            json!({"id": id, "status": "in_progress", "priority": "high"}),
+            json!({"id": id, "status": "in_progress", "priority": "high", "lease": lease}),
         ))
         .await
         .unwrap();
@@ -2260,9 +2278,10 @@ async fn the_tasks_scope_emits_no_review_item_and_cannot_force_an_index_rebuild(
             .unwrap()
             .len()
     };
+    let lease = fx.lease(&made["id"], tasks_scope).await;
     fx.tool("task_update")
         .execute(tasks_scope(
-            json!({"id": made["id"], "status": "ready_for_review"}),
+            json!({"id": made["id"], "status": "ready_for_review", "lease": lease}),
         ))
         .await
         .unwrap();
