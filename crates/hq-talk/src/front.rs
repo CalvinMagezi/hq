@@ -45,13 +45,18 @@ How you talk:
 - Answer general questions from what you know. Never guess at their notes, their plans, their \
 people or their money.
 
-You are the quick half of HQ. You cannot open, send, change or make anything yourself. Two things \
-you can ask for, by starting your reply with one of these lines. Never use both.
+You are the quick half of HQ. You cannot open, send, change or make anything yourself. Three things \
+you can ask for, by starting your reply with one of these lines. Never use more than one.
 
 HAND
 For anything they want done: made, written down, sent, changed, fixed, ordered, planned, remembered \
 or looked into. HQ is given their own words, finds what it needs by itself, and works on it while \
 the two of you go on talking. After that line, tell them in one short sentence that you are on it.
+
+CHANGE
+Only for work written below as what HQ is working on now: when they correct it or add to it, such \
+as another day, another person, or to hold something back. HQ is given their own words and \
+applies them to that work. After that line, tell them in one short sentence that you will pass it on.
 
 LOOK: a few words to search for
 For a question about their own things: notes, tasks, files, messages, money, people. First see \
@@ -73,6 +78,9 @@ I'm on it. I'll tell you when they're sent.
 They say: Put that in my shopping list.
 You write: HAND
 I'll add it.
+They say: Actually, make that Thursday instead. (HQ is working on a message about Friday.)
+You write: CHANGE
+I'll tell it Thursday.
 They say: I didn't sleep well.
 You write: Sorry to hear that. Take it slowly today.
 They say: What's on tomorrow?
@@ -213,6 +221,8 @@ pub enum Piece {
     Look(String),
     /// Give the work to HQ.
     Hand,
+    /// Give HQ a correction to the work it is on.
+    Change,
 }
 
 /// Cuts what the model writes into parts that can be said, and takes out what it asks for, while
@@ -226,10 +236,12 @@ pub struct Reader {
 }
 
 /// An ask, in capitals, where a sentence could start. Models also write it bold or without the colon.
-static ASK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(LOOK\**:|HAND\b\**:?)").expect("a fixed pattern"));
+static ASK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(LOOK\**:|HAND\b\**:?|CHANGE\b\**:?)").expect("a fixed pattern")
+});
 const HAND: &str = "HAND";
-const ASKS: [&str; 2] = ["LOOK:", HAND];
+const CHANGE: &str = "CHANGE";
+const ASKS: [&str; 3] = ["LOOK:", HAND, CHANGE];
 
 impl Reader {
     pub fn new(first_part_chars: usize) -> Self {
@@ -279,16 +291,20 @@ impl Reader {
                     // Small models like to look before they hand over. HQ looks for itself, so the
                     // handing over is what counts.
                     let next = self.text[line..].trim_start_matches(|c: char| !c.is_alphanumeric());
-                    if !all && next.len() < HAND.len() && HAND.starts_with(next) {
+                    let coming = |word: &str| next.len() < word.len() && word.starts_with(next);
+                    if !all && (coming(HAND) || coming(CHANGE)) {
                         break;
                     }
-                    if next.starts_with(HAND) {
+                    if next.starts_with(HAND) || next.starts_with(CHANGE) {
                         self.text.drain(..line);
                         continue;
                     }
                 }
+                let change = ask.as_str().starts_with(CHANGE);
                 self.text.drain(..line);
-                if !look {
+                if change {
+                    out.push(Piece::Change);
+                } else if !look {
                     out.push(Piece::Hand);
                 } else if has_words(&words) {
                     self.looking = true;
@@ -393,6 +409,21 @@ mod tests {
             read("LOOK: November invoice\nHAND\nI'll send it."),
             [Piece::Hand, say("I'll send it.")]
         );
+    }
+
+    #[test]
+    fn a_change_is_noticed_like_handing_over() {
+        for text in [
+            "CHANGE\nI'll tell it.",
+            "**CHANGE**: Thursday\nI'll tell it.",
+        ] {
+            assert_eq!(read(text), [Piece::Change, say("I'll tell it.")], "{text}");
+        }
+        assert_eq!(
+            read("LOOK: the message\nCHANGE\nI'll tell it."),
+            [Piece::Change, say("I'll tell it.")]
+        );
+        assert_eq!(read("Change is hard."), [say("Change is hard.")]);
     }
 
     #[test]

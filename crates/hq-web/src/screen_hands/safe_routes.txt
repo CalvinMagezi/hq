@@ -108,11 +108,13 @@ post /api/suite/sinks/check
 post /api/suite/undo
 post /api/system/restart
 post /api/talk
+post /api/talk/{id}/change
 post /api/talk/{id}/end
 post /api/talk/{id}/hand
 post /api/talk/{id}/lines
 post /api/talk/{id}/look
 post /api/talk/{id}/news
+post /api/talk/{id}/stop
 post /api/tasks
 post /api/tasks/shelve
 post /api/tasks/shelve-completed

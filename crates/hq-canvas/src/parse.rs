@@ -26,8 +26,8 @@ const TYPE: &[&str] = &["style", "size", "weight", "text-align", "lines"];
 fn own_attributes(kind: Kind) -> &'static [&'static str] {
     use Kind::*;
     match kind {
-        Canvas => &["theme", "accent"],
-        Board => &["name", "theme", "accent", "direction"],
+        Canvas => &["theme", "accent", "brand"],
+        Board => &["name", "theme", "accent", "brand", "direction"],
         Row | Col | Card | Box => &["wrap"],
         Grid => &["cols"],
         Text => &[],

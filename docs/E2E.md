@@ -105,12 +105,14 @@ fix how they are read. `list` shows the recordings kept.
 
 ## A bad connection and a weak phone
 
-For apps used where data is slow, costly or gone. All of it needs Chromium, and the card says what a
-run will do. A host too old for it says to update rather than testing under good conditions.
+For apps used where data is slow, costly or gone. The card says what a run will do. A host too old for
+it says to update rather than testing under good conditions.
 
 - `start` with `network`: `online`, `3g` (400 ms round trip, 400 kbit/s down, 200 up), `2g` (800 ms,
-  100 down, 50 up), `flaky` (3g speed, and every fourth request is dropped) or `offline`. The speeds
-  are chosen to be plainly bad; they are not measurements of any carrier.
+  100 down, 50 up), `flaky` (3g speed, and every fourth request is dropped), `lossy` (`ekyuma` only: 3g
+  speed, and every fourth answer is lost after the server has the request, which is how an order gets
+  placed twice) or `offline`. The speeds are chosen to be plainly bad; they are not measurements of any
+  carrier. `ekyuma` counts the waiting on the page's own clock, so timeouts fire without a real wait.
 - The `network` action changes it during the run, so a tester can load an app, cut the connection,
   use it, and bring the connection back. A run not started with `network` cannot change it. Start on
   `online` when the app has to load before it is cut off.
@@ -119,9 +121,12 @@ run will do. A host too old for it says to update rather than testing under good
   workers, as before.
 - `data_limit_kb` says how much data the run may use. Replies carry `data_kb`, what has been sent and
   received so far, so the difference between two replies is what a screen cost. A run over its limit
-  is marked `over_data_limit` and cannot finish as passed. The browser keeps no HTTP cache, so every
-  load counts as a first visit and a repeat visit reads higher than on a real phone. What a service
-  worker keeps and answers from is not counted again.
+  is marked `over_data_limit` and cannot finish as passed. Chromium here keeps no HTTP cache, so every
+  load counts as a first visit and a repeat visit reads higher than on a real phone. `ekyuma` keeps
+  what a server says may be used again, within one run. What a service worker keeps and answers from is
+  not counted again.
+- On an `ekyuma` run, `usage` says what the run cost (data, requests, reuses, the heaviest addresses)
+  and `problems` says what broke: console errors, uncaught errors, and requests that failed.
 - A connection that fails during `sign_in` answers `connection_failed`, and the login is not counted
   as refused.
 - `device: weak_phone` is a 360 by 800 screen with the processor slowed six times.
@@ -254,17 +259,17 @@ event log (`crates/hq-cli/tests/e2e_lane.rs`).
   computer or your network. With it off, everything is held to the list. Downloads, popups, permissions and
   service workers are off.
 
-Where they stand, run on Linux on 2026-12-27 with Ekyuma 0.1.12, the same steps on each:
+Where they stand, run on Linux on 2026-12-27 with Ekyuma 0.1.13, the same steps on each:
 
 | Flow | Ekyuma | Chromium |
 |---|---|---|
 | Sign in: server form, two pages, form drawn by script | pass | pass |
 | HQ's own app: send a chat message, open a note, open a Settings section | pass | pass |
-| HQ's own app: sign in with its token | fail, answers `needs_code` though it signed in; fixed in Ekyuma after 0.1.12 | pass, after a fix to HQ's worker |
+| HQ's own app: sign in with its token | pass | pass |
 | Picture of the page | pass | pass |
 | Reopen an app with no network (service worker), including HQ's own | pass | pass |
-| Slow link (`3g`, `2g`) | passes, but the time is counted, not waited, so nothing times out | pass, really slow |
-| Data used on a first load of HQ's app | counts 2,037 KB: with no HTTP cache, shared files are fetched twice | 729 KB |
+| Slow link (`3g`, `2g`) | pass, on the page's clock, with no real wait | pass, really slow |
+| Data used on a first load of HQ's app | counts 1,488 KB | 729 KB |
 | A phone's screen, a real Android phone, parts from other public addresses (`services`) | not offered | offered |
 
 Both speak the same lines, so one test can run on both and a difference between them is a finding. Start

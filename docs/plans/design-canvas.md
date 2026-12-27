@@ -56,8 +56,10 @@ helper's write is then refused), and parts smaller than a board.
 1. **Done in the first change:** engine, both tools, checks, PNG, JPG and SVG, web note pages, a
    `canvas-design` skill.
    Added since: bar, line and donut charts, tables, timelines and sequence diagrams.
-2. **Brand kits.** Draw a board with a project's colours, logo and font, after brand kits land for
-   documents.
+2. **Brand kits.** Done for colours, logo and corner radius: `<canvas brand="name">` reads
+   `Notebooks/Projects/<Name>/Branding/brand.yaml`, whose optional `canvas:` block sets `bg`,
+   `surface`, `text`, `radius` and `theme`. The brand's font is not applied: the canvas draws
+   with Inter only.
 3. **Handoff to code.** Export a screen as HTML and CSS a coding helper can start from. PDF export.
 4. **Reuse.** Named components used across boards, and a board dropped into a deck or document as
    a picture.

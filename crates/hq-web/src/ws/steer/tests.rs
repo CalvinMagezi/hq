@@ -32,6 +32,7 @@ fn request(tid: &str, text: &str, client_id: &str) -> ChatRequest {
         shared: None,
         new_stream: false,
         talk: None,
+        adds_to: None,
     }
 }
 
@@ -307,4 +308,27 @@ async fn send_now_with_nothing_waiting_leaves_the_reply_running() {
 
     assert!(state.active_chat_turns.read().await.contains_key(&tid));
     assert!(frames(&mut rx).is_empty());
+}
+
+#[tokio::test]
+async fn a_steer_is_saved_with_the_message_it_was_added_to() {
+    let state = state();
+    let tid = thread(&state);
+    let (record, _inbox) = running(&state, &tid, true, true).await;
+    record
+        .lock()
+        .unwrap()
+        .set_user_message(Some("first-ask".into()));
+
+    handle_chat(&state, request(&tid, "for Thursday", "local-9")).await;
+    applied(&record, "for Thursday");
+
+    let saved = state
+        .db
+        .with_conn(|c| hq_db::chat::get_messages_page(c, &tid, 10, None))
+        .unwrap();
+    assert_eq!(
+        saved.last().unwrap().meta.as_ref().unwrap()["adds_to"],
+        "first-ask"
+    );
 }

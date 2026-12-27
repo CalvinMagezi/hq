@@ -177,7 +177,7 @@ impl RemoteMcpClient {
         }
         let name = &self.server.name;
         let hint = match (&work, &done) {
-            (Work::Call(tool, _), Err(Fault::Said { .. })) => self.hint(tool),
+            (Work::Call(tool, _), Err(Fault::Said { .. })) => self.takes(tool),
             _ => String::new(),
         };
         done.map_err(|e| match e {
@@ -204,23 +204,10 @@ impl RemoteMcpClient {
         Ok(tools)
     }
 
-    /// What a failed call to `tool` needs to be put right: the arguments it takes, or the names
-    /// the server does have. Without it a model guesses at both, one model call each time.
-    fn hint(&self, tool: &str) -> String {
-        let Some(listed) = wire::listed(&self.server.name, &self.server.url) else {
-            return String::new();
-        };
-        match listed.get(tool) {
-            Some(schema) => {
-                let schema = schema.to_string();
-                if schema == "null" || schema.len() > MAX_HINT_BYTES {
-                    String::new()
-                } else {
-                    format!("\n{tool} takes: {schema}")
-                }
-            }
-            None => format!("\n{}", not_listed(&self.server.name, tool, &listed)),
-        }
+    /// The schema of `tool` on its own line, to follow an error; nothing when it is not known.
+    fn takes(&self, tool: &str) -> String {
+        wire::takes(&self.server.name, &self.server.url, tool)
+            .map_or_else(String::new, |t| format!("\n{t}"))
     }
 
     /// Text blocks are joined and parsed as JSON when possible; an image
@@ -231,7 +218,14 @@ impl RemoteMcpClient {
         args: Value,
         asked: Option<hq_lockbox::Opened>,
     ) -> Result<Value> {
-        let result = self.run(Work::Call(tool, &args), asked).await?;
+        let hint = || {
+            wire::not_listed(&self.server.name, &self.server.url, tool)
+                .map_or_else(String::new, |h| format!("\n{h}"))
+        };
+        let result = self
+            .run(Work::Call(tool, &args), asked)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}{}", hint()))?;
         if result["resultType"] == "input_required" {
             anyhow::bail!(
                 "{} did not do it: it wants an answer from a person first, which HQ cannot pass on. \
@@ -258,9 +252,10 @@ impl RemoteMcpClient {
         }
         if result["isError"].as_bool().unwrap_or(false) {
             anyhow::bail!(
-                "{} tool {tool} returned an error: {out}{}",
+                "{} tool {tool} returned an error: {out}{}{}",
                 self.server.name,
-                self.hint(tool)
+                hint(),
+                self.takes(tool)
             );
         }
         Ok(out)
@@ -269,9 +264,6 @@ impl RemoteMcpClient {
 
 /// A listing this short is returned whole, whatever the query.
 const WHOLE_LISTING: usize = 20;
-/// The longest input schema and the most tool names a failed call is answered with.
-const MAX_HINT_BYTES: usize = 2_000;
-const MAX_HINT_NAMES: usize = 40;
 
 /// Shared by every remote server's tools so one tool-policy entry covers them all.
 pub const REMOTE_MCP_CATEGORY: &str = "remote_mcp";
@@ -405,15 +397,9 @@ impl HqTool for RemoteMcpTool {
         }
         ValidationResult::of(remote_tool(args).and_then(|tool| {
             let server = &self.client.server;
-            match wire::listed(&server.name, &server.url) {
-                Some(listed) if !listed.is_empty() && !listed.contains_key(tool) => {
-                    Err(anyhow::anyhow!(
-                        "{} If it was added since, run {}_discover and call again.",
-                        not_listed(&server.name, tool, &listed),
-                        server.name
-                    ))
-                }
-                _ => Ok(()),
+            match wire::not_listed(&server.name, &server.url, tool) {
+                Some(why) => Err(anyhow::anyhow!(why)),
+                None => Ok(()),
             }
         }))
     }
@@ -458,22 +444,6 @@ fn matching(tools: Vec<Value>, query: Option<&str>) -> Value {
         "note": "Nothing matched the query. These are the server's tools.",
         "names": names,
     })
-}
-
-fn not_listed(server: &str, tool: &str, listed: &wire::Schemas) -> String {
-    let mut names: Vec<&str> = listed.keys().map(String::as_str).collect();
-    names.sort_unstable();
-    let more = names.len().saturating_sub(MAX_HINT_NAMES);
-    names.truncate(MAX_HINT_NAMES);
-    let tail = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
-    };
-    format!(
-        "The {server} server has no tool `{tool}`. It has: {}{tail}.",
-        names.join(", ")
-    )
 }
 
 fn remote_tool(args: &Value) -> Result<&str> {
@@ -644,7 +614,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_call_says_what_the_server_takes() {
+    async fn a_failed_call_says_what_the_tool_takes_and_an_unlisted_one_is_not_put_to_the_owner() {
         use wiremock::matchers::{body_partial_json, method};
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let server = MockServer::start().await;
@@ -668,7 +638,8 @@ mod tests {
             .mount(&server)
             .await;
 
-        let config = server_at(server.uri());
+        let mut config = server_at(server.uri());
+        config.name = "hinted".into();
         let pair = create_remote_mcp_tools(&[config], RemoteMcpAsk::Writes, None);
         // Nothing listed yet, so nothing is turned down.
         let call = json!({"tool": "send_mail"});
@@ -678,7 +649,7 @@ mod tests {
         let ValidationResult::Err { message, .. } = pair[1].validate(&call).await else {
             panic!("a name the server did not list is turned down before any card");
         };
-        assert!(message.contains("It has: features."), "{message}");
+        assert!(message.contains("It lists: features."), "{message}");
 
         let err = pair[1]
             .execute(json!({"tool": "features", "args": {}}))
@@ -836,6 +807,45 @@ mod tests {
         assert!(!asks_owner(RemoteMcpCaller::Agent, "listed_call", &read));
         assert!(asks_owner(RemoteMcpCaller::Agent, "listed_call", &change));
         assert!(asks_owner(RemoteMcpCaller::Connector, "listed_call", &read));
+    }
+
+    /// A server that runs its tools through one of its own: the error says so, only where it helps.
+    #[tokio::test]
+    async fn a_tool_the_server_does_not_list_is_answered_with_what_it_lists() {
+        use wiremock::matchers::{body_partial_json, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        for (asked, result) in [
+            (
+                "tools/list",
+                json!({"tools": [{"name": "find_tool"}, {"name": "run_tool"}]}),
+            ),
+            (
+                "tools/call",
+                json!({"isError": true, "content": [{"type": "text", "text": "Tool not found"}]}),
+            ),
+        ] {
+            let reply = json!({"jsonrpc": "2.0", "id": 1, "result": result});
+            Mock::given(method("POST"))
+                .and(body_partial_json(json!({"method": asked})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+                .mount(&server)
+                .await;
+        }
+        let mut wrapped = server_at(server.uri());
+        wrapped.name = "wrapped".into();
+        let tools = create_remote_mcp_tools(&[wrapped], RemoteMcpAsk::Writes, None);
+        let call = tools.iter().find(|t| t.name() == "wrapped_call").unwrap();
+        let said = async |tool: &str| {
+            let done = call.execute(json!({"tool": tool, "args": {}})).await;
+            done.unwrap_err().to_string()
+        };
+        let direct = said("send_note").await;
+        assert!(direct.contains("Tool not found"), "{direct}");
+        assert!(direct.contains("find_tool, run_tool."), "{direct}");
+        assert!(direct.contains("wrapped_discover"), "{direct}");
+        let listed = said("run_tool").await;
+        assert!(!listed.contains("It lists"), "{listed}");
     }
 
     /// Asked before anything is sent, and told how far the call goes.

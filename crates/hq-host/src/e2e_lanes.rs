@@ -59,7 +59,7 @@ const PROTOCOL: u64 = 1;
 /// Lanes one tester that is not HQ's own chat may have open, so it cannot take them all.
 const MAX_PER_HOLDER: usize = 3;
 /// The connections a chromium run can be tested over (`link.cjs`).
-const NETWORKS: [&str; 5] = ["online", "3g", "2g", "flaky", "offline"];
+const NETWORKS: [&str; 6] = ["online", "3g", "2g", "flaky", "lossy", "offline"];
 /// Who holds a lane when the caller names nobody: HQ's own chat.
 const HQ: &str = "hq";
 /// What the Chromium worker may inherit: where node and the browser are, and nothing else.
@@ -506,6 +506,9 @@ impl Lanes {
             let list = NETWORKS.join(", ");
             return Err(("unsupported", format!("network is one of {list}")));
         }
+        if network == Some("lossy") && engine != "ekyuma" {
+            return Err(("unsupported", "a lossy link needs the ekyuma engine".into()));
+        }
         let data_limit = p.get("data_limit_kb").and_then(Value::as_u64);
         let target = p.get("target").and_then(Value::as_str).unwrap_or("");
         let target = origin_of(target).ok_or((
@@ -736,10 +739,12 @@ impl Lanes {
                 | "wait"
                 | "log"
                 | "network"
+                | "problems"
+                | "usage"
         ) {
             return Err((
                 "bad_request",
-                "a lane takes open, snapshot, diff, act, sign_in, screenshot, wait, log or network"
+                "a lane takes open, snapshot, diff, act, sign_in, screenshot, wait, log, network, problems or usage"
                     .into(),
             ));
         }
@@ -751,10 +756,19 @@ impl Lanes {
         let mut lane = self.take(p, false)?;
         // Our own engine has no way to scroll to an element, and would refuse the word.
         let scrolls = op == "screenshot" && clean.get("reference").is_some();
-        let result = if scrolls && lane.meta["engine"] == json!("ekyuma") {
-            Ok(
-                json!({ "ok": false, "error": { "code": "unsupported", "message": "an ekyuma run cannot scroll to an element: ask without reference" } }),
-            )
+        let ours = lane.meta["engine"] == json!("ekyuma");
+        // What one engine can do and the other cannot is said here, before its worker is asked.
+        let cannot = if scrolls && ours {
+            Some("an ekyuma run cannot scroll to an element: ask without reference")
+        } else if !ours && matches!(op.as_str(), "problems" | "usage") {
+            Some("only an ekyuma run answers `problems` and `usage`: a chromium run has `log`")
+        } else if !ours && op == "network" && clean["network"] == json!("lossy") {
+            Some("a lossy link needs the ekyuma engine")
+        } else {
+            None
+        };
+        let result = if let Some(message) = cannot {
+            Ok(json!({ "ok": false, "error": { "code": "unsupported", "message": message } }))
         } else {
             lane.ask(&clean).map(fitted)
         };

@@ -5,7 +5,7 @@
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use hq_talk::front::Summary;
-use hq_talk::session::{Came, Desk, Job, Line, News};
+use hq_talk::session::{Came, Desk, Job, Line, News, Stopped};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -146,6 +146,22 @@ impl Desk for HubDesk {
             .ask("look", json!({ "words": words }), ANSWER_WITHIN)
             .await?;
         Ok(found.found)
+    }
+
+    async fn stop(&self, job: &str) -> Result<Stopped> {
+        #[derive(Deserialize)]
+        struct How {
+            stopped: Stopped,
+        }
+        let how: How = self
+            .ask("stop", json!({ "job": job }), ANSWER_WITHIN)
+            .await?;
+        Ok(how.stopped)
+    }
+
+    async fn change(&self, job: &str, line: u64) -> Result<Job> {
+        self.ask("change", json!({ "job": job, "line": line }), ANSWER_WITHIN)
+            .await
     }
 
     async fn hand(&self, line: u64) -> Result<Job> {

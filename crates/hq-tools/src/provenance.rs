@@ -242,6 +242,16 @@ pub fn leased_task(args: &Value, db: &Database) -> Option<String> {
     task_for_leases(db, &lease_ids(args))
 }
 
+/// The name whose changes a reader is spared as its own, when the name is the caller's alone. A
+/// connector's name is shared by every chat and agent signed in through it, so leaving it out would
+/// hide one agent's changes from the next.
+pub fn own_actor(args: &Value, db: &Database) -> Option<String> {
+    match connector_label(args) {
+        Some(_) => None,
+        None => resolve(args, db).actor_id,
+    }
+}
+
 /// Work out who made the tool call whose arguments are `args`.
 ///
 /// A write is tied to a task only through a lease that is certainly the writer's: a helper's own

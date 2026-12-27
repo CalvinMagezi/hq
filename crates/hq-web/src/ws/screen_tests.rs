@@ -33,6 +33,7 @@ fn request_with(screen: Option<ScreenShare>) -> ChatRequest {
         shared: None,
         new_stream: false,
         talk: None,
+        adds_to: None,
     }
 }
 
