@@ -471,7 +471,12 @@ pub fn list_work_sessions(
     Ok(rows)
 }
 
-fn end_lease(conn: &Connection, id: &str, ended_at_sql: &str, reason: &str) -> Result<()> {
+pub(super) fn end_lease(
+    conn: &Connection,
+    id: &str,
+    ended_at_sql: &str,
+    reason: &str,
+) -> Result<()> {
     conn.execute(
         &format!(
             "UPDATE task_work_sessions SET ended_at = {ended_at_sql}, end_reason = ?1 WHERE id = ?2"

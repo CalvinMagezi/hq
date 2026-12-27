@@ -481,6 +481,9 @@ mod checkpoints;
 mod crud;
 mod due;
 mod field_changes;
+mod free;
+#[cfg(test)]
+mod free_tests;
 mod handover;
 mod hold;
 #[cfg(test)]
@@ -554,6 +557,7 @@ pub use checkpoints::*;
 pub use crud::*;
 pub use due::*;
 pub use field_changes::{FieldChange, Marks, diff as field_diff, diff_marks, marks};
+pub use free::*;
 pub use handover::*;
 pub use hold::*;
 pub use inbox::*;

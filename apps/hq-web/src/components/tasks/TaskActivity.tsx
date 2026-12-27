@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { AlertCircle, Loader2 } from 'lucide-react'
 import { fetchTaskActivityClient, type ActivityGap, type ActivityNote, type TaskActivity as TaskActivityData } from '~/lib/taskActivityApi'
-import type { TaskItem } from '~/lib/tasksApi'
+import { freeTaskClient, type TaskItem } from '~/lib/tasksApi'
 import { useRefreshOn } from '~/lib/useRefreshOn'
 import { usePolled } from '../sessions/usePolled'
 import { SectionLabel } from './taskFields'
@@ -101,10 +101,13 @@ export function TaskActivityView({
   view,
   renderPath = plainPath,
   nowMs,
+  onFree,
 }: {
   view: TaskActivityData
   renderPath?: NoteRenderer
   nowMs?: number
+  /** Takes the task back from whoever holds it. */
+  onFree?: () => void
 }) {
   const kind = panelKind(view)
   const missingAuthors = unattributedCount(view.notes)
@@ -127,6 +130,11 @@ export function TaskActivityView({
                 </li>
               ))}
             </ul>
+            {onFree && (
+              <button type="button" className="a-btn compact quiet" onClick={onFree}>
+                {t('act_free_task')}
+              </button>
+            )}
           </div>
         )}
 
@@ -256,5 +264,7 @@ export function TaskActivity({ task }: { task: TaskItem }) {
       </section>
     )
   }
-  return <TaskActivityView view={found.data} renderPath={vaultLink} />
+  // A failed call leaves the holder on the card, which is the true state; the next poll shows it.
+  const free = () => void freeTaskClient(task.id).finally(() => refresh())
+  return <TaskActivityView view={found.data} renderPath={vaultLink} onFree={free} />
 }
