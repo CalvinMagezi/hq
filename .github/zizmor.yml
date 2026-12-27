@@ -20,4 +20,4 @@ rules:
   # signing key but runs no build code (the same pattern as release.yml, which zizmor accepts).
   github-env:
     ignore:
-      - windows-lite.yml:138
+      - windows-lite.yml:149
