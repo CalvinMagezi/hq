@@ -73,6 +73,7 @@ pub mod text;
 pub mod tokens;
 pub mod tool_bundle;
 pub mod types;
+pub mod unblock;
 pub mod walk_away;
 pub mod watch;
 pub mod work_folder;
