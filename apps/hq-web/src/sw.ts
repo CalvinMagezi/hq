@@ -20,7 +20,6 @@ const SHELL_ASSETS = [
   '/icons/hq-icon-192.png',
   '/icons/hq-icon-512.png',
   '/icons/hq-mark-96.png',
-  '/hq-agent.svg',
   '/notification.wav',
   '/offline.html',
 ]
