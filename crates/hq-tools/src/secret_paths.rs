@@ -189,6 +189,9 @@ pub fn always_denied_roots_with(
     }
     roots.push(hq_core::config::HqConfig::config_read_path());
     roots.push(hq_core::config::HqConfig::config_file_path());
+    // A standby's copy of the hub. It is beside the config, so on a phone the `.hq/standby-copy`
+    // entry above does not reach it.
+    roots.push(hq_core::config::HqConfig::standby_copy_dir());
     roots.push(hq_core::approval_key::key_path());
     // `HQ_HOST_DIR` can move the host's directory out of `~/.hq/run`. As with the gws dir, a value
     // that holds HOME would deny every file.

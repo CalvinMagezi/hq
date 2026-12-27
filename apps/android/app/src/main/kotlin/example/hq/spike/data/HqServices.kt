@@ -179,7 +179,10 @@ class HqServices private constructor(private val app: Context) {
         scope.launch {
             while (true) {
                 if (client.healthy()) {
-                    if (!healthy) financeObserver.refresh(catchUp = true)
+                    if (!healthy) {
+                        financeObserver.refresh(catchUp = true)
+                        launch(Dispatchers.IO) { runCatching { FaultReports.send(app, client) } }
+                    }
                     if (sawDown) {
                         StartRules.recordStart(app, System.currentTimeMillis() - downSince)
                         connection.kick()

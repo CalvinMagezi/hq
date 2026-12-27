@@ -5,6 +5,7 @@ import { lastKnownEdition } from './lib/edition'
 import { currentHref } from './lib/routes'
 import { installStaleBuildRecovery } from './lib/staleBuild'
 import { RouteError } from './components/RouteError'
+import { installFaultReports } from './lib/faults'
 import { warmScreens } from './lib/warmScreens'
 
 /**
@@ -23,6 +24,7 @@ export function getRouter() {
   adoptLinkToken()
   if (typeof window !== 'undefined') moveOldAddress()
   if (typeof window !== 'undefined') installStaleBuildRecovery()
+  installFaultReports()
   const router = createTanStackRouter({
     routeTree,
     scrollRestoration: true,

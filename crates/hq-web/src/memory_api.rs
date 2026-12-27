@@ -15,6 +15,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use hq_db::memories_owner::{self, ListFilter, MAX_PAGE, MAX_SUMMARY_CHARS, OwnerRow, Standing};
+use hq_db::memory_changes::{self, Answer};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -207,8 +208,9 @@ pub(crate) struct SavedParams {
 }
 
 /// `GET /api/memory/saved?turn=`: what HQ saved on its own while answering that message, for the
-/// one line under the reply ("HQ saved: ... Forget"). Memories are written after the reply is
-/// shown, so the app asks again for a short while. Forgetting is `POST /api/memory/{id}/forget`.
+/// one line under the reply ("HQ saved: ... Forget"), and under `changed` any older note one of
+/// them may replace. Memories are written after the reply is shown, so the app asks again for a
+/// short while. Forgetting is `POST /api/memory/{id}/forget`.
 pub(crate) async fn saved_handler(
     State(state): State<Arc<WsState>>,
     Query(params): Query<SavedParams>,
@@ -218,10 +220,39 @@ pub(crate) async fn saved_handler(
         return ApiError::bad_request("name the message the reply answered").into_response();
     }
     match state
-        .db_blocking(move |conn| memories_owner::saved_from_turn(conn, &turn))
+        .db_blocking(move |conn| {
+            Ok((
+                memories_owner::saved_from_turn(conn, &turn)?,
+                memory_changes::for_turn(conn, &turn)?,
+            ))
+        })
         .await
     {
-        Ok(saved) => Json(json!({ "saved": saved })).into_response(),
+        Ok((saved, changes)) => Json(json!({ "saved": saved, "changed": changes })).into_response(),
+        Err(e) => ApiError::from(e).into_response(),
+    }
+}
+
+/// `POST /api/memory/changes/{new}/{old} {choice}`: the owner's answer to "did this replace
+/// that?". `replace` marks the older note out of date (kept, never brought up), `keep` says both
+/// are true, `ask` takes the answer back.
+pub(crate) async fn change_handler(
+    State(state): State<Arc<WsState>>,
+    Path((new_id, old_id)): Path<(i64, i64)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let to = match body.get("choice").and_then(Value::as_str) {
+        Some("replace") => Answer::Replaced,
+        Some("keep") => Answer::KeptBoth,
+        Some("ask") => Answer::Asked,
+        _ => return ApiError::bad_request("choice must be replace, keep or ask").into_response(),
+    };
+    match state
+        .db_blocking(move |conn| memory_changes::answer(conn, new_id, old_id, to))
+        .await
+    {
+        Ok(true) => Json(json!({ "success": true })).into_response(),
+        Ok(false) => ApiError::not_found().into_response(),
         Err(e) => ApiError::from(e).into_response(),
     }
 }
@@ -585,6 +616,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_changed_note_is_asked_about_and_only_the_answer_retires_the_old_one() {
+        let t = App::new();
+        let old = t.memory("Shipping runs on Thursdays");
+        let new = t.memory("Shipping now runs on Fridays");
+        let turn = t
+            .state
+            .db
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE memories SET source_message_id = 'm-7' WHERE id = ?1",
+                    [new],
+                )?;
+                hq_db::memory_changes::ask(c, new, old)?;
+                Ok("m-7")
+            })
+            .unwrap();
+
+        let uri = format!("/api/memory/saved?turn={turn}");
+        let (_, found) = t.call("GET", &uri, "").await;
+        assert_eq!(found["changed"][0]["old"], "Shipping runs on Thursdays");
+        assert_eq!(found["changed"][0]["new"], "Shipping now runs on Fridays");
+
+        let answer = format!("/api/memory/changes/{new}/{old}");
+        let bad = t.call("POST", &answer, r#"{"choice":"yes"}"#).await;
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+        let done = t.call("POST", &answer, r#"{"choice":"replace"}"#).await;
+        assert_eq!(done.0, StatusCode::OK);
+        let (_, row) = t.call("GET", &format!("/api/memory/{old}"), "").await;
+        assert_eq!(row["status"], "superseded");
+        let (_, after) = t.call("GET", &uri, "").await;
+        assert_eq!(after["changed"].as_array().unwrap().len(), 0);
+
+        let missing = format!("/api/memory/changes/{new}/999999");
+        let none = t.call("POST", &missing, r#"{"choice":"keep"}"#).await;
+        assert_eq!(none.0, StatusCode::NOT_FOUND);
+        assert!(!crate::profile_gate::lite_allows(&answer));
+    }
+
+    #[tokio::test]
     async fn the_export_lists_everything_past_one_page() {
         let t = App::new();
         for i in 0..205 {
@@ -606,7 +676,12 @@ mod tests {
     /// the MCP gateway names them, so no model, helper or connector can ask for them.
     #[test]
     fn no_tool_or_mcp_route_reaches_the_owner_only_memory_routes() {
-        const NAMES: [&str; 3] = ["api/memory", "memories_owner", "forget::forget"];
+        const NAMES: [&str; 4] = [
+            "api/memory",
+            "memories_owner",
+            "forget::forget",
+            "memory_changes::answer",
+        ];
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         for krate in ["hq-tools/src", "hq-mcp/src", "hq-agent/src"] {
             let mut stack = vec![crates.join(krate)];

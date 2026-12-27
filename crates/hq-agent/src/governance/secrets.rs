@@ -378,6 +378,9 @@ mod tests {
                 "{rel}"
             );
         }
+        // The live copy of the hub moves with the config file (a phone's is not under `~/.hq`).
+        let copy = hq_core::config::HqConfig::standby_copy_dir();
+        assert!(always_denied_roots().contains(&copy));
     }
 
     #[test]

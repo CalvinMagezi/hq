@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.floor
@@ -348,6 +350,7 @@ private const val QUIET = 0.5f
 private const val SMALL_MARKS = ".,'"
 private const val MOST_OF_SCREEN = 0.55f
 private const val MAX_KEY_TEXT_SCALE = 1.3f
+private val SMALLEST_WORD = 13.dp
 private const val GLOW_FILL = 0.4f
 private const val GLOW_FADE_MS = 200
 private const val GLOW_STEPS = 4
@@ -423,7 +426,7 @@ private fun TopRow(strip: () -> Strip, onPick: (Candidate) -> Unit, panel: ClipP
                         .padding(horizontal = Tokens.Gap),
                     contentAlignment = Alignment.Center,
                 ) {
-                    BasicText(shown, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.BrandGreen, fontSize = 16.sp))
+                    BasicText(shown, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = shrinkToFit(16.sp), style = TextStyle(color = Tokens.BrandGreen))
                 }
             }
             suggesting -> SuggestionStrip(
@@ -455,6 +458,16 @@ private fun TopRow(strip: () -> Strip, onPick: (Candidate) -> Unit, panel: ClipP
     }
 }
 
+/** The words above the keys at [largest] where they fit, and smaller, down to a size still read, where they do not. */
+@Composable
+private fun shrinkToFit(largest: TextUnit): TextAutoSize {
+    val density = LocalDensity.current
+    return remember(density, largest) {
+        // The floor is a size on the glass: with large system text it must not grow until nothing fits.
+        with(density) { TextAutoSize.StepBased(minFontSize = minOf(SMALLEST_WORD.toSp().value, largest.value).sp, maxFontSize = largest) }
+    }
+}
+
 @Composable
 private fun VoiceLine(state: VoiceState, modifier: Modifier) {
     val text = when (state) {
@@ -468,7 +481,8 @@ private fun VoiceLine(state: VoiceState, modifier: Modifier) {
         BasicText(
             stringResource(text),
             maxLines = 2,
-            style = TextStyle(color = if (state is VoiceState.Problem) Tokens.Muted else Tokens.BrandGreen, fontSize = 14.sp),
+            autoSize = shrinkToFit(14.sp),
+            style = TextStyle(color = if (state is VoiceState.Problem) Tokens.Muted else Tokens.BrandGreen),
         )
     }
 }
@@ -504,9 +518,11 @@ private fun SuggestionStrip(words: () -> Strip, onPick: (Candidate) -> Unit, hei
                     BasicText(
                         shown,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = Tokens.Gap),
-                        style = TextStyle(color = color, fontSize = 18.sp),
+                        // The start and the end both show, which tells long words apart where the start alone does not.
+                        overflow = TextOverflow.MiddleEllipsis,
+                        modifier = Modifier.padding(horizontal = half * 2),
+                        autoSize = shrinkToFit(18.sp),
+                        style = TextStyle(color = color),
                     )
                 }
             }

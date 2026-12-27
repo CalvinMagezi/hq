@@ -26,5 +26,8 @@ class MovedTest {
     @Test fun theClaimCommandNamesTheReplacedVaultAndTheOldHub() {
         assertEquals(listOf("hq", "bridge", "take-over", "--from", "/v", "--hub", peer), Takeover.claimArgs("hq", "/v", peer))
         assertEquals(listOf("hq", "bridge", "take-over", "--from", "/v"), Takeover.claimArgs("hq", "/v", null))
+        // From the live copy, the old hub is let keep one of this HQ; with no hub there is nobody to let.
+        assertEquals(listOf("hq", "bridge", "take-over", "--from", "/v", "--hub", peer, "--keep-copy"), Takeover.claimArgs("hq", "/v", peer, keepCopy = true))
+        assertEquals(listOf("hq", "bridge", "take-over", "--from", "/v"), Takeover.claimArgs("hq", "/v", null, keepCopy = true))
     }
 }

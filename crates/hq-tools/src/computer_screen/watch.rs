@@ -176,6 +176,8 @@ fn words(args: &Value) -> String {
         "click" => "Clicking".into(),
         "drag" => "Dragging".into(),
         "scroll" => "Scrolling".into(),
+        "wait" if first["name"].is_string() => format!("Waiting for {}", name()),
+        "wait" => "Waiting".into(),
         // What is typed stays out: it can be a password.
         "type" => "Typing".into(),
         "key" => format!(

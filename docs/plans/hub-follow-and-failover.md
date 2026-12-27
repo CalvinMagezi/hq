@@ -127,6 +127,22 @@ Then the same steps as before: keep this phone's pairings, claim the next term, 
 place. A planned move still asks the old phone to let go and uses its backup, with the words.
 A computer can write its copy out the same way, but nothing on it starts HQ from there yet.
 
+**What travels beside the copy.** Two settings live in the hub's config and not in the vault, and
+losing either would open what the owner had closed: `egress.rules` (which providers may read a
+folder) and `agent_host.sandbox.strict_paths`. The hub sends them with the copy
+(`hq_cli` `bridge_carried.rs`), and a take-over adds them to the new hub's config, only ever
+narrowing who may read. No grant, key or token travels this way.
+
+**Protection after a move.** A take-over from the live copy lets the old hub keep a copy of the new
+one (`hq bridge take-over --keep-copy`), since the owner had set the two up to protect each other;
+the dialog says so. Once the old phone is back and has stepped aside, it follows the new hub and its
+copy starts again.
+
+**Not carried.** The Lockbox (logins, keys, tool sign-ins) is sealed to the phone it is on. The
+app's stored AI and chat keys are in that phone's Keystore. Other settings, the backup key among
+them, are the new phone's own. The take-over dialog says the first, and says when this phone has no
+AI key of its own.
+
 ## 4. How failover decides
 
 Inputs are what already exists: the lease (`hq-lease`: term, 90 second lease, voters), and the

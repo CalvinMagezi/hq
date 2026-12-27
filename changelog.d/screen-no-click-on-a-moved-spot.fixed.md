@@ -1,0 +1,1 @@
+**HQ does not click on a screen that moved.** When a page finishes loading or a dialog opens between HQ looking at a computer and clicking on it, HQ now notices that the spot changed, clicks nothing and looks again. An unchanged screen costs no extra data.

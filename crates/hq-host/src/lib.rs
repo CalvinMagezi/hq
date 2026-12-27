@@ -63,6 +63,8 @@ mod e2e_lanes;
 #[cfg(unix)]
 pub use e2e_lanes::Lanes;
 #[cfg(unix)]
+pub use e2e_lanes::call as lanes_in_this_program;
+#[cfg(unix)]
 mod egress;
 #[cfg(unix)]
 mod emu;

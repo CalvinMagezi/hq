@@ -2,7 +2,7 @@
 //! `hq_host::Lanes`, a profile file on disk, the engine's fixture site. The test signs in with a
 //! profile name and then looks for the secret in every reply, every file the lane left, and the
 //! run's event log. It must appear nowhere: that is what makes it safe to let a model drive a lane.
-#![cfg(all(unix, not(target_os = "android")))]
+#![cfg(unix)]
 
 use hq_host::Lanes;
 use serde_json::{Value, json};
@@ -644,6 +644,26 @@ fn an_app_that_works_offline_still_opens_with_no_network() {
         json!({"op": "open", "url": format!("{app}/never-seen")}),
     );
     assert_eq!(never["error"]["code"], "offline", "{never}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// Playwright's `ai` form leaves this link unnamed, and a tester would report a fault the app does
+/// not have.
+#[test]
+fn a_link_whose_icon_takes_the_pointer_keeps_its_name() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|_| {
+        html(
+            "<style>span{display:flex;position:relative;cursor:pointer}</style>\
+             <nav><a href=/notes><span><svg aria-hidden=true width=9 height=9></svg></span>Vault</a></nav>",
+        )
+    });
+    let (_dir, lanes, lane, _) = lane_on(&app, json!({}));
+    let first = call(&lanes, &lane, json!({"op": "open", "url": app}));
+    assert_eq!(first["ok"], true, "{first}");
+    text_with(&lanes, &lane, "link \"Vault\"");
     lanes.close(&json!({"lane": lane})).unwrap();
 }
 

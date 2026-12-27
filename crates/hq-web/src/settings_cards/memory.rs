@@ -1,6 +1,6 @@
 //! The memory card: whether HQ saves new notes, whether it may send them to a model to be
-//! tidied, how what it remembers reaches a message, and the standing rules HQ suggests from what
-//! the owner typed (`rules`).
+//! tidied, how what it remembers reaches a message, the newer notes that may replace older ones
+//! (`changes`), and the standing rules HQ suggests from what the owner typed (`rules`).
 //!
 //! "Tidy with a model" sends saved notes to the provider the `dream` model uses, so the row says
 //! so and starts off. It is the owner's tap that turns it on, the same as on the Memory page.
@@ -10,7 +10,7 @@ use hq_core::settings_cards::{Card, CardView};
 use hq_db::owner_prefs::{self, MEMORY_CONSOLIDATION, MEMORY_LEARNING};
 use serde_json::Value;
 
-use super::{rows, rules};
+use super::{changes, rows, rules};
 use crate::WsState;
 
 const RECALL: &str = "daemon.memory_recall";
@@ -44,6 +44,7 @@ pub(super) fn view(state: &WsState) -> CardView {
         ],
     );
     list.extend(rows::said(recall, "Which saved notes HQ reads before it answers. \"Checking\" also records which ones would have fitted, without using them."));
+    list.extend(changes::rows(state));
     list.extend(rules::rows(state));
     CardView {
         id: Card::Memory.id().into(),
@@ -62,6 +63,7 @@ pub(super) fn write(state: &WsState, key: &str, value: &Value) -> Result<(), Str
                 .map_err(|e| e.to_string())
         }
         RECALL => super::switches::write_config(key, value),
+        k if k.starts_with(changes::PREFIX) => changes::write(state, k, value),
         k if k.starts_with(rules::PREFIX) => rules::write(state, k, value),
         _ => Err("that is not a row of this card".into()),
     }
