@@ -1,0 +1,1 @@
+**Canvas slides and screens use their room.** A slide with little on it is set larger, a screen wrapped in one column keeps its bars edge to edge, and a board with no size of its own wraps its rows at a width a phone can read.

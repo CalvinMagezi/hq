@@ -187,6 +187,15 @@ impl Block {
     }
 }
 
+/// A tab bar sits at the foot of its screen however little is above it.
+fn pin_tabbar(el: &Element, block: &mut Block) {
+    for (child, built) in el.children.iter().zip(&mut block.children) {
+        if child.kind == Kind::Tabbar {
+            built.style.margin.top = LengthPercentageAuto::auto();
+        }
+    }
+}
+
 fn boxed(style: Style, paint: Paint, children: Vec<Block>) -> Block {
     Block {
         style,
@@ -448,10 +457,19 @@ impl Cx<'_> {
         } else {
             Axis::Col
         };
-        let bars = el
-            .children
-            .iter()
-            .any(|c| matches!(c.kind, Kind::Nav | Kind::Tabbar));
+        let has_bars = |of: &Element| {
+            of.children
+                .iter()
+                .any(|c| matches!(c.kind, Kind::Nav | Kind::Tabbar))
+        };
+        // Agents often wrap a whole screen in one column, bars and all.
+        let wrapper = match el.children.as_slice() {
+            [only] if only.kind == Kind::Col && only.attr("pad").is_none() && has_bars(only) => {
+                Some(only)
+            }
+            _ => None,
+        };
+        let bars = has_bars(el) || wrapper.is_some();
         let mut style = if axis == Axis::Row {
             Style {
                 align_items: AlignItems::STRETCH,
@@ -469,11 +487,11 @@ impl Cx<'_> {
             self.align = Align::Center;
         }
         let mut block = boxed(style, Paint::default(), self.children(el, axis));
-        for (child, built) in el.children.iter().zip(&mut block.children) {
-            if child.kind == Kind::Tabbar {
-                built.style.margin.top = LengthPercentageAuto::auto();
-            }
+        if let (Some(inner), Some(built)) = (wrapper, block.children.first_mut()) {
+            built.style.flex_grow = 1.0;
+            pin_tabbar(inner, built);
         }
+        pin_tabbar(el, &mut block);
         // The board's own size is set by the caller; its other attributes apply here.
         if let Some(pad) = self.padding(el) {
             block.style.padding = pad;
@@ -503,7 +521,8 @@ impl Cx<'_> {
     }
 
     fn icon(&mut self, el: &Element, name: &str, size: f32, color: Rgba) -> Block {
-        let found = ICONS.iter().find(|(n, _)| *n == name);
+        let drawn = crate::icons::canonical(name);
+        let found = ICONS.iter().find(|(n, _)| *n == drawn);
         if found.is_none() {
             let near: Vec<&str> = ICONS
                 .iter()
