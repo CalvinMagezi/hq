@@ -449,7 +449,11 @@ fn our_own_engine_takes_a_network_and_a_data_limit_when_asked() {
     assert_eq!(engine_of(&args), "ekyuma");
     let card = describe(&args).unwrap();
     assert!(card.contains("dropping or gone"), "{card}");
-    assert!(card.contains("no copy of an app"), "{card}");
+    assert!(!card.contains("copy of itself"), "{card}");
+    // With its scripts on, the app's own offline copy works there too, and the card says so.
+    let mut scripted = args.clone();
+    scripted["scripts"] = json!(true);
+    assert!(describe(&scripted).unwrap().contains("copy of itself"));
     // Left to HQ, a poor connection is still tried in a real browser.
     let mut unsaid = args.clone();
     unsaid.as_object_mut().unwrap().remove("engine");
@@ -593,4 +597,51 @@ fn a_yes_for_a_computer_does_not_cover_this_phone() {
     yes::remember(&elsewhere, "macbook");
     assert!(yes::covers(&elsewhere));
     assert!(!yes::covers(&here_args));
+}
+
+#[test]
+fn a_run_is_recorded_or_played_only_by_our_own_engine_and_the_card_says_so() {
+    let start = |extra: Value| {
+        let mut args = json!({"action":"start","target":"http://localhost:3000","title":"t",
+            "profiles":["staging"]});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        args
+    };
+    // A login means Chromium, until the run is to be recorded.
+    assert_eq!(engine_of(&start(json!({}))), "chromium");
+    let record = start(json!({"record": true}));
+    assert_eq!(engine_of(&record), "ekyuma");
+    let card = describe(&record).unwrap();
+    assert!(
+        card.contains("for 7 days") && card.contains("recording"),
+        "{card}"
+    );
+    let play = start(json!({"play": "l5-1"}));
+    assert_eq!(engine_of(&play), "ekyuma");
+    let card = describe(&play).unwrap();
+    assert!(card.contains("nothing is fetched"), "{card}");
+    for bad in [
+        json!({"record": true, "play": "l5-1"}),
+        json!({"record": true, "engine": "chromium"}),
+        json!({"play": "l5-1", "device": "phone"}),
+        json!({"play": "../x"}),
+        json!({"record": "yes"}),
+    ] {
+        assert!(mistake(&start(bad.clone()), true).is_some(), "{bad}");
+    }
+}
+
+#[test]
+fn a_host_that_takes_no_notice_of_record_is_told_to_update() {
+    let calls = std::sync::Mutex::new(Vec::new());
+    let ask = |method: &str, _: Value| -> Result<Value> {
+        calls.lock().unwrap().push(method.to_string());
+        Ok(json!({"lane": "l1-1", "engine": "ekyuma"}))
+    };
+    let args = json!({"action":"start","target":"http://localhost:3000","title":"t","record":true});
+    let err = act(&ask, "macbook", "start", &args, Map::new(), None, None).unwrap_err();
+    assert!(err.to_string().contains("host_update"), "{err}");
+    assert_eq!(*calls.lock().unwrap(), vec!["e2e.open", "e2e.close"]);
 }

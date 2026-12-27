@@ -34,6 +34,8 @@ pub(crate) struct Run {
     pub services: bool,
     /// A test of a poor connection: the app's service worker runs.
     pub network: bool,
+    /// HQ's own engine runs it, and not Chromium.
+    pub ours: bool,
     pub logins: Vec<Meta>,
 }
 
@@ -48,7 +50,7 @@ impl Run {
             .map(|m| format!("{}@{}", m.name, m.created_at))
             .collect();
         logins.sort_unstable();
-        [
+        let mut key = vec![
             format!("{}test", prefix(who)),
             self.computer.clone(),
             self.addresses.first().cloned().unwrap_or_default(),
@@ -59,8 +61,12 @@ impl Run {
             self.phone
                 .as_ref()
                 .map_or(String::new(), |p| format!("{} {}", p.id, p.app)),
-        ]
-        .join(&KEY_SEP.to_string())
+        ];
+        // Said only for our engine, so a yes already given for Chromium still stands.
+        if self.ours {
+            key.push("ekyuma".to_string());
+        }
+        key.join(&KEY_SEP.to_string())
     }
 
     fn title(&self, who: &Who) -> String {
@@ -119,13 +125,24 @@ impl Run {
             services.push_str(" It tests a poor connection, and the app may keep a copy of itself in the browser until the test ends.");
         }
         let browser = self.phone.as_ref().map_or_else(
-            || "The browser is not your own Chrome: it starts empty and keeps nothing.".to_string(),
+            || {
+                if self.ours {
+                    "The browser is HQ's own engine (Ekyuma): it starts empty and keeps nothing. It runs the page's scripts, which can reach only that site and any others named here.".to_string()
+                } else {
+                    "The browser is not your own Chrome: it starts empty and keeps nothing.".to_string()
+                }
+            },
             |p| card_line(&p.browser),
         );
+        // Only Chromium needs a driver.
+        let fetches = if self.ours {
+            ""
+        } else {
+            "If that computer has no browser driver yet, HQ fetches one from npm the first time. "
+        };
         format!(
             "{who} asks to test a web app in a test browser on {}. There it can read pages, press \
-             buttons and fill in forms, only on {}.{services} {login} {browser} If that computer has no browser driver yet, HQ fetches \
-             one from npm the first time. Your yes covers the same test for {REQUEST_TTL_HOURS} hours, and \
+             buttons and fill in forms, only on {}.{services} {login} {browser} {fetches}Your yes covers the same test for {REQUEST_TTL_HOURS} hours, and \
              Stop everything ends it. If you did not ask for this, dismiss it.",
             self.computer,
             self.addresses.join(", ")

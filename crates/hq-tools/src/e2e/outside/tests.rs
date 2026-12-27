@@ -183,8 +183,37 @@ fn a_tester_cannot_say_where_a_password_goes() {
     for action in ["compare", "init"] {
         assert!(outside_refusal(&json!({"action": action, "lane": "a", "other": "b"})).is_some());
     }
-    let out = settled(json!({"engine": "ekyuma", "scripts": true, "max_chars": 40_000}));
+    // A real browser unless HQ's own is asked for, which then runs scripts whatever was said.
+    let out = settled(json!({"scripts": true, "max_chars": 40_000}));
     assert_eq!(out, json!({"engine": "chromium", "max_chars": PAGE_CHARS}));
+    let ours = settled(json!({"engine": "ekyuma", "scripts": false}));
+    assert_eq!(
+        ours,
+        json!({"engine": "ekyuma", "scripts": true, "max_chars": PAGE_CHARS})
+    );
+    let start = |extra: Value| {
+        let mut call =
+            json!({"action": "start", "target": "https://staging.example.com", "title": "t"});
+        for (k, v) in extra.as_object().unwrap() {
+            call[k] = v.clone();
+        }
+        outside_refusal(&call)
+    };
+    for fine in [
+        json!({}),
+        json!({"engine": "ekyuma"}),
+        json!({"phone": "Galaxy"}),
+    ] {
+        assert_eq!(start(fine.clone()), None, "{fine}");
+    }
+    for bad in [
+        json!({"engine": "firefox"}),
+        json!({"engine": "ekyuma", "device": "phone"}),
+        json!({"record": true}),
+        json!({"play": "l1-1"}),
+    ] {
+        assert!(start(bad.clone()).is_some(), "{bad}");
+    }
 }
 
 #[tokio::test]

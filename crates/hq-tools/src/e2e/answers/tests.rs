@@ -37,6 +37,7 @@ fn rig() -> (Database, hq_lockbox::Who, test_run::Run) {
         addresses: vec![TARGET.into()],
         services: true,
         network: false,
+        ours: false,
         logins: Vec::new(),
     };
     (db, who, run)
@@ -95,4 +96,12 @@ fn a_helper_that_already_knows_is_not_told_again() {
     value_items::approve_by_id(&db, &newest(&db)).unwrap();
     heard(&db, "hs-1", &run.key(&who)).unwrap();
     tell(&db, |_, text| panic!("told {text}")).unwrap();
+}
+
+#[test]
+fn a_yes_for_one_browser_is_not_a_yes_for_the_other() {
+    let (_db, who, mut run) = rig();
+    let chromium = run.key(&who);
+    run.ours = true;
+    assert_ne!(run.key(&who), chromium);
 }
