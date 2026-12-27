@@ -10,8 +10,8 @@
 **Date:** 2026-12-27
 **Where:** `crates/hq-canvas/src/solid/raster.rs`
 
-## A hole cannot reach the edge of its face
+## Only a square notch on a level edge can reach the edge of its face
 
-**Reason skipped:** a door is a notch in the outline, not a hole in it, and cutting notches needs the outline and the hole to be merged. The message says to leave an edge, and a door can be a part set against the wall.
+**Reason skipped:** that covers doors and tray lips. A round or upright-edge notch needs the outline and the hole to be merged in general.
 **Date:** 2026-12-27
 **Where:** `crates/hq-canvas/src/solid/mod.rs`
