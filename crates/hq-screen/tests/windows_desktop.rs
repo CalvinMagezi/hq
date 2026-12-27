@@ -22,6 +22,8 @@ $box = New-Object System.Windows.Forms.TextBox
 $box.AccessibleName = 'Code'
 $box.Location = New-Object System.Drawing.Point(30, 40)
 $box.Width = 340
+# A plain text box has no select-all of its own here, so the form does it: this checks that Ctrl+A arrives.
+$box.Add_KeyDown({ if ($_.Control -and $_.KeyCode -eq 'A') { $box.SelectAll(); $_.SuppressKeyPress = $true } })
 $button = New-Object System.Windows.Forms.Button
 $button.Text = 'Authorize'
 $button.Location = New-Object System.Drawing.Point(30, 100)
