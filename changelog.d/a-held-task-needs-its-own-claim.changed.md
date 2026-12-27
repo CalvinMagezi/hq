@@ -1,0 +1,1 @@
+A held task can now be changed by an agent only under that task's own claim: sharing a connection or a name with the holder is no longer enough, on any key. A claim made with no session reference says so, since a lost claim then has to go quiet first.

@@ -1352,6 +1352,48 @@ async fn a_live_lease_locks_the_task_against_another_outside_agent() {
     assert_eq!(owner["title"], "owner edit");
 }
 
+/// Every run on one connection writes under one name, so the name proves nothing: only the run
+/// that holds the task's lease changes it.
+#[tokio::test]
+async fn a_second_run_on_the_same_connection_cannot_change_a_held_task() {
+    let fx = ScopeFixture::new();
+    let connection = |mut args: serde_json::Value| {
+        args[crate::harness_session::CONNECTOR_ARG] = json!("Test app");
+        args
+    };
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "paint the fence"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let claim =
+        |session: &str| connection(json!({"task_id": id, "actor": "run", "session_ref": session}));
+    let first = fx.tool("task_claim").execute(claim("run-1")).await.unwrap();
+
+    assert!(first["warnings"].is_null(), "{first}");
+    // The holder's own reference gets the claim back at once.
+    let again = fx.tool("task_claim").execute(claim("run-1")).await.unwrap();
+    let token = again["lease"].as_str().unwrap().to_string();
+    let second = fx.tool("task_claim").execute(claim("run-2")).await;
+    assert!(second.is_err(), "one run holds it");
+
+    let refused = fx
+        .tool("task_update")
+        .execute(connection(json!({"id": id, "title": "mine now"})))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("pass its `lease`"), "{refused}");
+
+    fx.tool("task_update")
+        .execute(connection(
+            json!({"id": id, "title": "holder edit", "lease": token}),
+        ))
+        .await
+        .unwrap();
+}
+
 /// A key HQ can name is the author of what it writes, whatever name it types: create, claim and
 /// comment all record the proved actor. A call with no proved actor (HQ's own chat) still writes
 /// under the name it gave.
@@ -4712,7 +4754,7 @@ async fn claiming_a_task_assigned_to_someone_else_goes_through_with_a_warning() 
     let claim = call_tool(
         &tools,
         "task_claim",
-        json!({ "task_id": mine["display_id"], "actor": "bob" }),
+        json!({ "task_id": mine["display_id"], "actor": "bob", "session_ref": "run-1" }),
     )
     .await
     .unwrap();
