@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { hqFetch } from '~/lib/hqAuth'
 import { fetchNotePages, notePageUrl } from '~/lib/suiteApi'
+import { ModelTurn } from './ModelTurn'
 import { t } from '~/strings'
 import '~/components/vault/notes.css'
 
@@ -36,6 +37,19 @@ function PageImage({ path, n, total }: { path: string; n: number; total: number 
   return shown[word]
 }
 
+/** A page holding a 3D model: its four views, and a button that lets the owner turn it. */
+function ModelPage({ path, n, total }: { path: string; n: number; total: number }) {
+  const [turning, setTurning] = useState(false)
+  return (
+    <div>
+      <button type="button" className="a-btn secondary compact" aria-pressed={turning} onClick={() => setTurning(!turning)}>
+        {turning ? t('pages_turn_stop') : t('pages_turn')}
+      </button>
+      {turning ? <ModelTurn path={path} n={n} /> : <PageImage path={path} n={n} total={total} />}
+    </div>
+  )
+}
+
 /**
  * The note as pages: what a deck, document or sheet looks like when it is printed or sent, drawn by
  * hq itself. Closed until asked for, so a note opens as fast as before and no page is drawn unseen.
@@ -59,9 +73,10 @@ export function NotePages({ path }: { path: string }) {
             </p>
           ))}
           <div className="an-pages-list">
-            {Array.from({ length: info.data.shown }, (_, i) => (
-              <PageImage key={i + 1} path={path} n={i + 1} total={info.data.pages} />
-            ))}
+            {Array.from({ length: info.data.shown }, (_, i) => {
+              const Page = info.data.models?.includes(i + 1) ? ModelPage : PageImage
+              return <Page key={i + 1} path={path} n={i + 1} total={info.data.pages} />
+            })}
           </div>
         </>
       )}

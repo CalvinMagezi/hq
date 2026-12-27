@@ -2449,31 +2449,19 @@ async fn a_wrong_lease_is_an_error_not_an_anonymous_write() {
 }
 
 #[test]
-fn the_lease_policy_costs_nothing_unless_a_task_is_being_started_without_one() {
+fn the_lease_policy_costs_nothing_unless_a_claim_is_missing() {
     use hq_core::config::LeaseMode::*;
-    let check =
-        |mode, starting, holds| super::tools_lease::lease_policy(mode, starting, holds, "FR-001");
-    assert!(check(Off, true, false).unwrap().is_none());
-    assert!(
-        check(Warn, true, true).unwrap().is_none(),
-        "a holder is never warned"
+    let check = |mode, needs| {
+        super::tools_lease::lease_policy(mode, needs, || Ok("claim FR-001".to_string()))
+    };
+    assert!(check(Off, true).unwrap().is_none());
+    assert!(check(Warn, false).unwrap().is_none());
+    assert!(check(Enforce, false).unwrap().is_none());
+    assert_eq!(check(Warn, true).unwrap().as_deref(), Some("claim FR-001"));
+    assert_eq!(
+        check(Enforce, true).unwrap_err().to_string(),
+        "claim FR-001"
     );
-    assert!(
-        check(Warn, false, false).unwrap().is_none(),
-        "only starting a task is checked"
-    );
-    assert!(
-        check(Warn, true, false)
-            .unwrap()
-            .unwrap()
-            .contains("task_claim")
-    );
-    let refusal = check(Enforce, true, false).unwrap_err().to_string();
-    assert!(
-        refusal.contains("task_claim") && refusal.contains("FR-001"),
-        "{refusal}"
-    );
-    assert!(check(Enforce, true, true).unwrap().is_none());
 }
 
 #[tokio::test]
@@ -2568,14 +2556,153 @@ async fn the_configured_mode_governs_starting_a_task_over_mcp() {
                 .is_ok()
             );
         }
-        let blocked = call_tool(
+    }
+}
+
+/// Every change of status needs the claim, not only the start. Comments, links and filing do not.
+#[tokio::test]
+async fn with_no_claim_every_status_change_is_refused_and_one_call_fixes_it() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let file = |title: &'static str| call_tool(&tools, "task_create", json!({ "title": title }));
+    let id = file("Held to it").await.unwrap()["display_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let spare = file("Free one").await.unwrap()["display_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for status in ["in_progress", "blocked", "ready_for_review", "complete"] {
+        let refused = call_tool(
             &tools,
             "task_update",
-            json!({ "id": id, "status": "blocked", "blocked_reason": "waiting", "_hq_mcp": true }),
+            json!({ "id": id, "status": status, "blocked_reason": "x", "_hq_mcp": true }),
         )
-        .await;
-        assert!(blocked.is_ok(), "{mode:?}: only starting needs a lease");
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("task_claim"), "{status}: {refused}");
+        assert!(refused.contains(&spare), "names what is free: {refused}");
     }
+    for (tool, args) in [
+        (
+            "task_comment_add",
+            json!({ "task_id": id, "body": "seen", "author": "agent-b", "_hq_mcp": true }),
+        ),
+        (
+            "task_update",
+            json!({ "id": id, "priority": "low", "_hq_mcp": true }),
+        ),
+    ] {
+        call_tool(&tools, tool, args).await.unwrap();
+    }
+
+    let claim = call_tool(
+        &tools,
+        "task_claim",
+        json!({ "task_id": id, "actor": "agent-a" }),
+    )
+    .await
+    .unwrap();
+    let held = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "status": "blocked", "blocked_reason": "x", "actor": "agent-b", "_hq_mcp": true }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(held.contains("is held by agent-a"), "{held}");
+    call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "status": "ready_for_review", "lease": claim["lease"], "_hq_mcp": true }),
+    )
+    .await
+    .unwrap();
+}
+
+/// Finished work can be reopened without a claim, which it could not take while finished.
+#[tokio::test]
+async fn reopening_finished_work_needs_no_claim() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Done before" }))
+        .await
+        .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    // The owner finishes it, with no marker of an agent.
+    call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "status": "complete" }),
+    )
+    .await
+    .unwrap();
+    let reopened = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "status": "to_do", "_hq_mcp": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reopened["status"], "to_do");
+}
+
+/// A small job done unclaimed: one call claims it, hands it over and says it was done that way.
+#[tokio::test]
+async fn a_free_small_job_is_claimed_and_handed_over_in_one_release() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Small job" }))
+        .await
+        .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    let release = |args: serde_json::Value| call_tool(&tools, "task_release", args);
+
+    let early = release(json!({ "task_id": id, "status": "to_do", "actor": "agent-a" }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(early.contains("task_claim"), "{early}");
+
+    let done = release(json!({
+        "task_id": id,
+        "status": "ready_for_review",
+        "actor": "agent-a",
+        "summary": "Fixed the typo",
+        "worked_minutes": 5,
+        "_hq_mcp": true,
+    }))
+    .await
+    .unwrap();
+    assert_eq!(done["claimed_after_the_work"], true);
+    assert_eq!(done["task"]["status"], "ready_for_review");
+    let got = call_tool(&tools, "task_get", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert!(got["held_by"].is_null(), "{got}");
+    assert_eq!(got["time"]["reported_seconds"], 300, "{got}");
+    let thread = call_tool(&tools, "task_comment_list", json!({ "task_id": id }))
+        .await
+        .unwrap()
+        .to_string();
+    assert!(thread.contains("Claimed after the work."), "{thread}");
+
+    let busy = call_tool(&tools, "task_create", json!({ "title": "Busy job" }))
+        .await
+        .unwrap();
+    let busy = busy["display_id"].as_str().unwrap().to_string();
+    call_tool(
+        &tools,
+        "task_claim",
+        json!({ "task_id": busy, "actor": "agent-a" }),
+    )
+    .await
+    .unwrap();
+    let refused = release(json!({ "task_id": busy, "status": "complete", "actor": "agent-b" }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("is held by agent-a"), "{refused}");
 }
 
 /// Who must claim: every connection, key, helper and turn the owner did not start. Never the

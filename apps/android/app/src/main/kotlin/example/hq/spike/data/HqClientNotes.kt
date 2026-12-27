@@ -52,8 +52,21 @@ suspend fun HqClient.download(path: String, dest: java.io.File) =
     saveTo("/api/vault-asset?path=${java.net.URLEncoder.encode(path, "UTF-8")}", dest, http)
 
 /** How many boards of the canvas note at [path] HQ has drawn to show. HQ draws them all for this answer, so it can take a while. */
-suspend fun HqClient.boardCount(path: String): Int =
-    send(authed("/api/suite/pages?path=${java.net.URLEncoder.encode(path, "UTF-8")}").build(), suiteHttp) { JSONObject(it).optInt("shown") }
+suspend fun HqClient.boardCount(path: String): Int = boards(path).shown
+
+/** The boards HQ can show for one note, and which of them hold a 3D model that can be turned, counted from 1. */
+data class Boards(val shown: Int, val models: Set<Int>)
+
+suspend fun HqClient.boards(path: String): Boards =
+    send(authed("/api/suite/pages?path=${java.net.URLEncoder.encode(path, "UTF-8")}").build(), suiteHttp) { body ->
+        val answer = JSONObject(body)
+        val models = answer.optJSONArray("models")
+        Boards(answer.optInt("shown"), List(models?.length() ?: 0) { models!!.optInt(it) }.toSet())
+    }
+
+/** Saves the triangles of the model on board [n] of the canvas note at [path] to [dest]. */
+suspend fun HqClient.boardModel(path: String, n: Int, dest: java.io.File) =
+    saveTo("/api/suite/mesh?path=${java.net.URLEncoder.encode(path, "UTF-8")}&n=$n", dest, suiteHttp)
 
 /** Saves board [n], counted from 1, of the canvas note at [path] to [dest] as a picture. */
 suspend fun HqClient.boardPicture(path: String, n: Int, dest: java.io.File) =

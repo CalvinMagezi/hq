@@ -22,6 +22,7 @@ mod paint;
 mod parse;
 mod parts;
 mod render;
+mod solid;
 mod theme;
 mod widgets;
 
@@ -93,6 +94,23 @@ impl Board {
     /// Every element on the board, outermost first.
     pub fn elements(&self) -> &[Placed] {
         &self.scene.placed
+    }
+
+    /// The first 3D model on the board, for a view that turns it: three corners to a triangle,
+    /// 28 bytes a corner (x, y, z, then the face's normal, as little-endian floats, then red,
+    /// green, blue, 255), centred and fitting a ball of radius 1.
+    pub fn mesh(&self) -> Option<Vec<u8>> {
+        self.scene.shapes.iter().find_map(|shape| match shape {
+            paint::Shape::Solid { solid, .. } => Some(solid::mesh_bytes(solid)),
+            _ => None,
+        })
+    }
+
+    pub fn has_model(&self) -> bool {
+        self.scene
+            .shapes
+            .iter()
+            .any(|shape| matches!(shape, paint::Shape::Solid { .. }))
     }
 }
 

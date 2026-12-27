@@ -390,21 +390,17 @@ impl ActorHints {
     }
 }
 
-/// What starting a task without a lease costs under `mode`: nothing, a warning
-/// for the reply, or a refusal. Only a move into in_progress is ever checked.
+/// What changing a task's status without holding it costs under `mode`: nothing, a warning for
+/// the reply, or a refusal. `how` says who holds it or how to claim it.
 pub(super) fn lease_policy(
     mode: LeaseMode,
-    entering_in_progress: bool,
-    holds: bool,
-    display_id: &str,
+    needs_claim: bool,
+    how: impl FnOnce() -> Result<String>,
 ) -> Result<Option<String>> {
-    if !entering_in_progress || holds || mode == LeaseMode::Off {
+    if !needs_claim || mode == LeaseMode::Off {
         return Ok(None);
     }
-    let how = format!(
-        "{display_id} has no work lease from you: call task_claim with the task and your name, \
-         then pass the returned lease on your updates"
-    );
+    let how = how()?;
     match mode {
         LeaseMode::Enforce => bail!(how),
         _ => Ok(Some(how)),
@@ -915,6 +911,100 @@ pub(super) struct TaskReleaseTool {
     pub(super) gh: Arc<dyn super::verify::GitHubRead>,
 }
 
+impl TaskReleaseTool {
+    /// `task_release` naming a task instead of a lease: claim a free task and hand it over in one
+    /// transaction (`tools_claim`).
+    async fn release_after_work(&self, args: &Value, task_id: String) -> Result<Value> {
+        let job = super::tools_claim::AfterWork::from_args(args, task_id)?;
+        let explicit = checkpoint_arg(args)?;
+        let scoped = crate::harness_session::is_tasks_scope(args);
+        let ttl = ttl_secs(&self.settings);
+        let task_id = job.task_id.clone();
+        let task = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                t::get_task(c, &task_id)?.ok_or_else(|| anyhow::anyhow!("no task '{task_id}'"))
+            })
+            .await?;
+        let mut handover_warning = None;
+        match super::verify::check_release(
+            &self.db,
+            self.gh.as_ref(),
+            &self.settings.verification,
+            &self.vault_path,
+            &task,
+        )
+        .await
+        {
+            super::verify::Checked::Refuse(message) => bail!(message),
+            super::verify::Checked::Warn(message) => handover_warning = Some(message),
+            super::verify::Checked::Fine => {}
+        }
+        let done = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                t::in_write_tx(c, |c| {
+                    let done = t::claim_after_work(
+                        c,
+                        &job.task_id,
+                        &job.identity(),
+                        ttl,
+                        &job.status,
+                        &job.summary,
+                        job.worked_minutes,
+                    )?;
+                    let checkpoint = explicit.clone().unwrap_or_else(|| t::Checkpoint {
+                        summary: job.summary.clone(),
+                        ..Default::default()
+                    });
+                    if !checkpoint.is_empty() {
+                        t::add_checkpoint(
+                            c,
+                            &done.task.id,
+                            Some(&done.session.id),
+                            &done.session.actor,
+                            &checkpoint,
+                        )?;
+                    }
+                    Ok(done)
+                })
+            })
+            .await?;
+        if !scoped && done.task.status == t::STATUS_READY_FOR_REVIEW {
+            notify_ready_for_review(self.vault_path.clone(), done.task.clone()).await;
+        }
+        let mut out = release_reply(&done);
+        super::tools_claim::mark_after_work(&mut out);
+        if let Some(warning) = handover_warning {
+            add_warning(&mut out, warning);
+        }
+        Ok(out)
+    }
+}
+
+/// What a release answers, whichever way the lease was taken.
+fn release_reply(done: &t::Released) -> Value {
+    let mut out = json!({
+        "released": true,
+        "status_applied": done.status_applied,
+        "minutes": done.session.active_seconds / 60,
+        "lease": lease_json(&done.session),
+        "task": task_json_with_warnings(&done.task),
+    });
+    if done.verification_queued {
+        out["verification_queued"] = json!(true);
+        add_warning(
+            &mut out,
+            format!(
+                "{} is now ready_for_review, not complete: completion is verified, and HQ completes \
+                 it once it passes. Say how it can be checked (links to the pull request or notes) in your summary.",
+                done.task.display_id
+            ),
+        );
+    }
+    out
+}
+
 #[async_trait]
 impl HqTool for TaskReleaseTool {
     fn name(&self) -> &str {
@@ -925,7 +1015,8 @@ impl HqTool for TaskReleaseTool {
          the work is done and needs checking, blocked when you cannot go on, to_do to hand it back) \
          and a short summary of what you did and what is next. Do not use complete unless the work \
          is verified. Ends your lease and your time on the task. A launched session releases its own \
-         lease with no token, and does it last: with no lease it holds no task, so its context_* reads stop."
+         lease with no token, and does it last: with no lease it holds no task, so its context_* reads stop. \
+         A small job done unclaimed: pass task_id in place of lease."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -934,7 +1025,10 @@ impl HqTool for TaskReleaseTool {
                 "lease": { "type": "string", "description": "The lease token task_claim returned. A launched session leaves it out: HQ knows which lease is yours." },
                 "status": { "type": "string", "enum": ["to_do", "in_progress", "blocked", "ready_for_review", "complete"], "description": "Where the task stands now. Omit to leave it unchanged." },
                 "summary": { "type": "string", "description": "What you did and what is next, left on the task thread. When blocked, this is the reason." },
-                "checkpoint": { "type": "object", "description": CHECKPOINT_SCHEMA_DESC }
+                "checkpoint": { "type": "object", "description": CHECKPOINT_SCHEMA_DESC },
+                "task_id": { "type": "string", "description": "A free task, when you hold no lease: claims and hands it over" },
+                "actor": { "type": "string", "description": "Your name, with task_id" },
+                "worked_minutes": { "type": "integer", "description": "Time spent, with task_id" }
             }
         })
     }
@@ -944,8 +1038,13 @@ impl HqTool for TaskReleaseTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         let token = arg_str(&args, "lease");
         let session = crate::harness_session::caller_session(&args).map(str::to_string);
+        if token.is_empty()
+            && let Some(task_id) = task_ref_opt(&args)?
+        {
+            return self.release_after_work(&args, task_id).await;
+        }
         if token.is_empty() && session.is_none() {
-            bail!("lease is required");
+            bail!("lease is required (or task_id, for a small job done unclaimed)");
         }
         let status = opt_str(&args, "status");
         let asked_for_status = status.is_some();
@@ -1060,26 +1159,9 @@ impl HqTool for TaskReleaseTool {
                 notify_ready_for_review(self.vault_path.clone(), done.task.clone()).await;
             }
         }
-        let mut out = json!({
-            "released": true,
-            "status_applied": done.status_applied,
-            "minutes": done.session.active_seconds / 60,
-            "lease": lease_json(&done.session),
-            "task": task_json_with_warnings(&done.task),
-        });
+        let mut out = release_reply(&done);
         if let Some(warning) = handover_warning {
             add_warning(&mut out, warning);
-        }
-        if done.verification_queued {
-            out["verification_queued"] = json!(true);
-            add_warning(
-                &mut out,
-                format!(
-                    "{} is now ready_for_review, not complete: completion is verified, and HQ completes \
-                     it once it passes. Say how it can be checked (links to the pull request or notes) in your summary.",
-                    done.task.display_id
-                ),
-            );
         }
         if asked_for_status && !done.status_applied {
             add_warning(

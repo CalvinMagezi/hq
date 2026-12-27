@@ -47,6 +47,7 @@ pub(crate) fn routes() -> Router<Arc<WsState>> {
     Router::new()
         .route("/api/suite/pages", get(pages_handler))
         .route("/api/suite/page", get(page_handler))
+        .route("/api/suite/mesh", get(mesh_handler))
 }
 
 #[derive(Deserialize)]
@@ -78,8 +79,8 @@ fn keep(stamp: Stamp, looked: Arc<Looked>) {
     });
 }
 
-/// The pages of the note at `rel`, from the cache when the note is unchanged.
-async fn looked_at(state: &WsState, rel: &str) -> Result<Arc<Looked>, ApiError> {
+/// The note at `rel` on disk and its metadata, when the caller may read it.
+fn note_at(state: &WsState, rel: &str) -> Result<(PathBuf, std::fs::Metadata), ApiError> {
     let plain = !rel.is_empty()
         && rel.ends_with(".md")
         && !rel.starts_with('/')
@@ -92,6 +93,12 @@ async fn looked_at(state: &WsState, rel: &str) -> Result<Arc<Looked>, ApiError> 
     if !meta.is_file() {
         return Err(ApiError::not_found());
     }
+    Ok((abs, meta))
+}
+
+/// The pages of the note at `rel`, from the cache when the note is unchanged.
+async fn looked_at(state: &WsState, rel: &str) -> Result<Arc<Looked>, ApiError> {
+    let (abs, meta) = note_at(state, rel)?;
     let stamp: Stamp = (abs, meta.modified().ok(), meta.len());
     if let Some(hit) = kept(&stamp) {
         return Ok(hit);
@@ -132,12 +139,43 @@ pub(crate) async fn pages_handler(
     Query(q): Query<PagesQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let looked = looked_at(&state, &q.path).await?;
+    let models = if looked.kind == "canvas" {
+        let (vault, rel) = (state.vault_path.clone(), q.path.clone());
+        tokio::task::spawn_blocking(move || hq_tools_canvas::model_pages(&vault, &rel))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(|e| ApiError::unprocessable(format!("{e:#}")))?
+    } else {
+        Vec::new()
+    };
     Ok(Json(serde_json::json!({
         "kind": looked.kind,
         "pages": looked.pages,
         "shown": looked.images.len(),
         "warnings": looked.warnings,
+        "models": models,
     })))
+}
+
+/// The triangles of the 3D model on one page, which the app turns on its own graphics chip.
+pub(crate) async fn mesh_handler(
+    State(state): State<Arc<WsState>>,
+    Query(q): Query<PagesQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    note_at(&state, &q.path)?;
+    let (vault, rel, n) = (state.vault_path.clone(), q.path, q.n.unwrap_or(1));
+    let mesh = tokio::task::spawn_blocking(move || hq_tools_canvas::mesh(&vault, &rel, n))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::unprocessable(format!("{e:#}")))?
+        .ok_or_else(ApiError::not_found)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CACHE_CONTROL, "private, no-cache"),
+        ],
+        mesh,
+    ))
 }
 
 /// One page as a PNG.

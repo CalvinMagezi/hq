@@ -23,6 +23,7 @@ pub mod bulk_plan;
 mod completed;
 mod tools_board;
 mod tools_bulk;
+mod tools_claim;
 mod tools_comment;
 mod tools_graph;
 mod tools_history;
