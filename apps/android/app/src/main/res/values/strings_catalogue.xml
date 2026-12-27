@@ -2711,6 +2711,13 @@
     <string name="chat_drop_line">Up to 10 files, 25 MB each. HQ reads them before it answers.</string>
     <string name="chat_remove_big">Remove the file over 25 MB to send.</string>
     <string name="chat_file_uploading">Uploading…</string>
+    <string name="picture_open_outside">Open in another app</string>
+    <string name="picture_failed">Couldn\'t get this picture. Tap to try again.</string>
+    <string name="picture_board">Board %1$s of %2$s</string>
+    <string name="picture_previous">Previous board</string>
+    <string name="picture_next">Next board</string>
+    <string name="canvas_tap_to_zoom">Tap a board to see it full screen</string>
+    <string name="canvas_draw_failed">HQ couldn\'t draw this canvas. Tap to try again.</string>
     <string name="chat_file_too_big">over 25 MB</string>
     <string name="chat_file_failed">couldn\'t upload</string>
     <string name="chat_file_empty">empty file</string>

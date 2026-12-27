@@ -40,6 +40,8 @@ sealed interface Page {
     data class SelectText(val text: String, val formatted: Boolean = false) : Page
     data class Chart(val spec: ChartSpec) : Page
     data class Table(val table: Block.Table, val caption: String) : Page
+    /** A picture or a canvas board over the whole screen, to zoom into. */
+    data class Picture(val source: example.hq.spike.ui.chat.blocks.PictureSource) : Page
 }
 
 /** A note open in the sheet. [savedAge] is "just now", "3m ago" and so on when a reply in this chat wrote it, else null. */
