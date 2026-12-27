@@ -218,9 +218,28 @@ fn ui(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     if !owners(params) {
         private::may_type(&screen.windows()?)?;
     }
-    let (all, from_picture) = named(screen, &display, owners(params))?;
+    let (mut all, from_picture) = named(screen, &display, owners(params))?;
+    // Only what is under a place, when one is asked about: what a click there would press.
+    let place = params.get("at").and_then(|at| {
+        let part = |k: &str| at.get(k).and_then(Value::as_f64);
+        Some(Place {
+            x: part("x")?,
+            y: part("y")?,
+        })
+    });
+    if let Some(place) = place {
+        let at = point(&display, place);
+        // Words read off a picture are smaller than the button around them.
+        all.retain(|e| {
+            let slack = if from_picture { e.height / 2 } else { 2 };
+            e.under(at, slack, &display)
+        });
+    }
     let (rows, more) = elements::list(&all, &display);
     let mut out = json!({ "display": display.index, "elements": rows, "more": more });
+    if place.is_some() {
+        out["at"] = json!(true);
+    }
     if from_picture {
         out["from_picture"] = json!(true);
     }
