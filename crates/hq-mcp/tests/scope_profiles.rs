@@ -294,3 +294,51 @@ async fn the_full_profile_reaches_what_the_narrower_ones_cannot() {
         assert!(names.contains(&tool.to_string()), "full lists {tool}");
     }
 }
+
+#[tokio::test]
+async fn a_read_key_gets_the_brief_and_nothing_a_private_note_says() {
+    let vault = tempfile::TempDir::new().unwrap();
+    let root = vault.path().to_path_buf();
+    std::fs::create_dir_all(root.join("_data")).unwrap();
+    std::fs::create_dir_all(root.join("Notebooks")).unwrap();
+    let db = Arc::new(Database::open_memory().unwrap());
+    for (rel, body) in [
+        (
+            "Notebooks/kiln.md",
+            "# Kiln\n\nDecision (Sam, 2026-03-01): fire the kiln on Fridays\n",
+        ),
+        (
+            "Notebooks/kiln-money.md",
+            "---\naudience: private\n---\n# Kiln money\n\nDecision (Sam, 2026-03-02): the kiln loan is from Robin\n",
+        ),
+    ] {
+        std::fs::write(root.join(rel), body).unwrap();
+        db.with_conn(|c| hq_db::search::reconcile_path(c, &root, rel))
+            .unwrap();
+    }
+    let index = hq_db::sections::SectionIndex::of_vault(&root);
+    db.with_conn(|c| index.build(c, 100)).unwrap();
+    let registry = create_default_registry(
+        Arc::new(VaultClient::new(root.clone()).unwrap()),
+        db.clone(),
+        root.join("skills"),
+        root.join("agents"),
+        Some(&HqConfig::default()),
+    );
+    let s = Setup {
+        _vault: vault,
+        registry,
+        db: Database::open_memory().unwrap(),
+    };
+
+    let read = Some(spark_readonly_allowlist());
+    for (tool, args) in [
+        ("brief", json!({"about": "kiln"})),
+        ("vault_state", json!({"kind": "decisions"})),
+    ] {
+        let out = text(&call(&s, read, tool, args).await.unwrap());
+        assert!(out.contains("fire the kiln on Fridays"), "{tool}: {out}");
+        assert!(!out.contains("Robin"), "{tool}: {out}");
+        assert!(!out.contains("kiln-money"), "{tool}: {out}");
+    }
+}
