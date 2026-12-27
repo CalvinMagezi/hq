@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 pub struct Reach {
     opened: Vec<String>,
     closed: Vec<String>,
+    /// A connection also has the tools about its own requests for the owner's yes, whatever
+    /// its profile.
+    own_requests: bool,
 }
 
 impl Reach {
@@ -57,10 +60,18 @@ impl Reach {
         out
     }
 
+    /// The same, for a connector grant.
+    pub fn with_own_requests(mut self) -> Self {
+        self.own_requests = true;
+        self
+    }
+
     /// Whether the caller has `tool`.
     pub fn has(&self, allowed: Option<&[&str]>, tool: &str) -> bool {
         !self.closed.iter().any(|t| t == tool)
-            && (allowed.is_none_or(|a| a.contains(&tool)) || self.opened.iter().any(|t| t == tool))
+            && (allowed.is_none_or(|a| a.contains(&tool))
+                || self.opened.iter().any(|t| t == tool)
+                || (self.own_requests && hq_tools::own_approvals::TOOLS.contains(&tool)))
     }
 
     /// Whether it has `tool` only because of a level the owner gave it.

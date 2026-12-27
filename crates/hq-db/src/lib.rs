@@ -27,6 +27,7 @@ pub mod chat_snippet;
 pub mod client_ids;
 pub mod connected_sends;
 pub mod connections;
+pub mod connector_requests;
 pub mod context_audit;
 pub mod context_grants;
 pub mod copilot_usage_samples;

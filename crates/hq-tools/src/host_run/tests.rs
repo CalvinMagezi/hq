@@ -726,3 +726,31 @@ fn an_unknown_command_that_cannot_be_sealed_names_what_runs_with_no_card() {
     assert!(said.contains("with no card"), "{said}");
     assert!(said.contains("full_access: true"), "{said}");
 }
+
+/// The dead end this closes: a look at Chrome's folder stays behind the wall even with
+/// `full_access`, failed there, and was reported as macOS refusing.
+#[test]
+fn a_look_the_wall_hides_browser_data_from_says_it_was_hq() {
+    let reply = r#"{"program":"/bin/ls","exit_code":1,"stdout":"","stderr":"Operation not permitted","duration_ms":5}"#;
+    let (_dir, host) = probe_host(reply, None);
+    let mut args = probe_call(json!([
+        "ls",
+        "/Users/alice/Library/Application Support/Google/Chrome"
+    ]));
+    args["cwd"] = json!("/Users/alice");
+    args["full_access"] = json!(true);
+    assert!(!everyday::full_access(&args));
+    everyday::mark_sealed(&mut args);
+    let out = run(&host, &args, false).unwrap();
+    let note = out["wall_note"].as_str().unwrap();
+    assert!(note.contains("HQ, not macOS"), "{note}");
+    assert!(note.contains(r#"["hq","chrome","profiles"]"#), "{note}");
+
+    // The way it names has no wall: the owner's card is the yes.
+    let mut list = probe_call(json!(["hq", "chrome", "profiles"]));
+    list["cwd"] = json!("/Users/alice");
+    list["full_access"] = json!(true);
+    assert!(everyday::full_access(&list));
+    assert_eq!(everyday::everyday(&list, true), None);
+    assert_eq!(class::wall_of(&list, true), None);
+}

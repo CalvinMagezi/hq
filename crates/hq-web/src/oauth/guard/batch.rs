@@ -43,6 +43,7 @@ pub(super) fn refusal(
             via_hq_call: true,
             through_read: false,
             approved: Default::default(),
+            why: None,
         };
         let on_its_own =
             !run_steps::batchable(tool, args) || !matches!(stored_text(state, &one), Some(None));
