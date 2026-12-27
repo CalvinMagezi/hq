@@ -1,3 +1,9 @@
+---
+audience: owner
+order: 152
+summary: "Use your own ChatGPT plan as HQ's model: how to sign in, what it sends and how to stop."
+updated: 2026-12-27
+---
 # Answer with a ChatGPT plan
 
 HQ can use your own ChatGPT plan as its model, through OpenAI's
