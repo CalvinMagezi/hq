@@ -53,6 +53,8 @@ pub(crate) struct Piece {
     /// Set on a part written `align="floor"` and what is on it: which such part, which moves as
     /// one, and whether it is underneath its host, as a leg is, and so says where the floor is.
     stands: Option<(usize, bool)>,
+    /// The part this, or what it is on, was put `on`: it goes where that goes.
+    follows: Option<String>,
     pub triangles: Vec<Triangle>,
     normals: OnceLock<Vec<[Vec3; 3]>>,
 }
@@ -291,6 +293,17 @@ fn notch(outline: &mut Vec<Flat>, (left, right): Flat, (low, high): Flat, slack:
     true
 }
 
+/// The outline without points written part way along a level side, which would split it.
+fn level_points_dropped(outline: &[Flat], slack: f32) -> Vec<Flat> {
+    let n = outline.len();
+    let along = |i: usize| {
+        let (p, q, r) = (outline[(i + n - 1) % n], outline[i], outline[(i + 1) % n]);
+        let level = (p.1 - q.1).abs() <= slack && (r.1 - q.1).abs() <= slack;
+        level && (q.0 - p.0) * (r.0 - q.0) > 0.0
+    };
+    (0..n).filter(|&i| !along(i)).map(|i| outline[i]).collect()
+}
+
 /// The outline with its notches cut, and the holes inside it: `holes="x,y,dia"` (round) or
 /// `"x,y,w,h"` (square cornered), apart from each other.
 fn holes(el: &Element, outline: &[Flat]) -> Result<(Vec<Flat>, Vec<Vec<Flat>>), CanvasError> {
@@ -299,15 +312,22 @@ fn holes(el: &Element, outline: &[Flat]) -> Result<(Vec<Flat>, Vec<Vec<Flat>>), 
         return Err(wrong(el, "has more than 64 `holes`"));
     }
     let mut outline = outline.to_vec();
-    let reach = outline
-        .iter()
-        .fold(0.0_f32, |most, p| most.max(p.0.abs()).max(p.1.abs()));
-    let slack = reach * 1e-4;
+    let span = |i: fn(&Flat) -> f32| {
+        let all = outline.iter().map(i);
+        all.fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)))
+    };
+    let ((l, r), (b, t)) = (span(|p| p.0), span(|p| p.1));
+    // Room for rounding: a part of the face's own size, or of how far it is written from 0.
+    let far_out = l.abs().max(r.abs()).max(b.abs()).max(t.abs());
+    let slack = ((r - l).max(t - b) * 1e-5).max(far_out * f32::EPSILON * 4.0);
+    if !written.is_empty() {
+        outline = level_points_dropped(&outline, slack);
+    }
     // Notches first, so that the other holes are checked against the face as it ends up.
     let inner: Vec<&Vec<f32>> = written
         .iter()
         .filter(|hole| match hole[..] {
-            [x, y, w, h] if w > 0.0 && h > 0.0 => {
+            [x, y, w, h] if w > slack * 2.0 && h > slack * 2.0 => {
                 let (a, b) = (w / 2.0, h / 2.0);
                 !notch(&mut outline, (x - a, x + a), (y - b, y + b), slack)
             }
@@ -342,11 +362,6 @@ fn holes(el: &Element, outline: &[Flat]) -> Result<(Vec<Flat>, Vec<Vec<Flat>>), 
             || !inside_outline(&outline, around[0])
             || sides_meet(&around, &outline)
         {
-            let span = |i: fn(&Flat) -> f32| {
-                let all = outline.iter().map(i);
-                all.fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)))
-            };
-            let ((l, r), (b, t)) = (span(|p| p.0), span(|p| p.1));
             let message = format!(
                 "the hole at {x},{y} is not inside the face, which runs {l} to {r} and {b} to {t}; leave an edge, or for a door give x,y,w,h reaching the bottom"
             );
@@ -711,6 +726,7 @@ fn part(el: &Element, host: Option<&Bounds>, named: &mut Named) -> Result<Vec<Pi
         color,
         finish: finish(el)?,
         stands: None,
+        follows: None,
         triangles,
         normals: OnceLock::new(),
     }];
@@ -727,15 +743,26 @@ fn part(el: &Element, host: Option<&Bounds>, named: &mut Named) -> Result<Vec<Pi
         return Ok(group);
     };
     let mut group = copies(el, group, host)?;
+    let floored = aligned(el).any(|word| word == "floor");
     // What is put on something that stands on the floor goes down with it.
-    let mut stands = on.and_then(|on| on.1);
-    if aligned(el).any(|word| word == "floor") {
-        stands = Some((el.span.start, el.attr("side") == Some("bottom")));
-    }
-    // The outermost such part wins, so what stands on it is not pulled off it.
-    if stands.is_some() {
+    if let Some((name, (_, stands))) = el.attr("on").zip(on)
+        && !floored
+    {
         for piece in &mut group {
             piece.stands = stands;
+            piece.follows = Some(name.to_string());
+        }
+    }
+    if floored {
+        let inside: HashSet<String> = group.iter().map(|p| p.id.clone()).collect();
+        let under = el.attr("side") == Some("bottom");
+        // The outermost such part wins, so what stands on it is not pulled off it. What was put
+        // on a part elsewhere stays with that part.
+        let ours = group
+            .iter_mut()
+            .filter(|p| p.follows.as_ref().is_none_or(|on| inside.contains(on)));
+        for piece in ours {
+            piece.stands = Some((el.span.start, under));
         }
     }
     record(named, &group);

@@ -782,3 +782,49 @@ fn a_door_is_cut_out_of_the_foot_of_a_wall() {
         assert!(parse(&written).is_err(), "{refused}");
     }
 }
+
+#[test]
+fn what_is_on_a_part_elsewhere_stays_with_it() {
+    let s = solid(
+        r#"<model><part id="table" w="800" h="30" d="600">
+             <part id="a" w="40" h="40" d="40"/>
+           </part>
+           <part id="stool" w="300" h="300" d="300" side="left" align="floor">
+             <part id="b" w="20" h="20" d="20" on="a"/>
+           </part></model>"#,
+    );
+    assert!((low(&s, "b") - low(&s, "a") - 40.0).abs() < 0.01);
+}
+
+#[test]
+fn a_part_of_a_model_can_be_renamed_with_what_is_on_it() {
+    let canvas = r#"<canvas><board id="a"/><board id="m" name="M"><model><part id="x" w="4" h="4" d="4"/></model></board></canvas>"#;
+    let out = crate::replace_part(
+        canvas,
+        "board:M",
+        r#"<board name="M"><model><part id="a" w="4" h="4" d="4"><part id="b" w="4" h="4" d="4" on="a"/></part></model></board>"#,
+    )
+    .unwrap();
+    assert!(out.markup.contains(r#"on="a-2""#), "{}", out.markup);
+}
+
+#[test]
+fn a_door_needs_a_level_side_and_a_real_width() {
+    let doorway = r#"<model><part shape="extrude" points="0,0 200,0 400,0 400,300 0,300" d="10" holes="200,50,100,100"/></model>"#;
+    solid(doorway);
+    for refused in [
+        r#"<model><part shape="extrude" points="0,0 100000,-10 100000,2000 0,2000" d="10" holes="50000,-50,1000,200"/></model>"#,
+        r#"<model><part w="100000" h="100000" d="10" holes="49990,-40000,0.001,50000"/></model>"#,
+    ] {
+        assert!(parse(refused).is_err(), "{refused}");
+    }
+    // A hole near the edge of a face written far from the middle stays a hole.
+    let sill = solid(
+        r#"<model><part shape="extrude" points="99950,0 100000,0 100000,100 99950,100" d="10" holes="99975,49,10,80"/></model>"#,
+    );
+    let edge = sill.pieces[0]
+        .triangles
+        .iter()
+        .filter(|t| t.iter().all(|p| (p[1] - sill.bounds.min[1]).abs() < 0.01));
+    assert!(edge.count() >= 2);
+}
