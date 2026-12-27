@@ -107,6 +107,13 @@ nullable columns on `tasks` (`parent_task_id`, `start_date`) and a
 - **Sub-tasks** nest one level. A sub-task always lives in its parent's
   initiative and draws its display id from the same sequence. A task with
   sub-tasks cannot become a sub-task, and deleting it needs `cascade`.
+- **HQ moves a parent** as its sub-tasks move (`hq-db/src/tasks/rollup.rs`, actor `hq-rollup`):
+  to in progress when a sub-task is first started, and to ready for review when the last one is
+  handed over or completed. A parent in review by that move goes back to in progress when a
+  sub-task is reopened or started. That review is left to the owner: the verifier skips it, since
+  a parent has nothing of its own to inspect. A parent that is set aside, archived, blocked,
+  complete or claimed is not moved. While a sub-task has work in it, the parent is not claimed
+  and `task_next` does not offer it.
 - **Dependencies** are finish-to-start and soft. Cycles and self-links are
   rejected (recursive CTE in `add_dependency`). Nothing blocks a status change:
   `blocked_by` lists open blockers, `task_update`/`PATCH` return a `warnings`

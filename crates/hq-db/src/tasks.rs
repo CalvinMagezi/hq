@@ -511,6 +511,9 @@ mod rework;
 mod rollout;
 #[cfg(test)]
 mod rollout_tests;
+mod rollup;
+#[cfg(test)]
+mod rollup_tests;
 mod rows;
 mod search;
 #[cfg(test)]
@@ -565,6 +568,7 @@ pub use related::*;
 pub use reverify::*;
 pub use rework::*;
 pub use rollout::*;
+pub use rollup::*;
 use rows::*;
 pub use rows::{list_task_events, validate_date};
 pub use search::*;

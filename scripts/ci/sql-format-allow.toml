@@ -197,7 +197,7 @@ reason = "`startable` is a literal FROM/WHERE shared by the count and the page."
 
 [[allow]]
 file = "crates/hq-db/src/tasks/queue.rs"
-id = "b6cd92fc8199"
+id = "fb35ffbe285b"
 kind = "fragment"
 reason = "`status` is a literal; `quiet` is empty or a literal with the orphan age in seconds, an integer, so it is a number the code made. `NOT_HELD` is a constant and `code_work_sql(\"t\")` is a fixed fragment."
 

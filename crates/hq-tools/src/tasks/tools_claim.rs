@@ -30,6 +30,7 @@ pub(super) fn claim_first(
             "{id} is held by {} (since {} UTC, last seen {} UTC): add a comment instead.{free}",
             held.actor, held.started_at, held.last_heartbeat_at
         ),
+        None if let Some(why) = t::parent_claim_refusal(conn, task)? => why,
         None => format!(
             "{id} needs your claim first: call task_claim with task_id \"{id}\" and your name as \
              actor, then pass the returned `lease`. For a small job already done, task_release \

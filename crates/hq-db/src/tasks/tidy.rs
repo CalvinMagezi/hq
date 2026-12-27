@@ -229,10 +229,15 @@ pub fn finished_parents(conn: &Connection, ttl_secs: i64) -> Result<Vec<TidyTask
            AND EXISTS (SELECT 1 FROM tasks c WHERE c.parent_task_id = t.id AND c.archived_at IS NULL) \
            AND NOT EXISTS (SELECT 1 FROM task_comments m WHERE m.task_id = t.id \
                            AND m.author = 'audit' AND m.body = ?1) \
+           AND NOT EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = t.id \
+                           AND e.actor = ?2 AND e.to_status = 'ready_for_review') \
          ORDER BY t.created_at, t.id LIMIT {MAX_TIDY_PER_RUN}"
     ))?;
     let rows = stmt
-        .query_map(params![ROLLED_UP_COMMENT], tidy_task)?
+        .query_map(
+            params![ROLLED_UP_COMMENT, super::rollup::ROLLUP_ACTOR],
+            tidy_task,
+        )?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }

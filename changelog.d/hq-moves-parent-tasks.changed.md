@@ -1,0 +1,1 @@
+HQ now moves a task that has sub-tasks: to in progress when the first one is started, and to ready for review when the last one is handed over. While one is still open, an agent claims the sub-task, not the parent.

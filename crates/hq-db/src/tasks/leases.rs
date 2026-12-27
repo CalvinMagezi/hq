@@ -205,6 +205,7 @@ fn is_reserved_actor(actor: &str) -> bool {
         || lower == "harness-session"
         || lower == "unknown"
         || lower == WEB_ACTOR
+        || lower == super::rollup::ROLLUP_ACTOR
 }
 
 fn hash_token(token: &str) -> String {
@@ -588,7 +589,13 @@ pub fn claim(
             );
         }
         expire_stale_leases(conn, ttl_secs)?;
-        for held in live_on_task(conn, &task.id)? {
+        let holders = live_on_task(conn, &task.id)?;
+        if holders.is_empty()
+            && let Some(why) = super::rollup::parent_claim_refusal(conn, &task)?
+        {
+            anyhow::bail!(why);
+        }
+        for held in holders {
             if !same_holder(&held, who, &actor) && !takeover {
                 anyhow::bail!(held_message(&task, &held));
             }
