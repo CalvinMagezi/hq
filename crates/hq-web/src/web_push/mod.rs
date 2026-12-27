@@ -1510,9 +1510,17 @@ mod tests {
         let db = hq_db::Database::open_memory().unwrap();
         let (base, received) = mock_push_service().await;
         subscribe(&db, &format!("{base}/ok/a"));
+        // Around the clock time now: a fixed window always leaves its end minute out, and a run
+        // that lands on it is not quiet.
+        let hour = chrono::Duration::hours(1);
+        let at = |t: chrono::DateTime<Utc>| t.format("%H:%M").to_string();
         let cfg = WebPushConfig {
             enabled: true,
-            quiet_hours_utc: Some("00:00-23:59".into()),
+            quiet_hours_utc: Some(format!(
+                "{}-{}",
+                at(Utc::now() - hour),
+                at(Utc::now() + hour)
+            )),
             ..Default::default()
         };
         let push = WebPush::new(dir.path(), &cfg, &[]).unwrap();

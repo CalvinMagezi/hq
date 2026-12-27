@@ -1,0 +1,1 @@
+**Helpers on a computer with its own forward port can reach HQ again.** When a paired computer sets the forward to HQ in `bridge.forwards`, helpers there were still given the port from pairing, where nothing listened. They could not publish, report done or ask for anything. The computer now corrects the address itself.
