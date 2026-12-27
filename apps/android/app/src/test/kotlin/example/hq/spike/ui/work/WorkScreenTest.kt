@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -98,5 +99,20 @@ class WorkScreenTest {
         rule.onNodeWithText("Nothing is running").assertIsDisplayed()
         rule.onNodeWithText("Topics").assertIsDisplayed()
         picture("phone-quiet.png")
+    }
+
+    @Test fun beforeTheFirstAnswerThePlaceIsNeverBlank() {
+        show(WorkUi())
+        rule.onNodeWithTag("skeleton", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Nothing is running").assertDoesNotExist()
+        rule.onNodeWithText("Topics").assertIsDisplayed()
+    }
+
+    @Test fun aReadThatFailedCanBeTriedAgain() {
+        var retried = 0
+        rule.setContent { HqTheme { WorkScreen(WorkUi(failed = true), {}, {}, {}, onRetry = { retried++ }) } }
+        rule.onNodeWithText("Try again").performClick()
+        rule.onNodeWithTag("skeleton", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(1, retried)
     }
 }

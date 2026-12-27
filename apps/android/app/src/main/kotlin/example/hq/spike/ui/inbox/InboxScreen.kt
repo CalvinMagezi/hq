@@ -366,7 +366,9 @@ internal fun NeedCard(
     val waiting = card.kind == CardKind.HelperAsks
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, if (waiting) Mts.Amber else Mts.Hairline, shape)
-            .clickable(role = Role.Button, onClickLabel = "Details") { actions.onDetails(card) }.padding(16.dp),
+            .clickable(role = Role.Button, onClickLabel = "Details") { actions.onDetails(card) }
+            // The Details link is a 48 dp target with its own room around the word, so the card adds little under it.
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (card.kind == CardKind.Approval && card.canAllow) 4.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
