@@ -22,6 +22,25 @@ export interface ScreenTarget {
   canUnlock?: boolean
 }
 
+const LAST_KEY = 'hq-screen-last'
+
+/** The screen picked last on this device. */
+export function savedScreen(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function keepScreen(id: string): void {
+  try {
+    window.localStorage.setItem(LAST_KEY, id)
+  } catch {
+    // Private browsing: the choice lasts as long as the page.
+  }
+}
+
 export function screenTargets(computers: ScreenComputer[]): ScreenTarget[] {
   const own = computers
     .filter((c) => c.supported)

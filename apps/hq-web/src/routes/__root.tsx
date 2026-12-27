@@ -50,6 +50,7 @@ import appCss from '../../app.css?url'
 import '~/components/tasks/leaf.css'
 // The Screen page's styles, here for the same reason.
 import '~/components/screen/screen.css'
+import '~/components/screen/screen.desk.css'
 import { t } from '~/strings'
 import { startDataCounter } from '~/lib/dataUsage'
 import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'

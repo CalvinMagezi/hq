@@ -4,6 +4,7 @@
 /* The page never scrolls or zooms under a finger on the picture: the fingers drive the computer. */
 .hq-screen-stage{position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;flex:none;width:100%;align-self:center;min-height:200px;border:1px solid var(--line);border-radius:12px;background:var(--surface-100);outline:none}
 .hq-screen-stage:focus-visible{border-color:var(--action-border)}
+.hq-screen-stage[data-tall]{max-width:calc(58dvh * var(--screen-shape))}
 .hq-screen-picture{display:block;width:100%;height:auto;transform-origin:0 0;-webkit-user-drag:none;pointer-events:none}
 .hq-screen-picture[hidden]{display:none}
 .hq-screen-data{display:flex;flex:none;justify-content:space-between;align-items:center;gap:8px;color:var(--ink-muted)}

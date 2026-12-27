@@ -139,6 +139,28 @@ Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer
 Type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab, Escape,
 Backspace, copy, paste and the arrows.
 
+## From a computer
+
+In the Mac app, **Screens** is a row in the sidebar (Option Cmd 4). In a browser, search for **Go to Screens** (Cmd or
+Ctrl K), or open **Settings, Devices, Computer screens**.
+
+The whole screen of the other computer fits in your window. Click the picture, and your mouse and keyboard go to it until
+you click outside.
+
+| Do this | To |
+|---|---|
+| Click, double click, right click | the same there, with Cmd, Ctrl, Option or Shift held if you hold them |
+| Rest the pointer | move its pointer, so hover menus open |
+| Drag | drag (it moves when you let go) |
+| Scroll with the wheel or two fingers | scroll, sideways too |
+| Pinch the trackpad | zoom your view (nothing is sent); **Fit** goes back |
+| Type | type there. From a Mac to a Linux or Windows computer, Cmd is sent as Ctrl |
+| Cmd V | paste what was copied on that computer |
+| Cmd Shift V, or **Type my clipboard** | type what you copied on this one (up to 4,000 characters) |
+
+Your browser and your own system keep some keys, such as Cmd Tab and Cmd W, so there are buttons for them: **Switch app**,
+**Spotlight**, **Close window**, **Quit app** for a Mac.
+
 ## The live view, and data
 
 The picture follows the screen by itself and stops while the page is hidden. The computer holds each
