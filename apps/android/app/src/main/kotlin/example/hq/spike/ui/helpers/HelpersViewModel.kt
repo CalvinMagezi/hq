@@ -3,6 +3,7 @@ package example.hq.spike.ui.helpers
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import example.hq.spike.R
+import example.hq.spike.data.AFTER_RETURN_MS
 import example.hq.spike.ui.tasks.KeptDrafts
 import example.hq.spike.ui.shell.Words
 import androidx.lifecycle.viewModelScope
@@ -439,7 +440,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         // Each read asks every busy helper's computer for its screen, so away from the Helpers page it runs far less often.
-        viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen && (looking || _state.value.open != null || ticks++ % QUIET_EVERY == 0)) refresh() } }
+        viewModelScope.launch { pollWhileShown(POLL_MS, onReturnAfterMs = AFTER_RETURN_MS) { if (!frozen && (looking || _state.value.open != null || ticks++ % QUIET_EVERY == 0)) refresh() } }
         // An open diff card follows the live stream.
         viewModelScope.launch {
             HqServices.get(getApplication()).edgeProgress.sessions.collect { live ->

@@ -53,6 +53,21 @@ class PollWhileShownTest {
         job.cancel()
     }
 
+    @Test fun aHeldBackListStepsAtOnceTheFirstTimeAndWaitsOnReturn() = runBlocking {
+        val shown = MutableStateFlow(false)
+        val steps = AtomicInteger()
+        val job = launch(Dispatchers.Default) { pollWhileShown(10_000, shown, onReturnAfterMs = 500) { steps.incrementAndGet() } }
+        shown.value = true
+        waitFor("the first step, not held back") { steps.get() == 1 }
+        shown.value = false
+        delay(100)
+        shown.value = true
+        delay(150)
+        assertEquals("still held back", 1, steps.get())
+        waitFor("the step after the wait") { steps.get() == 2 }
+        job.cancel()
+    }
+
     @Test fun aBurstOfCountsIsOneReadAndACountDuringAReadGetsOneMore() = runBlocking {
         val moved = MutableStateFlow(0)
         val shown = MutableStateFlow(true)

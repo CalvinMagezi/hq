@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import example.hq.spike.data.AFTER_RETURN_MS
 import example.hq.spike.update.AppVisibility
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
@@ -52,7 +53,7 @@ class ScreenWatchViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch { readWhenMoved(services.screenMoved) { read() } }
         // The backstop for a change said while the socket was down.
-        viewModelScope.launch { pollWhileShown(POLL_MS) { read() } }
+        viewModelScope.launch { pollWhileShown(POLL_MS, onReturnAfterMs = AFTER_RETURN_MS) { read() } }
         // Nothing says HQ has finished: the answer says how long it counts for.
         viewModelScope.launch {
             _ui.map { it.seen }.distinctUntilChanged().collectLatest { seen ->
