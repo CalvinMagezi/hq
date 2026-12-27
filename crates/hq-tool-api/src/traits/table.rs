@@ -73,6 +73,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("git_pr", &[ConnectorConfirm, ZoneB, Outward]),
     ("git_status", &[ConnectorConfirm]),
     // github
+    ("device_run", &[UntrustedSource, OwnerAttested]),
     ("github_write", &[ConnectorConfirm, ZoneB, Outward]),
     // handoff
     ("handoff", &[TaskWrite]),

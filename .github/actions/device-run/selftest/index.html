@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Device run self-test</title>
+<style>body{font:18px/1.5 system-ui,sans-serif;margin:24px}input,button{font:inherit;padding:10px;margin:8px 0;display:block}</style>
+<h1>Device run self-test</h1>
+<form id="f">
+  <label for="name">Your name</label>
+  <input id="name" autocomplete="off">
+  <button>Say hello</button>
+</form>
+<p id="out" role="status"></p>
+<p id="where"></p>
+<script>
+  document.getElementById('where').textContent = `Screen ${screen.width}x${screen.height}. ${navigator.userAgent}`;
+  document.getElementById('f').addEventListener('submit', (event) => {
+    event.preventDefault();
+    document.getElementById('out').textContent = `Hello, ${document.getElementById('name').value}`;
+  });
+</script>
+</html>

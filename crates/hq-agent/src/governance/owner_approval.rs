@@ -165,6 +165,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::e2e::TOOL {
         return hq_tools::e2e::changes_computer(args);
     }
+    if tool == hq_tools::github::device_run::TOOL {
+        return hq_tools::github::device_run::asks_owner(args);
+    }
     if tool == hq_tools::phone_adb::TOOL {
         return hq_tools::phone_adb::changes_phone(args);
     }

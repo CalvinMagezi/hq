@@ -257,3 +257,11 @@
   example: Save this routine as a skill
   tools: [skill_manage]
   needs: [model]
+
+- id: device-run
+  group: work
+  says: Try your app on iPhone or Windows
+  example: How does my site look on an iPhone?
+  tools: [device_run]
+  needs: [model]
+  offer: false

@@ -40,6 +40,7 @@ context_note_write
 convert_from_markdown
 desktop_mod
 device_apps
+device_run
 e2e
 epic_plan
 file_deliver

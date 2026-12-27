@@ -61,6 +61,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::host_fix::TOOL => crate::host_fix::describe(args),
         crate::host_undo::TOOL => crate::host_undo::describe(args),
         crate::desktop_mod::TOOL => crate::desktop_mod::describe(args),
+        crate::github::device_run::TOOL => crate::github::device_run::describe(args),
         crate::job_card::TOOL => crate::job_card::describe(args),
         crate::charter::TOOL => crate::charter::describe(args),
         crate::e2e::TOOL => crate::e2e::describe(args),
@@ -416,6 +417,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         "git_commit" => "save a commit",
         "git_pr" => "open a pull request",
         "github_write" => "push a branch to GitHub",
+        crate::github::device_run::TOOL => "run a test on GitHub's machines",
         "task_delete" => "delete a task",
         crate::tasks::bulk_plan::TOOL => "delete several tasks",
         "web_fetch" => "open a web page",
@@ -556,6 +558,8 @@ pub fn card_limit(tool: &str) -> usize {
         crate::my_tool::CARD_CHARS
     } else if tool == crate::desktop_mod::TOOL {
         crate::desktop_mod::CARD_CHARS
+    } else if tool == crate::github::device_run::TOOL {
+        crate::github::device_run::CARD_CHARS
     } else if FILE_WRITE_TOOLS.contains(&tool) || tool == crate::run_steps::TOOL {
         FILE_WRITE_CARD_CHARS
     } else {
