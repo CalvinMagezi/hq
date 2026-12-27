@@ -27,6 +27,9 @@ use crate::notifications_api::{NotificationItem, NotificationState, scan_value_r
 /// request in its text.
 const CONNECTOR_SOURCE: &str = "mcp-connector";
 
+/// Arguments longer than this are read with the card open before Allow is offered.
+const LONG_REQUEST_CHARS: usize = 3000;
+
 /// Keys of an item's metadata that carry its own plain line, and that a yes may be given away from the
 /// card. Set from the stored row only.
 pub(crate) const PLAIN_LINE: &str = "notice_line";
@@ -148,6 +151,10 @@ fn connector_line(item: &NotificationItem) -> Option<String> {
     const LEAD: &str = "with exactly these arguments:\n\n";
     let after = item.description.split_once(LEAD)?.1;
     let (args_text, rest) = after.split_once("\n\n")?;
+    // A long email may be asked for, and it is read with the card open.
+    if args_text.chars().count() > LONG_REQUEST_CHARS {
+        return None;
+    }
     let args: Value = serde_json::from_str(args_text).ok()?;
     let note = collapse(hq_tools::approval_note::before_closing(rest)?);
     let head = collapse(&item.title);

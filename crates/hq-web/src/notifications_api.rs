@@ -18,6 +18,7 @@ use crate::standing_allow::{ALLOW_FOLDER_ACTION, ALLOW_PATTERN_ACTION, ALLOW_RUL
 #[cfg(test)]
 use hq_db::notification_chat::web_chat_of;
 
+mod request;
 mod rows;
 pub(crate) mod sections;
 #[cfg(test)]
@@ -63,6 +64,9 @@ pub(crate) struct NotificationMetadata {
     /// For an owner approval: the call verbatim, and whether it loses something (N17).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) approval: Option<serde_json::Value>,
+    /// The same request laid out to be read: who asks, and an email as an email.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) request: Option<hq_tools::request_view::View>,
     /// For a new sign-in: the device, so "Sign it out" signs out exactly that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sign_in: Option<serde_json::Value>,
@@ -553,6 +557,10 @@ fn notification_from_row(
                 .or_else(|| crate::notice_words::notice_for(approval.as_ref(), dialog.as_ref()))
         })
         .flatten();
+    // Laid out only while it waits: afterwards the item's own words are the record.
+    let request = (state == NotificationState::Pending)
+        .then(|| request::of(&source_for_group, &description, approval.as_ref()))
+        .flatten();
     let mut item = NotificationItem {
         id: format!("val_{id}"),
         kind,
@@ -572,6 +580,7 @@ fn notification_from_row(
                 .filter(|l| crate::web_push::is_app_path(l)),
             dialog,
             approval,
+            request,
             sign_in,
             ask: ask.map(|a| a.card),
         },

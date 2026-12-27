@@ -64,7 +64,10 @@ pub(super) fn title(label: &str, call: &Call) -> String {
         Ok(steps) if call.tool == run_steps::TOOL => {
             format!("{label} wants to run {} steps", steps.len())
         }
-        _ => format!("{label} wants to run {}", call.tool),
+        _ => match hq_tools::request_view::headline(&call.tool, &call.args) {
+            Some(does) => format!("{label} wants to {does}"),
+            None => format!("{label} wants to run {}", call.tool),
+        },
     }
 }
 
