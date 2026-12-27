@@ -504,7 +504,8 @@ fn a_delete_keeps_who_wrote_the_note_until_the_tombstone_is_purged() {
     fx.recorder().record("Notebooks/a.md", &Writer::owner());
 
     std::fs::remove_file(fx.dir.path().join("Notebooks/a.md")).unwrap();
-    fx.recorder().after_delete("Notebooks/a.md");
+    fx.recorder()
+        .after_delete("Notebooks/a.md", &Writer::unknown(), None);
 
     let row = fx
         .db

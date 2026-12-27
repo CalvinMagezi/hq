@@ -85,6 +85,7 @@ pub mod memory_embeddings;
 pub mod memory_recall_log;
 pub mod migrations;
 pub mod moved;
+pub mod note_changes;
 pub mod note_index;
 pub mod note_keep;
 pub mod note_marks;

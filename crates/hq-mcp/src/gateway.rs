@@ -52,8 +52,9 @@ pub fn spark_readonly_allowlist() -> &'static [&'static str] {
     traits::names(Trait::KeyRead)
 }
 
-/// The tool that writes note text into prose of its own.
-const PACKET_TOOL: &str = "context_packet";
+/// Tools whose results the door cannot fully screen afterwards: a packet renders note text into
+/// prose, and the change list names notes that are gone. Each is told someone outside is asking.
+const TOLD_OUTSIDE: &[&str] = &["context_packet", "vault_changes"];
 
 /// Polled every few seconds by a screen: its calls are not recorded, and its reply stays
 /// compact JSON, since a cut reply cannot be parsed.
@@ -835,9 +836,7 @@ pub(crate) async fn handle_call_as(
     let ledger_args = ledger::digest(&call_args);
     let call_started = std::time::Instant::now();
     let mut door = egress::Door::new(&caller);
-    // A briefing renders note text into prose, which the door cannot cut apart afterwards, so
-    // the tool is told that someone outside is asking.
-    if args.tool == PACKET_TOOL
+    if TOLD_OUTSIDE.contains(&args.tool.as_str())
         && let Some(obj) = call_args.as_object_mut()
     {
         obj.insert(hq_tools::vault::OUTSIDE_ARG.into(), json!(true));

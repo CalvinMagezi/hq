@@ -106,7 +106,7 @@ impl HqTool for VaultSearchTool {
                 "mode": { "type": "string", "enum": ["hybrid", "keyword", "semantic", "recent"], "description": "Search mode (default: hybrid). \"recent\" lists the most recently-touched notes, no query needed.", "default": "hybrid" },
                 "sort_by": { "type": "string", "enum": ["relevance", "recency"], "description": "Result ordering (default: relevance)", "default": "relevance" },
                 "limit": { "type": "integer", "description": "Max results (default 20)", "default": 20 },
-                "offset": { "type": "integer", "description": "recent mode: next_offset of the last page" },
+                "offset": { "type": "integer", "description": "recent mode" },
                 "notebook": { "type": "string", "description": "Optional notebook filter (e.g. Projects)" },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tag filters. `saved-item` finds what the owner saved from elsewhere: shared links and Keep notes" }
             },

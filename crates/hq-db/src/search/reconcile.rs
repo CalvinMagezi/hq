@@ -234,6 +234,11 @@ pub(super) fn delete_content_rows(conn: &Connection, path: &str) -> Result<usize
         removed += conn.execute("DELETE FROM sync_state WHERE path = ?1", [path])?;
         removed += conn.execute("DELETE FROM vault_cache WHERE path = ?1", [path])?;
         removed += crate::note_index::remove(conn, path)?;
+        if removed > 0
+            && let Err(e) = crate::note_changes::seen_removed(conn, path)
+        {
+            tracing::debug!(path = %path, error = %e, "vault sync: could not list the removal");
+        }
         Ok(removed)
     })
 }
@@ -335,6 +340,17 @@ fn reconcile_file(
         index_listing(conn, rel, &raw, mtime.unwrap_or(now), &hash);
         Ok(())
     })?;
+    // A missed row in the change list never fails the index.
+    if let Err(e) = crate::note_changes::seen_written(
+        conn,
+        rel,
+        &hash,
+        crate::note_changes::is_private(&raw),
+        known.is_none(),
+        mtime,
+    ) {
+        tracing::debug!(path = %rel, error = %e, "vault sync: could not list the change");
+    }
 
     // A path never seen before may be a note that moved outside HQ.
     if known.is_none()
