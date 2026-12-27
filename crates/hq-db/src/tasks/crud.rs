@@ -374,8 +374,31 @@ pub fn update_task_as(
     // The write lock is taken before the status read, so "did the status
     // change" is decided on the same state the UPDATE then modifies.
     in_write_tx(conn, |conn| {
-        apply_update(conn, id, patch, expected_status, ctx)
+        apply_update(conn, id, patch, expected_status, ctx, Guard::Verification)
     })
+}
+
+/// Completes a parent whose sub-tasks were each accepted. Only the roll-up calls this: the
+/// acceptance it rests on already happened below, so the completion guard is not asked again.
+pub(super) fn close_parent(conn: &Connection, id: &str, from: &str) -> Result<Task> {
+    let patch = TaskPatch {
+        status: Some(STATUS_COMPLETE.to_string()),
+        ..Default::default()
+    };
+    let ctx = WriteCtx {
+        actor: Some(super::rollup::ROLLUP_ACTOR),
+        ..Default::default()
+    };
+    in_write_tx(conn, |conn| {
+        apply_update(conn, id, &patch, Some(from), &ctx, Guard::SubTasksAccepted)
+    })
+}
+
+/// What stands between a write and `complete`.
+#[derive(Clone, Copy, PartialEq)]
+enum Guard {
+    Verification,
+    SubTasksAccepted,
 }
 
 /// The set after `add` and `remove`, in the order it was in, with additions at the end.
@@ -429,6 +452,7 @@ fn apply_update(
     patch: &TaskPatch,
     expected_status: Option<&str>,
     ctx: &WriteCtx,
+    guard: Guard,
 ) -> Result<Task> {
     let current = get_task(conn, id)?.ok_or_else(|| anyhow::anyhow!("task {id} not found"))?;
     if current.archived_at.is_some() {
@@ -445,12 +469,14 @@ fn apply_update(
     }
     // The one edge into complete is guarded: when verification is enforced for the task's tier,
     // only a passing verdict or the owner may take it there.
-    let completion =
-        if patch.status.as_deref() == Some(STATUS_COMPLETE) && current.status != STATUS_COMPLETE {
-            Some(verification::authorize_completion(conn, &current, ctx)?)
-        } else {
-            None
-        };
+    let completion = if guard == Guard::Verification
+        && patch.status.as_deref() == Some(STATUS_COMPLETE)
+        && current.status != STATUS_COMPLETE
+    {
+        Some(verification::authorize_completion(conn, &current, ctx)?)
+    } else {
+        None
+    };
 
     // 'static: only literals can become part of the statement text.
     let mut sets: Vec<&'static str> = vec!["updated_at = datetime('now')"];
