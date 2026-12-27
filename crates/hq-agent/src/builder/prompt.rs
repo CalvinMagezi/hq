@@ -219,6 +219,7 @@ impl SessionBuilder {
             soul_with_user.push_str(WEB_CHART_GUIDANCE);
             soul_with_user.push_str(QUICK_REPLY_GUIDANCE);
             soul_with_user.push_str(ASK_OWNER_GUIDANCE);
+            soul_with_user.push_str(PICKUP_GUIDANCE);
         }
 
         if let Some(block) = inputs.capability_block.as_ref() {
@@ -333,6 +334,15 @@ whatever does not depend on it. When all of it is clear from their words, the ta
 without asking about each step. When a detail is small, reversible and ambiguous, take the obvious reading and say what \
 you assumed. Never ask what the vault, the task, git or a tool can tell you, and never ask the same thing twice. Use \
 `ask_owner` too to propose next steps when helpers finish.";
+
+/// How to start on handed work: gather at once, say what only the owner can unblock, fan out.
+pub(super) const PICKUP_GUIDANCE: &str = "\n\nHanded a task or repository, get your bearings in one step: together, `find` it, \
+`task_get` it and run `github_read` with `action: overview` on each repository (one tool_search loads it and \
+`spawn_subagents`). HQ's own sign-ins are not the owner's only ones: when one cannot reach something, try theirs on \
+a paired computer (`host_run`, such as `gh repo view`) first. If only the owner can unblock something (access, a sign-in, a choice), say so at once and do not \
+dig around it. If more than one more round of reading is left, start helpers side by side before reading on: \
+`spawn_subagents` explorers to look through the vault, tasks and GitHub, `harness_session_spawn` for work that needs a \
+computer. Write the task up once, when you know enough, not after each finding.";
 
 /// Ceiling on auto-loaded skill content injected into the system prompt.
 pub(crate) const MAX_SKILL_TOKENS: usize = 3000;
