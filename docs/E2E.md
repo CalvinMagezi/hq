@@ -37,9 +37,8 @@ If no computer is connected and none is named, HQ says this and asks you on a ne
 
 Only HQ's own engine (Ekyuma) runs there, so `engine chromium`, `device` and `phone` are refused, and a
 page built by its own scripts needs `scripts: true`. `test_browser`, for helpers and outside agents,
-still tests on your computers only. Two things differ from a computer: the engine's memory is not
-capped yet (`docs/techdebt/phone-lanes-have-no-memory-cap.md`), and a lane is a process of the HQ app,
-so it can read the files the app can read if a flaw in the engine let a page take it over.
+still tests on your computers only. One thing differs from a computer: a lane is a process of the HQ
+app, so it can read the files the app can read if a flaw in the engine let a page take it over.
 
 ## Journeys: a tester that acts like a person
 
