@@ -1465,6 +1465,7 @@ fn revoke(db: &Database, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hq_core::config::TALK_MODEL_SERVICE;
     use std::collections::BTreeMap;
 
     fn net(relay: &str, edge_door: Option<&str>) -> NetArgs {
@@ -1835,15 +1836,17 @@ mod tests {
     #[test]
     fn a_bridge_setup_machine_offers_a_loopback_gate_that_admits_loopback_only() {
         let mut config = HqConfig::default();
-        assert!(
-            targets(&config, Role::Machine).is_empty(),
-            "no gate, nothing"
-        );
+        // The quick model for a talk is always listed, to this machine's hubs only. Nothing answers
+        // there until the owner turns lending on in the desktop app.
+        let talk_alone = |config: &HqConfig| {
+            let services = bridge_services(Some(config), Some(Role::Machine));
+            let services = services.unwrap().unwrap();
+            assert!(services.hubs_only.contains_key(TALK_MODEL_SERVICE));
+            services.targets.keys().eq([TALK_MODEL_SERVICE])
+        };
+        assert!(talk_alone(&config), "no gate");
         config.agent_host.gate_listen = Some("127.0.0.1:7747".into());
-        assert!(
-            targets(&config, Role::Machine).is_empty(),
-            "loopback not admitted"
-        );
+        assert!(talk_alone(&config), "loopback not admitted");
         config.agent_host.gate_allowed_sources = vec!["127.0.0.1".into()];
         let offered = targets(&config, Role::Machine);
         assert!(
@@ -1858,7 +1861,7 @@ mod tests {
         // A gate on the tunnel stays where the owner put it, and is not offered.
         config.agent_host.gate_listen = Some("100.64.0.2:7747".into());
         config.agent_host.gate_allowed_sources = vec!["100.64.0.1".into()];
-        assert!(targets(&config, Role::Machine).is_empty());
+        assert!(talk_alone(&config), "a gate off loopback");
         assert!(!setup_config(Some(&config), Role::Machine).gate);
     }
 
