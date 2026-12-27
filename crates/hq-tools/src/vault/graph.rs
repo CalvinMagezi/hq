@@ -298,7 +298,9 @@ impl HqTool for VaultSearchTool {
                     if !found.heading.is_empty() {
                         hit["section"] = json!(found.heading);
                     }
-                    hit["lines"] = json!(format!("{}-{}", found.start_line, found.end_line));
+                    if found.start_line > 0 {
+                        hit["lines"] = json!(format!("{}-{}", found.start_line, found.end_line));
+                    }
                 }
                 if let Some(at) = mtimes
                     .get(&r.note_path)

@@ -411,7 +411,7 @@ fn notes(
     for (place, r) in found.into_iter().enumerate() {
         let snippet = r.snippet.replace("<mark>", "").replace("</mark>", "");
         let mut body = json!({"path": r.note_path, "text": line(&snippet, query)});
-        if let Some(found) = section_of(&r.note_path) {
+        if let Some(found) = section_of(&r.note_path).filter(|s| s.start_line > 0) {
             body["lines"] = json!(format!("{}-{}", found.start_line, found.end_line));
         }
         let mut hit = Hit::new(Kind::Note, place, body);

@@ -25,7 +25,8 @@ impl Kind {
 pub struct Section {
     /// The headings above and at this section, outermost first, joined with ` > `.
     pub heading: String,
-    /// Lines of the file this section covers, counting from 1.
+    /// Lines this section covers, counted as `vault_read` counts them: from the first line of the
+    /// note's body, after its properties. 0 for a question listed in the properties.
     pub start_line: usize,
     pub end_line: usize,
     pub text: String,
@@ -112,14 +113,16 @@ fn question(line: &str) -> Option<&str> {
 
 /// The sections of `raw`, a whole note file, with `answers` (its `answers:` property) first.
 pub fn split(raw: &str, answers: &[String]) -> Vec<Section> {
-    let skip = front_lines(raw);
+    let front = front_lines(raw);
+    // The body a reader sees starts at the first line with something on it.
+    let skip = front + raw.lines().skip(front).take_while(|l| l.is_empty()).count();
     let mut out: Vec<Section> = answers
         .iter()
         .filter(|a| !a.trim().is_empty())
         .map(|a| Section {
             heading: String::new(),
-            start_line: 1,
-            end_line: skip.max(1),
+            start_line: 0,
+            end_line: 0,
             text: a.trim().to_string(),
             kind: Kind::Answers,
         })
@@ -128,13 +131,13 @@ pub fn split(raw: &str, answers: &[String]) -> Vec<Section> {
     let mut path: Vec<(usize, String)> = Vec::new();
     let mut open = Open {
         heading: String::new(),
-        start: skip + 1,
+        start: 1,
         lines: Vec::new(),
     };
     let mut fenced = false;
     let mut in_answers = false;
     for (at, line) in raw.lines().enumerate().skip(skip) {
-        let number = at + 1;
+        let number = at + 1 - skip;
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
         }
@@ -170,7 +173,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sections_follow_headings_and_keep_their_file_lines() {
+    fn sections_follow_headings_and_keep_the_lines_of_the_body() {
         let raw =
             "---\ntitle: T\n---\nIntro.\n\n# Roof\n\nTiles.\n\n## Cost\n\nTen.\n\n# Fence\nWire.\n";
         let got: Vec<(String, usize, usize)> = split(raw, &[])
@@ -180,10 +183,10 @@ mod tests {
         assert_eq!(
             got,
             [
-                (String::new(), 4, 4),
-                ("Roof".into(), 6, 8),
-                ("Roof > Cost".into(), 10, 12),
-                ("Fence".into(), 14, 15),
+                (String::new(), 1, 1),
+                ("Roof".into(), 3, 5),
+                ("Roof > Cost".into(), 7, 9),
+                ("Fence".into(), 11, 12),
             ]
         );
     }

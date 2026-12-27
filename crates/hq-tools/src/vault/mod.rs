@@ -363,7 +363,7 @@ mod vault_tools_tests {
         std::fs::create_dir_all(dir.path().join("_data")).unwrap();
         std::fs::write(
             dir.path().join("Notebooks/yard.md"),
-            "# Roof\n\nTiles.\n\n# Fence\n\nThe fence wire costs forty.\n",
+            "---\ntitle: Yard\n---\n\n# Roof\n\nTiles.\n\n# Fence\n\nThe fence wire costs forty.\n",
         )
         .unwrap();
         let db = Arc::new(Database::open_memory().unwrap());
@@ -380,6 +380,17 @@ mod vault_tools_tests {
         assert_eq!(res["results"][0]["section"], "Fence");
         assert_eq!(res["results"][0]["lines"], "5-7");
         assert_eq!(res["match"], "strong");
+        // The lines a search names are the lines a read returns.
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        let read = VaultReadTool::new(vault)
+            .execute(json!({ "path": "Notebooks/yard.md", "heading": "Fence" }))
+            .await
+            .unwrap();
+        assert_eq!(
+            (&read["start_line"], &read["end_line"]),
+            (&json!(5), &json!(7))
+        );
+        assert!(read["content"].as_str().unwrap().starts_with("# Fence"));
         let none = tool
             .execute(json!({ "query": "ferry timetable" }))
             .await
