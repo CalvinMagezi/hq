@@ -6561,6 +6561,8 @@
     <string name="lockbox_connected_body">Ask HQ to use it, or anyone you let in below.</string>
     <string name="lockbox_sign_in_short">Sign in</string>
     <string name="lockbox_last_used">Last used</string>
+    <string name="lockbox_uses_more">Show %1$s more</string>
+    <string name="lockbox_uses_fewer">Show fewer</string>
     <string name="lockbox_not_used">Not used yet</string>
     <string name="lockbox_disconnect">Disconnect</string>
     <string name="lockbox_disconnect_yes">Disconnect for good</string>

@@ -42,6 +42,34 @@ pub const NOT_FROM_HERE: &str = "Not done: from here only looking runs. Sending,
     deleting and other changes to the owner's accounts are done by HQ in the owner's chat, which asks \
     them first. Say in your report what should be done.";
 
+/// Why something was not done, as the Lockbox's record says it.
+pub(crate) mod why {
+    pub const SHUT_OUT: &str = "you shut it out";
+    pub const PAST_LEVEL: &str = "more than you allow";
+    pub const SAID_NO: &str = "you said no";
+    pub const ONLY_WITH_A_YES: &str = "needs your yes for each";
+}
+
+/// What a record line ends with when the owner said yes to exactly that call.
+pub const WITH_YES: &str = ", with your yes";
+
+/// Writes in the Lockbox's record that `actor` did not get to do `what` with `item`. Never stops the
+/// refusal it describes: a record that cannot be written is logged.
+pub(crate) fn note_refused(
+    db: &Database,
+    lockbox: &Lockbox,
+    actor: Option<&str>,
+    item: &str,
+    what: &str,
+    why: &str,
+) {
+    let done = caller(db, actor)
+        .and_then(|who| Ok(lockbox.refused(item, &who, &format!("{what} ({why})"))?));
+    if let Err(e) = done {
+        tracing::debug!(error = %e, "lockbox: a refusal was not written down");
+    }
+}
+
 /// Set by the gateway on a call whose tool this caller has only through a level the owner gave it: an item
 /// without one is then no business of its own, and nobody is asked.
 pub const BY_LEVEL_ARG: &str = "_hq_by_level";
@@ -64,6 +92,14 @@ impl Door {
         matches!(self, Self::Mcp(_))
     }
 
+    /// Writes down a call turned away before [`Self::open`]: it acts, and nobody said yes to it.
+    pub fn refused_without_yes(&self, lockbox: &Lockbox, args: &Value, item: &str, what: &str) {
+        if let Self::Mcp(db) = self {
+            let actor = args.get(actors::ACTOR_ARG).and_then(Value::as_str);
+            note_refused(db, lockbox, actor, item, what, why::ONLY_WITH_A_YES);
+        }
+    }
+
     /// Opens `item` for whoever made the call. `approved`: the owner said yes to exactly this call.
     pub async fn open(
         &self,
@@ -77,19 +113,27 @@ impl Door {
         let Self::Mcp(db) = self else {
             return Ok(lockbox.open(&item.name, &Who::Hq, access, what)?);
         };
-        let who = caller(db, args.get(actors::ACTOR_ARG).and_then(Value::as_str))?;
+        let actor = args.get(actors::ACTOR_ARG).and_then(Value::as_str);
+        let who = caller(db, actor)?;
+        let refused = |why| note_refused(db, lockbox, actor, &item.name, what, why);
         let level = lockbox.standing(&who, &item.name)?.map(|g| g.access);
         if level.is_none() && by_level(args) {
             return Err(LockboxError::NotFound(item.name.clone()).into());
         }
         if approved {
             if let Some(level) = level.filter(|l| *l < access || *l == Access::Off) {
+                refused(match level {
+                    Access::Off => why::SHUT_OUT,
+                    _ => why::PAST_LEVEL,
+                });
                 bail!(levels::too_far(&who, item, level));
             }
-            return Ok(lockbox.open_approved(&item.name, &who, what)?);
+            let what = format!("{what}{WITH_YES}");
+            return Ok(lockbox.open_approved(&item.name, &who, &what)?);
         }
         // A level to act is leave to ask each time, never leave to do it.
         if access == Access::Act {
+            refused(why::ONLY_WITH_A_YES);
             bail!(NOT_FROM_HERE);
         }
         let deadline = tokio::time::Instant::now() + WAIT;
@@ -97,12 +141,16 @@ impl Door {
             match ask(db, lockbox, &who, item, access)? {
                 Answer::Yes => return Ok(lockbox.open(&item.name, &who, access, what)?),
                 Answer::No if level == Some(Access::Off) => {
+                    refused(why::SHUT_OUT);
                     bail!(levels::too_far(&who, item, Access::Off))
                 }
-                Answer::No => bail!(
-                    "The owner declined this for {}. Do not ask again; ask them what they want instead.",
-                    item.label
-                ),
+                Answer::No => {
+                    refused(why::SAID_NO);
+                    bail!(
+                        "The owner declined this for {}. Do not ask again; ask them what they want instead.",
+                        item.label
+                    )
+                }
                 Answer::Waiting if tokio::time::Instant::now() >= deadline => bail!(
                     "Not done yet: HQ asked the owner whether {who} may use {}. Tell them it waits in \
                      HQ, then make the same call again: it runs once they approve.",

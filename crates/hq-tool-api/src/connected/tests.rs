@@ -297,3 +297,34 @@ fn a_card_says_what_happens() {
         "do 2 things in Zoho"
     );
 }
+
+#[test]
+fn a_record_line_says_what_was_done_and_to_whom_and_nothing_of_what_was_in_it() {
+    super::add_server("hq_post");
+    let line =
+        |tool: &str, args: Value| record("hq_post_call", &json!({"tool": tool, "args": args}));
+    assert_eq!(
+        line(
+            "ZohoMail_sendEmail",
+            json!({"body": {
+                "fromAddress": "me@example.com",
+                "toAddress": "Dad <dad@example.com>, partner@example.com",
+                "ccAddress": "third@example.com",
+                "subject": "Planted subject",
+                "content": "Planted words for other@example.com",
+            }})
+        )
+        .unwrap(),
+        "Send an email to dad@example.com, partner@example.com and 1 more"
+    );
+    // A look says what it was and names nobody, whatever it searched for.
+    assert_eq!(
+        line("searchEmails", json!({"email": "dad@example.com"})).unwrap(),
+        "Search emails"
+    );
+    assert_eq!(
+        line("deleteEmail", json!({"messageId": "17"})).unwrap(),
+        "Delete an email"
+    );
+    assert_eq!(record("vault_note", &json!({"tool": "x"})), None);
+}

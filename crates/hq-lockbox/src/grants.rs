@@ -60,6 +60,13 @@ pub enum Access {
     Act,
 }
 
+impl Access {
+    /// Whether this is the owner shutting somebody out.
+    pub fn is_off(self) -> bool {
+        self == Access::Off
+    }
+}
+
 /// What the owner said about one caller and one item. It lasts until they change it, or until `until`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {

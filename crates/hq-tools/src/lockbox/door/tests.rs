@@ -387,3 +387,56 @@ fn a_move_says_everything_it_covers_in_one_line() {
     }
     assert!(!line.contains("capturing screens"), "{line}");
 }
+
+/// What the owner's screen reads back: every way of being turned away leaves a line, and a call the
+/// owner said yes to says so.
+#[tokio::test]
+async fn what_was_refused_and_what_the_owner_allowed_are_both_in_the_record() {
+    let (_tmp, lockbox, db, item) = rig();
+    let agent = helper(&db, "hs-r", "claude", "air");
+    let door = Door::Mcp(db.clone());
+    let args = json!({"_hq_actor": agent});
+    let newest = |lockbox: &Lockbox| {
+        let u = lockbox.uses(1).remove(0);
+        (u.what, u.ok)
+    };
+
+    // Acting with nobody's yes.
+    assert!(
+        door.open(&lockbox, &args, &item, Access::Act, "POST x", false)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        newest(&lockbox),
+        ("POST x (needs your yes for each)".into(), false)
+    );
+    // Yes to exactly this call.
+    door.open(&lockbox, &args, &item, Access::Act, "POST x", true)
+        .await
+        .unwrap();
+    assert_eq!(newest(&lockbox), ("POST x, with your yes".into(), true));
+    // A no on the card that asked.
+    assert!(
+        open(&db, &lockbox, &agent, &item, Access::Read)
+            .await
+            .is_err()
+    );
+    value_items::dismiss_by_id(&db, &cards(&db)[0].0).unwrap();
+    assert!(
+        open(&db, &lockbox, &agent, &item, Access::Read)
+            .await
+            .is_err()
+    );
+    assert_eq!(newest(&lockbox), ("GET x (you said no)".into(), false));
+    // Shut out.
+    lockbox
+        .allow(Who::Helpers, "mail", Access::Off, None)
+        .unwrap();
+    assert!(
+        open(&db, &lockbox, &agent, &item, Access::Read)
+            .await
+            .is_err()
+    );
+    assert_eq!(newest(&lockbox), ("GET x (you shut it out)".into(), false));
+}

@@ -92,18 +92,18 @@ impl RemoteMcpClient {
         lockbox_item(&self.server)
     }
 
-    fn what(&self) -> String {
-        let host = reqwest::Url::parse(&self.server.url)
-            .ok()
-            .and_then(|u| u.host_str().map(String::from));
-        format!("MCP {}", host.as_deref().unwrap_or("?"))
+    /// The line of the Lockbox's record for one call of the gateway pair with `args`: what was done,
+    /// and to whom when it reaches somebody. Listing has no inner tool.
+    fn what(&self, args: &Value) -> String {
+        let call = format!("{}{}", self.server.name, connected::CALL_TOOL_SUFFIX);
+        connected::record(&call, args).unwrap_or_else(|| "List its tools".into())
     }
 
     /// What the keeper opened for a caller from outside; none when HQ itself calls, or no item is used.
     async fn asked(&self, args: &Value, needs: Access) -> Result<Option<hq_lockbox::Opened>> {
         match (&self.keeper, self.item()) {
             (Some(keeper), Some(item)) => {
-                let opened = keeper.open(item, args, needs, &self.what()).await?;
+                let opened = keeper.open(item, args, needs, &self.what(args)).await?;
                 Ok(Some(opened))
             }
             _ => Ok(None),
@@ -115,6 +115,7 @@ impl RemoteMcpClient {
         &self,
         refused: Option<&Pass>,
         asked: Option<hq_lockbox::Opened>,
+        what: &str,
     ) -> Result<Pass> {
         let Some(key) = &self.server.api_key else {
             return Ok(Pass::default());
@@ -133,9 +134,7 @@ impl RemoteMcpClient {
         let mut opened = match (asked, refused.and_then(|p| p.opened.as_ref())) {
             (Some(opened), _) => opened,
             (None, Some(before)) => before.clone(),
-            (None, None) => {
-                lockbox.open(item, &hq_lockbox::Who::Hq, Access::Change, &self.what())?
-            }
+            (None, None) => lockbox.open(item, &hq_lockbox::Who::Hq, Access::Change, what)?,
         };
         opened.meta.require(&url)?;
         if sign_in::is_tool_sign_in(&opened) {
@@ -165,15 +164,30 @@ impl RemoteMcpClient {
         }
     }
 
-    async fn run(&self, work: Work<'_>, asked: Option<hq_lockbox::Opened>) -> Result<Value> {
-        let mut pass = self.pass(None, asked).await?;
+    async fn run(
+        &self,
+        work: Work<'_>,
+        asked: Option<hq_lockbox::Opened>,
+        what: &str,
+    ) -> Result<Value> {
+        let mut pass = self.pass(None, asked, what).await?;
         let mut done = self.once(&pass, &work).await;
         // A sign-in can end before its time. The server looked at nothing, so asking again is safe.
         if matches!(done, Err(Fault::SignIn { .. }))
             && pass.opened.as_ref().is_some_and(sign_in::is_tool_sign_in)
         {
-            pass = self.pass(Some(&pass), None).await?;
+            pass = self.pass(Some(&pass), None, what).await?;
             done = self.once(&pass, &work).await;
+        }
+        let failed = match &done {
+            Ok(v) => v["isError"] == true || v["resultType"] == "input_required",
+            Err(_) => true,
+        };
+        if failed && let Some(opened) = &pass.opened {
+            let noted = hq_lockbox::installed().and_then(|b| b.failed(opened, what));
+            if let Err(e) = noted {
+                tracing::warn!(error = %e, "remote_mcp: the record was not written");
+            }
         }
         let name = &self.server.name;
         done.map_err(|e| match e {
@@ -193,8 +207,8 @@ impl RemoteMcpClient {
         })
     }
 
-    async fn list(&self, asked: Option<hq_lockbox::Opened>) -> Result<Vec<Value>> {
-        let tools = self.run(Work::List, asked).await?;
+    async fn list(&self, asked: Option<hq_lockbox::Opened>, what: &str) -> Result<Vec<Value>> {
+        let tools = self.run(Work::List, asked, what).await?;
         let tools = tools.as_array().cloned().unwrap_or_default();
         record_tool_list(&self.server.name, &tools);
         Ok(tools)
@@ -207,13 +221,14 @@ impl RemoteMcpClient {
         tool: &str,
         args: Value,
         asked: Option<hq_lockbox::Opened>,
+        what: &str,
     ) -> Result<Value> {
         let hint = || {
             wire::not_listed(&self.server.name, &self.server.url, tool)
                 .map_or_else(String::new, |h| format!("\n{h}"))
         };
         let result = self
-            .run(Work::Call(tool, &args), asked)
+            .run(Work::Call(tool, &args), asked, what)
             .await
             .map_err(|e| anyhow::anyhow!("{e}{}", hint()))?;
         if result["resultType"] == "input_required" {
@@ -324,7 +339,8 @@ pub async fn call_named_server(server: &RemoteMcpServer, tool: &str, args: Value
         server: server.clone(),
         keeper: None,
     };
-    client.call_tool(tool, args, None).await
+    let what = client.what(&json!({ "tool": tool, "args": args }));
+    client.call_tool(tool, args, None, &what).await
 }
 
 struct RemoteMcpTool {
@@ -387,11 +403,12 @@ impl HqTool for RemoteMcpTool {
             let tool = remote_tool(&args)?;
             let tool_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
             let asked = self.client.asked(&args, needs(&self.name, &args)).await?;
-            return self.client.call_tool(tool, tool_args, asked).await;
+            let what = self.client.what(&args);
+            return self.client.call_tool(tool, tool_args, asked, &what).await;
         }
 
         let asked = self.client.asked(&args, Access::Read).await?;
-        let tools = self.client.list(asked).await?;
+        let tools = self.client.list(asked, &self.client.what(&args)).await?;
         let Some(q) = args
             .get("query")
             .and_then(|v| v.as_str())

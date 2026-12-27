@@ -202,6 +202,11 @@ pub fn changes_something(args: &Value) -> bool {
     Call::parse(args).map_or(true, |c| !c.only_reads())
 }
 
+/// What a request is in the Lockbox's record: the method and the host.
+pub fn record_words(args: &Value) -> Option<String> {
+    Some(Call::parse(args).ok()?.what())
+}
+
 /// The item a request uses and how far it goes with it.
 pub(crate) fn wants(lockbox: &Lockbox, args: &Value) -> Option<(hq_lockbox::Meta, Access)> {
     let call = Call::parse(args).ok()?;
@@ -338,6 +343,9 @@ async fn send(lockbox: &Lockbox, call: Call, door: &Door, args: &Value) -> Resul
         .await
         .map_err(|e| anyhow::anyhow!("{}", clean(&format!("{:#}", anyhow::Error::from(e)))))?;
     let status = resp.status();
+    if !status.is_success() {
+        lockbox.failed(&opened, &call.what())?;
+    }
     let kind = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)

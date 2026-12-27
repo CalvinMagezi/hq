@@ -42,6 +42,8 @@ const APPROVAL_POLL: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(1)
 };
+/// The outcome of a call the owner said no to.
+const DECLINED: &str = "declined";
 /// Arguments longer than this are not shown in a chat message, so such a call is refused
 /// rather than approved from a cut view.
 pub(crate) const SOURCE: &str = "mcp-connector";
@@ -94,6 +96,9 @@ pub(crate) async fn connector_call(
     }
     match confirmation(state, grant, actor, &call, allowed, reach, takes_tasks).await {
         Some(Held::Stopped(stop)) => {
+            if stop.outcome == DECLINED {
+                hq_mcp::reach::note_declined(&state.db, actor, &call.tool, &call.args);
+            }
             log(&state.db, &grant.grant_id, &call, stop.outcome);
             return tool_text(id, stop.is_error, &stop.text);
         }
@@ -316,6 +321,16 @@ impl From<Stop> for Held {
     }
 }
 
+/// What the key of every approval of one connection begins with.
+fn grant_prefix(grant_id: &str) -> String {
+    format!("connector:{grant_id}:")
+}
+
+/// What the key of every approval of one connection's calls to `tool` begins with.
+pub(crate) fn approval_prefix(grant_id: &str, tool: &str) -> String {
+    format!("{}{tool}:", grant_prefix(grant_id))
+}
+
 /// `None` when the call may run now; otherwise what it gets instead. An approval is bound to this
 /// grant, this tool and these exact arguments, and is spent by the one call it lets through.
 async fn confirmation(
@@ -360,7 +375,7 @@ async fn confirmation(
     let Some(stored) = stored_text(state, call) else {
         return Some(lookup_failed().into());
     };
-    let prefix = format!("connector:{}:", grant.grant_id);
+    let prefix = grant_prefix(&grant.grant_id);
     let digest = hq_tools::approval_note::bound_digest(&call.digest, stored.as_deref());
     let key = format!("{prefix}{}:{digest}", call.tool);
     // Before the approval is looked up, since looking uses it up: a call that could not run now
@@ -550,7 +565,7 @@ fn lookup_failed() -> Stop {
 
 fn declined() -> Stop {
     Stop {
-        outcome: "declined",
+        outcome: DECLINED,
         is_error: true,
         text: "The owner declined this exact call. Do not retry it with the same arguments; \
                ask them what they want instead."

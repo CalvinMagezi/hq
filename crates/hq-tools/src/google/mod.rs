@@ -29,6 +29,7 @@ use crate::lockbox::door::levels::Theirs;
 use crate::lockbox::door::{self, Door};
 use crate::owner_attestation;
 use care::Care;
+use hq_tool_api::connected;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 use sign_in::Signed;
@@ -127,6 +128,26 @@ impl Call {
             Care::Ask => Access::Act,
         }
     }
+
+    /// The line of the Lockbox's record: the method and, when it reaches somebody, who. No content.
+    fn in_record(&self) -> String {
+        let mut line = self.method.clone();
+        if care::reaches_people(self)
+            && let Some(body) = &self.body
+        {
+            let to = match reply::addressed(body) {
+                Some((lines, _)) => json!({ "to": lines }),
+                None => body.clone(),
+            };
+            line.push_str(&connected::to_whom(&to));
+        }
+        line
+    }
+}
+
+/// [`Call::in_record`] for a call that was refused before it ran.
+pub fn record_words(args: &Value) -> Option<String> {
+    Some(Call::parse(args).ok()?.in_record())
 }
 
 fn wants_help(args: &Value) -> bool {
@@ -496,11 +517,10 @@ impl GoogleTool {
         let theirs = Theirs::of(&self.door, lockbox, args)?;
         let item = pick_of(lockbox, &call.account, &theirs)?;
         let access = call.needs();
-        let open = || {
-            self.door
-                .open(lockbox, args, &item, access, &call.method, asked)
-        };
-        let mut signed = sign_in::pass(&open().await?).await?;
+        let what = call.in_record();
+        let open = || self.door.open(lockbox, args, &item, access, &what, asked);
+        let mut opened = open().await?;
+        let mut signed = sign_in::pass(&opened).await?;
         if !looks && !asked {
             stays_private(call, &signed, drive).await?;
         }
@@ -508,10 +528,12 @@ impl GoogleTool {
         if answer.status == StatusCode::UNAUTHORIZED {
             // Google ended the pass early. Nothing was done, so once more with a new one.
             sign_in::forget_pass(&item.name);
-            signed = sign_in::pass(&open().await?).await?;
+            opened = open().await?;
+            signed = sign_in::pass(&opened).await?;
             answer = send(&signed, &described.verb, &url, body).await?;
         }
         if !answer.status.is_success() {
+            lockbox.failed(&opened, &what)?;
             return Err(refusal(&answer));
         }
         if let Some(rel) = save_as {

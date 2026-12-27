@@ -191,7 +191,7 @@ async fn finish(
                 return api_error(e).into_response();
             }
             let mut now = picture(&lockbox);
-            add_callers(&state.db, &mut now);
+            add_callers(&state.db, &lockbox, &mut now);
             Json(now).into_response()
         }
         Err(e) => ApiError::Unprocessable(e.to_string()).into_response(),

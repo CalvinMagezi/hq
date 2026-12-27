@@ -14,7 +14,7 @@ use serde_json::Value;
 mod name;
 mod words;
 
-pub use words::{Shown, shown};
+pub use words::{Shown, addresses_named, record, shown, to_whom};
 
 /// The suffix of the tool that calls a server's tools; the rest of its name is the server.
 pub const CALL_TOOL_SUFFIX: &str = "_call";

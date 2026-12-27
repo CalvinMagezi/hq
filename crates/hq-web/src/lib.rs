@@ -56,6 +56,7 @@ mod lane_quotas_api;
 mod list_etag;
 mod lock_guard;
 mod lockbox_api;
+mod lockbox_cards;
 mod lockbox_pass;
 mod lockbox_picks;
 mod lockbox_sign_in_api;
