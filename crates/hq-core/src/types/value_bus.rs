@@ -181,6 +181,9 @@ pub const HOST_DISK_SOURCE: &str = "host_disk";
 /// filling up. It names places in HQ and computers, and it is shown on the owner's devices only. It
 /// counts against the nudge budget.
 pub const SELF_WATCH_SOURCE: &str = "self_watch";
+/// Source of the one item that says how a night of testing went (`hq_tools::night_tests`). It names
+/// the owner's projects and computers, and it is shown on the owner's devices only.
+pub const NIGHT_TESTS_SOURCE: &str = "night_tests";
 /// Source of the morning, midday and evening briefs. Task titles are in the stored brief, so they
 /// are shown on the owner's devices only. They keep their own daily cap and back-off
 /// (`hq_core::briefs`), so they are not in the shared nudge budget: a quiet day's brief can never
@@ -194,6 +197,7 @@ pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     HOST_SILENT_SOURCE,
     HOST_DISK_SOURCE,
     SELF_WATCH_SOURCE,
+    NIGHT_TESTS_SOURCE,
     DESK_WAIT_SOURCE,
     SUITE_REFRESH_SOURCE,
     VAULT_HEALTH_SOURCE,

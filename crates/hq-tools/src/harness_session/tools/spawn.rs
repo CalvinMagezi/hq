@@ -285,6 +285,13 @@ impl HqTool for HarnessSessionSpawnTool {
     }
 }
 
+/// Starts a session nobody watches: no chat, no card and no driver, so whoever calls this also
+/// looks after the session and stops it. Only for a schedule the owner switched on with a card
+/// ([`crate::night_tests`]), never for a model's call. It passes every check a start passes.
+pub async fn start_unwatched(db: Arc<Database>, args: Value) -> Result<Value> {
+    HarnessSessionSpawnTool { db, chat: None }.run(args).await
+}
+
 /// Runs a start that waited in line for a slot, as `chat`. It passes every check a start passes.
 pub(in crate::harness_session) async fn run_waiting_start(
     db: Arc<Database>,

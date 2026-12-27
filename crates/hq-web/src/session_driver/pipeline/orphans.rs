@@ -81,10 +81,18 @@ pub(super) async fn take(ctx: &Ctx<'_>, row: &HarnessSessionRow) -> Option<Outco
         .with_conn(|c| t::get_task(c, mission))
         .ok()
         .flatten()?;
-    if !matches!(
-        task.status.as_str(),
-        t::STATUS_TO_DO | t::STATUS_IN_PROGRESS | t::STATUS_READY_FOR_REVIEW
-    ) {
+    // A task blocked only because its builder was stopped still has that builder's commits.
+    let stopped_part_way = task.status == t::STATUS_BLOCKED
+        && task
+            .blocked_reason
+            .as_deref()
+            .is_some_and(|why| why.contains(t::STOPPED_UNFINISHED));
+    if !stopped_part_way
+        && !matches!(
+            task.status.as_str(),
+            t::STATUS_TO_DO | t::STATUS_IN_PROGRESS | t::STATUS_READY_FOR_REVIEW
+        )
+    {
         decided(ctx, &row.id, "the task is not open for review");
         return None;
     }

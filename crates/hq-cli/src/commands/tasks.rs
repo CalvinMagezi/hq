@@ -36,7 +36,7 @@ fn render(
             writeln!(out, "Usage: hq task time [days]\n")?;
             writeln!(
                 out,
-                "  time   Leased hours, cycle time and estimate accuracy by initiative and agent"
+                "  time   Work hours, review waits and estimate accuracy by initiative and agent"
             )?;
             Ok(())
         }
@@ -57,8 +57,18 @@ fn write_report(out: &mut dyn Write, days: i64, report: &TimeReport) -> Result<(
         )?;
         return Ok(());
     }
+    let c = &report.coverage;
+    writeln!(
+        out,
+        "Completed {}: {} timed by a work session, {} with only an agent's own figure, {} not timed.\n",
+        c.completed, c.measured, c.reported_only, c.untimed
+    )?;
     writeln!(out, "By initiative:")?;
     for i in &report.initiatives {
+        let each = i.mean_worked_seconds.map_or("unknown".to_string(), hours);
+        let waited = i
+            .mean_review_wait_seconds
+            .map_or("unknown".to_string(), hours);
         let cycle = i.mean_cycle_seconds.map_or("unknown".to_string(), hours);
         let accuracy = i
             .mean_actual_over_estimate
@@ -67,10 +77,12 @@ fn write_report(out: &mut dyn Write, days: i64, report: &TimeReport) -> Result<(
             });
         writeln!(
             out,
-            "  {:<32} {:>8} worked, {} completed, mean cycle {cycle}, {accuracy}, {} with no recorded start",
+            "  {:<32} {:>8} worked, {} completed ({} not timed), mean {each} of work each, \
+             {waited} waiting for review, {cycle} start to done, {accuracy}, {} with no recorded start",
             i.name,
             hours(i.leased_seconds),
             i.tasks_completed,
+            i.untimed_completed,
             i.unknown_tasks
         )?;
     }

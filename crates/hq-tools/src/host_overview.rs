@@ -170,6 +170,12 @@ pub(crate) fn overview_on(hosts: Vec<Host>, inputs: &Inputs, phone_hub: bool) ->
     if let Some(room) = crate::kept::room::view(&inputs.db, now) {
         out["room"] = room;
     }
+    // What night testing is set to and how its newest night went, once it has been used.
+    if let Ok(night) = crate::night_tests::overview(&inputs.db, &inputs.cfg.night_tests)
+        && (night["on"] == true || !night["last_night"].is_null())
+    {
+        out["night_tests"] = night;
+    }
     out
 }
 
@@ -561,7 +567,7 @@ impl HqTool for HostOverviewTool {
         "host_overview"
     }
     fn description(&self) -> &str {
-        "One read-only snapshot of every configured computer. `mode: brief` is the short answer to what is connected and what can run where: one row each with reachability, build, whether a helper can start there, its agents, and what would fix it. The other modes give everything: whether it answers now (never assumed from config), version, its coding agents, the desktop app's own terminals (`desk`; `terminals_host` names the host for host_agents, host_read and host_send), programs it can start, lane allowances with status and observed_at, `machines` facts, and what is wrong with HQ itself (`runs_well`, `room`). Reachable does not mean an agent is signed in. It reads no files and no credentials. `cached` (default) reuses recent readings; `refresh` asks now. For allowance only, call allowance."
+        "One read-only snapshot of every configured computer. `mode: brief` is the short answer to what is connected and what can run where: one row each with reachability, build, whether a helper can start there, its agents, and what would fix it. The other modes give everything: whether it answers now (never assumed from config), version, its coding agents, the desktop app's own terminals (`desk`; `terminals_host` names the host for host_agents, host_read and host_send), programs it can start, lane allowances with status and observed_at, `machines` facts, what is wrong with HQ itself (`runs_well`, `room`) and how night testing went (`night_tests`). Reachable does not mean an agent is signed in. It reads no files and no credentials. `cached` (default) reuses recent readings; `refresh` asks now. For allowance only, call allowance."
     }
     fn parameters(&self) -> Value {
         json!({

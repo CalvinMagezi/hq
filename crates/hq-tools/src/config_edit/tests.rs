@@ -338,10 +338,10 @@ fn trusting_a_computer_says_what_it_allows() {
     let config = HqConfig::load_from_path(&path).unwrap();
     assert!(config.agent_host.unsandboxed.trusts("termux-box"));
     // Stop everything empties the list, and writes nothing when it is empty already.
-    assert_eq!(forget_trusted_hosts_in(&path).unwrap(), 1);
+    assert_eq!(empty_list_in(&path, TRUSTED_HOSTS_KEY).unwrap(), 1);
     let config = HqConfig::load_from_path(&path).unwrap();
     assert!(!config.agent_host.unsandboxed.trusts("termux-box"));
-    assert_eq!(forget_trusted_hosts_in(&path).unwrap(), 0);
+    assert_eq!(empty_list_in(&path, TRUSTED_HOSTS_KEY).unwrap(), 0);
 }
 
 #[test]
