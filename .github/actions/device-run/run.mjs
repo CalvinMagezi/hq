@@ -321,6 +321,8 @@ async function main() {
     report.ok = false;
     report.error = error.message;
     console.error(error.message);
+    // An annotation, so the reason is on the run's page and in the API, not only in the log.
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Device run (${platform})::${error.message.replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
     if (session) {
       await shot('failure').catch(() => {});
       report.page_text = await script('return document.body.innerText.slice(0, 1500)').catch(() => '');

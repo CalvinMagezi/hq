@@ -3,6 +3,8 @@ name: Device run
 # Build, run and test on an iPhone or iPad simulator or on Windows, on GitHub's machines, so no
 # computer of the owner's has to be on. The request is a file: docs/DEVICE_RUNS.md.
 on:
+  # Another repository runs this same workflow with a few lines of its own (docs/DEVICE_RUNS.md).
+  workflow_call:
   push:
     branches: ["hq/device-run-**"]
   workflow_dispatch:
@@ -87,7 +89,7 @@ jobs:
         env:
           REQUEST: ${{ needs.plan.outputs.request }}
         run: printf '%s\n' "$REQUEST" > "$RUNNER_TEMP/request.json"
-      - uses: ./.github/actions/device-run
+      - uses: $/.github/actions/device-run
         with:
           "on": ${{ matrix.on }}
           request: ${{ runner.temp }}/request.json
@@ -98,8 +100,10 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/device-run" || exit 0
           k=0
+          [ -f driver.log ] && echo "::notice title=driver::$(tail -c 1500 driver.log | tr '\r\n' '  ')"
           echo "::notice title=report::$(jq -c '{device,browser,ok,error,page_errors,steps:[.steps[]|[.ok,.ms]]}' report.json | head -c 2000)"
           for png in *.png; do
+            [ -e "$png" ] || continue
             jpg="${png%.png}.jpg"
             sips -Z 620 -s format jpeg -s formatOptions 25 "$png" --out "$jpg" >/dev/null
             base64 < "$jpg" | tr -d '\r\n' > b64
@@ -128,7 +132,7 @@ jobs:
         env:
           REQUEST: ${{ needs.plan.outputs.request }}
         run: printf '%s\n' "$REQUEST" > "$RUNNER_TEMP/request.json"
-      - uses: ./.github/actions/device-run
+      - uses: $/.github/actions/device-run
         with:
           "on": windows
           request: ${{ runner.temp }}/request.json
@@ -139,8 +143,10 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/device-run" || exit 0
           k=0
+          [ -f driver.log ] && echo "::notice title=driver::$(tail -c 1500 driver.log | tr '\r\n' '  ')"
           echo "::notice title=report::$(jq -c '{device,browser,ok,error,page_errors,steps:[.steps[]|[.ok,.ms]]}' report.json | head -c 2000)"
           for png in *.png; do
+            [ -e "$png" ] || continue
             jpg="${png%.png}.jpg"
             powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; \$i=[System.Drawing.Image]::FromFile((Resolve-Path '$png')); \$w=[Math]::Min(460,\$i.Width); \$b=New-Object System.Drawing.Bitmap(\$i,\$w,[int](\$i.Height*\$w/\$i.Width)); \$b.Save((Join-Path \$PWD '$jpg'),[System.Drawing.Imaging.ImageFormat]::Jpeg)"
             base64 < "$jpg" | tr -d '\r\n' > b64

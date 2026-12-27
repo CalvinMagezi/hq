@@ -10,3 +10,8 @@ paths:
       # It lists a directory it just created with `ls`; the names are fixed, so the "use find"
       # advice (info level) does not apply. Editing a release workflow for it is not worth it.
       - 'shellcheck reported issue in this script: SC2012:info'
+  .github/workflows/device-run.yml:
+    ignore:
+      # `$/` names an action in the workflow's own repository, at the commit that is running
+      # (GitHub, July 2026). The pinned actionlint predates it.
+      - 'specifying action "\$/[^"]+" in invalid format'
