@@ -81,6 +81,7 @@ pub async fn run(config: &HqConfig, sub: &str, args: &[String]) -> Result<()> {
         "health" => super::vault_health::run(cx.config, args, cx.json)?,
         "repairs" => super::vault_health::repairs(cx.config, cx.json)?,
         "freshness" => super::vault_freshness::run(cx.config, args, cx.json)?,
+        "score" if !lite => super::vault_score::run(cx.config, args).await?,
         other => {
             usage();
             super::unknown_unless_help(other)?;
@@ -662,6 +663,9 @@ fn usage() {
     println!("  tree [dir]           List all notes recursively");
     println!("  read <path>          Read a note");
     println!("  write <path> <text>  Write a note");
+    println!(
+        "  score                Score how well search finds the notes that answer your questions (Exports/Vault-Score/)"
+    );
     println!(
         "  export <note>        Export a note: --format pdf|docx|png|svg|html|md|xlsx|csv|json|jsonl|xml|latex|ipynb|jira|code (-o file, --brand slug)"
     );
