@@ -70,6 +70,8 @@ const CODES: &[&str] = &[
     "capture_failed",
     "invalid",
     "private_app",
+    "only_app",
+    "app_not_there",
     "taken_over",
     "owner_only",
     "unknown_method",
@@ -262,7 +264,10 @@ impl Hub {
     /// Asks the helper one thing.
     pub(crate) fn ask(&self, method: &str, params: &Value) -> Result<Value, Fail> {
         // Reading can be repeated on another connection. Anything else may have happened already.
-        let repeatable = matches!(method, "screen.status" | "screen.look" | "screen.ui");
+        let repeatable = matches!(
+            method,
+            "screen.status" | "screen.look" | "screen.ui" | "screen.app_look" | "screen.app_ui"
+        );
         let tries = if repeatable { 2 } else { 1 };
         let mut lost = false;
         for _ in 0..tries {

@@ -22,6 +22,13 @@ pub(crate) struct Window {
     pub solid: bool,
     /// It has the keyboard, where the computer says which one does.
     pub focused: bool,
+    /// It paints over what is behind it, ordinary window or not: a picture of one app
+    /// ([`crate::only`]) hides it, and a click there does not reach that app.
+    pub covers: bool,
+    /// The computer's own number for the window.
+    pub id: u64,
+    /// The process that owns it, where the computer says.
+    pub pid: u32,
 }
 
 /// Names that mean it wherever they appear in an app's name, letters and digits only.
@@ -69,17 +76,32 @@ pub(crate) fn blank(picture: &mut RgbImage, display: &Display, windows: &[Window
     if !any(windows) {
         return;
     }
+    paint(picture, display, windows, false, |window| {
+        let private = is_private(&window.app);
+        (private || window.solid).then_some(private)
+    });
+}
+
+/// Blacks out parts of a picture of `display`, painting back to front. `of` says what each window
+/// does where it is: `Some(true)` hides, `Some(false)` shows, `None` leaves what is behind it.
+/// `hidden` is what becomes of the parts no window covers.
+pub(crate) fn paint(
+    picture: &mut RgbImage,
+    display: &Display,
+    windows: &[Window],
+    hidden: bool,
+    of: impl Fn(&Window) -> Option<bool>,
+) {
     let (width, height) = picture.dimensions();
     // A picture has more dots than the display has points on a sharp screen.
     let sx = f64::from(width) / f64::from(display.width.max(1));
     let sy = f64::from(height) / f64::from(display.height.max(1));
-    let mut hide = vec![false; width as usize * height as usize];
-    // Back to front, so an ordinary window in front uncovers what it hides.
+    let mut hide = vec![hidden; width as usize * height as usize];
+    // Back to front, so a window in front uncovers, or covers, what is behind it.
     for window in windows.iter().rev() {
-        let private = is_private(&window.app);
-        if !private && !window.solid {
+        let Some(private) = of(window) else {
             continue;
-        }
+        };
         let span = |start: i32, size: u32, origin: i32, scale: f64, most: u32| {
             let from = f64::from(start.saturating_sub(origin)) * scale;
             let to = from + f64::from(size) * scale;
@@ -162,7 +184,7 @@ mod tests {
             width,
             height,
             solid: true,
-            focused: false,
+            ..Window::default()
         }
     }
 

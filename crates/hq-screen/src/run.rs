@@ -7,6 +7,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::action::{self, Action, Button, Key, Modifier, Place};
+use crate::only::{Only, View};
 use crate::{Display, Element, Fail, Named, Screen, elements, live, ocr, picture, private, unlock};
 
 /// Longest copied text sent to the owner.
@@ -23,8 +24,11 @@ pub(crate) fn call(screen: &mut dyn Screen, method: &str, params: &Value) -> Res
     match method {
         "screen.status" => status(screen),
         "screen.look" => look(screen, params),
-        "screen.act" => act(screen, params),
+        "screen.act" => act(screen, params, None),
         "screen.ui" => ui(screen, params),
+        "screen.app_look" => Only::of(params).and_then(|only| app_look(screen, params, &only)),
+        "screen.app_act" => Only::of(params).and_then(|only| act(screen, params, Some(&only))),
+        "screen.app_ui" => Only::of(params).and_then(|only| app_ui(screen, params, &only)),
         "screen.clipboard" => owner(params).and_then(|()| clipboard(screen)),
         "screen.unlock" => owner(params).and_then(|()| unlock::unlock(screen, &STRIKES)),
         "screen.unlock_set" => unlock::store(screen, params, &STRIKES),
@@ -77,8 +81,8 @@ fn status(screen: &mut dyn Screen) -> Result<Value, Fail> {
     Ok(out)
 }
 
-/// The asked-for display, or the main one.
-fn pick(screen: &mut dyn Screen, params: &Value) -> Result<Display, Fail> {
+/// The displays, after waiting a moment for one that was asleep.
+pub(crate) fn displays(screen: &mut dyn Screen) -> Result<Vec<Display>, Fail> {
     let mut displays = screen.displays()?;
     // A display that was asleep takes a moment to come back after the wake.
     for _ in 0..WAKE_TRIES {
@@ -91,6 +95,12 @@ fn pick(screen: &mut dyn Screen, params: &Value) -> Result<Display, Fail> {
     if displays.is_empty() {
         return Err(("display", screen.no_display()));
     }
+    Ok(displays)
+}
+
+/// The asked-for display, or the main one.
+fn pick(screen: &mut dyn Screen, params: &Value) -> Result<Display, Fail> {
+    let mut displays = displays(screen)?;
     let asked = params.get("display").and_then(Value::as_u64);
     let at = match asked {
         Some(asked) => displays.iter().position(|d| d.index as u64 == asked),
@@ -109,7 +119,8 @@ fn pick(screen: &mut dyn Screen, params: &Value) -> Result<Display, Fail> {
     }
 }
 
-fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
+/// How wide, and how good, the picture asked for is.
+fn size_asked(params: &Value) -> (u32, u8) {
     let number = |key: &str| params.get(key).and_then(Value::as_u64);
     let max_width = number("max_width")
         .map_or(picture::DEFAULT_WIDTH, |w| {
@@ -119,6 +130,39 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     let quality = number("quality")
         .map_or(picture::DEFAULT_QUALITY, |q| q.min(90) as u8)
         .max(20);
+    (max_width, quality)
+}
+
+fn answer(display: usize, shot: picture::Picture) -> Value {
+    let mut out = json!({
+        "display": display,
+        "width": shot.width,
+        "height": shot.height,
+        "etag": shot.etag,
+        "unchanged": shot.jpeg_b64.is_none(),
+    });
+    if let Some(jpeg) = shot.jpeg_b64 {
+        out["jpeg_b64"] = json!(jpeg);
+    }
+    out
+}
+
+/// One app's picture. Never live, and never the owner's: theirs is the whole screen.
+fn app_look(screen: &mut dyn Screen, params: &Value, only: &Only) -> Result<Value, Fail> {
+    let (max_width, quality) = size_asked(params);
+    let since = params.get("since").and_then(Value::as_str);
+    screen.wake();
+    screen.may(None)?;
+    let view = only.view(screen, params)?;
+    let image = only.picture(screen, &view)?;
+    let shot = picture::picture(image, max_width, quality, since)?;
+    let mut out = answer(view.area.index, shot);
+    out["app"] = json!(only.name());
+    Ok(out)
+}
+
+fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
+    let (max_width, quality) = size_asked(params);
     let since = params.get("since").and_then(Value::as_str);
     screen.wake();
     screen.may(None)?;
@@ -158,17 +202,7 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
             since,
         )?,
     };
-    let mut out = json!({
-        "display": display.index,
-        "width": shot.width,
-        "height": shot.height,
-        "etag": shot.etag,
-        "unchanged": shot.jpeg_b64.is_none(),
-    });
-    if let Some(jpeg) = shot.jpeg_b64 {
-        out["jpeg_b64"] = json!(jpeg);
-    }
-    Ok(out)
+    Ok(answer(display.index, shot))
 }
 
 /// Whether this request is the owner's own: only the web routes say so.
@@ -218,7 +252,29 @@ fn ui(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     if !owners(params) {
         private::may_type(&screen.windows()?)?;
     }
-    let (mut all, from_picture) = named(screen, &display, owners(params))?;
+    let (all, from_picture) = named(screen, &display, owners(params))?;
+    Ok(listed(params, &display, &display, all, from_picture))
+}
+
+/// What one app shows by name.
+fn app_ui(screen: &mut dyn Screen, params: &Value, only: &Only) -> Result<Value, Fail> {
+    screen.wake();
+    screen.may(None)?;
+    let view = only.view(screen, params)?;
+    let (all, from_picture) = only.named(screen, &view)?;
+    let mut out = listed(params, &view.area, &view.whole, all, from_picture);
+    out["app"] = json!(only.name());
+    Ok(out)
+}
+
+/// The list a caller gets, cut to what is under a place when one is asked about.
+fn listed(
+    params: &Value,
+    display: &Display,
+    whole: &Display,
+    mut all: Vec<Element>,
+    from_picture: bool,
+) -> Value {
     // Only what is under a place, when one is asked about: what a click there would press.
     let place = params.get("at").and_then(|at| {
         let part = |k: &str| at.get(k).and_then(Value::as_f64);
@@ -228,14 +284,14 @@ fn ui(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         })
     });
     if let Some(place) = place {
-        let at = point(&display, place);
+        let at = point(display, place);
         // Words read off a picture are smaller than the button around them.
         all.retain(|e| {
             let slack = if from_picture { e.height / 2 } else { 2 };
-            e.under(at, slack, &display)
+            e.under(at, slack, whole)
         });
     }
-    let (rows, more) = elements::list(&all, &display);
+    let (rows, more) = elements::list(&all, display);
     let mut out = json!({ "display": display.index, "elements": rows, "more": more });
     if place.is_some() {
         out["at"] = json!(true);
@@ -243,7 +299,7 @@ fn ui(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     if from_picture {
         out["from_picture"] = json!(true);
     }
-    Ok(out)
+    out
 }
 
 /// What is on the display by name, and whether it was read off a picture of it: the words, where
@@ -271,7 +327,7 @@ fn named(
     ))
 }
 
-fn point(display: &Display, at: Place) -> (i32, i32) {
+pub(crate) fn point(display: &Display, at: Place) -> (i32, i32) {
     let along = |from: i32, size: u32, part: f64| {
         from + (part * f64::from(size.saturating_sub(1))).round() as i32
     };
@@ -281,7 +337,7 @@ fn point(display: &Display, at: Place) -> (i32, i32) {
     )
 }
 
-fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
+fn act(screen: &mut dyn Screen, params: &Value, only: Option<&Only>) -> Result<Value, Fail> {
     let actions = action::parse(params)?;
     let phone_key = |a: &Action| matches!(a, Action::Key { key, .. } if key.is_phone_only());
     if screen.platform() != "android" && actions.iter().any(phone_key) {
@@ -296,11 +352,26 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         ));
     }
     screen.wake();
-    let display = pick(screen, params)?;
-    // Only a call marked as the owner's own is not watched: a caller that forgets is.
-    let owner = owners(params);
+    // Only a call marked as the owner's own is not watched: a caller that forgets is. Nothing of
+    // the owner's own is limited to an app.
+    let owner = only.is_none() && owners(params);
     let watch = screen.watch().filter(|_| !owner);
     let watching = || watch.map(|w| w.lock().unwrap_or_else(|e| e.into_inner()));
+    let view: Option<(&Only, View)> = match only {
+        Some(only) => {
+            // Before anything is brought to the front: the person there may be using it.
+            if let (Some(mut watch), Some(at)) = (watching(), screen.pointer_at()) {
+                watch.check(at, Instant::now())?;
+            }
+            screen.may(None)?;
+            Some((only, only.ready(screen, params, &actions)?))
+        }
+        None => None,
+    };
+    let display = match &view {
+        Some((_, view)) => view.area.clone(),
+        None => pick(screen, params)?,
+    };
     // Where HQ believes the pointer is, after its own steps.
     let mut pointer = screen.pointer_at();
     for (done, action) in actions.iter().enumerate() {
@@ -315,7 +386,11 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
                 true => Ok(()),
                 false => keep_out(screen, &display, action),
             })
-            .and_then(|()| perform(screen, &display, action, &mut held, owner));
+            .and_then(|()| match &view {
+                Some((only, view)) => only.may(screen, view, action),
+                None => Ok(()),
+            })
+            .and_then(|()| perform(screen, &display, action, &mut held, owner, view.as_ref()));
         // Always, also after a failure: nothing HQ pressed stays down.
         let released = held.release(screen);
         if let Ok(moved) = &result {
@@ -412,6 +487,7 @@ fn perform(
     action: &Action,
     held: &mut Held,
     owner: bool,
+    view: Option<&(&Only, View)>,
 ) -> Result<Option<(i32, i32)>, Fail> {
     match action {
         Action::Move { at } => {
@@ -468,7 +544,7 @@ fn perform(
             Ok(None)
         }
         Action::Press { what } => {
-            let (index, element, from_picture) = locate(screen, display, what, owner)?;
+            let (index, element, from_picture) = locate(screen, display, what, owner, view)?;
             if !from_picture && screen.press(index, &element)? {
                 return Ok(None);
             }
@@ -478,7 +554,7 @@ fn perform(
             Ok(Some(at))
         }
         Action::Fill { what, text } => {
-            let (index, element, from_picture) = locate(screen, display, what, owner)?;
+            let (index, element, from_picture) = locate(screen, display, what, owner, view)?;
             // Words off a picture are not fields: typing over one would replace who knows what.
             if from_picture {
                 return Err((
@@ -517,8 +593,12 @@ fn locate(
     display: &Display,
     what: &Named,
     owner: bool,
+    view: Option<&(&Only, View)>,
 ) -> Result<(usize, Element, bool), Fail> {
-    let (mut all, from_picture) = named(screen, display, owner)?;
+    let (mut all, from_picture) = match view {
+        Some((only, view)) => only.named(screen, view)?,
+        None => named(screen, display, owner)?,
+    };
     let at = elements::find(&all, display, what)?;
     Ok((at, all.swap_remove(at), from_picture))
 }
