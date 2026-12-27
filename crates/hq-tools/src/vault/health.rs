@@ -111,7 +111,7 @@ impl HqTool for VaultHealthTool {
                 .missing
                 .iter()
                 .take(20)
-                .map(|(note, name)| json!({"note": note, "names": name}))
+                .map(|(note, name)| json!({"path": note, "names": name}))
                 .collect();
             out["state_links_missing"] = json!(listed);
         }

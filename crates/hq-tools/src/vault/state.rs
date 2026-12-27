@@ -320,12 +320,7 @@ mod tests {
             .iter()
             .find(|r| r["path"] == "Notebooks/wire plan.md")
             .unwrap();
-        assert!(
-            plan["state"]["result"][0]
-                .as_str()
-                .unwrap()
-                .contains("failed")
-        );
+        assert_eq!(plan["state"]["result"][0]["text"], "failed, stopped");
 
         let client = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
         let read = VaultReadTool::new(client)
@@ -333,12 +328,7 @@ mod tests {
             .execute(json!({"path": "Notebooks/wire plan.md"}))
             .await
             .unwrap();
-        assert!(
-            read["state"]["result"][0]
-                .as_str()
-                .unwrap()
-                .contains("outcome.md")
-        );
+        assert_eq!(read["state"]["result"][0]["path"], "Notebooks/outcome.md");
 
         let gate = search
             .execute(json!({"query": "which way does the gate open"}))
@@ -365,6 +355,33 @@ mod tests {
             r["path"] == "Notebooks/old gate.md"
                 && r["state"]["replaced_by"] == "Notebooks/new gate.md"
         }));
+    }
+
+    #[tokio::test]
+    async fn a_private_result_does_not_ride_out_on_a_public_plan() {
+        let (dir, db) = vault();
+        let owner = Writer::owner();
+        write(dir.path(), &db, "Notebooks/plan.md", "Buy wire.\n", &owner);
+        write(
+            dir.path(),
+            &db,
+            "Notebooks/quiet.md",
+            "---\naudience: private\n---\nResult of [[plan]]: failed, broke (2026-03-05)\n",
+            &owner,
+        );
+        let index = SectionIndex::of_vault(dir.path());
+        db.with_conn(|c| index.build(c, 100)).unwrap();
+        let mut out = VaultSearchTool::new(db)
+            .with_sections(index)
+            .execute(json!({"query": "buy wire"}))
+            .await
+            .unwrap();
+        assert!(out.to_string().contains("failed, broke"));
+
+        crate::egress_gate::hold_private(dir.path(), &json!({}), &mut out);
+        let text = out.to_string();
+        assert!(text.contains("plan.md"));
+        assert!(!text.contains("failed, broke") && !text.contains("quiet"));
     }
 
     #[tokio::test]

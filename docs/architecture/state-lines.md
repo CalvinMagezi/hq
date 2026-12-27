@@ -34,4 +34,7 @@ A decision counts as the owner's words only when the first kept version of the n
 line came from the owner's own app. An agent that writes `Decision (Name, ...)` is shown as the one
 who typed it. When old versions may have been dropped, nobody is named.
 
+An outside agent is told nothing that a note marked `audience: private` says, a result on a public
+plan included.
+
 All of this starts once the section index has been built, on the charger.

@@ -402,13 +402,14 @@ pub struct Outcome {
 }
 
 impl Marks {
-    /// What to say beside a note: its results, and what replaced it.
+    /// What to say beside a note: its results, and what replaced it. A result names the note that
+    /// says it under `path`, so the door that holds private notes back drops it whole.
     pub fn about(&self, path: &str) -> Option<serde_json::Value> {
         let mut said = serde_json::Map::new();
         if let Some(results) = self.results.get(path) {
-            let lines: Vec<String> = results
+            let lines: Vec<serde_json::Value> = results
                 .iter()
-                .map(|r| format!("{} ({}), see {}", r.text, r.date, r.said_in))
+                .map(|r| serde_json::json!({"text": r.text, "date": r.date, "path": r.said_in}))
                 .collect();
             said.insert("result".into(), lines.into());
         }

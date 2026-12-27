@@ -553,8 +553,14 @@ fn mark_conflicts(entries: &mut [PacketEntry]) {
 }
 
 /// Say beside each quoted note what its state lines say of it: a plan's result, and the note that
-/// replaced it. A plan is never quoted without its result.
-fn mark_state(vault: &Path, db: &Database, entries: &mut [PacketEntry]) {
+/// replaced it. A plan is never quoted without its result. A packet read outside names no private
+/// note.
+fn mark_state(vault: &Path, db: &Database, outward: bool, entries: &mut [PacketEntry]) {
+    let shown = |path: &str| {
+        !outward
+            || !std::fs::read_to_string(vault.join(path))
+                .is_ok_and(|raw| hq_db::note_changes::is_private(&raw))
+    };
     let index = SectionIndex::of_vault(vault);
     let marks = match db.with_conn(|conn| index.marks(conn)) {
         Ok(marks) => marks,
@@ -564,15 +570,19 @@ fn mark_state(vault: &Path, db: &Database, entries: &mut [PacketEntry]) {
         }
     };
     for entry in entries {
-        if let Some(by) = marks.replaced.get(&entry.path) {
+        if let Some(by) = marks.replaced.get(&entry.path).filter(|by| shown(by)) {
             entry.freshness = Freshness::Historical;
             entry.freshness_note = format!("superseded by {by}");
         }
-        if let Some(results) = marks.results.get(&entry.path) {
-            let said: Vec<String> = results
-                .iter()
-                .map(|r| format!("{} ({}), see {}", r.text, r.date, r.said_in))
-                .collect();
+        let said: Vec<String> = marks
+            .results
+            .get(&entry.path)
+            .into_iter()
+            .flatten()
+            .filter(|r| shown(&r.said_in))
+            .map(|r| format!("{} ({}), see {}", r.text, r.date, r.said_in))
+            .collect();
+        if !said.is_empty() {
             entry.freshness_note = format!("Result: {}. {}", said.join("; "), entry.freshness_note);
         }
     }
@@ -952,7 +962,7 @@ pub fn build_packet(
     }
     mark_conflicts(&mut entries);
     if let Some(db) = db {
-        mark_state(vault.vault_path(), db, &mut entries);
+        mark_state(vault.vault_path(), db, outward, &mut entries);
     }
     ContextPacket {
         task: task.to_string(),
