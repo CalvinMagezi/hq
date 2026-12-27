@@ -2,7 +2,7 @@
 audience: owner
 order: 33
 summary: "See and control a computer's screen, or a phone plugged into one, yourself or through HQ."
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # Controlling screens
@@ -26,6 +26,26 @@ restart the service. Wayland is not supported yet.
 
 Install `tesseract-ocr` there too (`sudo apt install tesseract-ocr`). With it HQ can read the words on the screen, wait
 for them and press them by name.
+
+**Windows, with HQ in WSL2.** HQ inside WSL2 cannot see the Windows desktop, so a small program,
+`hq-screen.exe`, does the looking and clicking on the Windows side. It needs no administrator
+rights. In PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Screen
+```
+
+Add `-Distro <name>` if HQ is not in your default WSL distribution. The program copies itself to
+`%LOCALAPPDATA%\hq-screen`, starts now and again at each sign-in, and talks only to the HQ on the
+same PC: both sides must prove they hold a key that stays inside WSL. `hq host windows-screen` in
+WSL shows these steps, and `hq host windows-screen off` there turns it off.
+
+What is different on Windows:
+
+- A locked PC, the sign-in screen and a UAC prompt cannot be seen or clicked, and HQ cannot unlock it.
+- A window run as administrator can be seen, but not clicked or typed into.
+- It works while you are signed in, and needs a PC with WSL2. HQ Lite alone cannot do this.
+- `hq-screen.exe` does not update itself. Run the line above again after a release that changes it.
 
 A computer needs a release with screen control before it shows up as able to do it.
 
@@ -193,7 +213,7 @@ picture. An unchanged screen sends no picture for this check.
 
 ## Password apps on a computer
 
-On a Mac, and on a Linux computer with X11, the windows of password managers and authenticator apps (1Password,
+On a Mac, on Windows and on a Linux computer with X11, the windows of password managers and authenticator apps (1Password,
 Bitwarden, KeePassXC, Keychain Access, Passwords, Proton Pass, Dashlane, LastPass, Authy and the like) are blacked out in
 every picture HQ or an agent takes. HQ cannot click into them, and while one is in front it cannot type or read the screen
 by name. It can still switch away from it or close its popup with Escape. Your own Screen page shows them. This covers

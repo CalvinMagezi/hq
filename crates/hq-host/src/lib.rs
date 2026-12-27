@@ -240,6 +240,9 @@ pub use host::{
 /// See [`hq_screen::hold_reachable`].
 #[cfg(unix)]
 pub use hq_screen::hold_reachable as hold_screen_reachable;
+/// See [`hq_screen::serve_windows_link`] and [`hq_screen::ensure_link_file`].
+#[cfg(unix)]
+pub use hq_screen::{ensure_link_file, serve_windows_link};
 #[cfg(unix)]
 pub use keys::encode_key;
 #[cfg(unix)]
