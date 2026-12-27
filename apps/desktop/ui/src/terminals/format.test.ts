@@ -52,6 +52,10 @@ describe('the sidebar words', () => {
     expect(tabLabel(tab, info({ title: ' Fix the build ' }))).toBe('Fix the build')
     expect(tabLabel(tab, info({ title: '' }))).toBe('zsh')
     expect(tabLabel(tab, undefined)).toBe('zsh')
+    expect(tabLabel(tab, info({ title: '✳ Fix the build' }))).toBe('Fix the build')
+    expect(tabLabel(tab, info({ title: '⠂ Fix the build' }))).toBe('Fix the build')
+    expect(tabLabel(tab, info({ cwd: '/w/hq/docs' }), '/w/hq')).toBe('docs')
+    expect(tabLabel(tab, info({ cwd: '/w/hq' }), '/w/hq')).toBe('zsh')
   })
 })
 
@@ -83,11 +87,12 @@ describe('the Agents list', () => {
   })
 
   test('a space with two agents tells them apart by what each is doing', () => {
-    expect(rowLabel('hq', 'Fix the build', true)).toBe('hq · Fix the build')
+    expect(rowLabel('hq', 'Fix the build', true)).toBe('Fix the build · hq')
+    expect(rowLabel('hq', '✳ Fix the build', true)).toBe('Fix the build · hq')
     expect(rowLabel('hq', '  ', true)).toBe('hq')
     expect(rowLabel('hq', 'Fix the build', false)).toBe('hq')
     const two: View = { ...view, panes: { ...view.panes, t2: info({ name: 't2', need: 'idle', title: 'Write docs' }) } }
-    expect(agentRows(two).map((r) => r.label)).toEqual(['hq · Fix the build', 'hq · Write docs', 'docs'])
+    expect(agentRows(two).map((r) => r.label)).toEqual(['Fix the build · hq', 'Write docs · hq', 'docs'])
   })
 
   test('blocked comes first, then working, then idle, longest first', () => {

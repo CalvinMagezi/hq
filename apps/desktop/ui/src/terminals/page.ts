@@ -392,8 +392,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const askPanel = createAskPanel(doc, backend, () => markFocus(), plainError)
   appEl.append(askPanel.el)
   function paneLabel(id: string): string {
-    const tab = view?.layout.spaces.flatMap((s) => s.tabs).find((t) => panesOf(t.root).includes(id))
-    return (tab ? tabLabel(tab, view?.panes[id]) : id).slice(0, ASK_LABEL_CHARS)
+    const space = view?.layout.spaces.find((s) => s.tabs.some((t) => panesOf(t.root).includes(id)))
+    const tab = space?.tabs.find((t) => panesOf(t.root).includes(id))
+    return (tab ? tabLabel(tab, view?.panes[id], space?.folder) : id).slice(0, ASK_LABEL_CHARS)
   }
   function openAsk(pane: string | undefined): void {
     // Read when the question is sent: the pane may have been let go and made again since.
@@ -616,7 +617,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       return
     }
     const title = spaceTitle(space)
-    const meta = floorLine(tab.root)
+    const meta = floorLine(tab.root, space.tabs.reduce((n, t) => n + panesOf(t.root).length, 0))
     const key = `${space.id}\0${title}\0${meta}`
     if (key === lastFloorHead) return
     lastFloorHead = key
@@ -857,11 +858,19 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     // A space chosen from the keyboard, or just made, may be below the fold of a long list.
     if (space?.id !== shownSpace) {
       shownSpace = space?.id
-      const row = spacesEl.querySelector<HTMLElement>('.row.on')
-      if (row) spacesEl.scrollTop = scrollToShow(spacesEl.scrollTop, spacesEl.clientHeight, row.offsetTop - spacesEl.offsetTop, row.offsetHeight)
+      showSpaceRow()
     }
     $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
   }
+
+  /** Scrolls the floors so the one on show is in sight. */
+  function showSpaceRow(): void {
+    const row = spacesEl.querySelector<HTMLElement>('.row.on')
+    if (row) spacesEl.scrollTop = scrollToShow(spacesEl.scrollTop, spacesEl.clientHeight, row.offsetTop - spacesEl.offsetTop, row.offsetHeight)
+  }
+  // The agents and helpers lists growing take height from the floors, which cut the one on show in half.
+  const floorsResizer = new ResizeObserver(showSpaceRow)
+  floorsResizer.observe(spacesEl)
 
   let hostState: HostState = { misses: 0, shown: false }
   let hostStarting = false
@@ -894,7 +903,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function drawTabs(v: View): void {
     const space = activeSpace(v.layout)
     const tab = activeTab(space)
-    const labels = space?.tabs.map((t) => tabLabel(t, v.panes[t.focus])) ?? []
+    const labels = space?.tabs.map((t) => tabLabel(t, v.panes[t.focus], space.folder)) ?? []
     const rows = agentRows(v)
     const needs = space?.tabs.map((t) => tabNeed(rows, t.id)) ?? []
     const key = JSON.stringify([space?.id, tab?.id, labels, space?.tabs.map((t) => t.id), needs])
@@ -1278,6 +1287,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       window.removeEventListener('focus', wake)
       for (const u of unlisteners) u()
       resizer.disconnect()
+      floorsResizer.disconnect()
       endDialog.dispose()
       foot.dispose()
       closeHelper()

@@ -88,6 +88,11 @@ input { font: inherit; color: inherit; }
 #rooms { flex: none; margin-top: auto; padding: 8px 6px; border-top: 1px solid var(--hair); display: flex; flex-direction: column; gap: 1px; }
 #rooms .row { color: var(--muted); }
 #rooms .row.on { color: var(--ink); font-weight: 700; }
+/* A short window: the rooms go two to a line, so more than one floor stays in sight above them. */
+@media (max-height: 700px) {
+  #app:not(.rail) #rooms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 4px 6px; }
+  #app:not(.rail) #rooms .row { gap: 6px; padding: 4px 6px; }
+}
 
 #side { width: var(--side-w, 232px); flex: none; position: relative; z-index: 4; background: var(--side); display: flex; flex-direction: column; min-height: 0; }
 #side-top { display: flex; align-items: center; gap: 6px; padding: 8px 8px 0; }
@@ -459,7 +464,8 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 .row .add-desk { flex: none; width: 18px; height: 18px; border-radius: 4px; color: var(--dim); display: inline-flex; align-items: center; justify-content: center; opacity: 0.65; }
 .row:hover .add-desk, .row.on .add-desk, .row .add-desk:focus-visible { opacity: 1; }
 .row .add-desk:hover { background: var(--press); color: var(--ink); }
-.row:hover .add-desk { margin-right: 18px; }
+/* A floor's close button sits beside its New button, which must not move from under the pointer. */
+.row .add-desk ~ .close { right: 28px; }
 #app.rail .row .add-desk { display: none; }
 
 /* New desk modal over the stage (newdesk.ts). Colours come only from the root tokens above. */
