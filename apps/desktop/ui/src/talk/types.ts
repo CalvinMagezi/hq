@@ -39,6 +39,7 @@ export type Shown =
   | { show: 'looking'; words: string }
   | { show: 'handed'; job: { id: string; words: string } }
   | { show: 'news'; job: string; came: Came }
+  | { show: 'dropped'; job: string }
   | { show: 'muted'; on: boolean }
   | { show: 'off_record'; on: boolean }
   | { show: 'waited'; waits: Record<string, number> }

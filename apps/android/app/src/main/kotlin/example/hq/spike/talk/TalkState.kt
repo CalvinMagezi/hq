@@ -51,6 +51,7 @@ data class TalkState(
         "saying" -> copy(saying = listOf(saying, o.optString("text")).filter { it.isNotEmpty() }.joinToString(" "))
         "looking" -> copy(looking = o.optString("words"))
         "handed" -> o.optJSONObject("job")?.let { copy(jobs = jobs + TalkJob(it.optString("id"), it.optString("words"))) } ?: this
+        "dropped" -> copy(jobs = jobs.filterNot { it.id == o.optString("job") })
         "news" -> copy(jobs = jobs.map { if (it.id == o.optString("job")) it.copy(came = o.optString("came")) else it })
         "muted" -> copy(muted = o.optBoolean("on"), level = 0)
         "off_record" -> copy(offRecord = o.optBoolean("on"))

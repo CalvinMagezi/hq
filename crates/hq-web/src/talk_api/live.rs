@@ -6,7 +6,7 @@
 //! The lines on the socket are those of `hq_talk`: an `event` or an `act` in, a `do` or a `show`
 //! out, and `no` when the talk cannot begin. Sound is not among them.
 
-use super::{Told, end, hand_line, keep, look_for, start, wait_for_news};
+use super::{Told, change_job, end, hand_line, keep, look_for, start, stop_job, wait_for_news};
 use crate::WsState;
 use crate::sign_out_watch::SignOutWatch;
 use anyhow::Result;
@@ -18,7 +18,9 @@ use futures::{SinkExt, StreamExt};
 use hq_core::config::{HqConfig, TALK_SOCKET_SUFFIX};
 use hq_talk::front::Summary;
 use hq_talk::loan::{Borrowed, No, NotLent};
-use hq_talk::session::{self, Act, Desk, FrontModel, Input, Job, Line, News, Setup, Shown};
+use hq_talk::session::{
+    self, Act, Desk, FrontModel, Input, Job, Line, News, Setup, Shown, Stopped,
+};
 use hq_talk::timing::Timing;
 use hq_talk::wire::{Command, Event};
 use serde_json::{Value, json};
@@ -252,6 +254,14 @@ impl Desk for LocalDesk {
 
     async fn hand(&self, line: u64) -> Result<Job> {
         Ok(hand_line(&self.state, &self.id, line as i64).await?)
+    }
+
+    async fn stop(&self, job: &str) -> Result<Stopped> {
+        Ok(stop_job(&self.state, &self.id, job).await?)
+    }
+
+    async fn change(&self, job: &str, line: u64) -> Result<Job> {
+        Ok(change_job(&self.state, &self.id, job, line as i64).await?)
     }
 
     async fn news(&self) -> Result<Vec<News>> {

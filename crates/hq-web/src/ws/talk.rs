@@ -3,12 +3,13 @@
 //! asks for the same approvals. When the main chat is busy it runs beside it as a work stream.
 
 use super::request::{ChatRequest, VOICE_SOURCE};
-use super::{handle_chat, topic_dispatch::helpers_pending};
+use super::{ADDS_TO_KEY, handle_chat, steer, stop_chat_turn, topic_dispatch::helpers_pending};
 use crate::WsState;
 use hq_agent::context::trust::wrap_untrusted;
 use hq_agent::fold::{ReplyTaint, reply_taint};
 use hq_db::chat::StoredMessage;
 use hq_db::streams::{self, Stream};
+use hq_talk::session::Stopped;
 use std::sync::Arc;
 
 /// Later messages read to find an answer.
@@ -78,9 +79,117 @@ pub(crate) async fn hand(
         shared: None,
         new_stream: true,
         talk: Some(part),
+        adds_to: None,
     };
     handle_chat(state, request).await;
     made()
+}
+
+/// More words of the owner's for work handed over earlier: they steer the reply at work on it, or
+/// start the next one for it where only helpers or a card hold it. `false` when that work is over,
+/// so the line should be handed over by itself.
+pub(crate) async fn add_to(
+    state: &Arc<WsState>,
+    job: &str,
+    words: String,
+    line: i64,
+    part: TalkPart,
+) -> anyhow::Result<bool> {
+    let client_id = format!("talk-{}-{line}", part.id);
+    let request = |chat: &str| ChatRequest {
+        text: words.clone(),
+        thread_id: Some(chat.to_string()),
+        files: Vec::new(),
+        client_id: Some(client_id.clone()),
+        replace_from: None,
+        source: Some(VOICE_SOURCE),
+        device: None,
+        via: "desktop",
+        reply_to: None,
+        off_record: false,
+        topic: Default::default(),
+        screen: None,
+        shared: None,
+        new_stream: false,
+        talk: Some(TalkPart {
+            id: part.id.clone(),
+            before: String::new(),
+        }),
+        adds_to: Some(job.to_string()),
+    };
+    let chat = {
+        let turns = state.active_chat_turns.read().await;
+        let Some(work) = Work::read(state, job, |main| turns.contains_key(main))? else {
+            return Ok(false);
+        };
+        let Some(chat) = work.chat() else {
+            return Ok(false);
+        };
+        match turns
+            .get(chat)
+            .filter(|slot| work.is_replying(&slot.record))
+        {
+            Some(slot) => {
+                return match steer::try_steer(state, slot, request(chat)) {
+                    Ok(()) => Ok(true),
+                    Err(_) => anyhow::bail!("the reply at work cannot take more words"),
+                };
+            }
+            // The chat is busy with something else.
+            None if turns.contains_key(chat) => return Ok(false),
+            None if !work.is_held(state, chat)? => return Ok(false),
+            None => chat.to_string(),
+        }
+    };
+    handle_chat(state, request(&chat)).await;
+    let sent = state
+        .db
+        .with_conn(|c| hq_db::client_ids::made(c, hq_db::client_ids::KIND_MESSAGE, &client_id))?;
+    anyhow::ensure!(sent.is_some(), "HQ did not take the words");
+    Ok(true)
+}
+
+/// Stops the work that started with `job`, as the Stop button does. It answers no request that
+/// waits for the owner.
+pub(crate) async fn take_back(state: &Arc<WsState>, job: &str) -> anyhow::Result<Stopped> {
+    let (chat, running, beside) = {
+        let turns = state.active_chat_turns.read().await;
+        let Some(work) = Work::read(state, job, |main| turns.contains_key(main))? else {
+            return Ok(Stopped::Over);
+        };
+        let Some(chat) = work.chat() else {
+            return Ok(Stopped::Over);
+        };
+        let running = turns
+            .get(chat)
+            .is_some_and(|slot| work.is_replying(&slot.record));
+        (chat.to_string(), running, work.stream.is_some())
+    };
+    let card = super::waiting_for_owner(&state.db, &chat);
+    if running {
+        stop_chat_turn(state, &chat).await;
+    }
+    if state.db.with_conn(|c| helpers_pending(c, &chat))? {
+        return Ok(Stopped::Helpers);
+    }
+    if !running {
+        if !beside && !card {
+            return Ok(Stopped::Over);
+        }
+        // A job beside the chat with no reply running is closed here.
+        super::stream::report(
+            &state.db,
+            &state.tx,
+            &chat,
+            None,
+            super::topic_dispatch::End::Stopped,
+        );
+    }
+    Ok(if card {
+        Stopped::CardLeft
+    } else {
+        Stopped::Stopped
+    })
 }
 
 /// How far work handed over in a talk is.
@@ -124,6 +233,22 @@ struct Work {
     stream: Option<Stream>,
     /// The main chat has a reply running, or helpers it started.
     main_works: bool,
+}
+
+/// What the main chat holds of one piece of work after its first line.
+struct Own<'a> {
+    /// The line and the owner's later words added to it.
+    asks: Vec<&'a str>,
+    replies: Vec<&'a StoredMessage>,
+    /// Something else has been asked there since.
+    another: bool,
+}
+
+/// A message of a job beside the chat, which is no part of what the chat itself is doing.
+fn beside_the_chat(m: &StoredMessage) -> bool {
+    m.meta
+        .as_ref()
+        .is_some_and(|meta| meta.get(streams::META_KEY).is_some())
 }
 
 impl Work {
@@ -181,21 +306,68 @@ impl Work {
         }
     }
 
+    fn own(&self) -> Own<'_> {
+        let mut own = Own {
+            asks: vec![self.asked.message.message_id.as_str()],
+            replies: Vec::new(),
+            another: false,
+        };
+        for m in self.later.iter().filter(|m| !beside_the_chat(m)) {
+            match m.message.role.as_str() {
+                "user" => {
+                    let adds_to = m.meta.as_ref().and_then(|meta| meta[ADDS_TO_KEY].as_str());
+                    if !adds_to.is_some_and(|id| own.asks.contains(&id)) {
+                        own.another = true;
+                        break;
+                    }
+                    own.asks.push(m.message.message_id.as_str());
+                }
+                "assistant" if !m.is_notice() => own.replies.push(m),
+                _ => {}
+            }
+        }
+        own
+    }
+
+    /// The chat the work runs in, unless it is certainly over.
+    fn chat(&self) -> Option<&str> {
+        match &self.stream {
+            Some(stream) => stream.open().then_some(stream.thread_id.as_str()),
+            None => (!self.own().another).then_some(self.main.as_str()),
+        }
+    }
+
+    /// The reply running in its chat is one for this work.
+    fn is_replying(&self, record: &super::SharedRecord) -> bool {
+        // A job beside the chat has its chat to itself.
+        if self.stream.is_some() {
+            return true;
+        }
+        let record = record.lock().unwrap_or_else(|e| e.into_inner());
+        record
+            .user_message()
+            .is_some_and(|id| self.own().asks.contains(&id))
+    }
+
+    /// With no reply running: helpers or a card of its still keep it open.
+    fn is_held(&self, state: &WsState, chat: &str) -> anyhow::Result<bool> {
+        Ok(super::waiting_for_owner(&state.db, chat)
+            || state.db.with_conn(|c| helpers_pending(c, chat))?)
+    }
+
     fn in_main(&self, state: &WsState) -> Standing {
-        // Once the owner has sent something else there, only that message's reply can be running.
-        let newest = !self.later.iter().any(|m| m.message.role == "user");
+        // Once the owner has asked for something else there, only that one's reply can be running.
+        let own = self.own();
+        let newest = !own.another;
         if newest && self.waits_for_a_tap(state) {
             return Standing::NeedsTap;
         }
         if newest && self.main_works {
             return Standing::Working;
         }
-        self.later
-            .iter()
-            .take_while(|m| m.message.role != "user")
-            .filter(|m| m.message.role == "assistant" && !m.is_notice())
+        own.replies
             .last()
-            .map_or_else(|| Standing::Failed(String::new()), done)
+            .map_or_else(|| Standing::Failed(String::new()), |m| done(m))
     }
 
     /// A request made since the owner's line waits. An older one is not about this work.

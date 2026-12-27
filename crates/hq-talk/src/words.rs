@@ -204,6 +204,8 @@ pub enum Order {
     Goodbye,
     /// A yes to something that waits for one. Only a tap counts, whatever a model makes of it.
     Approve,
+    /// Take back the work last handed to HQ.
+    Scratch,
 }
 
 /// The order `text` is, when that is all it is. "Stop the pump" is not one.
@@ -217,6 +219,10 @@ pub fn order(text: &str) -> Option<Order> {
     match words.join(" ").as_str() {
         "stop" | "stop stop" | "stop talking" | "quiet" | "be quiet" | "shush" | "enough"
         | "that's enough" | "never mind" | "nevermind" => Some(Order::Quiet),
+        "scratch that" | "scratch that one" | "cancel that" | "cancel that one"
+        | "cancel that job" | "cancel the job" | "stop that job" | "stop the job" => {
+            Some(Order::Scratch)
+        }
         "goodbye"
         | "bye"
         | "bye bye"
@@ -320,6 +326,9 @@ mod tests {
         for bye in ["Goodbye!", "That's all, thanks.", "Bye bye"] {
             assert_eq!(order(bye), Some(Order::Goodbye), "{bye}");
         }
+        for scratch in ["Scratch that.", "HQ, cancel that please", "Stop the job"] {
+            assert_eq!(order(scratch), Some(Order::Scratch), "{scratch}");
+        }
         for yes in [
             "Approve it.",
             "Yes, go ahead and approve that one",
@@ -335,6 +344,7 @@ mod tests {
             "Is that all?",
             "",
             "Don't stop",
+            "Cancel that meeting on Friday.",
             "Never mind the pump, what about Friday?",
         ] {
             assert_eq!(order(not), None, "{not}");

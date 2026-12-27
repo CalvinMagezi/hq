@@ -40,6 +40,15 @@ test('work goes from working to what came of it', () => {
   expect(talk.jobs.map((j) => j.came)).toEqual(['working', 'needs_tap'])
 })
 
+test('work they had stopped leaves the list', () => {
+  const talk = after(
+    { show: 'handed', job: { id: '3', words: 'compare the quotes' } },
+    { show: 'handed', job: { id: '5', words: 'send the invoice' } },
+    { show: 'dropped', job: '5' },
+  )
+  expect(talk.jobs.map((j) => j.id)).toEqual(['3'])
+})
+
 test('a slip goes when the person speaks again', () => {
   const slip = after({ show: 'note', note: 'no_answer' })
   expect(slip.slip).toBe('no_answer')
