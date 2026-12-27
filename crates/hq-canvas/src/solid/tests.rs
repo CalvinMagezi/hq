@@ -308,3 +308,225 @@ fn a_rounded_part_is_closed_up_to_full_rounding() {
         assert!(edges.values().all(|walked| *walked == 0), "{attrs}");
     }
 }
+
+/// Every edge is walked once each way when a surface has no gap.
+fn closed(triangles: &[[[f32; 3]; 3]]) -> bool {
+    let key = |p: [f32; 3]| p.map(|v| (v + 0.0).to_bits());
+    let mut edges = std::collections::HashMap::new();
+    for t in triangles {
+        for i in 0..3 {
+            let (a, b) = (key(t[i]), key(t[(i + 1) % 3]));
+            *edges.entry((a.min(b), a.max(b))).or_insert(0i32) += if a < b { 1 } else { -1 };
+        }
+    }
+    edges.values().all(|walked| *walked == 0)
+}
+
+#[test]
+fn a_pipe_follows_its_points_round_the_bends() {
+    let handle = solid(
+        r#"<model><part shape="pipe" dia="10" bend="15" points="0,60 40,60 40,0 0,0"/></model>"#,
+    );
+    let size = handle.bounds.size();
+    assert!(
+        (size[0] - 45.0).abs() < 0.5 && (size[1] - 70.0).abs() < 0.5,
+        "{size:?}"
+    );
+    assert!((size[2] - 10.0).abs() < 0.01, "{size:?}");
+    assert!(closed(&handle.pieces[0].triangles));
+    // The corner is bent, not mitred: nothing reaches where the two outer sides would meet.
+    let corner = |p: &[f32; 3]| (p[0] - 22.5).hypot(p[1] - 70.0);
+    let near = handle.pieces[0].triangles.iter().flatten().map(corner);
+    assert!(near.fold(f32::MAX, f32::min) > 5.0);
+
+    for loop_or_line in [
+        "0,0 50,0 50,50 0,50 0,0",
+        "0,0,0 0,80,0 30,80,40",
+        "0,0 0,50 8,50 8,0",
+    ] {
+        let s = solid(&format!(
+            r#"<model><part shape="pipe" dia="4" points="{loop_or_line}"/></model>"#
+        ));
+        let finite = s.pieces[0]
+            .triangles
+            .iter()
+            .flatten()
+            .flatten()
+            .all(|v| v.is_finite());
+        assert!(
+            finite && !s.pieces[0].triangles.is_empty(),
+            "{loop_or_line}"
+        );
+    }
+    for bad in ["0,0", "0,0 0,0", "0,0 10,0 0,0"] {
+        let markup = format!(r#"<model><part shape="pipe" dia="4" points="{bad}"/></model>"#);
+        assert!(parse(&markup).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn holes_go_right_through() {
+    let plate = solid(r#"<model><part w="100" h="60" d="8" holes="-30,0,10 30,10,16"/></model>"#);
+    assert_eq!(plate.bounds.size().map(f32::round), [100.0, 60.0, 8.0]);
+    let front = plate.pieces[0]
+        .triangles
+        .iter()
+        .filter(|t| t.iter().all(|p| (p[2] - 4.0).abs() < 1e-3));
+    let area: f32 = front.map(|t| shapes::across(t)[2] / 2.0).sum();
+    // The face less two 24-sided holes.
+    let hole = |r: f32| 12.0 * r * r * (std::f32::consts::TAU / 24.0).sin();
+    let want = 100.0 * 60.0 - hole(5.0) - hole(8.0);
+    assert!((area - want).abs() < 1.0, "{area} {want}");
+    for (holes, says) in [
+        ("49,0,10", "not inside"),
+        ("80,0,2", "not inside"),
+        ("0,0,10 6,0,4", "runs into"),
+        ("0,0", "x,y,dia"),
+        ("0,0,0", "not inside"),
+    ] {
+        let markup = format!(r#"<model><part w="100" h="60" d="8" holes="{holes}"/></model>"#);
+        let e = parse(&markup).unwrap_err().to_string();
+        assert!(e.contains(says), "{holes}: {e}");
+    }
+    let e = parse(r#"<model><part shape="sphere" dia="4" holes="0,0,1"/></model>"#).unwrap_err();
+    assert!(e.to_string().contains("`holes` go through"), "{e}");
+}
+
+#[test]
+fn each_finish_reaches_the_apps() {
+    let three = solid(
+        r#"<model><part w="4" h="4" d="4"><part w="1" h="1" d="1" finish="gloss"/>
+             <part w="1" h="1" d="1" side="right" finish="metal"/></part></model>"#,
+    );
+    let mesh = mesh_bytes(&three);
+    let last = |i: usize| mesh[i * 36 * 28 + 27];
+    assert_eq!([last(0), last(1), last(2)], [255, 170, 85]);
+    assert!(parse(r#"<model><part w="1" h="1" d="1" finish="wood"/></model>"#).is_err());
+}
+
+#[test]
+fn a_face_seen_almost_edge_on_is_not_painted_as_a_line() {
+    let taper = solid(
+        r##"<model><part shape="cylinder" dia="100" top="90" h="100" color="#d9d9de"/></model>"##,
+    );
+    let drawn = raster::png(&taper, raster::View::TOP, 440, 440, 4.0).unwrap();
+    let drawn = image::load_from_memory(&drawn).unwrap().to_rgba8();
+    // Half way across the slanted ring, on its right.
+    let ring = drawn.get_pixel(220 + 190, 220).0;
+    assert!(ring[0] > 90 && ring[3] == 255, "{ring:?}");
+}
+
+#[test]
+fn a_pipe_that_cannot_be_made_says_so() {
+    for (markup, says) in [
+        (
+            r#"<part shape="pipe" dia="4" points="0,0 0.001,0"/>"#,
+            "go somewhere",
+        ),
+        (
+            r#"<part shape="pipe" dia="4" points="0,0 1,0 1,1"/>"#,
+            "more tightly",
+        ),
+    ] {
+        let e = parse(&format!("<model>{markup}</model>")).unwrap_err();
+        assert!(e.to_string().contains(says), "{e}");
+    }
+    // A short end leg has its whole length to bend in, and no bend still does not fold.
+    solid(r#"<model><part shape="pipe" dia="10" bend="0" points="0,0 0,60 8,60"/></model>"#);
+}
+
+#[test]
+fn a_loop_out_of_one_plane_is_welded() {
+    let loop_ = solid(
+        r#"<model><part shape="pipe" dia="4"
+             points="0,0,0 50,0,0 50,50,0 0,50,50 0,0,0"/></model>"#,
+    );
+    assert!(closed(&loop_.pieces[0].triangles));
+}
+
+#[test]
+fn a_hole_is_cut_however_large_the_board() {
+    for hole in ["0,0,1", "0,49999.6,0.6"] {
+        let plate = solid(&format!(
+            r#"<model><part w="100000" h="100000" d="10" holes="{hole}"/></model>"#
+        ));
+        let size = plate.bounds.size();
+        let front = plate.pieces[0].triangles.iter();
+        let front = front.filter(|t| t.iter().all(|p| (p[2] - 5.0).abs() < 1e-3));
+        // A point inside the hole is covered by no face. The board stands on the floor.
+        let y: f32 = hole.split(',').nth(1).unwrap().parse::<f32>().unwrap() + 50_000.0;
+        // Wide thin triangles need more exact sums than the model's own numbers allow.
+        let holds = |t: &[[f32; 3]; 3]| {
+            let side = |i: usize| {
+                let (a, b) = (t[i].map(f64::from), t[(i + 1) % 3].map(f64::from));
+                (b[0] - a[0]) * (f64::from(y) - a[1]) - (b[1] - a[1]) * (0.0 - a[0])
+            };
+            (0..3).all(|i| side(i) > 0.0)
+        };
+        let over: Vec<_> = front.filter(|t| holds(t)).collect();
+        assert!(over.is_empty(), "{hole} {size:?} {over:?}");
+    }
+}
+
+#[test]
+fn a_speck_of_a_model_still_draws() {
+    let speck = solid(r##"<model><part shape="sphere" dia="1e-24" color="#101010"/></model>"##);
+    assert!(raster::png(&speck, raster::View::ANGLED, 40, 40, 2e25).is_some());
+}
+
+#[test]
+fn a_step_beside_a_steep_face_keeps_its_line() {
+    let ledge = solid(
+        r##"<model><part shape="extrude" d="604.8" turn="0 90" color="#dddddd"
+             points="-70,20 -30,0 -20,0 780,-20 800,-20 800,20"/></model>"##,
+    );
+    let drawn = raster::png(&ledge, raster::View::FRONT, 700, 100, 1.0).unwrap();
+    let drawn = image::load_from_memory(&drawn).unwrap().to_rgba8();
+    let darkest = (47..54).map(|y| drawn.get_pixel(350, y).0[0]).min();
+    assert!(darkest < Some(130), "{darkest:?}");
+}
+
+#[test]
+fn a_pipe_takes_straight_runs_gentle_turns_and_ends_that_nearly_meet() {
+    // A point on a straight run does not take room from the bend beside it.
+    solid(r#"<model><part shape="pipe" dia="2" points="0,0 2,0 4,0 4,4"/></model>"#);
+    // A turn of a degree or two still folds a very thick pipe.
+    let e = parse(r#"<model><part shape="pipe" dia="200" points="0,0 1,0 2,0.03"/></model>"#);
+    assert!(e.unwrap_err().to_string().contains("more tightly"));
+    // Ends that only nearly meet stay two ends.
+    let open = solid(
+        r#"<model><part shape="pipe" dia="2"
+             points="0,0 20,0 20,20 -20,20 -20,0 -0.0005,0"/></model>"#,
+    );
+    let at_the_gap = open.pieces[0].triangles.iter().filter(|t| {
+        t.iter()
+            .all(|p| (p[0] - t[0][0]).abs() < 1e-6 && p[0].abs() < 0.01)
+    });
+    assert_eq!(at_the_gap.count(), 40);
+}
+
+#[test]
+fn a_hair_wide_notch_is_not_filled_twice() {
+    let notched = [
+        (39999.0, -2.0),
+        (40001.0, -2.0),
+        (40001.0, 1.0),
+        (40000.004, 1.0),
+        (40000.0, 0.0),
+        (40000.0, 1.0),
+        (39999.0, 1.0),
+    ];
+    let hole = vec![(39999.4, -1.0), (39999.6, -1.0), (39999.5, -0.8)];
+    let faces = shapes::extrude(&notched, &[hole], 1.0).unwrap();
+    let beside = faces
+        .iter()
+        .filter(|t| t.iter().all(|p| p[2] > 0.0 && p[1] >= 0.0));
+    let area: f64 = beside
+        .map(|t| {
+            let [a, b, c] = t.map(|p| p.map(f64::from));
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
+        })
+        .sum();
+    let notch = f64::from(40000.004_f32 - 40000.0) / 2.0;
+    assert!((area - (2.0 - notch)).abs() < 1e-6, "{area}");
+}

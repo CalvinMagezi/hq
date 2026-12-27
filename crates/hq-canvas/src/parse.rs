@@ -62,8 +62,9 @@ fn own_attributes(kind: Kind) -> &'static [&'static str] {
         Message => &["from", "to", "label", "dashed"],
         Model => &["name", "views", "units"],
         Part => &[
-            "shape", "w", "h", "d", "dia", "top", "wall", "tube", "points", "round", "side",
-            "align", "inset", "gap", "offset", "turn", "mirror", "repeat", "ring", "axis", "color",
+            "shape", "w", "h", "d", "dia", "top", "wall", "tube", "points", "bend", "holes",
+            "finish", "round", "side", "align", "inset", "gap", "offset", "turn", "mirror",
+            "repeat", "ring", "axis", "color",
         ],
         Stack | Circle | Divider | Spacer | Tabbar => &[],
     }
