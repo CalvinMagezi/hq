@@ -27,6 +27,12 @@ own, or sit on a board.
 </canvas>
 ```
 
+## One product, one look
+
+`<canvas brand="name">` (or on one board) draws in that brand: its colours, corner radius and,
+with `<image src="brand:logo"/>`, its logo. `help` lists the brands there are. Use it for every
+screen of the same product, and name colours (accent, surface, muted) rather than hex.
+
 ## Boards
 
 `<board name size theme accent direction="row" pad gap align justify bg x y w h>`

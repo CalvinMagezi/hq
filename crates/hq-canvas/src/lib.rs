@@ -50,6 +50,26 @@ pub const REFERENCE: &str = include_str!("../assets/REFERENCE.md");
 /// what may be read; `None` means the picture is not available, which the check reports.
 pub trait Assets {
     fn read(&self, src: &str) -> Option<Vec<u8>>;
+
+    /// The look `<canvas brand="name">` asks for. A brand's logo is read as `brand:name/light`
+    /// or `brand:name/dark`.
+    fn brand(&self, _name: &str) -> Option<Brand> {
+        None
+    }
+}
+
+/// What every board of one product shares. Colours are hex; what is unset keeps the theme's own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Brand {
+    pub accent: String,
+    /// The colours charts and map branches take after the accent.
+    pub others: Vec<String>,
+    pub bg: Option<String>,
+    pub surface: Option<String>,
+    pub text: Option<String>,
+    /// Corner radius of cards, buttons, inputs and pictures.
+    pub radius: Option<f32>,
+    pub dark: bool,
 }
 
 /// No pictures at all.

@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use hq_convert::brand::load_brand_kit;
 use hq_vault::rel_path::{RelPath, owner_only_folder};
 
 /// Where new canvases go when no path is given.
@@ -165,7 +166,32 @@ pub fn is_canvas(text: &str) -> bool {
 pub struct VaultPictures<'a>(pub &'a Path);
 
 impl hq_canvas::Assets for VaultPictures<'_> {
+    fn brand(&self, name: &str) -> Option<hq_canvas::Brand> {
+        let kit = load_brand_kit(self.0, name).ok()?;
+        Some(hq_canvas::Brand {
+            accent: kit.primary_color,
+            others: kit.secondary_colors,
+            bg: kit.canvas.bg,
+            surface: kit.canvas.surface,
+            text: kit.canvas.text,
+            radius: kit.canvas.radius,
+            dark: kit.canvas.theme.as_deref() == Some("dark"),
+        })
+    }
+
     fn read(&self, src: &str) -> Option<Vec<u8>> {
+        if let Some(logo) = src.strip_prefix("brand:") {
+            let (name, shade) = logo.rsplit_once('/')?;
+            // The kit's paths are already held inside the vault by `load_brand_kit`.
+            let kit = load_brand_kit(self.0, name).ok()?;
+            let file = match shade {
+                "dark" => kit.logo_dark.or(kit.logo_light),
+                _ => kit.logo_light.or(kit.logo_dark),
+            }?;
+            let meta = std::fs::metadata(&file).ok()?;
+            return (meta.is_file() && meta.len() <= MAX_PICTURE)
+                .then(|| std::fs::read(file).ok())?;
+        }
         let path = RelPath::parse(src.trim()).ok()?;
         let rel = path.normalized();
         let hidden = rel.split('/').any(|p| p.starts_with(['.', '_']));
