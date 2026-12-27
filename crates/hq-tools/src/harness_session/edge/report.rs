@@ -108,7 +108,7 @@ impl History {
                 "checks" => out.checks = d["text"].as_str().map(str::to_string),
                 "syntax_rejected" => out
                     .repairs
-                    .push("syntax check refused the push, coder repaired it".into()),
+                    .push("syntax check caught a parse error, coder repaired it".into()),
                 "format_fix" => {
                     let files = d["files"].as_array().map_or(0, Vec::len);
                     out.repairs.push(format!(
