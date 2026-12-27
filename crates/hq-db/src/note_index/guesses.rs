@@ -1,4 +1,4 @@
-//! Tags HQ guessed for untagged notes (`sql/284_note_tag_guesses.sql`). They are kept apart
+//! Tags HQ guessed for untagged notes (`sql/285_note_tag_guesses.sql`). They are kept apart
 //! from the note's own `tags` so a guess never passes for what the writer said.
 
 use anyhow::Result;
