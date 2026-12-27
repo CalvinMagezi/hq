@@ -269,3 +269,29 @@ fn the_action_is_listed_by_the_tool() {
         assert!(schema["properties"].get(key).is_some(), "{key}");
     }
 }
+
+#[test]
+fn a_format_checks_section_keeps_blank_and_long_lines_and_other_steps_give_none() {
+    let long = format!("+    let x = \"{}\";", "y".repeat(400));
+    let log = stamped(&[
+        "##[group]Run cargo fmt --all -- --check",
+        "\u{1b}[36;1mcargo fmt --all -- --check\u{1b}[0m",
+        "##[endgroup]",
+        "Diff in /w/src/a.rs:1:",
+        " fn a() {",
+        " ",
+        &long,
+        "##[error]Process completed with exit code 1.",
+    ]);
+    let section = format_section(&log, None).unwrap();
+    assert!(section.contains("\n \n"), "{section}");
+    assert!(section.contains(&long), "not cut");
+    assert_eq!(format_section(&multi_step_log(), Some("Test")), None);
+    let named = stamped(&[
+        "##[group]Run git diff --exit-code",
+        "##[endgroup]",
+        "##[error]Process completed with exit code 1.",
+    ]);
+    assert!(format_section(&named, Some("Check formatting")).is_some());
+    assert!(format_section(&named, Some("Generated files")).is_none());
+}

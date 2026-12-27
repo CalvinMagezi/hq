@@ -1,5 +1,5 @@
 use super::machine::{
-    Ci, CoderDone, CoderRun, Limits, ModelUnavailable, NothingChanged, Publish, Steps,
+    Ci, CoderDone, CoderRun, Limits, ModelUnavailable, NothingChanged, Publish, Pushed, Steps,
     SyntaxRejected,
 };
 use super::*;
@@ -29,6 +29,12 @@ struct Script {
     bases: Mutex<Vec<Option<String>>>,
     /// The coder changes no file, so the publish finds nothing.
     unchanged: bool,
+    /// Where the clone is put, for a run whose files are really written.
+    checkout: Option<PathBuf>,
+    /// What each coder run writes into the checkout, as (path, text).
+    writes: Vec<(String, String)>,
+    /// What the failed format check printed.
+    format_report: String,
 }
 
 fn done(model: &str) -> CoderDone {
@@ -53,7 +59,10 @@ impl Steps for Script {
         self.clones.fetch_add(1, Ordering::SeqCst);
         match &self.clone_error {
             Some(e) => bail!("{e}"),
-            None => Ok(PathBuf::from(format!("/scratch/edge-work/{workspace}/o/r"))),
+            None => Ok(self
+                .checkout
+                .clone()
+                .unwrap_or_else(|| format!("/scratch/edge-work/{workspace}/o/r").into())),
         }
     }
     async fn resume_branch(
@@ -73,6 +82,11 @@ impl Steps for Script {
     }
     async fn code(&self, run: CoderRun) -> Result<CoderDone> {
         let model = run.model.clone().unwrap_or_else(|| "router".into());
+        for (path, text) in &self.writes {
+            let file = run.checkout.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
         self.code_runs.lock().unwrap().push(run);
         if let Some(gate) = &self.gate {
             gate.notified().await;
@@ -104,6 +118,17 @@ impl Steps for Script {
         }
         Ok("https://github.com/example/app/pull/7".into())
     }
+    fn pushed(&self, _workspace: &str) -> Option<Pushed> {
+        let n = self.publishes.load(Ordering::SeqCst);
+        Some(Pushed {
+            commit: Some(format!("{n:040}")),
+            parsed: 1,
+            changed: 1,
+        })
+    }
+    async fn format_report(&self, _repo: &str, _branch: &str) -> Result<String> {
+        Ok(self.format_report.clone())
+    }
     async fn ci(&self, _repo: &str, branch: &str) -> Result<Ci> {
         assert!(!branch.is_empty());
         Ok(self
@@ -129,6 +154,7 @@ fn limits() -> Limits {
         poll: Duration::from_millis(1),
         max_polls: 5,
         max_syntax_fixes: 2,
+        max_format_fixes: 2,
         scope_poll: Duration::from_millis(1),
         scope_max_polls: 400,
     }
@@ -1442,3 +1468,6 @@ fn only_a_branch_named_as_one_is_read_from_the_text() {
     assert_eq!(base(json!({ "base": "default" })).unwrap(), None);
     assert!(base(json!({ "base": "../x" })).is_err());
 }
+
+#[path = "repair_tests.rs"]
+mod repair;
