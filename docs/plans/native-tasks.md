@@ -273,6 +273,11 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
 - **Quiet time.** `quiet_minutes` on `task_claim`, `task_next` and `task_heartbeat` lets one lease
   stay silent for up to 240 minutes (a long build). It only lengthens the usual lease time. The task
   card shows "quiet until", then "gone quiet", then the task is free.
+- **Notes follow the claim.** A note linked to a task another run holds is written only with the
+  version being replaced (`if_hash`, or a block's `hash` for an office edit) or that claim's own
+  `lease`, and the holder gets one line on the task per writer per hour, naming no path. A write tool
+  given a `lease` links the note to that task. When the note's open task has no holder, the reply
+  says so. The owner is never asked.
 - **Attribution is per task.** A lease names who is acting on any task, but an event is recorded
   under the lease (`work_session_id`) only on the lease's own task.
 - **`tasks.require_lease`** is `off`, `warn` or `enforce` (default). It covers every agent that

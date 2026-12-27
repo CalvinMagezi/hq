@@ -1,0 +1,1 @@
+A note linked to a task another agent holds is no longer written blind: the writer has to read it first, and the holder gets a line on the task. Vault and office write tools take the claim (`lease`), and say when a note's task has no holder.
