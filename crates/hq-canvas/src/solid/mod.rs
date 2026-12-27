@@ -311,9 +311,9 @@ fn holes(el: &Element, outline: &[Flat]) -> Result<(Vec<Flat>, Vec<Vec<Flat>>), 
         let all = outline.iter().map(i);
         all.fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)))
     };
-    let ((l, r), (b, t)) = (span(|p| p.0), span(|p| p.1));
+    let ((left, right), (bottom, top)) = (span(|p| p.0), span(|p| p.1));
     // Only the rounding of the numbers as written is forgiven, which grows with their size.
-    let far_out = l.abs().max(r.abs()).max(b.abs()).max(t.abs());
+    let far_out = left.abs().max(right.abs()).max(bottom.abs()).max(top.abs());
     let slack = far_out * f32::EPSILON * 4.0;
     if !written.is_empty() {
         outline = level_points_dropped(&outline, slack);
@@ -358,7 +358,7 @@ fn holes(el: &Element, outline: &[Flat]) -> Result<(Vec<Flat>, Vec<Vec<Flat>>), 
             || sides_meet(&around, &outline)
         {
             let message = format!(
-                "the hole at {x},{y} is not inside the face, which runs {l} to {r} and {b} to {t}; leave an edge, or for a door give x,y,w,h reaching the bottom"
+                "the hole at {x},{y} is not inside the face, which runs {left} to {right} and {bottom} to {top}; leave an edge, or for a door give x,y,w,h reaching the bottom"
             );
             return Err(wrong(el, message));
         }

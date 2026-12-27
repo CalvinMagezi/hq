@@ -862,3 +862,13 @@ fn what_stands_beside_a_stood_part_finds_the_floor_itself() {
     assert!((low(&s, "table") - low(&s, "sofa")).abs() < 0.01);
     assert!((low(&s, "lamp") - low(&s, "sofa")).abs() < 0.01);
 }
+
+#[test]
+fn a_refused_hole_is_told_the_size_of_the_face() {
+    let e = parse(r#"<model><part w="380" h="180" d="20" holes="190,90,120,30"/></model>"#)
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("runs -190 to 190 and -90 to 90"),
+        "{e}"
+    );
+}
