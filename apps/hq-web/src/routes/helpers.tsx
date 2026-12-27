@@ -272,7 +272,7 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
   return (
     <>
       <div className="a-pane-head a-head-cq">
-        <h2 className="a-h3">{tn('helpers_count', shown)}</h2>
+        <h2 className="a-h3">{shown > 0 ? tn('helpers_count', shown) : t('place_helpers')}</h2>
         <button
           type="button"
           disabled={away !== null}

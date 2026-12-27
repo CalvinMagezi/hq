@@ -534,7 +534,6 @@ export const en = {
   search_kbd: "Ctrl K",
   search_tagged: "Tagged {tags}",
   balance_aria: "{balance}. Open Spending",
-  fact_active: "{n} active",
   fact_working: "{n} working",
   more_menu: "Search, Spending and Settings",
   more_spending: "Spending · {balance}",

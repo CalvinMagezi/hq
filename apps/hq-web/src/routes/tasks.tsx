@@ -809,7 +809,8 @@ function TasksPage() {
     <div className="a-tabs fit" role="tablist" aria-label={t('place_tasks')}>
       {TABS.map((id) => (
         <button key={id} type="button" role="tab" aria-selected={tab === id} className="a-tab" onClick={() => setTab(id)}>
-          {t(`tasks_tab_${id}` as const)} {counted && <em>{tabCounts[id]}</em>}
+          {/* Only what is due today is counted: a total of everything open is a backlog, not news. */}
+          {t(`tasks_tab_${id}` as const)} {id === 'today' && counted && tabCounts[id] > 0 && <em>{tabCounts[id]}</em>}
         </button>
       ))}
     </div>

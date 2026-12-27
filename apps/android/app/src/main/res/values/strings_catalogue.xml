@@ -1218,7 +1218,6 @@
     <string name="search_kbd">Ctrl K</string>
     <string name="search_tagged">Tagged %1$s</string>
     <string name="balance_aria">%1$s. Open Spending</string>
-    <string name="fact_active">%1$s active</string>
     <string name="fact_working">%1$s working</string>
     <string name="more_menu">Search, Spending and Settings</string>
     <string name="more_spending">Spending · %1$s</string>

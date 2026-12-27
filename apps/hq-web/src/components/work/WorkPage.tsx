@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ArrowRight, GitBranch } from 'lucide-react'
+import { ArrowRight, ChevronRight } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { useHQStore } from '~/store/hqStore'
 import { useWS } from '~/context/WebSocketContext'
@@ -50,7 +50,7 @@ export function WorkPage({ job }: { job?: string }) {
           <b className="a-body-sm-b">{t('place_topics')}</b>
           {newAnswers > 0 ? <span className="a-cap a-ok-t">{tn('work_topics_new', newAnswers)}</span> : <span className="a-cap a-muted">{t('work_topics_sub')}</span>}
         </span>
-        <GitBranch className="a-ic sm" aria-hidden="true" />
+        <ChevronRight className="a-ic sm" aria-hidden="true" />
       </Link>
     </div>
   )

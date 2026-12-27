@@ -239,7 +239,8 @@ impl AskSpec {
             too_long("question", MAX_QUESTION_CHARS, &question)?;
             let header = match text_of(raw, "header") {
                 Some(h) => one_line(h),
-                None => question.chars().take(MAX_HEADER_CHARS).collect(),
+                // No header is better than the question's first letters cut off mid-word.
+                None => String::new(),
             };
             too_long("header", MAX_HEADER_CHARS, &header)?;
             let multi = raw.get("multi").and_then(Value::as_bool).unwrap_or(false);
@@ -623,6 +624,13 @@ mod tests {
         assert_eq!(spec.questions[0].options.len(), 3);
         assert!(spec.questions[0].options[0].recommended);
         assert!(spec.default_after.is_none());
+    }
+
+    #[test]
+    fn a_question_without_a_header_gets_none_instead_of_its_cut_off_start() {
+        let mut a = args();
+        a["questions"][0].as_object_mut().unwrap().remove("header");
+        assert_eq!(AskSpec::parse(&a).unwrap().questions[0].header, "");
     }
 
     #[test]
