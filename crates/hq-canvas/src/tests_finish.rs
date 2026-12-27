@@ -160,3 +160,35 @@ fn a_wrapping_row_on_a_board_with_no_size_wraps_at_a_width_a_phone_reads() {
     assert_eq!(laid.findings, [], "{:#?}", laid.findings);
     assert_eq!(laid.boards[0].w, 640.0);
 }
+
+#[test]
+fn a_long_link_turns_between_ranks_and_not_through_a_neighbours_words() {
+    let laid = laid(
+        r#"<flow>
+             <step id="a" label="Hub"/><step id="m" label="Model provider"/>
+             <step id="b" label="Mac helper"/><step id="c" label="Vault"/>
+             <link from="a" to="m"/><link from="a" to="b" label="runs"/><link from="a" to="c"/>
+             <link from="b" to="c"/>
+           </flow>"#,
+    );
+    let board = &laid.boards[0];
+    let (x, baseline) = written(board, "runs")[0];
+    let middle = baseline - 4.7;
+    for shape in &board.scene.shapes {
+        let Shape::Path(d, _) = shape else { continue };
+        if d.ends_with('Z') {
+            continue; // an arrowhead
+        }
+        let numbers: Vec<f32> = d.split(' ').filter_map(|n| n.parse().ok()).collect();
+        let points: Vec<&[f32]> = numbers.chunks_exact(2).collect();
+        for run in points.windows(2) {
+            let (from, to) = (run[0], run[1]);
+            let level = (from[1] - to[1]).abs() < 0.1;
+            let across = from[0].min(to[0]) < x && x < from[0].max(to[0]);
+            assert!(
+                !(level && across && (from[1] - middle).abs() < 10.0),
+                "a line runs through the words: {d}"
+            );
+        }
+    }
+}

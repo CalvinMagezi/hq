@@ -240,6 +240,11 @@ fn draw(el: &Element, theme: &Theme, findings: &mut Vec<Finding>, across: bool) 
         let tall = row.iter().map(|&i| long[i]).fold(0.0, f32::max);
         for &i in row {
             y[i] = top + tall / 2.0;
+            // A long link's stand-in is as long as its rank, so the link turns in the gaps
+            // between ranks with the others and never beside a step or through its words.
+            if i >= n {
+                long[i] = tall;
+            }
         }
         top += tall + gap;
     }
