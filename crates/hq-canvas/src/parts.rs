@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::edit::names_another;
 use crate::model::{Element, Kind};
 use crate::parse::{normalize, parse, tidy};
 use crate::{CanvasError, Edit, apply};
@@ -179,11 +180,8 @@ fn rename(
     let canvas = parse(&pinned)?;
     let mut all = Vec::new();
     canvas.root.walk(&mut all);
-    for link in all
-        .iter()
-        .filter(|e| matches!(e.kind, Kind::Link | Kind::Message))
-    {
-        let attrs: Vec<(String, Option<String>)> = ["from", "to"]
+    for link in &all {
+        let attrs: Vec<(String, Option<String>)> = names_another(link.kind)
             .iter()
             .filter_map(|end| {
                 let new = to.get(link.attr(end)?)?;

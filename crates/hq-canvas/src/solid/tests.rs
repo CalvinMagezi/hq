@@ -697,3 +697,88 @@ fn a_hole_far_outside_a_huge_outline_is_refused() {
     let written = r#"<model><part shape="extrude" points="-50000,-50000 50000,-49999 0,50000" d="10" holes="16965.501953125,16070.8388671875,1,1"/></model>"#;
     assert!(parse(written).is_err());
 }
+
+#[test]
+fn a_part_goes_on_any_part_named_before_it() {
+    let s = solid(
+        r#"<model><part id="top" w="800" h="30" d="600">
+             <part id="leg" w="40" h="700" d="40" side="bottom" align="left front" mirror="xz"/>
+             <part id="seat" w="300" h="40" d="300" side="left" gap="100" align="floor">
+               <part id="stem" w="40" h="400" d="40" side="bottom"/>
+             </part>
+           </part>
+           <part id="cushion" w="280" h="50" d="280" on="seat"/></model>"#,
+    );
+    let high = |id: &str| low(&s, id);
+    // It sits on the seat where the seat ended up, not where it was before standing on the floor.
+    assert!((high("cushion") - high("seat") - 40.0).abs() < 0.01);
+    assert!(floating(&s).is_empty());
+}
+
+#[test]
+fn on_has_to_name_a_part_already_written() {
+    for written in [
+        r#"<model><part id="a" w="4" h="4" d="4"><part id="b" w="4" h="4" d="4" on="later"/><part id="later" w="4" h="4" d="4"/></part></model>"#,
+        r#"<model><part id="a" w="4" h="4" d="4"><part id="b" w="4" h="4" d="4" on="b"/></part></model>"#,
+        r#"<model><part id="a" w="4" h="4" d="4" on="a"/></model>"#,
+    ] {
+        assert!(parse(written).is_err(), "{written}");
+    }
+}
+
+#[test]
+fn a_copy_stays_on_the_copy_of_what_it_was_on() {
+    let written = r#"<model><part id="base" w="80" h="4" d="60"><part id="post" w="4" h="40" d="4"><part id="cap" w="8" h="2" d="8" on="post"/></part></part></model>"#;
+    let copied = crate::edit::apply(
+        written,
+        &[crate::edit::Edit::Copy {
+            id: "post".into(),
+            place: None,
+        }],
+    )
+    .unwrap();
+    assert!(copied.contains(r#"on="post-2""#), "{copied}");
+}
+
+#[test]
+fn a_door_is_cut_out_of_the_foot_of_a_wall() {
+    let wall = solid(
+        r#"<model><part w="4000" h="2800" d="200" holes="-1000,-350,900,2100 800,200,900,900"/></model>"#,
+    );
+    let points: Vec<_> = wall.pieces[0].triangles.iter().flatten().collect();
+    // Nothing is left across the doorway at floor level.
+    let across = wall.pieces[0].triangles.iter().filter(|t| {
+        t.iter().all(|p| p[1].abs() < 0.1)
+            && t.iter().any(|p| p[0] < -1000.0)
+            && t.iter().any(|p| p[0] > -1000.0)
+    });
+    assert_eq!(across.count(), 0);
+    assert!(
+        points
+            .iter()
+            .any(|p| (p[0] + 1450.0).abs() < 0.1 && p[1].abs() < 0.1)
+    );
+    assert!(
+        points
+            .iter()
+            .any(|p| (p[0] + 550.0).abs() < 0.1 && (p[1] - 2100.0).abs() < 0.1)
+    );
+    // Two doors, a notched outline and a tray with a lip cut all draw.
+    solid(
+        r#"<model><part w="4000" h="2800" d="200" holes="-1000,-350,900,2100 1000,-350,900,2100"/></model>"#,
+    );
+    solid(
+        r#"<model><part shape="extrude" points="0,0 400,0 400,300 0,300" d="10" holes="200,300,100,100"/></model>"#,
+    );
+    solid(r#"<model><part w="400" h="10" d="300" holes="0,150,100,80"/></model>"#);
+    for refused in [
+        "0,0,900,2800",
+        "-2000,-350,900,2100",
+        "0,-1400,500",
+        "0,-350,900,2100 200,-350,900,2100",
+    ] {
+        let written =
+            format!(r#"<model><part w="4000" h="2800" d="200" holes="{refused}"/></model>"#);
+        assert!(parse(&written).is_err(), "{refused}");
+    }
+}

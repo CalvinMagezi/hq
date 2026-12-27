@@ -7,7 +7,7 @@ mod raster;
 mod shapes;
 mod sheet;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::CanvasError;
@@ -254,15 +254,68 @@ fn sides_meet(one: &[Flat], other: &[Flat]) -> bool {
     })
 }
 
-/// The holes written as `holes="x,y,dia"` (round) or `"x,y,w,h"` (square cornered), each inside
-/// the outline and apart from the rest.
-fn holes(el: &Element, outline: &[Flat]) -> Result<Vec<Vec<Flat>>, CanvasError> {
+/// Cuts a square-cornered hole that reaches a level edge out of the outline itself, as a door at
+/// the foot of a wall is. False if it does not reach one, or something else is in the way.
+fn notch(outline: &mut Vec<Flat>, (left, right): Flat, (low, high): Flat, slack: f32) -> bool {
+    let n = outline.len();
+    let side = |i: usize| [outline[i], outline[(i + 1) % n]];
+    let found = (0..n).find_map(|i| {
+        let [p, q] = side(i);
+        let level = (p.1 - q.1).abs() <= slack && p.0.min(q.0) < left && right < p.0.max(q.0);
+        if !level || low > p.1 + slack || high < p.1 - slack {
+            return None;
+        }
+        // The end of the hole that lies within the face.
+        let far = [high, low].into_iter().find(|&far| {
+            (far - p.1).abs() > slack
+                && inside_outline(outline, (left, far))
+                && inside_outline(outline, (right, far))
+        })?;
+        Some((i, p.1, far, p.0 < q.0))
+    });
+    let Some((i, edge, far, rightwards)) = found else {
+        return false;
+    };
+    let cut = [(left, edge), (left, far), (right, far), (right, edge)];
+    let blocked = (0..n)
+        .filter(|&j| j != i)
+        .any(|j| sides_meet(&cut, &side(j)) || inside_outline(&cut, outline[j]));
+    if blocked {
+        return false;
+    }
+    let mut corners = cut.to_vec();
+    if !rightwards {
+        corners.reverse();
+    }
+    outline.splice(i + 1..i + 1, corners);
+    true
+}
+
+/// The outline with its notches cut, and the holes inside it: `holes="x,y,dia"` (round) or
+/// `"x,y,w,h"` (square cornered), apart from each other.
+fn holes(el: &Element, outline: &[Flat]) -> Result<(Vec<Flat>, Vec<Vec<Flat>>), CanvasError> {
     let written = points(el, "holes", "a hole like x,y,dia or x,y,w,h")?;
     if written.len() > MAX_HOLES {
         return Err(wrong(el, "has more than 64 `holes`"));
     }
+    let mut outline = outline.to_vec();
+    let reach = outline
+        .iter()
+        .fold(0.0_f32, |most, p| most.max(p.0.abs()).max(p.1.abs()));
+    let slack = reach * 1e-4;
+    // Notches first, so that the other holes are checked against the face as it ends up.
+    let inner: Vec<&Vec<f32>> = written
+        .iter()
+        .filter(|hole| match hole[..] {
+            [x, y, w, h] if w > 0.0 && h > 0.0 => {
+                let (a, b) = (w / 2.0, h / 2.0);
+                !notch(&mut outline, (x - a, x + a), (y - b, y + b), slack)
+            }
+            _ => true,
+        })
+        .collect();
     let mut out: Vec<Vec<Flat>> = Vec::new();
-    for hole in &written {
+    for hole in inner {
         let (x, y, w, h) = match hole[..] {
             [x, y, dia] => (x, y, dia, dia),
             [x, y, w, h] => (x, y, w, h),
@@ -286,8 +339,8 @@ fn holes(el: &Element, outline: &[Flat]) -> Result<Vec<Vec<Flat>>, CanvasError> 
         };
         if w <= 0.0
             || h <= 0.0
-            || !inside_outline(outline, around[0])
-            || sides_meet(&around, outline)
+            || !inside_outline(&outline, around[0])
+            || sides_meet(&around, &outline)
         {
             let span = |i: fn(&Flat) -> f32| {
                 let all = outline.iter().map(i);
@@ -295,7 +348,7 @@ fn holes(el: &Element, outline: &[Flat]) -> Result<Vec<Vec<Flat>>, CanvasError> 
             };
             let ((l, r), (b, t)) = (span(|p| p.0), span(|p| p.1));
             let message = format!(
-                "the hole at {x},{y} is not inside the face, which runs {l} to {r} and {b} to {t}; leave an edge"
+                "the hole at {x},{y} is not inside the face, which runs {l} to {r} and {b} to {t}; leave an edge, or for a door give x,y,w,h reaching the bottom"
             );
             return Err(wrong(el, message));
         }
@@ -308,7 +361,7 @@ fn holes(el: &Element, outline: &[Flat]) -> Result<Vec<Vec<Flat>>, CanvasError> 
         }
         out.push(around);
     }
-    Ok(out)
+    Ok((outline, out))
 }
 
 /// A box with holes from the front, or through a flat board's face, so that a shelf or a grate is holed from above and
@@ -325,8 +378,9 @@ fn holed_box(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
     let (u, v) = [(2, 1), (0, 2), (0, 1)][thin];
     let (a, b) = (size[u] / 2.0, size[v] / 2.0);
     let face = [(-a, -b), (a, -b), (a, b), (-a, b)];
-    let mut triangles = extrude(&face, &holes(el, &face)?, size[thin])
-        .ok_or_else(|| wrong(el, "cannot be drawn"))?;
+    let (face, inner) = holes(el, &face)?;
+    let mut triangles =
+        extrude(&face, &inner, size[thin]).ok_or_else(|| wrong(el, "cannot be drawn"))?;
     for p in triangles.iter_mut().flatten() {
         let [x, y, z] = *p;
         *p = match thin {
@@ -438,7 +492,8 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
             if round.first() == round.last() {
                 round.pop();
             }
-            extrude(&round, &holes(el, &round)?, size(el, "d")?)
+            let (round, inner) = holes(el, &round)?;
+            extrude(&round, &inner, size(el, "d")?)
                 .ok_or_else(|| wrong(el, "`points` must go round the outline without crossing"))?
         }
         other => {
@@ -611,10 +666,34 @@ fn bounds(pieces: &[Piece]) -> Bounds {
         .fold(Bounds::EMPTY, |b, p| b.join(Bounds::of(&p.triangles)))
 }
 
-/// A part with everything attached to it, placed against `host`.
-fn part(el: &Element, host: Option<&Bounds>) -> Result<Vec<Piece>, CanvasError> {
+/// Where a part that some `on` asks for ended up, and whether it stands on the floor. `None` until
+/// it is built.
+type Named<'a> = HashMap<&'a str, Option<(Bounds, Option<(usize, bool)>)>>;
+
+fn record(named: &mut Named, group: &[Piece]) {
+    let mut done = HashSet::new();
+    for piece in group {
+        // Of the copies of a part, the first is the one `on` means.
+        if let Some(slot) = named.get_mut(piece.id.as_str())
+            && done.insert(&piece.id)
+        {
+            *slot = Some((Bounds::of(&piece.triangles), piece.stands));
+        }
+    }
+}
+
+/// A part with everything attached to it, placed against `host`, or against the part it is `on`.
+fn part(el: &Element, host: Option<&Bounds>, named: &mut Named) -> Result<Vec<Piece>, CanvasError> {
     let mut triangles = shape(el)?;
     let own = Bounds::of(&triangles);
+    let on = match el.attr("on") {
+        Some(name) => Some(named.get(name).copied().flatten().ok_or_else(|| {
+            let message = format!("`on` names `{name}`, which is no part written before this one");
+            wrong(el, message)
+        })?),
+        None => None,
+    };
+    let host = on.as_ref().map(|on| &on.0).or(host);
     // The first part stands on the floor in the middle.
     let by = match host {
         Some(host) => placement(el, &own, host)?,
@@ -635,24 +714,31 @@ fn part(el: &Element, host: Option<&Bounds>) -> Result<Vec<Piece>, CanvasError> 
         triangles,
         normals: OnceLock::new(),
     }];
+    record(named, &group);
     for child in &el.children {
-        group.extend(part(child, Some(&placed))?);
+        group.extend(part(child, Some(&placed), named)?);
         let total: usize = group.iter().map(|p| p.triangles.len()).sum();
         if total > MAX_TRIANGLES {
             return Err(wrong(el, "has too much detail; split the model"));
         }
     }
     let Some(host) = host else {
+        record(named, &group);
         return Ok(group);
     };
     let mut group = copies(el, group, host)?;
+    // What is put on something that stands on the floor goes down with it.
+    let mut stands = on.and_then(|on| on.1);
     if aligned(el).any(|word| word == "floor") {
-        // The outermost such part wins, so what stands on it is not pulled off it.
-        let under = el.attr("side") == Some("bottom");
+        stands = Some((el.span.start, el.attr("side") == Some("bottom")));
+    }
+    // The outermost such part wins, so what stands on it is not pulled off it.
+    if stands.is_some() {
         for piece in &mut group {
-            piece.stands = Some((el.span.start, under));
+            piece.stands = stands;
         }
     }
+    record(named, &group);
     Ok(group)
 }
 
@@ -689,15 +775,21 @@ pub(crate) fn build(el: &Element) -> Result<Solid, CanvasError> {
     let mut base: Option<Bounds> = None;
     if let Some(first) = el.children.first() {
         let placing = [
-            "side", "align", "gap", "inset", "offset", "mirror", "repeat", "ring",
+            "side", "align", "gap", "inset", "offset", "mirror", "repeat", "ring", "on",
         ];
         if let Some(name) = placing.iter().find(|name| first.attr(name).is_some()) {
             let message = format!("the first part stands on the floor, so it takes no `{name}`");
             return Err(wrong(first, message));
         }
     }
+    let mut all = Vec::new();
+    el.walk(&mut all);
+    let mut named: Named = all
+        .iter()
+        .filter_map(|e| Some((e.attr("on")?, None)))
+        .collect();
     for child in &el.children {
-        let group = part(child, base.as_ref())?;
+        let group = part(child, base.as_ref(), &mut named)?;
         base = base.or_else(|| group.first().map(|p| Bounds::of(&p.triangles)));
         pieces.extend(group);
         let total: usize = pieces.iter().map(|p| p.triangles.len()).sum();
