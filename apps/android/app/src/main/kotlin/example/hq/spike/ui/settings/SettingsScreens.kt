@@ -5,6 +5,7 @@ import example.hq.spike.ui.shell.AttentionOrInline
 import example.hq.spike.ui.shell.SnackbarRow
 import example.hq.spike.ui.shell.rememberAttentionKey
 import example.hq.spike.R
+import example.hq.spike.ui.firstrun.ChatgptPanel
 import example.hq.spike.ui.firstrun.CopilotPanel
 import example.hq.spike.ui.firstrun.CopilotWords
 import example.hq.spike.ui.firstrun.FirstRunWords
@@ -715,6 +716,7 @@ private fun HelperPolicy(current: SettingsWords.HelperPolicy?) {
 @Composable
 private fun ModelPickRow(actions: SettingsActions, current: String? = null) {
     var connecting by remember { mutableStateOf(false) }
+    var chatgpt by remember { mutableStateOf(false) }
     Group(spaced = true) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = actions.onModelOpen).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -729,10 +731,28 @@ private fun ModelPickRow(actions: SettingsActions, current: String? = null) {
             Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
         }
         Divider()
+        // The owner's ChatGPT plan: the same panel as first run.
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { chatgpt = true }.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.chatgpt_title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
+            Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+        }
+        Divider()
         // A GitHub Copilot seat, personal or an organization's, connected in a few taps: the same panel as first run.
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { connecting = true }.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(CopilotWords.ENTRY, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
             Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+        }
+    }
+    if (chatgpt) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { chatgpt = false }) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Mts.Surface000).verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(stringResource(R.string.chatgpt_title), style = HqType.BodyBold, color = Mts.Ink)
+                Text(stringResource(R.string.chatgpt_line), style = HqType.BodySm, color = Mts.InkMuted)
+                ChatgptPanel(onDone = { chatgpt = false }, onBack = { chatgpt = false })
+            }
         }
     }
     if (connecting) {

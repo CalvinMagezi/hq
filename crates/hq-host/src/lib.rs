@@ -38,11 +38,18 @@ mod browser;
 #[cfg(unix)]
 mod chrome_install;
 #[cfg(unix)]
+mod chrome_profiles;
+#[cfg(unix)]
+pub use chrome_profiles::{
+    ChromeProfile, ProfileExtension, chrome_profiles, default_user_data_dir,
+};
+#[cfg(unix)]
 mod meet_journal;
 #[cfg(unix)]
 pub use chrome_install::{
     InstallPlan, InstallReport, default_hosts_dir, embedded_version as chrome_extension_version,
-    install as install_chrome_host, refresh_extension as refresh_chrome_extension,
+    extension_id as chrome_extension_id, install as install_chrome_host,
+    refresh_extension as refresh_chrome_extension,
 };
 #[cfg(unix)]
 mod claude_trust;
@@ -240,6 +247,9 @@ pub use host::{
 /// See [`hq_screen::hold_reachable`].
 #[cfg(unix)]
 pub use hq_screen::hold_reachable as hold_screen_reachable;
+/// See [`hq_screen::serve_windows_link`] and [`hq_screen::ensure_link_file`].
+#[cfg(unix)]
+pub use hq_screen::{ensure_link_file, serve_windows_link};
 #[cfg(unix)]
 pub use keys::encode_key;
 #[cfg(unix)]

@@ -728,12 +728,19 @@ fn act_reply(mut r: Value) -> Value {
     r
 }
 
+/// Said with the connected profiles, which are not all of Chrome's.
+const OTHER_PROFILES_NOTE: &str = "These are only the profiles that have HQ's extension and are open. To see every profile on that computer and which lack it, host_run argv [\"hq\",\"chrome\",\"profiles\"] with full_access: true. Only the owner can add it to a profile: chrome://extensions, Developer mode on, Load unpacked, ~/.hq/chrome-extension. All profiles stay connected at once; each one's label is the name set in the extension's popup.";
+
 fn shape(action: &str, mut r: Value) -> Value {
     // Only the screenshot names a picture file: nothing the browser sent may.
     if let Some(map) = r.as_object_mut() {
         map.remove(hq_tool_api::pictures::KEY);
     }
     match action {
+        "profiles" => {
+            r["note"] = json!(OTHER_PROFILES_NOTE);
+            r
+        }
         "tabs" => tabs_reply(&r),
         "look" | "changes" => page_reply(&r),
         "wait" => wait_reply(&r),

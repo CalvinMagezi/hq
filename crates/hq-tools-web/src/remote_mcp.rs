@@ -190,6 +190,10 @@ impl RemoteMcpClient {
             }
         }
         let name = &self.server.name;
+        let hint = match (&work, &done) {
+            (Work::Call(tool, _), Err(Fault::Said { .. })) => self.takes(tool),
+            _ => String::new(),
+        };
         done.map_err(|e| match e {
             Fault::SignIn { .. } => anyhow::anyhow!(
                 "{name} wants a sign-in. The owner connects it in Settings, Lockbox, Connect a tool."
@@ -203,7 +207,7 @@ impl RemoteMcpClient {
                      Settings, Lockbox, and {name} then asks them for more ({needs})."
                 )
             }
-            e => anyhow::anyhow!("{name} MCP server: {e}"),
+            e => anyhow::anyhow!("{name} MCP server: {e}{hint}"),
         })
     }
 
@@ -212,6 +216,12 @@ impl RemoteMcpClient {
         let tools = tools.as_array().cloned().unwrap_or_default();
         record_tool_list(&self.server.name, &tools);
         Ok(tools)
+    }
+
+    /// The schema of `tool` on its own line, to follow an error; nothing when it is not known.
+    fn takes(&self, tool: &str) -> String {
+        wire::takes(&self.server.name, &self.server.url, tool)
+            .map_or_else(String::new, |t| format!("\n{t}"))
     }
 
     /// Text blocks are joined and parsed as JSON when possible; an image
@@ -257,14 +267,18 @@ impl RemoteMcpClient {
         }
         if result["isError"].as_bool().unwrap_or(false) {
             anyhow::bail!(
-                "{} tool {tool} returned an error: {out}{}",
+                "{} tool {tool} returned an error: {out}{}{}",
                 self.server.name,
-                hint()
+                hint(),
+                self.takes(tool)
             );
         }
         Ok(out)
     }
 }
+
+/// A listing this short is returned whole, whatever the query.
+const WHOLE_LISTING: usize = 20;
 
 /// Shared by every remote server's tools so one tool-policy entry covers them all.
 pub const REMOTE_MCP_CATEGORY: &str = "remote_mcp";
@@ -391,11 +405,19 @@ impl HqTool for RemoteMcpTool {
         Some(BEHAVIORAL_PROMPT)
     }
 
+    /// Also turns down a name the server did not list, so the owner is never asked to approve a
+    /// call that cannot run. No request is made: a listing HQ does not have refuses nothing.
     async fn validate(&self, args: &Value) -> ValidationResult {
         if self.discover {
             return ValidationResult::ok();
         }
-        ValidationResult::of(remote_tool(args))
+        ValidationResult::of(remote_tool(args).and_then(|tool| {
+            let server = &self.client.server;
+            match wire::not_listed(&server.name, &server.url, tool) {
+                Some(why) => Err(anyhow::anyhow!(why)),
+                None => Ok(()),
+            }
+        }))
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
@@ -409,23 +431,36 @@ impl HqTool for RemoteMcpTool {
 
         let asked = self.client.asked(&args, Access::Read).await?;
         let tools = self.client.list(asked, &self.client.what(&args)).await?;
-        let Some(q) = args
-            .get("query")
-            .and_then(|v| v.as_str())
-            .map(str::to_lowercase)
-        else {
-            return Ok(json!({ "tools": tools }));
-        };
-        let filtered: Vec<Value> = tools
-            .into_iter()
-            .filter(|t| {
-                let name = t["name"].as_str().unwrap_or_default().to_lowercase();
-                let desc = t["description"].as_str().unwrap_or_default().to_lowercase();
-                name.contains(&q) || desc.contains(&q)
-            })
-            .collect();
-        Ok(json!({ "tools": filtered }))
+        Ok(matching(tools, args.get("query").and_then(Value::as_str)))
     }
+}
+
+/// The listing cut down to `query`: every word of it, in a tool's name or description. A short
+/// listing is given whole, because a filter there only hides the tool that was wanted.
+fn matching(tools: Vec<Value>, query: Option<&str>) -> Value {
+    let words: Vec<String> = query
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() || tools.len() <= WHOLE_LISTING {
+        return json!({ "tools": tools });
+    }
+    let (found, rest): (Vec<Value>, Vec<Value>) = tools.into_iter().partition(|t| {
+        let name = t["name"].as_str().unwrap_or_default();
+        let desc = t["description"].as_str().unwrap_or_default();
+        let text = format!("{name} {desc}").to_lowercase();
+        words.iter().all(|w| text.contains(w))
+    });
+    if !found.is_empty() {
+        return json!({ "tools": found });
+    }
+    let names: Vec<&str> = rest.iter().filter_map(|t| t["name"].as_str()).collect();
+    json!({
+        "tools": [],
+        "note": "Nothing matched the query. These are the server's tools.",
+        "names": names,
+    })
 }
 
 fn remote_tool(args: &Value) -> Result<&str> {
@@ -571,6 +606,78 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out["ok"], true);
+    }
+
+    #[test]
+    fn a_short_listing_is_never_filtered_and_a_long_one_matches_every_word() {
+        let tool = |name: &str| json!({"name": name, "description": "Does a thing"});
+        let short = vec![tool("list_tools"), tool("execute_tool")];
+        assert_eq!(
+            matching(short, Some("send email"))["tools"][1]["name"],
+            "execute_tool"
+        );
+
+        let mut long: Vec<Value> = (0..WHOLE_LISTING).map(|i| tool(&format!("t{i}"))).collect();
+        long.push(tool("mail_send"));
+        let found = matching(long.clone(), Some("send mail"));
+        assert_eq!(found["tools"].as_array().map(Vec::len), Some(1));
+        assert_eq!(found["tools"][0]["name"], "mail_send");
+        let none = matching(long, Some("calendar"));
+        assert_eq!(none["tools"], json!([]));
+        assert_eq!(
+            none["names"].as_array().map(Vec::len),
+            Some(WHOLE_LISTING + 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_call_says_what_the_tool_takes_and_an_unlisted_one_is_not_put_to_the_owner() {
+        use wiremock::matchers::{body_partial_json, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let listed = json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": [
+            {"name": "features", "inputSchema": {"type": "object", "properties": {
+                "query_params": {"type": "object", "properties": {"service_name": {"type": "string"}}}
+            }}}
+        ]}});
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({"method": "tools/list"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(listed))
+            .mount(&server)
+            .await;
+        let refused = json!({"jsonrpc": "2.0", "id": 1, "result": {
+            "isError": true,
+            "content": [{"type": "text", "text": "service_name is required"}]
+        }});
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({"method": "tools/call"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(refused))
+            .mount(&server)
+            .await;
+
+        let mut config = server_at(server.uri());
+        config.name = "hinted".into();
+        let pair = create_remote_mcp_tools(&[config], RemoteMcpAsk::Writes, None);
+        // Nothing listed yet, so nothing is turned down.
+        let call = json!({"tool": "send_mail"});
+        assert_eq!(pair[1].validate(&call).await, ValidationResult::ok());
+
+        pair[0].execute(json!({})).await.unwrap();
+        let ValidationResult::Err { message, .. } = pair[1].validate(&call).await else {
+            panic!("a name the server did not list is turned down before any card");
+        };
+        assert!(message.contains("It lists: features."), "{message}");
+
+        let err = pair[1]
+            .execute(json!({"tool": "features", "args": {}}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("service_name is required"), "{err}");
+        assert!(
+            err.contains("features takes:") && err.contains("query_params"),
+            "{err}"
+        );
     }
 
     fn listing(server: &str, tools: Value) {

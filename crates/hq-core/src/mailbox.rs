@@ -105,11 +105,15 @@ fn message_files_in(mailbox_dir: &Path) -> Result<Vec<PathBuf>> {
 /// Messages are deleted after reading. Returns empty vec if no messages.
 pub fn receive_messages(vault_path: &Path, harness_id: &str) -> Result<Vec<MailboxMessage>> {
     let mut messages = Vec::new();
+    if message_files(vault_path, harness_id)?.is_empty() {
+        return Ok(messages);
+    }
+    let _turn = readers_turn(&vault_path.join(MAILBOX_DIR).join(harness_id));
     for path in message_files(vault_path, harness_id)? {
         match std::fs::read_to_string(&path) {
             Ok(content) => match serde_json::from_str::<MailboxMessage>(&content) {
-                // Whoever deletes the file has the message. One that is gone was taken by another
-                // process, and one that cannot be deleted would come back on every look.
+                // Readers take turns (`readers_turn`), so what is here is nobody else's. One that
+                // cannot be deleted would come back on every look, so it is not handed out.
                 Ok(msg) => match std::fs::remove_file(&path) {
                     Ok(()) => messages.push(msg),
                     Err(e) => {
@@ -127,6 +131,16 @@ pub fn receive_messages(vault_path: &Path, harness_id: &str) -> Result<Vec<Mailb
     }
 
     Ok(messages)
+}
+
+/// Holds off every other reader of this mailbox until dropped. Deleting or renaming the file is
+/// not enough to claim a message: on macOS two calls on one file at the same moment can both
+/// report success, and the message is then handled twice.
+fn readers_turn(mailbox_dir: &Path) -> Option<std::fs::File> {
+    crate::fs_lock::lock_exclusive(
+        &mailbox_dir.join(".readers.lock"),
+        crate::fs_lock::LOCK_WAIT,
+    )
 }
 
 /// Subdirectory holding the messages a worker has taken and not finished ([`take_each`]).
@@ -172,7 +186,9 @@ pub fn take_each(
     if !files.is_empty() {
         std::fs::create_dir_all(&taken_dir)?;
     }
+    let mailbox_dir = vault_path.join(MAILBOX_DIR).join(harness_id);
     Ok(files.into_iter().filter_map(move |home| {
+        let _turn = readers_turn(&mailbox_dir);
         let message = match std::fs::read_to_string(&home)
             .map_err(anyhow::Error::from)
             .and_then(|text| Ok(serde_json::from_str::<MailboxMessage>(&text)?))
@@ -184,7 +200,7 @@ pub fn take_each(
             }
         };
         let held = taken_dir.join(home.file_name()?);
-        // Whoever moves the file has the message.
+        // Still ours: no other reader moves it while this one has its turn.
         if let Err(e) = std::fs::rename(&home, &held) {
             warn!(path = %home.display(), error = %e, "mailbox: a message could not be taken");
             return None;

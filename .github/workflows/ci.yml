@@ -333,6 +333,26 @@ jobs:
           cargo test --locked -p hq-cli --bin hq -- lite
           if ($LASTEXITCODE -ne 0) { throw 'hq-cli Lite tests failed' }
 
+      # `hq-screen.exe` is the Windows side of screen control for an HQ in WSL2. The second run
+      # puts up a form on the runner's desktop and reads, clicks, types into and pictures it.
+      - name: Screen control on a real Windows desktop
+        shell: pwsh
+        run: |
+          function Test-Step([string[]]$CargoArgs) {
+            & cargo @CargoArgs 2>&1 | Tee-Object -Variable out
+            if ($LASTEXITCODE -ne 0) {
+              # The end of the output as an annotation, readable without opening the log.
+              $tail = (@($out | Select-Object -Last 30 | ForEach-Object { "$_" }) -join "`n") -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+              Write-Host "::error title=hq-screen::$tail"
+              throw "cargo $CargoArgs failed"
+            }
+          }
+          Test-Step @('build', '--locked', '-p', 'hq-screen')
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target\debug\hq-screen.exe"))
+          if ($text -match '(VCRUNTIME140|MSVCP140|CONCRT140)') { throw 'hq-screen.exe imports the Visual C++ runtime DLLs' }
+          Test-Step @('test', '--locked', '-p', 'hq-screen')
+          Test-Step @('test', '--locked', '-p', 'hq-screen', '--test', 'windows_desktop', '--', '--ignored', '--nocapture')
+
       - name: Smoke test as a standard user would run it
         shell: pwsh
         run: |

@@ -562,8 +562,37 @@ fn starts_a_project(args: &Value) -> Option<ExecWall> {
         .then_some(new.wall)
 }
 
+thread_local!(static NO_WORK_FOLDERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// While this is held, the gate on this thread treats no folder as a work folder, so a build asks.
+/// For tests that make their project folders inside the checkout: under `~/Developer` and the like
+/// that is a work folder. It can only make HQ ask more.
+#[doc(hidden)]
+pub struct NoWorkFolders(());
+
+impl NoWorkFolders {
+    #[allow(clippy::new_without_default)]
+    pub fn hold() -> Self {
+        NO_WORK_FOLDERS.set(true);
+        Self(())
+    }
+
+    pub fn held() -> bool {
+        NO_WORK_FOLDERS.get()
+    }
+}
+
+impl Drop for NoWorkFolders {
+    fn drop(&mut self) {
+        NO_WORK_FOLDERS.set(false);
+    }
+}
+
 /// Whether workspace commands in `cwd` run with no card (the owner's setting and work folders).
 fn runs_unasked_here(cwd: &str) -> bool {
+    if NoWorkFolders::held() {
+        return false;
+    }
     match hq_core::config::HqConfig::load_cached() {
         Ok(c) => {
             c.agent_host.host_run_unasked_in_work_folders
@@ -583,6 +612,20 @@ const NO_SEAL_THERE: &str = "What runs there with no card, and what to try first
 
 /// The same for one that could change its project and nothing else.
 const PROJECT_NOTE: &str = " It ran with no card, kept to its folder: it could change the project's files, but not git's own files or what git ignores, nothing outside the folder, and it could not reach the network or see a login or a .env. If it failed for want of one of those, look for a tool or a git, build or install command that does the job with no card first. If there is none, make the same call with full_access: true, which the owner approves on a card.";
+
+/// Said when a walled command names a browser's data folder. The wall hides it on purpose, so a
+/// failure there is not the computer's system refusing, and for a plain look `full_access` changes
+/// nothing (`everyday::full_access`).
+const BROWSER_DATA_NOTE: &str = " HQ's own wall keeps the browsers' data (cookies, saved passwords) out of reach of commands that run with no card, and of plain looks even with full_access: a failure or an empty folder there is HQ, not macOS, and no system setting changes it. To see Chrome's profiles and which have HQ's extension, run argv [\"hq\",\"chrome\",\"profiles\"] with full_access: true, which the owner approves on a card.";
+
+fn names_browser_data(argv: &[String]) -> bool {
+    argv.iter().any(|word| {
+        let word = word.replace('\\', "");
+        hq_core::grants::BROWSER_DATA_DIRS
+            .iter()
+            .any(|dir| word.contains(dir))
+    })
+}
 
 /// How a command nobody approved word for word runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -812,6 +855,9 @@ fn run_as(host: &Host, args: &Value, free: bool, sealing: Sealing) -> Result<Val
             }
         ),
     });
+    if wall.is_some() && names_browser_data(&argv) {
+        outcome["wall_note"] = json!(BROWSER_DATA_NOTE.trim_start());
+    }
     if let (true, Sealing::Look(Some(why))) = (sealed, sealing) {
         outcome["restore_note"] = json!(format!(
             "It could not change a file: HQ could keep no way back from that here ({why})."

@@ -71,6 +71,7 @@ pub(super) fn resolve_backends(
     // Attached to the legacy router so every LLM call reports its outcome.
     let outcome_sink: Option<hq_llm::SharedSink> = shared_db
         .map(|db| crate::outcome_sink::DbOutcomeSink::new(db.clone()) as hq_llm::SharedSink);
+    let unattended = turn != TurnKind::Live;
     // Build the configured backend chain first (if any).
     //
     // An explicit `backends` chain drives turns; its API backend also
@@ -85,7 +86,7 @@ pub(super) fn resolve_backends(
         .backends
         .is_configured()
     {
-        match crate::backend::BackendRegistry::from_config(config).and_then(|registry| {
+        match crate::backend::BackendRegistry::for_turn(config, unattended).and_then(|registry| {
             let chain = registry.build_chain()?;
             Ok(route_background(config, &registry, turn, chain))
         }) {
@@ -96,6 +97,13 @@ pub(super) fn resolve_backends(
                     "SessionBuilder: driving turns through configured backend chain"
                 );
                 Some(chain)
+            }
+            // The legacy adapter would reach the plan again.
+            Err(e) if config.plan_kept_from_unattended(unattended) => {
+                anyhow::bail!(
+                    "your ChatGPT plan is kept for your own messages and no other model is ready \
+                     for work HQ does on its own: {e}"
+                );
             }
             Err(e) => {
                 // Non-fatal: fall back to the legacy adapter so a

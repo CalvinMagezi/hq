@@ -209,7 +209,8 @@ async fn a_missing_name_is_filled_in_only_when_one_reading_tool_fits() {
     for (reading, expected) in [
         (vec!["look"], Ok("look")),
         (vec!["look", "peek"], Err("these fit: look, peek")),
-        (vec![], Err("in `name`")),
+        // The one that writes is named to the model, not run for it.
+        (vec![], Err("take such arguments: change.")),
     ] {
         let mut tools: Vec<Box<dyn crate::tools::AgentTool>> = vec![Box::new(Takes {
             name: "change",

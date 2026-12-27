@@ -42,6 +42,8 @@ const HOLDS: &[&str] = &[
     "seahorse",
     "kwalletmanager",
     "gnomeworldsecrets",
+    // The Windows Security box that asks for a password or PIN.
+    "credentialuibroker",
 ];
 /// Names that mean it only when they are the whole name.
 const IS: &[&str] = &["passwords", "secrets"];

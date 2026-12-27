@@ -2,7 +2,7 @@
 audience: start
 order: 50
 summary: "Install HQ on Windows: the full edition with WSL2, or HQ Lite."
-updated: 2026-11-19
+updated: 2026-12-27
 ---
 
 # HQ on Windows
@@ -180,6 +180,17 @@ address is the one the other HQ connects to. Then pair as for any machine:
    starting with `hq host authorize`.
 3. In Ubuntu: run that command.
 4. On the HQ: `hq host check <name>`.
+
+## 5. Let HQ see and control the Windows screen
+
+Optional. In PowerShell, on this PC:
+
+```powershell
+& ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Screen
+```
+
+HQ still asks you before it looks or clicks. What it can and cannot do there is in
+[SCREEN_CONTROL.md](SCREEN_CONTROL.md).
 
 ## Limits and troubleshooting
 

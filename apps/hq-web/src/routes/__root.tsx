@@ -20,6 +20,7 @@ import { SearchOverlay } from '~/components/SearchOverlay'
 import { QuickNoteOverlay } from '~/components/QuickNoteOverlay'
 import { ScreenWatch } from '~/components/screen/ScreenWatch'
 import { VaultNoteDrawer } from '~/components/VaultNoteDrawer'
+import { useVaultNoteStore } from '~/store/vaultNoteStore'
 import { InstallPrompt } from '~/components/InstallPrompt'
 import { WhatsNewPopup } from '~/components/WhatsNew'
 import { AppLockGate } from '~/components/AppLockGate'
@@ -386,6 +387,17 @@ function VaultShell({ embedded }: { embedded: boolean }) {
     window.addEventListener('hq:open-chat', open)
     return () => window.removeEventListener('hq:open-chat', open)
   }, [navigate, lite])
+
+  // A file link in a chat or a note opens on the file's own page in HQ (PDF, picture, office file).
+  useEffect(() => {
+    const open = (e: Event) => {
+      const path = (e as CustomEvent<string>).detail
+      useVaultNoteStore.getState().closeNote()
+      void navigate({ to: '/notes/$', params: { _splat: path } })
+    }
+    window.addEventListener('hq:open-file', open)
+    return () => window.removeEventListener('hq:open-file', open)
+  }, [navigate])
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return

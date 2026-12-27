@@ -5904,6 +5904,28 @@ async fn task_update_refuses_a_stale_version_and_changes_single_tags() {
 }
 
 #[tokio::test]
+async fn the_version_an_update_returns_holds_after_the_task_is_marked() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Read a page" }))
+        .await
+        .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    let update = |title: &str, version: i64| {
+        let mut args = json!({ "id": id, "title": title, "if_version": version });
+        args[crate::tasks::TAINTED_SESSION_ARG] = json!(true);
+        args
+    };
+    let mut version = task["version"].as_i64().expect("a task shows its version");
+    // The first edit marks the task, the second finds it marked: both hand back a usable version.
+    for title in ["First", "Second", "Third"] {
+        let out = call_tool(&tools, "task_update", update(title, version))
+            .await
+            .unwrap();
+        version = out["version"].as_i64().unwrap();
+    }
+}
+
+#[tokio::test]
 async fn the_sweep_defaults_to_a_dry_run_and_a_launched_agent_cannot_use_it() {
     let tools = tools_with(hq_core::config::LeaseMode::Off);
     let sweep = |extra: serde_json::Value| {
