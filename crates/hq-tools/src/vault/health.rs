@@ -72,6 +72,7 @@ impl HqTool for VaultHealthTool {
         if let Some(p) = &path {
             validate_path_in_vault(self.vault.vault_path(), p)?;
         }
+        let asked_one_note = path.is_some();
         let vault_path = self.vault.vault_path().to_path_buf();
         let db = self.db.clone();
 
@@ -94,6 +95,10 @@ impl HqTool for VaultHealthTool {
         let healthy = report.counts.problems() == 0;
         let mut out = serde_json::to_value(&report)?;
         out["healthy"] = json!(healthy);
+        // A check that did not run finds nothing, which must not read as nothing there.
+        if report.counts.similar_checked == 0 && !asked_one_note {
+            out["not_checked"] = json!(["near-duplicate notes"]);
+        }
         Ok(out)
     }
 }

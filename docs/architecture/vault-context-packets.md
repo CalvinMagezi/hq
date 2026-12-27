@@ -43,7 +43,19 @@ task, in priority order:
    (`via="task_produced"`, from the provenance store)
 4. explicit open questions, and the conflicts the packet already flags
 
-Explicit `refs` and `queries` come first and are never displaced. With no queries of its own, the
+Explicit `refs` and `queries` come first and are never displaced.
+
+## Sharing the budget
+
+No one source takes a whole packet. The characters left are shared between the sources still to
+come that were asked for (a `ref`, a linked or produced note) and the best hit of each query, each
+getting at least 80 characters. Other search hits get only what those leave. Queries take turns:
+every query's best hit comes before any query's second. A query with no hit in the packet is named
+in a gap, whether it matched nothing or its hits did not fit. Search matches words and, where this
+device can embed the query, meaning; no model or network call is made to build a packet.
+
+The `context_packet` tool returns `{"handling", "packet"}`: each excerpt once, as data, with one
+line on how to read it. With no queries of its own, the
 task's title is searched as plain keywords. The task record is charged to the packet budget (at most
 half of it; the least important parts are trimmed first), so a packet never exceeds `budget_chars`.
 
@@ -102,7 +114,7 @@ never raises an error into the task.
 
 ## Reading and citing
 
-The rendered packet fences excerpts in `<vault_note ...>` blocks, escapes both
+A sub-agent's packet is rendered with excerpts in `<vault_note ...>` blocks, escapes both
 fence tags inside note text, and tells the reader to treat the content as data.
 Readers cite `[S1]` and finish with `Sources used:` and `Gaps:` lists. For
 sub-agents, HQ runs `verify_citations` on the child's answer and the summary
@@ -111,16 +123,14 @@ supplied.
 
 ## Evaluation
 
-`crates/hq-memory/tests/context_packet_eval.rs` builds six small vaults with known ground
-truth and scores the packets built from a task id: multi-agent launch plan, an incident review
-with a hand-edited note, budget pressure, two tasks in one vault, a note that contains
-instructions, and a failed search plus graph. It asserts what the design promises (no stale or
-superseded note shown as current, review labels equal to the record, no needed note missing
-without a gap, nothing the task did not ask for, never over `budget_chars`, every fabricated or
-changed citation caught) and reports precision and recall without gating on them. Run it with
+`crates/hq-memory/tests/context_packet_eval.rs` builds eight small vaults with known ground truth
+and scores the packets built from them: multi-agent launch plan, an incident review with a
+hand-edited note, budget pressure, two tasks in one vault, a note that contains instructions, a
+failed search plus graph, notes only search can reach (with a near duplicate and a distractor) and
+four questions in a small budget. It asserts what the design promises (no stale or superseded note
+shown as current, review labels equal to the record, no needed note missing without a gap, nothing
+the task did not ask for, never over `budget_chars`, every fabricated or changed citation caught)
+and reports precision and recall without gating on them. Run it with
 `cargo test -p hq-memory --test context_packet_eval -- --nocapture`; `HQ_EVAL_REPORT=<file>`
-writes the table. Six scenarios are a regression harness, not an estimate of retrieval quality
-on a real vault. Known limits: every scenario retrieves through task links and recorded
-provenance (search-only recall is not measured), and excerpts are allocated first-come, so a
-tight budget lets one long note crowd out other linked notes. The omission is always an
-`over_budget` gap and a partial packet, never silent.
+writes the table. Eight scenarios are a regression harness, not an estimate of retrieval quality on
+a real vault.

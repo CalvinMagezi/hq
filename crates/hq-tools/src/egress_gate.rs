@@ -322,5 +322,8 @@ impl Gate {
     }
 }
 
+mod private;
+pub use private::hold_private;
+
 #[cfg(test)]
 mod tests;

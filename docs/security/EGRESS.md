@@ -68,3 +68,12 @@ A rule is applied by HQ's own note tools. It is not a sandbox.
 - Background jobs other than note embedding and tagging.
 
 For a folder that must never leave, keep it out of the vault HQ reads, or use `local_only`.
+
+## Notes marked private
+
+A note with `audience: private` in its front matter is held back from every read an outside agent
+makes through the gateway: search, `find`, recent, lists and context packets. The caller is told
+how many notes were held back, never which. A call that gives the note's exact path (`path`, or a
+packet's `refs`) still reads it, because that is the owner naming it. HQ's own chat is not an
+outside agent and sees them. A note is checked by the file on disk, so changing the property takes
+effect on the next call.

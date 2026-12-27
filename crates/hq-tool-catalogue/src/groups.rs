@@ -122,7 +122,9 @@ fn vault(s: &ToolServices) -> Tools {
     {
         tools.retain(|t| t.name() != "context_packet");
         tools.push(Box::new(
-            hq_tools::vault::ContextPacketTool::new(vault, s.db.clone()).with_chat_thread(thread),
+            hq_tools::vault::ContextPacketTool::new(vault, s.db.clone())
+                .with_chat_thread(thread)
+                .with_query_embedder(hq_tools::vault::configured_query_embedder()),
         ));
     }
     tools

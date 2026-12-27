@@ -285,6 +285,28 @@ mod vault_tools_tests {
     }
 
     #[tokio::test]
+    async fn a_page_of_recent_notes_is_the_size_asked_for_and_says_where_the_next_starts() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        for n in 0..45 {
+            seed_vault_cache_row(&db, &format!("Notebooks/n{n:02}.md"), "Note", 1_000 + n);
+        }
+        let tool = VaultSearchTool::new(db);
+        let first = tool
+            .execute(json!({ "mode": "recent", "limit": 40 }))
+            .await
+            .unwrap();
+        assert_eq!(first["results"].as_array().unwrap().len(), 40);
+        assert_eq!(first["next_offset"], 40);
+        let rest = tool
+            .execute(json!({ "mode": "recent", "limit": 40, "offset": 40 }))
+            .await
+            .unwrap();
+        assert_eq!(rest["results"].as_array().unwrap().len(), 5);
+        assert_eq!(rest["has_more"], false);
+        assert_eq!(rest["results"][4]["path"], "Notebooks/n00.md");
+    }
+
+    #[tokio::test]
     async fn vault_search_sort_by_recency_reorders_keyword_matches() {
         let db = Arc::new(Database::open_memory().unwrap());
         db.with_conn(|conn| {
@@ -391,6 +413,37 @@ mod instruction_folder_tests {
         let dir = tempfile::TempDir::new().unwrap();
         let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
         (dir, vault)
+    }
+
+    #[tokio::test]
+    async fn a_folder_is_listed_in_pages_that_miss_nothing() {
+        let (dir, vault) = vault();
+        let folder = dir.path().join("Notebooks/Pages");
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["c", "a", "b"] {
+            std::fs::write(folder.join(format!("{name}.md")), "x").unwrap();
+        }
+        let tool = VaultListTool::new(vault);
+        let ask =
+            |offset: usize| json!({"directory": "Notebooks/Pages", "limit": 2, "offset": offset});
+        let first = tool.execute(ask(0)).await.unwrap();
+        assert_eq!(first["total"], 3);
+        assert_eq!(first["next_offset"], 2);
+        let rest = tool.execute(ask(2)).await.unwrap();
+        assert_eq!(rest["has_more"], false);
+        let seen: Vec<&str> = [&first, &rest]
+            .iter()
+            .flat_map(|page| page["paths"].as_array().unwrap())
+            .filter_map(|p| p.as_str())
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                "Notebooks/Pages/a.md",
+                "Notebooks/Pages/b.md",
+                "Notebooks/Pages/c.md"
+            ]
+        );
     }
 
     /// A note written into `skills/` is loaded by hint match into later sessions, so a

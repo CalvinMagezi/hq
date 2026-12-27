@@ -16,7 +16,7 @@ use hq_db::Database;
 use hq_vault::VaultClient;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const DEFAULT_BUDGET_CHARS: usize = 4000;
 pub const DEFAULT_MAX_SOURCES: usize = 6;
@@ -40,6 +40,10 @@ pub struct ContextNeed {
     /// Vault-relative note paths to read directly.
     pub refs: Vec<String>,
     pub queries: Vec<String>,
+    /// What each query means, as a vector and the model that made it, filled in by a caller that
+    /// embeds on this device. A query without one is searched by its words.
+    #[serde(skip)]
+    pub query_vectors: HashMap<String, (Vec<f32>, String)>,
     /// Entity names to expand through the optional graph discovery stage.
     pub graph_seeds: Vec<String>,
     /// Preferred source locations; search hits outside them are dropped.
@@ -557,21 +561,32 @@ fn direct_candidates(need: &ContextNeed) -> Vec<Candidate> {
         .collect()
 }
 
+/// Each query with the paths of its hits, for the queries that had any.
+type QueryHits = Vec<(String, Vec<String>)>;
+
+/// The hits of every query, taken in turn: each query's best before any query's second, so the
+/// first query cannot use the whole packet.
 fn search_candidates(
     db: &Database,
     need: &ContextNeed,
     gaps: &mut Vec<PacketGap>,
-) -> Vec<Candidate> {
-    let mut out = Vec::new();
+) -> (Vec<Candidate>, QueryHits) {
+    let mut lists: Vec<(&String, Vec<Candidate>)> = Vec::new();
     for query in &need.queries {
-        let hits =
-            db.with_conn(|conn| hq_db::search::keyword_search(conn, query, SEARCH_LIMIT_PER_QUERY));
+        let vector = need
+            .query_vectors
+            .get(query)
+            .map(|(v, model)| (v.as_slice(), model.as_str()));
+        let hits = db.with_conn(|conn| {
+            hq_db::search::hybrid_search(conn, query, vector, SEARCH_LIMIT_PER_QUERY)
+        });
         match hits {
             Ok(list) if list.is_empty() => gaps.push(PacketGap {
                 kind: GapKind::NoMatch,
                 detail: format!("no vault note matched query {query:?}"),
             }),
-            Ok(list) => out.extend(
+            Ok(list) => lists.push((
+                query,
                 list.into_iter()
                     .filter(|h| {
                         need.source_prefixes.is_empty()
@@ -583,16 +598,25 @@ fn search_candidates(
                     .map(|h| Candidate {
                         path: h.note_path,
                         via: "search".to_string(),
-                        relevance: format!("keyword match for {query:?}"),
-                    }),
-            ),
+                        relevance: format!("search match for {query:?}"),
+                    })
+                    .collect(),
+            )),
             Err(e) => gaps.push(PacketGap {
                 kind: GapKind::RetrievalFailed,
                 detail: format!("search failed for {query:?}: {e}"),
             }),
         }
     }
-    out
+    let longest = lists.iter().map(|(_, l)| l.len()).max().unwrap_or(0);
+    let candidates = (0..longest)
+        .flat_map(|i| lists.iter().filter_map(move |(_, l)| l.get(i).cloned()))
+        .collect();
+    let found = lists
+        .into_iter()
+        .map(|(q, l)| (q.clone(), l.into_iter().map(|c| c.path).collect()))
+        .collect();
+    (candidates, found)
 }
 
 /// Optional discovery stage: expand seeds into supporting notes. Any trouble
@@ -743,8 +767,13 @@ pub fn build_packet(
         via: s.via.to_string(),
         relevance: s.why,
     }));
+    let mut found = QueryHits::new();
     match db {
-        Some(db) => candidates.extend(search_candidates(db, &effective, &mut gaps)),
+        Some(db) => {
+            let (hits, by_query) = search_candidates(db, &effective, &mut gaps);
+            candidates.extend(hits);
+            found = by_query;
+        }
         None if !effective.queries.is_empty() => gaps.push(PacketGap {
             kind: GapKind::RetrievalFailed,
             detail: "vault search is unavailable; only direct references were read".to_string(),
@@ -767,6 +796,13 @@ pub fn build_packet(
     let outward = effective.outward || reads_outward(&wording);
     let asked_for: HashSet<String> = need.refs.iter().cloned().chain(linked).collect();
     let mut private = 0usize;
+    // What must not be crowded out: every source asked for, and each query's best hit. The budget
+    // is shared between those still to come, and the rest get what they leave.
+    let mut reserved: HashSet<String> = asked_for
+        .iter()
+        .cloned()
+        .chain(found.iter().filter_map(|(_, paths)| paths.first().cloned()))
+        .collect();
     let mut unverified: Vec<(String, usize)> = Vec::new();
 
     let mut seen = HashSet::new();
@@ -779,6 +815,12 @@ pub fn build_packet(
             continue;
         }
         let remaining = excerpt_budget.saturating_sub(used);
+        let waiting = reserved.len();
+        let share = if reserved.remove(&cand.path) {
+            remaining / waiting.max(1)
+        } else {
+            remaining.saturating_sub(waiting * MIN_EXCERPT_CHARS)
+        };
         if entries.len() >= max_sources || remaining < MIN_EXCERPT_CHARS {
             dropped += 1;
             continue;
@@ -802,7 +844,8 @@ pub fn build_packet(
             private += 1;
             continue;
         }
-        let excerpt = select_excerpt(&note.content, &terms, remaining.min(EXCERPT_CHARS_CAP));
+        let cap = share.max(MIN_EXCERPT_CHARS).min(remaining);
+        let excerpt = select_excerpt(&note.content, &terms, cap.min(EXCERPT_CHARS_CAP));
         used += excerpt.chars().count();
         let id = format!("S{}", entries.len() + 1);
         let marked = note
@@ -818,6 +861,16 @@ pub fn build_packet(
             &note, &cand, id, excerpt, need, now, provenance,
         ));
     }
+    for (query, paths) in &found {
+        if !entries.iter().any(|e| paths.contains(&e.path)) {
+            gaps.push(PacketGap {
+                kind: GapKind::NoMatch,
+                detail: format!(
+                    "no hit of query {query:?} is in this packet: they did not fit or were left out"
+                ),
+            });
+        }
+    }
     if denied > 0 {
         gaps.push(PacketGap {
             kind: GapKind::Denied { count: denied },
@@ -830,7 +883,7 @@ pub fn build_packet(
         gaps.push(PacketGap {
             kind: GapKind::Private { count: private },
             detail: format!(
-                "{private} private note(s) left out because this reads as writing for someone outside; put a note's path in refs to include it"
+                "{private} private note(s) left out; put a note's path in refs to include it"
             ),
         });
     }

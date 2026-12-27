@@ -502,6 +502,10 @@ impl HqTool for VaultContextTool {
 
 // ─── VaultListTool ──────────────────────────────────────────────
 
+/// Paths in one page of `vault_list`, and the most a call may ask for.
+const LIST_PAGE: usize = 100;
+const LIST_PAGE_MAX: usize = 500;
+
 /// List markdown files in a vault directory.
 pub struct VaultListTool {
     vault: Arc<VaultClient>,
@@ -533,7 +537,9 @@ impl HqTool for VaultListTool {
             "type": "object",
             "properties": {
                 "directory": { "type": "string", "description": "Relative directory to list (default: root)", "default": "" },
-                "recursive": { "type": "boolean", "description": "Recurse into subdirectories", "default": false }
+                "recursive": { "type": "boolean", "description": "Recurse into subdirectories", "default": false },
+                "offset": { "type": "integer", "description": "next_offset of the last page" },
+                "limit": { "type": "integer", "description": "Paths per page (default 100)" }
             },
             "required": []
         })
@@ -555,6 +561,9 @@ impl HqTool for VaultListTool {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         validate_path_in_vault(self.vault.vault_path(), dir)?;
+        let number = |key: &str| args.get(key).and_then(Value::as_u64).map(|n| n as usize);
+        let offset = number("offset").unwrap_or(0);
+        let limit = number("limit").unwrap_or(LIST_PAGE).clamp(1, LIST_PAGE_MAX);
 
         let vault = self.vault.clone();
         let dir_owned = dir.to_string();
@@ -570,13 +579,27 @@ impl HqTool for VaultListTool {
                     ),
                 }));
             }
-            let (paths, folders) = if recursive {
+            let (mut paths, folders) = if recursive {
                 (vault.list_notes_recursive(&dir_owned)?, Vec::new())
             } else {
                 (vault.list_notes(&dir_owned)?, folders_in(&here, &dir_owned)?)
             };
-            let mut out = json!({ "paths": paths, "count": paths.len() });
-            if !folders.is_empty() {
+            paths.sort();
+            let total = paths.len();
+            let page: Vec<String> = paths.into_iter().skip(offset).take(limit).collect();
+            let has_more = offset + page.len() < total;
+            let mut out = json!({
+                "paths": page,
+                "count": page.len(),
+                "total": total,
+                "offset": offset,
+                "has_more": has_more,
+            });
+            if has_more {
+                out["next_offset"] = json!(offset + page.len());
+            }
+            // Once, with the first page.
+            if !folders.is_empty() && offset == 0 {
                 out["folders"] = json!(folders);
             }
             Ok(out)
