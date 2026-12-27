@@ -73,6 +73,7 @@ class TalkParts(private val context: Context) {
         }
     }
 
+    /** What HQ's voice and the noise detector take on this phone. */
     fun onPhoneBytes(): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     private fun voiceMark() = File(voice, ".ok-" + VOICE_SHA.take(12))
@@ -85,7 +86,7 @@ class TalkParts(private val context: Context) {
         private const val RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
         private const val VOICE_DIR = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
         private const val VOICE_SHA = "82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427"
-        private const val VOICE_BYTES = 128_774_318L
+        const val VOICE_BYTES = 128_774_318L
         /** The files' own sizes, rounded up. */
         private const val VOICE_UNPACKED = 146_000_000L
         private const val VOICE_ARCHIVE = "talk-voice.tar.bz2"

@@ -107,6 +107,7 @@ after which it answers whatever the check says.
 | The first answer is slow, the rest are not | The model was not loaded yet. It stays loaded for 15 minutes after a talk |
 | HQ answers itself | Choose **Speaker** under "Sound comes from" |
 | HQ interrupts you | Raise `pause_ms`, see above |
+| The phone is short of space | Settings, Speech model, **Delete HQ's voice** gives back about 140 MB. It comes back before the next talk |
 | The phone says no computer is lending its quick model | On the Mac, turn on **Think with this Mac** and leave AgentHQ open |
 | This build came without HQ's voice | Update AgentHQ. An app you built yourself needs `scripts/desktop/build-voice.sh` |
 

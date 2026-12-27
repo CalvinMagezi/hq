@@ -7303,6 +7303,11 @@
     <string name="talk_phone_broke_off">The line to HQ broke off. What was said until then is in your chat.</string>
     <string name="talk_phone_fail_microphone">The microphone is in use or didn\'t open. Close the other app and try again.</string>
     <string name="talk_phone_fail_silent">The microphone gives only silence. Check that the microphone switch in Android\'s quick settings is on.</string>
+    <string name="talk_voice_delete_title">Delete HQ\'s voice\?</string>
+    <string name="talk_voice_delete_body">HQ will need to download %1$s again before the next talk. It still writes down what you say.</string>
+    <string name="talk_voice_delete_keep">Keep HQ\'s voice</string>
+    <string name="talk_voice_delete_act">Delete HQ\'s voice</string>
+    <string name="talk_voice_deleted">HQ\'s voice deleted.</string>
     <string name="talk_phone_fail_speaker">The phone\'s speaker didn\'t open. Try again.</string>
     <string name="talk_no_going">A talk is going on already.</string>
     <string name="talk_no_old_hq">Your HQ is from before talks. Update it, then try again.</string>

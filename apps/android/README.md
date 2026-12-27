@@ -147,8 +147,7 @@ back; it is optional and checked live, never stored. Holding Home (or the assist
 screen. It does not open over the lock screen (unlock first): the signed `lockScreenAssistant` switch is off, and Settings
 says so. Stop only stops; closing the sheet keeps a running answer in the chat (Open in chat). It listens, shows what it heard, sends those
 words to HQ's chat with a note asking for a short plain-text answer, and shows the reply as it streams
-("Looking it up" while HQ runs a tool first). Answers are text only: the on-device voice was tried and
-retired. Tap the button to stop listening early, to interrupt the reply, or to ask a follow-up in the same
+("Looking it up" while HQ runs a tool first). Answers on this sheet are text only; HQ speaks in a talk (below). Tap the button to stop listening early, to interrupt the reply, or to ask a follow-up in the same
 chat. On a Galaxy A32 the side key opens only the power menu, so hold Home there.
 
 What stays on the phone: the audio and its recognition (sherpa-onnx with the Kroko English streaming model,
@@ -172,7 +171,7 @@ The speech model (57 MB) is downloaded once, after the owner taps Download in th
 sherpa-onnx releases on GitHub. It is one job on the shared download engine (`download/`), so it asks before
 using mobile data or a paid Wi-Fi, resumes, and shows in the Downloads notice. The archive has a pinned
 SHA-256 in `voice/VoiceModels.kt`, and only the named files are unpacked into `no_backup/voice/`. When it
-lands the sheet says so and waits for a tap: nothing listens by itself. Settings, Speech model deletes it. The download sends nothing about the owner. Logcat gets
+lands the sheet says so and waits for a tap: nothing listens by itself. Settings, Speech model deletes it, and HQ's voice with it. The download sends nothing about the owner. Logcat gets
 the sheet's phase changes with a clock (`adb logcat -s HqVoice`), never the words.
 
 Test it beside the real app without touching it: `./gradlew :app:assembleDebug -Phq.appId=online.agenthq.voicetest`,
@@ -181,6 +180,23 @@ online.agenthq.voicetest 0` and `adb shell input keyevent 219`. That copy has no
 "HQ is not answering". Note the assistant settings first (`settings get secure assistant`,
 `voice_interaction_service`, `voice_recognition_service`): uninstalling an assistant does not fall back to
 Google, so put the old holder back with the same `add-role-holder` command.
+
+## Talk with HQ
+
+The voice sheet's Talk with HQ button opens a talk: HQ answers out loud and the two of you go on (`docs/LIVE_TALK.md`).
+The code is in `talk/`, in parts that run without Android so tests can drive them with recorded speech:
+
+- `TalkTurns.kt` decides when somebody has finished, `TalkEngine.kt` hears, waits and speaks, `TalkSession.kt` is one talk.
+- `TalkSherpa.kt` holds the models: the speech model above, Silero (tells speech from noise, 0.6 MB) and Supertonic (HQ's
+  voice, 129 MB). `TalkParts.kt` fetches the last two with pinned SHA-256 sums, on a tap. Settings, Speech model shows
+  what the voice takes and deletes it alone.
+- `TalkSound.kt` is the microphone and the speaker, `TalkTiming.kt` every wait in one place.
+- HQ on the phone runs the talk over `/api/talk/live` (words only) and one of the owner's computers lends its quick model.
+
+The microphone is open only while the talk's screen is in front: `onStop` ends the talk, and HQ saves it. sherpa-onnx calls
+back into `GoOn` by name, so `proguard-rules.pro` keeps it. `TalkLiveTest` runs the real models, and a whole talk through a
+real HQ, on a computer; what it needs is at its top. What only a real phone can settle is in
+`docs/techdebt/phone-talk-first-guesses.md`.
 
 ## Name, icon and notifications
 
