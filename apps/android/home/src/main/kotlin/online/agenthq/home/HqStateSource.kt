@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -35,10 +36,13 @@ internal class HqStateSource(private val context: Context) {
 
     @Volatile private var last: HqState? = null
 
+    /** When home came on screen, or HQ was last heard from while it was: a wait is counted from here. */
+    @Volatile private var heardAt = 0L
+
     /** What to draw before HQ has been asked, so the first frame is not empty. */
     fun initial(): HqFeed {
         last = cache.load()
-        return hqFeed(installed(), null, last, System.currentTimeMillis()).asRemembered()
+        return hqFeed(installed(), null, last, System.currentTimeMillis()).asRemembered().settled(0)
     }
 
     /** A remembered answer that is still recent is not yet known to be out of reach. */
@@ -58,6 +62,7 @@ internal class HqStateSource(private val context: Context) {
             if (!registered) registered = runCatching { resolver.registerContentObserver(StateRoot, true, observer) }.isSuccess
         }
         register()
+        heardAt = SystemClock.elapsedRealtime()
         trySend(true)
         awaitClose {
             if (registered) runCatching { resolver.unregisterContentObserver(observer) }
@@ -94,7 +99,10 @@ internal class HqStateSource(private val context: Context) {
             last = state
             cache.save(json)
         }
-        return hqFeed(true, state, last, now)
+        val feed = hqFeed(true, state, last, now)
+        val elapsed = SystemClock.elapsedRealtime()
+        if (feed.phase == HqPhase.Live) heardAt = elapsed
+        return feed.settled(elapsed - heardAt)
     }
 
     private fun installed(): Boolean = runCatching {

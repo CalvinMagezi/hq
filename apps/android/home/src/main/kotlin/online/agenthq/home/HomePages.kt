@@ -48,6 +48,7 @@ internal data class HomeHqControls(
 @Composable
 internal fun HomePages(
     snapshot: LauncherSnapshot?,
+    early: LauncherSnapshot?,
     feed: HqFeed,
     locked: Boolean,
     pager: PagerState,
@@ -67,7 +68,9 @@ internal fun HomePages(
     val reduceMotion = snapshot?.layout?.reduceMotion == true
     val tilt = homeWiggle(!minimal && arrangement.editing && visibility.showIconGrid && !reduceMotion)
     val pages = visibility.visibleHomePages(snapshot?.layout?.pageCount ?: 1, style)
-    val hqApp = snapshot?.apps?.firstOrNull { it.packageName == HQ_PACKAGE }
+    // Until the whole list is read, the dock and the HQ button are drawn from the few apps read first.
+    val docked = snapshot ?: early
+    val hqApp = docked?.apps?.firstOrNull { it.packageName == HQ_PACKAGE }
     val canEdit = if (minimal) pager.currentPage == TODAY_PAGE
         else pager.currentPage != TODAY_PAGE && visibility.showIconGrid
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -120,11 +123,11 @@ internal fun HomePages(
                 PageDots(pager.currentPage, pager.pageCount)
                 HomeRow(snapshot, List(DOCK_SLOTS) { HomeCell.Dock(it) }, arrangement, tilt, actions::launch)
             } else if (dockFits && !arrangement.editing) {
-                val favourites = actions.favourites.resolve(snapshot?.byId.orEmpty())
+                val favourites = actions.favourites.resolve(docked?.byId.orEmpty())
                     .filter { it.packageName != HQ_PACKAGE }
                 if (hqApp != null || favourites.isNotEmpty()) {
                     MinimalDock(hqApp, favourites, reduceMotion, actions::launch, actions::moveFavourite)
-                } else if (snapshot == null) {
+                } else if (docked == null) {
                     // The apps are on their way: keep their place, so nothing jumps when they land.
                     Spacer(Modifier.height(Tokens.TouchTarget))
                 }
@@ -150,10 +153,11 @@ private fun HomeToday(
 ) {
     val context = LocalContext.current
     val state = feed.state
-    val held = feed.phase == HqPhase.Reconnecting
+    val now = rememberNow()
+    // Coming back after a while, the feed still calls its facts live until HQ is read again. They are drawn as held, never dropped.
+    val held = feed.phase == HqPhase.Reconnecting || state?.isStale(now) == true
     val target = if (minimal) Modifier.homeTarget(arrangement, HomeTarget(emptyPage = TODAY_PAGE.toHomePage()))
         else Modifier
-    val now = rememberNow()
     val widgetRows = if (minimal) todayWidgetRows(state, locked, now, todayWidgets, held) else null
     var pendingApprovalId by remember { mutableStateOf<String?>(null) }
     var seenUpdatedAt by remember { mutableStateOf(state?.updatedAt ?: 0L) }
@@ -249,7 +253,7 @@ private fun hqStatus(
     val state = feed.state
     if (state != null) {
         return {
-            val note = if (feed.phase == HqPhase.Reconnecting) reconnectingNote(feed.ageMinutes) else null
+            val note = if (feed.phase == HqPhase.Reconnecting && !feed.quiet) reconnectingNote(feed.ageMinutes) else null
             HqStrip(state, locked, open, note)
         }
     }

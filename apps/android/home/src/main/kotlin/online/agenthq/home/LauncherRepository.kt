@@ -79,6 +79,11 @@ internal class LauncherRepository(private val context: Context, private val work
     var snapshot by mutableStateOf<LauncherSnapshot?>(null)
         private set
 
+    /** HQ and the favourites, read ahead of the whole list so a home just started has its dock at once. */
+    var early by mutableStateOf<LauncherSnapshot?>(null)
+        private set
+    @Volatile private var listed = false
+
     /** Loaded apps by component and install path, which changes on every update of the app. Only [worker] touches it. */
     private var known = HashMap<String, LaunchableApp>()
 
@@ -119,12 +124,27 @@ internal class LauncherRepository(private val context: Context, private val work
 
     fun refresh() {
         val turn = ++asked
+        if (!listed && early == null) worker.execute { loadEarly() }
         worker.execute {
             if (turn != asked) return@execute
             val apps = load() ?: return@execute
             val glyphs = resolveHqGlyphs(context.packageManager)
             handler.post { if (turn == asked) show(apps, glyphs) }
         }
+    }
+
+    /** A few apps' worth of Android's time, against seconds for every app on a full phone. The full list replaces it. */
+    private fun loadEarly() {
+        if (listed) return
+        val wanted = favourites.ids.toHashSet()
+        val packages = listOf(HQ_PACKAGE) + wanted.map { it.substringBefore('/') }
+        val apps = packages.distinct()
+            .flatMap { runCatching { launcher.getActivityList(it, user) }.getOrNull().orEmpty() }
+            .filter { it.componentName.packageName == HQ_PACKAGE || it.componentName.flattenToString() in wanted }
+            .map { LaunchableApp(it, label(it)) }
+        if (apps.isEmpty()) return
+        val dock = LauncherSnapshot(apps, HomeLayout.firstRun(emptyList(), emptyList()), resolveHqGlyphs(context.packageManager))
+        handler.post { if (snapshot == null) early = dock }
     }
 
     private fun load(): List<LaunchableApp>? {
@@ -157,6 +177,8 @@ internal class LauncherRepository(private val context: Context, private val work
         if (current == null || current.apps !== apps || current.layout != updated || current.glyphs != glyphs) {
             snapshot = LauncherSnapshot(apps, updated, glyphs)
         }
+        listed = true
+        early = null
         val ready = waiting.toList()
         waiting.clear()
         ready.forEach { it() }

@@ -6,6 +6,9 @@ import java.io.File
 internal const val HELD_MAX_MS = 24 * 60 * 60 * 1000L
 private const val MINUTE_MS = 60_000L
 
+/** How long home shows held facts without saying HQ is away: the time HQ is given to answer after the phone is picked up. */
+internal const val GRACE_MS = 8_000L
+
 internal enum class HqPhase {
     /** No HQ on this phone, or none this launcher may read: HQ parts are not drawn. */
     Absent,
@@ -19,8 +22,14 @@ internal enum class HqPhase {
     Reconnecting,
 }
 
-/** [ageMinutes] is how old held facts are, so the note on screen moves on as the wait does. */
-internal data class HqFeed(val phase: HqPhase = HqPhase.Absent, val state: HqState? = null, val ageMinutes: Long = 0)
+/**
+ * [ageMinutes] is how old held facts are, so the note on screen moves on as the wait does. [quiet] is a wait too short to
+ * mention yet: the held facts are drawn as they are.
+ */
+internal data class HqFeed(val phase: HqPhase = HqPhase.Absent, val state: HqState? = null, val ageMinutes: Long = 0, val quiet: Boolean = false)
+
+/** Keeps a wait of [waitedMs] to itself while it is short. */
+internal fun HqFeed.settled(waitedMs: Long): HqFeed = if (phase == HqPhase.Reconnecting && waitedMs < GRACE_MS) copy(quiet = true) else this
 
 /**
  * What the home screen should show. [read] is what HQ answered just now, null when it did not. [last] is the
