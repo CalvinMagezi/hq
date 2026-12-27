@@ -127,6 +127,7 @@ browser = 15
 pr_merge = 15
 epic_plan = 15
 pr_watch = 15
+work_sweep = 15
 watcher = 15
 skill_edit = 15
 skill_manage_tool = 16

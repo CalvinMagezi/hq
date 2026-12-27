@@ -14,8 +14,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod meetings;
+mod unclaimed;
 pub use meetings::{MAX_MEETINGS, MeetingRef};
 use meetings::{meetings, proposals_row};
+pub use unclaimed::UnclaimedRef;
+use unclaimed::{unclaimed, unnamed_row};
 
 /// Source of a brief's inbox item. Device-only (`types::DEVICE_ONLY_SOURCES`), and not part of the
 /// shared nudge budget: the briefs have their own cap, [`max_per_day`].
@@ -153,6 +156,8 @@ pub enum Section {
     Topic,
     Ci,
     Allowance,
+    /// Pull requests that name a task nobody held.
+    Unclaimed,
     Open,
     Tonight,
 }
@@ -171,6 +176,7 @@ impl Section {
             Section::Topic => "Went quiet",
             Section::Ci => "Checks settled",
             Section::Allowance => "Allowance",
+            Section::Unclaimed => "Work with no claim",
             Section::Open => "Still open",
             Section::Tonight => "Tonight or tomorrow",
         }
@@ -431,6 +437,10 @@ pub struct Signals {
     pub lanes: Vec<LaneLine>,
     pub topic: Option<TopicRef>,
     pub ci: Vec<CiRef>,
+    /// Pull requests that name a task nobody held, for the morning brief.
+    pub unclaimed: Vec<UnclaimedRef>,
+    /// Pull requests that name no task, as a count.
+    pub unnamed_prs: usize,
     /// Lanes at or over the warn line: name and percent used.
     pub low_lanes: Vec<(String, u8)>,
     pub carry: Vec<TaskRef>,
@@ -743,9 +753,11 @@ fn morning(s: &Signals) -> Vec<Group> {
     push(&mut g, lanes(s));
     push(&mut g, carry(s));
     push(&mut g, topic(s));
+    push(&mut g, unclaimed(s));
     // Like the night row, the headroom is never the reason a brief is made.
     if !g.is_empty() {
         add_charter_rows(&mut g, s);
+        add_row(&mut g, Section::Unclaimed, unnamed_row(s));
         add_row(&mut g, Section::Allowance, merge_row(s));
         add_row(&mut g, Section::Allowance, room_row(s));
         add_row(&mut g, Section::Allowance, load_row(s));
@@ -2042,6 +2054,43 @@ mod tests {
             until: "07:00".into(),
             next,
         }]
+    }
+
+    #[test]
+    fn work_with_no_claim_is_three_lines_and_a_count_and_never_makes_a_brief_alone() {
+        let unclaimed = (1..=4)
+            .map(|n| UnclaimedRef {
+                pr: format!("example/app#{n}"),
+                task_id: format!("tk-{n}"),
+                display_id: format!("HOUSE-{n}"),
+            })
+            .collect();
+        let s = Signals {
+            unclaimed,
+            unnamed_prs: 2,
+            ..Signals::default()
+        };
+        let b = built(plan(&ctx(Slot::Morning), &s));
+        let group = b
+            .groups
+            .iter()
+            .find(|g| g.section == Section::Unclaimed)
+            .unwrap();
+        assert_eq!((group.rows.len(), group.more), (4, 1));
+        assert_eq!(
+            group.rows[0].text,
+            "example/app#1 has work on HOUSE-1 with no claim"
+        );
+        assert_eq!(group.rows[3].text, "2 pull requests name no task");
+
+        let only_count = Signals {
+            unnamed_prs: 2,
+            ..Signals::default()
+        };
+        assert!(matches!(
+            plan(&ctx(Slot::Morning), &only_count),
+            Plan::Hold(_)
+        ));
     }
 
     #[test]

@@ -293,6 +293,15 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
   changes it with `task_lifecycle_set` (an approval card), and it applies on the next start. A note
   is tied to a task only through a helper's session or the leases a native chat was handed, never
   because a connection name matches a lease holder.
+- **Work HQ cannot see.** An agent can push code without telling HQ. Once an hour the daemon
+  (`outside-work`, off with `daemon.outside_work: false`) reads the open and just merged pull
+  requests of the repositories HQ may work in, through `gh` or HQ's GitHub App. Each one is matched
+  to a task by an `HQ-Task: <id>` line, then a session link equal to a claim's `session_ref`, then
+  the branch a claim recorded. A new push counts as a sign of life for the matched claim. A pull
+  request that names a task nobody, or somebody else, holds shows on the task's card and in the
+  morning brief (three lines at most); ones that name no task are a count. It never blocks a merge
+  or changes a status, and keeps ids and numbers only. Code: `hq_tools::work_sweep` and
+  `hq_db::tasks::match_work`.
 - **Reading.** `task_get` returns `held_by` and the 20 latest `work_sessions`;
   `GET /api/tasks/{id}/work-sessions` returns up to 50 for the web UI. Neither ever returns a
   token or its hash. A restricted audience's `task_get` has `work_sessions`, `held_by` and the

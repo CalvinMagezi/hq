@@ -279,6 +279,8 @@ fn build_task(
         None => None,
     };
     let checkpoint = t::latest_checkpoint(conn, &task.id)?;
+    // Pull requests that name this task while nobody, or somebody else, held it.
+    let outside_work = t::unheld_for_task(conn, &task.id)?;
     let leases = t::list_work_sessions(conn, &task.id, 20)?;
     let live_leases: Vec<&t::WorkSession> =
         leases.iter().filter(|l| l.ended_at.is_none()).collect();
@@ -499,6 +501,10 @@ fn build_task(
         "holders": live_leases.iter().map(|l| lease_json(l)).collect::<Vec<_>>(),
         "recent_leases": ended_leases.iter().map(|l| lease_json(l)).collect::<Vec<_>>(),
         "sessions": session_rows,
+        "outside_work": outside_work
+            .iter()
+            .map(|p| json!({ "repo": p.repo, "number": p.number, "state": p.state }))
+            .collect::<Vec<_>>(),
         "notes": notes.iter().map(NoteView::json).collect::<Vec<_>>(),
         "notes_total": notes_total,
         "review_counts": review_counts,

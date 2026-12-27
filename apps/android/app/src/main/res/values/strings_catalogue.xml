@@ -4876,6 +4876,7 @@
     <string name="act_holder_gone_quiet">gone quiet</string>
     <string name="act_free_task">Free this task</string>
     <string name="act_session_unknown">%1$s: not a helper HQ knows</string>
+    <string name="act_outside_work">On GitHub with no claim</string>
     <string name="github_title">GitHub</string>
     <string name="github_what_it_does">HQ changes your repository on a branch, GitHub tests it, and you review and merge. Nothing runs on your own devices, a preview needs the repository to deploy previews, and HQ cannot change workflow files.</string>
     <string name="github_just_connected">GitHub is connected. Pick a repository below and say what should change.</string>
@@ -6646,6 +6647,7 @@
     <string name="brief_section_carry">Carried from yesterday</string>
     <string name="brief_section_topic">Went quiet</string>
     <string name="brief_section_ci">Checks settled</string>
+    <string name="brief_section_unclaimed">Work with no claim</string>
     <string name="brief_section_allowance">Allowance</string>
     <string name="brief_section_open">Still open</string>
     <string name="brief_section_tonight">Tonight or tomorrow</string>

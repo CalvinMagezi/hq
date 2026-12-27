@@ -650,6 +650,13 @@ fn default_tasks() -> Vec<DaemonTask> {
         // A reminder to review finance rows and import new messages, once a week, only for a
         // person with a ledger; `daemon.finance_nudge`.
         DaemonTask::with_default_timeout("finance-nudge", Duration::from_secs(604800)),
+        // Which task each pull request of the owner's repositories belongs to, so work done
+        // without a claim is seen; `daemon.outside_work`. Reads GitHub only.
+        DaemonTask::delayed(
+            "outside-work",
+            Duration::from_secs(3600),
+            Duration::from_secs(900),
+        ),
         // Decisions past their deadline take their default, or are held; see `hq decide`.
         DaemonTask::with_default_timeout("owner-decisions", Duration::from_secs(600)),
         // Stale helper requests leave Needs you (restorable); `daemon.inbox_tidy`.
@@ -905,6 +912,7 @@ async fn dispatch_task(
         "adoption-digest" => tasks_periodic::run_adoption_digest(db, config).await,
         "scorecard" => tasks_periodic::run_scorecard(db, config).await,
         "vault-score" => tasks_periodic::run_vault_score(db, config).await,
+        "outside-work" => tasks_periodic::run_outside_work(db, config).await,
         "section-index" => tasks_periodic::run_section_index(db, config).await,
         "backup-digest" => tasks_periodic::run_backup_digest(db, config).await,
         "finance-nudge" => tasks_periodic::run_finance_nudge(db, config, vault_path).await,
