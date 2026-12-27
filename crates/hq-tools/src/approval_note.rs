@@ -65,6 +65,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::charter::TOOL => crate::charter::describe(args),
         crate::e2e::TOOL => crate::e2e::describe(args),
         crate::phone_adb::TOOL => crate::phone_adb::describe(args),
+        crate::phone_hotspot::TOOL => crate::phone_hotspot::describe(args),
         crate::computer_screen::TOOL => Some(crate::computer_screen::describe(args)),
         crate::browser::TOOL => {
             crate::browser::grant_note(args).or_else(|| crate::browser::sign_in::describe(args))
@@ -450,6 +451,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::charter::TOOL => "work on one thing without asking at every step",
         crate::e2e::TOOL => "test a web app in a browser",
         crate::phone_adb::TOOL => "change your phone through USB debugging",
+        crate::phone_hotspot::TOOL => "switch your phone's hotspot",
         crate::computer_screen::TOOL => return Some(crate::computer_screen::title(args)),
         crate::helper_setup::TOOL => "install coding helpers",
         crate::harness_session::unsandboxed::SPAWN_TOOL => {

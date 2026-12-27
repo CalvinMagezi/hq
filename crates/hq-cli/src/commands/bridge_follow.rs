@@ -82,6 +82,15 @@ pub(super) fn apps_allow_in(path: &Path, peer: &str, allow: bool) -> Result<()> 
     write_peer_list(path, "apps_peers", &next)
 }
 
+/// Lets `peer` switch this phone's hotspot (`allow`), or stops it, in the config at `path`. A list
+/// of its own: this one changes something on the phone.
+pub(super) fn hotspot_allow_in(path: &Path, peer: &str, allow: bool) -> Result<()> {
+    let config = HqConfig::load_from_path(path).unwrap_or_default();
+    let next = changed_list(&config.bridge.hotspot_peers, peer, allow)
+        .map_err(|e| anyhow!("{e}").context("at most a few devices may switch its hotspot"))?;
+    write_peer_list(path, "hotspot_peers", &next)
+}
+
 /// Lets `peer` keep a live copy of this HQ (`allow`), or stops it, in the config at `path`.
 pub(super) fn standby_allow_in(path: &Path, peer: &str, allow: bool) -> Result<()> {
     let config = HqConfig::load_from_path(path).unwrap_or_default();
@@ -255,6 +264,31 @@ impl Control {
                 .await
             }
             Err(e) => self.fail("apps_allow", format!("{e:#}")).await,
+        }
+    }
+
+    /// Lets a paired device switch this phone's hotspot, or stops it. Its own switch. Takes effect
+    /// when the bridge restarts.
+    pub(super) async fn hotspot_allow(&self, id: String, allow: bool) {
+        let result = (|| -> Result<String> {
+            let peer: EndpointId = id
+                .trim()
+                .parse()
+                .map_err(|_| anyhow!("that is not a device id"))?;
+            if !peers::is_paired(self.bridge.db(), &peer.to_string())? {
+                bail!("that device is not paired with this phone");
+            }
+            hotspot_allow_in(&self.provision.config, &peer.to_string(), allow)?;
+            Ok(peer.to_string())
+        })();
+        match result {
+            Ok(id) => {
+                self.emit(json!({
+                    "event": "hotspot_allowed", "id": id, "allow": allow, "restart": true,
+                }))
+                .await
+            }
+            Err(e) => self.fail("hotspot_allow", format!("{e:#}")).await,
         }
     }
 
@@ -462,7 +496,12 @@ mod tests {
         );
         assert_eq!(config.bridge.apps_peers, vec![b.clone()], "listed once");
         apps_allow_in(&path, &b, false).unwrap();
+        hotspot_allow_in(&path, &a, true).unwrap();
         let config = HqConfig::load_from_path(&path).unwrap();
+        assert_eq!(config.bridge.hotspot_peers, vec![a.clone()]);
+        hotspot_allow_in(&path, &a, false).unwrap();
+        let config = HqConfig::load_from_path(&path).unwrap();
+        assert!(config.bridge.hotspot_peers.is_empty());
         assert!(config.bridge.apps_peers.is_empty());
         assert_eq!(config.bridge.facts_peers, vec![a]);
     }

@@ -252,4 +252,99 @@ class HotspotRulesTest {
         assertTrue(home != PowerCutHotspot.markOf("198.51.100.1", listOf("192.0.2.53")))
         assertNull(PowerCutHotspot.markOf(null, listOf("192.0.2.53")))
     }
+
+    private fun Phone.ask(): HotspotRules.Step {
+        val step = HotspotRules.asked(memory, HotspotRules.Sight(now, wifi, hotspot, radio, battery, charging, bytes), enabled)
+        memory = step.memory
+        if (step.act == Act.Start) hotspot = true
+        if (step.act != Act.Nothing) acts += step.act
+        return step
+    }
+
+    @Test
+    fun askedForWithWifiUpItStaysForTheHoldAndThenGoes() {
+        val phone = Phone()
+        phone.look()
+        phone.ask()
+        assertTrue(phone.hotspot)
+        phone.look(HotspotRules.SETTLE_MS * 3)
+        phone.look(HotspotRules.HOLD_MS - HotspotRules.SETTLE_MS * 4)
+        assertTrue("held", phone.hotspot)
+        phone.look(HotspotRules.SETTLE_MS * 2)
+        assertEquals(listOf(Act.Start, Act.Stop(Why.WifiBack)), phone.acts)
+    }
+
+    @Test
+    fun askedForDuringACutItStillGoesWhenWifiReturns() {
+        val phone = Phone()
+        phone.wifi = Wifi.None
+        phone.look()
+        phone.ask()
+        assertTrue("no waiting for the grace time", phone.hotspot)
+        phone.wifi = Wifi.Online
+        phone.look(minute)
+        phone.look(HotspotRules.SETTLE_MS)
+        assertEquals(listOf(Act.Start, Act.Stop(Why.WifiBack)), phone.acts)
+    }
+
+    @Test
+    fun aHeldHotspotIsNotDroppedToLookForWifi() {
+        val phone = Phone()
+        phone.look()
+        phone.ask()
+        phone.wifi = Wifi.None
+        phone.radio = false
+        phone.look(minute)
+        phone.look(HotspotRules.LOOK_EVERY_MS * 2)
+        assertTrue(phone.hotspot)
+        phone.look(HotspotRules.HOLD_MS)
+        assertEquals(Act.Stop(Why.Look), phone.acts.last())
+    }
+
+    @Test
+    fun anAskBeatsAnEarlierTurnOffAndASpentDataLimit() {
+        val phone = Phone()
+        phone.cut()
+        phone.memory = HotspotRules.ownerStopped(phone.memory)
+        phone.hotspot = false
+        phone.ask()
+        assertTrue(phone.hotspot)
+        phone.bytes = 4 * gb
+        phone.look(minute)
+        assertEquals(Act.Stop(Why.DataLimit), phone.acts.last())
+        phone.ask()
+        phone.look(minute)
+        assertTrue("a fresh allowance", phone.hotspot)
+    }
+
+    @Test
+    fun aHeldHotspotStillStopsAtTheLimits() {
+        val phone = Phone()
+        phone.look()
+        phone.ask()
+        phone.battery = HotspotRules.BATTERY_FLOOR
+        phone.look(minute)
+        assertEquals(Act.Stop(Why.Battery), phone.acts.last())
+        phone.ask()
+        assertTrue("a flat phone starts nothing", !phone.hotspot)
+    }
+
+    @Test
+    fun withTheAutomaticSwitchOffAnAskedHotspotIsLeftAlone() {
+        val phone = Phone()
+        phone.enabled = false
+        phone.ask()
+        assertTrue(phone.hotspot)
+        phone.look(HotspotRules.HOLD_MS * 2)
+        assertEquals(listOf<Act>(Act.Start), phone.acts)
+    }
+
+    @Test
+    fun anAskLeavesTheOwnersOwnHotspotTheirs() {
+        val phone = Phone()
+        phone.hotspot = true
+        phone.ask()
+        assertNull(phone.memory.heldUntil)
+        assertTrue(!phone.memory.ours && phone.acts.isEmpty())
+    }
 }
