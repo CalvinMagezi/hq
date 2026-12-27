@@ -323,15 +323,22 @@ object AlertPoster {
         )
     }
 
-    /** Oldest first so the newest ends on top; past [maxShown] one line stands for the rest. Returns the ids that got their own notice. */
+    /**
+     * Oldest first so the newest ends on top. Past [maxShown] what waits for the owner takes the places first, and one line stands for
+     * the rest of it; updates left over join the folded updates. Returns the ids that got their own notice.
+     */
     @JvmStatic
     @JvmOverloads
     fun post(c: Context, items: Map<String, JSONObject>, fresh: List<String>, maxShown: Int, replay: Boolean = false): List<String> {
         val nm = c.getSystemService(NotificationManager::class.java)
-        val shown = if (fresh.size > maxShown) fresh.subList(0, maxShown) else fresh
+        // Or a handful of updates would push an approval, and its buttons, into the count.
+        val ordered = if (fresh.size > maxShown) fresh.sortedBy { id -> items[id]?.let(::needsYou) == false } else fresh
+        val shown = ordered.take(maxShown)
+        val rest = ordered.drop(maxShown)
+        val restUpdates = rest.count { id -> items[id]?.let { InboxWords.card(itemOf(it)).kind } == CardKind.Update }
         // Questions that waited while notifications were off come back in the default words; details need a live unlock.
         val details = !replay && detailsNow(c)
-        var folded = 0
+        var folded = restUpdates
         var postedUpdates = 0
         val own = mutableListOf<String>()
         var updatesLeft = updatesLeft(c)
@@ -374,8 +381,8 @@ object AlertPoster {
         }
         recordUpdates(c, postedUpdates)
         recordWrist(c, wristPosted)
-        if (fresh.size > shown.size || wristFolded > 0) {
-            val more = fresh.size - shown.size + wristFolded
+        val more = rest.size - restUpdates + wristFolded
+        if (more > 0) {
             nm.notify(NoticeIds.NEEDS_FOLDED, simple(c, NEEDS, c.getString(R.string.needs_folded, more.toString()), c.getString(R.string.needs_folded_body), open(c)))
         }
         return own

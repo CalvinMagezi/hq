@@ -189,6 +189,18 @@ class NoticePostingTest {
         assertEquals(Notification.VISIBILITY_PRIVATE, folded.visibility)
     }
 
+    @Test fun newerUpdatesNeverPushAnAskOutOfItsOwnNotice() {
+        fun update(n: Int) = JSONObject("""{"id":"u$n","kind":"value_item","title":"Backup $n finished","description":"Saved.","state":"pending","actions":["dismiss"]}""")
+        // HQ lists newest first, so the ask that has waited longest comes last.
+        val items = (1..6).associate { "u$it" to update(it) } + ("v1" to item("v1", "Delete 3 old backups?"))
+        val own = AlertPoster.post(c, items, items.keys.toList(), 5)
+        assertTrue("v1" in own)
+        assertNotNull(shadowOf(nm).getNotification(AlertPoster.notificationId("v1")))
+        assertFalse(shadowOf(nm).allNotifications.any { "more waiting for you" in text(it) })
+        // Three updates have their own notice this hour; the other three, shown or not, are one line.
+        assertTrue(shadowOf(nm).allNotifications.any { text(it).startsWith("3 updates from HQ") })
+    }
+
     private fun item(id: String, title: String) = JSONObject(
         """{"id":"$id","kind":"action_needed","title":"$title","description":"The nightly backup wants to remove the 3 oldest copies.","state":"pending","actions":["approve","reject"]}""",
     )
