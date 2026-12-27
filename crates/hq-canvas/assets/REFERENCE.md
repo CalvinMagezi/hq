@@ -1,7 +1,10 @@
 # Canvas markup
 
 You write what is on the canvas, never where it goes. The engine sizes and places everything,
-draws it, and lists what looks wrong. It is XML: close every tag, quote every value.
+draws it, and lists what looks wrong. It is XML: close every tag, quote every value. Common
+HTML and CSS spellings (`<div>`, `<h1>`, `<ul>`, `padding`, `style="color: red"`, a table with
+`<td>`, a chart with `<bar label value>`) are read as the parts below. What has no place is listed
+as `left_out`, so write the names below when you know them.
 
 A canvas is an unlimited plane of boards. A board is one screen, page, poster or diagram.
 `<mindmap>`, `<flow>`, `<chart>`, `<table>`, `<timeline>` and `<sequence>` can also stand on their
@@ -104,7 +107,7 @@ A map too wide to read on a phone is drawn as cards, one per branch, except on a
 </flow>
 ```
 
-`direction`: down (default) or right. `shape`: box (default), start or end (pill), decision
+With no `<link>` at all, steps are joined in the order written. `direction`: down (default) or right. `shape`: box (default), start or end (pill), decision
 (diamond), card. Give every step an `id` for the links. A flow written across that would be too
 wide for a phone runs downward, except on a slide or with `layout="map"`.
 
@@ -144,7 +147,7 @@ wide for a phone runs downward, except on a slide or with `layout="map"`.
 - `<timeline title direction>` holds `<event when title state tone>detail</event>`. `state`: done,
   now, next. Down the page unless `direction="right"` (for a few short steps).
 - `<sequence title>` holds `<actor id label>` and `<message from to dashed>words</message>`, in
-  order. `dashed` is for replies; `from` equal to `to` is a step one actor takes alone.
+  order. With no `<actor>`, the names in `from` and `to` are the actors. `dashed` is for replies; `from` equal to `to` is a step one actor takes alone.
 
 ## Working well
 
