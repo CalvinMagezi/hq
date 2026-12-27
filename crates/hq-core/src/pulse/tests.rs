@@ -456,3 +456,14 @@ fn without_a_charter_nothing_continues() {
     let f = facts(at(22, 0));
     assert_eq!(plan(&episode(), &f).action, Action::Wrap);
 }
+
+#[test]
+fn what_kept_it_quiet_is_said_in_counts() {
+    let live = Live {
+        chat_turn: false,
+        helpers: 2,
+        subagents: 1,
+        queued: 0,
+    };
+    assert_eq!(live.describe(), "2 working helpers, 1 background tasks");
+}

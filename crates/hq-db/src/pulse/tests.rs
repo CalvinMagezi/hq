@@ -133,6 +133,42 @@ fn live_work_open_work_and_the_hash_come_from_the_tables() {
         let old = gather(c, THREAD, now, now + 3_600)?;
         assert_eq!((old.open.review, old.open.idle_in_progress), (0, 0));
 
+        // A helper left open and idle is not work in progress, and neither is an outside agent's
+        // claim. One that reported done and rests counts as finished, once.
+        session(c, "hs-idle");
+        reg::set_seen(c, "hs-idle", "working")?;
+        assert_eq!(gather(c, THREAD, now, 0)?.live.helpers, 1);
+        reg::set_seen(c, "hs-idle", "idle")?;
+        assert!(!gather(c, THREAD, now, 0)?.live.any());
+        c.execute(
+            "INSERT INTO task_work_sessions (id, task_id, actor, token_hash)
+             VALUES ('ws-1', 'tk-2', 'someone', 'h')",
+            [],
+        )?;
+        assert!(!gather(c, THREAD, now, 0)?.live.any());
+        let before = gather(c, THREAD, now, now - 5)?.open.finished_unseen;
+        c.execute(
+            "UPDATE harness_sessions SET done_reported_at = datetime('now') WHERE id = 'hs-idle'",
+            [],
+        )?;
+        let reported = gather(c, THREAD, now, now - 5)?;
+        assert_eq!(reported.open.finished_unseen, before + 1);
+        assert!(
+            detail(c, THREAD, now - 5)?
+                .finished
+                .contains(&"hs-idle".into())
+        );
+        // Closed after the owner was told: not news again.
+        reg::set_status(c, "hs-idle", reg::STATUS_EXITED)?;
+        assert_eq!(gather(c, THREAD, now, now + 60)?.open.finished_unseen, 0);
+        // A wake HQ still owes a helper keeps it live.
+        session(c, "hs-owed");
+        reg::set_owner(c, "hs-owed", Some(THREAD))?;
+        reg::set_seen(c, "hs-owed", "done")?;
+        reg::set_wake(c, "hs-owed", "finished")?;
+        assert_eq!(gather(c, THREAD, now, 0)?.live.helpers, 1);
+        reg::set_status(c, "hs-owed", reg::STATUS_EXITED)?;
+
         // Another thread's helpers are not this thread's live work.
         session(c, "hs-b");
         reg::set_owner(c, "hs-b", Some("other"))?;

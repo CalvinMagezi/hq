@@ -922,3 +922,65 @@ async fn a_refusal_is_never_kept_as_history_and_one_already_kept_is_taken_back()
         "Goal as of this block: the owner said I can't come"
     ));
 }
+
+/// Gives its answers in order, keeping the rules it was asked under.
+struct InTurn {
+    answers: std::sync::Mutex<Vec<&'static str>>,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl InTurn {
+    fn new(answers: &[&'static str]) -> Self {
+        Self {
+            answers: std::sync::Mutex::new(answers.iter().rev().copied().collect()),
+            asked: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl Summarizer for InTurn {
+    fn model(&self) -> String {
+        "in-turn".into()
+    }
+    async fn summarize(&self, rules: &str, _: &str) -> Result<String> {
+        self.asked.lock().unwrap().push(rules.to_string());
+        Ok(self.answers.lock().unwrap().pop().unwrap_or("").to_string())
+    }
+}
+
+const NOTES: &str = "We need to produce a summary record. Need to carry forward open objectives, \
+starting \"Goal as of this block:\". Must be under 400 words.";
+
+#[tokio::test]
+async fn notes_about_writing_a_summary_are_asked_again_and_never_stored() {
+    let db = Database::open_memory().unwrap();
+    let (t, _) = thread_with(&db, 40);
+    let stubborn = InTurn::new(&[NOTES, NOTES]);
+    assert!(fold_thread(&db, &t, &cfg(6), &stubborn).await.is_err());
+    assert!(load_view(&db, &t, &cfg(6)).unwrap().blocks.is_empty());
+    let asked = stubborn.asked.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    assert!(asked[1].contains(RECORD_ONLY), "the second try says why");
+}
+
+#[tokio::test]
+async fn the_second_answer_is_kept_from_its_heading_on() {
+    let model = InTurn::new(&[
+        NOTES,
+        "Need to be brief.\nNeed exact refs.\nNeed headings per tag.\n\n**Goal as of this block:** pay the rent\n- paid",
+    ]);
+    let out = write_record(&model, "rules", "input").await.unwrap();
+    assert!(out.starts_with("**Goal as of this block:**"), "{out}");
+    assert!(!out.contains("Need to be brief"));
+}
+
+#[test]
+fn a_record_may_open_under_a_topic_heading_but_not_under_notes() {
+    assert!(is_record("Goal as of this block: rent"));
+    assert!(is_record(
+        "#shop-website\n\n## Goal as of this block: launch"
+    ));
+    assert!(!is_record(NOTES));
+    assert!(!is_record("a\nb\nc\nGoal as of this block: rent"));
+}

@@ -20,6 +20,8 @@ use crate::WsState;
 
 /// Tasks named by id in one prompt, for each kind.
 const IDS: usize = 6;
+/// How far back a background task that did not finish is still the morning's news.
+const UNFINISHED_SECS: i64 = 86_400;
 /// How far back an overdue task still counts.
 const OVERDUE_DAYS: i64 = 14;
 /// The daemon's brief pass runs every five minutes; twice that is "it has not looked yet".
@@ -207,6 +209,15 @@ pub(super) fn prompt(state: &WsState, thread: &str, f: &Facts, since: i64) -> St
         if review > 0 {
             out.push_str(&format!(
                 "- Finished tasks waiting for a check: {review}.\n"
+            ));
+        }
+        let (failed, blocked) =
+            hq_db::subagent_runs::unfinished_since(c, f.now - UNFINISHED_SECS)?;
+        if failed > 0 {
+            out.push_str(&format!(
+                "- Background tasks that did not finish in the last day: {failed} ({blocked} say what \
+                 blocks them). Read them with `subagent_run_list`, and name one only if the owner can \
+                 move it.\n"
             ));
         }
         Ok(out)
