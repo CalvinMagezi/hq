@@ -747,7 +747,7 @@ async fn drive_hands_free(chat: &mut Chat, base: &str) {
     let send = ref_on(&seen, "button \"Send report\"");
     let tidy = ref_on(&seen, "button \"Tidy up\"");
 
-    // Cancel unless told otherwise, and the tab goes on answering.
+    // Always Cancel, and the tab goes on answering.
     let asked = chat.ok(act(json!({ "kind": "click", "ref": send }))).await;
     assert_eq!(
         asked["diff"]["pop_ups"][0]["message"], "Send the report?",
@@ -755,50 +755,28 @@ async fn drive_hands_free(chat: &mut Chat, base: &str) {
     );
     assert_eq!(asked["diff"]["pop_ups"][0]["answered"], "cancel", "{asked}");
     assert!(chat.look(tab).await.contains("sure: false"));
-    let said_yes = chat
-        .ok(act(
-            json!({ "kind": "click", "ref": send, "dialog": "accept" }),
-        ))
-        .await;
-    assert_eq!(
-        said_yes["diff"]["pop_ups"][0]["answered"], "ok",
-        "{said_yes}"
-    );
-    assert!(chat.look(tab).await.contains("sure: true"));
-    // A trusted click is answered the same way.
-    let trusted = chat
-        .ok(act(
-            json!({ "kind": "click", "ref": send, "dialog": "accept", "trusted": true }),
-        ))
-        .await;
-    assert_eq!(trusted["diff"]["pop_ups"][0]["answered"], "ok", "{trusted}");
-
-    // Deleting is never said yes to on the strength of the grant.
-    let held = chat
-        .ok(act(
-            json!({ "kind": "click", "ref": tidy, "dialog": "accept" }),
-        ))
-        .await;
-    assert_eq!(held["diff"]["pop_ups"][0]["answered"], "cancel", "{held}");
-    assert!(chat.look(tab).await.contains("gone: false"));
-    let approved = chat
-        .ok(act(
-            json!({ "kind": "click", "ref": tidy, "dialog": "accept", "sensitive": true }),
-        ))
-        .await;
-    assert_eq!(
-        approved["diff"]["pop_ups"][0]["answered"], "ok",
-        "{approved}"
-    );
+    // Asking for OK changes nothing, trusted and owner-approved steps included.
+    for extra in [
+        json!({}),
+        json!({ "trusted": true }),
+        json!({ "sensitive": true }),
+    ] {
+        let mut step = json!({ "kind": "click", "ref": tidy, "dialog": "accept" });
+        step.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let held = chat.ok(act(step)).await;
+        assert_eq!(held["diff"]["pop_ups"][0]["answered"], "cancel", "{held}");
+        assert!(chat.look(tab).await.contains("gone: false"));
+    }
 
     let named = chat
         .ok(act(
-            json!({ "kind": "click", "ref": ref_on(&seen, "button \"Name it\""),
-            "dialog": "accept", "dialog_text": "august" }),
+            json!({ "kind": "click", "ref": ref_on(&seen, "button \"Name it\"") }),
         ))
         .await;
-    assert_eq!(named["diff"]["pop_ups"][0]["answered"], "ok", "{named}");
-    assert!(chat.look(tab).await.contains("named: august"));
+    assert_eq!(named["diff"]["pop_ups"][0]["answered"], "cancel", "{named}");
+    assert!(chat.look(tab).await.contains("named: null"));
 
     // A step that "worked" while the page fell over says so.
     let save = chat

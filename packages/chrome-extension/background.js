@@ -992,7 +992,7 @@ async function actStep(tab, step, expectOrigin, sites) {
   if (TAB_STEPS.has(step.kind)) return await tabStep(tab.id, step.kind);
   await frameCall(tab.id, frameId, { hq: "act_begin" });
   const watched = WATCHED_KINDS.has(step.kind);
-  if (watched) await armWatch(tab.id, step);
+  if (watched) await armWatch(tab.id);
   let tier = "A";
   let res = null;
   const direct = step.trusted === true || step.kind === "upload" || (await isCrossOriginFrame(tab, frameId));

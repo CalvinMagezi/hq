@@ -1,18 +1,14 @@
 // What a page does while HQ acts on it, loaded into the service worker by background.js:
 //
 // - Its alert, confirm and prompt boxes. A real one freezes the tab until somebody clicks it, and
-//   with the owner away nobody can. While a step runs they are answered in the page instead:
-//   Cancel unless the step asked for `dialog: "accept"`, and never OK to words about paying or
-//   deleting unless the step is one the owner approved (`sensitive`).
+//   with the owner away nobody can. While a step runs they are answered in the page instead,
+//   always with Cancel: saying OK to a site's own question is the owner's to do.
 // - The errors it logs and the requests that failed, so "clicked" is not taken for "worked".
 // - The files it downloads, so HQ can say where they landed (`host_file` can then bring one over).
 //
 // The two page functions run in the page's own world, where the page can see and undo them. What
 // they report is page text like any other, and is treated as untrusted.
 
-// The same words content.js treats as a payment or a deletion (a test holds the two together).
-const RISKY_ANSWER =
-  "\\b(pay|buy|purchase|place order|order now|checkout|delete|remove|erase|transfer|send money|confirm|unsubscribe|deactivate|close account)\\b";
 // Steps that can set a page off. Not `fill_secret`: nothing the page says travels with a password.
 const WATCHED_KINDS = new Set(["click", "press", "check", "uncheck", "select", "fill", "upload"]);
 const WATCH_MAX_MS = 30_000;
@@ -33,25 +29,22 @@ function hqPageWatch(policy) {
   const say = (what) =>
     document.dispatchEvent(new CustomEvent("hq-page-event", { detail: JSON.stringify(what) }));
   const cut = (v) => String(v ?? "").slice(0, 300);
-  const risky = new RegExp(policy.risky, "i");
   const ask = (type, message) => {
-    const text = cut(message);
-    if (type === "alert") {
-      say({ kind: "dialog", type, message: text });
-      return true;
-    }
-    const held = policy.accept && !policy.sensitive && risky.test(text);
-    const accepted = policy.accept && !held;
-    say({ kind: "dialog", type, message: text, accepted, held });
-    return accepted;
+    say({ kind: "dialog", type, message: cut(message) });
   };
   const native = { alert: window.alert, confirm: window.confirm, prompt: window.prompt, error: console.error };
   const mine = {
     alert: (m) => {
       ask("alert", m);
     },
-    confirm: (m) => ask("confirm", m),
-    prompt: (m, fallback) => (ask("prompt", m) ? String(policy.text ?? fallback ?? "") : null),
+    confirm: (m) => {
+      ask("confirm", m);
+      return false;
+    },
+    prompt: (m) => {
+      ask("prompt", m);
+      return null;
+    },
     error(...args) {
       say({ kind: "error", text: cut(args.map((a) => a?.message ?? a).join(" ")) });
       return native.error.apply(this, args);
@@ -112,9 +105,9 @@ function notePageEvent(tabId, frameUrl, detail) {
   }
   if (event?.kind !== "dialog" && event?.kind !== "error") return;
   const list = pageEvents.get(tabId) ?? [];
-  const { kind, type, message, text, accepted, held } = event;
+  const { kind, type, message, text } = event;
   const origin = originOf(frameUrl);
-  if (list.length < MAX_PAGE_EVENTS) list.push({ kind, type, message, text, accepted, held, origin });
+  if (list.length < MAX_PAGE_EVENTS) list.push({ kind, type, message, text, origin });
   pageEvents.set(tabId, list);
 }
 
@@ -133,27 +126,16 @@ async function inPage(tabId, func, arg) {
   }
 }
 
-async function armWatch(tabId, step) {
-  await inPage(tabId, hqPageWatch, {
-    accept: step.dialog === "accept",
-    sensitive: step.sensitive === true,
-    text: step.dialog_text ?? null,
-    risky: RISKY_ANSWER,
-    maxMs: WATCH_MAX_MS,
-  });
+async function armWatch(tabId) {
+  await inPage(tabId, hqPageWatch, { maxMs: WATCH_MAX_MS });
 }
 
 function popUp(event) {
   const type = ["alert", "confirm", "prompt"].includes(event.type) ? event.type : "alert";
   const out = { type, message: eventText([{ value: String(event.message ?? "").slice(0, 300) }]) };
   if (type === "alert") return out;
-  out.answered = event.accepted === true ? "ok" : "cancel";
-  if (event.held === true) {
-    out.note =
-      "It reads like a payment or deletion, so HQ said Cancel. To say OK, repeat the step with dialog: accept and sensitive: true, which asks the owner.";
-  } else if (event.accepted !== true) {
-    out.note = "To say OK, repeat the step with dialog: accept.";
-  }
+  out.answered = "cancel";
+  out.note = "HQ always says Cancel to a page's box. If this step needs OK, ask the owner to do it.";
   return out;
 }
 

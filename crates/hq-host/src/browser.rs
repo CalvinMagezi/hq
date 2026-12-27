@@ -271,15 +271,6 @@ fn clean_step(step: Option<&Value>) -> Result<Value, Fail> {
     if kind == "upload" {
         out["files"] = json!(clean_files(step)?);
     }
-    // How a message box the step sets off is answered. Cancel unless the caller says otherwise.
-    match step.get("dialog").and_then(Value::as_str) {
-        None => {}
-        Some(answer @ ("accept" | "dismiss")) => out["dialog"] = json!(answer),
-        Some(_) => return Err(fail("invalid_params", "dialog is accept or dismiss")),
-    }
-    if let Some(t) = text_field(step, "dialog_text", MAX_VALUE_CHARS)? {
-        out["dialog_text"] = json!(t);
-    }
     for flag in ["trusted", "sensitive"] {
         out[flag] = json!(step.get(flag) == Some(&json!(true)));
     }

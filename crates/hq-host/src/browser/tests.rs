@@ -739,19 +739,10 @@ fn a_pause_is_told_apart_from_a_chrome_that_is_closed() {
 mod lending;
 
 #[test]
-fn a_step_says_how_its_message_box_is_answered_and_nothing_else_will_do() {
-    let step = |extra: Value| {
-        let mut step = json!({ "kind": "click", "ref": "e1" });
-        step.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        clean_step(Some(&step))
-    };
-    let said = step(json!({ "dialog": "accept", "dialog_text": "august" })).unwrap();
-    assert_eq!(said["dialog"], "accept");
-    assert_eq!(said["dialog_text"], "august");
-    assert!(step(json!({})).unwrap().get("dialog").is_none());
-    assert!(step(json!({ "dialog": "always" })).is_err());
+fn a_step_cannot_ask_for_ok_on_a_message_box() {
+    let step = json!({ "kind": "click", "ref": "e1", "dialog": "accept", "dialog_text": "x" });
+    let sent = clean_step(Some(&step)).unwrap();
+    assert!(sent.get("dialog").is_none() && sent.get("dialog_text").is_none());
 }
 
 #[test]

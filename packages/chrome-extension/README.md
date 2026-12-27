@@ -38,7 +38,7 @@ What the host and the tool enforce around those tiers (`browser_approval.rs`, `b
 
 `watch.js` handles the three things that used to need a person at the screen, for steps HQ runs.
 
-- **Message boxes.** While a step runs, and for a few seconds after, the page's `alert`, `confirm` and `prompt` are answered inside the page and listed in `pop_ups`. The answer is Cancel unless the step says `dialog: "accept"` (`dialog_text` for a prompt), and words about paying or deleting are never accepted unless the step is `sensitive`, which the owner approves on a card. A box that appears later than that still holds the tab; a `reload` step clears it.
+- **Message boxes.** While a step runs, and for a few seconds after, the page's `alert`, `confirm` and `prompt` are answered inside the page and listed in `pop_ups`. The answer is always Cancel: saying OK to a site's own question is left to you. A box that appears later than that still holds the tab; a `reload` step clears it.
 - **Errors.** `page_errors` lists what the page logged, threw or failed to fetch during the step.
 - **Downloads.** A file the step's site sends is listed in `downloads` with its path on that computer, and `wait` with `download: true` holds until it has arrived. `host_file` `get` brings it to the vault. A helper on a lent site is not told about downloads.
 
