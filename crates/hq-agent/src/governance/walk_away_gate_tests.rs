@@ -35,6 +35,7 @@ impl AgentTool for Echo {
 
 struct Away {
     _dir: tempfile::TempDir,
+    _elsewhere: hq_tools::host_run::NoWorkFolders,
     root: String,
     db: Arc<hq_db::Database>,
 }
@@ -63,6 +64,7 @@ impl Away {
         Self {
             root: root.to_string_lossy().into_owned(),
             _dir: dir,
+            _elsewhere: hq_tools::host_run::NoWorkFolders::hold(),
             db: Arc::new(hq_db::Database::open_memory().unwrap()),
         }
     }
