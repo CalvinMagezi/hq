@@ -24,17 +24,19 @@ mod parts;
 mod render;
 mod solid;
 mod theme;
+mod tidy;
 mod widgets;
 
 pub use edit::{Edit, outline};
 pub use error::CanvasError;
 pub use lint::Finding;
 pub use model::{Canvas, Element};
-pub use parse::{normalize, parse};
+pub use parse::{normalize, parse, tidy};
 pub use parts::{Part, Replaced, parts, pin, replace_part};
 pub use render::{Format, Picture, RenderOptions};
 
-pub use edit::apply;
+pub use edit::{Applied, Place, apply, apply_noted, markup_of};
+pub use tidy::Tidied;
 
 /// The names [`Edit`] and `<icon name="…">` accept.
 pub fn icon_names() -> impl Iterator<Item = &'static str> {

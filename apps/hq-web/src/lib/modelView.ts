@@ -3,7 +3,11 @@
 
 /** Bytes of one corner: position and normal as floats, then a colour. */
 const STRIDE = 28
+// The same light as the drawn pictures (solid/raster.rs).
 const AMBIENT = 0.45
+const KEY = 0.48
+const SKY = 0.15
+const SHEEN = 0.10
 const DEGREE = Math.PI / 180
 
 const VERTEX = `
@@ -11,19 +15,30 @@ attribute vec3 position;
 attribute vec3 normal;
 attribute vec4 color;
 uniform mat3 turn;
-varying vec3 shade;
+varying vec3 front;
+varying vec3 back;
+vec3 lit(vec3 n) {
+  float key = max(dot(n, vec3(-0.37, 0.56, 0.74)), 0.0);
+  vec3 base = color.rgb * (${AMBIENT} + ${KEY} * key + ${SKY} * (0.5 + 0.5 * n.y));
+  float shine = max(dot(n, vec3(-0.198, 0.299, 0.933)), 0.0);
+  if (color.a > 0.9) return base + ${SHEEN} * key * key;
+  if (color.a > 0.5) return base + 0.5 * pow(shine, 30.0);
+  float mirrored = 0.2 * max(n.y, 0.0) + 0.6 * pow(shine, 6.0);
+  return color.rgb * (0.7 * (${AMBIENT} + ${KEY} * key + ${SKY} * (0.5 + 0.5 * n.y)) + mirrored) + 0.35 * pow(shine, 30.0);
+}
 void main() {
   vec3 at = turn * position;
   vec3 facing = turn * normal;
-  float lit = dot(facing.z < 0.0 ? -facing : facing, vec3(-0.37, 0.56, 0.74));
-  shade = color.rgb * (${AMBIENT} + ${1 - AMBIENT} * max(lit, 0.0));
+  front = lit(facing);
+  back = lit(-facing);
   gl_Position = vec4(at.xy * 0.95, -at.z * 0.5, 1.0);
 }`
 
 const FRAGMENT = `
 precision mediump float;
-varying vec3 shade;
-void main() { gl_FragColor = vec4(shade, 1.0); }`
+varying vec3 front;
+varying vec3 back;
+void main() { gl_FragColor = vec4(gl_FrontFacing ? front : back, 1.0); }`
 
 /** Column-major turn of `yaw` degrees around the upright axis, then `pitch` towards the viewer. */
 export function turnMatrix(yaw: number, pitch: number): number[] {

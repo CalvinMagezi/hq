@@ -10,8 +10,9 @@
 //! [`hints_for_new_note`] only advises. It writes nothing, never refuses a write, and says nothing
 //! about a note that already exists (an edit is not a filing decision).
 
+use crate::known::NoteIndex;
 use crate::links::fold;
-use crate::walk::{NOTES_DIR, Walked, walk};
+use crate::walk::{NOTES_DIR, walk};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -71,7 +72,7 @@ fn squash(s: &str) -> String {
 
 /// Advice about creating the note at `rel` (vault-relative). Empty when `rel` exists already, is
 /// outside `Notebooks/`, or nothing looks off.
-pub fn hints_for_new_note(vault: &Path, rel: &str) -> Vec<Hint> {
+pub fn hints_for_new_note(vault: &Path, rel: &str, index: Option<&dyn NoteIndex>) -> Vec<Hint> {
     let rel = rel.replace('\\', "/");
     let Some(inner) = rel
         .strip_prefix(NOTES_DIR)
@@ -82,11 +83,18 @@ pub fn hints_for_new_note(vault: &Path, rel: &str) -> Vec<Hint> {
     if vault.join(&rel).exists() {
         return Vec::new();
     }
-    let walked = walk(vault, false);
-    hints_in(&walked, &rel, inner)
+    let notes: Vec<String> = match index.and_then(|i| i.notes()) {
+        Some(notes) => notes.into_iter().map(|n| n.path).collect(),
+        None => walk(vault, false)
+            .notes
+            .into_iter()
+            .map(|n| n.rel)
+            .collect(),
+    };
+    hints_in(&notes, &rel, inner)
 }
 
-fn hints_in(walked: &Walked, rel: &str, inner: &str) -> Vec<Hint> {
+fn hints_in(notes: &[String], rel: &str, inner: &str) -> Vec<Hint> {
     let mut out = Vec::new();
     let (folder, file) = match inner.rsplit_once('/') {
         Some((f, n)) => (f, n),
@@ -94,7 +102,7 @@ fn hints_in(walked: &Walked, rel: &str, inner: &str) -> Vec<Hint> {
     };
     let stem = file.strip_suffix(".md").unwrap_or(file);
 
-    if let Some(hint) = folder_hint(walked, folder) {
+    if let Some(hint) = folder_hint(notes, folder) {
         out.push(hint);
     }
     if is_generic(stem) {
@@ -109,11 +117,10 @@ fn hints_in(walked: &Walked, rel: &str, inner: &str) -> Vec<Hint> {
     }
     let key = fold(stem);
     if !key.is_empty() && !SHARED_NAMES.contains(&key.as_str()) {
-        let others: Vec<String> = walked
-            .notes
+        let others: Vec<String> = notes
             .iter()
-            .filter(|n| n.rel != rel && fold(file_stem(&n.rel)) == key)
-            .map(|n| n.rel.clone())
+            .filter(|n| n.as_str() != rel && fold(file_stem(n)) == key)
+            .cloned()
             .collect();
         if !others.is_empty() {
             let shown: Vec<&str> = others.iter().take(MAX_LISTED).map(String::as_str).collect();
@@ -151,8 +158,8 @@ fn is_generic(stem: &str) -> bool {
 }
 
 /// The existing folders under `Notebooks/`, with every ancestor, as `A`, `A/B`.
-fn folders_of(walked: &Walked) -> BTreeSet<String> {
-    folder_counts(walked.notes.iter().map(|n| n.rel.as_str()))
+fn folders_of(notes: &[String]) -> BTreeSet<String> {
+    folder_counts(notes.iter().map(String::as_str))
         .into_keys()
         .collect()
 }
@@ -184,11 +191,11 @@ fn folder_counts<'a>(rels: impl Iterator<Item = &'a str>) -> BTreeMap<String, us
     out
 }
 
-fn folder_hint(walked: &Walked, folder: &str) -> Option<Hint> {
+fn folder_hint(notes: &[String], folder: &str) -> Option<Hint> {
     if folder.is_empty() {
         return None;
     }
-    let existing = folders_of(walked);
+    let existing = folders_of(notes);
     if existing.contains(folder) {
         return None;
     }
@@ -484,25 +491,27 @@ mod tests {
     #[test]
     fn a_clean_new_note_has_no_hints() {
         let v = vault(&["Notebooks/Projects/Agent-HQ/Plan.md"]);
-        assert!(hints_for_new_note(v.path(), "Notebooks/Projects/Agent-HQ/Roadmap.md").is_empty());
+        assert!(
+            hints_for_new_note(v.path(), "Notebooks/Projects/Agent-HQ/Roadmap.md", None).is_empty()
+        );
     }
 
     #[test]
     fn a_note_that_exists_gets_no_hints() {
         let v = vault(&["Notebooks/Inbox/Untitled.md"]);
-        assert!(hints_for_new_note(v.path(), "Notebooks/Inbox/Untitled.md").is_empty());
+        assert!(hints_for_new_note(v.path(), "Notebooks/Inbox/Untitled.md", None).is_empty());
     }
 
     #[test]
     fn outside_notebooks_is_not_judged() {
         let v = vault(&["Notebooks/Projects/Plan.md"]);
-        assert!(hints_for_new_note(v.path(), "_system/Untitled.md").is_empty());
+        assert!(hints_for_new_note(v.path(), "_system/Untitled.md", None).is_empty());
     }
 
     #[test]
     fn a_folder_spelt_differently_points_at_the_existing_one() {
         let v = vault(&["Notebooks/Projects/Agent-HQ/Plan.md"]);
-        let h = hints_for_new_note(v.path(), "Notebooks/Projects/Agent HQ/Roadmap.md");
+        let h = hints_for_new_note(v.path(), "Notebooks/Projects/Agent HQ/Roadmap.md", None);
         assert_eq!(kinds(&h), [HintKind::SimilarFolder]);
         assert_eq!(h[0].suggestion.as_deref(), Some("Projects/Agent-HQ"));
     }
@@ -510,7 +519,11 @@ mod tests {
     #[test]
     fn a_deeper_new_folder_keeps_its_tail_in_the_suggestion() {
         let v = vault(&["Notebooks/Projects/Agent-HQ/Plan.md"]);
-        let h = hints_for_new_note(v.path(), "Notebooks/Projects/agent hq/Meetings/Sync.md");
+        let h = hints_for_new_note(
+            v.path(),
+            "Notebooks/Projects/agent hq/Meetings/Sync.md",
+            None,
+        );
         assert_eq!(
             h[0].suggestion.as_deref(),
             Some("Projects/Agent-HQ/Meetings")
@@ -520,7 +533,7 @@ mod tests {
     #[test]
     fn two_folders_with_the_slash_dropped_are_named() {
         let v = vault(&["Notebooks/Projects/Chamuka/Plan.md"]);
-        let h = hints_for_new_note(v.path(), "Notebooks/ProjectsChamuka/Pitch.md");
+        let h = hints_for_new_note(v.path(), "Notebooks/ProjectsChamuka/Pitch.md", None);
         assert_eq!(kinds(&h), [HintKind::JoinedFolder]);
         assert_eq!(h[0].suggestion.as_deref(), Some("Projects/Chamuka"));
     }
@@ -528,26 +541,26 @@ mod tests {
     #[test]
     fn a_genuinely_new_folder_is_left_alone() {
         let v = vault(&["Notebooks/Projects/Chamuka/Plan.md"]);
-        assert!(hints_for_new_note(v.path(), "Notebooks/Travel/Kampala trip.md").is_empty());
-        assert!(hints_for_new_note(v.path(), "Notebooks/Projects/Songe/Study.md").is_empty());
+        assert!(hints_for_new_note(v.path(), "Notebooks/Travel/Kampala trip.md", None).is_empty());
+        assert!(hints_for_new_note(v.path(), "Notebooks/Projects/Songe/Study.md", None).is_empty());
     }
 
     #[test]
     fn placeholder_names_are_flagged() {
         let v = vault(&["Notebooks/Inbox/a.md"]);
         for name in ["Untitled", "Untitled 3", "New note", "draft"] {
-            let h = hints_for_new_note(v.path(), &format!("Notebooks/Inbox/{name}.md"));
+            let h = hints_for_new_note(v.path(), &format!("Notebooks/Inbox/{name}.md"), None);
             assert_eq!(kinds(&h), [HintKind::GenericName], "{name}");
         }
-        let h = hints_for_new_note(v.path(), "Notebooks/Inbox/1794830240864-0-CV Ada.md");
+        let h = hints_for_new_note(v.path(), "Notebooks/Inbox/1794830240864-0-CV Ada.md", None);
         assert_eq!(kinds(&h), [HintKind::GenericName]);
-        assert!(hints_for_new_note(v.path(), "Notebooks/Inbox/Matooke prices.md").is_empty());
+        assert!(hints_for_new_note(v.path(), "Notebooks/Inbox/Matooke prices.md", None).is_empty());
     }
 
     #[test]
     fn a_name_used_elsewhere_names_the_other_note() {
         let v = vault(&["Notebooks/Meetings/Weekly Sync.md"]);
-        let h = hints_for_new_note(v.path(), "Notebooks/Inbox/weekly sync.md");
+        let h = hints_for_new_note(v.path(), "Notebooks/Inbox/weekly sync.md", None);
         assert_eq!(kinds(&h), [HintKind::SameNameElsewhere]);
         assert_eq!(
             h[0].suggestion.as_deref(),
@@ -558,8 +571,8 @@ mod tests {
     #[test]
     fn names_that_repeat_on_purpose_are_not_flagged() {
         let v = vault(&["Notebooks/People/ada/profile.md", "Notebooks/A/Index.md"]);
-        assert!(hints_for_new_note(v.path(), "Notebooks/People/ben/profile.md").is_empty());
-        assert!(hints_for_new_note(v.path(), "Notebooks/B/index.md").is_empty());
+        assert!(hints_for_new_note(v.path(), "Notebooks/People/ben/profile.md", None).is_empty());
+        assert!(hints_for_new_note(v.path(), "Notebooks/B/index.md", None).is_empty());
     }
 
     #[test]

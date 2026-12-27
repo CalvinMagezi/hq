@@ -79,8 +79,9 @@ fn only_twenty_versions_are_kept_and_the_newest_survives() {
 }
 
 #[test]
-fn old_versions_go_after_ninety_days_but_never_the_newest() {
+fn old_versions_go_after_ninety_days_but_never_the_last_two() {
     db().with_conn(|c| {
+        record(c, "a.md", "old zero", &agent("a"), None)?;
         record(c, "a.md", "old one", &agent("a"), None)?;
         record(c, "a.md", "old two", &agent("a"), None)?;
         c.execute(
@@ -90,8 +91,9 @@ fn old_versions_go_after_ninety_days_but_never_the_newest() {
         record(c, "b.md", "other note", &agent("a"), None)?;
         prune_path(c, "a.md")?;
         let kept = list(c, "a.md", 10)?;
-        assert_eq!(kept.len(), 1, "only the newest of a note that is all old");
+        assert_eq!(kept.len(), 2, "the newest and one to put back");
         assert_eq!(text_of(c, kept[0].id)?.as_deref(), Some("old two"));
+        assert_eq!(text_of(c, kept[1].id)?.as_deref(), Some("old one"));
         assert_eq!(list(c, "b.md", 10)?.len(), 1, "another note is not touched");
         Ok(())
     })
@@ -176,21 +178,26 @@ fn redacting_who_wrote_a_version_wipes_it_here_too() {
 }
 
 #[test]
-fn the_total_cap_drops_the_oldest_text_first_and_never_a_newest() {
+fn the_total_cap_counts_earlier_text_and_leaves_each_note_one() {
     db().with_conn(|c| {
-        record(c, "a.md", &"1".repeat(100), &agent("a"), None)?;
-        record(c, "a.md", &"2".repeat(100), &agent("a"), None)?;
-        record(c, "b.md", &"3".repeat(100), &agent("a"), None)?;
-        record(c, "b.md", &"4".repeat(100), &agent("a"), None)?;
-        assert_eq!(prune_to(c, 1000)?, 0, "under the cap nothing goes");
-        assert_eq!(prune_to(c, 250)?, 2);
-        let a = list(c, "a.md", 10)?;
-        let b = list(c, "b.md", 10)?;
-        assert_eq!((a.len(), b.len()), (1, 1), "each note keeps its newest");
-        assert_eq!(text_of(c, a[0].id)?.unwrap(), "2".repeat(100));
-        // Even a cap nothing fits under leaves the newest of each note.
+        for (path, texts) in [("a.md", ["1", "2", "3"]), ("b.md", ["4", "5", "6"])] {
+            for text in texts {
+                record(c, path, &text.repeat(100), &agent("a"), None)?;
+            }
+        }
+        // 600 bytes of text, 400 of them earlier. The newest do not count.
+        assert_eq!(prune_to(c, 400)?, 0, "under the cap nothing goes");
+        assert_eq!(prune_to(c, 300)?, 1);
+        assert_eq!(list(c, "a.md", 10)?.len(), 2, "the oldest goes first");
+        assert_eq!(list(c, "b.md", 10)?.len(), 3);
+        // Even a cap nothing fits under leaves the newest and one earlier of each note.
+        assert_eq!(prune_to(c, 0)?, 1);
+        for (path, earlier) in [("a.md", "2"), ("b.md", "5")] {
+            let kept = list(c, path, 10)?;
+            assert_eq!(kept.len(), 2);
+            assert_eq!(text_of(c, kept[1].id)?.unwrap(), earlier.repeat(100));
+        }
         assert_eq!(prune_to(c, 0)?, 0);
-        assert_eq!(list(c, "a.md", 10)?.len(), 1);
         Ok(())
     })
     .unwrap();

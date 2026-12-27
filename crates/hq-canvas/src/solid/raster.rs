@@ -5,13 +5,28 @@ use std::io::Cursor;
 
 use image::{ImageFormat, RgbaImage};
 
-use super::Solid;
-use super::shapes::Vec3;
+use super::shapes::{Vec3, across, dot, normalise};
+use super::{Finish, Solid};
 
 /// Samples along each side of one output pixel.
 const SAMPLES: usize = 2;
-/// How much of its colour a face keeps when the light only grazes it.
+/// Light from above, a little to the left and in front of the viewer.
+const LIGHT: Vec3 = [-0.37, 0.56, 0.74];
+/// The share of its colour every face keeps, what the light adds, and what the sky adds to faces
+/// that look up. The apps' turning views use the same four numbers.
 const AMBIENT: f32 = 0.45;
+const KEY: f32 = 0.48;
+const SKY: f32 = 0.15;
+/// White added where a face looks into the light, so that dark parts still show their shape.
+const SHEEN: f32 = 0.10;
+/// Half way between the light and the viewer, where a shiny face throws the light back.
+const GLINT: Vec3 = [-0.198, 0.299, 0.933];
+/// A colour with every channel under this takes a lighter line, not a darker one.
+const DARK: u8 = 70;
+const DARK_LIFT: u8 = 50;
+/// How much nearer, in samples, a later face must be to cover an earlier one, so that two faces
+/// in the same plane do not speckle.
+const TIE: f32 = 0.002;
 /// Faces meeting at a sharper angle than this get a line between them (cosine).
 const CREASE: f32 = 0.82;
 /// How dark the lines around parts and creases are.
@@ -82,6 +97,8 @@ struct Sample {
     piece: u32,
     normal: Vec3,
     color: [u8; 3],
+    /// Whether the part's own colour is dark, which decides the colour of its lines.
+    dark: bool,
 }
 
 const EMPTY: Sample = Sample {
@@ -89,34 +106,35 @@ const EMPTY: Sample = Sample {
     piece: 0,
     normal: [0.0; 3],
     color: [0; 3],
+    dark: false,
 };
 
-pub(super) fn normal(t: &[Vec3; 3]) -> Vec3 {
-    let u = [0, 1, 2].map(|a| t[1][a] - t[0][a]);
-    let v = [0, 1, 2].map(|a| t[2][a] - t[0][a]);
-    let n = [
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
-    ];
-    let long = n
-        .iter()
-        .map(|v| v * v)
-        .sum::<f32>()
-        .sqrt()
-        .max(f32::MIN_POSITIVE);
-    n.map(|v| v / long)
+/// One triangle as the viewer sees it.
+struct Face {
+    piece: u32,
+    normal: Vec3,
+    dark: bool,
+    /// The colour at each corner, blended across the face as the apps' views do.
+    corners: [[f32; 3]; 3],
 }
 
-/// Light from above, a little to the left and in front of the viewer.
-fn shade(n: Vec3) -> f32 {
-    const LIGHT: Vec3 = [-0.37, 0.56, 0.74];
-    let lit = n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2];
-    AMBIENT + (1.0 - AMBIENT) * lit.max(0.0)
+/// The apps' views do the same sums, so change them together. Clamped only once blended.
+fn lit(color: [f32; 3], finish: Finish, n: Vec3) -> [f32; 3] {
+    let key = dot(n, LIGHT).max(0.0);
+    let shade = AMBIENT + KEY * key + SKY * (0.5 + 0.5 * n[1]);
+    let shine = dot(n, GLINT).max(0.0);
+    color.map(|c| match finish {
+        Finish::Matte => c * shade + SHEEN * key * key * 255.0,
+        Finish::Gloss => c * shade + 0.5 * shine.powi(30) * 255.0,
+        Finish::Metal => {
+            let mirrored = 0.2 * n[1].max(0.0) + 0.6 * shine.powi(6);
+            c * (0.7 * shade + mirrored) + 0.35 * shine.powi(30) * 255.0
+        }
+    })
 }
 
 /// Returns how many samples it tested.
-fn fill(buffer: &mut [Sample], w: usize, h: usize, t: &[Vec3; 3], with: Sample) -> usize {
+fn fill(buffer: &mut [Sample], w: usize, h: usize, t: &[Vec3; 3], face: &Face) -> usize {
     let [a, b, c] = *t;
     let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     if area.abs() < 1e-6 {
@@ -145,21 +163,35 @@ fn fill(buffer: &mut [Sample], w: usize, h: usize, t: &[Vec3; 3], with: Sample) 
             }
             let depth = wa * a[2] + wb * b[2] + wc * c[2];
             let at = &mut buffer[y * w + x];
-            if depth > at.depth {
-                *at = Sample { depth, ..with };
+            if depth > at.depth + TIE {
+                let [ca, cb, cc] = face.corners;
+                *at = Sample {
+                    depth,
+                    piece: face.piece,
+                    normal: face.normal,
+                    dark: face.dark,
+                    color: [0, 1, 2].map(|i| (wa * ca[i] + wb * cb[i] + wc * cc[i]) as u8),
+                };
             }
         }
     }
     x1.saturating_sub(x0) * y1.saturating_sub(y0)
 }
 
-/// Whether a line is drawn between two neighbouring samples.
-fn edge_between(a: &Sample, b: &Sample, step: f32) -> bool {
+/// Whether a line is drawn between a sample and its neighbour, on its right or else below it.
+fn edge_between(a: &Sample, b: &Sample, step: f32, right: bool) -> bool {
     if a.piece != b.piece {
         return true;
     }
     let dot: f32 = (0..3).map(|i| a.normal[i] * b.normal[i]).sum();
-    a.piece != 0 && (dot < CREASE || (a.depth - b.depth).abs() > step)
+    // A face seen almost edge on gets deeper quickly without any step. It is one only when both
+    // samples' faces, carried on to each other, would explain the change in depth.
+    let slope = |n: Vec3| if right { -n[0] / n[2] } else { n[1] / n[2] };
+    let deeper = b.depth - a.depth;
+    let explained = [a.normal, b.normal]
+        .iter()
+        .all(|&n| (deeper - slope(n)).abs() <= step);
+    a.piece != 0 && (dot < CREASE || (deeper.abs() > step && !explained))
 }
 
 /// The model seen from `view`, `w` by `h` pixels at `unit` pixels per model unit, on nothing.
@@ -170,16 +202,16 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
     let scale = unit * SAMPLES as f32;
     let mut left = MAX_TESTED;
     for (i, piece) in solid.pieces.iter().enumerate() {
-        for triangle in &piece.triangles {
+        let color = [piece.color.r, piece.color.g, piece.color.b].map(f32::from);
+        for (triangle, corners) in piece.triangles.iter().zip(piece.normals()) {
             let seen = triangle.map(|p| view.apply([0, 1, 2].map(|a| p[a] - centre[a])));
-            let mut n = normal(&seen);
+            let mut n = normalise(across(&seen));
+            let mut corners = corners.map(|c| view.apply(c));
             // Either side of a face may be the one in sight (an open lathe profile).
             if n[2] < 0.0 {
                 n = n.map(|v| -v);
+                corners = corners.map(|c| c.map(|v| -v));
             }
-            let light = shade(n);
-            let color = [piece.color.r, piece.color.g, piece.color.b]
-                .map(|c| (f32::from(c) * light).min(255.0) as u8);
             let on_screen = seen.map(|p| {
                 [
                     bw as f32 / 2.0 + p[0] * scale,
@@ -187,14 +219,16 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
                     p[2] * scale,
                 ]
             });
-            let with = Sample {
-                depth: 0.0,
+            let face = Face {
                 piece: i as u32 + 1,
                 normal: n,
-                color,
+                dark: [piece.color.r, piece.color.g, piece.color.b]
+                    .iter()
+                    .all(|c| *c < DARK),
+                corners: corners.map(|c| lit(color, piece.finish, c)),
             };
             if left > 0 {
-                left = left.saturating_sub(fill(&mut buffer, bw, bh, &on_screen, with));
+                left = left.saturating_sub(fill(&mut buffer, bw, bh, &on_screen, &face));
             }
         }
     }
@@ -207,13 +241,16 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
         for (dx, dy) in (0..SAMPLES).flat_map(|dy| (0..SAMPLES).map(move |dx| (dx, dy))) {
             let (sx, sy) = (x as usize * SAMPLES + dx, y as usize * SAMPLES + dy);
             let at = buffer[sy * bw + sx];
-            let line = (sx + 1 < bw && edge_between(&at, &buffer[sy * bw + sx + 1], step))
-                || (sy + 1 < bh && edge_between(&at, &buffer[(sy + 1) * bw + sx], step));
+            let line = (sx + 1 < bw && edge_between(&at, &buffer[sy * bw + sx + 1], step, true))
+                || (sy + 1 < bh && edge_between(&at, &buffer[(sy + 1) * bw + sx], step, false));
             let rgba = match (line, at.piece) {
                 (false, 0) => continue,
                 (true, 0) => [40, 46, 54, 255],
                 (true, _) => {
-                    let [r, g, b] = at.color.map(|c| (f32::from(c) * LINE_SHADE) as u8);
+                    let [r, g, b] = at.color.map(|c| match at.dark {
+                        true => c.saturating_add(DARK_LIFT),
+                        false => (f32::from(c) * LINE_SHADE) as u8,
+                    });
                     [r, g, b, 255]
                 }
                 (false, _) => [at.color[0], at.color[1], at.color[2], 255],

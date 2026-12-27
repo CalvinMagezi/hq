@@ -9,15 +9,22 @@ use std::sync::Arc;
 
 use super::validate_write_path;
 use hq_tool_api::registry::HqTool;
+use hq_vault::known::NoteIndex;
 
 /// Links in `text`, written into the note at `path`, that reach no note or fit several. The tools
 /// attach these to their result so the writer can fix a link while it still has the context.
 /// Only the text just written is checked, so a note's older problems are not repeated at every
 /// edit. `line` counts from the start of that text.
-async fn link_warnings(vault: Arc<VaultClient>, path: String, text: String) -> Vec<Value> {
+async fn link_warnings(
+    vault: Arc<VaultClient>,
+    db: Option<Arc<Database>>,
+    path: String,
+    text: String,
+) -> Vec<Value> {
     tokio::task::spawn_blocking(move || {
+        let index = db.as_deref().map(|d| d as &dyn NoteIndex);
         let (broken, ambiguous) =
-            hq_vault::check::broken_links_in(vault.vault_path(), &path, &text);
+            hq_vault::check::broken_links_in(vault.vault_path(), &path, &text, index);
         let mut out: Vec<Value> = broken
             .into_iter()
             .map(|b| {
@@ -102,7 +109,8 @@ impl HqTool for VaultWriteNoteTool {
                 "reason": { "type": "string" },
                 "answers": { "type": "array", "items": { "type": "string" } },
                 "summary": { "type": "string" },
-                "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" }
+                "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" },
+                "lease": { "type": "string" }
             },
             "required": ["path", "title", "content"]
         })
@@ -166,10 +174,15 @@ impl HqTool for VaultWriteNoteTool {
         // Before the write: afterwards the note exists and is no longer a filing decision.
         let filing = {
             let (v, p) = (self.vault.vault_path().to_path_buf(), path.clone());
-            tokio::task::spawn_blocking(move || hq_vault::filing::hints_for_new_note(&v, &p))
-                .await
-                .unwrap_or_default()
+            let db = self.db.clone();
+            tokio::task::spawn_blocking(move || {
+                let index = db.as_deref().map(|d| d as &dyn NoteIndex);
+                hq_vault::filing::hints_for_new_note(&v, &p, index)
+            })
+            .await
+            .unwrap_or_default()
         };
+        let caller = args.clone();
         // Run keep + write + record inside spawn_blocking so the NoteGuard is never held across .await.
         tokio::task::spawn_blocking(move || {
             crate::provenance::locked_tool_write(
@@ -196,7 +209,13 @@ impl HqTool for VaultWriteNoteTool {
         .await??;
 
         let abs_path = self.vault.vault_path().join(&path_ret);
-        let warnings = link_warnings(self.vault.clone(), path_ret.clone(), written).await;
+        let warnings = link_warnings(
+            self.vault.clone(),
+            self.db.clone(),
+            path_ret.clone(),
+            written,
+        )
+        .await;
         let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path_ret);
         let mut result = json!({ "ok": true, "path": path_ret, "abs_path": abs_path.to_string_lossy(), "content_hash": content_hash });
         if !filing.is_empty() {
@@ -205,6 +224,7 @@ impl HqTool for VaultWriteNoteTool {
         if let Some(tip) = tip {
             result["tip"] = json!(tip);
         }
+        crate::note_claims::note_unheld(&mut result, self.db.as_ref(), &path_ret, &caller);
         Ok(with_warnings(result, warnings))
     }
 }
@@ -241,7 +261,8 @@ impl HqTool for VaultAppendNoteTool {
                 "content": { "type": "string", "description": "Text content to append" },
                 "heading": { "type": "string", "description": "Optional section heading title under which to append" },
                 "reason": { "type": "string" },
-                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" }
+                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" },
+                "lease": { "type": "string" }
             },
             "required": ["path", "content"]
         })
@@ -274,6 +295,7 @@ impl HqTool for VaultAppendNoteTool {
         let path_owned = path.clone();
         let content_owned = content.clone();
         let heading_owned = heading.clone();
+        let caller = args.clone();
 
         let heading_added = tokio::task::spawn_blocking(move || {
             crate::provenance::locked_tool_write(
@@ -286,13 +308,15 @@ impl HqTool for VaultAppendNoteTool {
         })
         .await??;
 
-        let warnings = link_warnings(self.vault.clone(), path.clone(), content).await;
+        let warnings =
+            link_warnings(self.vault.clone(), self.db.clone(), path.clone(), content).await;
         let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
         let mut out = json!({ "ok": true, "path": path, "target_heading": heading, "content_hash": content_hash });
         if heading_added {
             out["heading_added"] =
                 json!("the note had no such heading, so it was added at the end");
         }
+        crate::note_claims::note_unheld(&mut out, self.db.as_ref(), &path, &caller);
         Ok(with_warnings(out, warnings))
     }
 }
@@ -329,7 +353,8 @@ impl HqTool for VaultPatchSectionTool {
                 "heading": { "type": "string", "description": "Section heading title to patch" },
                 "content": { "type": "string", "description": "New body content for this section" },
                 "reason": { "type": "string" },
-                "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" }
+                "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" },
+                "lease": { "type": "string" }
             },
             "required": ["path", "heading", "content"]
         })
@@ -363,6 +388,7 @@ impl HqTool for VaultPatchSectionTool {
         let path_owned = path.clone();
         let heading_owned = heading.clone();
         let content_owned = content.clone();
+        let caller = args.clone();
 
         tokio::task::spawn_blocking(move || {
             crate::provenance::locked_tool_write(
@@ -378,12 +404,12 @@ impl HqTool for VaultPatchSectionTool {
         })
         .await??;
 
-        let warnings = link_warnings(self.vault.clone(), path.clone(), content).await;
+        let warnings =
+            link_warnings(self.vault.clone(), self.db.clone(), path.clone(), content).await;
         let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
-        Ok(with_warnings(
-            json!({ "ok": true, "path": path, "patched_heading": heading, "content_hash": content_hash }),
-            warnings,
-        ))
+        let mut out = json!({ "ok": true, "path": path, "patched_heading": heading, "content_hash": content_hash });
+        crate::note_claims::note_unheld(&mut out, self.db.as_ref(), &path, &caller);
+        Ok(with_warnings(out, warnings))
     }
 }
 

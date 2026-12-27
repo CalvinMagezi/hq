@@ -1,9 +1,9 @@
 //! A model's triangles as bytes a graphics chip takes as they are, for the apps' turning view.
 
 use super::Solid;
-use super::raster::normal;
 
-/// Bytes of one corner: position and normal as little-endian floats, then red, green, blue, 255.
+/// Bytes of one corner: position and normal as little-endian floats, then red, green, blue and the
+/// finish.
 pub(crate) const STRIDE: usize = 28;
 
 /// Every triangle of the model, centred and scaled so that it fits a ball of radius 1 and can be
@@ -23,17 +23,21 @@ pub(crate) fn bytes(solid: &Solid) -> Vec<u8> {
         .max(f32::MIN_POSITIVE);
     let mut out = Vec::with_capacity(corners().count() * STRIDE);
     for piece in &solid.pieces {
-        for triangle in &piece.triangles {
-            let n = normal(triangle);
-            for p in triangle {
+        for (triangle, normals) in piece.triangles.iter().zip(piece.normals()) {
+            for (p, n) in triangle.iter().zip(normals) {
                 for v in [0, 1, 2]
                     .map(|a| (p[a] - centre[a]) / radius)
                     .iter()
-                    .chain(&n)
+                    .chain(n)
                 {
                     out.extend_from_slice(&v.to_le_bytes());
                 }
-                out.extend_from_slice(&[piece.color.r, piece.color.g, piece.color.b, 255]);
+                out.extend_from_slice(&[
+                    piece.color.r,
+                    piece.color.g,
+                    piece.color.b,
+                    piece.finish as u8,
+                ]);
             }
         }
     }

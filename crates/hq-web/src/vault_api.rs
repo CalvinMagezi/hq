@@ -1238,14 +1238,17 @@ fn walked_signals(vault: &Path, lite: bool) -> Value {
     })
 }
 
-/// The pinned notes HQ loads into a chat, as vault paths with their titles, from the same walk
+/// The pinned notes HQ loads into a chat, as vault paths with their titles, from the same list
 /// the context builder runs (`hq_vault::system::get_pinned_notes_report` with the same owner
 /// filter), so the apps' "HQ reads" marks cannot differ from the prompt. The loading order and
 /// the cap are that function's, not ours. Pins outside Notebooks (`_system`, `_plans`, `_moc`)
 /// are included; Lite never shows those.
 pub(crate) fn hq_reads(vault: &Path, lite: bool, db: &hq_db::Database) -> Vec<(String, String)> {
     let owner_pin = |path: &str, raw: &str| hq_db::provenance::pin_is_trusted(Some(db), path, raw);
-    let Ok((notes, _)) = hq_vault::system::get_pinned_notes_report(vault, &owner_pin) else {
+    let indexed = db.with_conn(hq_db::note_index::pinned_paths).ok().flatten();
+    let Ok((notes, _)) =
+        hq_vault::system::get_pinned_notes_report(vault, &owner_pin, indexed.as_deref())
+    else {
         return Vec::new();
     };
     notes

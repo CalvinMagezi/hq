@@ -43,6 +43,34 @@ fn head(drawing: &mut Drawing, (x, y): (f32, f32), dir: f32, style: &Style) {
     ));
 }
 
+/// Messages with no `<actor>` at all name their actors themselves, in the order they appear.
+fn named_by_messages(el: &Element) -> Vec<Element> {
+    if el.children.iter().any(|c| c.kind == Kind::Actor) {
+        return Vec::new();
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for m in el.children.iter().filter(|c| c.kind == Kind::Message) {
+        for name in ["from", "to"].iter().filter_map(|end| m.attr(end)) {
+            if !name.trim().is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                names.push(name);
+            }
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| Element {
+            kind: Kind::Actor,
+            id: format!("{}-{name}", el.id),
+            named: false,
+            attrs: Vec::new(),
+            text: name.to_string(),
+            children: Vec::new(),
+            span: el.span.clone(),
+            line: el.line,
+        })
+        .collect()
+}
+
 /// The step's number, in its sender's colour, where the message leaves.
 fn step(drawing: &mut Drawing, (x, y): (f32, f32), number: usize, color: Rgba) {
     let ink = if color.contrast(Rgba::rgb(0xffffff)) >= color.contrast(Rgba::rgb(0x111827)) {
@@ -76,10 +104,12 @@ fn step(drawing: &mut Drawing, (x, y): (f32, f32), number: usize, color: Rgba) {
 }
 
 pub(crate) fn sequence(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) -> Drawing {
+    let named = named_by_messages(el);
     let mut actors: Vec<(&Element, String, Label)> = el
         .children
         .iter()
         .filter(|c| c.kind == Kind::Actor)
+        .chain(&named)
         .map(|c| {
             let name = match c.words("label") {
                 n if n.is_empty() => c.id.clone(),

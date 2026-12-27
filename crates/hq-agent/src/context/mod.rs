@@ -6,6 +6,7 @@ pub mod cache_strategy;
 pub mod compactor;
 pub mod engine;
 pub mod layers;
+mod pin_cut;
 pub mod reducer;
 pub mod token_count;
 pub mod trust;

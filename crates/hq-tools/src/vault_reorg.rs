@@ -135,10 +135,10 @@ impl HqTool for VaultMoveTool {
         let before = match (&recorder, dry_run) {
             (Some(recorder), false) => {
                 let (vault, f, t) = (self.vault.clone(), from.clone(), to.clone());
-                let recorder = recorder.clone();
+                let (recorder, db) = (recorder.clone(), self.db.clone());
                 tokio::task::spawn_blocking(move || {
                     let mut rels = vault
-                        .move_note(&f, &t, true)
+                        .move_note_using(&f, &t, true, index_of(&db))
                         .map(|r| r.referrers)
                         .unwrap_or_default();
                     rels.push(f);
@@ -149,8 +149,11 @@ impl HqTool for VaultMoveTool {
             }
             _ => None,
         };
-        let report =
-            tokio::task::spawn_blocking(move || vault.move_note(&f, &t, dry_run)).await??;
+        let db = self.db.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            vault.move_note_using(&f, &t, dry_run, index_of(&db))
+        })
+        .await??;
         if !dry_run {
             // The report carries both paths in their one spelling, the key the index uses.
             crate::note_index::reindex_moved_note(
@@ -176,30 +179,57 @@ impl HqTool for VaultMoveTool {
         if !dry_run {
             // Only links are rewritten. A path written as plain text still says the old place.
             let old = report.from.trim_end_matches(".md").to_string();
-            add_mentions(&mut out, self.vault.vault_path(), old).await;
+            add_mentions(&mut out, self.vault.vault_path(), self.db.clone(), old).await;
         }
         Ok(out)
     }
+}
+
+/// The database as the move asks it which notes to read.
+fn index_of(db: &Option<Arc<Database>>) -> Option<&dyn hq_vault::known::NoteIndex> {
+    db.as_deref().map(|d| d as &dyn hq_vault::known::NoteIndex)
 }
 
 /// Most notes named as still spelling out a moved path.
 const MAX_MENTIONS: usize = 20;
 
 /// Lists in `out`, as `still_named_in_text`, the notes that still spell out `old`.
-async fn add_mentions(out: &mut Value, vault: &std::path::Path, old: String) {
+async fn add_mentions(
+    out: &mut Value,
+    vault: &std::path::Path,
+    db: Option<Arc<Database>>,
+    old: String,
+) {
     // A name with no folder is an ordinary word far too often to report.
     if !old.contains('/') {
         return;
     }
     let vault = vault.to_path_buf();
     let found = tokio::task::spawn_blocking(move || {
-        hq_vault::relink::snapshot(&vault)
-            .notes
-            .into_iter()
-            .filter(|n| n.text.contains(&old))
-            .map(|n| n.path)
-            .take(MAX_MENTIONS)
-            .collect::<Vec<_>>()
+        // The text index names the notes worth reading. It holds bodies and tags, not every
+        // property, and until it is complete every note is read.
+        let candidates = db.as_deref().and_then(|db| {
+            db.with_conn(|c| hq_db::search::paths_containing(c, &old))
+                .ok()
+                .flatten()
+        });
+        let spells = |path: &String| {
+            std::fs::read_to_string(vault.join(path)).is_ok_and(|text| text.contains(&old))
+        };
+        match candidates {
+            Some(paths) => paths
+                .into_iter()
+                .filter(spells)
+                .take(MAX_MENTIONS)
+                .collect(),
+            None => hq_vault::relink::snapshot(&vault)
+                .notes
+                .into_iter()
+                .filter(|n| n.text.contains(&old))
+                .map(|n| n.path)
+                .take(MAX_MENTIONS)
+                .collect::<Vec<_>>(),
+        }
     })
     .await
     .unwrap_or_default();
@@ -277,7 +307,8 @@ impl HqTool for VaultFrontmatterUpdateTool {
                 "set": { "type": "object", "description": "Keys to set (string, number, bool, or list values)", "default": {} },
                 "remove": { "type": "array", "items": { "type": "string" }, "description": "Keys to remove", "default": [] },
                 "reason": { "type": "string" },
-                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" }
+                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" },
+                "lease": { "type": "string" }
             },
             "required": ["path"]
         })
@@ -304,6 +335,7 @@ impl HqTool for VaultFrontmatterUpdateTool {
         let vault = self.vault.clone();
         let db = self.db.clone();
         let p = path.clone();
+        let caller = args.clone();
         // Run keep + write + record inside spawn_blocking so the NoteGuard is never held across .await.
         tokio::task::spawn_blocking(move || {
             crate::provenance::locked_tool_write(db.as_ref(), vault.vault_path(), &p, &args, || {
@@ -312,7 +344,9 @@ impl HqTool for VaultFrontmatterUpdateTool {
         })
         .await??;
         let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
-        Ok(json!({ "updated": path, "content_hash": content_hash }))
+        let mut out = json!({ "updated": path, "content_hash": content_hash });
+        crate::note_claims::note_unheld(&mut out, self.db.as_ref(), &path, &caller);
+        Ok(out)
     }
 }
 
@@ -467,8 +501,9 @@ pub async fn move_folder_value(
     let before = match (&recorder, dry_run) {
         (Some(recorder), false) => {
             let (client, recorder, f, t) = (vault.clone(), recorder.clone(), f.clone(), t.clone());
+            let db = db.clone();
             tokio::task::spawn_blocking(move || {
-                let preview = client.move_folder(&f, &t, true).ok()?;
+                let preview = client.move_folder_using(&f, &t, true, index_of(&db)).ok()?;
                 let rels: Vec<String> = preview
                     .referrers
                     .iter()
@@ -484,7 +519,11 @@ pub async fn move_folder_value(
         _ => None,
     };
     let client = vault.clone();
-    let report = tokio::task::spawn_blocking(move || client.move_folder(&f, &t, dry_run)).await??;
+    let index_db = db.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        client.move_folder_using(&f, &t, dry_run, index_of(&index_db))
+    })
+    .await??;
     if !dry_run {
         let (old_root, new_root) = (report.from.clone(), report.to.clone());
         for old in &report.notes {
@@ -521,7 +560,7 @@ pub async fn move_folder_value(
     let mut out = serde_json::to_value(&report)?;
     if !dry_run {
         let old = format!("{}/", report.from.trim_end_matches('/'));
-        add_mentions(&mut out, vault.vault_path(), old).await;
+        add_mentions(&mut out, vault.vault_path(), db.clone(), old).await;
     }
     Ok(out)
 }

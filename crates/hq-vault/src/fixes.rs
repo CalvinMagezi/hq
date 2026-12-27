@@ -478,6 +478,7 @@ mod tests {
                 .collect(),
             attachments: attachments.iter().map(|a| a.to_string()).collect(),
             unread: vec![],
+            aliases: Default::default(),
         }
     }
 

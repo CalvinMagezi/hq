@@ -43,7 +43,11 @@ fn chosen(el: &Element, findings: &mut Vec<Finding>) -> Vec<(&'static str, &'sta
     let mut views = Vec::new();
     for word in asked.split_whitespace() {
         match VIEWS.iter().find(|v| v.0 == word) {
-            Some(v) => views.push(*v),
+            // Each view once: every one is a picture of its own to draw.
+            Some(v) if views.iter().all(|seen: &(&str, &str, View)| seen.0 != v.0) => {
+                views.push(*v);
+            }
+            Some(_) => {}
             None => findings.push(Finding::new(
                 &el.id,
                 format!("`{word}` is not a view; use angled, front, side, top"),

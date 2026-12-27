@@ -14,15 +14,17 @@
 //! [`plan_moves`] is pure. [`apply`] writes the plan, one note at a time under its lock, and
 //! skips a note that changed since it was read rather than overwrite the change.
 
+use crate::known::{IndexedNote, NoteIndex};
 use crate::links::{
     Edit, LinkRef, NoteInput, NoteSet, Resolution, Syntax, aliases_of, apply_edits, extract,
     retarget,
 };
 use crate::note_lock::lock_note;
 use crate::notes::write_atomic;
-use crate::walk::walk;
-use std::collections::{BTreeSet, HashMap};
+use crate::walk::{Walked, walk};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Notes larger than this are not read: the scan would cost more than a link is worth.
 pub const MAX_NOTE_BYTES: u64 = 2 * 1024 * 1024;
@@ -34,6 +36,9 @@ pub struct Snapshot {
     pub attachments: Vec<String>,
     /// Notes that could not be read (too large, not UTF-8). Links inside them are unknown.
     pub unread: Vec<String>,
+    /// The aliases of notes whose text was left out ([`snapshot_for_move`]). Such a note is
+    /// listed with no text: a link can reach it, and it has none of its own to rewrite.
+    pub aliases: HashMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +68,102 @@ pub fn snapshot(vault: &Path) -> Snapshot {
         }
     }
     snap
+}
+
+/// A file written this recently may change again within the same second at the same size.
+const RACY_SECS: u64 = 2;
+
+/// [`snapshot`] for a move, reading only the notes the move can touch: those the index says link
+/// to a moved file, the moved notes, and any the index is behind on. `moved` names what will move,
+/// as `(from, to)`, from the files that are there. `None` when the index cannot answer, and the
+/// caller then reads every note.
+pub fn snapshot_for_move(
+    vault: &Path,
+    index: &dyn NoteIndex,
+    moved: &dyn Fn(&Walked) -> Vec<(String, String)>,
+) -> Option<Snapshot> {
+    let mut indexed: HashMap<String, IndexedNote> = index
+        .notes()?
+        .into_iter()
+        .map(|n| (n.path.clone(), n))
+        .collect();
+    let walked = walk(vault, false);
+    let moved = moved(&walked);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+
+    // Notes the index does not hold as they are now are read, whatever it says of them.
+    let mut read: HashMap<&str, String> = HashMap::new();
+    let mut unread = Vec::new();
+    let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+    for note in &walked.notes {
+        if note.size > MAX_NOTE_BYTES {
+            unread.push(note.rel.clone());
+            continue;
+        }
+        let modified = note
+            .modified
+            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        let current = indexed.remove(&note.rel).filter(|i| {
+            modified.is_some_and(|at| {
+                u64::try_from(i.modified) == Ok(at) && i.size == note.size && at + RACY_SECS <= now
+            })
+        });
+        match current {
+            Some(i) => {
+                aliases.insert(note.rel.clone(), i.aliases);
+            }
+            None => match std::fs::read_to_string(&note.abs) {
+                Ok(text) => {
+                    read.insert(&note.rel, text);
+                }
+                Err(_) => unread.push(note.rel.clone()),
+            },
+        }
+    }
+
+    // Every name a link could use for a moved file, before or after.
+    let mut names: Vec<String> = Vec::new();
+    for (from, to) in &moved {
+        for path in [from, to] {
+            names.push(path.rsplit('/').next().unwrap_or(path).to_string());
+        }
+        match read.get(from.as_str()) {
+            Some(text) => names.extend(aliases_of(text)),
+            None => names.extend(aliases.get(from).into_iter().flatten().cloned()),
+        }
+    }
+    let mut wanted: HashSet<String> = index.linking_to(&names)?.into_iter().collect();
+    wanted.extend(moved.into_iter().map(|(from, _)| from));
+
+    let mut notes = Vec::with_capacity(walked.notes.len());
+    for note in &walked.notes {
+        let text = match read.remove(note.rel.as_str()) {
+            Some(text) => text,
+            None if !aliases.contains_key(&note.rel) => continue,
+            None if wanted.contains(&note.rel) => match std::fs::read_to_string(&note.abs) {
+                Ok(text) => {
+                    aliases.remove(&note.rel);
+                    text
+                }
+                Err(_) => {
+                    unread.push(note.rel.clone());
+                    continue;
+                }
+            },
+            None => String::new(),
+        };
+        notes.push(SnapNote {
+            path: note.rel.clone(),
+            text,
+        });
+    }
+    Some(Snapshot {
+        notes,
+        attachments: walked.attachments.clone(),
+        unread,
+        aliases,
+    })
 }
 
 /// Why a link was not kept pointing at its note.
@@ -118,7 +219,13 @@ pub fn plan_moves(snap: &Snapshot, moves: &HashMap<String, String>) -> Plan {
     let inputs: Vec<(String, Vec<String>)> = snap
         .notes
         .iter()
-        .map(|n| (n.path.clone(), aliases_of(&n.text)))
+        .map(|n| {
+            let aliases = snap.aliases.get(&n.path);
+            (
+                n.path.clone(),
+                aliases.cloned().unwrap_or_else(|| aliases_of(&n.text)),
+            )
+        })
         .collect();
     let old_set = NoteSet::new(
         inputs.iter().map(|(p, a)| NoteInput {
@@ -513,6 +620,7 @@ mod tests {
                 .collect(),
             attachments: attachments.iter().map(|a| a.to_string()).collect(),
             unread: vec![],
+            aliases: Default::default(),
         }
     }
 

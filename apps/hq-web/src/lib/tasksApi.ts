@@ -377,6 +377,11 @@ export async function restoreTaskClient(id: string): Promise<TaskItem> {
   return readJson(await hqFetch(`/api/tasks/${encodeURIComponent(id)}/restore`, { method: 'POST' }))
 }
 
+/** Takes a task back from whoever holds it. The owner's call: agents have no way to do this. */
+export async function freeTaskClient(id: string): Promise<{ freed: number }> {
+  return readJson(await hqFetch(`/api/tasks/${encodeURIComponent(id)}/free`, { method: 'POST' }))
+}
+
 /** One task, archived or not, so a link to it always opens. */
 export async function fetchTaskClient(id: string): Promise<TaskItem> {
   return readJson(await hqFetch(`/api/tasks/${encodeURIComponent(id)}`))

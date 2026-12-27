@@ -1,7 +1,10 @@
 # Canvas markup
 
 You write what is on the canvas, never where it goes. The engine sizes and places everything,
-draws it, and lists what looks wrong. It is XML: close every tag, quote every value.
+draws it, and lists what looks wrong. It is XML: close every tag, quote every value. Common
+HTML and CSS spellings (`<div>`, `<h1>`, `<ul>`, `padding`, `style="color: red"`, a table with
+`<td>`, a chart with `<bar label value>`) are read as the parts below. What has no place is listed
+as `left_out`, so write the names below when you know them.
 
 A canvas is an unlimited plane of boards. A board is one screen, page, poster or diagram.
 `<mindmap>`, `<flow>`, `<chart>`, `<table>`, `<timeline>` and `<sequence>` can also stand on their
@@ -104,7 +107,7 @@ A map too wide to read on a phone is drawn as cards, one per branch, except on a
 </flow>
 ```
 
-`direction`: down (default) or right. `shape`: box (default), start or end (pill), decision
+With no `<link>` at all, steps are joined in the order written. `direction`: down (default) or right. `shape`: box (default), start or end (pill), decision
 (diamond), card. Give every step an `id` for the links. A flow written across that would be too
 wide for a phone runs downward, except on a slide or with `layout="map"`.
 
@@ -144,7 +147,7 @@ wide for a phone runs downward, except on a slide or with `layout="map"`.
 - `<timeline title direction>` holds `<event when title state tone>detail</event>`. `state`: done,
   now, next. Down the page unless `direction="right"` (for a few short steps).
 - `<sequence title>` holds `<actor id label>` and `<message from to dashed>words</message>`, in
-  order. `dashed` is for replies; `from` equal to `to` is a step one actor takes alone.
+  order. With no `<actor>`, the names in `from` and `to` are the actors. `dashed` is for replies; `from` equal to `to` is a step one actor takes alone.
 
 ## Working well
 
@@ -162,10 +165,10 @@ the right, `y` is up, `z` comes towards the viewer. `units` is only the word wri
 
 ```
 <model name="Side table">
-  <part id="top" w="600" h="30" d="400" color="#a06b3b">
+  <part id="top" w="600" h="30" d="400" round="8" color="#a06b3b">
     <part id="leg" w="40" h="500" d="40" side="bottom" align="left front" inset="25" mirror="xz"/>
     <part id="shelf" w="500" h="18" d="300" side="bottom" gap="300"/>
-    <part id="bowl" shape="lathe" points="0,0 40,0 90,60 84,60 36,8 0,8" side="top"/>
+    <part id="bowl" shape="lathe" points="0,0 40,0 90,60 84,60 36,8 0,8" side="top" finish="gloss"/>
   </part>
 </model>
 ```
@@ -173,14 +176,19 @@ the right, `y` is up, `z` comes towards the viewer. `units` is only the word wri
 Shapes (`shape`, default box): `box w h d`; `cylinder dia h`; `cone dia h` (`top` for a flat
 top); `tube dia h wall`; `sphere dia`; `torus dia tube` (lies flat); `lathe points` (pairs of
 radius,height turned around the upright axis: cups, bowls, knobs, bottles); `extrude points d`
-(a flat outline in x,y pushed `d` deep: brackets, letters, gables; no holes).
+(a flat outline in x,y pushed `d` deep: brackets, letters, gables); `pipe points dia` (a round rod
+along points x,y or x,y,z, corners bent to `bend`: handles, bent legs, rails, hooks; repeat the
+first point to close it). `holes="x,y,dia x,y,dia"` cuts round holes through a box or an extrude,
+measured from a box's middle.
 
 The first part takes no placing or copying. Further parts written beside it attach to it.
 
 Placing, against the part it is nested in: `side` = top (default), bottom, left, right, front,
 back or center. `align` = faces to line up (`"left front"`), with `inset` in from them. `gap`
 away from the face (negative sinks in). `offset="x y z"` is a last nudge. `turn="x y z"` turns
-the part itself, in degrees. `color` is a hex.
+the part itself, in degrees. `color` is a hex. `round="r"` rounds the edges of a box or the rims
+of a cylinder; use a little on anything a hand touches. `finish="gloss"` (paint, glaze, plastic)
+or `"metal"` shines; the default is matte.
 
 Copies, each carrying what is nested in it: `mirror="x"`, `"z"` or `"xz"` reflects to the other
 side; `repeat="4" axis="y"` spaces them evenly; `ring="6"` sets them round the upright axis (move

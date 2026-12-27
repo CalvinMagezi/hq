@@ -409,6 +409,13 @@ impl HqTool for TaskGetTool {
         }
         value["held_by"] = json!(sessions.iter().find(|s| s.ended_at.is_none()));
         value["work_sessions"] = lean(json!(sessions));
+        if value["held_by"].is_null()
+            && task.status != t::STATUS_COMPLETE
+            && task.archived_at.is_none()
+            && super::tools_lease::must_claim(&args)
+        {
+            value["claim_first"] = json!("Nobody holds this. Claim before you work.");
+        }
         if scoped {
             hide_work_details_from_tasks_scope(&mut value);
         }

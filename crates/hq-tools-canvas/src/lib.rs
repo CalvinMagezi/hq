@@ -66,11 +66,12 @@ impl HqTool for CanvasTool {
     fn description(&self) -> &str {
         "HQ's design canvas: screens, mockups, charts, tables, timelines, mind maps, flow and \
          sequence diagrams, posters, 3D models. You write markup, never coordinates; kept in a vault note. \
-         Actions: `help` (the markup, call it first), `draw` (path or title, markup), `edit` (path, \
-         changes by element id: replace, remove, append, before, after, set, text), `export` (path, \
-         format png|jpg|svg, board name or `all` or `sheet`). Draw and edit return findings. Look \
-         with `canvas_look` before you say it is ready. Agents can share a canvas: `edit` \
-         by id is safe at any time, and for helpers each takes a board with `office_part`."
+         Actions: `help` (the markup, call it first), `draw` (path or title, markup), `read` (path, \
+         id?), `edit` (path, changes by element id; `copy` a board to try a variant), `export` \
+         (path, format png|jpg|svg, board or `all` or `sheet`). HTML habits are read as the nearest \
+         part. Draw and edit return findings, and `left_out` for what was not drawn. Look with \
+         `canvas_look` before you say it is ready. Agents can share a canvas: `edit` by id is safe, \
+         and helpers each take a board with `office_part`."
     }
 
     fn parameters(&self) -> Value {
@@ -78,10 +79,11 @@ impl HqTool for CanvasTool {
             "type": "object",
             "required": ["action"],
             "properties": {
-                "action": { "type": "string", "enum": ["help", "draw", "edit", "export"] },
+                "action": { "type": "string", "enum": ["help", "draw", "read", "edit", "export"] },
                 "path": { "type": "string", "description": "The canvas note, vault-relative. draw picks Notebooks/Design/<title>.md without one." },
                 "title": { "type": "string", "description": "draw: the title of a new canvas." },
                 "if_hash": { "type": "string", "description": "The note's hash from your last draw, edit or look: refused if it changed since. Needed to draw over a canvas." },
+                "id": { "type": "string", "description": "read: one element; without it, the whole canvas." },
                 "markup": { "type": "string", "description": "draw: the whole canvas (see help). Replaces the note's canvas." },
                 "changes": {
                     "type": "array",
@@ -90,11 +92,14 @@ impl HqTool for CanvasTool {
                         "type": "object",
                         "required": ["op", "id"],
                         "properties": {
-                            "op": { "type": "string", "enum": ["replace", "remove", "append", "before", "after", "set", "text"] },
+                            "op": { "type": "string", "enum": ["replace", "remove", "append", "before", "after", "set", "text", "copy", "move"] },
                             "id": { "type": "string" },
                             "markup": { "type": "string" },
                             "text": { "type": "string" },
-                            "attrs": { "type": "object", "description": "set: attribute values; null removes one." }
+                            "attrs": { "type": "object", "description": "set: attribute values; null removes one." },
+                            "into": { "type": "string", "description": "copy, move: the id to go inside." },
+                            "before": { "type": "string", "description": "copy, move: the id to go before." },
+                            "after": { "type": "string", "description": "copy, move: the id to go after. A copy goes after its original unless placed." }
                         }
                     }
                 },

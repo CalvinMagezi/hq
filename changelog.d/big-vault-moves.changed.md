@@ -1,0 +1,1 @@
+**Moving and saving notes stays quick in a big vault.** A move reads only the notes the index says link to what moves, and the filing advice and link check on a save ask the index instead of going through every folder.

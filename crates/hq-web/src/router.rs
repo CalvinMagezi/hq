@@ -588,6 +588,10 @@ fn task_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             axum::routing::post(tasks_api::restore_task_handler),
         )
         .route("/api/tasks/linked", get(tasks_api::tasks_linked_to_handler))
+        .route(
+            "/api/tasks/{id}/free",
+            axum::routing::post(task_claims_api::free_task_handler),
+        )
         // Folders the owner approved for connector and handoff-key sessions. Owner only.
         .route("/api/sandbox-grants", get(sandbox_grants_api::list_handler))
         .route(

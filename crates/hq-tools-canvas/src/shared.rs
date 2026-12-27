@@ -45,6 +45,8 @@ pub struct PartView {
     pub picture: Option<String>,
     /// Ids renamed because another board already used them.
     pub renamed: Vec<(String, String)>,
+    /// What was written that has no place on a canvas.
+    pub left_out: Vec<String>,
 }
 
 fn row(part: &Part) -> PartRow {
@@ -120,6 +122,7 @@ fn view(vault: &Path, rel: &str, part: Part, renamed: Vec<(String, String)>) -> 
         accent: accent.map(str::to_string),
         picture,
         renamed,
+        left_out: Vec::new(),
     })
 }
 
@@ -158,7 +161,7 @@ pub fn write_part(
             &note::VaultPictures(vault),
         )?;
         write::save(vault, &rel, &note::with_markup(&text, &replaced.markup))?;
-        done = Some((replaced.part, replaced.renamed));
+        done = Some((replaced.part, replaced.renamed, replaced.left_out));
         Ok(())
     };
     match seam {
@@ -166,6 +169,9 @@ pub fn write_part(
         None => run()?,
     }
     write::told(&rel);
-    let (part, renamed) = done.context("the write produced no result")?;
-    view(vault, &rel, part, renamed)
+    let (part, renamed, left_out) = done.context("the write produced no result")?;
+    Ok(PartView {
+        left_out,
+        ..view(vault, &rel, part, renamed)?
+    })
 }
