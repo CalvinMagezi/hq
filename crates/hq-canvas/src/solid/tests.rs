@@ -195,3 +195,12 @@ fn a_part_left_in_the_air_is_reported() {
         "{said:?}"
     );
 }
+
+#[test]
+fn a_wrong_attribute_is_never_offered_back_as_the_fix() {
+    let message = |markup| parse(markup).unwrap_err().to_string();
+    let near = message(r#"<model name="M"><part size="1"/></model>"#);
+    assert!(!near.contains("Did you mean `size`"), "{near}");
+    let far = message(r#"<model name="M"><part zzzzzzzz="1"/></model>"#);
+    assert!(far.contains("and id."), "{far}");
+}

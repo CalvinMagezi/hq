@@ -59,17 +59,17 @@ impl HqTool for CanvasTool {
 
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Design UI and UX mockups, app screens, wireframes, mind maps, flowcharts, diagrams, posters, brainstorm boards, 3D models; export PNG JPG SVG image",
+            "Design UI/UX mockups, screens, wireframes, mind maps, flowcharts, diagrams, posters, brainstorm boards, 3D models; export PNG JPG SVG",
         )
     }
 
     fn description(&self) -> &str {
-        "HQ's design canvas: app screens, mockups, mind maps, flowcharts, posters, brainstorms, 3D models. You \
-         write markup (boards, rows, parts, nodes), never coordinates; it lives in a vault note. \
+        "HQ's design canvas: screens, mockups, mind maps, flowcharts, posters, brainstorms, 3D models. You \
+         write markup (boards, rows, parts, nodes), never coordinates; kept in a vault note. \
          Actions: `help` (the markup, call it first), `draw` (path or title, markup), `edit` (path, \
          changes by element id: replace, remove, append, before, after, set, text), `export` (path, \
          format png|jpg|svg, board name or `all` or `sheet`). Draw and edit return findings. Look \
-         with `canvas_look` before you say it is ready. Several agents can share a canvas: `edit` \
+         with `canvas_look` before you say it is ready. Agents can share a canvas: `edit` \
          by id is safe at any time, and for helpers each takes a board with `office_part`."
     }
 

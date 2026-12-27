@@ -278,16 +278,23 @@ impl Builder {
                     Kind::Model | Kind::Part => &["id"],
                     _ => COMMON,
                 };
+                // Never offer the word that was just refused, which TYPE holds for elements without text.
                 let all = own_attributes(kind)
                     .iter()
                     .chain(shared)
                     .chain(TYPE)
-                    .copied();
+                    .copied()
+                    .filter(|known| *known != name);
                 let hint = match suggest(name, all) {
                     Some(s) => format!(" Did you mean `{s}`?"),
                     None if !own_attributes(kind).is_empty() => {
+                        let also = if matches!(kind, Kind::Model | Kind::Part) {
+                            "id"
+                        } else {
+                            "the common ones"
+                        };
                         format!(
-                            " <{tag}> takes {} and the common ones.",
+                            " <{tag}> takes {} and {also}.",
                             own_attributes(kind).join(", ")
                         )
                     }
