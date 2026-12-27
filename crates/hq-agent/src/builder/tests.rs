@@ -1595,3 +1595,31 @@ async fn only_the_owners_own_top_level_chat_lists_the_task_settings_tool() {
         .await;
     assert!(!child.iter().any(|n| n == tool), "{child:?}");
 }
+
+/// What an explorer child is given of HQ: all of the list, nothing else, and nothing that writes.
+#[tokio::test]
+async fn the_lookup_tools_are_the_listed_reading_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let config = HqConfig {
+        vault_path: dir.path().to_path_buf(),
+        profile: hq_core::config::Profile::Mobile,
+        ..Default::default()
+    };
+    let make = SessionBuilder::from_config(&config).lookup_tools(dir.path(), Some(db), "s1");
+    let tools = make();
+    let mut names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "find",
+            "github_read",
+            "task_get",
+            "task_list",
+            "vault_list",
+            "vault_read"
+        ]
+    );
+    assert!(tools.iter().all(|t| t.is_read_only()));
+}
