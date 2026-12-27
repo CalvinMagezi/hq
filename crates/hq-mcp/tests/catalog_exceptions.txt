@@ -10,7 +10,6 @@ context
 creative
 gateway
 git
-github
 handoff
 lockbox
 memory

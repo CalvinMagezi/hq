@@ -165,7 +165,7 @@ impl HqTool for GithubWriteTool {
     }
 }
 
-fn env_token() -> Result<String> {
+pub(super) fn env_token() -> Result<String> {
     std::env::var(TOKEN_ENV)
         .ok()
         .filter(|t| !t.trim().is_empty())
@@ -385,15 +385,15 @@ fn check_branch(name: &str) -> Result<()> {
 
 /// GitHub's REST API with the write token, for one repository. The token goes only to the API
 /// base this tool was built with, and redirects are not followed, so it never goes elsewhere.
-struct Api {
-    client: reqwest::Client,
-    base: String,
-    repo: String,
-    token: String,
+pub(super) struct Api {
+    pub(super) client: reqwest::Client,
+    pub(super) base: String,
+    pub(super) repo: String,
+    pub(super) token: String,
 }
 
 impl Api {
-    fn new(base: &str, repo: &str, token: String) -> Result<Self> {
+    pub(super) fn new(base: &str, repo: &str, token: String) -> Result<Self> {
         let client = super::pinned_client(REQUEST_TIMEOUT)?;
         Ok(Self {
             client,
@@ -404,7 +404,7 @@ impl Api {
     }
 
     /// The response body for a status in `ok`, `None` for a 404, an error for anything else.
-    async fn call(
+    pub(super) async fn call(
         &self,
         method: Method,
         path: &str,
@@ -439,7 +439,7 @@ impl Api {
         bail!("GitHub refused {method} {path} with {status}: {said}")
     }
 
-    async fn need(
+    pub(super) async fn need(
         &self,
         method: Method,
         path: &str,
@@ -451,7 +451,7 @@ impl Api {
             .with_context(|| format!("GitHub has no {path} in {}", self.repo))
     }
 
-    async fn tree_of(&self, commit: &str) -> Result<String> {
+    pub(super) async fn tree_of(&self, commit: &str) -> Result<String> {
         let found = self
             .need(Method::GET, &format!("git/commits/{commit}"), None, &[200])
             .await?;
@@ -459,7 +459,7 @@ impl Api {
     }
 }
 
-fn str_field<'a>(value: &'a Value, pointer: &str) -> Result<&'a str> {
+pub(super) fn str_field<'a>(value: &'a Value, pointer: &str) -> Result<&'a str> {
     value
         .pointer(pointer)
         .and_then(Value::as_str)

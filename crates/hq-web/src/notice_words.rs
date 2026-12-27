@@ -63,6 +63,7 @@ fn tool_label(tool: &str) -> &'static str {
         "git_commit" => "Save a commit",
         "git_pr" => "Open a pull request",
         "github_write" => "Push to GitHub",
+        "device_run" => "Test on iPhone or Windows",
         "pr_merge" => "Merge pull requests",
         "google" => "Change something in your Google account",
         "lockbox_call" => "Change something in an online tool",

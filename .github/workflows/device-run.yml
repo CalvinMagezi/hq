@@ -69,7 +69,6 @@ jobs:
             echo "END_OF_REQUEST"
           } >> "$GITHUB_OUTPUT"
 
-
   apple:
     name: ${{ matrix.on }}
     needs: plan
@@ -93,29 +92,6 @@ jobs:
         with:
           "on": ${{ matrix.on }}
           request: ${{ runner.temp }}/request.json
-      # PROOF ONLY, removed before merge: small copies of the pictures as annotations.
-      - name: Proof pictures
-        if: always()
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP/device-run" || exit 0
-          k=0
-          [ -f driver.log ] && echo "::notice title=driver::$(tail -c 1500 driver.log | tr '\r\n' '  ')"
-          echo "::notice title=report::$(jq -c '{device,browser,ok,error,page_errors,steps:[.steps[]|[.ok,.ms]]}' report.json | head -c 2000)"
-          for png in *.png; do
-            [ -e "$png" ] || continue
-            jpg="${png%.png}.jpg"
-            sips -Z 620 -s format jpeg -s formatOptions 25 "$png" --out "$jpg" >/dev/null
-            base64 < "$jpg" | tr -d '\r\n' > b64
-            echo >> b64
-            fold -w 4000 b64 > folded
-            n=0
-            while read -r line; do
-              n=$((n+1)); k=$((k+1))
-              if [ "$k" -le 9 ]; then level=notice; elif [ "$k" -le 19 ]; then level=warning; else level=error; fi
-              echo "::${level} title=pic:${jpg}:${n}::${line}"
-            done < folded
-          done
 
   windows:
     name: windows
@@ -136,26 +112,3 @@ jobs:
         with:
           "on": windows
           request: ${{ runner.temp }}/request.json
-      # PROOF ONLY, removed before merge: small copies of the pictures as annotations.
-      - name: Proof pictures
-        if: always()
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP/device-run" || exit 0
-          k=0
-          [ -f driver.log ] && echo "::notice title=driver::$(tail -c 1500 driver.log | tr '\r\n' '  ')"
-          echo "::notice title=report::$(jq -c '{device,browser,ok,error,page_errors,steps:[.steps[]|[.ok,.ms]]}' report.json | head -c 2000)"
-          for png in *.png; do
-            [ -e "$png" ] || continue
-            jpg="${png%.png}.jpg"
-            powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; \$i=[System.Drawing.Image]::FromFile((Resolve-Path '$png')); \$w=[Math]::Min(460,\$i.Width); \$b=New-Object System.Drawing.Bitmap(\$i,\$w,[int](\$i.Height*\$w/\$i.Width)); \$b.Save((Join-Path \$PWD '$jpg'),[System.Drawing.Imaging.ImageFormat]::Jpeg)"
-            base64 < "$jpg" | tr -d '\r\n' > b64
-            echo >> b64
-            fold -w 4000 b64 > folded
-            n=0
-            while read -r line; do
-              n=$((n+1)); k=$((k+1))
-              if [ "$k" -le 9 ]; then level=notice; elif [ "$k" -le 19 ]; then level=warning; else level=error; fi
-              echo "::${level} title=pic:${jpg}:${n}::${line}"
-            done < folded
-          done

@@ -582,7 +582,12 @@ fn github(s: &ToolServices) -> Tools {
         .config
         .map(|c| c.github_write.repos.clone())
         .unwrap_or_default();
-    hq_tools::github::create_github_tools(&repos)
+    let mut tools = hq_tools::github::create_github_tools(&repos);
+    tools.push(Box::new(hq_tools::github::device_run::DeviceRunTool::new(
+        s.vault_path.clone(),
+        repos,
+    )));
+    tools
 }
 
 fn lockbox_door(s: &ToolServices) -> Door {

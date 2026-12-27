@@ -20,6 +20,7 @@ pub mod app;
 mod areas;
 mod changes;
 mod ci_failure;
+pub mod device_run;
 pub mod edge;
 mod preview;
 pub mod repos;
