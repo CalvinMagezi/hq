@@ -7,8 +7,10 @@
 //! note. This table decides nothing about trust: `note_provenance` does, and is not read or
 //! changed here.
 //!
-//! Bounded on purpose: 20 versions a note, 90 days beyond the newest, 50 MB in all, 64 KB a
-//! version. A version over the size cap keeps its hash and size and no text.
+//! Bounded on purpose: 20 versions a note, 90 days, 50 MB of earlier text in all, 64 KB a
+//! version. A version over the size cap keeps its hash and size and no text. Two rows of a note
+//! outlast the last two limits: its newest, and the newest earlier one that has text, so there is
+//! always something to put back however large the vault grows.
 
 use anyhow::Result;
 use chrono::{Duration, SecondsFormat, Utc};
@@ -23,7 +25,7 @@ pub const MAX_TEXT_BYTES: usize = 64 * 1024;
 pub const KEEP_VERSIONS: i64 = 20;
 /// Days a version older than the newest is kept.
 pub const KEEP_DAYS: i64 = 90;
-/// Text kept across every note, oldest versions going first.
+/// Earlier text kept across every note, oldest versions going first.
 pub const MAX_TOTAL_BYTES: i64 = 50 * 1024 * 1024;
 /// Most bytes of diff text one call returns, so a reply always fits the gateway.
 pub const MAX_DIFF_BYTES: usize = 12_000;
@@ -223,7 +225,7 @@ pub fn before(conn: &Connection, version: &Version) -> Result<Option<Version>> {
 }
 
 /// Keep at most [`KEEP_VERSIONS`] versions of a note and none older than [`KEEP_DAYS`] days
-/// except the newest.
+/// except the newest and the newest earlier one that has text.
 pub fn prune_path(conn: &Connection, path: &str) -> Result<usize> {
     let cutoff =
         (Utc::now() - Duration::days(KEEP_DAYS)).to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -234,43 +236,51 @@ pub fn prune_path(conn: &Connection, path: &str) -> Result<usize> {
     )?;
     let too_old = conn.execute(
         "DELETE FROM note_versions WHERE path = ?1 AND at < ?2
-           AND id != (SELECT MAX(id) FROM note_versions WHERE path = ?1)",
+           AND id != (SELECT MAX(id) FROM note_versions WHERE path = ?1)
+           AND id IS NOT (SELECT MAX(id) FROM note_versions WHERE path = ?1 AND text IS NOT NULL
+                            AND id < (SELECT MAX(id) FROM note_versions WHERE path = ?1))",
         params![path, cutoff],
     )?;
     Ok(beyond_count + too_old)
 }
 
-/// Keep the text of every note under [`MAX_TOTAL_BYTES`], dropping the oldest versions first
-/// (never a note's newest).
+/// Keep the earlier text of every note under [`MAX_TOTAL_BYTES`], dropping the oldest versions
+/// first. Newest versions are the notes as they are and are not counted, and each note keeps one
+/// earlier text even when those alone pass the limit.
 pub fn prune_total(conn: &Connection) -> Result<usize> {
     prune_to(conn, MAX_TOTAL_BYTES)
 }
 
 fn prune_to(conn: &Connection, cap: i64) -> Result<usize> {
-    let mut total: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(size_bytes), 0) FROM note_versions WHERE text IS NOT NULL",
+    let mut earlier: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(size_bytes), 0) FROM note_versions
+          WHERE text IS NOT NULL
+            AND id NOT IN (SELECT MAX(id) FROM note_versions GROUP BY path)",
         [],
         |r| r.get(0),
     )?;
-    if total <= cap {
+    if earlier <= cap {
         return Ok(0);
     }
     let mut dropped = 0;
+    // What may go: an earlier text with a later earlier text of the same note.
     let mut stmt = conn.prepare(
-        "SELECT v.id, v.size_bytes FROM note_versions v
-          WHERE v.text IS NOT NULL
-            AND v.id != (SELECT MAX(id) FROM note_versions n WHERE n.path = v.path)
-          ORDER BY v.id ASC",
+        "WITH newest AS (SELECT MAX(id) AS id FROM note_versions GROUP BY path),
+              earlier AS (SELECT id, path, size_bytes FROM note_versions
+                           WHERE text IS NOT NULL AND id NOT IN (SELECT id FROM newest))
+         SELECT id, size_bytes FROM earlier
+          WHERE id NOT IN (SELECT MAX(id) FROM earlier GROUP BY path)
+          ORDER BY id ASC",
     )?;
     let oldest: Vec<(i64, i64)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (id, size) in oldest {
-        if total <= cap {
+        if earlier <= cap {
             break;
         }
         dropped += conn.execute("DELETE FROM note_versions WHERE id = ?1", [id])?;
-        total -= size;
+        earlier -= size;
     }
     Ok(dropped)
 }
