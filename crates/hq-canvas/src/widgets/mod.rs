@@ -620,7 +620,16 @@ impl Cx<'_> {
     fn kind(&mut self, el: &Element, parent: Axis) -> Block {
         let theme = self.theme;
         match el.kind {
-            Kind::Canvas | Kind::Board | Kind::Node | Kind::Step | Kind::Link => Block::default(),
+            Kind::Canvas
+            | Kind::Board
+            | Kind::Node
+            | Kind::Step
+            | Kind::Link
+            | Kind::Series
+            | Kind::Tr
+            | Kind::Event
+            | Kind::Actor
+            | Kind::Message => Block::default(),
             Kind::Row => {
                 let mut style = row(8.0);
                 if el.flag("wrap") {
@@ -1054,6 +1063,13 @@ impl Cx<'_> {
             }
             Kind::Flow => {
                 let drawing = diagram::flow(el, theme, self.findings);
+                self.diagram(drawing, parent)
+            }
+            Kind::Chart => diagram::fluid(diagram::chart(el, theme, self.findings)),
+            Kind::Table => diagram::fluid(diagram::table(el, theme, self.findings)),
+            Kind::Timeline => diagram::fluid(diagram::timeline(el, theme, self.findings)),
+            Kind::Sequence => {
+                let drawing = diagram::sequence(el, theme, self.findings);
                 self.diagram(drawing, parent)
             }
         }

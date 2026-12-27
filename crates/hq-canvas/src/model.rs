@@ -57,6 +57,15 @@ kinds! {
     Flow => "flow",
     Step => "step",
     Link => "link",
+    Chart => "chart",
+    Series => "series",
+    Table => "table",
+    Tr => "tr",
+    Timeline => "timeline",
+    Event => "event",
+    Sequence => "sequence",
+    Actor => "actor",
+    Message => "message",
 }
 
 /// One element of the markup.

@@ -7,7 +7,7 @@ pub(crate) mod text;
 
 use taffy::prelude::*;
 
-use crate::diagram::Drawing;
+use crate::diagram::{Drawing, Fluid};
 use crate::lint::{self, Finding, Seen};
 use crate::model::{Canvas, Element, Kind};
 use crate::paint::{Align, Rect, Scene, Shape, Style as Paint};
@@ -40,6 +40,7 @@ pub(crate) enum Content {
         cover: bool,
     },
     Diagram(Drawing),
+    Fluid(Box<dyn Fluid>),
 }
 
 /// One box on its way to the page.
@@ -366,6 +367,14 @@ fn measure(
             }
         }
         Some(Content::Diagram(d)) => fixed(d.w, d.h),
+        Some(Content::Fluid(f)) => {
+            let w = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(a) => a.min(f.natural_width()),
+                AvailableSpace::MaxContent => f.natural_width(),
+                AvailableSpace::MinContent => f.min_width(),
+            });
+            fixed(w, f.height(w))
+        }
         _ => fixed(0.0, 0.0),
     }
 }
@@ -461,6 +470,10 @@ impl Painter<'_> {
                 radius: block.paint.radius,
             }),
             Content::Diagram(drawing) => self.diagram(drawing, rect, depth),
+            Content::Fluid(f) => {
+                let drawing = f.draw(rect.w, rect.h, self.findings);
+                self.diagram(&drawing, rect, depth);
+            }
         }
 
         for child in self.tree.children(node).map_err(failed)? {
