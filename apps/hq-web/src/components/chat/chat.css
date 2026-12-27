@@ -33,7 +33,7 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 /* A job running beside the chat, under the message that started it. */
 .hq-stream-card{display:flex;align-items:center;gap:8px;flex-wrap:wrap;align-self:flex-end;max-width:100%;margin-top:-6px;padding:4px 4px 4px 12px;border-radius:12px;background:var(--surface-100);font-size:13px}
 .hq-stream-state{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
-.hq-stream-from{align-self:flex-start;font-size:12px}
+.hq-stream-from{align-self:flex-start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:12px}
 .hq-thread-latest-row{flex:none;display:flex;justify-content:flex-end;padding:4px 8px}
 .hq-thread-latest{min-width:44px;min-height:44px}
 .hq-thread-older{display:flex;justify-content:center}
