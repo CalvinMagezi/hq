@@ -22,6 +22,8 @@ use super::params::{self, ParamHeader};
 pub(super) const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 /// Pages of a listing that are read.
 const MAX_PAGES: usize = 20;
+/// Tool names in one hint: enough for a server that lists a few and runs the rest through them.
+const MAX_NAMES_SHOWN: usize = 20;
 const MAX_ERROR_CHARS: usize = 500;
 
 const NOW: &str = "2026-07-28";
@@ -102,6 +104,7 @@ struct Known {
     era: Era,
     /// Arguments that also travel as headers, by tool.
     headers: HashMap<String, Vec<ParamHeader>>,
+    names: Vec<String>,
 }
 
 /// By the server's name and address, for as long as this process runs.
@@ -115,6 +118,26 @@ fn known() -> std::sync::MutexGuard<'static, HashMap<(String, String), Arc<Known
 /// Forgets how `name` speaks: it is asked again next time.
 pub(super) fn forget(name: &str) {
     known().retain(|(n, _), _| n != name);
+}
+
+/// What to do instead, when the last listing of `name` has no `tool`. Some servers list a few tools
+/// that find and run the rest, and a model then calls one of those by its own name.
+pub(super) fn not_listed(name: &str, url: &str, tool: &str) -> Option<String> {
+    let k = known().get(&(name.to_string(), url.to_string())).cloned()?;
+    if k.names.is_empty() || k.names.iter().any(|n| n == tool) {
+        return None;
+    }
+    let shown = k.names.iter().take(MAX_NAMES_SHOWN);
+    let shown = shown.map(String::as_str).collect::<Vec<_>>().join(", ");
+    let more = match k.names.len().saturating_sub(MAX_NAMES_SHOWN) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Some(format!(
+        "`{tool}` is not a tool {name} can be asked for directly. It lists: {shown}{more}. If one of \
+         these runs other tools by name, call that one and put `{tool}` and its arguments inside \
+         `args`, as its schema in {name}_discover says."
+    ))
 }
 
 /// One server for one piece of work, with what opens it.
@@ -180,7 +203,16 @@ impl Wire<'_> {
                 }
             }
         }
-        known().insert(self.key(), Arc::new(Known { era, headers }));
+        let names = good
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(String::from))
+            .collect();
+        let seen = Known {
+            era,
+            headers,
+            names,
+        };
+        known().insert(self.key(), Arc::new(seen));
         Ok(good)
     }
 
