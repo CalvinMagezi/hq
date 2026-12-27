@@ -1,0 +1,1 @@
+**The home screen asks you only for what the Inbox does.** Its "need you" rows, the widget and the "questions waiting" count now follow the Inbox's Needs you list, so finished work awaiting a check and requests a helper answers itself no longer show there.

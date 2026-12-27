@@ -6,6 +6,8 @@ import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqClient.InboxItem
 import example.hq.spike.data.SANDBOX_GRANTS_SOURCE
 import example.hq.spike.data.parseLaneReport
+import example.hq.spike.ui.inbox.InboxSections
+import example.hq.spike.ui.inbox.InboxWords
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -191,6 +193,21 @@ class HomeStateFactsTest {
             quick = if (quick) example.hq.spike.data.AskQuick("next", listOf(example.hq.spike.data.AskOption("a", "Go"), example.hq.spike.data.AskOption("b", "Wait"))) else null,
         ),
     )
+
+    @Test fun theHomeScreenListsOnlyWhatTheInboxAsksFor() {
+        val run = inbox("val_a", "HQ wants to run a command on laptop", approval = HqClient.ApprovalFacts("host_run", "{}", loses = false, verb = null))
+        val items = listOf(
+            run.copy(section = "needs"),
+            run.copy(id = "val_b", section = "quiet"),
+            run.copy(id = "val_c", section = "away"),
+            run.copy(id = "val_d", sourceTask = InboxWords.TASK_REVIEW_SOURCE),
+            askInbox("R0", id = "n_quiet").copy(section = "quiet"),
+            askInbox("R0", id = "n_needs").copy(section = "needs"),
+        )
+        assertEquals(listOf("val_a"), approvalItemsFromInbox(items).map { it.id })
+        assertEquals(listOf("n_needs"), askItemsFromInbox(items).map { it.id })
+        assertEquals(listOf("val_a", "n_needs"), items.filter { InboxSections.asks(InboxWords.card(it)) }.map { it.id })
+    }
 
     @Test fun anAskGetsButtonsOnlyWhenQuickAndLowRisk() {
         val rows = askItemsFromInbox(listOf(askInbox("R0"), askInbox("R2", id = "n2"), askInbox("R1", quick = false, id = "n3")))

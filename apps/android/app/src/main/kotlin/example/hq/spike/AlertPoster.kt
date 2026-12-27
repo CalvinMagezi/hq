@@ -297,9 +297,9 @@ object AlertPoster {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(UPGRADER_NOTE, false).apply()
     }
 
-    /** True for an item that waits on the owner; an update is only news and does not count toward "Needs you". */
+    /** True for an item the Inbox lists under "Needs you". */
     @JvmStatic
-    fun needsYou(o: JSONObject): Boolean = example.hq.spike.ui.inbox.InboxWords.card(itemOf(o)).kind != CardKind.Update
+    fun needsYou(o: JSONObject): Boolean = example.hq.spike.ui.inbox.InboxSections.asks(example.hq.spike.ui.inbox.InboxWords.card(itemOf(o)))
 
     fun itemOf(o: JSONObject): InboxItem {
         val meta = o.optJSONObject("metadata")
@@ -319,6 +319,7 @@ object AlertPoster {
             silenced = o.optBoolean("silenced", false),
             ask = example.hq.spike.data.AskFacts.parse(meta),
             reach = example.hq.spike.data.ReachFacts.parse(o.optJSONObject("reach")),
+            section = o.optString("section", "").ifBlank { null },
         )
     }
 

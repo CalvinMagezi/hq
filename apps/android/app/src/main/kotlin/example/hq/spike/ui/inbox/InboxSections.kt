@@ -10,8 +10,9 @@ object InboxSections {
     const val NEEDS = "needs"
     const val AWAY = "away"
 
-    private fun asks(c: InboxCard): Boolean =
-        c.section == NEEDS || (c.section == null && c.kind != CardKind.TaskReview && !c.silenced && !c.fromHelpers)
+    /** True when [c] is stopped until the owner acts. The Inbox, the home screen, the widget and the alerts all ask this. */
+    fun asks(c: InboxCard): Boolean =
+        c.section == NEEDS || (c.section == null && c.kind != CardKind.Update && c.kind != CardKind.TaskReview && !c.silenced && !c.fromHelpers)
 
     /** Urgent first (a sign-in before an approval), then the one that has waited longest. */
     fun needs(requests: List<InboxCard>): List<InboxCard> =
