@@ -7,14 +7,16 @@
 
 use super::{
     APPROVAL_TTL_HOURS, Call, Gate, Stop, attested_body, batch, declined, gate, log, lookup_failed,
-    tool_text, unchanged, why_not_now,
+    record_run, tool_text, unchanged, why_not_now,
 };
 use crate::WsState;
 use crate::mcp_http::{CallCaller, call_tool, grant_allowlist, rpc_err, rpc_ok};
 use axum::Json;
+use hq_db::connector_requests::{self as requests, Run};
 use hq_db::mcp_connector::GrantAccess;
 use hq_db::mcp_tasks::{self as rows, State, Task};
 use hq_db::value_items;
+use hq_tools::own_approvals as own;
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -79,7 +81,8 @@ pub(super) fn keep(
         }
     };
     log(&state.db, &grant.grant_id, call, "pending");
-    let mut result = view(&task, "working", Some(&waiting_message(&call.tool)));
+    let message = waiting_message(&state.db, &grant.grant_id, &call.tool, key);
+    let mut result = view(&task, "working", Some(&message));
     result["resultType"] = json!("task");
     result["pollIntervalMs"] = json!(POLL_WAITING_MS);
     rpc_ok(id, result)
@@ -212,6 +215,16 @@ async fn decide(state: &Arc<WsState>, grant: &GrantAccess, actor: &str, task: &T
         end(state, task, &call, failure(&stop.text), stop.outcome);
         Decision::Ended
     };
+    let declined = || declined(&state.db, &grant.grant_id, &task.approval_key);
+    let waiting = || {
+        let db = &state.db;
+        Decision::Waiting(waiting_message(
+            db,
+            &grant.grant_id,
+            &task.tool,
+            &task.approval_key,
+        ))
+    };
     let spent = || Stop {
         outcome: "refused",
         is_error: true,
@@ -228,7 +241,7 @@ async fn decide(state: &Arc<WsState>, grant: &GrantAccess, actor: &str, task: &T
     {
         let Ok(latest) = value_items::latest_engagement_by_dedup(&state.db, &task.approval_key)
         else {
-            return Decision::Waiting(waiting_message(&task.tool));
+            return waiting();
         };
         return match value_items::RequestState::from_latest(latest, chrono::Utc::now()) {
             value_items::RequestState::Declined => over(declined()),
@@ -240,11 +253,14 @@ async fn decide(state: &Arc<WsState>, grant: &GrantAccess, actor: &str, task: &T
     }
     match gate(&state.db, &task.approval_key) {
         None => Decision::Waiting("HQ could not check the owner's approvals just now.".into()),
-        Some(Gate::Wait) => Decision::Waiting(waiting_message(&task.tool)),
+        Some(Gate::Wait) => waiting(),
         Some(Gate::Declined) => over(declined()),
         Some(Gate::Ask) => over(spent()),
         Some(Gate::Run) => {
             if let Some(stop) = unchanged(state, &call, task.stored.as_deref()) {
+                let db = &state.db;
+                let _ =
+                    requests::record_run(db, &task.approval_key, Run::Refused, Some(&stop.text));
                 return over(stop);
             }
             let now = crate::oauth::now();
@@ -253,7 +269,7 @@ async fn decide(state: &Arc<WsState>, grant: &GrantAccess, actor: &str, task: &T
                 .with_conn(|c| rows::start(c, &task.id, &RUNNER, now))
                 .unwrap_or(false);
             if !ours {
-                return Decision::Waiting(waiting_message(&task.tool));
+                return waiting();
             }
             let run = run(
                 state.clone(),
@@ -305,6 +321,7 @@ async fn run(state: Arc<WsState>, grant: GrantAccess, actor: String, task: Task,
         Err(_) => failure("HQ failed while running this call. Check whether it happened."),
     };
     let failed = outcome.get("error").is_some() || outcome["result"]["isError"] == true;
+    record_run(&state.db, &task.approval_key, &outcome);
     let call = Call::of(&body);
     end(
         &state,
@@ -351,15 +368,27 @@ fn logged(task: &Task) -> Call {
         digest: task.args_sha256.clone(),
         via_hq_call: true,
         through_read: false,
+        why: None,
     }
 }
 
-fn waiting_message(tool: &str) -> String {
-    format!(
+fn waiting_message(db: &hq_db::Database, grant_id: &str, tool: &str, key: &str) -> String {
+    let mut text = format!(
         "Waiting for the owner to approve this {tool} call in HQ (sent to their chat and the web \
-         inbox).{}",
-        batch::hint(tool)
-    )
+         inbox). It has not run."
+    );
+    if let Ok(Some(request)) = requests::latest_by_key(db, grant_id, key) {
+        text.push_str(&format!(" Request id {}.", request.id));
+        if let Some(at) = request.lapses_at {
+            text.push_str(&format!(" It lapses {} if nobody answers.", own::stamp(at)));
+        }
+    }
+    if let Some(away) = own::away_line(db) {
+        text.push(' ');
+        text.push_str(&away);
+    }
+    text.push_str(batch::hint(tool));
+    text
 }
 
 fn timestamp(secs: i64) -> String {
