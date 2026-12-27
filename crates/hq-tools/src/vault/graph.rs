@@ -113,7 +113,7 @@ impl HqTool for VaultSearchTool {
             "properties": {
                 "query": { "type": "string", "description": "Omit when mode is \"recent\"" },
                 "mode": { "type": "string", "enum": ["hybrid", "keyword", "semantic", "recent"], "description": "Search mode (default: hybrid). \"recent\" lists the most recently-touched notes, no query needed.", "default": "hybrid" },
-                "sort_by": { "type": "string", "enum": ["relevance", "recency"], "description": "Result ordering (default: relevance)", "default": "relevance" },
+                "sort_by": { "type": "string", "enum": ["relevance", "recency"], "description": "Default: relevance", "default": "relevance" },
                 "limit": { "type": "integer", "description": "Max results (default 20)", "default": 20 },
                 "offset": { "type": "integer", "description": "recent mode" },
                 "include_superseded": { "type": "boolean" },
