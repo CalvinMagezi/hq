@@ -17,11 +17,14 @@ fn only_start_waits_for_the_owner_and_only_page_reads_taint() {
         assert!(!changes_computer(&json!({ "action": a })), "{a}");
     }
     for a in [
-        "sign_in", "open", "look", "changes", "act", "wait", "log", "compare",
+        "sign_in", "open", "look", "changes", "act", "wait", "log", "compare", "finish", "replay",
     ] {
         assert!(output_taints(&json!({ "action": a })), "{a}");
     }
-    for a in ["start", "finish", "list", "logins"] {
+    assert!(output_taints(
+        &json!({ "action": "start", "journey": "send-a-message" })
+    ));
+    for a in ["start", "list", "logins"] {
         assert!(!output_taints(&json!({ "action": a })), "{a}");
     }
 }
@@ -177,7 +180,7 @@ impl Script {
 fn start_sends_only_names_and_origins_to_the_host() {
     let script = Script::new(json!({"lane":"l9-1","target":"http://localhost:3000","profiles":1}));
     let ask = |m: &str, p: Value| script.ask(m, p);
-    let out = act(&ask, "macbook", "start", &start(), Map::new(), None).unwrap();
+    let out = act(&ask, "macbook", "start", &start(), Map::new(), None, None).unwrap();
     let seen = script.seen.lock().unwrap();
     assert_eq!(seen[0].0, "e2e.open");
     assert_eq!(seen[0].1["target"], "http://localhost:3000");
@@ -205,7 +208,7 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
         for (k, v) in extra.as_object().unwrap() {
             args[k] = v.clone();
         }
-        let out = act(&ask, "macbook", action, &args, Map::new(), None).unwrap();
+        let out = act(&ask, "macbook", action, &args, Map::new(), None, None).unwrap();
         assert_eq!(out["ok"], true);
         assert!(out["note"].as_str().unwrap().contains("untrusted"));
         let seen = ok.seen.lock().unwrap();
@@ -232,6 +235,7 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
         &json!({"action":"look","lane":lane}),
         Map::new(),
         None,
+        None,
     )
     .unwrap();
     assert_eq!(out["ok"], false);
@@ -251,7 +255,7 @@ fn compare_lists_only_what_the_two_engines_disagree_on() {
     };
     let args = json!({"action":"compare","lane":"l1-1","other":"l1-2"});
     assert!(refusal(&args).is_none());
-    let out = act(&ask, "macbook", "compare", &args, Map::new(), None).unwrap();
+    let out = act(&ask, "macbook", "compare", &args, Map::new(), None, None).unwrap();
     assert_eq!(out["same"], false);
     assert_eq!(out["only_in_lane"], json!(["  - text \"hello\""]));
     assert_eq!(out["only_in_other"], json!(["  - link \"More\""]));
@@ -266,7 +270,7 @@ fn compare_lists_only_what_the_two_engines_disagree_on() {
         Ok(json!({"ok":true,"result":{"text": format!("- button \"Go\" [{r}]")}}))
     };
     assert_eq!(
-        act(&same, "m", "compare", &args, Map::new(), None).unwrap()["same"],
+        act(&same, "m", "compare", &args, Map::new(), None, None).unwrap()["same"],
         true
     );
     for bad in [
@@ -288,7 +292,7 @@ fn compare_passes_over_what_our_engine_marks_hidden() {
         Ok(json!({"ok":true,"result":{"text":text}}))
     };
     let args = json!({"action":"compare","lane":"l1-1","other":"l1-2"});
-    let out = act(&ask, "m", "compare", &args, Map::new(), None).unwrap();
+    let out = act(&ask, "m", "compare", &args, Map::new(), None, None).unwrap();
     assert_eq!(out["same"], true, "{out}");
 }
 
@@ -419,7 +423,7 @@ fn a_host_too_old_for_phones_ends_the_run_it_opened_at_desktop_size() {
     };
     let args =
         json!({"action":"start","target":"http://localhost:3000","title":"t","device":"phone"});
-    let err = act(&ask, "macbook", "start", &args, Map::new(), None).unwrap_err();
+    let err = act(&ask, "macbook", "start", &args, Map::new(), None, None).unwrap_err();
     assert!(err.to_string().contains("host_update"), "{err}");
     assert_eq!(*calls.lock().unwrap(), vec!["e2e.open", "e2e.close"]);
 }
@@ -432,7 +436,7 @@ fn a_lane_that_cannot_take_pictures_says_what_to_do() {
     };
     let host = |_: &str, _: Value| -> Result<Value> { bail!("bad_request: a lane takes open") };
     for ask in [&engine as Ask, &host as Ask] {
-        let err = act(ask, "macbook", "screenshot", &args, Map::new(), None).unwrap_err();
+        let err = act(ask, "macbook", "screenshot", &args, Map::new(), None, None).unwrap_err();
         assert!(err.to_string().contains("host_update"), "{err}");
     }
 }
@@ -463,7 +467,7 @@ fn a_host_from_before_says_to_update_it() {
         let mut args = json!({"action":"start","target":"http://localhost:3000","title":"t",
             "engine":"ekyuma"});
         args[extra.0] = extra.1;
-        let err = act(&ask, "macbook", "start", &args, Map::new(), None).unwrap_err();
+        let err = act(&ask, "macbook", "start", &args, Map::new(), None, None).unwrap_err();
         assert!(err.to_string().contains("host_update"), "{err}");
     }
 }
