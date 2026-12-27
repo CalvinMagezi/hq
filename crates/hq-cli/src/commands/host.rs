@@ -79,6 +79,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         "lockdown" => lockdown(&dir, arg.as_deref()),
         "unlock" => unlock(&dir),
         "screen-password" => screen_password(&dir, arg.as_deref()),
+        "phone-pin" => phone_pin(arg.as_deref()),
         "report" => report(dir_arg),
         "policy-check" => policy_check(arg.as_deref()),
         "gate" => gate(&dir),
@@ -98,7 +99,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         "authorize" => super::host_install::authorize(key.as_deref(), from.as_deref()),
         "gate-key" => gate_key_command(arg.as_deref()),
         other => bail!(
-            "unknown subcommand '{other}': use serve, status, stop, reload, lockdown, unlock, screen-password, install, sign, update, authorize, gate-key, report, policy-check or gate"
+            "unknown subcommand '{other}': use serve, status, stop, reload, lockdown, unlock, screen-password, phone-pin, install, sign, update, authorize, gate-key, report, policy-check or gate"
         ),
     }
 }
@@ -818,6 +819,33 @@ fn screen_password(dir: &std::path::Path, arg: Option<&str>) -> Result<()> {
             client.call("screen.unlock_set", json!({ "password": first }))?;
             println!(
                 "Stored in this Mac's Keychain. You can unlock it from the Screen page, and while it is plugged in it will not sleep by itself."
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Stores (or with `forget`, drops) the PIN the host types to unlock the Android phone it runs on.
+/// Read here without being shown and written to this user's own files: nothing sends it anywhere.
+fn phone_pin(arg: Option<&str>) -> Result<()> {
+    match arg {
+        Some("forget") => {
+            hq_host::forget_phone_pin()?;
+            println!("The PIN is forgotten. HQ can no longer unlock this phone.");
+        }
+        Some(other) => {
+            bail!("say `hq host phone-pin` or `hq host phone-pin forget`, not {other:?}")
+        }
+        None => {
+            eprint!("This phone's PIN (not shown): ");
+            let first = rpassword::read_password()?;
+            eprint!("Once more: ");
+            if rpassword::read_password()? != first {
+                bail!("the two did not match, so nothing was stored");
+            }
+            hq_host::store_phone_pin(first.trim())?;
+            println!(
+                "Stored for this user on this phone. HQ can now unlock it, and so can anything else running as this user."
             );
         }
     }

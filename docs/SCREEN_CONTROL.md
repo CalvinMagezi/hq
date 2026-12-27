@@ -69,8 +69,11 @@ While `adb` listens on a port, anyone on the same network can knock on it. The p
 so never tap Allow on a question you did not expect.
 
 - **A restart of the phone ends it.** Run `adb tcpip 5555` from the computer again, over the cable.
-- **Screen lock.** HQ cannot unlock a phone. From the Screen page you can: swipe up and type the PIN. The PIN screen may
-  picture black; type it and press **Type and Enter** anyway.
+- **Screen lock.** To let HQ open the phone by itself, on the phone's Linux run `hq host phone-pin` and type its PIN
+  (digits only). Ask HQ to unlock it, or let it: no card is shown, storing the PIN is your yes. The PIN is typed only
+  while the phone says it is locked, twice at most if it is wrong, and is never sent to HQ or shown to the model. It is a
+  file only that Linux user can read, so anything else running as that user can read it too. Outside agents and helpers
+  cannot ask HQ to unlock. `hq host phone-pin forget` removes it. **Stop everything** does not.
 - **Android 12 and newer stop extra background programs**, which ends helpers part way. From that Linux, once:
   `adb -s 127.0.0.1:5555 shell device_config set_sync_disabled_for_tests persistent` and
   `adb -s 127.0.0.1:5555 shell device_config put activity_manager max_phantom_processes 2147483647`

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use hq_screen::{Adb, AdbProgram, call_phone, phones};
 use serde_json::{Value, json};
 
-use crate::{phone_adb, phone_allow};
+use crate::{phone_adb, phone_allow, screen_phone_unlock};
 
 type Fail = (&'static str, String);
 
@@ -15,7 +15,7 @@ type Fail = (&'static str, String);
 fn keep_out(front: &str) -> Result<(), String> {
     let apps = phone_adb::front_apps(front);
     if apps.is_empty() {
-        return Err("HQ cannot tell which app is on the phone (the lock screen and the notification shade look like this). Press homescreen, or ask the owner to unlock it.".into());
+        return Err("HQ cannot tell which app is on the phone (the lock screen and the notification shade look like this). If the phone is locked and its entry says unlock, use action unlock. Otherwise press homescreen, or ask the owner to unlock it.".into());
     }
     if apps.iter().any(|app| phone_allow::drive_denied(app)) {
         return Err("HQ keeps out of money, password and code apps, and HQ's own app, on a phone. The owner can use them from the Screens page; press homescreen to carry on.".into());
@@ -23,24 +23,27 @@ fn keep_out(front: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Where the owner says this host runs on a phone it may drive: the file holds the port `adb`
-/// listens on there, after `adb tcpip <port>` was run on that phone.
-fn self_marker() -> PathBuf {
-    hq_core::config::HqConfig::hq_dir()
-        .join("phone")
-        .join("self")
+/// Where this host keeps what it knows of the phone it runs on.
+pub(crate) fn self_dir() -> PathBuf {
+    hq_core::config::HqConfig::hq_dir().join("phone")
 }
 
-/// Joins `adb` here to the phone this host runs on, when `marker` names its port. `adb` forgets a
-/// network phone when its server restarts, so this runs before each use.
-fn join_self(adb: &dyn Adb, marker: &Path) {
-    let port = std::fs::read_to_string(marker)
+/// The serial of the phone this host runs on, when the owner has said it runs on one: the file
+/// `self` holds the port `adb` listens on there, after `adb tcpip <port>` was run on that phone.
+pub(crate) fn self_serial(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join("self"))
         .ok()
         .and_then(|s| s.trim().parse::<u16>().ok())
-        .filter(|p| *p != 0);
-    if let Some(port) = port {
+        .filter(|p| *p != 0)
+        .map(|port| format!("127.0.0.1:{port}"))
+}
+
+/// Joins `adb` here to the phone this host runs on. `adb` forgets a network phone when its server
+/// restarts, so this runs before each use.
+fn join_self(adb: &dyn Adb, dir: &Path) {
+    if let Some(serial) = self_serial(dir) {
         // A phone that restarted no longer listens: it is then simply not in the list.
-        let _ = adb.run(&["connect", &format!("127.0.0.1:{port}")]);
+        let _ = adb.run(&["connect", &serial]);
     }
 }
 
@@ -50,8 +53,16 @@ pub(crate) fn add_to_status(status: &mut Value) {
         && status.is_object()
     {
         let adb = AdbProgram(adb);
-        join_self(&adb, &self_marker());
-        status["phones"] = json!(phones(&adb));
+        let dir = self_dir();
+        join_self(&adb, &dir);
+        let mut listed = phones(&adb);
+        for phone in &mut listed {
+            let serial = phone["serial"].as_str().unwrap_or_default();
+            if screen_phone_unlock::can_unlock(serial, &dir) {
+                phone["unlock"] = json!(true);
+            }
+        }
+        status["phones"] = json!(listed);
     }
 }
 
@@ -63,12 +74,16 @@ fn serial_of(params: &Value) -> Result<&str, Fail> {
         .ok_or(("invalid", "name the phone by its serial".to_string()))
 }
 
-fn call_with(adb: Option<PathBuf>, method: &str, params: &Value) -> Result<Value, Fail> {
-    let serial = serial_of(params)?;
-    let adb = adb.ok_or((
+fn no_adb() -> Fail {
+    (
         "adb_missing",
         "adb is not installed on that computer (brew install android-platform-tools)".to_string(),
-    ))?;
+    )
+}
+
+fn call_with(adb: Option<PathBuf>, method: &str, params: &Value) -> Result<Value, Fail> {
+    let serial = serial_of(params)?;
+    let adb = adb.ok_or_else(no_adb)?;
     // Kept out unless the caller says it is the owner: a caller that forgets gets the guard.
     let owner = params.get("owner").and_then(Value::as_bool) == Some(true);
     let guard: Option<hq_screen::Guard<'_>> = if owner { None } else { Some(&keep_out) };
@@ -78,7 +93,12 @@ fn call_with(adb: Option<PathBuf>, method: &str, params: &Value) -> Result<Value
 pub(crate) fn call(method: &str, params: &Value) -> Result<Value, Fail> {
     let adb = phone_adb::adb_program();
     if let Some(adb) = &adb {
-        join_self(&AdbProgram(adb.clone()), &self_marker());
+        join_self(&AdbProgram(adb.clone()), &self_dir());
+    }
+    if method == "screen.phone_unlock" {
+        let serial = serial_of(params)?;
+        let adb = AdbProgram(adb.ok_or_else(no_adb)?);
+        return screen_phone_unlock::unlock(&adb, serial, &self_dir(), &std::thread::sleep);
     }
     call_with(adb, method, params)
 }
@@ -143,14 +163,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("self");
         let adb = Asked::default();
-        join_self(&adb, &marker);
+        join_self(&adb, dir.path());
         for bad in ["", "0", "70000", "5555; reboot", "example.com:5555"] {
             std::fs::write(&marker, bad).unwrap();
-            join_self(&adb, &marker);
+            join_self(&adb, dir.path());
         }
         assert!(adb.0.borrow().is_empty());
         std::fs::write(&marker, "5555\n").unwrap();
-        join_self(&adb, &marker);
+        join_self(&adb, dir.path());
         assert_eq!(*adb.0.borrow(), ["connect 127.0.0.1:5555"]);
     }
 

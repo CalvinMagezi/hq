@@ -152,6 +152,7 @@ mod proxy_env;
 mod publish;
 #[cfg(unix)]
 mod screen_phone;
+mod screen_phone_unlock;
 #[cfg(unix)]
 pub use publish::check_outgoing;
 #[cfg(unix)]
@@ -167,6 +168,7 @@ mod sandbox;
 #[cfg(unix)]
 mod sandbox_accounts;
 #[cfg(unix)]
+pub use screen_phone_unlock::{forget_phone_pin, store_phone_pin};
 pub mod secret_targets;
 #[cfg(unix)]
 pub mod secrets;

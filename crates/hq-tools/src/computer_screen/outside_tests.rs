@@ -136,3 +136,10 @@ fn a_computer_that_says_it_cannot_is_not_worth_asking_about() {
     assert!(status(no_input.clone()).is_none());
     assert!(unusable(&no_input, true).is_some());
 }
+
+#[test]
+fn only_hqs_own_chat_may_unlock_a_phone() {
+    let unlock = json!({"action": "unlock", "host": "pocket", "phone": "127.0.0.1:5555"});
+    assert!(not_theirs(&unlock).is_some());
+    assert!(not_theirs(&json!({"action": "look", "host": "pocket"})).is_none());
+}
