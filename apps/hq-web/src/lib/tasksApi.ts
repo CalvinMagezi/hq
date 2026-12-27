@@ -322,6 +322,8 @@ export interface TimeSummary {
   estimate_minutes: number | null
   leased_seconds: number
   lease_count: number
+  /** What agents said they spent on work no lease measured; not part of leased_seconds. */
+  reported_seconds: number
   live: boolean
   time_to_start_seconds: number | null
   cycle_seconds: number | null

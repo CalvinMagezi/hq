@@ -206,7 +206,7 @@ fn record_in(
         return Ok(None);
     };
     let siblings_running = match event {
-        Event::Exited | Event::RunFailed | Event::BlockedAtLaunch => {
+        Event::Exited | Event::RunFailed | Event::BlockedAtLaunch | Event::Stopped => {
             registry::count_running_for_mission(conn, &task.id, &session.id)? > 0
         }
         _ => false,
@@ -231,11 +231,15 @@ fn record_in(
         Event::Finished | Event::RunEnded | Event::ReportedDone
     ) && registry::get(conn, &session.id)?
         .is_some_and(|now| now.status == registry::STATUS_STOPPED);
-    let moved = match (
-        does_work,
-        target(event, siblings_running, session_running, task.long_horizon)
-            .filter(|_| !stopped_since),
-    ) {
+    let next = match target(event, siblings_running, session_running, task.long_horizon)
+        .filter(|_| !stopped_since)
+    {
+        Some((from, to)) if matches!(event, Event::Stopped) => {
+            after_stop(conn, &task, session)?.map(|to_instead| (from, to_instead.unwrap_or(to)))
+        }
+        other => other,
+    };
+    let moved = match (does_work, next) {
         (true, Some((from, to))) => {
             let reason = match to == t::STATUS_BLOCKED {
                 true => Some(blocked_reason(conn, session, event, note)?),
@@ -266,6 +270,29 @@ fn record_in(
         status,
         moved: moved.is_some(),
     }))
+}
+
+/// Where a stopped session leaves a task that is still in progress. `None` leaves it alone:
+/// someone else holds it, or HQ closed a helper that had finished and will look at the work
+/// itself. `Some(Some(_))` overrides the default: a helper stopped during a follow-up on work
+/// that was already up for review puts it back there.
+fn after_stop(
+    conn: &Connection,
+    task: &Task,
+    session: &HarnessSessionRow,
+) -> Result<Option<Option<&'static str>>> {
+    if task.status != t::STATUS_IN_PROGRESS
+        || t::held_by_other(conn, &task.id, &session.id)?
+        || registry::is_hq_close(registry::stop_reason(conn, &session.id)?.as_deref())
+    {
+        return Ok(None);
+    }
+    let reviewed = t::list_task_events(conn, &task.id)?
+        .iter()
+        .rev()
+        .find(|e| e.to_status.as_deref() == Some(t::STATUS_IN_PROGRESS))
+        .is_some_and(|e| e.from_status.as_deref() == Some(t::STATUS_READY_FOR_REVIEW));
+    Ok(Some(reviewed.then_some(t::STATUS_READY_FOR_REVIEW)))
 }
 
 /// Attach an existing session to a task, then record the link on the task.
@@ -320,6 +347,7 @@ fn target(
                 | Event::RunFailed
                 | Event::Exited
                 | Event::BlockedAtLaunch
+                | Event::Stopped
         )
     {
         return None;
@@ -345,6 +373,9 @@ fn target(
         Event::BlockedAtLaunch if !siblings_running => {
             Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED))
         }
+        // Nothing is left working on it, so it must not go on reading as in progress
+        // (`after_stop` has the exceptions).
+        Event::Stopped if !siblings_running => Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED)),
         Event::Exited
         | Event::RunFailed
         | Event::BlockedAtLaunch
@@ -485,6 +516,7 @@ fn blocked_reason(
                 .filter(|r| r.chars().count() <= t::MAX_BLOCK_TEXT_CHARS)
                 .unwrap_or(base)
         }
+        Event::Stopped => format!("{who} {}", t::STOPPED_UNFINISHED),
         _ => format!("{who} {} on the task", t::LANE_EXITED),
     };
     Ok(reason)
@@ -583,6 +615,12 @@ fn comment(session: &HarnessSessionRow, event: Event, moved: Option<&Task>) -> O
             "{who} reported it is done, so the task is ready for review. What it says it did and where its output is are below, in its own words; the agent saying it is done is not verification, check the work before marking the task complete."
         ),
         Event::ReportedDone => format!("{who} reported it is done."),
+        Event::Stopped if moved.is_some_and(|t| t.status == t::STATUS_BLOCKED) => format!(
+            "{who} was stopped. Nothing else is working on this task, so it is blocked until someone resumes the session (`harness_session_resume`) or claims the task."
+        ),
+        Event::Stopped if moved.is_some() => {
+            format!("{who} was stopped during a follow-up, so the task is back up for review.")
+        }
         Event::Stopped => format!("{who} was stopped."),
         Event::PromptDismissed => format!(
             "{who} showed a known harmless prompt (the feedback survey) and HQ dismissed it with a fixed key. This is noted once per session; later dismissals are in the session's event log."
@@ -846,14 +884,49 @@ mod tests {
     }
 
     #[test]
-    fn stopping_a_session_with_no_work_leaves_the_task_where_it_was() {
+    fn stopping_the_only_session_blocks_the_task_instead_of_leaving_it_in_progress() {
         let (db, task) = setup();
         let s = session(&db, "hs-stop", Some(&task));
         apply(&db, &s, Event::Launched);
         assert_eq!(status(&db, &task), t::STATUS_IN_PROGRESS);
-        // No commit, no checkpoint: the stop is a comment, not a move to review.
+        // Nothing says the work is done, so never a move to review.
         let link = apply(&db, &s, Event::Stopped).unwrap();
-        assert!(!link.moved);
+        assert!(link.moved);
+        assert_eq!(status(&db, &task), t::STATUS_BLOCKED);
+        let reason = db
+            .with_conn(|c| Ok(t::get_task(c, &task)?.unwrap().blocked_reason))
+            .unwrap()
+            .unwrap();
+        assert!(reason.contains(t::STOPPED_UNFINISHED), "{reason}");
+    }
+
+    #[test]
+    fn stopping_a_session_during_a_follow_up_puts_the_task_back_up_for_review() {
+        let (db, task) = setup();
+        let s = session(&db, "hs-again", Some(&task));
+        apply(&db, &s, Event::Launched);
+        apply(&db, &s, Event::Finished);
+        apply(&db, &s, Event::Steered);
+        assert_eq!(status(&db, &task), t::STATUS_IN_PROGRESS);
+        apply(&db, &s, Event::Stopped);
+        assert_eq!(status(&db, &task), t::STATUS_READY_FOR_REVIEW);
+    }
+
+    #[test]
+    fn a_stop_leaves_the_task_alone_while_someone_else_works_it_or_hq_closed_the_helper() {
+        let (db, task) = setup();
+        let a = session(&db, "hs-a", Some(&task));
+        let b = session(&db, "hs-b", Some(&task));
+        apply(&db, &a, Event::Launched);
+        apply(&db, &b, Event::Launched);
+        apply(&db, &a, Event::Stopped);
+        assert_eq!(status(&db, &task), t::STATUS_IN_PROGRESS);
+        db.with_conn(|c| {
+            registry::set_status(c, &b.id, registry::STATUS_STOPPED)?;
+            registry::record_event(c, &b.id, "stopped", "hq", Some(registry::STOP_DRIVER_CLOSE))
+        })
+        .unwrap();
+        apply(&db, &b, Event::Stopped);
         assert_eq!(status(&db, &task), t::STATUS_IN_PROGRESS);
     }
 
