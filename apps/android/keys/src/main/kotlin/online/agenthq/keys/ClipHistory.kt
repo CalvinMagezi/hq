@@ -112,6 +112,7 @@ internal class ClipHistory {
         const val FRESH_MS = 2 * 60 * 1000L
         const val MAX_RECENT = 10
         const val MAX_PINNED = 10
-        const val MAX_LENGTH = 5_000
+        // Room for a whole note.
+        const val MAX_LENGTH = 50_000
     }
 }
