@@ -127,6 +127,7 @@ private fun NothingNeedsYou(rings: Boolean) {
 private fun AwayLine(card: InboxCard, actions: InboxActions) {
     var open by rememberSaveable(card.id) { mutableStateOf(false) }
     val trouble = card.icon == CardIcon.Warning
+    val openFile = openItemFile(card, actions)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
@@ -145,7 +146,7 @@ private fun AwayLine(card: InboxCard, actions: InboxActions) {
             else -> null
         }
         word?.let {
-            val open: () -> Unit = { if (card.fileName != null) actions.onOpenFile(card) else actions.onBringBack(card) }
+            val open: () -> Unit = { if (card.fileName != null) openFile() else actions.onBringBack(card) }
             Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = open).padding(start = 8.dp), contentAlignment = Alignment.Center) {
                 Text(it, style = HqType.BodySmBold, color = Mts.BrandBlue)
             }

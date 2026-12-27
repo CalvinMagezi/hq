@@ -10,10 +10,12 @@ import java.net.URLDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** What the full screen shows: a picture file in the vault, or board [Board.n] (from 1) of a canvas note. */
+/** What the full screen shows: a picture file in the vault or on the phone, or board [Board.n] (from 1) of a canvas note. */
 sealed interface PictureSource {
     data class VaultFile(val file: Attachment) : PictureSource
     data class Board(val note: String, val n: Int) : PictureSource
+    /** A picture already on the phone, such as one an export just made. */
+    data class OnPhone(val path: String, val name: String) : PictureSource
 }
 
 /** Opens the full screen from anywhere a picture is drawn. */
