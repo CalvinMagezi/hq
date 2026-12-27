@@ -132,9 +132,13 @@ pub fn sync(index: &Connection, main: &Connection, vault: &Path, limit: usize) -
         .prepare("SELECT path, hash FROM notes")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    // Every searchable note, those outside the scanned folders included: they have no
+    // `sync_state` row, only the cache's hash.
     let mut stmt = main.prepare(
-        "SELECT s.path, s.content_hash FROM sync_state s
-           JOIN notes_fts_rows f ON f.path = s.path ORDER BY s.modified_at DESC",
+        "SELECT f.path, COALESCE(s.content_hash, c.hash, '') FROM notes_fts_rows f
+           LEFT JOIN sync_state s ON s.path = f.path
+           LEFT JOIN vault_cache c ON c.path = f.path
+          ORDER BY COALESCE(s.modified_at, c.mtime, 0) DESC, f.path",
     )?;
     let current: Vec<(String, String)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -153,8 +157,9 @@ pub fn sync(index: &Connection, main: &Connection, vault: &Path, limit: usize) -
         }
         match std::fs::read_to_string(vault.join(path)) {
             Ok(raw) => put(index, path, hash, &raw)?,
-            // Gone or unreadable: nothing to answer with.
-            Err(_) => drop_note(index, path)?,
+            // Gone or unreadable: nothing to answer with, and not worth reading again until it
+            // changes.
+            Err(_) => put(index, path, hash, "")?,
         }
         done.indexed += 1;
     }
@@ -183,6 +188,11 @@ impl SectionIndex {
             file: path_beside(&vault.join("_data").join("vault.db")),
             vault: vault.to_path_buf(),
         }
+    }
+
+    /// Whether a first build has finished.
+    pub fn is_built(&self) -> Result<bool> {
+        Ok(self.file.exists() && Self::built(&open(&self.file)?)?)
     }
 
     fn built(index: &Connection) -> Result<bool> {

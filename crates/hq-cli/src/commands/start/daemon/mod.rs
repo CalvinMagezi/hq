@@ -637,6 +637,13 @@ fn default_tasks() -> Vec<DaemonTask> {
             Duration::from_secs(3600),
             Duration::from_secs(2400),
         ),
+        // Keeps the section index search answers from. The first build and a large catch-up wait
+        // for a charger.
+        DaemonTask::delayed(
+            "section-index",
+            Duration::from_secs(900),
+            Duration::from_secs(600),
+        ),
         // One item when there is no backup or the newest is over two days old, once a week;
         // `daemon.backup_digest`. Reads the backup folder only.
         DaemonTask::with_default_timeout("backup-digest", Duration::from_secs(604800)),
@@ -898,6 +905,7 @@ async fn dispatch_task(
         "adoption-digest" => tasks_periodic::run_adoption_digest(db, config).await,
         "scorecard" => tasks_periodic::run_scorecard(db, config).await,
         "vault-score" => tasks_periodic::run_vault_score(db, config).await,
+        "section-index" => tasks_periodic::run_section_index(db, config).await,
         "backup-digest" => tasks_periodic::run_backup_digest(db, config).await,
         "finance-nudge" => tasks_periodic::run_finance_nudge(db, config, vault_path).await,
         "helper-setup-offer" => tasks_periodic::run_helper_setup_offer(db, config).await,

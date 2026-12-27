@@ -91,6 +91,8 @@ async fn ask(registry: &ToolRegistry, column: &str, question: &sheet::Question) 
         .collect();
     let said = result
         .get("match")
+        // `find` searches more than notes, so it says how good the notes among them are.
+        .or_else(|| result.get("note_match"))
         .and_then(Value::as_str)
         .filter(|m| matches!(*m, "weak" | "none"))
         .map(str::to_string);
@@ -229,6 +231,12 @@ pub async fn refresh(db: &Database, config: &HqConfig, questions: Option<&Path>)
     let text = std::fs::read_to_string(&sheet_path)
         .with_context(|| format!("read {}", sheet_path.display()))?;
     let sheet = sheet::parse(&text)?;
+    // Score search as it is once the section index is made, when this machine may make it now.
+    if hq_tools::night::hub_may_work_hard() {
+        let index = hq_db::sections::SectionIndex::of_vault(vault_path);
+        db.with_conn(|conn| index.build(conn, usize::MAX))
+            .context("build the section index")?;
+    }
     let vault = Arc::new(VaultClient::new(vault_path.clone()).context("open the vault")?);
     let registry = hq_mcp::registry::create_default_registry(
         vault,

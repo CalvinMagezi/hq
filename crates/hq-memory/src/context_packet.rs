@@ -13,10 +13,12 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use hq_core::types::Note;
 use hq_db::Database;
+use hq_db::sections::SectionIndex;
 use hq_vault::VaultClient;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 pub const DEFAULT_BUDGET_CHARS: usize = 4000;
 pub const DEFAULT_MAX_SOURCES: usize = 6;
@@ -567,19 +569,19 @@ type QueryHits = Vec<(String, Vec<String>)>;
 /// The hits of every query, taken in turn: each query's best before any query's second, so the
 /// first query cannot use the whole packet.
 fn search_candidates(
+    vault: &Path,
     db: &Database,
     need: &ContextNeed,
     gaps: &mut Vec<PacketGap>,
 ) -> (Vec<Candidate>, QueryHits) {
+    let index = SectionIndex::of_vault(vault);
     let mut lists: Vec<(&String, Vec<Candidate>)> = Vec::new();
     for query in &need.queries {
         let vector = need
             .query_vectors
             .get(query)
             .map(|(v, model)| (v.as_slice(), model.as_str()));
-        let hits = db.with_conn(|conn| {
-            hq_db::search::hybrid_search(conn, query, vector, SEARCH_LIMIT_PER_QUERY)
-        });
+        let hits = db.with_conn(|conn| notes_for(&index, conn, query, vector));
         match hits {
             Ok(list) if list.is_empty() => gaps.push(PacketGap {
                 kind: GapKind::NoMatch,
@@ -617,6 +619,31 @@ fn search_candidates(
         .map(|(q, l)| (q.clone(), l.into_iter().map(|c| c.path).collect()))
         .collect();
     (candidates, found)
+}
+
+/// The notes a query finds, through their sections once the section index is built.
+fn notes_for(
+    index: &SectionIndex,
+    conn: &rusqlite::Connection,
+    query: &str,
+    meaning: Option<(&[f32], &str)>,
+) -> anyhow::Result<Vec<hq_core::types::SearchResult>> {
+    let limit = SEARCH_LIMIT_PER_QUERY;
+    let sections = match index.ready(conn) {
+        Ok(Some(sections)) => sections,
+        other => {
+            if let Err(e) = other {
+                tracing::warn!("context packet: section index unreadable: {e:#}");
+            }
+            return hq_db::search::hybrid_search(conn, query, meaning, limit);
+        }
+    };
+    let hits = hq_db::sections::search(&sections, query, limit * 2)?;
+    let by_meaning = match meaning {
+        Some((vector, model)) => hq_db::search::semantic_search(conn, vector, model, limit * 2)?,
+        None => Vec::new(),
+    };
+    hq_db::sections::results(conn, query, &hits, by_meaning, limit)
 }
 
 /// Optional discovery stage: expand seeds into supporting notes. Any trouble
@@ -770,7 +797,7 @@ pub fn build_packet(
     let mut found = QueryHits::new();
     match db {
         Some(db) => {
-            let (hits, by_query) = search_candidates(db, &effective, &mut gaps);
+            let (hits, by_query) = search_candidates(vault.vault_path(), db, &effective, &mut gaps);
             candidates.extend(hits);
             found = by_query;
         }
