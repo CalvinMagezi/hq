@@ -19,6 +19,7 @@ fn chat(state: &WsState, thread: &str, text: &str) -> ChatRequest {
         screen: None,
         shared: None,
         new_stream: false,
+        talk: None,
     }
 }
 

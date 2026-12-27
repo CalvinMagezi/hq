@@ -6,6 +6,9 @@
 //! The standby sets each answer aside until a round says it is complete, and only then writes the
 //! chunks into its copy, so an interrupted sync leaves the last whole copy as it was.
 //!
+//! Beside the files a hub may send a short text the standby keeps as it is, for what a take-over
+//! needs and the vault does not hold ([`Source::carry`], [`carried`]).
+//!
 //! The bytes on the wire are this module's own: [`Source::answer`] takes what
 //! [`Standby::request`] made, and [`Standby::accept`] takes what came back. Carrying them is the
 //! bridge's job (`hq_bridge::replica`), which already encrypts and authenticates the peer.
@@ -16,7 +19,7 @@ mod standby;
 mod tests;
 
 pub use source::{Answer, Source};
-pub use standby::{Outcome, Standby, as_of_ms, copy_of, export, hub_of};
+pub use standby::{Outcome, Standby, as_of_ms, carried, copy_of, export, hub_of};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -190,8 +193,13 @@ enum Reply {
     /// The delta, with its chunk bytes gzipped after the header.
     Round {
         delta: Delta,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        carried: Option<String>,
     },
-    Same,
+    Same {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        carried: Option<String>,
+    },
     NeedManifest,
     /// Nothing is sent for now, and why, as a short word.
     Held {

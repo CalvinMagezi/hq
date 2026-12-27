@@ -10,7 +10,7 @@ use crate::qr::{self, QrMatrix};
 use anyhow::{Context, Result, anyhow};
 use hq_bridge::{
     Bridge, BridgeConfig, EndpointId, Forwards, PairRequest, RelayMode, StreamHandler, Tuning,
-    code::printable, echo_handler, services_from_config, start_forwards,
+    code::printable, echo_handler, offer_talk_model, services_from_config, start_forwards,
 };
 use hq_core::config::BridgeServicesConfig;
 use hq_db::{Database, bridge as peers};
@@ -254,6 +254,15 @@ impl PairingController {
         )
     }
 
+    /// Where the bridge keeps its key and its sockets.
+    pub fn bridge_dir(&self) -> std::path::PathBuf {
+        self.cfg
+            .key
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default()
+    }
+
     /// The model server the bridge lends: the config's `share_model.to`, else Ollama's address.
     pub fn model_server(&self) -> String {
         self.hub
@@ -422,9 +431,20 @@ impl PairingController {
                     self.share.clone(),
                 );
             }
+            // The talk window's switch opens the socket behind this one, so it is not listed as
+            // something devices get.
+            if let Some(dir) = self.cfg.key.parent() {
+                services = Some(offer_talk_model(services, dir, &self.hub.config));
+            }
             let offered: Vec<String> = services
                 .as_ref()
-                .map(|s| s.targets.keys().cloned().collect())
+                .map(|s| {
+                    s.targets
+                        .keys()
+                        .filter(|name| *name != hq_core::config::TALK_MODEL_SERVICE)
+                        .cloned()
+                        .collect()
+                })
                 .unwrap_or_default();
             let bridge = Bridge::start_with_services(
                 BridgeConfig {

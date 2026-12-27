@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { LoadFailed } from '~/components/settings/LoadFailed'
 import { SettingsSkeleton } from '~/components/settings/SettingsSkeleton'
 import { useHqAnswers } from '~/lib/connection'
 import {
@@ -64,13 +65,7 @@ export function MemorySection() {
 
   if (!list.data) {
     return list.error ? (
-      <div className="a-card" role="status">
-        <b>{t('memory_load_failed')}</b>
-        <span className="a-muted">{t('settings_failed_body')}</span>
-        <button type="button" className="a-btn secondary" onClick={() => void list.refetch()}>
-          {t('settings_try_again')}
-        </button>
-      </div>
+      <LoadFailed words="memory_load_failed" error={list.error} onRetry={() => void list.refetch()} />
     ) : (
       <SettingsSkeleton label={t('settings_loading')} />
     )

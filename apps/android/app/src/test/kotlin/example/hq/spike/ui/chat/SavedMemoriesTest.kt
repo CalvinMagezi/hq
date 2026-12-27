@@ -27,6 +27,15 @@ class SavedMemoriesTest {
         assertTrue(SavedMemories.parse(JSONObject("{}")).isEmpty())
     }
 
+    @Test fun aChangedNoteIsAskedAboutAndAnOlderServerAsksNothing() {
+        val answer = JSONObject("""{"saved":[],"changed":[{"new_id":9,"old_id":4,"new":"Delivery is Friday","old":"Delivery is Thursday"},{"new_id":9,"new":"x","old":"y"}]}""")
+        val found = SavedMemories.answer(answer)
+        assertEquals(listOf(SavedMemories.Change(9, 4, "Delivery is Friday", "Delivery is Thursday")), found.changed)
+        assertFalse(found.empty)
+        assertEquals("/api/memory/changes/9/4", SavedMemories.changePath(found.changed[0]))
+        assertTrue(SavedMemories.answer(JSONObject("""{"saved":[]}""")).empty)
+    }
+
     @Test fun anOldReplyIsNotAskedAboutAndAJustFinishedOneIsWatched() {
         val now = Instant.parse("2026-12-07T12:00:00Z")
         assertTrue(SavedMemories.wanted("", now))

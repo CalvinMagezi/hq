@@ -28,12 +28,24 @@ use std::{collections::BTreeSet, path::Path, sync::Weak, time::Duration};
 const FIRST: Duration = Duration::from_secs(15);
 const EVERY: Duration = Duration::from_secs(120);
 
+/// The old hub and what a take-over does about it.
+#[derive(Debug, Default)]
+pub(crate) struct OldHub<'a> {
+    pub id: Option<&'a str>,
+    /// Let it keep a live copy of this HQ, as it let this device keep one of its own.
+    pub keeps_copy: bool,
+}
+
 /// What [`take_over`] did.
 #[derive(Debug, Serialize)]
 pub(crate) struct TookOver {
     pub term: u64,
     /// Whether the old hub may now show this HQ.
     pub old_hub_may_show: bool,
+    /// Whether it may keep a live copy of this HQ.
+    pub old_hub_keeps_copy: bool,
+    /// Whether the folder privacy rules it sent with its live copy were added to this config.
+    pub rules_carried: bool,
 }
 
 fn state_of(db: &Database) -> Result<VoterState> {
@@ -52,31 +64,42 @@ fn record(db: &Database, term: u64, holder: &str) -> Result<()> {
 
 /// Finishes a take-over on the phone becoming the HQ. `db` is the hub's database as just restored,
 /// not yet swapped in; `own` the database this phone is about to replace. Keeps this phone's own
-/// pairings, claims the next term for `me`, and lets `old_hub` show this HQ (in the config at
-/// `config_path`) when it is named and paired.
+/// pairings, claims the next term for `me`, and, when `old.id` is named, adds the privacy rules it
+/// sent beside its live copy to the config at `config_path`. A paired old hub is also let show
+/// this HQ there, and with `old.keeps_copy` keep a live copy of it.
 pub(crate) fn take_over(
     db: &Database,
     own: &Path,
     me: &str,
-    old_hub: Option<&str>,
+    old: OldHub<'_>,
     config_path: &Path,
 ) -> Result<TookOver> {
     moved::keep_this_devices_pairings(db, own)?;
     let own_db = Database::open(own).context("reading this phone's own database")?;
     let term = state_of(db)?.term.max(state_of(&own_db)?.term) + 1;
     record(db, term, me)?;
-    let mut old_hub_may_show = false;
-    if let Some(id) = old_hub {
+    let mut done = TookOver {
+        term,
+        old_hub_may_show: false,
+        old_hub_keeps_copy: false,
+        rules_carried: false,
+    };
+    if let Some(id) = old.id {
         let id = id.trim().to_ascii_lowercase();
+        if let Some(carried) = crate::commands::bridge_standby::carried_from(config_path, &id) {
+            done.rules_carried = crate::commands::bridge_carried::apply(config_path, &carried)
+                .context("adding the other phone's privacy rules")?;
+        }
         if peers::is_paired(db, &id)? {
             super::follow::allow_in(config_path, &id)?;
-            old_hub_may_show = true;
+            done.old_hub_may_show = true;
+            if old.keeps_copy {
+                super::follow::standby_allow_in(config_path, &id, true)?;
+                done.old_hub_keeps_copy = true;
+            }
         }
     }
-    Ok(TookOver {
-        term,
-        old_hub_may_show,
-    })
+    Ok(done)
 }
 
 /// The term `peer` says it leads, when that is newer than what this phone holds.
@@ -205,14 +228,28 @@ mod tests {
         peers::add_peer(&restored, &me, "Note", &[], &[]).unwrap();
         record(&restored, 3, &hub).unwrap();
         let config = dir.path().join("config.yaml");
+        // The live copy of that hub beside the config, with the rules it sent.
+        let copy = dir.path().join("standby-copy");
+        hq_backup::mirror::copy_of(&copy, &hub).unwrap();
+        std::fs::write(
+            copy.join("carried"),
+            r#"{"egress_rules":["Finances = local"]}"#,
+        )
+        .unwrap();
 
-        let done = take_over(&restored, &own_path, &me, Some(&hub), &config).unwrap();
+        let old = OldHub {
+            id: Some(&hub),
+            keeps_copy: true,
+        };
+        let done = take_over(&restored, &own_path, &me, old, &config).unwrap();
         assert_eq!(done.term, 4);
-        assert!(done.old_hub_may_show);
+        assert!(done.old_hub_may_show && done.old_hub_keeps_copy && done.rules_carried);
         let now = state_of(&restored).unwrap();
         assert_eq!((now.term, now.holder.as_deref()), (4, Some(me.as_str())));
         let written = HqConfig::load_from_path(&config).unwrap();
-        assert_eq!(written.bridge.followers().unwrap(), vec![hub]);
+        assert_eq!(written.bridge.followers().unwrap(), vec![hub.clone()]);
+        assert_eq!(written.bridge.standbys().unwrap(), vec![hub]);
+        assert_eq!(written.egress.rules, ["Finances = local"]);
         // The old hub, still at term 1, sees a newer claim by the new one.
         assert_eq!(newer_claim(&state(1), &me, &says(4, &me)), Some(4));
     }

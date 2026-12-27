@@ -71,6 +71,10 @@ pub(super) async fn start(
         Some(shared) => shared.append_to(&message),
         None => message,
     };
+    let message = match &req.talk {
+        Some(talk) => talk.append_to(&message),
+        None => message,
+    };
     let turn = ChatTurn {
         db: state.db.clone(),
         tx: state.tx.clone(),

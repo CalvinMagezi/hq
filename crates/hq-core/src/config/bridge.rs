@@ -12,6 +12,15 @@ pub const HUB_WEB_SERVICE: &str = "web";
 pub const HUB_GATE_SERVICE: &str = "gate";
 /// The service a machine offers its model on, to its hubs only, when it shares the model.
 pub const SHARED_MODEL_SERVICE: &str = "llm";
+/// The service a machine offers its quick model on to a talk its hub is having, one talk at a time
+/// (`hq_talk::loan`).
+pub const TALK_MODEL_SERVICE: &str = "talk";
+/// What the hub's socket to a machine's [`TALK_MODEL_SERVICE`] ends with, after the machine's name,
+/// in the bridge folder.
+pub const TALK_SOCKET_SUFFIX: &str = "-talk.sock";
+/// Where the desktop app answers for its quick model, in the bridge folder. The socket is there only
+/// while the owner has the switch in the talk window on.
+pub const TALK_MODEL_SOCKET: &str = "talk-model.sock";
 /// The most phones that may show one HQ.
 pub const MAX_FOLLOWERS: usize = 4;
 

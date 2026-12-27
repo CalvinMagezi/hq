@@ -140,6 +140,8 @@ data class SettingsUi(
     val dlUndo: DlUndo? = null,
     /** Bytes the speech model takes on this phone, or -1 when it is not downloaded; and the delete question. */
     val speechBytes: Long = -1,
+    /** What HQ's voice for talks takes on the phone; 0 when it is not here. */
+    val talkVoiceBytes: Long = 0,
     val askDeleteSpeech: Boolean = false,
     /** Keys on this phone: the open "Remove this key?" question, what the section last said, a bump that makes it read the keys again, and a name to fill in for Replace. */
     val keyRemove: KeyRemove? = null,
@@ -263,6 +265,7 @@ class SettingsActions(
     val onDlUndo: () -> Unit = {},
     val onAskDeleteSpeech: (Boolean) -> Unit = {},
     val onDeleteSpeech: () -> Unit = {},
+    val onDeleteTalkVoice: () -> Unit = {},
 )
 
 class SettingsViewModel(app: Application) : AndroidViewModel(app) {
@@ -385,7 +388,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         onDeleteSpeech = {
             viewModelScope.launch(Dispatchers.IO) {
                 example.hq.spike.voice.VoiceModels(ctx()).delete()
+                example.hq.spike.talk.TalkParts(ctx()).delete()
                 _state.update { it.withDownloadFacts().copy(askDeleteSpeech = false, line = ctx().getString(R.string.speech_deleted), phone = phoneRows()) }
+            }
+        },
+        onDeleteTalkVoice = {
+            viewModelScope.launch(Dispatchers.IO) {
+                example.hq.spike.talk.TalkParts(ctx()).delete()
+                _state.update { it.withDownloadFacts().copy(line = ctx().getString(R.string.talk_voice_deleted), phone = phoneRows()) }
             }
         },
         onUpdateMain = { main ->
@@ -426,6 +436,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             updateFacts = Updater.facts(c), wifiFree = wifi.free(), wifiPaid = wifi.paid(),
             autoUpdate = Updater.autoOn(c), askAnyNetwork = example.hq.spike.download.Downloads.askAnyNetwork(c), unfinishedBytes = example.hq.spike.download.Downloads.unfinishedBytes(c),
             speechBytes = example.hq.spike.voice.VoiceModels(c).let { if (it.ready()) it.onPhoneBytes() else -1L },
+            talkVoiceBytes = example.hq.spike.talk.TalkParts(c).onPhoneBytes(),
         )
     }
 

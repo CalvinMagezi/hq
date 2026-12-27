@@ -1,6 +1,7 @@
 package example.hq.spike.download
 
 import example.hq.spike.R
+import example.hq.spike.measure.DataPurpose
 import example.hq.spike.ui.shell.Words
 
 /** What a button on a download row does. */
@@ -46,6 +47,7 @@ object DownloadWords {
         return when (state) {
             DlState.Ready, is DlState.Asking, is DlState.NoSpace, is DlState.Cancelled ->
                 if (item.speech) RowModel(w.s(R.string.speech_row, size(w, item.size)), buttons = listOf(Btn(Op.Download, w.s(R.string.dl_btn_download_size, size(w, item.size)))))
+                else if (item.purpose == DataPurpose.SpeechModel) RowModel(w.s(R.string.dl_size_download, size(w, item.size)), buttons = listOf(Btn(Op.Download, w.s(R.string.dl_btn_download_size, size(w, item.size)))))
                 else RowModel(w.s(R.string.dl_size_download, size(w, item.size)), buttons = listOf(Btn(Op.Download, w.s(R.string.dl_btn_download_install))))
             DlState.WaitingWifi -> RowModel(w.s(R.string.dl_waiting), warn = true, buttons = listOf(Btn(Op.Download, w.s(R.string.dl_btn_download_size, size(w, item.size))), Btn(Op.Cancel, w.s(R.string.dl_btn_cancel))))
             is DlState.Downloading ->

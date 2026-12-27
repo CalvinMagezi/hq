@@ -8,6 +8,9 @@
 //! The check never takes the repair's word for it. What a repair reports is ignored; the result
 //! holds again when the next look finds that it does.
 //!
-//! One result so far: [`computers`].
+//! The results: [`computers`], [`release`] (HQ runs as well as before its updates) and [`room`]
+//! (no disk is about to fill). The last two only tell; nothing is repaired without the owner.
 
 pub mod computers;
+pub mod release;
+pub mod room;

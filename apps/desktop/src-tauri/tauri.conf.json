@@ -16,7 +16,8 @@
       "freezePrototype": true,
       "capabilities": [
         "control",
-        "terminals"
+        "terminals",
+        "talk"
       ]
     }
   },

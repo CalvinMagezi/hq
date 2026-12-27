@@ -145,6 +145,7 @@ missing note changes nothing) and a Mac host with this build.
 | Option Cmd 0 | Go to HQ, or back to where you were |
 | Shift Cmd Y | Open While you were away (also clicking the clock in the signal bar). Esc or Cmd Esc leaves it |
 | Option Space | Show or hide the desk bar from any app: a small panel with the oldest request waiting for you (Enter takes the safe answer, Decline), and a box that sends a message to HQ's chat. Tab moves to the box, Esc or a click outside hides it. Also App menu, Show desk bar. See "The desk bar" in `docs/security/DESKTOP.md` |
+| Option Shift Space | Open the talk window from any app, to speak with HQ (`docs/LIVE_TALK.md`). The microphone stays off until you press Start. Also App menu, Talk with HQ |
 | Cmd Esc | Step out of the terminal you are in to HQ; whatever runs there keeps running. Plain Esc always goes to the terminal |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
 | Cmd B | While you write a note: bold. Everywhere else: fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |

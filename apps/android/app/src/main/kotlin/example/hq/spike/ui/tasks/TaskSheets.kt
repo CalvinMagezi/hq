@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -200,8 +201,8 @@ private fun MoreFields(q: QuickState, today: LocalDate, actions: TasksActions) {
 @Composable
 private fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = 48.dp).clip(CircleShape).then(if (selected) Modifier.background(Mts.Surface200).border(1.dp, Mts.BrandGreen, CircleShape) else Modifier.border(1.dp, Mts.Line, CircleShape))
-            .selectable(selected = selected, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+        Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(CircleShape).then(if (selected) Modifier.background(Mts.Surface200).border(1.dp, Mts.BrandGreen, CircleShape) else Modifier.border(1.dp, Mts.Line, CircleShape))
+            .selectable(selected = selected, role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1) }
 }

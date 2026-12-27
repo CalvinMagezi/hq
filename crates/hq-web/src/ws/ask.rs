@@ -426,6 +426,11 @@ mod tests {
             assert!(blocks(tool), "{tool}");
         }
         assert!(!blocks("vault_read") && !blocks("vault_search"));
+        // No ask, full or not, writes what HQ loads or runs later.
+        let full = turn(AskScope::Connector, AskMode::Full).denied_tool_prefixes();
+        for tool in ["skill_manage", "slash_command_manage", "watch_create"] {
+            assert!(full.iter().any(|p| p == tool), "{tool}");
+        }
         // The full key's read-only asks and an approved full connector ask are unchanged.
         for (scope, mode) in [
             (AskScope::Full, AskMode::ReadOnly),
@@ -919,6 +924,7 @@ mod tests {
                 screen: None,
                 shared: None,
                 new_stream: false,
+                talk: None,
             },
         )
         .await;

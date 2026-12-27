@@ -72,7 +72,8 @@ pub use backup::BackupConfig;
 pub use bridge::{
     BridgeForward, BridgeServicesConfig, CheckedForward, CheckedService, DEFAULT_MODEL_SERVER,
     ForwardWhen, HUB_GATE_SERVICE, LimitedService, MAX_FOLLOWERS, MAX_SERVICE_NAME,
-    SHARED_MODEL_SERVICE, ServiceEntry, ShareModel, valid_service_name,
+    SHARED_MODEL_SERVICE, ServiceEntry, ShareModel, TALK_MODEL_SERVICE, TALK_MODEL_SOCKET,
+    TALK_SOCKET_SUFFIX, valid_service_name,
 };
 pub use budgets::{Budget, BudgetAction, BudgetPeriod, BudgetScope, BudgetsConfig};
 pub use charters::{AllowanceConfig, ChartersConfig, PaceTo};
@@ -1069,6 +1070,12 @@ impl HqConfig {
         let first = forced.backend(&forced.primary)?;
         lent.into_iter()
             .find(|l| first.unix_socket.as_deref() == Some(l.socket.as_path()))
+    }
+
+    /// Where a standby keeps its live copy of the hub: beside the config file, which on a phone is
+    /// not under `~/.hq`.
+    pub fn standby_copy_dir() -> PathBuf {
+        Self::config_file_path().with_file_name("standby-copy")
     }
 
     /// HQ data directory: ~/.hq/

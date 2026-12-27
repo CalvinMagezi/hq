@@ -208,6 +208,10 @@ pub enum BridgeAction {
         /// The device id of the phone that held HQ
         #[arg(long)]
         hub: Option<String>,
+        /// Let that phone keep a live copy of this HQ once it is back (the app passes it when the
+        /// take-over is from the live copy)
+        #[arg(long, requires = "hub")]
+        keep_copy: bool,
         #[command(flatten)]
         net: NetArgs,
     },
@@ -385,7 +389,12 @@ fn bridge_services(
             .entry(name.to_string())
             .or_insert_with(|| addr.to_string().into());
     }
-    hq_bridge::services_from_config(&bridge, config.ws_port)
+    let services = hq_bridge::services_from_config(&bridge, config.ws_port)?;
+    if role != Some(Role::Machine) {
+        return Ok(services);
+    }
+    let dir = HqConfig::hq_dir().join(BRIDGE_SUBDIR);
+    Ok(Some(hq_bridge::offer_talk_model(services, &dir, &bridge)))
 }
 
 /// The host gate's address when the hub can use it through the bridge: on loopback, and admitting
@@ -829,7 +838,12 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
         BridgeAction::Serve { net } => serve(&net, db).await,
         BridgeAction::Run { net } => run_control(&net, db).await,
         BridgeAction::Ping { peer, count, net } => ping(&net, db, &peer, count).await,
-        BridgeAction::TakeOver { from, hub, net } => {
+        BridgeAction::TakeOver {
+            from,
+            hub,
+            keep_copy,
+            net,
+        } => {
             let me = hq_bridge::key::load_or_create_key(&key_path(&net)?)?
                 .public()
                 .to_string();
@@ -842,7 +856,10 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
                 &db,
                 &own,
                 &me,
-                hub.as_deref(),
+                super::bridge_control::OldHub {
+                    id: hub.as_deref(),
+                    keeps_copy: keep_copy,
+                },
                 &HqConfig::config_file_path(),
             )?;
             println!("{}", serde_json::to_string(&done)?);
@@ -1448,6 +1465,7 @@ fn revoke(db: &Database, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hq_core::config::TALK_MODEL_SERVICE;
     use std::collections::BTreeMap;
 
     fn net(relay: &str, edge_door: Option<&str>) -> NetArgs {
@@ -1818,15 +1836,17 @@ mod tests {
     #[test]
     fn a_bridge_setup_machine_offers_a_loopback_gate_that_admits_loopback_only() {
         let mut config = HqConfig::default();
-        assert!(
-            targets(&config, Role::Machine).is_empty(),
-            "no gate, nothing"
-        );
+        // The quick model for a talk is always listed, to this machine's hubs only. Nothing answers
+        // there until the owner turns lending on in the desktop app.
+        let talk_alone = |config: &HqConfig| {
+            let services = bridge_services(Some(config), Some(Role::Machine));
+            let services = services.unwrap().unwrap();
+            assert!(services.hubs_only.contains_key(TALK_MODEL_SERVICE));
+            services.targets.keys().eq([TALK_MODEL_SERVICE])
+        };
+        assert!(talk_alone(&config), "no gate");
         config.agent_host.gate_listen = Some("127.0.0.1:7747".into());
-        assert!(
-            targets(&config, Role::Machine).is_empty(),
-            "loopback not admitted"
-        );
+        assert!(talk_alone(&config), "loopback not admitted");
         config.agent_host.gate_allowed_sources = vec!["127.0.0.1".into()];
         let offered = targets(&config, Role::Machine);
         assert!(
@@ -1841,7 +1861,7 @@ mod tests {
         // A gate on the tunnel stays where the owner put it, and is not offered.
         config.agent_host.gate_listen = Some("100.64.0.2:7747".into());
         config.agent_host.gate_allowed_sources = vec!["100.64.0.1".into()];
-        assert!(targets(&config, Role::Machine).is_empty());
+        assert!(talk_alone(&config), "a gate off loopback");
         assert!(!setup_config(Some(&config), Role::Machine).gate);
     }
 

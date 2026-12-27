@@ -125,7 +125,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
             }
         }
         ui.copyAsk?.let { peer -> KeepCopyDialog(onGo = { vm.letItKeepCopy(peer, true) }, onClose = { vm.askKeepCopy(null) }) }
-        if (ui.takeOverAsk != null) TakeOverDialog(ui.takingOver, ui.planned, ui.moveStep, ui.takeOverError, ui.liveCopyAtMs, onGo = { words -> if (ui.planned) vm.moveHere(words) else vm.takeOver(words) }, onClose = { vm.askTakeOver(null) })
+        if (ui.takeOverAsk != null) TakeOverDialog(ui.takingOver, ui.planned, ui.moveStep, ui.takeOverError, ui.liveCopyAtMs, ui.hasModelKey, onGo = { words -> if (ui.planned) vm.moveHere(words) else vm.takeOver(words) }, onClose = { vm.askTakeOver(null) })
         ui.askRemove?.let { peer -> ConfirmDialog(ConfirmCopy.removeDevice(androidx.compose.ui.platform.LocalContext.current, peer.name.ifBlank { "Unnamed device" }), { vm.askRemove(null) }, vm::confirmRemove, error = ui.removeError) }
         pickPairingNotice(ui, bridge)?.let { notice ->
             Notice(notice.text, notice.isError, Modifier.align(Alignment.BottomCenter)) { vm.dismissLine(notice.source) }
@@ -501,9 +501,18 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
             bridge.advice?.let { Body(it.text, Modifier.testTag("advice-$tag")) }
             val context = LocalContext.current
             var liveAtMs by remember { mutableStateOf<Long?>(null) }
-            LaunchedWhileStarted(bridge.warm) { while (true) { liveAtMs = example.hq.spike.bridge.Takeover.liveCopyAt(context); delay(LIVE_LOOK_MS) } }
+            var lacksKey by remember { mutableStateOf(false) }
+            LaunchedWhileStarted(bridge.warm) {
+                while (true) {
+                    liveAtMs = example.hq.spike.bridge.Takeover.liveCopyAt(context)
+                    lacksKey = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { !example.hq.spike.KeyVault.hasModelKey(context) }
+                    delay(LIVE_LOOK_MS)
+                }
+            }
             val live = liveAtMs
             if (live != null) Body(PairingWords.liveLine(live, System.currentTimeMillis()), Modifier.testTag("live-line-$tag"))
+            // Said while there is time to add one, not only when the other phone has already stopped.
+            if (lacksKey) Body(PairingWords.NO_AI_KEY, Modifier.testTag("no-key-line-$tag"))
             // "No copy is held yet" would be untrue beside a live one.
             if (live == null || bridge.warm?.name != null) Body(PairingWords.warmLine(bridge.warm, System.currentTimeMillis()), Modifier.testTag("warm-line-$tag"))
             TextButton(onClick = { vm.askTakeOver(peer, planned = true) }, modifier = Modifier.testTag("move-$tag")) { Text(PairingWords.MOVE_BUTTON, color = Mts.Ink, style = HqType.BodySmBold) }
@@ -529,7 +538,7 @@ private fun KeepCopyDialog(onGo: () -> Unit, onClose: () -> Unit) {
  * stay in this dialog and the restore, nowhere else.
  */
 @Composable
-private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, error: String?, liveAtMs: Long?, onGo: (String) -> Unit, onClose: () -> Unit) {
+private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, error: String?, liveAtMs: Long?, hasModelKey: Boolean, onGo: (String) -> Unit, onClose: () -> Unit) {
     var words by remember { mutableStateOf("") }
     val leave = rememberLeaveTyped(words.isNotBlank(), working, onClose)
     androidx.compose.material3.AlertDialog(
@@ -543,6 +552,7 @@ private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, er
                     else -> PairingWords.TAKEOVER_WARNING
                 }
                 Text(if (working) (step ?: PairingWords.TAKEOVER_WORKING) else warning, style = HqType.BodySm, color = Mts.InkMuted)
+                if (!working) Text(PairingWords.moveGaps(hasModelKey), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(top = 8.dp).testTag("takeover-gaps"))
                 if (!working && liveAtMs == null) androidx.compose.material3.OutlinedTextField(
                     value = words, onValueChange = { words = it.take(TAKEOVER_MAX_CHARS) }, minLines = 2,
                     placeholder = { Text(PairingWords.TAKEOVER_HINT) }, keyboardOptions = HqKeyboard.Secret,

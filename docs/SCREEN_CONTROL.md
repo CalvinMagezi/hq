@@ -24,6 +24,9 @@ and the Screen page says there is no screen, run
 `systemctl --user import-environment DISPLAY XAUTHORITY` from a terminal inside the desktop, then
 restart the service. Wayland is not supported yet.
 
+Install `tesseract-ocr` there too (`sudo apt install tesseract-ocr`). With it HQ can read the words on the screen, wait
+for them and press them by name.
+
 A computer needs a release with screen control before it shows up as able to do it.
 
 ## Set up an Android phone, once
@@ -127,7 +130,33 @@ and words) and press or fill one by its name, such as **Authorize**. This needs 
 the model. A name has to match as a whole. When two things share it, HQ has to say which.
 
 Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list only when
-asked, so the first read of a page may come back short. Linux computers have pictures and positions only.
+asked, so the first read of a page may come back short.
+
+A Linux computer cannot say what is a button or a field. With `tesseract-ocr` installed, HQ instead reads the lines of
+text off the picture, on that computer, and can wait for one or click one. It cannot fill a field by name there, and it
+may miss or misread a word, small or faint print most of all. It then looks at the picture and uses positions. Without
+`tesseract-ocr`, Linux computers have pictures and positions only.
+
+## Waiting
+
+HQ can put waits between its steps, so a whole flow, such as a sign-in that loads a second page, is one call and not one
+look after each step. It can wait until some words show on the screen or go away (where it can read by name), until the
+screen stops changing (any computer), or for a few seconds. If what it waits for does not happen in time, the steps after
+it do not run, and HQ gets a picture of where things stand. One wait is 15 seconds unless HQ says otherwise, and the
+waits of one call add up to 90 seconds at most. **Stop**, **Stop everything** and taking over end a wait at once. Moving
+the mouse on the computer is noticed when HQ next clicks or types.
+
+A click by position is chosen from a picture, and a page can move before the click lands. Before the first step of a call
+that points at a place, HQ looks again, and if that spot has changed it clicks nothing and chooses again from the new
+picture. An unchanged screen sends no picture for this check.
+
+## Password apps on a computer
+
+On a Mac, and on a Linux computer with X11, the windows of password managers and authenticator apps (1Password,
+Bitwarden, KeePassXC, Keychain Access, Passwords, Proton Pass, Dashlane, LastPass, Authy and the like) are blacked out in
+every picture HQ or an agent takes. HQ cannot click into them, and while one is in front it cannot type or read the screen
+by name. It can still switch away from it or close its popup with Escape. Your own Screen page shows them. This covers
+the app's windows, not a browser extension's popup or a password page inside a browser.
 
 ## Taking over
 
@@ -209,7 +238,7 @@ Typing into a terminal on a screen runs commands, so a yes is close to handing o
 ## Limits
 
 - A computer in lockdown refuses both looking and clicking.
-- No video codec and no voice yet. Linux computers cannot list names.
+- No video codec and no voice yet. Linux computers list only the words HQ can read off the screen, in English.
 - A second phone, one HQ does not run on, still needs a computer next to it.
 - A display that has switched itself off is woken by the first look, which waits a few seconds for it. A closed laptop
   lid with no other screen has no display to show.

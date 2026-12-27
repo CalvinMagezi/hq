@@ -259,7 +259,8 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
         None => Server::bind(&dir, host.clone()),
     }
     .with_context(|| format!("starting the host in {}", dir.display()))?
-    .with_reload(exe.clone());
+    .with_reload(exe.clone())
+    .with_mcp_url_fix(super::host_hello::local_hub_url);
     if serves_chrome(
         std::env::var(hq_host::NO_GATE_ENV).ok().as_deref(),
         std::env::var_os(hq_host::chrome_bridge::SOCKET_ENV).is_some(),
@@ -418,6 +419,7 @@ fn update_support(dir: &std::path::Path) -> Result<UpdateSetup> {
         running,
         service_managed: managed,
         confirm_window: Duration::from_secs(cfg.confirm_window_secs()),
+        bring_others: true,
     };
     Ok(UpdateSetup::On(support, probation))
 }

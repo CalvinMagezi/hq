@@ -8,6 +8,7 @@ import android.content.Intent
 import example.hq.spike.AlertPoster
 import example.hq.spike.HubService
 import example.hq.spike.R
+import example.hq.spike.measure.DataPurpose
 import example.hq.spike.ui.shell.Words
 import example.hq.spike.update.UpdateNotices
 
@@ -65,7 +66,7 @@ object DownloadNotices {
         val b = Notification.Builder(c, AlertPoster.DOWNLOADS).setSmallIcon(HubService.statIcon(c)).setContentTitle(spec.title)
             .setOngoing(spec.ongoing).setOnlyAlertOnce(true).setAutoCancel(!spec.ongoing)
             // A tap opens the page with the download's row, where it can be resumed or looked at.
-            .setContentIntent(AlertPoster.open(c, if (item.speech) SPEECH_LINK else UpdateNotices.LINK))
+            .setContentIntent(AlertPoster.open(c, if (item.speech || item.purpose == DataPurpose.SpeechModel) SPEECH_LINK else UpdateNotices.LINK))
         spec.body?.let { b.setContentText(it) }
         spec.progress?.let { b.setProgress(100, it, false) }
         for ((op, label) in spec.ops) {

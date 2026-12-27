@@ -11,9 +11,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -131,7 +135,7 @@ private fun HelperPageView(card: HelperCard, open: HelperOpen, ui: HelpersUi, ac
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             card.unsandboxed?.let { Text(HelperWords.unsandboxedBadge(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.BodySmBold, color = Mts.DangerText) }
             if (card.state == HelperState.NeedsOk && card.ask != null) AskBanner(card, actions.onSeeAsk)
-            if (!open.diffFirst) RightNow(card, open, ui)
+            if (!open.diffFirst) RightNow(card, open, ui, actions)
             open.edgeDiff?.let { diff ->
                 EdgeDiffCard(
                     summary = diff,
@@ -141,7 +145,7 @@ private fun HelperPageView(card: HelperCard, open: HelperOpen, ui: HelpersUi, ac
                     onFollowUp = actions.onFollow,
                 )
             }
-            if (open.diffFirst) RightNow(card, open, ui)
+            if (open.diffFirst) RightNow(card, open, ui, actions)
             if (running && card.state != HelperState.Offline) {
                 QuickReplies(open.sending, actions.onQuick)
                 MessageRow(open, actions)
@@ -168,7 +172,7 @@ private fun AskBannerCard(card: HelperCard, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun RightNow(card: HelperCard, open: HelperOpen, ui: HelpersUi) {
+private fun RightNow(card: HelperCard, open: HelperOpen, ui: HelpersUi, actions: HelpersActions) {
     val shape = RoundedCornerShape(16.dp)
     val words = when (card.state) {
         HelperState.Working -> card.line
@@ -180,7 +184,10 @@ private fun RightNow(card: HelperCard, open: HelperOpen, ui: HelpersUi) {
         Text(words, style = HqType.BodyBold.copy(fontSize = 18.sp, lineHeight = 26.sp), color = Mts.Ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
         Text(stringResource(R.string.helpers_agent_where, card.agent, card.where), style = SmallText, color = Mts.InkMuted)
     }
-    if (card.state == HelperState.Offline) Text(stringResource(R.string.helpers_the_computer_did_not), style = HqType.BodySm, color = Mts.InkMuted)
+    when {
+        card.noKey -> PairAgain(card.where, actions.onRefresh)
+        card.state == HelperState.Offline -> Text(stringResource(R.string.helpers_the_computer_did_not), style = HqType.BodySm, color = Mts.InkMuted)
+    }
 }
 
 @Composable
@@ -392,9 +399,14 @@ private fun StartWhere(form: StartForm, shape: RoundedCornerShape, actions: Help
         }
         if ((form.hosts.orEmpty().count { it.reachable }) > 1) Icon(HqIcons.ChevronRight, null, Modifier.size(20.dp), tint = Mts.InkMuted)
     }
-    Text(stringResource(R.string.helpers_it_asks_before_it), style = SmallText, color = Mts.InkMuted)
-    form.error?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
-    PrimaryButton(stringResource(if (form.busy) R.string.helpers_starting else R.string.helpers_start), Modifier.fillMaxWidth(), enabled = HelperWords.canStartHelper(form) && !form.busy, onClick = actions.onStartSubmit)
+    val lostKey = HelperWords.pairAgain(form.hosts).takeIf { form.host == null }
+    if (lostKey != null) {
+        PairAgain(HelperWords.placeName(example.hq.spike.ui.shell.rememberWords(), lostKey), actions.onRefreshHosts)
+    } else {
+        Text(stringResource(R.string.helpers_it_asks_before_it), style = SmallText, color = Mts.InkMuted)
+        form.error?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
+        PrimaryButton(stringResource(if (form.busy) R.string.helpers_starting else R.string.helpers_start), Modifier.fillMaxWidth(), enabled = HelperWords.canStartHelper(form) && !form.busy, onClick = actions.onStartSubmit)
+    }
 }
 
 /**
@@ -403,43 +415,71 @@ private fun StartWhere(form: StartForm, shape: RoundedCornerShape, actions: Help
  */
 @Composable
 private fun PairComputer(actions: HelpersActions) {
-    val context = LocalContext.current
-    var copied by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         actions.onRefreshHosts()
         onPauseOrDispose {}
     }
-    val shape = RoundedCornerShape(12.dp)
     Text(stringResource(R.string.helpers_pair_title), style = HqType.BodyBold, color = Mts.Ink)
     Text(stringResource(R.string.helpers_pair_body), style = HqType.BodySm, color = Mts.InkMuted)
+    CommandToShare(HelperWords.PAIR_COMMAND)
+    Text(stringResource(R.string.helpers_pair_then), style = HqType.BodySm, color = Mts.InkMuted)
+    Text(stringResource(R.string.helpers_pair_how), style = HqType.BodySm, color = Mts.InkMuted)
+    ScanTheCode()
+    Text(stringResource(R.string.helpers_pair_needs), style = SmallText, color = Mts.InkMuted)
+}
+
+/**
+ * For a computer this phone has lost its key to: pairing it again drops the old setup on both sides and makes a new key.
+ * Coming back asks HQ again, so the page moves on by itself once the computer answers.
+ */
+@Composable
+private fun PairAgain(computer: String, onResume: () -> Unit) {
+    LifecycleResumeEffect(Unit) {
+        onResume()
+        onPauseOrDispose {}
+    }
+    Text(stringResource(R.string.helpers_repair_body, computer), style = HqType.BodySm, color = Mts.InkMuted)
+    CommandToShare(HelperWords.PAIR_AGAIN_COMMAND)
+    Text(stringResource(R.string.helpers_pair_then), style = HqType.BodySm, color = Mts.InkMuted)
+    ScanTheCode()
+}
+
+/** A line to run on a computer, with a way to copy it or send it there. */
+@Composable
+private fun CommandToShare(command: String) {
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
     Text(
-        HelperWords.PAIR_COMMAND, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink,
+        command, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink,
         modifier = Modifier.fillMaxWidth().clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp),
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PairAction(stringResource(if (copied) R.string.helpers_pair_copied else R.string.helpers_pair_copy), Modifier.weight(1f)) {
-            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("hq", HelperWords.PAIR_COMMAND))
+    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PairAction(stringResource(if (copied) R.string.helpers_pair_copied else R.string.helpers_pair_copy), Modifier.weight(1f).fillMaxHeight()) {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("hq", command))
             copied = true
         }
-        PairAction(stringResource(R.string.helpers_pair_send), Modifier.weight(1f)) {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, HelperWords.PAIR_COMMAND)
+        PairAction(stringResource(R.string.helpers_pair_send), Modifier.weight(1f).fillMaxHeight()) {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, command)
             context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
-    Text(stringResource(R.string.helpers_pair_then), style = HqType.BodySm, color = Mts.InkMuted)
-    Text(stringResource(R.string.helpers_pair_how), style = HqType.BodySm, color = Mts.InkMuted)
+}
+
+@Composable
+private fun ScanTheCode() {
+    val context = LocalContext.current
     PrimaryButton(stringResource(R.string.helpers_pair_scan), Modifier.fillMaxWidth()) {
         context.startActivity(Intent(context, PairingActivity::class.java).putExtra(PairingActivity.EXTRA_SCREEN, "scan"))
     }
-    Text(stringResource(R.string.helpers_pair_needs), style = SmallText, color = Mts.InkMuted)
 }
 
 @Composable
 private fun PairAction(label: String, modifier: Modifier, onClick: () -> Unit) {
     Box(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1) }
+    ) { Text(label, style = HqType.BodySmBold, color = Mts.Ink, textAlign = TextAlign.Center) }
 }
 
 private fun whereWords(w: example.hq.spike.ui.shell.Words, f: StartForm): String = when {

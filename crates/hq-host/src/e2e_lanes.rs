@@ -905,8 +905,9 @@ fn global() -> &'static Lanes {
     })
 }
 
-/// Answers an `e2e.*` method.
-pub(crate) fn call(method: &str, p: &Value) -> Result<Value, Failure> {
+/// Answers an `e2e.*` method with the lanes of this program. A host calls it, and so does a hub that
+/// has no host program (the phone).
+pub fn call(method: &str, p: &Value) -> Result<Value, Failure> {
     run(global(), method, p)
 }
 

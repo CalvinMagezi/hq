@@ -149,5 +149,17 @@ export interface SavedMemory {
   summary: string
 }
 
-/** What HQ saved on its own for the reply to this owner message (`meta.turn`); memories are written just after the reply shows. */
-export const fetchSavedFor = (turn: string): Promise<{ saved: SavedMemory[] }> => hqJson(`/api/memory/saved?turn=${encodeURIComponent(turn)}`)
+/** A new note that may replace an older one. Both stay in use until the owner answers. */
+export interface MemoryChange {
+  new_id: number
+  old_id: number
+  new: string
+  old: string
+}
+
+/** What HQ saved on its own for the reply to this owner message (`meta.turn`); memories are written just after the reply shows. `changed` is missing from an older server. */
+export const fetchSavedFor = (turn: string): Promise<{ saved: SavedMemory[]; changed?: MemoryChange[] }> => hqJson(`/api/memory/saved?turn=${encodeURIComponent(turn)}`)
+
+/** `replace` marks the older note out of date (kept, never brought up); `keep` says both are true. */
+export const answerChange = (change: MemoryChange, choice: 'replace' | 'keep'): Promise<unknown> =>
+  hqJson(`/api/memory/changes/${change.new_id}/${change.old_id}`, 'POST', { choice })

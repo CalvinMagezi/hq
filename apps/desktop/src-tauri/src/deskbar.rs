@@ -2,7 +2,7 @@
 //! Bar). It shows one page of HQ's web app, `/bar`, through the same loopback proxy and with the
 //! same sign-in as the main window's web view, and like that view it can call nothing in the app
 //! (no capability file names it). What may go where is decided in `hq_desktop::deskbar`; this file
-//! makes the window and registers the key. `docs/security/DESKTOP.md`, "The desk bar".
+//! makes the window, and `hotkeys.rs` registers the key. `docs/security/DESKTOP.md`, "The desk bar".
 
 use hq_desktop::Desktop;
 use hq_desktop::deskbar::{self, LABEL};
@@ -230,111 +230,5 @@ fn round_corners(window: &WebviewWindow) {
         }
         let _: () = msg_send![layer, setCornerRadius: CORNER_RADIUS];
         let _: () = msg_send![layer, setMasksToBounds: true];
-    }
-}
-
-/// The Option-Space hotkey. Carbon's `RegisterEventHotKey` hears only its own combination and is
-/// delivered to the app that registered it, so it needs no Accessibility permission and reads no
-/// other key. No other app's keys, no event tap, no polling.
-#[cfg(target_os = "macos")]
-pub mod hotkey {
-    use super::toggle;
-    use std::ffi::c_void;
-    use std::sync::OnceLock;
-    use tauri::AppHandle;
-
-    /// `kEventClassKeyboard` ('keyb') and `kEventHotKeyPressed`.
-    const EVENT_CLASS_KEYBOARD: u32 = 0x6B65_7962;
-    const EVENT_HOT_KEY_PRESSED: u32 = 5;
-    /// The space bar's virtual key code, and `optionKey`.
-    const KEY_CODE_SPACE: u32 = 49;
-    const OPTION_KEY: u32 = 1 << 11;
-    /// Names this registration ('HQDB'); the id is ours alone.
-    const SIGNATURE: u32 = 0x4851_4442;
-    const HOTKEY_ID: u32 = 1;
-    const NO_ERR: i32 = 0;
-
-    static APP: OnceLock<AppHandle> = OnceLock::new();
-
-    #[repr(C)]
-    struct EventTypeSpec {
-        event_class: u32,
-        event_kind: u32,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct EventHotKeyId {
-        signature: u32,
-        id: u32,
-    }
-
-    type Handler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
-
-    #[link(name = "Carbon", kind = "framework")]
-    unsafe extern "C" {
-        fn GetApplicationEventTarget() -> *mut c_void;
-        fn InstallEventHandler(
-            target: *mut c_void,
-            handler: Handler,
-            count: u32,
-            types: *const EventTypeSpec,
-            user_data: *mut c_void,
-            out: *mut *mut c_void,
-        ) -> i32;
-        fn RegisterEventHotKey(
-            code: u32,
-            modifiers: u32,
-            id: EventHotKeyId,
-            target: *mut c_void,
-            options: u32,
-            out: *mut *mut c_void,
-        ) -> i32;
-    }
-
-    extern "C" fn on_pressed(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> i32 {
-        if let Some(app) = APP.get() {
-            tauri::async_runtime::spawn(toggle(app.clone()));
-        }
-        NO_ERR
-    }
-
-    /// Registers Option-Space for the life of the app. When another program holds the combination
-    /// the menu item still works, and the reason is printed.
-    pub fn register(app: &AppHandle) {
-        if APP.set(app.clone()).is_err() {
-            return;
-        }
-        let spec = EventTypeSpec {
-            event_class: EVENT_CLASS_KEYBOARD,
-            event_kind: EVENT_HOT_KEY_PRESSED,
-        };
-        let id = EventHotKeyId {
-            signature: SIGNATURE,
-            id: HOTKEY_ID,
-        };
-        let mut handler = std::ptr::null_mut();
-        let mut key = std::ptr::null_mut();
-        // SAFETY: plain Carbon calls with valid pointers that live through the call; the handler is
-        // an `extern "C"` function with the signature Carbon expects and no state of its own.
-        let status = unsafe {
-            let target = GetApplicationEventTarget();
-            let installed = InstallEventHandler(
-                target,
-                on_pressed,
-                1,
-                &spec,
-                std::ptr::null_mut(),
-                &mut handler,
-            );
-            if installed != NO_ERR {
-                installed
-            } else {
-                RegisterEventHotKey(KEY_CODE_SPACE, OPTION_KEY, id, target, 0, &mut key)
-            }
-        };
-        if status != NO_ERR {
-            eprintln!("desk bar: Option-Space is not available (status {status}); use the menu");
-        }
     }
 }

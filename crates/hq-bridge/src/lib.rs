@@ -45,7 +45,9 @@ pub use door::{
     DEFAULT_MAX_STREAMS, DoorTarget, EDGE_ALPN, EdgeDoor, InProcessDoor, InProcessListener,
     LABEL_BYTES, in_process,
 };
-pub use from_config::{ForwardStatus, Forwards, services_from_config, start_forwards};
+pub use from_config::{
+    ForwardStatus, Forwards, offer_talk_model, services_from_config, start_forwards,
+};
 pub use host::{Joiner, OpenTicket, PairRequest, PairingSpec, Registrar, Tuning};
 pub use iroh::{EndpointId, RelayMode, endpoint::Connection};
 pub use join::{JoinOptions, JoinResult, Joined};

@@ -254,14 +254,14 @@ pub const TOOLS: &[Entry] = &[
     Entry {
         tool: "skill_manage",
         class: Class::Change,
-        withheld_on: &[],
+        withheld_on: &[Ask],
         in_chat: true,
         instead: "ask in the main chat to change a skill",
     },
     Entry {
         tool: "slash_command_manage",
         class: Class::Change,
-        withheld_on: &[],
+        withheld_on: &[Ask],
         in_chat: true,
         instead: "ask in the main chat to change a command",
     },
@@ -275,7 +275,7 @@ pub const TOOLS: &[Entry] = &[
     Entry {
         tool: "watch_create",
         class: Class::Change,
-        withheld_on: &[],
+        withheld_on: &[Ask],
         in_chat: true,
         instead: "ask in the main chat to set up a watch",
     },
@@ -342,6 +342,12 @@ mod tests {
     fn every_change_tool_that_asks_is_withheld_from_a_turn_nobody_typed() {
         for e in TOOLS.iter().filter(|e| e.class == Class::Change) {
             if e.withheld_on.is_empty() {
+                continue;
+            }
+            // These write what HQ loads or runs later. Elsewhere they wait on a card; an ask turn
+            // has no card to put them on, so there they are withheld and nowhere else.
+            if ["skill_manage", "slash_command_manage", "watch_create"].contains(&e.tool) {
+                assert_eq!(e.withheld_on, [Provenance::Ask], "{}", e.tool);
                 continue;
             }
             for p in [Provenance::Automated, Provenance::Ask, Provenance::SubAgent] {

@@ -148,6 +148,8 @@ android {
             test.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             // Robolectric's SDK 36 image reaches into this JDK package.
             test.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
+            // TalkLiveTest, an opt-in run of the real speech models, finds the desktop build of their library here.
+            System.getenv("HQ_TALK_LIB")?.let { test.systemProperty("java.library.path", it) }
         }
     }
 

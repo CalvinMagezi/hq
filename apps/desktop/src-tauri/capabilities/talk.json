@@ -1,0 +1,20 @@
+{
+  "identifier": "talk",
+  "description": "The talk window: its own commands and event listening, nothing else.",
+  "permissions": [
+    "allow-talk-status",
+    "allow-talk-fetch",
+    "allow-talk-stop-fetching",
+    "allow-talk-choose",
+    "allow-talk-lend",
+    "allow-talk-begin",
+    "allow-talk-act",
+    "allow-talk-forget",
+    "allow-talk-open-hq",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ],
+  "webviews": [
+    "talk"
+  ]
+}

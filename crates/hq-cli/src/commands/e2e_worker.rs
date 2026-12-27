@@ -8,13 +8,13 @@
 //! environment; it reads none of it. Protocol and limits: `docs/plans/agent-engine-pure-rust.md`.
 
 /// Runs the worker and returns the process exit code (0 clean, 1 broken pipe, 2 bad arguments).
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(unix)]
 pub fn run(args: impl Iterator<Item = String>) -> i32 {
     i32::from(ekyuma_tool::run_worker(args))
 }
 
-/// The engine is a Unix desktop and server component; Android and Windows builds leave it out.
-#[cfg(not(all(unix, not(target_os = "android"))))]
+/// The engine needs Unix (Linux, macOS and Android); the Windows build leaves it out.
+#[cfg(not(unix))]
 pub fn run(_args: impl Iterator<Item = String>) -> i32 {
     eprintln!("hq e2e-worker is not built for this platform");
     2

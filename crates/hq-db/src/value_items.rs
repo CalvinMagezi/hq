@@ -637,6 +637,24 @@ pub fn waiting_keys_with_prefix(db: &Database, prefix: &str) -> Result<Vec<Strin
     })
 }
 
+/// Whether a request under `prefix` made at or after `since` waits for the owner, one of a parked
+/// call included.
+pub fn waits_since(db: &Database, prefix: &str, since: DateTime<Utc>) -> Result<bool> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM value_items
+             WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
+               AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3)",
+            params![
+                format!("{}%", escape_like(prefix)),
+                ts(&Utc::now()),
+                ts(&since)
+            ],
+            |r| r.get(0),
+        )?)
+    })
+}
+
 /// Like [`count_waiting_with_prefix`], counting only requests created at or after `since`. A request
 /// nobody answered for hours is an owner who is away, not a model in a loop. A request whose call
 /// is parked (`parked_calls`) is part of a running job, not of a loop, and is not counted.

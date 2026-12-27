@@ -30,8 +30,6 @@ const MIN_COVERAGE: f64 = 0.5;
 /// a long message (dictated, or several things at once) is read stretch by stretch, or no memory
 /// could ever hold half of it.
 const STRETCH: usize = 8;
-/// Two memories this alike say the same thing: only the newest is kept.
-const DUPLICATE_OVERLAP: f64 = 0.6;
 /// How fast a memory's age counts against it, in days. A pinned memory does not age.
 const HALF_LIFE_DAYS: f64 = 180.0;
 
@@ -261,6 +259,11 @@ const TIME_OF_DAY: &[&str] = &[
     "usiku",
 ];
 
+/// Whether a lowercase word carries no meaning of its own.
+pub(crate) fn is_stopword(word: &str) -> bool {
+    STOPWORDS.contains(&word)
+}
+
 /// Who is asking. Memory is the owner's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Audience {
@@ -290,6 +293,8 @@ pub struct RecalledItem {
     pub score: f64,
     /// The share of the question's meaningful words this memory holds.
     pub coverage: f64,
+    /// A later memory, also brought up, may have changed what this one says.
+    pub later_differs: bool,
     pub created_at: String,
 }
 
@@ -425,7 +430,8 @@ pub fn recall_preferring(
         }
     }
     scored.sort_by(|a, b| b.score.total_cmp(&a.score).then(b.id.cmp(&a.id)));
-    let scored = newest_of_each_kind(scored);
+    let mut scored = fold_repeats(scored);
+    let older = order_changes(db, &mut scored);
 
     let items: Vec<RecalledItem> = scored
         .into_iter()
@@ -435,6 +441,7 @@ pub fn recall_preferring(
             summary: s.summary,
             score: s.score,
             coverage: s.coverage,
+            later_differs: older.contains(&s.id),
             created_at: s.created_at,
         })
         .collect();
@@ -492,7 +499,7 @@ fn words_of(text: &str) -> Vec<String> {
 /// A cheap reduction so "feeds", "feed" and "Feeds" compare equal and "delivered" meets
 /// "delivers". It is English, and it only has to agree with itself: both sides of a comparison
 /// are reduced the same way.
-fn stem(word: &str) -> String {
+pub(crate) fn stem(word: &str) -> String {
     let n = word.chars().count();
     if n > 4
         && let Some(base) = word.strip_suffix("ies")
@@ -602,10 +609,6 @@ fn score_by_meaning(row: Row, similarity: f64, terms: &[Term], now: DateTime<Utc
         created_at: row.created_at,
         score,
         coverage: shared as f64 / terms.len().max(1) as f64,
-        stems: summary_stems
-            .into_iter()
-            .filter(|s| !STOPWORDS.contains(&s.as_str()))
-            .collect(),
         when,
     }
 }
@@ -644,7 +647,6 @@ struct Scored {
     created_at: String,
     score: f64,
     coverage: f64,
-    stems: HashSet<String>,
     when: Option<DateTime<Utc>>,
 }
 
@@ -699,22 +701,24 @@ fn score(row: Row, lexical: f64, terms: &[Term], now: DateTime<Utc>) -> Option<S
         created_at: row.created_at,
         score,
         coverage,
-        stems: summary_stems
-            .into_iter()
-            .filter(|s| !STOPWORDS.contains(&s.as_str()))
-            .collect(),
         when,
     })
 }
 
-/// Memories that say nearly the same thing are one fact said twice, and the newest is the one to
-/// trust. Keeps the newest of each such group, at the position of its best-scoring member.
-fn newest_of_each_kind(sorted: Vec<Scored>) -> Vec<Scored> {
+/// A memory that a later one says all over again is shown once, as the later one, at the position
+/// of the better-scoring of the two. Memories that are only alike are all kept: two children's
+/// school fees read the same and are two facts.
+fn fold_repeats(sorted: Vec<Scored>) -> Vec<Scored> {
     let mut kept: Vec<Scored> = Vec::new();
     for candidate in sorted {
-        let twin = kept
-            .iter()
-            .position(|k| overlap(&k.stems, &candidate.stems) >= DUPLICATE_OVERLAP);
+        let twin = kept.iter().position(|k| {
+            let (newer, older) = if candidate.when > k.when {
+                (&candidate, k)
+            } else {
+                (k, &candidate)
+            };
+            crate::same_fact::covers(&newer.summary, &older.summary)
+        });
         match twin {
             None => kept.push(candidate),
             Some(i) => {
@@ -731,13 +735,33 @@ fn newest_of_each_kind(sorted: Vec<Scored>) -> Vec<Scored> {
     kept
 }
 
-/// The share of the smaller set that the two sets have in common.
-fn overlap(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
-    let smaller = a.len().min(b.len());
-    if smaller == 0 {
-        return 0.0;
+/// Where a later memory may have changed an earlier one, the later one comes first and the earlier
+/// one is named in the returned list, unless the owner said both are true. Nothing is left out.
+fn order_changes(db: &Database, items: &mut [Scored]) -> Vec<i64> {
+    let mut older = Vec::new();
+    for a in 0..items.len() {
+        for b in a + 1..items.len() {
+            let (new, old) = if items[b].when > items[a].when {
+                (b, a)
+            } else {
+                (a, b)
+            };
+            if !crate::same_fact::may_replace(&items[new].summary, &items[old].summary) {
+                continue;
+            }
+            let (new_id, old_id) = (items[new].id, items[old].id);
+            let both_true = db
+                .with_conn(|c| hq_db::memory_changes::kept_both(c, new_id, old_id))
+                .unwrap_or(false);
+            if !both_true {
+                older.push(old_id);
+                if new > old {
+                    items.swap(new, old);
+                }
+            }
+        }
     }
-    a.intersection(b).count() as f64 / smaller as f64
+    older
 }
 
 // ─── Output ─────────────────────────────────────────────────────────────────
@@ -753,6 +777,9 @@ fn render(items: &[RecalledItem]) -> String {
     for item in items {
         out.push_str("\n- [");
         out.push_str(&crate::querier::relative_age(&item.created_at));
+        if item.later_differs {
+            out.push_str(", a later note differs");
+        }
         out.push_str("] ");
         out.push_str(&escape(&item.summary));
     }
@@ -1107,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_fact_said_twice_is_brought_up_once_and_the_newest_wins() {
+    fn a_changed_value_shows_the_newest_first_and_hides_nothing() {
         let db = db();
         let old = add(
             &db,
@@ -1138,7 +1165,78 @@ mod tests {
 
         let r = ask(&db, "What discount does Northwind give?");
 
-        assert_eq!(ids(&r), vec![new]);
+        // Newest first and labelled, though the older one scores higher. Both stay: only the
+        // owner retires a note.
+        assert_eq!(ids(&r), vec![new, old]);
+        assert!(
+            r.block
+                .contains("a later note differs] Northwind gives a 3%")
+        );
+
+        db.with_conn(|c| {
+            hq_db::memory_changes::ask(c, new, old)?;
+            hq_db::memory_changes::answer(c, new, old, hq_db::memory_changes::Answer::KeptBoth)
+        })
+        .unwrap();
+        let r = ask(&db, "What discount does Northwind give?");
+        assert!(!r.block.contains("a later note differs"));
+
+        db.with_conn(|c| {
+            hq_db::memory_changes::answer(c, new, old, hq_db::memory_changes::Answer::Replaced)
+        })
+        .unwrap();
+        assert_eq!(
+            ids(&ask(&db, "What discount does Northwind give?")),
+            vec![new]
+        );
+    }
+
+    /// Two true facts that read almost alike. Word overlap once showed only the newest.
+    #[test]
+    fn two_facts_that_read_alike_are_both_brought_up() {
+        let db = db();
+        let amina = add(
+            &db,
+            "Amina's school fees are due on 5 January",
+            &[],
+            &[],
+            0.5,
+        );
+        let brian = add(
+            &db,
+            "Brian's school fees are due on 5 January",
+            &[],
+            &[],
+            0.5,
+        );
+
+        let r = ask(&db, "When are the school fees due?");
+
+        let mut got = ids(&r);
+        got.sort_unstable();
+        assert_eq!(got, vec![amina, brian]);
+        assert!(!r.block.contains("a later note differs"));
+    }
+
+    #[test]
+    fn a_fact_said_again_with_more_in_it_is_brought_up_once() {
+        let db = db();
+        let short = add(&db, "Sam is paid on Friday", &[], &[], 0.9);
+        let full = add(
+            &db,
+            "Sam is paid 200,000 shillings on Friday",
+            &[],
+            &[],
+            0.4,
+        );
+        set(
+            &db,
+            short,
+            "created_at",
+            &(Utc::now() - chrono::Duration::days(30)).to_rfc3339(),
+        );
+
+        assert_eq!(ids(&ask(&db, "When is Sam paid?")), vec![full]);
     }
 
     #[test]

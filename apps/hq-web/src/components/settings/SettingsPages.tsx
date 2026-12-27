@@ -4,7 +4,7 @@ import { TrustedSites } from '~/components/settings/TrustedSites'
 import { HelpersAsk } from '~/components/settings/HelpersAsk'
 import { useState } from 'react'
 import { fetchSettings, type HqSettings } from '~/lib/settingsApi'
-import { t, type StringKey } from '~/strings'
+import { t } from '~/strings'
 import { useHqAnswers } from '~/lib/connection'
 import { BackupView, FoldersView, SafetyView, type SafetyTab } from '~/components/settings/SettingsViews'
 import { BACKUP_STATUS_KEY, fetchBackupStatus } from '~/lib/backupStatus'
@@ -22,6 +22,7 @@ import { ModelPicker } from '~/components/settings/ModelPicker'
 import { SESSION_FOLDERS_QUERY_KEY, listSessionFolders, revokeSessionFolder, type FolderGrant } from '~/lib/sessionFoldersApi'
 import { AccessView } from '~/components/settings/AccessView'
 import { LockboxSection } from './LockboxSection'
+import { LoadFailed } from '~/components/settings/LoadFailed'
 import { MemorySection } from '~/components/settings/MemorySection'
 import { RelatedPages } from '~/components/settings/RelatedPages'
 import { SANDBOX_GRANTS_QUERY_KEY, SANDBOX_PROFILES_QUERY_KEY, SANDBOX_RULES_QUERY_KEY, SANDBOX_SUMMARY_QUERY_KEY, getSandboxSummary, listSandboxGrants, listSandboxProfiles, listSandboxRules, revokeSandboxGrant } from '~/lib/sandboxGrantsApi'
@@ -42,20 +43,6 @@ function folderName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path
 }
 
-function LoadFailed({ words = 'settings_failed_safety', onRetry }: { words?: StringKey; onRetry?: () => void }) {
-  return (
-    <div className="a-card" role="status">
-      <b>{t(words)}</b>
-      <span className="a-muted">{t('settings_failed_body')}</span>
-      {onRetry && (
-        <button type="button" className="a-btn secondary" onClick={onRetry}>
-          {t('settings_try_again')}
-        </button>
-      )}
-    </div>
-  )
-}
-
 export function SessionFoldersSection() {
   const client = useQueryClient()
   const reachable = useHqAnswers()
@@ -72,7 +59,7 @@ export function SessionFoldersSection() {
 
   if (isMissingRoute(error)) return null
   if (!data) {
-    return error ? <LoadFailed onRetry={() => client.invalidateQueries({ queryKey: SESSION_FOLDERS_QUERY_KEY })} /> : <SettingsSkeleton label={t('settings_loading')} />
+    return error ? <LoadFailed error={error} onRetry={() => client.invalidateQueries({ queryKey: SESSION_FOLDERS_QUERY_KEY })} /> : <SettingsSkeleton label={t('settings_loading')} />
   }
 
   return (
@@ -139,8 +126,8 @@ function WhichAi({ s }: { s: HqSettings }) {
 }
 
 export function KeysPage() {
-  const { data, isError, refetch } = useSettingsData()
-  if (!data) return isError ? <LoadFailed words="settings_failed_safety" onRetry={() => void refetch()} /> : <SettingsSkeleton label={t('settings_loading')} />
+  const { data, error, isError, refetch } = useSettingsData()
+  if (!data) return isError ? <LoadFailed error={error} onRetry={() => void refetch()} /> : <SettingsSkeleton label={t('settings_loading')} />
   return (
     <div className="flex flex-col gap-4">
       <ProviderKeysSection rows={data.provider_keys} />
@@ -168,9 +155,9 @@ export function SpendingPage() {
 }
 
 export function SafetyPage() {
-  const { data: s, isError, refetch } = useSettingsData()
+  const { data: s, error, isError, refetch } = useSettingsData()
   const [tab, setTab] = useState<SafetyTab>('safety')
-  if (!s) return isError ? <LoadFailed onRetry={() => void refetch()} /> : <SettingsSkeleton label={t('settings_loading')} />
+  if (!s) return isError ? <LoadFailed error={error} onRetry={() => void refetch()} /> : <SettingsSkeleton label={t('settings_loading')} />
   return (
     <>
       <SafetyView s={s} tab={tab} onTab={setTab} />
@@ -230,6 +217,7 @@ export function AccessSection() {
   if (!grants.data || !profiles.data) {
     return grants.error || profiles.error ? (
       <LoadFailed
+        error={grants.error ?? profiles.error}
         onRetry={() => {
           void client.invalidateQueries({ queryKey: SANDBOX_GRANTS_QUERY_KEY })
           void client.invalidateQueries({ queryKey: SANDBOX_PROFILES_QUERY_KEY })
@@ -273,7 +261,7 @@ export function BackupPage() {
   const backup = useQuery({ queryKey: BACKUP_STATUS_KEY, queryFn: fetchBackupStatus })
   const hello = useQuery({ queryKey: ['hello'], queryFn: ({ signal }) => fetchHello(signal) }).data
   if (backup.isError && !backup.data) {
-    return <LoadFailed words="settings_backup_load_failed" onRetry={() => void backup.refetch()} />
+    return <LoadFailed words="settings_backup_load_failed" error={backup.error} onRetry={() => void backup.refetch()} />
   }
   if (backup.data === undefined) {
     return <SettingsSkeleton label={t('settings_loading')} />

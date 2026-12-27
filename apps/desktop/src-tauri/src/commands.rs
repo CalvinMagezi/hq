@@ -1,5 +1,5 @@
-//! The commands the control window can call, and the handler for both windows' commands (the
-//! Terminals window's are in `terminal_commands.rs`). Each is a thin call into `hq-desktop`; the
+//! The commands the control window can call, and the handler for every window's commands (the
+//! Terminals window's are in `terminal_commands.rs`, the talk window's in `talk_window.rs`). Each is a thin call into `hq-desktop`; the
 //! list is mirrored in `build.rs` and the capabilities, and a test in `hq-desktop` checks that they
 //! agree.
 
@@ -89,6 +89,15 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::update_commands::update_cancel_idle,
         crate::update_commands::update_versions,
         crate::update_commands::update_restart_host,
+        crate::talk_window::talk_status,
+        crate::talk_window::talk_fetch,
+        crate::talk_window::talk_stop_fetching,
+        crate::talk_window::talk_choose,
+        crate::talk_window::talk_lend,
+        crate::talk_window::talk_begin,
+        crate::talk_window::talk_act,
+        crate::talk_window::talk_forget,
+        crate::talk_window::talk_open_hq,
     ]
 }
 

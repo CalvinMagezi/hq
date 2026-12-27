@@ -231,6 +231,10 @@ fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             post(memory_api::not_useful_handler),
         )
         .route("/api/memory/{id}/forget", post(memory_api::forget_handler))
+        .route(
+            "/api/memory/changes/{new}/{old}",
+            post(memory_api::change_handler),
+        )
         .route("/api/setup/status", get(setup_api::status_handler))
         .route("/api/setup/test", post(setup_api::test_handler))
         .route("/api/setup/provider", post(setup_api::provider_handler))
@@ -827,6 +831,20 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         )
         .route("/api/walk-away/extend", post(walk_away_api::extend_handler))
         .route("/api/walk-away/stop", post(walk_away_api::stop_handler))
+        // A live spoken talk: its record, look ups and the work handed over in it. Owner-only; Lite
+        // does not serve it, and nothing here answers a request that waits for the owner.
+        .route("/api/talk", post(talk_api::start_handler))
+        // The same talk run here, for a phone that hears and speaks and has no model of its own.
+        .route("/api/talk/live", get(talk_api::live_handler))
+        .route(
+            "/api/talk/{id}",
+            get(talk_api::read_handler).delete(talk_api::forget_handler),
+        )
+        .route("/api/talk/{id}/lines", post(talk_api::lines_handler))
+        .route("/api/talk/{id}/look", post(talk_api::look_handler))
+        .route("/api/talk/{id}/hand", post(talk_api::hand_handler))
+        .route("/api/talk/{id}/news", post(talk_api::news_handler))
+        .route("/api/talk/{id}/end", post(talk_api::end_handler))
         // HQ beside a desk: one read-only turn, never typed into the desk. Owner-only; Lite does not serve it.
         .route("/api/desks/ask", post(desks_ask::ask_handler))
         .route(
@@ -939,6 +957,8 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     tasks_watch::spawn_tasks_watcher(state.clone());
     routine_runner::spawn_routine_runner(state.clone());
     watcher_api::spawn_watcher_turns(state.clone());
+    let route_times = Arc::new(self_watch_api::RouteTimes::default());
+    self_watch_api::spawn_flush(route_times.clone(), state.db.clone());
     owner_resume::spawn_owner_resume(state.clone());
     parked_work_wake::spawn_parked_work_wake(state.clone());
     // Both act on coding-agent sessions and sub-agent runs, which Lite does not have.
@@ -953,6 +973,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     let finance = finance_api::routes(tool_connect_api::routes(lockbox));
     let router = device_actions_api::routes(oauth::routes(finance, &state));
     let router = watcher_api::routes(router);
+    let router = self_watch_api::routes(router);
     let router = core_routes(router);
     let router = note_routes(router);
     let router = settings_routes(router);
@@ -989,6 +1010,12 @@ pub fn create_router(state: Arc<WsState>) -> Router {
                 .fallback(ServeFile::new(static_dir.join("index.html"))),
         )
         .layer(axum::middleware::from_fn(no_cache_shell))
+        // How long HQ's own reads take, so a release that slows a screen is noticed. Innermost,
+        // so it counts only what was let in.
+        .layer(axum::middleware::from_fn_with_state(
+            route_times,
+            self_watch_api::time,
+        ))
         // Slow mobile links: gzip/brotli the PWA's JS and CSS and every JSON response.
         .layer(tower_http::compression::CompressionLayer::new())
         // No yes is taken while HQ's own hands are on a screen.

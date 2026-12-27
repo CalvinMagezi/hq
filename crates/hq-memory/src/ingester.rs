@@ -231,6 +231,11 @@ impl MemoryIngester {
             info!(id, "memory already held: seen once more");
             return Ok(Some(id));
         }
+        // A note that may change an older one raises a question for the owner. It never retires
+        // anything itself, and a failure here must not lose the note just saved.
+        if let Err(e) = crate::same_fact::note_changes(&self.db, id, &summary) {
+            warn!(id, "could not compare the new memory with older ones: {e}");
+        }
 
         // One concept page per entity, wikilinked to the entities it appeared
         // with. derive_entity_index (consolidator) rebuilds the entity tables.

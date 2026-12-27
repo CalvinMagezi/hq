@@ -43,6 +43,52 @@ fn hub_ports_from(
         .collect()
 }
 
+/// HQ hands an agent the port this machine named when the two were paired. A forward set in
+/// `bridge.forwards` replaces that one, and then nothing listens on it, so the address is moved
+/// to the forward that does. Any other address is left as it is.
+pub(super) fn local_hub_url(url: String) -> String {
+    let Ok(config) = hq_core::config::HqConfig::load() else {
+        return url;
+    };
+    moved_hub_url(
+        url,
+        &hq_db::bridge_setup::setups_of(&config),
+        &config.bridge,
+    )
+}
+
+#[cfg(feature = "bridge")]
+fn moved_hub_url(
+    url: String,
+    setups: &[hq_db::bridge_setup::Setup],
+    bridge: &hq_core::config::BridgeServicesConfig,
+) -> String {
+    use hq_bridge::setup::{SetupForward, effective_forward};
+    let at = |port: u16| {
+        format!(
+            "http://127.0.0.1:{port}{}",
+            hq_db::bridge_setup::HUB_MCP_PATH
+        )
+    };
+    for setup in setups.iter().filter(|s| s.is_hub()) {
+        if let SetupForward::Configured(port) = effective_forward(setup, bridge)
+            && url == at(setup.local_port)
+        {
+            return at(port);
+        }
+    }
+    url
+}
+
+#[cfg(not(feature = "bridge"))]
+fn moved_hub_url(
+    url: String,
+    _setups: &[hq_db::bridge_setup::Setup],
+    _bridge: &hq_core::config::BridgeServicesConfig,
+) -> String {
+    url
+}
+
 /// Forward ports of the hubs this machine is paired with.
 fn hub_ports() -> Vec<u16> {
     let Ok(config) = hq_core::config::HqConfig::load() else {
@@ -181,5 +227,41 @@ mod tests {
             when: Default::default(),
         });
         assert!(hub_ports_from(&setups, &clash).is_empty());
+    }
+
+    #[cfg(feature = "bridge")]
+    #[test]
+    fn an_agents_hq_address_follows_the_configured_forward() {
+        use hq_core::config::{BridgeForward, BridgeServicesConfig};
+        use hq_db::bridge_setup::{ROLE_HUB, Setup};
+
+        let setups = vec![Setup {
+            peer_id: "ab12".into(),
+            peer_role: ROLE_HUB.into(),
+            peer_name: "hub".into(),
+            local_port: 47_500,
+            peer_offers: true,
+            peer_port: None,
+            mcp_key: None,
+            offered: true,
+        }];
+        let url = |port: u16| format!("http://127.0.0.1:{port}/mcp");
+
+        let mut cfg = BridgeServicesConfig::default();
+        assert_eq!(moved_hub_url(url(47_500), &setups, &cfg), url(47_500));
+
+        cfg.forwards.push(BridgeForward {
+            peer: "ab12".into(),
+            service: hq_bridge::setup::SVC_WEB.into(),
+            listen: "127.0.0.1:47480".into(),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+        assert_eq!(moved_hub_url(url(47_500), &setups, &cfg), url(47_480));
+        assert_eq!(
+            moved_hub_url(url(47_501), &setups, &cfg),
+            url(47_501),
+            "an address that is not this pairing's is left alone"
+        );
     }
 }

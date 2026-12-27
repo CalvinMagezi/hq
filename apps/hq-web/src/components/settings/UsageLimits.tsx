@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { AlertCircle, MoreHorizontal, RefreshCw, TriangleAlert } from 'lucide-react'
 import { toastAlert, toastUndo } from '~/lib/toast'
 import { failureLine } from '~/lib/version'
+import { failWords } from '~/lib/failWords'
 import { useHqAnswers } from '~/lib/connection'
 import { dayAndTime, shortDay, spendResetLine } from '~/lib/time'
 import { copilotUsageQuery, formatCompact } from '~/lib/copilotUsageApi'
@@ -123,7 +124,7 @@ function Loading() {
 function LimitsPanel({ onOpenSheet }: { onOpenSheet: (editing: BudgetDef | null) => void }) {
   const qc = useQueryClient()
   const away = !useHqAnswers()
-  const { data, isLoading, isError, refetch } = useQuery(budgetsQuery)
+  const { data, error, isLoading, isError, refetch } = useQuery(budgetsQuery)
   const save = useMutation({
     mutationFn: (defs: BudgetDef[]) =>
       saveBudgets(defs, { background_run_usd: data?.background_run_usd ?? null, allow_unpriced_models: data?.allow_unpriced_models ?? [] }),
@@ -156,7 +157,7 @@ function LimitsPanel({ onOpenSheet }: { onOpenSheet: (editing: BudgetDef | null)
     return (
       <div className="a-empty" role="alert">
         <b>{t('spend_load_failed')}</b>
-        <p className="a-muted">{t('spend_load_failed_body')}</p>
+        <p className="a-muted">{failWords(error)}</p>
         <button type="button" className="a-btn secondary" onClick={() => void refetch()}>{t('spend_try_again')}</button>
       </div>
     )

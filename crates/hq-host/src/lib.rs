@@ -63,6 +63,8 @@ mod e2e_lanes;
 #[cfg(unix)]
 pub use e2e_lanes::Lanes;
 #[cfg(unix)]
+pub use e2e_lanes::call as lanes_in_this_program;
+#[cfg(unix)]
 mod egress;
 #[cfg(unix)]
 mod emu;
@@ -262,8 +264,8 @@ pub use sandbox::{
 };
 #[cfg(unix)]
 pub use server::{
-    Limits, Server, StopHandle, agent_socket_path, running_build, set_build_sha, set_build_version,
-    socket_path,
+    Limits, McpUrlFix, Server, StopHandle, agent_socket_path, running_build, set_build_sha,
+    set_build_version, socket_path,
 };
 #[cfg(unix)]
 pub use token::{load_or_create as load_or_create_token, token_path};

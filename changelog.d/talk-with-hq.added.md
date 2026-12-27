@@ -1,0 +1,1 @@
+**Talk with HQ on your Mac.** Press Option Shift Space and speak: HQ answers out loud, looks things up in your notes and tasks, and passes real work to your HQ while you go on talking. Hearing, speaking and the quick model all run on the Mac, and sound is never kept or sent. A spoken yes never approves anything. The talk leaves one card in your chat. See `docs/LIVE_TALK.md`.

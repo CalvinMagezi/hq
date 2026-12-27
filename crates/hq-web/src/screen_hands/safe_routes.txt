@@ -25,6 +25,7 @@ post /api/desktop/pairing-pending
 post /api/device-actions/{action_id}/ack
 post /api/device-actions/{action_id}/result
 delete /api/fetch-sites/{host}
+post /api/faults
 post /api/finance/auto-import
 post /api/finance/import/{action_id}
 post /api/finance/review
@@ -106,6 +107,12 @@ post /api/suite/shrink
 post /api/suite/sinks/check
 post /api/suite/undo
 post /api/system/restart
+post /api/talk
+post /api/talk/{id}/end
+post /api/talk/{id}/hand
+post /api/talk/{id}/lines
+post /api/talk/{id}/look
+post /api/talk/{id}/news
 post /api/tasks
 post /api/tasks/shelve
 post /api/tasks/shelve-completed

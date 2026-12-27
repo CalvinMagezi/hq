@@ -385,7 +385,7 @@ App menu's Show desk bar. It shows the oldest request that waits for you, a line
 safe answer and the other one, and a box that sends a message to HQ's chat.
 
 - **The hotkey reads nothing else.** It is registered with Carbon's `RegisterEventHotKey`
-  (`apps/desktop/src-tauri/src/deskbar.rs`), which the system delivers only when exactly that
+  (`apps/desktop/src-tauri/src/hotkeys.rs`), which the system delivers only when exactly that
   combination is pressed and only to this app. There is no event tap, no key monitor and no
   Accessibility permission to grant, and the app never sees another key you type in another program.
   If another program holds Option-Space the registration fails, a line is printed, and the menu item
@@ -421,3 +421,37 @@ The signal bar shows what is left of the focused agent's plan (`agent_usage`, `c
 - The window asks at most once every two minutes for the focused agent (five minutes after a failure), the host caches a reading for a minute on top of that, and nothing is asked while the window is hidden.
 - A failure shows the last numbers marked stale, or "usage not read". It is never shown as zero.
 - Guards: `lane_of` and `reading` tests in `usage.rs`, the command lists in `crates/hq-desktop/tests/shell_config.rs`, `usage.test.ts`.
+
+## 16. The talk window
+
+A small window that stays on top while you talk with HQ (`docs/LIVE_TALK.md`), opened with Option
+Shift Space or from the app menu. Its key is registered like the desk bar's and reads nothing else.
+
+- **The microphone is on only in a talk.** Opening the window does not start it: a press of Start
+  does. It is opened by `hq-voice`, a program inside the app that runs for one talk; ending the talk,
+  closing the window or quitting ends it, and so does the app going away, because its input closes.
+- **Sound cannot leave.** `hq-voice` has no network code and writes no file. It takes commands on its
+  standard input and gives words on its standard output (`hq_talk::wire`), with an almost empty
+  environment. The words go to the model on this computer and to HQ.
+- **The model is on this computer.** The app asks only a loopback address, never through a proxy, and
+  skips a model that Ollama says runs elsewhere (`talk/model.rs`).
+- **The parts are checked.** Speech models are fetched on a press, from the projects that publish
+  them, and used only when their SHA-256 is the one in `talk/parts.rs`. They are data that
+  `hq-voice` reads; the app never runs them as programs.
+- **The page is bundled** and has the control window's policy. Its capability (`talk.json`) names its
+  eight commands and event listening. What anybody said is put in with `textContent`.
+- **The quick model decides little.** It can say something, ask HQ to look something up (read only),
+  or have a line handed over. HQ is given that line as it was saved, word for word, so a model that
+  was talked into something by what it read cannot write the request. The
+  lines before it go along so HQ knows what was meant, but what HQ itself said after reading
+  something from outside is left out of them.
+- **A spoken yes is not an approval.** No route of `/api/talk` can answer a request, a test reads the
+  code for it, and "yes, approve it" gets the answer that it needs your tap. Work handed over in a talk asks
+  for the same approvals as work typed in the chat.
+- **Off the record** lines never leave the app's memory, and nothing can be handed over from them.
+- **Lending the model to the phone is a switch, off at first** ("Talks on your phone" in the talk
+  window). While it is on and the app is open, the bridge passes one connection at a time from this
+  Mac's own hub, and from no other peer, to the app (`hq_bridge::share`). The hub can ask for words
+  and nothing else: it does not pick the model, list others, or reach Ollama
+  (`hq_talk::loan`). The app keeps nothing of what it is asked. Turning it off ends a talk under way
+  that uses it. This is apart from `bridge.share_model`, which it neither needs nor turns on.

@@ -1144,13 +1144,15 @@ impl Bridge {
     }
 
     /// On a hub, opens a forward to every machine that lends it a model and keeps
-    /// `shared-models.json` in `bridge_dir` listing them, until shutdown (`share.rs`).
+    /// `shared-models.json` in `bridge_dir` listing them, and a socket to the quick model of each
+    /// machine for talks, until shutdown (`share.rs`).
     pub fn keep_shared_models(&self, bridge_dir: PathBuf) -> Result<()> {
         if self.setup_state()?.cfg.role != Role::Hub {
             bail!("only a hub takes models from its machines");
         }
-        let task = crate::share::spawn_shared_forwards(self.dialer(), bridge_dir);
-        self.share_tasks.lock().unwrap().push(task);
+        let talks = crate::share::spawn_talk_forwards(self.dialer(), bridge_dir.clone());
+        let models = crate::share::spawn_shared_forwards(self.dialer(), bridge_dir);
+        self.share_tasks.lock().unwrap().extend([talks, models]);
         Ok(())
     }
 

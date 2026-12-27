@@ -270,7 +270,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.results(ui: SearchUi,
     fun pick(go: () -> Unit) { actions.onPicked(ui.query); go() }
 
     if (ui.notesFail != null && (all || ui.scope == SearchScope.Notes || ui.scope == SearchScope.Chats)) item(key = "notes-down") { Failure(ui.notesFail, stopped, goes.onStartHq) { actions.onQuery(ui.query) } }
-    if (ui.savedAtMs != null && (all || ui.scope == SearchScope.Tasks)) item(key = "saved") { SearchWords.savedLine(rememberWords(), ui)?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
+    if (ui.savedAtMs != null && ui.tasks.isNotEmpty() && (all || ui.scope == SearchScope.Tasks)) item(key = "saved") { SearchWords.savedLine(rememberWords(), ui)?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
     if (ui.hqDown && ui.query.isNotBlank() && ui.scope == SearchScope.Chats) item(key = "wait") { Text(stringResource(R.string.search_notes_wait), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
 
     if (all || ui.scope == SearchScope.Notes) {

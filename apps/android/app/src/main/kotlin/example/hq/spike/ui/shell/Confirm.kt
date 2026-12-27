@@ -77,7 +77,7 @@ fun DangerButton(label: String, modifier: Modifier = Modifier, enabled: Boolean 
     val press = rememberPress()
     Box(
         modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).background(Mts.Danger).alpha(if (enabled) 1f else 0.5f)
-            .pressClick(press, enabled, Haptic.Confirm, onClick = onClick).padding(horizontal = 16.dp),
+            .pressClick(press, enabled, Haptic.Confirm, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) { ActLabel(label, busy, Mts.OnDanger) }
 }
@@ -87,7 +87,7 @@ private fun AskButton(label: String, modifier: Modifier, enabled: Boolean, busy:
     val press = rememberPress()
     Box(
         modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).background(Mts.BrandGreen).alpha(if (enabled) 1f else 0.5f)
-            .pressClick(press, enabled, Haptic.Confirm, onClick = onClick).padding(horizontal = 16.dp),
+            .pressClick(press, enabled, Haptic.Confirm, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) { ActLabel(label, busy, Mts.OnGreen) }
 }
@@ -105,7 +105,7 @@ private fun KeepButton(label: String, modifier: Modifier, enabled: Boolean, onCl
     val press = rememberPress()
     Box(
         modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).alpha(if (enabled) 1f else 0.5f)
-            .pressClick(press, enabled, onClick = onClick).padding(horizontal = 16.dp),
+            .pressClick(press, enabled, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = HqType.BodySmBold, color = Mts.Ink, textAlign = TextAlign.Center, maxLines = 2) }
 }

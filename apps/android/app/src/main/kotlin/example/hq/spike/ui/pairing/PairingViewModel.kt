@@ -3,6 +3,7 @@ package example.hq.spike.ui.pairing
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import example.hq.spike.KeyVault
 import example.hq.spike.R
 import example.hq.spike.bridge.BridgePeer
 import example.hq.spike.bridge.BridgeState
@@ -15,11 +16,13 @@ import example.hq.spike.bridge.MoveOutcome
 import example.hq.spike.bridge.Takeover
 import example.hq.spike.bridge.TakeoverOutcome
 import example.hq.spike.data.HqServices
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class PairingScreen { Home, Show, Scan, Paste, Confirm, Joining, Edge, Finish, Approve, Return, Follow }
 
@@ -61,6 +64,8 @@ data class PairingUi(
     val moveStep: String? = null,
     /** When the live copy this take-over would use was last current. Null: it uses a backup, which needs the words. */
     val liveCopyAtMs: Long? = null,
+    /** False once this phone is known to have no AI key of its own, which a move would not bring. */
+    val hasModelKey: Boolean = true,
     /** The device the owner is about to let keep a copy of this HQ, while the question is up. */
     val copyAsk: BridgePeer? = null,
     /** The edge screen is registering a further edge, beside the one on record. */
@@ -320,6 +325,15 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // A planned move asks the other phone to let go and takes its newest backup, so it needs the words.
         val live = if (peer == null || planned) null else Takeover.liveCopyAt(getApplication())
         mutableUi.update { if (it.takingOver) it else it.copy(takeOverAsk = peer, planned = planned, moveStep = null, takeOverError = null, liveCopyAtMs = live) }
+        if (peer != null) lookForModelKey()
+    }
+
+    /** Off the main thread: the names come from the Keystore. */
+    fun lookForModelKey() {
+        viewModelScope.launch {
+            val has = withContext(Dispatchers.IO) { KeyVault.hasModelKey(getApplication<Application>()) }
+            mutableUi.update { it.copy(hasModelKey = has) }
+        }
     }
 
     /** Moves HQ here from [peer] on purpose: it is asked to let go, then this phone becomes the HQ. */

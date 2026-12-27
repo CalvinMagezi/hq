@@ -98,6 +98,11 @@ async fn async_main() -> Result<()> {
         }
         _ => {}
     }
+    // After the commands that may run as root, so no root-owned file appears in the user's folder.
+    hq_panics::record_to(
+        hq_core::config::HqConfig::hq_dir().join(hq_tools::kept::release::PANICS_FILE),
+        &hq_tools::kept::release::own_build(),
+    );
 
     // The host's hooks and ssh gate need no config, and the hooks run where the config is
     // unreadable. Failing there would let every command past the policy check. `sign` runs under `hq update`, where a Lite

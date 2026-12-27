@@ -5,7 +5,8 @@
 //! - `screen.look`: one still picture of one display, as a JPEG. A caller that sends back the
 //!   `etag` it already has gets `unchanged` and no picture, so a still screen costs nothing.
 //! - `screen.ui`: what is on the display by name (buttons, links, fields, words), where the
-//!   platform can say (macOS, Android).
+//!   platform can say (macOS, Android), or the lines of text read off its picture (Linux with
+//!   `tesseract`, `ocr`).
 //! - `screen.clipboard`: what was last copied there, for the owner to take to their own device.
 //! - `screen.unlock`: types the password the owner stored on a Mac into its lock screen
 //!   (`unlock`). `screen.unlock_set` and `screen.unlock_forget` are local only.
@@ -21,11 +22,15 @@ mod action;
 mod app;
 mod elements;
 mod live;
+mod ocr;
 mod phone;
 mod phone_ui;
 mod picture;
+mod private;
 mod run;
 mod takeover;
+#[cfg(any(target_os = "linux", test))]
+mod tesseract;
 mod unlock;
 
 #[cfg(target_os = "macos")]
@@ -114,8 +119,18 @@ pub(crate) trait Screen {
     fn can_copy(&self) -> bool {
         false
     }
+    /// The windows on the screen, front to back, for keeping HQ out of password apps
+    /// ([`private`]). A screen that cannot say lists none.
+    fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {
+        Ok(Vec::new())
+    }
     /// The lock of this computer, where HQ can open it with a stored password.
     fn lock(&mut self) -> Option<&'static dyn unlock::Lock> {
+        None
+    }
+    /// Reads the words off a picture of this screen, where it cannot say what is on it by name:
+    /// `tesseract`'s table and how much the picture was enlarged for it ([`ocr`]).
+    fn read_picture(&mut self, _picture: &RgbImage) -> Option<Result<(String, u32), Fail>> {
         None
     }
     /// What is on the display by name. Screens that cannot tell say so.

@@ -1152,3 +1152,27 @@ fn a_pane_with_no_stored_identity_gets_not_found() {
         .unwrap_err();
     assert_eq!(err.code(), Some("not_found"));
 }
+
+#[test]
+fn an_agents_hq_address_is_corrected_before_it_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = dir.path().join("run");
+    let server = Server::bind(&run, Arc::new(Host::new()))
+        .unwrap()
+        .with_mcp_url_fix(|url| url.replace(":1111/", ":2222/"));
+    let stop = server.stop_handle();
+    let thread = std::thread::spawn(move || server.serve());
+
+    let mut op = Client::connect(&run).unwrap();
+    op.call(
+        "agent.mcp_config",
+        json!({"name": "moved", "agent": "claude", "url": "http://127.0.0.1:1111/mcp", "token": "hqs_x"}),
+    )
+    .unwrap();
+    let written = std::fs::read_to_string(run.join("mcp/moved.json")).unwrap();
+    stop.stop();
+    let _ = thread.join();
+
+    assert!(written.contains("127.0.0.1:2222/mcp"), "{written}");
+    assert!(!written.contains(":1111/"), "{written}");
+}

@@ -6,6 +6,7 @@ members = [
     "crates/hq-tools-canvas",
     "crates/hq-gate",
     "crates/hq-lease",
+    "crates/hq-talk",
     "crates/hq-lockbox",
     "crates/hq-panics",
     "crates/hq-bridge",
@@ -65,7 +66,7 @@ members = [
 # `hq-pack` and `hq-rights` are parked: nothing depends on either. They stay in git, with their
 # tests, until something calls them (docs/techdebt/parked-rights-and-pack.md). To bring one back,
 # delete it from this list, add it to `members` and add its line to `[workspace.dependencies]`.
-exclude = ["apps/desktop/src-tauri", "crates/hq-pack", "crates/hq-rights"]
+exclude = ["apps/desktop/src-tauri", "apps/voice", "crates/hq-pack", "crates/hq-rights"]
 
 [workspace.package]
 version = "0.9.2"
@@ -207,6 +208,7 @@ hq-books = { path = "crates/hq-books" }
 hq-host = { path = "crates/hq-host" }
 hq-gate = { path = "crates/hq-gate" }
 hq-lease = { path = "crates/hq-lease" }
+hq-talk = { path = "crates/hq-talk" }
 hq-lockbox = { path = "crates/hq-lockbox" }
 hq-panics = { path = "crates/hq-panics" }
 hq-bridge = { path = "crates/hq-bridge" }

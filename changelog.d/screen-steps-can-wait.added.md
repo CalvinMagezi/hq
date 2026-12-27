@@ -1,0 +1,1 @@
+**HQ waits for a screen to be ready.** When it uses a computer or a phone, HQ can now wait for words to show or go, or for the screen to stop changing, between its clicks and typing. A flow that loads pages is one step for HQ instead of a look after each click, so it finishes sooner and costs less, and Stop still ends it at once.

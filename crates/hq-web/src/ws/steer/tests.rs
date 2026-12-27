@@ -31,6 +31,7 @@ fn request(tid: &str, text: &str, client_id: &str) -> ChatRequest {
         screen: None,
         shared: None,
         new_stream: false,
+        talk: None,
     }
 }
 

@@ -97,6 +97,7 @@ mod screen_api;
 mod screen_hands;
 mod secrets_api;
 mod security_headers;
+mod self_watch_api;
 mod session_driver;
 mod session_folders_api;
 mod sessions_api;
@@ -115,6 +116,7 @@ mod subagent_followup;
 mod suite_api;
 #[cfg(feature = "suite")]
 mod suite_pages;
+mod talk_api;
 mod tasks_api;
 mod tasks_watch;
 mod teams_api;

@@ -30,6 +30,8 @@ import example.hq.spike.measure.Counter
 import example.hq.spike.measure.Counters
 import example.hq.spike.ui.download.DownloadDialogs
 import example.hq.spike.ui.download.DownloadRow
+import example.hq.spike.ui.shell.ConfirmCopy
+import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
@@ -71,11 +73,13 @@ private fun KeepReadyRow() {
 internal fun SpeechSection(ui: SettingsUi, actions: SettingsActions) {
     val context = LocalContext.current
     val w = rememberWords()
+    var askVoice by remember { mutableStateOf(false) }
     Column {
         if (ui.speechBytes >= 0) {
             val paid = Counters.get(context).snapshot().current.slot(Counter.DataSpeechModel, 0)
             val rows = buildList {
                 add(FactRow(stringResource(R.string.speech_on_phone), w.s(R.string.dl_mb, DownloadRules.sizeMb(ui.speechBytes))))
+                if (ui.talkVoiceBytes > 0) add(FactRow(stringResource(R.string.talk_voice), w.s(R.string.dl_mb, DownloadRules.sizeMb(ui.talkVoiceBytes))))
                 add(FactRow(stringResource(R.string.speech_language), stringResource(R.string.speech_language_value)))
                 add(FactRow(stringResource(R.string.speech_from), stringResource(R.string.speech_from_value)))
                 if (paid > 0) add(FactRow(stringResource(R.string.speech_data), w.s(R.string.speech_data_value, DownloadRules.usedMb(paid))))
@@ -84,8 +88,10 @@ internal fun SpeechSection(ui: SettingsUi, actions: SettingsActions) {
             KeepReadyRow()
             Text(stringResource(R.string.speech_note), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp))
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                if (ui.talkVoiceBytes > 0) CardButton(stringResource(R.string.talk_voice_delete_act), false) { askVoice = true }
                 CardButton(stringResource(R.string.speech_delete_act), false) { actions.onAskDeleteSpeech(true) }
             }
+            if (askVoice) ConfirmDialog(ConfirmCopy.deleteTalkVoice(context), { askVoice = false }, { askVoice = false; actions.onDeleteTalkVoice() })
         } else {
             val item = remember { VoiceModels(context.applicationContext).item() }
             val dl = ui.downloads[item.id] ?: DlState.Ready

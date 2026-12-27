@@ -1,0 +1,24 @@
+[package]
+name = "hq-talk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A live spoken talk with HQ: when a turn is over, what is said first, what is handed to HQ. No sound, no network and no model of its own; those come in through traits"
+
+[features]
+default = ["session"]
+# The conversation itself. The program that hears and speaks (apps/voice) leaves it out.
+session = ["dep:tokio", "dep:futures", "dep:async-trait"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+anyhow = { workspace = true }
+tokio = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
