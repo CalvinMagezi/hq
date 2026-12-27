@@ -4872,6 +4872,8 @@
     <string name="act_quiet">Editing a note is not progress: the status comes from the task.</string>
     <string name="act_held_by">Working on it</string>
     <string name="act_holder_last">last checked in %1$s</string>
+    <string name="act_holder_quiet_until">quiet until %1$s</string>
+    <string name="act_holder_gone_quiet">gone quiet</string>
     <string name="act_session_unknown">%1$s: not a helper HQ knows</string>
     <string name="github_title">GitHub</string>
     <string name="github_what_it_does">HQ changes your repository on a branch, GitHub tests it, and you review and merge. Nothing runs on your own devices, a preview needs the repository to deploy previews, and HQ cannot change workflow files.</string>

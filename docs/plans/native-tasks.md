@@ -270,6 +270,9 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
   is refused on a held task unless it is made under that task's own lease, by token or a launched
   helper's proved session. A matching name is not enough, since every run on one connection shares
   it. A run that lost its token claims again with the same actor and `session_ref`.
+- **Quiet time.** `quiet_minutes` on `task_claim`, `task_next` and `task_heartbeat` lets one lease
+  stay silent for up to 240 minutes (a long build). It only lengthens the usual lease time. The task
+  card shows "quiet until", then "gone quiet", then the task is free.
 - **Attribution is per task.** A lease names who is acting on any task, but an event is recorded
   under the lease (`work_session_id`) only on the lease's own task.
 - **`tasks.require_lease`** is `off`, `warn` (default) or `enforce`. It covers every agent that

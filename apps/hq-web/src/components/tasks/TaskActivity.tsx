@@ -17,8 +17,7 @@ import {
   reviewBadge,
   reviewSummary,
   unattributedCount,
-  type PanelKind,
-} from './activity'
+  type PanelKind, quietLabel } from './activity'
 
 const ACTIVITY_POLL_MS = 120_000
 /** Gaps shown before the rest fold away. */
@@ -124,6 +123,7 @@ export function TaskActivityView({
                 <li key={h.lease_id}>
                   {h.actor}
                   {h.harness ? ` on ${h.harness}` : ''}, {t('act_holder_last', { ago: ageLabel(h.last_heartbeat_at, nowMs) })}
+                  {h.quiet_until ? `, ${quietLabel(h.quiet_until, nowMs)}` : ''}
                 </li>
               ))}
             </ul>

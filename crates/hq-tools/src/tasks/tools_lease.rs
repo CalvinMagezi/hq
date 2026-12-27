@@ -150,7 +150,7 @@ pub(super) fn check_lease_lock(
         held.actor,
         held.started_at,
         held.last_heartbeat_at,
-        t::lease_ttl_for(&held.actor, ttl) / 60
+        held.ttl(ttl) / 60
     )
 }
 
@@ -550,6 +550,16 @@ fn lease_json(lease: &t::WorkSession) -> Value {
     serde_json::to_value(lease).unwrap_or(Value::Null)
 }
 
+const QUIET_DESC: &str = "Minutes you may be silent before the task is free again: 30 by default, \
+                          240 at most. Set it before a long build.";
+
+/// `quiet_minutes` from a claim or a heartbeat, when the caller asks for a quiet time.
+fn quiet_arg(args: &Value) -> Option<i64> {
+    args.get("quiet_minutes")
+        .and_then(Value::as_i64)
+        .filter(|minutes| *minutes > 0)
+}
+
 const NO_SESSION_REF: &str = "No session_ref given: if you lose this lease you cannot claim the \
      task again until it goes quiet. Pass session_ref next time.";
 
@@ -582,7 +592,8 @@ impl HqTool for TaskClaimTool {
                 "host": { "type": "string", "description": "Machine name" },
                 "cwd": { "type": "string", "description": "Working directory" },
                 "branch": { "type": "string", "description": "Git branch you work on" },
-                "takeover": { "type": "boolean", "description": "End another session's lease on this task", "default": false }
+                "takeover": { "type": "boolean", "description": "End another session's lease on this task", "default": false },
+                "quiet_minutes": { "type": "integer", "description": QUIET_DESC }
             },
             "required": ["task_id"]
         })
@@ -624,6 +635,7 @@ impl HqTool for TaskClaimTool {
         let settings = self.settings.clone();
         let ttl = ttl_secs(&settings);
         let no_ref = session_ref.trim().is_empty();
+        let quiet = quiet_arg(&args);
         let (claimed, resume) = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
@@ -636,7 +648,7 @@ impl HqTool for TaskClaimTool {
                     branch: &branch,
                 };
                 // The holder's message offers takeover, which this connection cannot use.
-                let claimed =
+                let mut claimed =
                     t::claim(c, &task_id, &who, ttl, takeover).map_err(|e| match scoped {
                         true => anyhow::anyhow!(
                             "{}",
@@ -647,6 +659,9 @@ impl HqTool for TaskClaimTool {
                         ),
                         false => e,
                     })?;
+                if let Some(minutes) = quiet {
+                    claimed.session = t::set_quiet(c, &claimed.session.id, minutes)?;
+                }
                 let resume = t::latest_checkpoint(c, &claimed.task.id)?;
                 Ok((claimed, resume))
             })
@@ -683,17 +698,22 @@ pub(super) fn claim_response(
          needs checking, blocked when you cannot go on, to_do to hand it back. Use complete only for \
          work that has been verified.",
     );
-    let ttl = t::lease_ttl_for(&claimed.session.actor, ttl_secs(settings));
+    // A quiet time lets the lease outlast the usual heartbeats; it does not ask for fewer of them.
+    let usual = t::lease_ttl_for(&claimed.session.actor, ttl_secs(settings));
+    let ttl = claimed.session.ttl(ttl_secs(settings));
     let mut out = json!({
         "lease": claimed.token,
         "lease_id": claimed.session.id,
         "moved_to_in_progress": claimed.moved,
         "resuming": resuming,
         "ttl_secs": ttl,
-        "heartbeat_every_secs": ttl / HEARTBEATS_PER_TTL.cast_signed(),
+        "heartbeat_every_secs": usual / HEARTBEATS_PER_TTL.cast_signed(),
         "task": task_json_with_warnings(&claimed.task),
         "next": next,
     });
+    if claimed.session.quiet_until.is_some() {
+        out["quiet_until"] = lease_json(&claimed.session)["quiet_until"].clone();
+    }
     if let Some(checkpoint) = resume {
         out["resume"] = resume_json(checkpoint);
         if scoped {
@@ -744,7 +764,8 @@ impl HqTool for TaskNextTool {
                 "session_ref": { "type": "string" },
                 "host": { "type": "string" },
                 "cwd": { "type": "string" },
-                "branch": { "type": "string" }
+                "branch": { "type": "string" },
+                "quiet_minutes": { "type": "integer" }
             },
             "required": ["actor"]
         })
@@ -800,6 +821,7 @@ impl HqTool for TaskNextTool {
         );
         let settings = self.settings.clone();
         let ttl = ttl_secs(&settings);
+        let quiet = quiet_arg(&args);
         let picked = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
@@ -822,7 +844,10 @@ impl HqTool for TaskNextTool {
                     resume_after_secs: Some(ttl),
                 };
                 t::in_write_tx(c, |c| match t::claim_next(c, &query, &who, ttl)? {
-                    Some(claimed) => {
+                    Some(mut claimed) => {
+                        if let Some(minutes) = quiet {
+                            claimed.session = t::set_quiet(c, &claimed.session.id, minutes)?;
+                        }
                         let resume = t::latest_checkpoint(c, &claimed.task.id)?;
                         Ok(Some((claimed, resume)))
                     }
@@ -864,7 +889,8 @@ impl HqTool for TaskHeartbeatTool {
             "type": "object",
             "properties": {
                 "lease": { "type": "string", "description": "The lease token task_claim returned. A launched session leaves it out: HQ opened its lease and knows which one is yours." },
-                "checkpoint": { "type": "object", "description": CHECKPOINT_SCHEMA_DESC }
+                "checkpoint": { "type": "object", "description": CHECKPOINT_SCHEMA_DESC },
+                "quiet_minutes": { "type": "integer", "description": QUIET_DESC }
             }
         })
     }
@@ -882,6 +908,7 @@ impl HqTool for TaskHeartbeatTool {
         let settings = self.settings.clone();
         let ttl = ttl_secs(&settings);
         let checkpoint = checkpoint_arg(&args)?;
+        let quiet = quiet_arg(&args);
         let (lease, saved) = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
@@ -889,13 +916,16 @@ impl HqTool for TaskHeartbeatTool {
                 // transaction below must not roll the expiry back.
                 t::expire_stale_leases(c, ttl)?;
                 t::in_write_tx(c, |c| {
-                    let lease = match &session {
+                    let mut lease = match &session {
                         Some(session) => t::heartbeat_session(c, session)?,
                         None => {
                             check_scope_owns_lease(c, &args, &token)?;
                             t::heartbeat(c, &token, ttl)?
                         }
                     };
+                    if let Some(minutes) = quiet {
+                        lease = t::set_quiet(c, &lease.id, minutes)?;
+                    }
                     let saved = match &checkpoint {
                         Some(cp) => Some(t::add_checkpoint(
                             c,
@@ -910,7 +940,7 @@ impl HqTool for TaskHeartbeatTool {
                 })
             })
             .await?;
-        let ttl = t::lease_ttl_for(&lease.actor, ttl);
+        let ttl = lease.ttl(ttl);
         let mut out = json!({ "ok": true, "lease": lease_json(&lease), "ttl_secs": ttl });
         if saved.is_some() {
             out["checkpoint_saved"] = json!(true);
