@@ -184,6 +184,17 @@ What this means:
 - After two tries that do not open it, HQ stops until you store the password again, so the account is not locked by retries.
 - Not yet tried on a real Mac. macOS could refuse typing on its lock screen; if it does, Unlock says it did not work.
 
+## Locked, on battery, about to sleep
+
+The Screen page and HQ's list of computers say when a computer is locked (Mac only), when it runs on its battery, and when
+it is about to sleep. HQ reads this before anything is asked of you, so you know what you are saying yes to. A line that is
+missing means the computer could not tell, not that all is well. "About to sleep" is worked out from the Mac's sleep
+settings and how long it has sat idle, and is not shown while something is holding it awake.
+
+Each unlock made from afar is recorded on the computer that was unlocked, with the time and the device that asked, and the
+Screen page lists the latest ones. An unlock that is not listed was someone at the keyboard. The record is in
+`~/.hq/screen-unlocks.json` there and keeps the last 50.
+
 ## By name
 
 On a Mac, on an Android phone and on the phone HQ runs on, HQ can read what is on the screen as names (buttons, links, fields

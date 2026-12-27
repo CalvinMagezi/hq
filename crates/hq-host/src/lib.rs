@@ -162,6 +162,8 @@ mod screen_phone;
 #[cfg(unix)]
 mod screen_phone_unlock;
 #[cfg(unix)]
+mod screen_state;
+#[cfg(unix)]
 pub use publish::check_outgoing;
 #[cfg(unix)]
 mod quota;

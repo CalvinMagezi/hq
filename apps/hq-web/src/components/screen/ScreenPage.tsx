@@ -6,6 +6,7 @@ import { failWords } from '~/lib/failWords'
 import { actOnScreen, fetchScreens, type ScreenAction, type ScreenComputer, type ScreenModifier } from '~/lib/screenApi'
 import { keepSaver, megabytes, savedSaver } from '~/lib/screenLive'
 import { ScreenExtras } from '~/components/screen/ScreenExtras'
+import { ScreenStates } from '~/components/screen/ScreenStates'
 import { useLiveScreen } from '~/components/screen/useLiveScreen'
 import { screenTargets, THIS_PHONE, type ScreenTarget } from '~/lib/screenTargets'
 import { addAction, Gestures, HOLD_MS, keyAction, type Gesture, type Point } from '~/lib/screenGestures'
@@ -91,7 +92,8 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
                 ))}
               </div>
             )}
-            {chosen && <Remote key={chosen.id} target={chosen} />}
+            <ScreenStates computers={all} nameOf={nameOf} />
+            {chosen && <Remote key={chosen.id} target={chosen} onUnlocked={() => void screens.refetch()} />}
             {problems.map((words) => (
               <p key={words} className="hq-screen-note a-body-sm">
                 {words}
@@ -105,7 +107,7 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
 }
 
 /** One screen: its picture, and what fingers, a mouse and keys do to it. */
-function Remote({ target }: { target: ScreenTarget }) {
+function Remote({ target, onUnlocked }: { target: ScreenTarget; onUnlocked: () => void }) {
   const { host, phone, displays, canAct } = target
   const [display, setDisplay] = useState<number | undefined>(undefined)
   const [saver, setSaver] = useState(savedSaver)
@@ -314,7 +316,7 @@ function Remote({ target }: { target: ScreenTarget }) {
         </label>
         {received > 0 && <span>{t('screen_data_used', { mb: megabytes(received) })}</span>}
       </div>
-      {canAct && !phone && <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} canUnlock={target.canUnlock} onUnlocked={() => poke.current()} />}
+      {canAct && !phone && <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} canUnlock={target.canUnlock} onUnlocked={() => { poke.current(); onUnlocked() }} />}
       {canAct ? (
         <>
           <div className="hq-screen-keys">
