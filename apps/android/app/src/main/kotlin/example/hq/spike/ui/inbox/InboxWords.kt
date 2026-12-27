@@ -1,5 +1,6 @@
 package example.hq.spike.ui.inbox
 
+import example.hq.spike.ui.shell.PhoneClock
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqClient.InboxItem
 import example.hq.spike.ui.chat.blocks.Plain
@@ -400,7 +401,7 @@ object InboxWords {
 
     /** 14:02, in the phone's own time zone, for the end of an update row. */
     fun clock(createdAt: String, zone: ZoneId = ZoneId.systemDefault()): String =
-        parse(createdAt)?.atZone(zone)?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")).orEmpty()
+        parse(createdAt)?.atZone(zone)?.toLocalTime()?.let(PhoneClock::time).orEmpty()
 
     /** "Today", "Yesterday", or "Mon 19 Oct": the heading over a day of rows. */
     fun dayLabel(createdAt: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {

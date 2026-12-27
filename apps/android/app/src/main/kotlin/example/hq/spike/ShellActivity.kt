@@ -314,6 +314,7 @@ class ShellActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         example.hq.spike.update.AppVisibility.visible = true
+        example.hq.spike.ui.shell.PhoneClock.read(this)
         if (AppLock.wasSet(this) && AppLock.awayTooLong(stoppedAt, System.currentTimeMillis(), awayMinutes)) lockNow()
         stoppedAt = null
         AppLock.leftAt = null
@@ -777,7 +778,7 @@ class ShellActivity : ComponentActivity() {
                     if (place == Place.Chat) LaunchedEffect(chatState.topics.chat?.id) { if (chat.state.value.topics.chat != null) requested = Place.Topics }
                     // The Chat tab is the main chat, so a job opened from Work is put away when the owner gets there.
                     if (place == Place.Chat) LaunchedEffect(Unit) { workJob?.let { if (chat.state.value.threadId == it) chat.actions.onBackToMain() }; workJob = null }
-                    androidx.compose.runtime.SideEffect { work.looking = place == Place.Work }
+                    androidx.compose.runtime.SideEffect { work.looking = place == Place.Work; helpers.looking = place == Place.Helpers }
                     val chatShown = inChat(place)
                     // Which chat it is, so an answer in a topic counts as seen only when that topic is the one on screen.
                     val shownChat = if (!chatShown) null else chatState.threadId.takeIf { chatState.topics.chat != null } ?: example.hq.spike.update.AppVisibility.MAIN_CHAT
@@ -796,7 +797,11 @@ class ShellActivity : ComponentActivity() {
                         Place.Notes -> NotesPlace(notesState)
                         Place.Inbox -> InboxPlace(inboxState)
                         Place.Tasks -> TasksPlace(tasksState)
-                        Place.Helpers -> HelpersScreen(helpersState, helpers.actions)
+                        Place.Helpers -> {
+                            // Read on the way in: away from this page the list is read only now and then.
+                            LaunchedEffect(Unit) { helpers.refresh() }
+                            HelpersScreen(helpersState, helpers.actions)
+                        }
                     }
                 }
                 if (locked) LockScreen(onUnlocked = { locked = false })
@@ -854,6 +859,7 @@ class ShellActivity : ComponentActivity() {
             onAnswer = { go(Place.Inbox) },
             onTopics = { go(Place.Topics) },
             newAnswers = example.hq.spike.ui.chat.TopicListRules.unreadCount(chatState.topics),
+            onRetry = { lifecycleScope.launch { work.refresh() } },
         )
     }
 

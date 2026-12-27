@@ -24,7 +24,7 @@ import example.hq.spike.ui.theme.Mts
 @Composable
 fun SkeletonCards(count: Int = 3, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(16.dp)
-    Column(modifier.fillMaxWidth().clearAndSetSemantics { }.testTag("skeleton"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier.fillMaxWidth().testTag("skeleton").clearAndSetSemantics { }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(count) {
             Column(
                 Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).padding(16.dp),
