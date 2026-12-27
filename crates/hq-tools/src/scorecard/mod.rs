@@ -1,9 +1,9 @@
 //! The Scorecard: one vault note (`HQ/Scorecard.md`) that says, from counts alone, whether HQ is
 //! getting better at the things the weekend plan cares about, and against its previous run.
 //!
-//! Counts only. Nothing here reads a chat message, a note body, a task title or a command: every
-//! number is an aggregate over the ledger, the inbox, the helper registry, the tool log and the
-//! skills audit file. A measure with no source yet says "not measured" and why, never a guess.
+//! Counts only. Nothing here reads the words of a chat message, a note body, a task title or a
+//! command: every number is an aggregate over the ledger, the inbox, the helper registry, the tool
+//! log, the task history, who wrote in the chat and when, and the skills audit file. A measure with no source yet says "not measured" and why, never a guess.
 //!
 //! The pieces: [`sources`] turns the database into [`Measure`]s, this file orders them, compares
 //! them with the last run and renders the note. The previous runs ride inside the note itself

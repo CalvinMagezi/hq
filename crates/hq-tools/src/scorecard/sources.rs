@@ -31,6 +31,10 @@ const UNUSED_DAYS: i64 = 14;
 const INBOX_READ: usize = 1000;
 /// Most unused tool names listed in the note.
 const UNUSED_LISTED: usize = 12;
+/// A message from you this soon after one HQ sent on its own counts as answering it.
+const ANSWER_HOURS: i64 = 4;
+/// A message of HQ's own later than this after a helper finished is not news of it.
+const TOLD_WITHIN_MINUTES: f64 = 24.0 * 60.0;
 
 pub(super) fn all(db: &Database, i: &Inputs) -> Vec<Measure> {
     vec![
@@ -39,6 +43,9 @@ pub(super) fn all(db: &Database, i: &Inputs) -> Vec<Measure> {
         idle_after_done(db, i),
         needs_you(db, i),
         stale_share(db, i),
+        owner_answered(db, i),
+        told_after_done(db, i),
+        blocked_moved(db, i),
         office_files(db, i),
         skills_used(db, i),
         skills_churn(i),
@@ -252,6 +259,153 @@ fn stale_share(db: &Database, i: &Inputs) -> Measure {
             ),
         ),
         Err(e) => failed("stale_share", LABEL, Unit::Percent, Better::Down, &e),
+    }
+}
+
+/// Matches the messages HQ sent on its own to say work is done, and its morning summaries. `m` is
+/// `chat_messages`, `?1` the pulse's driver mode.
+const HQ_REACHED_OUT: &str = "m.role = 'assistant' AND json_extract(m.meta, '$.driver.mode') = ?1
+    AND json_extract(m.meta, '$.driver.reason') IN ('pulse', 'pulse_daily')";
+
+/// Whether HQ speaking first is worth it: how often something came back from you.
+fn owner_answered(db: &Database, i: &Inputs) -> Measure {
+    const LABEL: &str = "HQ's own messages you answered";
+    // Only those old enough to judge.
+    let from = (i.now - Duration::days(i.window_days)).to_rfc3339();
+    let until = (i.now - Duration::hours(ANSWER_HOURS)).to_rfc3339();
+    let read = db.with_conn(|c| {
+        c.query_row(
+            &format!(
+                "SELECT COUNT(*), COALESCE(SUM(EXISTS(
+                     SELECT 1 FROM chat_messages u
+                     WHERE u.thread_id = m.thread_id AND u.role = 'user'
+                       AND julianday(u.created_at) > julianday(m.created_at)
+                       AND julianday(u.created_at) <= julianday(m.created_at) + ?4 / 24.0)), 0)
+                 FROM chat_messages m
+                 WHERE {HQ_REACHED_OUT}
+                   AND julianday(m.created_at) BETWEEN julianday(?2) AND julianday(?3)"
+            ),
+            params![hq_db::pulse::WRAP_MODE, from, until, ANSWER_HOURS],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .map_err(Into::into)
+    });
+    match read {
+        Ok((0, _)) => Measure::not_measured(
+            "owner_answered",
+            LABEL,
+            Unit::Percent,
+            Better::Up,
+            "HQ sent no message of its own in the window",
+        ),
+        Ok((sent, answered)) => Measure::new(
+            "owner_answered",
+            LABEL,
+            Unit::Percent,
+            Better::Up,
+            answered as f64 * 100.0 / sent as f64,
+            format!(
+                "{answered} of {sent} done messages and morning summaries had a message from you within {ANSWER_HOURS} hours, which may have been about something else"
+            ),
+        ),
+        Err(e) => failed("owner_answered", LABEL, Unit::Percent, Better::Up, &e),
+    }
+}
+
+/// How long finished helper work waits before HQ says so.
+fn told_after_done(db: &Database, i: &Inputs) -> Measure {
+    const ID: &str = "told_after_done";
+    const LABEL: &str = "Helper finished to HQ telling you";
+    let from = since_text(i);
+    // One entry per finished helper: minutes to HQ's next message in its chat, if one came.
+    let read = db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT (SELECT MIN((julianday(m.created_at) - julianday(h.done)) * 1440.0)
+                     FROM chat_messages m
+                     WHERE m.thread_id = h.owner_thread AND {HQ_REACHED_OUT}
+                       AND julianday(m.created_at) >= julianday(h.done))
+             FROM (SELECT owner_thread, COALESCE(done_reported_at, updated_at) AS done
+                   FROM harness_sessions
+                   WHERE owner_thread IS NOT NULL
+                     AND (done_reported_at IS NOT NULL OR status IN ('exited', 'stopped'))
+                     AND COALESCE(done_reported_at, updated_at) >= ?2) h"
+        ))?;
+        let waits = stmt
+            .query_map(params![hq_db::pulse::WRAP_MODE, from], |r| {
+                r.get::<_, Option<f64>>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(waits)
+    });
+    let waits = match read {
+        Ok(w) => w,
+        Err(e) => return failed(ID, LABEL, Unit::Minutes, Better::Down, &e),
+    };
+    let finished = waits.len();
+    let mut told: Vec<f64> = waits
+        .into_iter()
+        .flatten()
+        .filter(|m| *m <= TOLD_WITHIN_MINUTES)
+        .collect();
+    told.sort_by(f64::total_cmp);
+    let Some(&typical) = told.get(told.len() / 2) else {
+        return Measure::not_measured(
+            ID,
+            LABEL,
+            Unit::Minutes,
+            Better::Down,
+            &format!("no message of HQ's own followed any of the {finished} helpers that finished"),
+        );
+    };
+    Measure::new(
+        ID,
+        LABEL,
+        Unit::Minutes,
+        Better::Down,
+        typical,
+        format!(
+            "the middle wait, over {} of {finished} finished helpers that a message followed within a day; one you watched finish gets none",
+            told.len()
+        ),
+    )
+}
+
+/// Tasks that stopped being blocked: stuck work getting unstuck, by anyone's hand.
+fn blocked_moved(db: &Database, i: &Inputs) -> Measure {
+    const LABEL: &str = "Blocked tasks that moved";
+    let from = since_text(i);
+    let read = db.with_conn(|c| {
+        Ok((
+            count(
+                c,
+                "SELECT COUNT(DISTINCT task_id) FROM task_events
+                 WHERE from_status = 'blocked' AND to_status <> 'blocked' AND occurred_at >= ?1",
+                &from,
+            )?,
+            c.query_row(
+                "SELECT COUNT(*) FROM tasks WHERE status = 'blocked'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?,
+        ))
+    });
+    match read {
+        Ok((0, 0)) => Measure::not_measured(
+            "blocked_moved",
+            LABEL,
+            Unit::Count,
+            Better::Up,
+            "no task is blocked and none left blocked in the window",
+        ),
+        Ok((moved, still)) => Measure::new(
+            "blocked_moved",
+            LABEL,
+            Unit::Count,
+            Better::Up,
+            moved as f64,
+            format!("tasks that left blocked in the window; {still} are blocked now"),
+        ),
+        Err(e) => failed("blocked_moved", LABEL, Unit::Count, Better::Up, &e),
     }
 }
 
