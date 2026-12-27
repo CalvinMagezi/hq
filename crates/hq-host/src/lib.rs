@@ -153,6 +153,8 @@ mod publish;
 #[cfg(unix)]
 mod screen_phone;
 #[cfg(unix)]
+mod screen_phone_unlock;
+#[cfg(unix)]
 pub use publish::check_outgoing;
 #[cfg(unix)]
 mod quota;
@@ -166,6 +168,8 @@ mod restore;
 mod sandbox;
 #[cfg(unix)]
 mod sandbox_accounts;
+#[cfg(unix)]
+pub use screen_phone_unlock::{forget_phone_pin, store_phone_pin};
 #[cfg(unix)]
 pub mod secret_targets;
 #[cfg(unix)]

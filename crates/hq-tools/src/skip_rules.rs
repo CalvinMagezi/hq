@@ -109,6 +109,52 @@ pub fn judge_line(line: &str) -> Verdict {
     }
 }
 
+/// [`Lines::taps_a_phone`] for one command line.
+pub fn line_taps_a_phone(line: &str) -> bool {
+    Lines {
+        commands: with_inner(split_line(line)),
+    }
+    .taps_a_phone()
+}
+
+/// Whether a helper on an opened computer still asks before this line, where its command policy
+/// did not already allow it: it deletes, rewrites what was pushed, names a place logins are kept
+/// or taps the phone by hand.
+pub fn line_waits_on_open_computer(line: &str) -> bool {
+    const LOGINS: &[&str] = &[
+        ".ssh/",
+        ".hq/",
+        ".aws",
+        ".netrc",
+        ".git-credentials",
+        "hosts.yml",
+        "credentials",
+    ];
+    let lines = Lines {
+        commands: with_inner(split_line(line)),
+    };
+    lines.taps_a_phone()
+        || lines
+            .commands
+            .iter()
+            .flatten()
+            .any(|word| LOGINS.iter().any(|place| word.contains(place)))
+        || lines.any(|program, rest| {
+            let has = |w: &str| rest.iter().any(|r| r == w);
+            match program {
+                "rm" | "rmdir" | "unlink" | "shred" | "truncate" | "dd" | "dropdb" => true,
+                "find" => has("-delete"),
+                "git" => {
+                    has("push")
+                        && rest
+                            .iter()
+                            .any(|w| w == "-f" || w == "--delete" || w.starts_with("--force"))
+                }
+                p => p.starts_with("mkfs"),
+            }
+        })
+}
+
 /// The commands a call would run, each as its words. A command that carries another (`ssh host
 /// "..."`, `adb shell ...`, `sh -c "..."`, `sudo ...`) is there once for itself and once for the
 /// one inside.
@@ -251,6 +297,16 @@ impl Lines {
         self.commands.iter().any(|c| {
             c.split_first()
                 .is_some_and(|(program, rest)| test(name_of(program), rest))
+        })
+    }
+
+    /// Whether one of them taps or types on a phone by hand (`adb shell input ...`). That goes
+    /// round the screen tool, which keeps HQ out of money and password apps.
+    pub(crate) fn taps_a_phone(&self) -> bool {
+        self.any(|program, rest| match program {
+            "input" | "sendevent" | "monkey" => true,
+            "cmd" => rest.first().is_some_and(|w| w == "input"),
+            _ => false,
         })
     }
 

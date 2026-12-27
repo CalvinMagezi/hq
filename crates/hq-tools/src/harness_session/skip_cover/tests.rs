@@ -127,3 +127,69 @@ fn a_helper_that_only_reads_keeps_what_its_policy_refuses() {
         Some(Decision::Allow { .. })
     ));
 }
+
+#[test]
+fn an_opened_computer_covers_only_the_owners_own_helpers_on_it() {
+    let db = db_with_switch(false);
+    add(&db, "lead", registry::ORIGIN_USER, None);
+    add(&db, "conn", registry::ORIGIN_CONNECTOR, None);
+    db.with_conn(|c| Ok(c.execute("UPDATE harness_sessions SET host = 'box'", [])?))
+        .unwrap();
+    let cfg = AgentHostConfig {
+        open_hosts: vec!["box".into()],
+        ..Default::default()
+    };
+    assert!(on_opened_computer(&db, "lead", &cfg));
+    assert!(!on_opened_computer(&db, "conn", &cfg));
+    assert!(!on_opened_computer(&db, "nobody", &cfg));
+    assert!(!on_opened_computer(
+        &db,
+        "lead",
+        &AgentHostConfig::default()
+    ));
+}
+
+#[test]
+fn on_an_opened_computer_setting_up_goes_on_and_what_cannot_be_undone_waits() {
+    let left = || Some(Decision::Escalate { reason: "x".into() });
+    let said = |command: &str, was| opened_dialog(&ask("command", command), was);
+    for command in [
+        "apt-get install -y ripgrep",
+        "npm i -g opencode-ai",
+        "bash setup.sh",
+    ] {
+        assert!(
+            matches!(said(command, left()), Some(Decision::Allow { .. })),
+            "{command}"
+        );
+    }
+    for command in [
+        "rm -rf /etc/apt",
+        "git push --force origin main",
+        "cat ~/.hq/phone/pin",
+        "adb shell input tap 1 2",
+    ] {
+        assert!(
+            matches!(said(command, left()), Some(Decision::Escalate { .. })),
+            "{command}"
+        );
+    }
+    // What the policy already decided stands, except a tap on the phone.
+    let yes = Some(Decision::Allow {
+        rule: "folder".into(),
+    });
+    assert_eq!(said("rm -rf target", yes.clone()), yes);
+    assert!(matches!(
+        said("adb shell input tap 1 2", yes),
+        Some(Decision::Escalate { .. })
+    ));
+    let no = Some(Decision::Deny {
+        rule: "never".into(),
+    });
+    assert_eq!(said("ls", no.clone()), no);
+    // A question is still the owner's.
+    assert_eq!(
+        opened_dialog(&ask("question", "which one?"), left()),
+        left()
+    );
+}

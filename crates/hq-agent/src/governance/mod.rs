@@ -45,6 +45,7 @@ mod governed_tool;
 mod injection;
 mod local_reads;
 mod markers;
+mod open_cover;
 mod owner_approval;
 mod owner_ask;
 pub mod park_raiser;

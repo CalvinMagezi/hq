@@ -57,7 +57,8 @@ pub struct Report {
     pub standing_rules: usize,
     /// Approvals to run a helper with its sandbox off.
     pub unsandboxed: usize,
-    /// Computers where helpers could start unsandboxed with no card, now asking again.
+    /// Entries on the lists of computers that ran things with no card (trusted for unsandboxed
+    /// helpers, or open to HQ), now asking again.
     pub trusted_hosts: usize,
     /// Repositories HQ was testing by itself at night, now none: night testing is off.
     pub night_tests: usize,
@@ -219,8 +220,8 @@ impl Report {
         }
         if self.trusted_hosts > 0 {
             done.push(format!(
-                "stopped letting helpers start unsandboxed without a card on {}",
-                count(self.trusted_hosts, "computer")
+                "went back to asking for {}",
+                count(self.trusted_hosts, "computer permission")
             ));
         }
         if self.night_tests > 0 {
@@ -411,7 +412,7 @@ pub fn run(db: &Database) -> Report {
         r.approvals_voided = hq_db::approval_requests::revoke_unspent(db)?;
         Ok(())
     });
-    // A trusted computer is a standing yes to unsandboxed helpers: emptied, to be set again by hand.
+    // A trusted or opened computer is a standing yes: emptied, to be set again by hand.
     step(&mut report, "the trusted computers", |r| {
         r.trusted_hosts = hq_tools::config_edit::forget_trusted_hosts()?;
         Ok(())

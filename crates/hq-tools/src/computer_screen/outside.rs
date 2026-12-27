@@ -281,6 +281,12 @@ fn run_for(db: &Database, who: &str, args: &Value, dir: &Path) -> Result<Value> 
     }
 }
 
+/// What only HQ's own chat may do: the owner's yes to unlocking a phone was given to HQ.
+fn not_theirs(args: &Value) -> Option<String> {
+    (action_of(args) == "unlock")
+        .then(|| "Only HQ's own chat may unlock a phone. Ask the owner to unlock it.".to_string())
+}
+
 /// The screen tool on the MCP side.
 pub struct OutsideScreenTool {
     db: Arc<Database>,
@@ -313,6 +319,8 @@ impl HqTool for OutsideScreenTool {
 
     fn parameters(&self) -> Value {
         let mut schema = ComputerScreenTool.parameters();
+        schema["properties"]["action"]["enum"] =
+            json!(["computers", "look", "read", "act", "stop"]);
         schema["properties"]["reason"]["description"] = json!(
             "What you need the screen for, in one or two sentences. The owner reads it before saying yes."
         );
@@ -324,7 +332,7 @@ impl HqTool for OutsideScreenTool {
     }
 
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
-        hq_core::types::ValidationResult::unless(shape_refusal(args))
+        hq_core::types::ValidationResult::unless(shape_refusal(args).or_else(|| not_theirs(args)))
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
@@ -332,7 +340,7 @@ impl HqTool for OutsideScreenTool {
         if who.is_empty() {
             bail!(NO_DOOR);
         }
-        if let Some(why) = shape_refusal(&args) {
+        if let Some(why) = shape_refusal(&args).or_else(|| not_theirs(&args)) {
             bail!(why);
         }
         let db = self.db.clone();

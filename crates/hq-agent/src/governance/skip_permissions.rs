@@ -171,7 +171,7 @@ impl GovernedTool {
     }
 
     /// Every mark an approval of exactly this call would earn, so no tool asks for one itself.
-    fn mark_let_through(&self, args: &mut Value) {
+    pub(super) fn mark_let_through(&self, args: &mut Value) {
         use hq_tools::harness_session::tainted_launch;
         let tool = self.inner.name();
         self.mark_approved(args);

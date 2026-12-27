@@ -240,6 +240,9 @@ pub struct OwnerApproval {
     /// HQ's own database could not be opened, so no card can reach the owner: every call that
     /// needs their yes is refused ([`Self::unreachable`]).
     unreachable: bool,
+    /// The opened computers a test stands in for the config file's.
+    #[cfg(test)]
+    pub(super) opened_for_test: std::sync::OnceLock<Vec<String>>,
 }
 
 /// What the model is told when a call needs the owner and HQ has no way to ask.
@@ -486,6 +489,8 @@ impl OwnerApproval {
             rules_off: false,
             pending_rule: Default::default(),
             unreachable: false,
+            #[cfg(test)]
+            opened_for_test: Default::default(),
         })
     }
 
@@ -500,6 +505,8 @@ impl OwnerApproval {
             rules_off: true,
             pending_rule: Default::default(),
             unreachable: true,
+            #[cfg(test)]
+            opened_for_test: Default::default(),
         }))
     }
 
@@ -513,6 +520,8 @@ impl OwnerApproval {
             rules_off: true,
             pending_rule: Default::default(),
             unreachable: self.unreachable,
+            #[cfg(test)]
+            opened_for_test: self.opened_for_test.clone(),
         })
     }
 

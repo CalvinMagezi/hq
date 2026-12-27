@@ -839,6 +839,7 @@ impl HostBackend for NativeBackend {
                     | "screen.phone_look"
                     | "screen.phone_ui"
                     | "screen.phone_act"
+                    | "screen.phone_unlock"
             )
         {
             return Err(AgentHostError::Api {
