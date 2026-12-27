@@ -355,5 +355,21 @@ pub(crate) fn resume_text(db: &hq_db::Database, dedup_key: &str, answered: bool)
     ))
 }
 
+/// Whether the owner answered a sign-in card with "Try again". Only HQ can mark a question as a
+/// sign-in, so a question the model wrote never counts.
+pub(crate) fn asks_for_a_new_sign_in(db: &hq_db::Database, dedup_key: &str) -> bool {
+    let Ok(Some(ask)) = owner_asks::get_by_key(db, dedup_key) else {
+        return false;
+    };
+    let questions: Vec<AskQuestion> = parse(Some(&ask.questions_json));
+    let answers: Answers = parse(ask.answers_json.as_deref());
+    questions.iter().any(|q| {
+        q.sign_in.is_some()
+            && answers
+                .get(&q.id)
+                .is_some_and(|a| a.options.iter().any(|o| o == ask::SIGN_IN_AGAIN))
+    })
+}
+
 #[cfg(test)]
 mod tests;

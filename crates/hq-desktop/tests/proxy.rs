@@ -351,12 +351,19 @@ async fn stopping_the_proxy_does_not_wait_for_a_stream_that_never_ends() {
     );
 }
 
+/// An address that refuses every connection while the socket is held: bound, never listening. A
+/// port that was only freed can be handed to another test's server, which then answers for the HQ
+/// that is meant to be gone.
+fn gone_hq() -> (tokio::net::TcpSocket, std::net::SocketAddr) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
+    (socket, addr)
+}
+
 #[tokio::test]
 async fn an_unreachable_hq_is_a_bad_gateway() {
-    let dead = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let (_held, dead) = gone_hq();
     let proxy = proxy::start(ProxyConfig {
         listen: "127.0.0.1:0".parse().unwrap(),
         upstream: dead,
@@ -378,10 +385,7 @@ async fn an_unreachable_hq_is_a_bad_gateway() {
 
 #[tokio::test]
 async fn a_window_loading_a_page_of_a_gone_hq_gets_words_not_a_blank_page() {
-    let dead = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let (_held, dead) = gone_hq();
     let proxy = proxy::start(ProxyConfig {
         listen: "127.0.0.1:0".parse().unwrap(),
         upstream: dead,
@@ -422,10 +426,7 @@ async fn a_window_loading_a_page_of_a_gone_hq_gets_words_not_a_blank_page() {
 
 #[tokio::test]
 async fn a_gone_hq_the_person_stopped_is_marked_stopped() {
-    let dead = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let (_held, dead) = gone_hq();
     let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let proxy = proxy::start_marked(
         ProxyConfig {
