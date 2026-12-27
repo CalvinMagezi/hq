@@ -91,6 +91,26 @@ pub struct BrandKit {
     /// Points at `prose_lint` rather than restating its style rules.
     #[serde(default = "default_voice_notes")]
     pub voice_notes: String,
+    /// How the brand draws on HQ's canvas, where its primary colour alone is not enough.
+    #[serde(default)]
+    pub canvas: CanvasLook,
+}
+
+/// The optional `canvas:` block of `brand.yaml`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CanvasLook {
+    #[serde(default)]
+    pub bg: Option<String>,
+    #[serde(default)]
+    pub surface: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Corner radius of cards, buttons and inputs.
+    #[serde(default)]
+    pub radius: Option<f32>,
+    /// `light` (default) or `dark`.
+    #[serde(default)]
+    pub theme: Option<String>,
 }
 
 fn default_voice_notes() -> String {

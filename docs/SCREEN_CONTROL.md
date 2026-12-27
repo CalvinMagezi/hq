@@ -226,6 +226,12 @@ the screen, moving the mouse or **Stop everything** are how you end it.
 
 A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes. Pressing a button by a
 name that says so (Send, Pay, Buy, Delete and the like) counts as such a step whether or not HQ marked it.
+A plain click at a point is looked at first: HQ reads what is under it, and if that is a button with such a name the
+click is held until HQ marks it, which asks you. This costs one reading of the screen for each such click.
+
+What this does not catch: a computer that cannot name what is on screen (Linux without the text reader, a remote
+desktop or drawing inside a window), a button with a picture and no name, Return pressed in a message box, and a
+drag onto a bin.
 
 While HQ is clicking or typing, and for five seconds after, HQ's server takes nothing that only you
 may do: an Approve or an answer, letting an app or device in, letting HQ ask or do more, spending,

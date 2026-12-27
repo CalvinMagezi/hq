@@ -959,6 +959,41 @@ fn the_list_names_what_is_on_the_display_and_numbers_what_shares_a_name() {
 }
 
 #[test]
+fn asked_about_a_place_the_list_holds_only_what_is_under_it() {
+    let mut fake = Fake {
+        elements: vec![
+            thing("button", "Open", 101, 0),
+            thing("button", "Send", 101, 500),
+            // A pane over the whole display is not what a click presses.
+            Element {
+                width: 5_000,
+                height: 5_000,
+                ..thing("other", "Trash", 101, 0)
+            },
+        ],
+        ..Fake::default()
+    };
+    let all = run::call(&mut fake, "screen.ui", &json!({})).unwrap();
+    let send = &all["elements"][1];
+    assert_eq!(send["name"], "Send");
+    let under = |fake: &mut Fake, x: Value, y: Value| {
+        let out = run::call(fake, "screen.ui", &json!({"at": {"x": x, "y": y}})).unwrap();
+        assert_eq!(out["at"], true);
+        out["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        under(&mut fake, send["x"].clone(), send["y"].clone()),
+        ["Send"]
+    );
+    assert!(under(&mut fake, json!(0.9), json!(0.9)).is_empty());
+}
+
+#[test]
 fn a_control_is_named_by_the_words_inside_it_and_they_are_not_listed_twice() {
     let node = |role: &str, name: &str, children| Tree {
         element: thing(role, name, 200, 200),

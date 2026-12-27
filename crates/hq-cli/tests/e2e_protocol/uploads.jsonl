@@ -1,0 +1,20 @@
+< {"hello":"ekyuma","protocol":1,"version":"<any>"}
+# A lane given a file attaches it by name and sends the form. The file goes only to its origins.
+> {"id":1,"op":"init","policy":{"scope":"listed","allow_private":["{{BASE}}"]},"files":[{"name":"cv","file_name":"cv.txt","type":"text/plain","origins":["{{BASE}}"],"data":"bXkgd29yaw=="}]}
+< {"id":1,"ok":true,"result":{"files":1,"profiles":0}}
+> {"id":2,"op":"open","url":"{{BASE}}/upload"}
+< {"id":2,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/upload"}}
+> {"id":3,"op":"snapshot"}
+< {"id":3,"ok":true,"result":{"text":"page \"Upload\" {{BASE}}/upload [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Upload\" level=1\n- form -> {{BASE}}/upload [eN-REF]\n  - file \"CV\" [eN-REF]\n  - button \"Send\" [eN-REF]\n"}}
+> {"id":4,"op":"act","action":{"type":"attach","reference":"{{ref:file \"CV\"}}","files":["cv"]}}
+< {"id":4,"ok":true,"result":{"navigated":false,"status":200,"url":"{{BASE}}/upload"}}
+> {"id":5,"op":"act","action":{"type":"attach","reference":"{{ref:file \"CV\"}}","files":["other"]}}
+< {"error":{"code":"unknown_file","message":"the lane was given no file of that name"},"id":5,"ok":false}
+> {"id":6,"op":"snapshot"}
+< {"id":6,"ok":true,"result":{"text":"page \"Upload\" {{BASE}}/upload [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Upload\" level=1\n- form -> {{BASE}}/upload [eN-REF]\n  - file \"CV\" value=\"cv.txt\" [eN-REF]\n  - button \"Send\" [eN-REF]\n"}}
+> {"id":7,"op":"act","action":{"type":"click","reference":"{{ref:button \"Send\"}}"}}
+< {"id":7,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/upload"}}
+> {"id":8,"op":"snapshot"}
+< {"id":8,"ok":true,"result":{"text":"page \"Upload\" {{BASE}}/upload [epoch 2]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Received cv.txt\" level=1\n"}}
+> {"id":9,"op":"close"}
+< {"id":9,"ok":true,"result":{}}

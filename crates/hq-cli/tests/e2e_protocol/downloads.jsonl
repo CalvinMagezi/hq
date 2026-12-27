@@ -1,0 +1,14 @@
+< {"hello":"ekyuma","protocol":1,"version":"<any>"}
+# A run that asked for downloads: an answer that is not a page is kept, and fetched by its number.
+> {"id":1,"op":"init","policy":{"scope":"listed","allow_private":["{{BASE}}"],"downloads":{}}}
+< {"id":1,"ok":true,"result":{"profiles":0}}
+> {"id":2,"op":"open","url":"{{BASE}}/two"}
+< {"id":2,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/two"}}
+> {"id":3,"op":"open","url":"{{BASE}}/report.csv"}
+< {"downloads":[{"bytes":19,"file":1,"name":"report.csv","type":"text/csv"}],"id":3,"ok":true,"result":{"navigated":false,"status":200,"url":"{{BASE}}/two"}}
+> {"id":4,"op":"download","file":1}
+< {"id":4,"ok":true,"result":{"altered":false,"bytes":19,"data":"aXRlbSx0b3RhbApmZWVkLDQwCg==","file":1,"name":"report.csv","type":"text/csv"}}
+> {"id":5,"op":"download","file":2}
+< {"error":{"code":"no_download","message":"there is no kept file with that number"},"id":5,"ok":false}
+> {"id":6,"op":"close"}
+< {"id":6,"ok":true,"result":{}}

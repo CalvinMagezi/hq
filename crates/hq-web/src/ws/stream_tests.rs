@@ -49,6 +49,7 @@ fn send(thread: &str, text: &str, client_id: &str) -> ChatRequest {
         shared: None,
         new_stream: true,
         talk: None,
+        adds_to: None,
     }
 }
 

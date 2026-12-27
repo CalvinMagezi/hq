@@ -867,8 +867,7 @@ dependencies = [
 [[package]]
 name = "boa_ast"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9221b0a090572b4a118b46c5874c0781fe4bc9546b85f0a615b8bfb609ca4ed7"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
  "bitflags 2.13.2",
  "boa_interner",
@@ -906,7 +905,6 @@ dependencies = [
  "futures-concurrency",
  "futures-lite",
  "hashbrown 0.17.1",
- "icu_calendar",
  "icu_normalizer",
  "indexmap 2.14.2",
  "intrusive-collections",
@@ -928,11 +926,9 @@ dependencies = [
  "static_assertions",
  "tag_ptr",
  "tap",
- "temporal_rs",
  "thin-vec",
  "thiserror 2.0.21",
  "time",
- "timezone_provider",
  "xsum",
 ]
 
@@ -1170,16 +1166,6 @@ dependencies = [
  "quick-xml 0.42.0",
  "serde",
  "zip",
-]
-
-[[package]]
-name = "calendrical_calculations"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5abbd6eeda6885048d357edc66748eea6e0268e3dd11f326fff5bd248d779c26"
-dependencies = [
- "core_maths",
- "displaydoc",
 ]
 
 [[package]]
@@ -2544,8 +2530,8 @@ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
 
 [[package]]
 name = "ekyuma-act"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
@@ -2554,16 +2540,18 @@ dependencies = [
  "ekyuma-render",
  "ekyuma-script",
  "ekyuma-snapshot",
+ "percent-encoding",
  "psl",
  "url",
 ]
 
 [[package]]
 name = "ekyuma-connect"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
  "ekyuma-net",
+ "encoding_rs",
  "flate2",
  "httparse",
  "rustls",
@@ -2573,8 +2561,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-core"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
  "serde",
  "serde_json",
@@ -2582,8 +2570,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-dom"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
@@ -2595,24 +2583,34 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-fixtures"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
  "ekyuma-connect",
 ]
 
 [[package]]
-name = "ekyuma-net"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+name = "ekyuma-fork"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
+ "nix 0.31.3",
+ "rustix 1.1.6",
+]
+
+[[package]]
+name = "ekyuma-net"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+dependencies = [
+ "ekyuma-core",
  "url",
 ]
 
 [[package]]
 name = "ekyuma-render"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2624,27 +2622,31 @@ dependencies = [
  "dejavu",
  "ekyuma-dom",
  "parley",
+ "pdf-substitute-fonts",
  "png",
  "stylo",
+ "stylo_static_prefs",
  "stylo_traits",
  "url",
 ]
 
 [[package]]
 name = "ekyuma-script"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
  "boa_engine",
  "ekyuma-dom",
+ "ekyuma-net",
  "url",
 ]
 
 [[package]]
 name = "ekyuma-snapshot"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
+ "ekyuma-core",
  "ekyuma-dom",
  "ekyuma-net",
  "url",
@@ -2652,17 +2654,20 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-tool"
-version = "0.1.12"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.12#cf8feccf2d9fa2a36b25972d4988ff1cef7601c2"
+version = "0.1.13"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
 dependencies = [
  "base64 0.22.1",
  "ekyuma-act",
  "ekyuma-connect",
  "ekyuma-core",
+ "ekyuma-fork",
  "ekyuma-net",
  "rlimit",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
+ "stacker",
 ]
 
 [[package]]
@@ -5780,6 +5785,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "hq-canvas",
+ "hq-convert",
  "hq-db",
  "hq-tool-api",
  "hq-vault",
@@ -6221,28 +6227,6 @@ checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
 dependencies = [
  "cc",
 ]
-
-[[package]]
-name = "icu_calendar"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58655df2f728e46e4eee80bddebefacf52ec3e77cdb925014b47c5a5905eb55c"
-dependencies = [
- "calendrical_calculations",
- "displaydoc",
- "icu_calendar_data",
- "icu_locale_core",
- "icu_locale_fallback",
- "icu_provider",
- "tinystr",
- "zerovec",
-]
-
-[[package]]
-name = "icu_calendar_data"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc00caaa3fb3201ff7a18aa458e8c3ab042b9da154cfdf948bdde3936c31c36e"
 
 [[package]]
 name = "icu_casemap"
@@ -6989,12 +6973,6 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
-
-[[package]]
-name = "ixdtf"
-version = "0.6.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4754a1731458af0443709c9667302793d3f63cc90ec4ba4c8259f2b9515478e5"
 
 [[package]]
 name = "jiff"
@@ -8671,6 +8649,12 @@ name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+
+[[package]]
+name = "pdf-substitute-fonts"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ebd57ddc29d0a8de21411d115f02d3385955ddf4e23e3285c3c741ade420c7ef"
 
 [[package]]
 name = "pdf-writer"
@@ -11721,23 +11705,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "temporal_rs"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a978fef907a27736827d336c0bfaab14fb8a7509dd6dc2b43c44e51d59aca5b"
-dependencies = [
- "calendrical_calculations",
- "core_maths",
- "icu_calendar",
- "icu_locale_core",
- "ixdtf",
- "num-traits",
- "timezone_provider",
- "tinystr",
- "writeable",
-]
-
-[[package]]
 name = "tendril"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11860,18 +11827,6 @@ checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
 dependencies = [
  "num-conv",
  "time-core",
-]
-
-[[package]]
-name = "timezone_provider"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89ec4f4eebb4817fde02a411aedc7ac5f66c89c68c49e5d4b17a8139f077af52"
-dependencies = [
- "tinystr",
- "zerofrom",
- "zerotrie",
- "zerovec",
 ]
 
 [[package]]

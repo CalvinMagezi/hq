@@ -1,0 +1,1 @@
+**HQ finds its way with connected tools that sit behind another tool.** Some services list a few tools that run all the others. When HQ called one of the others directly it only heard "not found" and gave up; the error now says which tools the service lists and how to reach the rest.

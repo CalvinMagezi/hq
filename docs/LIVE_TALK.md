@@ -31,6 +31,13 @@ the HQ you already use, which works on it while the two of you go on talking.
 - **Give it work**: "Compare the three solar quotes and write it up." HQ gets your own sentence, not
   the quick model's version of it, and does it as if you had typed it in the chat. The window shows
   what it is working on, and HQ tells you when it is done.
+- **Take it back**: say "scratch that", "cancel that" or "stop that job" and HQ stops the last
+  work you gave it in this talk, and says which. Said before it has answered you, it just drops what
+  you said. Plain "stop" only quiets the voice.
+- **Change it**: say what is different while HQ is on it ("make that Thursday"), and HQ gets your
+  words for that work instead of starting a second job.
+- **What stopping does not do**: it is the same as the Stop button. A request that already waits for
+  your tap stays in HQ, so don't approve it there. Helpers already started are not stopped by voice.
 - **Something needs your yes**: HQ says so, and it waits for your tap in HQ as always. A spoken yes
   never counts.
 - **Off the record**: nothing said while it is on is saved, and no work is passed on.

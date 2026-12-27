@@ -35,6 +35,18 @@ impl Element {
         )
     }
 
+    /// Whether a click at `(px, py)` would land on this, or within `slack` of it. A thing that
+    /// covers much of the display is a pane, not the button under the pointer.
+    pub(crate) fn under(&self, (px, py): (i32, i32), slack: u32, display: &Display) -> bool {
+        let small = u64::from(self.width) * 10 <= u64::from(display.width) * 6
+            && u64::from(self.height) * 5 <= u64::from(display.height);
+        let within = |at: i32, from: i32, size: u32| {
+            let (at, from, slack) = (i64::from(at), i64::from(from), i64::from(slack));
+            at >= from - slack && at <= from + i64::from(size) + slack
+        };
+        small && within(px, self.x, self.width) && within(py, self.y, self.height)
+    }
+
     fn on(&self, display: &Display) -> bool {
         let (x, y) = self.middle();
         self.width > 0

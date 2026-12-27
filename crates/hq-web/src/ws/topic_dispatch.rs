@@ -257,6 +257,7 @@ fn as_request(thread_id: &str, prompt: &str) -> ChatRequest {
         shared: None,
         new_stream: false,
         talk: None,
+        adds_to: None,
     }
 }
 

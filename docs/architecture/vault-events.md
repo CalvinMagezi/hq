@@ -185,7 +185,10 @@ made through HQ has no author.
 and newest first inside a page. Passing a reply's `cursor` back as `seen` moves the reader's place,
 which is kept per reader and area, so a reader that stops half way reads the page again. The
 reader's own writes and HQ's own folders are counted, not listed, and an outside agent is told how
-many private notes were held back. A new reader starts seven days back.
+many private notes were held back. Own means written under the `reader` name, or by the calling
+agent where its name is its alone. A connector's name is shared by everything signed in through it,
+so it leaves nothing out. A new reader starts seven days back, and a reply read from the very first
+change says when the list starts.
 
 ## Provenance: who wrote which version
 

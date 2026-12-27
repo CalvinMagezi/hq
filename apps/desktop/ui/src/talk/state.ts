@@ -70,6 +70,8 @@ export function apply(talk: Talk, shown: Shown): Talk {
       return { ...talk, looking: shown.words }
     case 'handed':
       return { ...talk, jobs: [...talk.jobs, { ...shown.job, came: 'working' }] }
+    case 'dropped':
+      return { ...talk, jobs: talk.jobs.filter((j) => j.id !== shown.job) }
     case 'news':
       return { ...talk, jobs: talk.jobs.map((j) => (j.id === shown.job ? { ...j, came: shown.came } : j)) }
     case 'muted':

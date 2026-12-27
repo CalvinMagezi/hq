@@ -900,6 +900,42 @@ fn an_ekyuma_run_with_only_a_data_limit_counts_its_data() {
     lanes.close(&json!({"lane": lane})).unwrap();
 }
 
+/// Our own engine says what a run cost and what broke, and can lose an answer the server gave.
+#[test]
+fn an_ekyuma_run_says_what_it_cost_and_what_broke_and_can_lose_answers() {
+    let app = site(|_| html("<h1>orders</h1><script>console.error('save failed')</script>"));
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "scripts": true}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let broke = call(&lanes, lane, json!({"op": "problems", "since": 0}));
+    assert_eq!(broke["ok"], true, "{broke}");
+    assert!(broke.to_string().contains("save failed"), "{broke}");
+    let cost = call(&lanes, lane, json!({"op": "usage"}));
+    assert_eq!(cost["ok"], true, "{cost}");
+    let lossy = call(&lanes, lane, json!({"op": "network", "network": "lossy"}));
+    assert_eq!(lossy["ok"], true, "{lossy}");
+    let lost = (0..8)
+        .map(|n| {
+            call(
+                &lanes,
+                lane,
+                json!({"op": "open", "url": format!("{app}/{n}")}),
+            )
+        })
+        .filter(|page| page["ok"] == false)
+        .count();
+    assert!(lost > 0, "a lossy link loses some answers");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
 /// HQ's own sign-in page has a one-time code box beside its password box. That box is another way
 /// in, so a login the site is still taking is not answered with "needs a code".
 #[test]
