@@ -81,8 +81,8 @@ pub(super) fn rows(state: &WsState) -> Vec<Row> {
         .collect()
 }
 
-/// A line for the card when a kept rule is not in what HQ reads, which happens when more than ten
-/// notes are pinned ahead of it.
+/// A line for the card when a kept rule is not in what HQ reads: the note's pin was taken off, or
+/// is no longer the owner's. Other pins cannot crowd it out.
 pub(super) fn unread_note(state: &WsState) -> Option<String> {
     let kept = state
         .db
@@ -95,7 +95,7 @@ pub(super) fn unread_note(state: &WsState) -> Option<String> {
     }
     let reads = crate::vault_api::hq_reads(&state.vault_path, false, &state.db);
     (!reads.iter().any(|(path, _)| path == NOTE_PATH)).then(|| {
-        "HQ is not reading your rules note, because more than 10 notes are pinned ahead of it. Unpin one to let it in.".to_string()
+        "HQ is not reading your rules note, because its pin was taken off or is not yours. Pin it again to let it in.".to_string()
     })
 }
 

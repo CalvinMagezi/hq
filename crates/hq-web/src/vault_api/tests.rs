@@ -658,7 +658,8 @@ fn write_pin(root: &Path, rel: &str, title: &str) {
 /// What the context builder loads, run the way `builder/prompt.rs` runs it.
 fn prompt_pins(v: &Path, db: &hq_db::Database) -> Vec<String> {
     let owner_pin = |p: &str, raw: &str| hq_db::provenance::pin_is_trusted(Some(db), p, raw);
-    hq_vault::system::get_system_context_keeping(v, &owner_pin)
+    let indexed = db.with_conn(hq_db::note_index::pinned_paths).unwrap();
+    hq_vault::system::get_system_context_keeping(v, &owner_pin, indexed.as_deref())
         .unwrap()
         .pinned_notes
         .into_iter()

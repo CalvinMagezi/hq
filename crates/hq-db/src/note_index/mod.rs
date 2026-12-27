@@ -176,6 +176,17 @@ pub fn recent(conn: &Connection, limit: usize) -> Result<Vec<Value>> {
     rows(conn, "1 = 1", Vec::new(), limit)
 }
 
+/// The path of every note with `pinned: true`, or `None` until a full pass has finished, so a
+/// caller knows to look at the files instead.
+pub fn pinned_paths(conn: &Connection) -> Result<Option<Vec<String>>> {
+    if !is_complete(conn) {
+        return Ok(None);
+    }
+    let mut stmt = conn.prepare("SELECT path FROM note_index WHERE pinned = 1")?;
+    let paths = stmt.query_map([], |r| r.get(0))?;
+    Ok(Some(paths.collect::<rusqlite::Result<_>>()?))
+}
+
 /// The newest notes with `pinned: true`.
 pub fn pinned(conn: &Connection, limit: usize) -> Result<Vec<Value>> {
     rows(conn, "pinned = 1", Vec::new(), limit)

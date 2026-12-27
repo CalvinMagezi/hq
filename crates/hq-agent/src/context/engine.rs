@@ -101,16 +101,15 @@ impl ContextEngine {
         // Injections (Pinned notes & Search results - reduced if exceeding 1500 tokens)
         for (i, note) in input.pinned_notes.iter().enumerate() {
             let id = format!("pinned_{}", i);
-            let (content, _) = self
-                .apply_pipeline(
-                    &id,
-                    Arc::from(note.content.clone()),
-                    1500,
-                    dict,
-                    &mut reducers_applied,
-                )
-                .await;
-            let content = trust::wrap_untrusted(&format!("vault-note: {}", note.path), &content);
+            // A long pin is cut, not reduced: its own lines stay as written, and what is missing
+            // is said outside the wrapper, in HQ's voice rather than the note's.
+            let (head, cut) = super::pin_cut::cut(&note.path, &note.content, dict);
+            let mut content = trust::wrap_untrusted(&format!("vault-note: {}", note.path), head);
+            if let Some(cut) = cut {
+                reducers_applied.push(format!("PinCut({id})"));
+                content.push('\n');
+                content.push_str(&cut);
+            }
             candidates.push(ContextCandidate {
                 id,
                 content: Arc::from(content),
