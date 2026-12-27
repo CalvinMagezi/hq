@@ -561,7 +561,7 @@ impl HqTool for OcrExtractTextTool {
     }
 
     fn description(&self) -> &str {
-        "Extract text from an image (screenshot, photo, scan) with on-device OCR (macOS Vision, or \
+        "Extract text from an image. Screenshot, photo or scan, with on-device OCR (macOS Vision, or \
          tesseract on Linux). No LLM call, so it works regardless of which model is active. \
          Use this whenever you're handed an image and need its text (e.g. a screenshot of a card, \
          chat, or document). With tesseract the result also says how sure OCR was: an average \
