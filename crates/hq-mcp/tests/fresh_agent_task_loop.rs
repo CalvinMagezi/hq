@@ -227,8 +227,22 @@ async fn a_mistake_a_new_agent_makes_is_answered_with_what_to_do() {
         "{wrong}"
     );
 
+    let unnamed = hq
+        .call("task_update", json!({ "id": id, "title": "mine now" }))
+        .await;
+    assert!(
+        unnamed["error"]
+            .as_str()
+            .unwrap()
+            .contains("pass its `lease`"),
+        "a held task is changed only under its lease: {unnamed}"
+    );
+
     let complete = hq
-        .call("task_update", json!({ "id": id, "status": "doing" }))
+        .call(
+            "task_update",
+            json!({ "id": id, "status": "doing", "lease": first["lease"] }),
+        )
         .await;
     let msg = complete["error"].as_str().unwrap();
     assert!(

@@ -121,18 +121,19 @@ pub(super) fn queue_name(args: &Value, name: &str) -> Result<String> {
         })
 }
 
-/// A lease is a lock for outside agents: while another agent holds a live lease on a task, a
-/// write to the task from one that does not hold it is refused, saying who holds it and since
-/// when. A lease that goes silent closes on its own after the lease time, so a crashed agent
-/// never blocks the task for long. The owner is never held back (`is_outside_agent`).
+/// A lease is a lock: while a task has a live lease, a write to it from an agent is refused
+/// unless the call is made under that task's own lease (its token, or a launched helper's proved
+/// session). A name is not enough, because every run on one connection shares it. A lease that
+/// goes silent closes on its own after the lease time, so a crashed agent never blocks the task
+/// for long. The owner is never held back (`must_claim`).
 pub(super) fn check_lease_lock(
     conn: &rusqlite::Connection,
     settings: &TasksConfig,
     args: &Value,
     task: &t::Task,
-    writer: &str,
+    writer: &Actor,
 ) -> Result<()> {
-    if !is_outside_agent(args) {
+    if !must_claim(args) || writer.holds(&task.id) {
         return Ok(());
     }
     let ttl = ttl_secs(settings);
@@ -140,12 +141,11 @@ pub(super) fn check_lease_lock(
     let Some(held) = t::live_lease(conn, &task.id, ttl)? else {
         return Ok(());
     };
-    if held.actor == writer || crate::harness_session::is_own_scope_actor(args, &held.actor) {
-        return Ok(());
-    }
     bail!(
         "{} is held by {} (started {}, last seen {}). A held task is theirs until they release it \
-         or go silent for {} minutes; add a comment to it instead, or ask the owner",
+         or go silent for {} minutes; add a comment to it instead, or ask the owner. If that \
+         claim is yours, pass its `lease`, or call task_claim again with the same actor and \
+         session_ref to get it back.",
         task.display_id,
         held.actor,
         held.started_at,
@@ -550,6 +550,9 @@ fn lease_json(lease: &t::WorkSession) -> Value {
     serde_json::to_value(lease).unwrap_or(Value::Null)
 }
 
+const NO_SESSION_REF: &str = "No session_ref given: if you lose this lease you cannot claim the \
+     task again until it goes quiet. Pass session_ref next time.";
+
 pub(super) struct TaskClaimTool {
     pub(super) settings: TasksConfig,
     pub(super) db: Arc<Database>,
@@ -575,7 +578,7 @@ impl HqTool for TaskClaimTool {
                 "task_id": { "type": "string", "description": "Internal id or display id (id and task_id both work)" },
                 "actor": { "type": "string", "description": "Your name, for example your agent name. Shown on the task. Optional when HQ identifies your session; otherwise required." },
                 "harness": { "type": "string", "description": "The tool you run in, for example claude-code, codex or cursor" },
-                "session_ref": { "type": "string", "description": "Your own session id, if you have one. Claiming again with the same actor and session_ref replaces your lease." },
+                "session_ref": { "type": "string", "description": "Your session id or link. Claiming again with the same actor and session_ref gives the claim back at once. Workers in one session add a suffix." },
                 "host": { "type": "string", "description": "Machine name" },
                 "cwd": { "type": "string", "description": "Working directory" },
                 "branch": { "type": "string", "description": "Git branch you work on" },
@@ -620,6 +623,7 @@ impl HqTool for TaskClaimTool {
         }
         let settings = self.settings.clone();
         let ttl = ttl_secs(&settings);
+        let no_ref = session_ref.trim().is_empty();
         let (claimed, resume) = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
@@ -647,7 +651,11 @@ impl HqTool for TaskClaimTool {
                 Ok((claimed, resume))
             })
             .await?;
-        Ok(claim_response(&claimed, resume.as_ref(), &settings, scoped))
+        let mut reply = claim_response(&claimed, resume.as_ref(), &settings, scoped);
+        if no_ref {
+            add_warning(&mut reply, NO_SESSION_REF.to_string());
+        }
+        Ok(reply)
     }
 }
 
