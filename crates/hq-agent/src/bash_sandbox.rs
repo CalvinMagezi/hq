@@ -347,6 +347,8 @@ fn hidden_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     if !home.is_some_and(|h| h.starts_with(&host_dir)) {
         dirs.push(host_dir);
     }
+    // Beside the config, which is not under `~/.hq` when `HQ_CONFIG_PATH` moved it.
+    dirs.push(hq_core::config::HqConfig::standby_copy_dir());
     dirs
 }
 

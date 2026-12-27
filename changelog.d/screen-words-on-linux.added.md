@@ -1,0 +1,1 @@
+**HQ can press and wait for words on a Linux screen.** With `tesseract-ocr` installed on the computer, HQ reads the text on its screen there, waits for a line such as "Deploy finished" and clicks a button by its label, without a picture for each step. It cannot fill a field by name, and may miss small or faint print. Computers need the new version.

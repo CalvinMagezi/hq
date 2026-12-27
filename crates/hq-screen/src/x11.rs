@@ -342,6 +342,10 @@ fn key_keysym(key: Key) -> u32 {
 }
 
 impl Screen for X11 {
+    fn read_picture(&mut self, picture: &RgbImage) -> Option<Result<(String, u32), Fail>> {
+        crate::tesseract::program().map(|p| crate::tesseract::run(p, picture))
+    }
+
     fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {
         let tree = self
             .conn

@@ -208,6 +208,10 @@ pub enum BridgeAction {
         /// The device id of the phone that held HQ
         #[arg(long)]
         hub: Option<String>,
+        /// Let that phone keep a live copy of this HQ once it is back (the app passes it when the
+        /// take-over is from the live copy)
+        #[arg(long, requires = "hub")]
+        keep_copy: bool,
         #[command(flatten)]
         net: NetArgs,
     },
@@ -834,7 +838,12 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
         BridgeAction::Serve { net } => serve(&net, db).await,
         BridgeAction::Run { net } => run_control(&net, db).await,
         BridgeAction::Ping { peer, count, net } => ping(&net, db, &peer, count).await,
-        BridgeAction::TakeOver { from, hub, net } => {
+        BridgeAction::TakeOver {
+            from,
+            hub,
+            keep_copy,
+            net,
+        } => {
             let me = hq_bridge::key::load_or_create_key(&key_path(&net)?)?
                 .public()
                 .to_string();
@@ -847,7 +856,10 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
                 &db,
                 &own,
                 &me,
-                hub.as_deref(),
+                super::bridge_control::OldHub {
+                    id: hub.as_deref(),
+                    keeps_copy: keep_copy,
+                },
                 &HqConfig::config_file_path(),
             )?;
             println!("{}", serde_json::to_string(&done)?);

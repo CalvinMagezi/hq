@@ -6,6 +6,7 @@
 //! <dir>/incoming/*.seg     rounds received and not yet written in
 //! <dir>/as-of              when the hub last said the copy was whole
 //! <dir>/hub                the machine the copy is of
+//! <dir>/carried            the text the hub sent beside the files
 //! <dir>/lock               held while the copy is written or read whole
 //! ```
 //!
@@ -27,6 +28,9 @@ use crate::fsutil;
 const STATE_FILE: &str = "state.json";
 const AS_OF_FILE: &str = "as-of";
 const HUB_FILE: &str = "hub";
+const CARRIED_FILE: &str = "carried";
+/// The longest text kept from a hub beside its files.
+const MAX_CARRIED_BYTES: usize = 64 * 1024;
 const LOCK_FILE: &str = "lock";
 const INCOMING: &str = "incoming";
 const VAULT: &str = "vault";
@@ -77,6 +81,11 @@ pub fn hub_of(dir: &Path) -> Option<String> {
     Some(id.trim().to_string()).filter(|id| !id.is_empty())
 }
 
+/// The text the hub of the copy in `dir` last sent beside its files. Reads only.
+pub fn carried(dir: &Path) -> Option<String> {
+    fs::read_to_string(dir.join(CARRIED_FILE)).ok()
+}
+
 /// Says the copy in `dir` is of `hub` from here on. A copy of another hub stays on the disk as
 /// the base for this one, but it no longer counts as current until this hub has said so.
 pub fn copy_of(dir: &Path, hub: &str) -> Result<()> {
@@ -86,6 +95,7 @@ pub fn copy_of(dir: &Path, hub: &str) -> Result<()> {
     fsutil::create_private_dir(dir)?;
     let _lock = lock(dir)?;
     gone(fs::remove_file(dir.join(AS_OF_FILE)))?;
+    gone(fs::remove_file(dir.join(CARRIED_FILE)))?;
     write_whole(&dir.join(HUB_FILE), hub.as_bytes())
 }
 
@@ -321,15 +331,16 @@ impl Standby {
             Reply::NeedManifest => Ok(Outcome::NeedManifest),
             Reply::Held { why } => Ok(Outcome::Held(why)),
             Reply::Error { why } => refused(format!("the hub could not copy: {why}")),
-            Reply::Same => {
+            Reply::Same { carried } => {
                 let _lock = lock(&self.dir)?;
+                self.keep_carried(carried)?;
                 if !self.segments.is_empty() {
                     self.write_in()?;
                 }
                 self.stamp(now_ms)?;
                 Ok(Outcome::UpToDate)
             }
-            Reply::Round { delta } => {
+            Reply::Round { delta, carried } => {
                 if delta.base != self.promised.id() {
                     return refused("the hub answered for a state this copy does not hold");
                 }
@@ -339,6 +350,7 @@ impl Standby {
                     return refused("not enough free space for the copy");
                 }
                 let _lock = lock(&self.dir)?;
+                self.keep_carried(carried)?;
                 self.set_aside(&delta, body)?;
                 if !delta.complete {
                     return Ok(Outcome::More);
@@ -347,6 +359,20 @@ impl Standby {
                 self.stamp(now_ms)?;
                 Ok(Outcome::Updated)
             }
+        }
+    }
+
+    /// Kept when it differs. A hub that sends none leaves what is held.
+    fn keep_carried(&self, text: Option<String>) -> Result<()> {
+        match text {
+            Some(text) if text.len() <= MAX_CARRIED_BYTES => {
+                if carried(&self.dir).as_ref() != Some(&text) {
+                    write_whole(&self.dir.join(CARRIED_FILE), text.as_bytes())?;
+                }
+                Ok(())
+            }
+            Some(_) => refused("the hub sent too much beside the files"),
+            None => Ok(()),
         }
     }
 

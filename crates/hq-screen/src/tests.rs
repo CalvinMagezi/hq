@@ -30,6 +30,8 @@ struct Fake {
     /// How many times it is asked for its displays before it has any: asleep, then awake.
     dark: u32,
     windows: Vec<crate::private::Window>,
+    /// The table of words reading a picture of it gives, where it reads pictures.
+    reads: Option<String>,
 }
 
 /// A lock that says what it is told to, one answer per question; the last one stays.
@@ -125,7 +127,13 @@ impl Screen for Fake {
         }))
     }
     fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
+        if self.reads.is_some() {
+            return Err(("unsupported", "no names here".into()));
+        }
         Ok(self.elements.clone())
+    }
+    fn read_picture(&mut self, _: &RgbImage) -> Option<Result<(String, u32), Fail>> {
+        self.reads.clone().map(|tsv| Ok((tsv, 1)))
     }
     fn windows(&mut self) -> Result<Vec<crate::private::Window>, Fail> {
         Ok(self.windows.clone())
@@ -1195,4 +1203,25 @@ fn hq_cannot_click_into_a_password_window_type_into_it_or_read_it() {
     let mut owners = inside;
     owners["owner"] = json!(true);
     run::call(&mut fake, "screen.act", &owners).unwrap();
+}
+
+#[test]
+fn a_screen_with_no_names_is_read_off_its_picture_but_not_filled() {
+    let mut fake = Fake {
+        reads: Some("5\t1\t1\t1\t1\t1\t100\t100\t80\t20\t96\tContinue".to_string()),
+        ..Fake::default()
+    };
+    let list = run::call(&mut fake, "screen.ui", &json!({})).unwrap();
+    assert_eq!(list["from_picture"], true);
+    assert_eq!(list["elements"][0]["name"], "Continue");
+    let press = json!({"actions": [{"type": "press", "name": "continue"}]});
+    run::call(&mut fake, "screen.act", &press).unwrap();
+    assert!(
+        fake.log.iter().any(|l| l == "Left down 1"),
+        "it is clicked, not asked to press itself: {:?}",
+        fake.log
+    );
+    let fill = json!({"actions": [{"type": "fill", "name": "Continue", "text": "x"}]});
+    let why = run::call(&mut fake, "screen.act", &fill).unwrap_err();
+    assert_eq!(why.0, "unsupported", "{why:?}");
 }
