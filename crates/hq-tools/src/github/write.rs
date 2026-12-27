@@ -215,7 +215,7 @@ impl GithubWriteTool {
             }
             .into());
         }
-        syntax_gate(&found).await?;
+        let parsed = syntax_gate(&found).await?;
         let api = Api::new(&self.api_base, &request.repo, token)?;
         refuse_private(&api, &request, &found, self.private_words(&request.repo)).await?;
         let pushed = publish(&api, &request, &base, &found, &records).await?;
@@ -224,7 +224,10 @@ impl GithubWriteTool {
             true => Some(open_pr(&api, &request, base.git_ref.as_deref()).await?),
             false => None,
         };
-        Ok(reply(&request, pushed.as_ref(), &found, pr))
+        let mut out = reply(&request, pushed.as_ref(), &found, pr);
+        out["syntax_parsed"] = json!(parsed);
+        out["changed_count"] = json!(found.len());
+        Ok(out)
     }
 }
 
@@ -275,21 +278,22 @@ async fn refuse_private(
 /// Parses every changed file of a supported language and refuses the push, before anything leaves
 /// the machine, when one has an ERROR or MISSING node. The report goes back to the coder as a
 /// typed `SyntaxRejected` so the edge machine can send it back to repair the files.
-async fn syntax_gate(found: &[Change]) -> Result<()> {
+async fn syntax_gate(found: &[Change]) -> Result<usize> {
     let files: Vec<(String, Vec<u8>)> = found
         .iter()
         .filter_map(|c| Some((c.path.clone(), c.content.clone()?)))
         .filter(|(path, _)| hq_syntax::Lang::from_path(path).is_some())
         .collect();
+    let parsed = files.len();
     if files.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let broken = tokio::task::spawn_blocking(move || {
         hq_syntax::check_files(files.iter().map(|(p, c)| (p.as_str(), c.as_slice())))
     })
     .await?;
     if broken.is_empty() {
-        return Ok(());
+        return Ok(parsed);
     }
     Err(SyntaxRejected {
         report: hq_syntax::render(&broken),

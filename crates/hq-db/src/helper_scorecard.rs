@@ -71,6 +71,9 @@ struct SessionEventsAgg {
     crashed: bool,
     reported_done: bool,
     commits: u64,
+    /// `hq-edge` publishes through GitHub, not a checkout, and older runs of it recorded only
+    /// the pull request. An opened pull request is work done, so it is never a zero-diff exit.
+    opened_pr: bool,
     auth_quota_sandbox_failures: u64,
     policy_escalations: u64,
     dialog_waits_ms: Vec<i64>,
@@ -173,7 +176,7 @@ pub fn rollup_at(
                AND e.kind IN (
                    'exited', 'commit', 'policy_decision', 'unblocked',
                    'failed_over', 'sandbox_denied', 'auth_failure',
-                   'quota_failure', 'sandbox_failure', 'reported_done'
+                   'quota_failure', 'sandbox_failure', 'reported_done', 'pr'
                )",
         )?;
         let mut rows = stmt.query(params![since, purpose])?;
@@ -204,6 +207,7 @@ pub fn rollup_at(
                     }
                 }
                 "commit" => agg.commits += 1,
+                "pr" => agg.opened_pr = true,
                 "reported_done" => agg.reported_done = true,
                 "policy_decision" => {
                     if detail
@@ -316,7 +320,7 @@ pub fn rollup_at(
             if crashed {
                 crashed_runs += 1;
             }
-            let commits = ev.map_or(0, |e| e.commits);
+            let commits = ev.map_or(0, |e| e.commits.max(u64::from(e.opened_pr)));
             total_commits += commits;
 
             // The column is dropped when a helper is given more work; the event stays.
@@ -782,6 +786,26 @@ mod tests {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].harness, "antigravity");
             assert_eq!((rows[0].total_runs, rows[0].total_commits), (2, 1));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_run_that_opened_a_pull_request_is_not_a_zero_diff_exit() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            insert_session(c, "hs-old", "hq-edge", "code", None, "exited");
+            registry::record_event(c, "hs-old", "pr", "hq-edge", None)?;
+            registry::record_event(c, "hs-old", "pr", "hq-edge", None)?;
+            insert_session(c, "hs-new", "hq-edge", "code", None, "exited");
+            registry::record_event(c, "hs-new", "commit", "hq-edge", None)?;
+            registry::record_event(c, "hs-new", "commit", "hq-edge", None)?;
+            registry::record_event(c, "hs-new", "pr", "hq-edge", None)?;
+            insert_session(c, "hs-empty", "hq-edge", "code", None, "exited");
+            let row = &rollup(c, 7, Some("code"))?[0];
+            assert_eq!((row.total_runs, row.total_commits), (3, 3));
+            assert_eq!(row.zero_diff_exit_runs, 1);
             Ok(())
         })
         .unwrap();

@@ -121,6 +121,7 @@ fn setup(rig: Rig) -> Env {
         limits: Limits {
             max_fixes: 3,
             max_syntax_fixes: 2,
+            max_format_fixes: 2,
             poll: Duration::from_millis(1),
             max_polls: 5,
             scope_poll: Duration::from_millis(1),
