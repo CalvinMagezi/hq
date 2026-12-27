@@ -343,17 +343,9 @@ fn section_search(
     meaning: Option<(&[f32], &str)>,
     limit: usize,
 ) -> Result<Option<(Vec<hq_core::types::SearchResult>, Sections)>> {
-    let Some(sections) = index.ready(conn)? else {
+    let Some((results, hits)) = index.answer(conn, query, meaning, limit)? else {
         return Ok(None);
     };
-    let hits = hq_db::sections::search(&sections, query, limit.saturating_mul(2))?;
-    let by_meaning = match meaning {
-        Some((vector, model)) => {
-            hq_db::search::semantic_search(conn, vector, model, limit.saturating_mul(2))?
-        }
-        None => Vec::new(),
-    };
-    let results = hq_db::sections::results(conn, query, &hits, by_meaning, limit)?;
     let by_path = hits.into_iter().map(|h| (h.path.clone(), h)).collect();
     Ok(Some((results, by_path)))
 }

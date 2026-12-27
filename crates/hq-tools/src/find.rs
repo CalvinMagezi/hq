@@ -375,29 +375,24 @@ fn notes(
     index: Option<&SectionIndex>,
     hits: &mut Vec<Hit>,
 ) -> Result<Option<Strength>> {
-    let by_section = match index.map(|i| i.ready(conn)) {
-        Some(Ok(Some(sections))) => Some(hq_db::sections::search(&sections, query, POOL * 2)?),
+    let answered = match index.map(|i| i.answer(conn, query, meaning, POOL)) {
+        Some(Ok(answered)) => answered,
         Some(Err(e)) => {
             tracing::warn!("find: section index unreadable: {e:#}");
             None
         }
-        _ => None,
+        None => None,
     };
-    let found = match &by_section {
-        Some(sections) => {
-            let by_meaning = match meaning {
-                Some((vector, model)) => {
-                    hq_db::search::semantic_search(conn, vector, model, POOL * 2)?
-                }
-                None => Vec::new(),
-            };
-            hq_db::sections::results(conn, query, sections, by_meaning, POOL)?
-        }
+    let (found, by_section) = match answered {
+        Some((found, sections)) => (found, Some(sections)),
         // Without meaning, `hybrid_search` keeps only notes that hold every word when any does.
-        None => match meaning {
-            Some(_) => hq_db::search::hybrid_search(conn, query, meaning, POOL)?,
-            None => hq_db::search::keyword_search_wide(conn, query, POOL)?,
-        },
+        None => {
+            let found = match meaning {
+                Some(_) => hq_db::search::hybrid_search(conn, query, meaning, POOL)?,
+                None => hq_db::search::keyword_search_wide(conn, query, POOL)?,
+            };
+            (found, None)
+        }
     };
     let section_of = |path: &str| by_section.as_ref()?.iter().find(|s| s.path == path);
     let strength = by_section.as_ref().map(|_| {

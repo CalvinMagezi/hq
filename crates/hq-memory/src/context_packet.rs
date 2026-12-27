@@ -629,21 +629,12 @@ fn notes_for(
     meaning: Option<(&[f32], &str)>,
 ) -> anyhow::Result<Vec<hq_core::types::SearchResult>> {
     let limit = SEARCH_LIMIT_PER_QUERY;
-    let sections = match index.ready(conn) {
-        Ok(Some(sections)) => sections,
-        other => {
-            if let Err(e) = other {
-                tracing::warn!("context packet: section index unreadable: {e:#}");
-            }
-            return hq_db::search::hybrid_search(conn, query, meaning, limit);
-        }
-    };
-    let hits = hq_db::sections::search(&sections, query, limit * 2)?;
-    let by_meaning = match meaning {
-        Some((vector, model)) => hq_db::search::semantic_search(conn, vector, model, limit * 2)?,
-        None => Vec::new(),
-    };
-    hq_db::sections::results(conn, query, &hits, by_meaning, limit)
+    match index.answer(conn, query, meaning, limit) {
+        Ok(Some((found, _))) => return Ok(found),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("context packet: section index unreadable: {e:#}"),
+    }
+    hq_db::search::hybrid_search(conn, query, meaning, limit)
 }
 
 /// Optional discovery stage: expand seeds into supporting notes. Any trouble

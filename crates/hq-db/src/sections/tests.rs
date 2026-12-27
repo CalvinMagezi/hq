@@ -44,17 +44,17 @@ fn a_question_is_answered_by_the_section_that_says_it() {
         "Nothing about it, though a fence is mentioned.\n",
     );
     fx.sync(100);
-    let hits = search(&fx.index, "How much does the fence wire cost?", 5).unwrap();
+    let hits = search(&fx.index, "How much does the fence wire cost?", None, 5).unwrap();
     assert_eq!(hits[0].path, "Notebooks/yard.md");
     assert_eq!((hits[0].heading.as_str(), hits[0].start_line), ("Fence", 5));
     assert_eq!(hits.len(), 2, "any word may match");
     assert_eq!(strength(&hits), Strength::Strong);
     assert_eq!(
-        strength(&search(&fx.index, "ferry timetable fence", 5).unwrap()),
+        strength(&search(&fx.index, "ferry timetable fence", None, 5).unwrap()),
         Strength::Weak
     );
     assert_eq!(
-        strength(&search(&fx.index, "ferry timetable", 5).unwrap()),
+        strength(&search(&fx.index, "ferry timetable", None, 5).unwrap()),
         Strength::None
     );
 }
@@ -76,8 +76,8 @@ fn only_changed_notes_are_read_again_and_gone_ones_leave() {
         .unwrap();
     let again = fx.sync(100);
     assert_eq!((again.indexed, again.removed), (1, 1));
-    assert!(search(&fx.index, "alpha beta", 5).unwrap().is_empty());
-    assert_eq!(search(&fx.index, "gamma", 5).unwrap().len(), 1);
+    assert!(search(&fx.index, "alpha beta", None, 5).unwrap().is_empty());
+    assert_eq!(search(&fx.index, "gamma", None, 5).unwrap().len(), 1);
 }
 
 #[test]
@@ -104,12 +104,44 @@ fn a_search_waits_for_the_first_build_and_then_follows_saves() {
 
     fx.save("Notebooks/b.md", "egret\n");
     let conn = ready(&fx.main).unwrap();
-    assert_eq!(search(&conn, "egret", 5).unwrap().len(), 1);
-    let hits = search(&conn, "heron egret", 5).unwrap();
+    assert_eq!(search(&conn, "egret", None, 5).unwrap().len(), 1);
+    let hits = search(&conn, "heron egret", None, 5).unwrap();
     let found = fx
         .main
         .with_conn(|c| results(c, "heron egret", &hits, Vec::new(), 5))
         .unwrap();
     assert_eq!(found.len(), 2);
     assert!(found[0].relevance > found[1].relevance);
+}
+
+#[test]
+fn meaning_finds_a_section_no_word_of_the_query_is_in() {
+    let fx = Fixture::new();
+    fx.save("Notebooks/pair.md", "# Pairing\n\nScan the code.\n");
+    fx.save("Notebooks/bread.md", "# Bread\n\nFlour and yeast.\n");
+    fx.sync(100);
+    assert!(!covered(&fx.index, "fake").unwrap());
+    for (id, text) in pending(&fx.index, "fake", 100).unwrap() {
+        let v: [f32; 2] = if text.contains("Scan") {
+            [3.0, 0.0]
+        } else {
+            [0.0, 2.0]
+        };
+        store(&fx.index, id, "fake", &v).unwrap();
+    }
+    assert!(covered(&fx.index, "fake").unwrap());
+    let hits = search(
+        &fx.index,
+        "connect my laptop",
+        Some((&[1.0, 0.1], "fake")),
+        5,
+    )
+    .unwrap();
+    assert_eq!(hits[0].path, "Notebooks/pair.md");
+    assert_eq!(strength(&hits), Strength::None, "found by meaning only");
+
+    // A rewritten note loses its vectors with its sections.
+    fx.save("Notebooks/pair.md", "# Pairing\n\nType the six digits.\n");
+    fx.sync(100);
+    assert_eq!(pending(&fx.index, "fake", 100).unwrap().len(), 1);
 }

@@ -172,10 +172,6 @@ pub fn get_embedding(conn: &Connection, path: &str) -> Result<Option<Vec<f32>>> 
 
 // ─── Semantic Search ─────────────────────────────────────────────────────────
 
-/// Most embeddings one search compares. When there are more, the most recently made are taken, the
-/// same ones every time.
-const MAX_COMPARED: i64 = 10_000;
-
 /// Cosine similarity of `query` (whose length is `query_norm`) and a stored vector, read straight
 /// from its bytes. `None` for a vector of another size, which cannot be compared.
 fn similarity_to_blob(query: &[f32], query_norm: f32, blob: &[u8]) -> Option<f32> {
@@ -198,7 +194,7 @@ fn similarity_to_blob(query: &[f32], query_norm: f32, blob: &[u8]) -> Option<f32
 /// Only vectors made by `model` are compared: while notes are re-embedded with a new model the
 /// table holds vectors of different sizes and meanings, and mixing them gives meaningless scores.
 /// Only notes still in the index count, so a stale row cannot return a deleted note. One vector is
-/// in memory at a time.
+/// in memory at a time, so every note's is compared however many there are.
 fn similarities(
     conn: &Connection,
     query: &[f32],
@@ -208,12 +204,9 @@ fn similarities(
     let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
     let mut stmt = conn.prepare(&format!(
         "SELECT note_path, embedding FROM embeddings
-          WHERE rowid IN (SELECT rowid FROM embeddings
-                           WHERE model = ?1 AND note_path IS NOT ?2 AND {LIVE_NOTE}
-                           ORDER BY embedded_at DESC, note_path
-                           LIMIT ?3)"
+          WHERE model = ?1 AND note_path IS NOT ?2 AND {LIVE_NOTE}"
     ))?;
-    let mut rows = stmt.query(rusqlite::params![model, skip, MAX_COMPARED])?;
+    let mut rows = stmt.query(rusqlite::params![model, skip])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
         if let Ok(blob) = row.get_ref(1)?.as_blob()

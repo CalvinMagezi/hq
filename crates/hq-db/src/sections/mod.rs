@@ -15,9 +15,11 @@ mod results;
 pub mod split;
 #[cfg(test)]
 mod tests;
+mod vectors;
 
 pub use results::results;
 pub use split::{Kind, Section, split};
+pub use vectors::{covered, pending, store};
 
 /// Added to the main database's file name.
 const SUFFIX: &str = "-sections";
@@ -51,6 +53,7 @@ pub fn prepare(conn: &Connection) -> Result<()> {
          DROP TABLE IF EXISTS sections;
          DROP TABLE IF EXISTS sections_fts;
          DROP TABLE IF EXISTS built;
+         DROP TABLE IF EXISTS vectors;
          CREATE TABLE notes (path TEXT PRIMARY KEY, hash TEXT NOT NULL);
          CREATE TABLE sections (
              id INTEGER PRIMARY KEY,
@@ -62,6 +65,7 @@ pub fn prepare(conn: &Connection) -> Result<()> {
          );
          CREATE INDEX sections_path ON sections (path);
          CREATE TABLE built (at INTEGER NOT NULL);
+         CREATE TABLE vectors (section_id INTEGER PRIMARY KEY, model TEXT NOT NULL, v BLOB NOT NULL);
          CREATE VIRTUAL TABLE sections_fts USING fts5(
              title, heading, body, tokenize='porter unicode61'
          );",
@@ -73,6 +77,10 @@ pub fn prepare(conn: &Connection) -> Result<()> {
 fn drop_note(index: &Connection, path: &str) -> Result<()> {
     index.execute(
         "DELETE FROM sections_fts WHERE rowid IN (SELECT id FROM sections WHERE path = ?1)",
+        [path],
+    )?;
+    index.execute(
+        "DELETE FROM vectors WHERE section_id IN (SELECT id FROM sections WHERE path = ?1)",
         [path],
     )?;
     index.execute("DELETE FROM sections WHERE path = ?1", [path])?;
@@ -209,6 +217,49 @@ impl SectionIndex {
         Ok(done)
     }
 
+    /// Sections with no vector from `model`, with the text to embed.
+    pub fn unembedded(&self, model: &str, limit: usize) -> Result<Vec<(i64, String)>> {
+        pending(&open(&self.file)?, model, limit)
+    }
+
+    /// Keep the vectors `model` made for sections.
+    pub fn keep_vectors(&self, model: &str, made: &[(i64, Vec<f32>)]) -> Result<()> {
+        let index = open(&self.file)?;
+        let tx = index.unchecked_transaction()?;
+        for (id, vector) in made {
+            store(&tx, *id, model, vector)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Notes for `query` with each note's best section, the whole of what a reader needs, or
+    /// `None` until the index is built. `meaning` is the query's vector and the model that made it.
+    pub fn answer(
+        &self,
+        main: &Connection,
+        query: &str,
+        meaning: Option<(&[f32], &str)>,
+        limit: usize,
+    ) -> Result<Option<(Vec<hq_core::types::SearchResult>, Vec<Hit>)>> {
+        let Some(index) = self.ready(main)? else {
+            return Ok(None);
+        };
+        let wide = limit.saturating_mul(2);
+        // Sections carry their own vectors once nearly all have one; until then whole notes do.
+        let by_section = match meaning {
+            Some((_, model)) => covered(&index, model)?,
+            None => false,
+        };
+        let hits = search(&index, query, meaning.filter(|_| by_section), wide)?;
+        let by_note = match meaning.filter(|_| !by_section) {
+            Some((vector, model)) => crate::search::semantic_search(main, vector, model, wide)?,
+            None => Vec::new(),
+        };
+        let found = results(main, query, &hits, by_note, limit)?;
+        Ok(Some((found, hits)))
+    }
+
     /// The index to search, brought a little further up to date. `None` until a first build has
     /// finished, so no search answers from part of the vault.
     pub fn ready(&self, main: &Connection) -> Result<Option<Connection>> {
@@ -326,21 +377,36 @@ fn ranked(
 /// The usual reciprocal rank fusion constant, as note search uses.
 const RRF_K: f64 = 60.0;
 
-/// Each note's best section for `query`, best first. Any word may match. Sections and listed
-/// questions are ranked apart and merged by place; a note's section text is preferred to its
+/// Each note's best section for `query`, best first. Any word may match. Sections, listed
+/// questions and, with `meaning`, closeness are ranked apart and merged by place; a note's section text is preferred to its
 /// question when both matched, since it is what the reader wants to see.
-pub fn search(index: &Connection, query: &str, limit: usize) -> Result<Vec<Hit>> {
+pub fn search(
+    index: &Connection,
+    query: &str,
+    meaning: Option<(&[f32], &str)>,
+    limit: usize,
+) -> Result<Vec<Hit>> {
     let asked = crate::search::content_words(query);
     let expression = crate::search::sanitize_fts_query_any(&asked);
     if expression.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
-    let mut merged: HashMap<String, (f64, Hit)> = HashMap::new();
+    let mut lists = Vec::new();
     for kind in [Kind::Body, Kind::Answers] {
-        for (place, hit) in ranked(index, &expression, query, kind, limit)?
-            .into_iter()
-            .enumerate()
-        {
+        lists.push(ranked(index, &expression, query, kind, limit)?);
+    }
+    if let Some((vector, model)) = meaning {
+        let close = vectors::nearest(index, vector, model, limit)?;
+        lists.push(
+            close
+                .into_iter()
+                .map(|id| vectors::hit(index, id, query))
+                .collect::<Result<_>>()?,
+        );
+    }
+    let mut merged: HashMap<String, (f64, Hit)> = HashMap::new();
+    for list in lists {
+        for (place, hit) in list.into_iter().enumerate() {
             let share = 1.0 / (RRF_K + place as f64 + 1.0);
             merged
                 .entry(hit.path.clone())
