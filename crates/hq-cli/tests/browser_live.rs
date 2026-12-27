@@ -64,6 +64,20 @@ fn agent_page() -> String {
     ))
 }
 
+/// What happens when nobody is at the computer: message boxes, a failing page and a download.
+fn hands_page() -> String {
+    page(
+        r#"<h1>Hands-free fixture</h1>
+<button onclick="said.textContent = 'sure: ' + confirm('Send the report?')">Send report</button>
+<button onclick="said.textContent = 'gone: ' + confirm('Delete your account?')">Tidy up</button>
+<button onclick="said.textContent = 'named: ' + prompt('File name?', 'july')">Name it</button>
+<button onclick="alert('Saved'); fetch('/missing'); console.error('save failed'); boom()">Save</button>
+<button onclick="setTimeout(() => confirm('Still there?'), 6000)">Later</button>
+<a href="/statement">Statement</a>
+<p id="said"></p>"#,
+    )
+}
+
 /// A sign-in that asks for the account name first and the password on the next page.
 fn name_first() -> String {
     page(
@@ -130,6 +144,8 @@ fn serve(listener: TcpListener, received: Received) {
                 )
             } else if path == "/two" {
                 name_first()
+            } else if path == "/hands" {
+                hands_page()
             } else if path == "/agent" {
                 agent_page()
             } else if path.starts_with("/leaks") {
@@ -138,6 +154,23 @@ fn serve(listener: TcpListener, received: Received) {
                 page(&sign_in_form("/session"))
             };
             let mut stream = reader.into_inner();
+            let odd = match path {
+                "/statement" => Some((
+                    "200 OK",
+                    "Content-Type: text/csv\r\nContent-Disposition: attachment; filename=statement.csv",
+                    "month,total\njuly,12\n",
+                )),
+                "/missing" => Some(("404 Not Found", "Content-Type: text/plain", "no")),
+                _ => None,
+            };
+            if let Some((status, headers, body)) = odd {
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\n{headers}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                return;
+            }
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
@@ -472,6 +505,7 @@ async fn drive(dir: &Path) {
     );
 
     drive_agent_page(&mut chat, &base).await;
+    drive_hands_free(&mut chat, &base).await;
     drive_lockbox_button(
         &mut chat,
         dir,
@@ -699,6 +733,98 @@ async fn drive_agent_page(chat: &mut Chat, base: &str) {
     let back = chat.ok(act(json!({ "kind": "back" }))).await;
     assert_eq!(back["ok"], true, "{back}");
     assert!(chat.look(tab).await.contains("Agent fixture"));
+}
+
+/// Message boxes, page errors and downloads through the real extension.
+async fn drive_hands_free(chat: &mut Chat, base: &str) {
+    let opened = chat
+        .ok(json!({ "action": "open", "url": format!("{base}/hands") }))
+        .await;
+    let tab = opened["tab_id"].as_i64().unwrap();
+    settled().await;
+    let act = |step: Value| json!({ "action": "act", "tab_id": tab, "step": step });
+    let seen = chat.look(tab).await;
+    let send = ref_on(&seen, "button \"Send report\"");
+    let tidy = ref_on(&seen, "button \"Tidy up\"");
+
+    // Always Cancel, and the tab goes on answering.
+    let asked = chat.ok(act(json!({ "kind": "click", "ref": send }))).await;
+    assert_eq!(
+        asked["diff"]["pop_ups"][0]["message"], "Send the report?",
+        "{asked}"
+    );
+    assert_eq!(asked["diff"]["pop_ups"][0]["answered"], "cancel", "{asked}");
+    assert!(chat.look(tab).await.contains("sure: false"));
+    // Asking for OK changes nothing, trusted and owner-approved steps included.
+    for extra in [
+        json!({}),
+        json!({ "trusted": true }),
+        json!({ "sensitive": true }),
+    ] {
+        let mut step = json!({ "kind": "click", "ref": tidy, "dialog": "accept" });
+        step.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let held = chat.ok(act(step)).await;
+        assert_eq!(held["diff"]["pop_ups"][0]["answered"], "cancel", "{held}");
+        assert!(chat.look(tab).await.contains("gone: false"));
+    }
+
+    let named = chat
+        .ok(act(
+            json!({ "kind": "click", "ref": ref_on(&seen, "button \"Name it\"") }),
+        ))
+        .await;
+    assert_eq!(named["diff"]["pop_ups"][0]["answered"], "cancel", "{named}");
+    assert!(chat.look(tab).await.contains("named: null"));
+
+    // A step that "worked" while the page fell over says so.
+    let save = chat
+        .ok(act(
+            json!({ "kind": "click", "ref": ref_on(&seen, "button \"Save\"") }),
+        ))
+        .await;
+    assert_eq!(save["diff"]["pop_ups"][0]["type"], "alert", "{save}");
+    let errors = save["diff"]["page_errors"].to_string();
+    assert!(
+        errors.contains("save failed") && errors.contains("boom"),
+        "{save}"
+    );
+    assert!(errors.contains("HTTP 404"), "{save}");
+
+    // A download says where it landed.
+    let got = chat
+        .ok(act(
+            json!({ "kind": "click", "ref": ref_on(&seen, "link \"Statement\"") }),
+        ))
+        .await;
+    let file = if got["diff"]["downloads"].is_array() {
+        got["diff"]["downloads"][0].clone()
+    } else {
+        let waited = chat
+            .ok(json!({ "action": "wait", "tab_id": tab, "download": true }))
+            .await;
+        waited["downloads"][0].clone()
+    };
+    assert_eq!(file["state"], "complete", "{got} {file}");
+    let path = file["path"].as_str().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "month,total\njuly,12\n"
+    );
+
+    // A box that comes long after its step freezes the tab: loading it again clears it.
+    chat.ok(act(
+        json!({ "kind": "click", "ref": ref_on(&seen, "button \"Later\"") }),
+    ))
+    .await;
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    let stuck = chat.call(json!({ "action": "look", "tab_id": tab })).await;
+    assert!(stuck.is_err(), "the box should hold the page: {stuck:?}");
+    let reloaded = chat.ok(act(json!({ "kind": "reload" }))).await;
+    assert_eq!(reloaded["ok"], true, "{reloaded}");
+    settled().await;
+    assert!(chat.look(tab).await.contains("Hands-free fixture"));
 }
 
 /// Runs itself again with a home of its own, so nothing here reads or writes the real one.

@@ -34,6 +34,16 @@ What the host and the tool enforce around those tiers (`browser_approval.rs`, `b
 - A trusted (debugger) click is refused when something covers the control at the point it would land, and a click inside an iframe is refused when two frames share that address or the page covers the frame there. The control is looked at again after the pointer arrives. An upload goes to the input element itself, which the debugger takes from the page reader's own world.
 - From another computer (a phone as the hub, Chrome on a Mac) the hub signs approvals and session proofs with the gate key it calls that host with, and the host checks them against `gate_authorized_keys`, so a key the owner takes off that list stops working at once. A host with no such key (ssh, or not set up) is refused before the owner is asked (`docs/techdebt/browser-acting-open-items.md`).
 
+## With nobody at the computer
+
+`watch.js` handles the three things that used to need a person at the screen, for steps HQ runs.
+
+- **Message boxes.** While a step runs, and for a few seconds after, the page's `alert`, `confirm` and `prompt` are answered inside the page and listed in `pop_ups`. The answer is always Cancel: saying OK to a site's own question is left to you. A box that appears later than that still holds the tab; a `reload` step clears it.
+- **Errors.** `page_errors` lists what the page logged, threw or failed to fetch during the step.
+- **Downloads.** A file the step's site sends is listed in `downloads` with its path on that computer, and `wait` with `download: true` holds until it has arrived. `host_file` `get` brings it to the vault. A helper on a lent site is not told about downloads.
+
+`watch.js` runs in the page's own world, so a page can see and undo it; what it reports is untrusted like any page text.
+
 ## What an agent can count on
 
 - **A code belongs to one page load.** Numbers start somewhere new in every document, so a code from before a navigation is `not_found` and never names another element. A step after which the page loaded anew says so, and waits for the load first.
@@ -74,9 +84,10 @@ The `"key"` in `manifest.json` is an RSA-2048 SubjectPublicKeyInfo public key ge
 
 | File | Purpose |
 | --- | --- |
-| `manifest.json` | MV3 manifest with pinned public `"key"` and minimal permissions (`nativeMessaging`, `debugger`, `tabs`, `alarms`, `storage`) |
+| `manifest.json` | MV3 manifest with pinned public `"key"` and minimal permissions (`nativeMessaging`, `debugger`, `tabs`, `alarms`, `storage`, `scripting`, `tabGroups`, `webNavigation`, `downloads`) |
 | `background.js` | Service worker: `hello`, keep-alive, reconnect backoff, the `cmd` handlers and the pause switch (`cdp_probe` is kept from Slice 0) |
 | `content.js` | Runs in every frame; builds the `look` and `changes` outline |
+| `watch.js` | Message boxes, page errors and downloads while HQ acts |
 | `cue.js` | Shows a small "Agent HQ is reading this page" cue (top frame only, closed shadow root, ignores the pointer, gone after about two seconds) while HQ reads the page |
 | `popup.html`, `popup.js` | Connection status, profile, last command (name, time and outcome only, never what it read) and the Pause / Resume switch |
 | `icons/` | Toolbar icons, `connected-`, `paused-` and `disconnected-` at 16, 32, 48 and 128 px, painted by `background.js` from the connection and pause state. Generated from the HQ app icon by `tools/make-icons.py`; embedded in `hq-host::chrome_install` |

@@ -14,6 +14,8 @@
 
 // Meeting notes from Meet's captions. Its listeners must be set as the worker starts.
 importScripts("meet-bg.js");
+// Message boxes, page errors and downloads while HQ acts.
+importScripts("watch.js");
 
 const NATIVE_HOST = "online.agenthq.browser";
 const KEEPALIVE_ALARM = "hq-bridge-keepalive";
@@ -460,12 +462,12 @@ function withTimeout(promise, ms) {
 }
 
 const UNCONFIRMED =
-  "The page took the step but stopped answering, so it may have worked. It may be showing a message box that only the owner can answer in Chrome, or still be working. Look at the page before you try it again.";
+  "The page took the step but stopped answering, so it may have worked. It may be showing a message box, or still be working. Look at the page before you try it again; a `reload` step clears a stuck box.";
 
 const pageBusy = () =>
   new CmdError(
     "page_busy",
-    "The page is not answering. It may be showing a message box that only the owner can answer in Chrome, or still be working. Use `wait`, or ask the owner to look at the tab.",
+    "The page is not answering. It may be showing a message box, or still be working. Use `wait`; if it stays like this, a `reload` step clears a stuck box.",
   );
 
 // Tabs open before the extension was installed have no content script yet.
@@ -971,6 +973,13 @@ async function assertApprovedOrigin(tabId, expected) {
 async function actStep(tab, step, expectOrigin, sites) {
   const { frameId, ref } = step.ref ? parseRef(step.ref) : { frameId: FRAME_ID_TOP, ref: undefined };
   const local = { ...step, ref };
+  if (step.kind === "reload" && !sites && (await isStuck(tab.id))) {
+    // A page behind a message box answers nothing, and loading it again is what clears the box.
+    if (originOf((await targetTab(tab.id)).url) !== expectOrigin) {
+      throw new CmdError("origin_mismatch", "The tab is on a different site than the owner approved.");
+    }
+    return await tabStep(tab.id, step.kind);
+  }
   await ensureReader(tab.id);
   const doc = await assertApprovedOrigin(tab.id, expectOrigin);
   if (sites && !(await frameIsLent(tab.id, frameId, sites))) {
@@ -982,13 +991,15 @@ async function actStep(tab, step, expectOrigin, sites) {
   if (step.kind === "fill_secret") return await secretStep(tab.id, frameId, local);
   if (TAB_STEPS.has(step.kind)) return await tabStep(tab.id, step.kind);
   await frameCall(tab.id, frameId, { hq: "act_begin" });
+  const watched = WATCHED_KINDS.has(step.kind);
+  if (watched) await armWatch(tab.id);
   let tier = "A";
   let res = null;
   const direct = step.trusted === true || step.kind === "upload" || (await isCrossOriginFrame(tab, frameId));
   if (!direct) {
     res = await frameStep(tab.id, frameId, local);
     // Nothing more to ask of a page that is not answering.
-    if (res?.unanswered) return { tier, res, diff: null };
+    if (res?.unanswered) return { tier, res, diff: null, watch: await collectWatch(tab.id, sites) };
   }
   if (direct || res === null || res.retry_trusted) {
     tier = "B";
@@ -1001,13 +1012,23 @@ async function actStep(tab, step, expectOrigin, sites) {
   }
   await sleep(ACT_SETTLE_MS);
   await loaded(tab.id);
+  const watch = watched ? await collectWatch(tab.id, sites) : null;
   const diff = await frameCall(tab.id, frameId, { hq: "act_end" });
   // The reader that took the "before" picture is gone, so the page was loaded again.
   if (diff?.code === "no_baseline" && res.ok) res = { ...res, note: RELOADED };
-  return { tier, res, diff: diff?.ok ? diff : null };
+  return { tier, res, diff: diff?.ok ? diff : null, watch };
 }
 
 const RELOADED = "the page loaded anew: `look` before the next step";
+
+async function isStuck(tabId) {
+  try {
+    await withTimeout(chrome.tabs.sendMessage(tabId, { hq: "hello" }, { frameId: FRAME_ID_TOP }), 1000);
+    return false;
+  } catch (err) {
+    return err instanceof TimedOut;
+  }
+}
 
 // Waits for a page a step sent somewhere to finish arriving, so the next read is of that page.
 async function loaded(tabId) {
@@ -1099,6 +1120,8 @@ async function runSteps(msg, steps) {
   }
   const sites = lentSites(msg);
   const mark = createdSeq;
+  const downloadMark = markAct(tab.id, expectOrigin);
+  const seen = { pop_ups: [], page_errors: [] };
   const diff = { added: [], removed: [], dialogs: [], more: 0 };
   const report = [];
   let failure = null;
@@ -1108,12 +1131,14 @@ async function runSteps(msg, steps) {
     }
     // One step at a time on a tab: two at once would mix up what each of them changed.
     const tabBusy = () => new CmdError("tab_busy", "another step is still running on this tab");
-    const { tier, res, diff: piece } = await inTurn(stepTurns, tab.id, TURN_MS, tabBusy, async () => {
+    const { tier, res, diff: piece, watch } = await inTurn(stepTurns, tab.id, TURN_MS, tabBusy, async () => {
       // The pause may have come while this step waited for its turn.
       if (await isPaused()) throw new CmdError("paused", "The owner paused the Agent HQ extension.");
       return await actStep(tab, step, expectOrigin, sites);
     });
     mergeDiff(diff, piece);
+    seen.pop_ups.push(...(watch?.pop_ups ?? []));
+    seen.page_errors.push(...(watch?.page_errors ?? []));
     const entry = { kind: step.kind, ref: step.ref ?? null, tier, ok: res.ok === true };
     if (res.note) entry.note = res.note;
     if (!entry.ok) {
@@ -1130,13 +1155,20 @@ async function runSteps(msg, steps) {
     .map((c) => c.tab)
     .map((t) => ({ tab_id: t.id, url: String(t.pendingUrl || t.url || "").slice(0, MAX_TAB_FIELD_CHARS) }))
     .map((p) => (sites && !sites.has(originOf(p.url)) ? { ...p, url: "" } : p));
+  // A helper is never told what landed on the owner's disk.
+  const downloads = sites || !chrome.downloads ? [] : await settledDownloads(downloadMark);
   // A step that led a helper's tab off the lent sites hands back nothing the new page said.
   const strayed = Boolean(sites && after && !sites.has(originOf(after.url)));
   if (strayed) {
     diff.added = [];
     diff.removed = [];
     diff.dialogs = [];
+    seen.pop_ups = [];
+    seen.page_errors = [];
   }
+  const extra = Object.fromEntries(
+    Object.entries({ ...seen, downloads }).filter(([, list]) => list.length > 0),
+  );
   return {
     tab_id: tab.id,
     ok: failure === null,
@@ -1150,6 +1182,7 @@ async function runSteps(msg, steps) {
       dialogs: diff.dialogs.slice(0, MAX_EVENTS),
       popups,
       more: diff.more,
+      ...extra,
     },
   };
 }
@@ -1303,6 +1336,11 @@ async function waitFor(msg) {
   const limit = Math.min(Number(msg.timeout_ms) || WAIT_DEFAULT_MS, WAIT_MAX_MS);
   const started = Date.now();
   const since = started - POPUP_GRACE_MS;
+  // Since the last act on this tab, so a file that took the server a while is still found.
+  const fileMark = msg.download
+    ? (actMarks.get(tab.id) ?? markAct(tab.id, originOf(tab.url)))
+    : null;
+  let downloads;
   for (;;) {
     if (await isPaused()) throw new CmdError("paused", "The owner paused the Agent HQ extension.");
     const now = await targetTab(tab.id);
@@ -1311,7 +1349,11 @@ async function waitFor(msg) {
     // A helper is told nothing about an address off its lent sites.
     const url = !sites || sites.has(originOf(now.url)) ? String(now.url ?? "") : "";
     let met = true;
-    if (msg.url_contains) met = url.includes(msg.url_contains);
+    if (fileMark) {
+      downloads = sites || !chrome.downloads ? [] : await downloadsSince(fileMark);
+      met = downloads.some((d) => d.state === "complete");
+    }
+    if (met && msg.url_contains) met = url.includes(msg.url_contains);
     if (met && msg.new_tab) met = Boolean(popup);
     if (met && (msg.text || msg.gone_text)) {
       met = false;
@@ -1328,7 +1370,7 @@ async function waitFor(msg) {
         met = want?.ok === true && want.found && gone?.ok === true && !gone.found;
       }
     }
-    if (met && !msg.url_contains && !msg.new_tab && !msg.text && !msg.gone_text) {
+    if (met && !fileMark && !msg.url_contains && !msg.new_tab && !msg.text && !msg.gone_text) {
       met = now.status !== "loading";
     }
     const waited = Date.now() - started;
@@ -1339,6 +1381,7 @@ async function waitFor(msg) {
         waited_ms: waited,
         url: url.slice(0, MAX_TAB_FIELD_CHARS),
         new_tab_id: popup?.tab.id,
+        ...(downloads?.length ? { downloads } : {}),
       };
     }
     await sleep(WAIT_POLL_MS);
@@ -1598,6 +1641,10 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) {
+    return false;
+  }
+  if (msg?.hq_page_event && sender.tab) {
+    notePageEvent(sender.tab.id, sender.url, msg.hq_page_event);
     return false;
   }
   if (msg?.hq_meet === "lines" && sender.tab) {

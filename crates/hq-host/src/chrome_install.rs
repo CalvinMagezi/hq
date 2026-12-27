@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// The files of the unpacked extension, embedded so an installed `hq` needs no source tree. Bytes,
 /// not text, because the toolbar icons are PNGs. `manifest.json` stays first: the ID and version
 /// are read from it.
-const EXTENSION_FILES: [(&str, &[u8]); 20] = [
+const EXTENSION_FILES: [(&str, &[u8]); 21] = [
     (
         "manifest.json",
         include_bytes!("../../../packages/chrome-extension/manifest.json"),
@@ -39,6 +39,10 @@ const EXTENSION_FILES: [(&str, &[u8]); 20] = [
     (
         "meet-bg.js",
         include_bytes!("../../../packages/chrome-extension/meet-bg.js"),
+    ),
+    (
+        "watch.js",
+        include_bytes!("../../../packages/chrome-extension/watch.js"),
     ),
     (
         "popup.html",

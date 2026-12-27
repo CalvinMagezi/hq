@@ -9,6 +9,8 @@ const [extension, profile, url] = process.argv.slice(2);
     channel: "chromium",
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   });
+  // Left open, as for a person who is away: Playwright would otherwise dismiss every message box.
+  context.on("dialog", () => {});
   const page = context.pages()[0] ?? (await context.newPage());
   await page.goto(url);
   process.stdout.write("ready\n");

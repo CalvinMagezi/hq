@@ -737,3 +737,31 @@ fn a_pause_is_told_apart_from_a_chrome_that_is_closed() {
 }
 
 mod lending;
+
+#[test]
+fn a_step_cannot_ask_for_ok_on_a_message_box() {
+    let step = json!({ "kind": "click", "ref": "e1", "dialog": "accept", "dialog_text": "x" });
+    let sent = clean_step(Some(&step)).unwrap();
+    assert!(sent.get("dialog").is_none() && sent.get("dialog_text").is_none());
+}
+
+#[test]
+fn a_batch_names_boxes_errors_and_downloads_only_when_there_are_some() {
+    let mut quiet = Progress::new();
+    quiet.take(&json!({ "tab_id": 1, "ok": true, "diff": { "added": ["a"] } }));
+    let quiet = quiet.into_reply(1);
+    assert_eq!(quiet["diff"]["added"], json!(["a"]));
+    assert_eq!(quiet["diff"]["popups"], json!([]));
+    assert!(quiet["diff"].get("downloads").is_none());
+
+    let mut busy = Progress::new();
+    for name in ["one", "two"] {
+        busy.take(&json!({ "tab_id": 1, "ok": true, "diff": {
+            "pop_ups": [{ "message": name }], "downloads": [{ "name": name }],
+        } }));
+    }
+    let busy = busy.into_reply(2);
+    assert_eq!(busy["diff"]["pop_ups"].as_array().map(Vec::len), Some(2));
+    assert_eq!(busy["diff"]["downloads"][1]["name"], "two");
+    assert!(busy["diff"].get("page_errors").is_none());
+}

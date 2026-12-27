@@ -1046,6 +1046,16 @@
     resource_errors: resourceErrors,
   };
 
+  // What `watch.js` saw in the page's own world, passed on as it happens: a step that loads the
+  // page again would otherwise take it along.
+  document.addEventListener?.("hq-page-event", (e) => {
+    try {
+      chrome.runtime.sendMessage({ hq_page_event: String(e.detail).slice(0, 2000) })?.catch?.(() => {});
+    } catch (_) {
+      // The extension was reloaded under this page.
+    }
+  });
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.hq === "hello") {
       sendResponse({ ok: true });
