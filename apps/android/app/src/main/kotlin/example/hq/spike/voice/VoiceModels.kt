@@ -6,8 +6,6 @@ import java.io.IOException
 import example.hq.spike.download.Downloads
 import example.hq.spike.download.Item
 import example.hq.spike.measure.DataPurpose
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 
 /**
  * One file the speech engines read. It comes from [url], which is either the file itself or a .tar.bz2 that holds it
@@ -46,7 +44,7 @@ class VoiceModels(private val context: Context) {
         val (dirName, source) = SOURCES.single()
         val dir = File(root, dirName).apply { mkdirs() }
         try {
-            unpack(archive, dir, source.files)
+            ModelArchive.unpack(archive, dir, source.files)
         } catch (_: IOException) {
             dir.deleteRecursively()
             return false
@@ -65,23 +63,6 @@ class VoiceModels(private val context: Context) {
 
     /** Bytes the model takes on this phone, from the files themselves. */
     fun onPhoneBytes(): Long = File(root, SOURCES.single().first).walkTopDown().filter { it.isFile && !it.name.startsWith(".ok-") }.sumOf { it.length() }
-
-    /** Takes only the named entries, under the names this app chose, so an archive's own paths are never trusted. */
-    private fun unpack(archive: File, dir: File, wanted: Map<String, String>) {
-        val found = mutableSetOf<String>()
-        TarArchiveInputStream(BZip2CompressorInputStream(archive.inputStream().buffered())).use { tar ->
-            while (true) {
-                val entry = tar.nextEntry ?: break
-                val name = wanted[entry.name] ?: continue
-                val tmp = File(dir, "$name.part")
-                tmp.outputStream().use { tar.copyTo(it) }
-                if (!tmp.renameTo(File(dir, name))) throw IOException("could not place $name")
-                found += entry.name
-            }
-        }
-        val missing = wanted.keys - found
-        if (missing.isNotEmpty()) throw IOException("model archive is missing ${missing.joinToString()}")
-    }
 
     companion object {
         private const val MARK_CHARS = 12

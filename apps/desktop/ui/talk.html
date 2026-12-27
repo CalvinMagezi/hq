@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-t="talk_title"></title>
+  <link rel="stylesheet" href="aligned-ui.css">
+  <link rel="stylesheet" href="talk.css">
+</head>
+<body>
+  <main class="a-app talk" id="talk" data-now="setup">
+    <section id="setup" class="talk-page" hidden>
+      <span class="talk-mark" aria-hidden="true"><span class="a-mark"></span></span>
+      <h1 class="a-h2" data-t="talk_title"></h1>
+      <p class="talk-note" data-t="talk_intro"></p>
+      <button type="button" id="start" class="a-btn block" data-t="talk_start" hidden></button>
+      <p id="setup-error" class="talk-error" role="alert"></p>
+      <div id="needs" class="talk-stack"></div>
+      <div id="choices" class="talk-stack" hidden></div>
+    </section>
+
+    <section id="over" class="talk-page" hidden>
+      <span class="talk-mark" aria-hidden="true"><span class="a-mark"></span></span>
+      <h1 id="over-title" class="a-h2" tabindex="-1"></h1>
+      <p id="over-note" class="talk-note" role="status"></p>
+      <button type="button" id="again" class="a-btn block" data-t="talk_again"></button>
+      <button type="button" id="over-open" class="a-btn secondary block" data-t="talk_over_open"></button>
+      <button type="button" id="over-copy" class="a-btn secondary block" data-t="talk_over_copy"></button>
+      <button type="button" id="over-forget" class="a-btn quiet block" data-t="talk_over_forget"></button>
+    </section>
+
+    <section id="on" class="talk-on" hidden>
+      <header class="talk-top">
+        <span class="talk-orb" aria-hidden="true"><i></i></span>
+        <b id="state" role="status"></b>
+        <button type="button" id="off-record" class="a-chip" aria-pressed="false" data-t="talk_off_record"></button>
+      </header>
+      <p id="off-note" class="talk-off" data-t="talk_off_record_on" hidden></p>
+      <div id="jobs" class="talk-jobs"></div>
+      <div id="words" class="talk-words" tabindex="0"></div>
+      <p id="slip" class="talk-slip" role="status"></p>
+      <form id="type" class="talk-type">
+        <input id="typed" class="a-input" type="text" autocomplete="off" data-t-label="talk_type" data-t-placeholder="talk_type">
+        <button type="submit" class="a-btn tonal compact" data-t="talk_send"></button>
+      </form>
+      <footer class="talk-foot">
+        <button type="button" id="mute" class="a-btn secondary" aria-pressed="false"></button>
+        <button type="button" id="quiet" class="a-btn secondary" data-t="talk_quiet"></button>
+        <button type="button" id="end" class="a-btn danger" data-t="talk_end"></button>
+      </footer>
+    </section>
+  </main>
+  <script type="module" src="talk.js"></script>
+</body>
+</html>

@@ -10,7 +10,10 @@ use hq_bridge::{
     Tuning,
     setup::{MAX_SETUP_BYTES, SVC_GATE, SVC_WEB, gate_label},
 };
-use hq_core::config::{SHARED_MODEL_SERVICE, SHARED_MODELS_FILE, read_shared_backends};
+use hq_core::config::{
+    SHARED_MODEL_SERVICE, SHARED_MODELS_FILE, TALK_MODEL_SERVICE, TALK_SOCKET_SUFFIX,
+    read_shared_backends,
+};
 use hq_db::{Database, bridge as peers, bridge_setup as rows};
 use iroh::{EndpointAddr, RelayMode};
 use std::{
@@ -68,14 +71,14 @@ impl Node {
             svc.to_string(),
             DoorTarget::Tcp(service),
         )]));
-        // A machine also lends a "model": the same echo, to its hubs only.
+        // A machine also lends a "model", to everything and to talks: the same echo, to its hubs only.
         if role == Role::Machine {
-            services
-                .targets
-                .insert(SHARED_MODEL_SERVICE.into(), DoorTarget::Tcp(service));
-            services
-                .hubs_only
-                .insert(SHARED_MODEL_SERVICE.into(), Default::default());
+            for name in [SHARED_MODEL_SERVICE, TALK_MODEL_SERVICE] {
+                services
+                    .targets
+                    .insert(name.into(), DoorTarget::Tcp(service));
+                services.hubs_only.insert(name.into(), Default::default());
+            }
         }
         let mut setup = SetupConfig::new(role, authorized(dir.path()), dir.path().join("gate"));
         setup.web = role == Role::Hub && offers;
@@ -591,6 +594,19 @@ async fn a_machine_that_shares_its_model_appears_on_the_hub_and_goes_when_it_sto
         "stopping removes the listing"
     );
     assert!(!echoes_on(&lent.socket).await, "and the forward");
+}
+
+#[tokio::test]
+async fn a_hub_has_a_socket_to_the_quick_model_of_each_machine_until_it_is_revoked() {
+    let (hub, machine, _) = paired_and_set_up().await;
+    let bridge_dir = hub.dir.path().join("bridge");
+    hub.bridge.keep_shared_models(bridge_dir.clone()).unwrap();
+    let name = hub.row(&machine).unwrap().peer_name;
+    let socket = bridge_dir.join(format!("{name}{TALK_SOCKET_SUFFIX}"));
+    assert!(eventually(|| socket.exists()).await, "the socket is there");
+    assert!(echoes_on(&socket).await, "and reaches the machine");
+    peers::revoke(&hub.db, &machine.id()).unwrap();
+    assert!(eventually(|| !socket.exists()).await, "a revoke takes it");
 }
 
 #[tokio::test]

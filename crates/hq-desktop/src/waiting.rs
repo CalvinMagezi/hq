@@ -7,6 +7,7 @@
 
 use crate::Desktop;
 use crate::hub_read::{HubRead, SignInRefused};
+use crate::talk::desk::NoDesk;
 use crate::words::word;
 use anyhow::{Context, Result, anyhow, bail};
 use futures::StreamExt;
@@ -240,6 +241,18 @@ impl Desktop {
             self.hub_session().forget(token);
         }
         result
+    }
+
+    /// The HQ a talk is with, and the sign-in for it.
+    pub(crate) async fn talk_hub(&self) -> Result<(SocketAddr, String), NoDesk> {
+        match self.hub_sign_in() {
+            Ok(Some(hub)) => Ok(hub),
+            Err(_) => Err(NoDesk::SignIn),
+            Ok(None) => match self.own_hq().await {
+                Ok((upstream, token)) => Ok((upstream, token.to_string())),
+                Err(_) => Err(NoDesk::NoHq),
+            },
+        }
     }
 
     /// What is pending for the owner now, as HQ lists it.

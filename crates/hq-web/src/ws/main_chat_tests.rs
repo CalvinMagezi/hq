@@ -18,6 +18,7 @@ fn unnamed(text: &str) -> ChatRequest {
         screen: None,
         shared: None,
         new_stream: false,
+        talk: None,
     }
 }
 

@@ -72,7 +72,8 @@ pub use backup::BackupConfig;
 pub use bridge::{
     BridgeForward, BridgeServicesConfig, CheckedForward, CheckedService, DEFAULT_MODEL_SERVER,
     ForwardWhen, HUB_GATE_SERVICE, LimitedService, MAX_FOLLOWERS, MAX_SERVICE_NAME,
-    SHARED_MODEL_SERVICE, ServiceEntry, ShareModel, valid_service_name,
+    SHARED_MODEL_SERVICE, ServiceEntry, ShareModel, TALK_MODEL_SERVICE, TALK_MODEL_SOCKET,
+    TALK_SOCKET_SUFFIX, valid_service_name,
 };
 pub use budgets::{Budget, BudgetAction, BudgetPeriod, BudgetScope, BudgetsConfig};
 pub use charters::{AllowanceConfig, ChartersConfig, PaceTo};

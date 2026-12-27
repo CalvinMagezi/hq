@@ -93,6 +93,7 @@ fn what_was_shared_stays_in_the_saved_message_so_the_owner_sees_what_hq_was_give
         screen: ScreenShare::from_frame(None),
         shared: Some(shared(Some("Chrome"))),
         new_stream: false,
+        talk: None,
     };
     let saved = stored_text(&req);
     assert!(saved.contains("> a passage"));
@@ -118,6 +119,7 @@ fn passage(tid: &str, replace_from: Option<String>) -> ChatRequest {
         screen: None,
         shared: None,
         new_stream: false,
+        talk: None,
     }
 }
 

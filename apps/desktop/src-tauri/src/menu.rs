@@ -6,6 +6,7 @@ use crate::workspace::TERMINALS;
 use hq_desktop::Desktop;
 use hq_desktop::deskbar;
 use hq_desktop::menu::{Action, Route, find, name, route, sections};
+use hq_desktop::talk;
 use hq_desktop::terminals::menu as terminals;
 use hq_desktop::view_menu;
 use hq_desktop::workspace::View;
@@ -50,6 +51,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 deskbar::MENU_LABEL,
                 true,
                 Some(deskbar::MENU_ACCELERATOR),
+            )?,
+            &MenuItem::with_id(
+                app,
+                talk::MENU_ID,
+                hq_desktop::words::word("talk_title"),
+                true,
+                Some(talk::MENU_ACCELERATOR),
             )?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
@@ -214,6 +222,9 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
         tauri::async_runtime::spawn(crate::deskbar::toggle(app.clone()));
         return;
     }
+    if id == talk::MENU_ID {
+        return crate::talk_window::open(app);
+    }
     if id == terminals::SHOW_ID {
         show(app, View::Terminals);
         return;
@@ -276,9 +287,13 @@ fn bring_window(app: &AppHandle) {
 }
 
 /// Cmd W closes the pane while the terminals are showing, and the covering view otherwise. It is
-/// for the window with the keyboard: over the desk bar it puts the bar away, and with the window
+/// for the window with the keyboard: over the desk bar it puts the bar away, over the talk window it
+/// closes that one, and with the window
 /// minimized or closed it does nothing, rather than end a shell nobody is looking at.
 fn close(app: &AppHandle) {
+    if crate::talk_window::close_if_in_front(app) {
+        return;
+    }
     let in_front = app
         .get_window(crate::workspace::WINDOW)
         .is_some_and(|w| w.is_focused().unwrap_or(false));

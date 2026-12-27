@@ -47,4 +47,24 @@ class SpeechPageTest {
         assertEquals(1, kept)
         assertEquals(0, deleted)
     }
+
+    @Test fun hqsVoiceShowsWhatItTakesAndIsDeletedAloneAfterAYes() {
+        var voice = 0
+        val speech = mutableListOf<Boolean>()
+        rule.setContent { HqTheme { Page { SpeechSection(SettingsUi(speechBytes = 120_000_000L, talkVoiceBytes = 140_000_000L), SettingsActions(onAskDeleteSpeech = { speech += it }, onDeleteTalkVoice = { voice++ })) } } }
+        rule.onNodeWithText("HQ's voice").assertExists()
+        rule.onNodeWithText("Delete HQ's voice").performClick()
+        assertEquals(0, voice)
+        rule.onNodeWithText("Keep HQ's voice").performClick()
+        assertEquals(0, voice)
+        rule.onNodeWithText("Delete HQ's voice").performClick()
+        rule.onAllNodesWithText("Delete HQ's voice")[1].performClick()
+        assertEquals(1, voice)
+        assertEquals(emptyList<Boolean>(), speech)
+    }
+
+    @Test fun withoutHqsVoiceThePageSaysNothingOfIt() {
+        rule.setContent { HqTheme { Page { SpeechSection(SettingsUi(speechBytes = 120_000_000L), SettingsActions()) } } }
+        rule.onAllNodesWithText("HQ's voice", substring = true).assertCountEquals(0)
+    }
 }

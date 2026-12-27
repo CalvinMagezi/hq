@@ -29,6 +29,8 @@ pub(super) struct ChatRequest {
     pub(super) shared: Option<SharedShare>,
     /// Asks for a work stream when the main chat is busy (`super::stream`).
     pub(super) new_stream: bool,
+    /// Set when the message is a line of a live talk (`super::talk`).
+    pub(super) talk: Option<super::talk::TalkPart>,
 }
 
 /// The `screen` object of a chat frame, as the phone sent it.
@@ -202,6 +204,9 @@ pub(super) fn app_via(raw: Option<&str>) -> &'static str {
 /// The one source a chat message may carry: it marks a spoken question in every app (D7).
 pub(crate) const VOICE_SOURCE: &str = "voice";
 
+/// The meta key that ties a message in the main chat to the live talk it came from.
+pub(crate) const TALK_KEY: &str = "talk";
+
 pub(super) fn spoken_source(raw: Option<&str>) -> Option<&'static str> {
     (raw == Some(VOICE_SOURCE)).then_some(VOICE_SOURCE)
 }
@@ -215,6 +220,9 @@ pub(super) fn user_meta(req: &ChatRequest) -> Option<serde_json::Value> {
     }
     if let Some(place) = outside_mark(req) {
         meta.insert(hq_agent::fold::OUTSIDE_KEY.into(), json!(place));
+    }
+    if let Some(talk) = &req.talk {
+        meta.insert(TALK_KEY.into(), json!(talk.id));
     }
     if let Some(id) = hq_db::client_ids::usable(req.client_id.as_deref()) {
         meta.insert("client_id".into(), json!(id));
@@ -242,7 +250,8 @@ pub(super) fn stored_text(req: &ChatRequest) -> String {
 }
 
 /// The message as the owner typed it: the saved text without its attachment marker. `None` when it
-/// came through the share sheet, since the passage they shared is saved with it, or when it cannot
+/// came through the share sheet, since the passage they shared is saved with it, when it was said in
+/// a live talk, where a machine wrote the words down and nobody read them first, or when it cannot
 /// be read.
 pub(super) fn typed_text(
     db: &hq_db::Database,
@@ -257,5 +266,12 @@ pub(super) fn typed_text(
         .with_conn(|c| hq_db::chat::get_stored(c, thread_id, message_id))
         .ok()
         .flatten()?;
+    if saved
+        .meta
+        .as_ref()
+        .is_some_and(|m| m.get(TALK_KEY).is_some())
+    {
+        return None;
+    }
     Some(chat_uploads::strip_marker(&saved.message.content))
 }

@@ -503,6 +503,14 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     fun openSocket(ticket: String, listener: WebSocketListener): WebSocket =
         http.newWebSocket(Request.Builder().url("${base.replaceFirst("http", "ws")}/ws?ticket=$ticket").build(), listener)
 
+    /** A live talk run by HQ (`/api/talk/live`): words and presses go up, what to say and show comes down. Never sound. */
+    fun openTalk(listener: WebSocketListener): WebSocket = http.newWebSocket(authed("/api/talk/live").build(), listener)
+
+    /** Forgets the words of a talk. Its summary stays in the chat. */
+    suspend fun forgetTalk(id: String) {
+        send(authed("/api/talk/${java.net.URLEncoder.encode(id, "UTF-8")}").delete().build()) { }
+    }
+
     /** The server wants this header on requests that change a helper, setup or a credential; sending it on every request is harmless. */
     internal fun authed(path: String) = Request.Builder().url(base + path).header("Authorization", "Bearer ${bearerToken()}").header("X-HQ-Client", "android")
         .apply { AppLock.token?.let { header(AppLock.HEADER, it) } }
