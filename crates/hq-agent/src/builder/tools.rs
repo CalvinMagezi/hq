@@ -5,6 +5,7 @@ use hq_tool_api::traits::{self, Trait};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::provider;
 use hq_llm::provider::LlmProvider;
 use hq_tool_catalogue::{ChatTurn, FileState, ToolServices};
 
@@ -206,8 +207,10 @@ impl SessionBuilder {
             // The unified child-execution runtime, backed by the configured
             // external backends (when any) for backend-selection policy.
             // A pinned session's children stay on its backend instead of the chain's primary.
+            let unattended = provider::TurnKind::of(session_config, self.subagent_depth)
+                != provider::TurnKind::Live;
             let service_registry = (!self.pinned)
-                .then(|| crate::backend::BackendRegistry::from_config(&self.config).ok())
+                .then(|| crate::backend::BackendRegistry::for_turn(&self.config, unattended).ok())
                 .flatten()
                 .map(Arc::new);
             let agent_service = Arc::new(

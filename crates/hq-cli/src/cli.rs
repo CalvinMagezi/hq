@@ -419,6 +419,12 @@ pub(crate) enum Commands {
         cmd: commands::task::TaskCmd,
     },
 
+    /// Answer with your ChatGPT plan (Sign in with ChatGPT)
+    Chatgpt {
+        #[command(subcommand)]
+        cmd: commands::chatgpt::ChatgptCmd,
+    },
+
     /// Connect a GitHub Copilot seat (personal or organization)
     Copilot {
         /// Subcommand: signin (connect with a short code), signout, status, link (use the seat
@@ -673,7 +679,7 @@ pub(crate) enum Commands {
 
     /// Set up the Agent HQ Chrome extension
     Chrome {
-        /// Subcommand: install
+        /// Subcommand: install, profiles
         #[arg(default_value = "install")]
         sub: String,
         /// Chrome's NativeMessagingHosts folder (default: the per-user one for this system)

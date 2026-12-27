@@ -85,8 +85,14 @@ impl BackendRegistry {
     /// paired machine lends, [`HqConfig::backends_in_force`]) and the `github_copilot` harness
     /// settings.
     pub fn from_config(config: &HqConfig) -> Result<Self, BackendRegistryError> {
+        Self::for_turn(config, false)
+    }
+
+    /// [`from_config`](Self::from_config) for a turn that may be unattended: see
+    /// [`HqConfig::backends_for`].
+    pub fn for_turn(config: &HqConfig, unattended: bool) -> Result<Self, BackendRegistryError> {
         Self::from_parts(
-            &config.backends_in_force(),
+            &config.backends_for(unattended),
             &config.github_copilot,
             &ConfigCredentials::from_config(config),
         )

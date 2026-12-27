@@ -413,7 +413,7 @@ fn is_authorized_keys(path: &Path) -> bool {
         .is_some_and(|n| n.to_string_lossy().starts_with("authorized_keys"))
 }
 
-/// The HQ config, its backups, and `*.env` files beside it.
+/// The HQ config, its backups, `*.env` files and sign-in files beside it.
 fn hq_config_files() -> Vec<PathBuf> {
     let config = hq_core::config::HqConfig::config_read_path();
     let mut files = vec![config.clone(), hq_core::approval_key::key_path()];
@@ -427,7 +427,8 @@ fn hq_config_files() -> Vec<PathBuf> {
     for entry in entries.flatten() {
         let entry_name = entry.file_name().to_string_lossy().into_owned();
         let is_backup = entry_name.starts_with(&name);
-        if (is_backup || entry_name.ends_with(".env")) && entry.path().is_file() {
+        let is_secret = hq_core::config::holds_secrets_beside_config(&entry_name);
+        if (is_backup || is_secret) && entry.path().is_file() {
             files.push(entry.path());
         }
     }

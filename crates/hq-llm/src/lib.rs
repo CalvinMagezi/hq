@@ -3,6 +3,7 @@
 pub mod anthropic;
 pub mod backend_chain;
 pub mod budget;
+pub mod chatgpt;
 pub mod copilot;
 pub mod copilot_burn;
 pub mod copilot_catalog;

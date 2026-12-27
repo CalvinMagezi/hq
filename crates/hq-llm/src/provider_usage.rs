@@ -45,9 +45,10 @@ pub enum Adapter {
 pub fn adapter_for(kind: BackendKind, endpoint: Option<&str>, has_admin_key: bool) -> Adapter {
     let host = host_of(endpoint);
     match kind {
-        BackendKind::GithubCopilotApi | BackendKind::GithubCopilotCli | BackendKind::KimiCode => {
-            Adapter::Subscription
-        }
+        BackendKind::GithubCopilotApi
+        | BackendKind::GithubCopilotCli
+        | BackendKind::KimiCode
+        | BackendKind::ChatgptPlan => Adapter::Subscription,
         BackendKind::Openrouter => Adapter::OpenRouter,
         BackendKind::OpencodeGo => Adapter::OpencodeGo,
         BackendKind::AnthropicCompatible if host == "api.anthropic.com" && has_admin_key => {
