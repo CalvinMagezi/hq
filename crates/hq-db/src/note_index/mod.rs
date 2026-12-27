@@ -9,6 +9,7 @@
 //!
 //! Who wrote a note is not stored here (see `sql/182_note_index.sql`).
 
+mod answers;
 pub mod guesses;
 pub mod links;
 pub mod meta;

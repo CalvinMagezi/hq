@@ -435,6 +435,19 @@ pub fn get_tagged_note_paths(conn: &Connection, tag: &str) -> Result<Vec<String>
     Ok(paths)
 }
 
+/// The notes whose indexed text (title, body, tags) holds `text` as a phrase, for a caller to
+/// confirm by reading them. `None` until the note index has finished a first pass.
+pub fn paths_containing(conn: &Connection, text: &str) -> Result<Option<Vec<String>>> {
+    if !crate::note_index::is_complete(conn) {
+        return Ok(None);
+    }
+    let phrase = format!("\"{}\"", text.replace('"', "\"\""));
+    let mut stmt =
+        conn.prepare("SELECT path FROM notes_fts WHERE notes_fts MATCH ?1 ORDER BY path")?;
+    let rows = stmt.query_map([&phrase], |row| row.get(0))?;
+    Ok(Some(rows.collect::<rusqlite::Result<_>>()?))
+}
+
 #[cfg(test)]
 mod folder_tests {
     use super::*;
