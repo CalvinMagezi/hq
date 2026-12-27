@@ -14,6 +14,7 @@
   <string name="acting_stop_failed">Couldn\'t stop HQ. Use the Stop on its notification.</string>
   <string name="app_has_notifications">Has notifications</string>
   <string name="search_nothing">Nothing found</string>
+  <string name="apps_loading">Loading your apps…</string>
     <string name="search_apps">Apps</string>
   <string name="search_hq">HQ</string>
   <string name="search_copy_result">Tap to copy</string>

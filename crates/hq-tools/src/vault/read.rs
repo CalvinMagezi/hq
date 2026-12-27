@@ -1,6 +1,6 @@
 //! Vault read tools: notes, outlines, sections, context, listings, and batch reads.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use hq_vault::VaultClient;
 use serde_json::{Value, json};
@@ -65,18 +65,19 @@ impl HqTool for VaultReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read a vault note by relative path. A long note comes back a page at a time: while `more` is true, call again with start_line = `next_start_line`."
+        "Read a vault note by path. A long note comes in pages: while `more`, call again from `next_start_line`."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Relative path (e.g. Notebooks/Projects/foo.md)" },
-                "start_line": { "type": "integer", "description": "Optional 1-indexed start line" },
-                "end_line": { "type": "integer", "description": "Optional 1-indexed end line" },
+                "path": { "type": "string", "description": "e.g. Notebooks/Projects/foo.md" },
+                "start_line": { "type": "integer", "description": "1-indexed" },
+                "end_line": { "type": "integer", "description": "1-indexed" },
                 "include_frontmatter": { "type": "boolean", "description": "Include properties (default true)", "default": true },
-                "start_col": { "type": "integer", "description": "For a line longer than a page: `next_start_col`" }
+                "start_col": { "type": "integer", "description": "For a line longer than a page: `next_start_col`" },
+                "heading": { "type": "string", "description": "A search hit's section" }
             },
             "required": ["path"]
         })
@@ -101,6 +102,11 @@ impl HqTool for VaultReadTool {
             .map(|n| n as usize);
 
         validate_path_in_vault(self.vault.vault_path(), path)?;
+        let heading = args
+            .get("heading")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|h| !h.is_empty());
 
         let vault = self.vault.clone();
         let path_owned = path.to_string();
@@ -137,7 +143,29 @@ impl HqTool for VaultReadTool {
             .map(|n| n as usize)
             .unwrap_or(0);
 
-        // Which lines were asked for. With no range, the first page of a long note.
+        // Which lines were asked for. With no range, the first page of a long note. A line to
+        // start at wins over a heading, so paging on inside a section works.
+        let section = match heading {
+            Some(heading) => {
+                let outline = self.vault.extract_outline(&note.path)?;
+                let found = section_lines(&outline, heading, total_lines);
+                Some(found.with_context(|| {
+                    let titles: Vec<&str> = outline.iter().map(|h| h.title.as_str()).collect();
+                    format!(
+                        "no heading '{heading}' in this note. Its headings: {}",
+                        titles.join(", ")
+                    )
+                })?)
+            }
+            None => None,
+        };
+        let (start_line, end_line) = match section {
+            Some((s, e)) => (
+                Some(start_line.map_or(s, |from| from.max(s))),
+                Some(end_line.map_or(e, |to| to.min(e))),
+            ),
+            None => (start_line, end_line),
+        };
         let (from, upto, max_lines) = match (start_line, end_line) {
             (Some(s), Some(e)) if s >= 1 && e >= s => (s - 1, e.min(total_lines), usize::MAX),
             (Some(s), None) if s >= 1 => (s - 1, total_lines, usize::MAX),
@@ -194,6 +222,39 @@ impl HqTool for VaultReadTool {
         }
         Ok(out)
     }
+}
+
+/// The first and last line of the section called `heading`, the headings under it included.
+/// `heading` may be the path a search gives, `Outer > Inner`.
+fn section_lines(
+    outline: &[hq_vault::NoteHeading],
+    heading: &str,
+    total: usize,
+) -> Option<(usize, usize)> {
+    let asked: Vec<String> = heading
+        .split(" > ")
+        .map(|t| t.trim().trim_start_matches('#').trim().to_lowercase())
+        .collect();
+    let mut above: Vec<(usize, String)> = Vec::new();
+    for (at, h) in outline.iter().enumerate() {
+        above.retain(|(level, _)| *level < h.level);
+        above.push((h.level, h.title.to_lowercase()));
+        let titles: Vec<&String> = above.iter().map(|(_, t)| t).collect();
+        let matches = asked.len() <= titles.len()
+            && asked
+                .iter()
+                .rev()
+                .zip(titles.iter().rev())
+                .all(|(a, t)| a == *t);
+        if matches {
+            let end = outline[at + 1..]
+                .iter()
+                .find(|next| next.level <= h.level)
+                .map_or(total, |next| next.start_line - 1);
+            return Some((h.start_line, end));
+        }
+    }
+    None
 }
 
 /// One page of a note's lines.

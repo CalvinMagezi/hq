@@ -57,9 +57,9 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import java.io.File
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 /** A picture is read no larger than this: a longer side or more dots than a low-end phone can hold and draw. */
 private const val MAX_SIDE = 4096f
@@ -94,6 +94,7 @@ fun PicturePage(source: PictureSource, onBack: () -> Unit, onOpenOutside: (Attac
     val title = when (source) {
         is PictureSource.VaultFile -> source.file.name.substringBeforeLast('.')
         is PictureSource.Board -> source.note.substringAfterLast('/').removeSuffix(".md")
+        is PictureSource.OnPhone -> source.name.substringBeforeLast('.')
     }
     PageFrame(title, onBack, trailing = {
         if (source is PictureSource.VaultFile) IconAction(HqIcons.External, stringResource(R.string.picture_open_outside), iconSize = 24.dp) { onOpenOutside(source.file) }
@@ -107,6 +108,7 @@ fun PicturePage(source: PictureSource, onBack: () -> Unit, onOpenOutside: (Attac
                             when (source) {
                                 is PictureSource.VaultFile -> client.download(source.file.path, dest)
                                 is PictureSource.Board -> client.boardPicture(source.note, n, dest)
+                                is PictureSource.OnPhone -> File(source.path).copyTo(dest, overwrite = true)
                             }
                         }
                         value = if (picture == null) Loaded.Failed else Loaded.Got(picture)

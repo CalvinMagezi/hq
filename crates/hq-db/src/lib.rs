@@ -122,6 +122,7 @@ pub mod routines;
 pub mod rows;
 pub mod sandbox_grants;
 pub mod search;
+pub mod sections;
 pub mod self_tools;
 pub mod self_update_runs;
 pub mod session_briefs;

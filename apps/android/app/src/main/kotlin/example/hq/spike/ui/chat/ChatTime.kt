@@ -51,9 +51,9 @@ object ChatTime {
         }
     }
 
-    /** The time of day a message was saved, as 14:28; blank when the time is not known. */
+    /** The time of day a message was saved, as 14:28 or 2:28 PM; blank when the time is not known. */
     fun clock(at: String, zone: ZoneId = ZoneId.systemDefault()): String =
-        parse(at)?.atZone(zone)?.toLocalTime()?.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")).orEmpty()
+        parse(at)?.atZone(zone)?.toLocalTime()?.let(example.hq.spike.ui.shell.PhoneClock::time).orEmpty()
 
     /** hq writes `+00:00`, not `Z`; Instant.parse takes only `Z` before Android 14, so the offset form is read instead. */
     private fun parse(value: String): Instant? = example.hq.spike.data.Instants.parse(value)

@@ -87,6 +87,7 @@ pub mod model_control;
 pub mod my_tool;
 pub mod night;
 pub mod night_tests;
+mod note_hints;
 pub mod note_index;
 pub mod notify;
 pub mod owner_attestation;

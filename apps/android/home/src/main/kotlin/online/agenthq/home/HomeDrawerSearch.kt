@@ -96,6 +96,8 @@ internal fun AppDrawer(
     used: List<String>,
     close: () -> Unit,
     launch: (LaunchableApp) -> Unit,
+    /** The whole app list is still being read, and [apps] holds at most the dock's. */
+    loading: Boolean = false,
 ) {
     val field = remember { TextFieldState() }
     val query = field.text.toString()
@@ -159,12 +161,15 @@ internal fun AppDrawer(
             HomeButton(stringResource(R.string.close_all_apps), dismiss)
         }
         if (query.isBlank()) {
-            if (style == HomeStyle.Minimal) AlphabeticalApps(apps, reduceMotion, launchMatch)
-            else AppDrawerGrid(apps, arrangement, dismiss, launch)
+            if (style == HomeStyle.Minimal) AlphabeticalApps(apps, reduceMotion, launchMatch, loading = loading)
+            else {
+                if (loading) SearchHeading(stringResource(R.string.apps_loading))
+                AppDrawerGrid(apps, arrangement, dismiss, launch)
+            }
         } else {
             DrawerSearchResults(
                 query, matches, found, ask, reduceMotion, launchMatch, openRow, openNote, openEvent, askHq,
-                QuickRows(quick, screens, runQuick, openScreen),
+                QuickRows(quick, screens, runQuick, openScreen), loading,
             )
         }
     }
@@ -198,6 +203,7 @@ private fun DrawerSearchResults(
     openEvent: () -> Unit,
     askHq: (String) -> Unit,
     quick: QuickRows,
+    loading: Boolean,
 ) {
     val context = LocalContext.current
     val list = remember { LazyListState() }
@@ -209,7 +215,7 @@ private fun DrawerSearchResults(
         flingBehavior = if (reduceMotion) NoScrollFling else ScrollableDefaults.flingBehavior(),
     ) {
         // With HQ installed the last row always offers to ask it; without, say so rather than show a blank screen.
-        val nothing = quick.action == null && apps.isEmpty() && quick.screens.isEmpty() && ask == null &&
+        val nothing = !loading && quick.action == null && apps.isEmpty() && quick.screens.isEmpty() && ask == null &&
             found.rows.isEmpty() && found.notes.isEmpty() && found.events.isEmpty()
         if (nothing) item { SearchHeading(stringResource(R.string.search_nothing)) }
         quick.action?.let { action ->
@@ -229,6 +235,8 @@ private fun DrawerSearchResults(
             item { SearchHeading(stringResource(R.string.search_apps)) }
             appRows(apps, launch)
         }
+        // More apps may yet match, so their absence is not said before the list is in.
+        if (loading) item { SearchHeading(stringResource(R.string.apps_loading)) }
         if (quick.screens.isNotEmpty()) {
             item { SearchHeading(stringResource(R.string.search_settings)) }
             items(quick.screens) { screen -> SearchRow(stringResource(screen.label)) { quick.open(screen) } }

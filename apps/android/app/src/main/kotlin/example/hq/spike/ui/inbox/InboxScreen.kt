@@ -1,5 +1,8 @@
 package example.hq.spike.ui.inbox
 
+import example.hq.spike.ui.chat.blocks.LocalShowPicture
+import example.hq.spike.ui.chat.blocks.PictureSource
+import example.hq.spike.ui.chat.blocks.Pictures
 import example.hq.spike.ui.shell.AttentionKind
 import example.hq.spike.ui.shell.AttentionOrInline
 import example.hq.spike.ui.shell.SnackbarRow
@@ -363,7 +366,9 @@ internal fun NeedCard(
     val waiting = card.kind == CardKind.HelperAsks
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, if (waiting) Mts.Amber else Mts.Hairline, shape)
-            .clickable(role = Role.Button, onClickLabel = "Details") { actions.onDetails(card) }.padding(16.dp),
+            .clickable(role = Role.Button, onClickLabel = "Details") { actions.onDetails(card) }
+            // The Details link is a 48 dp target with its own room around the word, so the card adds little under it.
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (card.kind == CardKind.Approval && card.canAllow) 4.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -587,11 +592,24 @@ private fun ReminderAnswerRow(card: InboxCard, sending: Boolean, offline: Boolea
     }
 }
 
+/** What a tap on an item's file does. A picture opens full screen here and counts as read; any other file goes to the app that reads it. */
+@Composable
+internal fun openItemFile(card: InboxCard, actions: InboxActions): () -> Unit {
+    val show = LocalShowPicture.current
+    return {
+        val path = card.file
+        if (path != null && Pictures.isPicture(path)) {
+            show(PictureSource.VaultFile(Pictures.at(path)))
+            actions.onRead(card)
+        } else actions.onOpenFile(card)
+    }
+}
+
 /** Opens the file an item hands over. The file is fetched in the app; its name is on this button only, never in a push. */
 @Composable
 private fun FileButton(name: String, card: InboxCard, actions: InboxActions) {
     val label = stringResource(R.string.chat_file_chip_open) + " · " + name
-    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = { actions.onOpenFile(card) }), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = openItemFile(card, actions)), contentAlignment = Alignment.CenterStart) {
         Text(label, style = HqType.BodySmBold, color = Mts.BrandBlue)
     }
 }
