@@ -42,9 +42,11 @@ struct Away {
 impl Away {
     /// A project folder that is a git checkout of `acme/app` on `branch`.
     fn new(branch: &str) -> Self {
+        // In temp, not in the checkout: a checkout under `~/Developer` is a work folder, where a
+        // build runs with no card, and these tests need folders that are not one.
         let dir = tempfile::Builder::new()
             .prefix("hq-walk-away")
-            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .tempdir()
             .unwrap();
         let root = dir.path().canonicalize().unwrap().join("app");
         std::fs::create_dir_all(root.join(".git")).unwrap();

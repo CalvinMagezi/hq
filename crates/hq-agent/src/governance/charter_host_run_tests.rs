@@ -40,9 +40,11 @@ struct Chat {
 
 impl Chat {
     fn new() -> Self {
+        // In temp, not in the checkout: a checkout under `~/Developer` is a work folder, where a
+        // build runs with no card, and these tests need folders that are not one.
         let dir = tempfile::Builder::new()
             .prefix("hq-charter-host")
-            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .tempdir()
             .unwrap();
         let base = dir.path().canonicalize().unwrap();
         let root = base.join("app");
