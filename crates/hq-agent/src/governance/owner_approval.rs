@@ -171,6 +171,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::phone_adb::TOOL {
         return hq_tools::phone_adb::changes_phone(args);
     }
+    if tool == hq_tools::phone_hotspot::TOOL {
+        return hq_tools::phone_hotspot::switches(args);
+    }
     if tool == hq_tools::browser::TOOL {
         return hq_tools::browser::needs_owner_card(args);
     }

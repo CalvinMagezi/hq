@@ -8,6 +8,7 @@
 # test_browser files its own owner card before a run starts, for one tester, computer, app, list of addresses and login; nothing else it does leaves that run, and the computer keeps one tester's runs from another's (`hq_tools::e2e::outside`).
 # config_edit, helper_setup, host_clean (apply), host_fix (everything but look), host_undo (undo), host_update (apply), desktop_mod (put), e2e (start), vault_export and the office tool ask for some arguments;
 # phone_adb asks for start, install and uninstall, and for every step but looking and stopping once the chat has read outside text; each step inside an owner-opened session is bounded by `phone_allow.rs`.
+# phone_hotspot asks for on and off; status only reads a few numbers from a phone whose owner listed this HQ.
 # device_apps only reads app names: it drops a request file the phone's app answers, deletes the reply once read, and another agent's ask raises an owner card each time, so nothing it does needs a second yes.
 # harness_session_send and _publish ask once the chat has read outside text.
 # sandbox_request is itself the gate: it approves under the owner's profile, asks the owner, or refuses.
@@ -93,6 +94,7 @@ office_file
 office_open
 office_part
 phone_adb
+phone_hotspot
 pr_watch
 remind_cancel
 remind_create

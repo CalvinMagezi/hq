@@ -308,6 +308,7 @@ public class HubService extends Service {
             example.hq.spike.watches.Watches.start(getApplicationContext());
             // Does nothing until the owner has turned it on (Permissions and privacy, Power cuts).
             example.hq.spike.hotspot.PowerCutHotspot.INSTANCE.start(getApplicationContext());
+            new Thread(() -> example.hq.spike.hotspot.HotspotAsk.watch(getApplicationContext(), () -> gen == generation.get()), "hotspot-ask").start();
         }
         registerLockReceiver();
         // Does nothing until the owner has turned paired devices on (the pairing screen).
@@ -611,6 +612,7 @@ public class HubService extends Service {
         example.hq.spike.WorkWake.poke();
         example.hq.spike.bridge.DeviceFactsWatch.wake();
         example.hq.spike.bridge.DeviceAppsWatch.wake();
+        example.hq.spike.hotspot.HotspotAsk.wake();
         example.hq.spike.watches.Watches.stop();
         if (lockReceiver != null) {
             unregisterReceiver(lockReceiver);

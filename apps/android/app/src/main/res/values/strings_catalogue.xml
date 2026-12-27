@@ -6628,6 +6628,7 @@
     <string name="powercut_channel">Power cuts</string>
     <string name="powercut_note_on_title">Home Wi-Fi is gone</string>
     <string name="powercut_note_on_body">The hotspot is on, using mobile data.</string>
+    <string name="powercut_note_asked">The hotspot is on because you asked HQ for it.</string>
     <string name="powercut_note_turn_off">Turn off</string>
     <string name="powercut_note_back_title">Home Wi-Fi is back</string>
     <string name="powercut_note_back">The hotspot is off.</string>

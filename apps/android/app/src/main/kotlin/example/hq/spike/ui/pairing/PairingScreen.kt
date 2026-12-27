@@ -70,6 +70,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import example.hq.spike.R
+import example.hq.spike.hotspot.PowerCutHotspot
 import example.hq.spike.ui.shell.ConfirmCopy
 import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.bridge.BridgePeer
@@ -465,6 +466,7 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
     val allowed = peer.id.lowercase() in bridge.followers
     val seen = peer.id.lowercase() in bridge.factsPeers
     val seesApps = peer.id.lowercase() in bridge.appsPeers
+    val switches = peer.id.lowercase() in bridge.hotspotPeers
     Column(Modifier.fillMaxWidth().testTag("peer-$tag")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
@@ -497,6 +499,12 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
             Text(if (seesApps) PairingWords.APPS_ALLOWED_STOP else PairingWords.APPS_ALLOW, color = Mts.Ink, style = HqType.BodySmBold)
         }
         if (seesApps) Body(PairingWords.APPS_ALLOWED_LINE, Modifier.testTag("apps-allowed-line-$tag"))
+        if (PowerCutHotspot.supported()) {
+            TextButton(onClick = { vm.letItSwitchHotspot(peer, !switches) }, modifier = Modifier.testTag("hotspot-allow-$tag")) {
+                Text(if (switches) PairingWords.HOTSPOT_ALLOWED_STOP else PairingWords.HOTSPOT_ALLOW, color = Mts.Ink, style = HqType.BodySmBold)
+            }
+            if (switches) Body(PairingWords.HOTSPOT_ALLOWED_LINE, Modifier.testTag("hotspot-allowed-line-$tag"))
+        }
         if (shown) {
             bridge.advice?.let { Body(it.text, Modifier.testTag("advice-$tag")) }
             val context = LocalContext.current

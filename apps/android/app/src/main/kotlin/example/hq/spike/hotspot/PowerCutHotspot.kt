@@ -60,6 +60,9 @@ internal object PowerCutHotspot {
 
     enum class Trial { Worked, AlreadyOn, Refused, LeftOn }
 
+    /** How often an ask from HQ waits for a switch already under way before it gives up. */
+    private const val BUSY_TRIES = 8
+
     private val thread by lazy { HandlerThread("power-cut").apply { start() } }
     private val handler by lazy { Handler(thread.looper) }
 
@@ -183,10 +186,8 @@ internal object PowerCutHotspot {
         // Without the callback nothing is known about Wi-Fi, and unknown must never read as gone.
         if (on && callback == null) return watch(context)
         val home = prefs(context).getString("home", null)
-        val online = networks.values.any { it.online }
-        val joined = online || networks.isNotEmpty()
         val atHome = networks.values.mapNotNull { it.mark }.let { marks -> if (marks.isEmpty()) memory.atHome else home != null && home in marks }
-        val sight = sight(context, if (online) HotspotRules.Wifi.Online else if (joined) HotspotRules.Wifi.Joined else HotspotRules.Wifi.None)
+        val sight = sight(context, wifiNow())
         val step = HotspotRules.step(memory.copy(atHome = atHome), sight, on)
         write(context, step.memory)
         val used = HotspotRules.used(memory, sight.mobileBytes)
@@ -229,6 +230,12 @@ internal object PowerCutHotspot {
         if (!on && step.act == HotspotRules.Act.Nothing) unwatch(context)
     }
 
+    private fun wifiNow(): HotspotRules.Wifi = when {
+        networks.values.any { it.online } -> HotspotRules.Wifi.Online
+        networks.isNotEmpty() -> HotspotRules.Wifi.Joined
+        else -> HotspotRules.Wifi.None
+    }
+
     private fun stopped(context: Context, why: HotspotRules.Why, usedBytes: Long?) {
         when (why) {
             HotspotRules.Why.WifiBack -> note(
@@ -261,6 +268,65 @@ internal object PowerCutHotspot {
                 if (down) notices(context)?.cancel(NOTE_ID)
                 else note(context, R.string.powercut_channel, context.getString(R.string.powercut_note_stuck))
             }
+        }
+    }
+
+    /** The owner's ask from HQ, `on`, `off` or `status` (docs/POWER_CUTS.md). [done] runs once, on the look thread. */
+    fun ask(c: Context, verb: String, done: (HotspotAsk.Answer) -> Unit) {
+        val context = c.applicationContext
+        app = context
+        hold(context, SWITCH_WAIT_MS + BUSY_TRIES * SETTLE_EVENTS_MS)
+        handler.post { answer(context, verb, BUSY_TRIES, done) }
+    }
+
+    private fun answer(context: Context, verb: String, tries: Int, done: (HotspotAsk.Answer) -> Unit) {
+        fun tell(why: String? = null) {
+            val sight = sight(context, wifiNow())
+            done(
+                HotspotAsk.Answer(
+                    why = why,
+                    hotspot = sight.hotspotOn,
+                    automatic = enabled(context),
+                    battery = sight.batteryPercent,
+                    charging = sight.charging,
+                    wifi = if (callback == null) null else sight.wifi,
+                    usedBytes = HotspotRules.used(read(context), sight.mobileBytes),
+                ),
+            )
+        }
+        if (!supported()) return tell("unsupported")
+        if (verb == HotspotAsk.STATUS) return tell()
+        if (!allowed(context)) return tell("not_allowed")
+        if (busy) {
+            if (tries <= 0) return tell("busy")
+            handler.postDelayed({ answer(context, verb, tries - 1, done) }, SETTLE_EVENTS_MS)
+            return
+        }
+        busy = true
+        fun end(why: String? = null) {
+            busy = false
+            tell(why)
+            if (enabled(context)) lookSoon(context, SETTLE_EVENTS_MS)
+        }
+        if (verb == HotspotAsk.OFF) {
+            write(context, HotspotRules.ownerStopped(read(context)))
+            turnOff(context) { down ->
+                if (down) notices(context)?.cancel(NOTE_ID)
+                end(if (down) null else "failed")
+            }
+            return
+        }
+        val on = enabled(context)
+        if (on && callback == null) watch(context)
+        val sight = sight(context, wifiNow())
+        if (!sight.hotspotOn && HotspotRules.tooLow(sight)) return end("battery")
+        val step = HotspotRules.asked(read(context), sight, on)
+        write(context, step.memory)
+        if (step.act != HotspotRules.Act.Start) return end()
+        turnOn(context) { up ->
+            if (up) note(context, R.string.powercut_note_on_title, context.getString(R.string.powercut_note_asked), stop = true)
+            else write(context, HotspotRules.startFailed(read(context), System.currentTimeMillis()))
+            end(if (up) null else "failed")
         }
     }
 
@@ -457,6 +523,7 @@ internal object PowerCutHotspot {
             lookUntil = time("lookUntil"),
             lookAt = p.getLong("lookAt", 0),
             startBytes = time("startBytes"),
+            heldUntil = time("heldUntil"),
         )
     }
 
@@ -471,6 +538,7 @@ internal object PowerCutHotspot {
             .putLong("lookUntil", m.lookUntil ?: -1)
             .putLong("lookAt", m.lookAt)
             .putLong("startBytes", m.startBytes ?: -1)
+            .putLong("heldUntil", m.heldUntil ?: -1)
             .apply()
     }
 }

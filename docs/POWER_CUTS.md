@@ -28,6 +28,24 @@ the switch there.
    connected.
 6. Let AgentHQ run in the background ([When HQ stops in the background](KEEP_RUNNING.md)).
 
+## Ask HQ for it from away
+
+With the phone at home paired to the phone that holds your HQ, you can tell HQ "turn on the hotspot on the
+home phone", "turn it off" or "how is the hotspot". Turning it on or off shows you one card to approve.
+Only your own chat can ask: helpers and connected apps cannot.
+
+On the phone at home, open **Pair a device** and, under the phone that holds your HQ, tap **Let it switch
+the hotspot on this phone**. It needs **Modify system settings** (step 3 above), but not the automatic
+switch.
+
+- Asked for while home Wi-Fi is up, the hotspot stays for two hours, then follows the rules below again.
+- Turning it on works after **Turn off** and after the 3 GB stop, which starts a new 3 GB. A battery at 15%
+  still refuses.
+- With the automatic switch off, a hotspot you asked for stays on until you ask for it to go, and no data or
+  battery stop applies.
+- The phone needs signal. If Android turns Wi-Fi off when the hotspot starts, the answer can be lost: ask how
+  the hotspot is a minute later.
+
 ## Set up each computer, once
 
 1. With the phone's hotspot on, join it from the computer and keep **Auto-Join** on.

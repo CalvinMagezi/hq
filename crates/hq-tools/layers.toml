@@ -114,6 +114,7 @@ credential_move = 15
 host_fix = 15
 host_undo = 15
 phone_adb = 15
+phone_hotspot = 15
 desktop_mod = 15
 job_card = 15
 work_pass = 15

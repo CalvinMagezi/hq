@@ -5,7 +5,8 @@ package example.hq.spike.hotspot
  * what to do and when to look again come out, so every case is tested without a phone.
  *
  * The rules, in short: home Wi-Fi gone for [GRACE_MS] turns the hotspot on; a Wi-Fi with working internet for
- * [SETTLE_MS] turns it off again. Only a hotspot these rules turned on is ever turned off by them.
+ * [SETTLE_MS] turns it off again. Only a hotspot these rules turned on is ever turned off by them. The owner can also
+ * ask HQ for it from away ([asked]).
  */
 internal object HotspotRules {
     /** Long enough for a router restarting to come back. */
@@ -23,6 +24,9 @@ internal object HotspotRules {
 
     /** After Android refused, or something else turned the hotspot off (its own no-devices timer), try again this much later. */
     const val RETRY_MS = 15 * 60_000L
+
+    /** Asked for while Wi-Fi was up, the hotspot stays this long before the rules would take it down again. */
+    const val HOLD_MS = 2 * 60 * 60_000L
 
     /** Mobile data one power cut may use before the hotspot goes off. */
     const val DATA_LIMIT_BYTES = 3L * 1024 * 1024 * 1024
@@ -63,6 +67,8 @@ internal object HotspotRules {
         val lookAt: Long = 0,
         /** [Sight.mobileBytes] when this cut's first hotspot started. */
         val startBytes: Long? = null,
+        /** The owner asked for the hotspot while Wi-Fi was up: keep it until then. */
+        val heldUntil: Long? = null,
     )
 
     sealed class Act {
@@ -90,15 +96,37 @@ internal object HotspotRules {
     }
 
     /** The owner pressed Turn off: stay off until a working Wi-Fi is seen. */
-    fun ownerStopped(m: Memory): Memory = m.copy(ours = false, blocked = Block.Owner, lookUntil = null)
+    fun ownerStopped(m: Memory): Memory = m.copy(ours = false, blocked = Block.Owner, lookUntil = null, heldUntil = null)
 
     /** Android would not start it: try again later, not at once. */
-    fun startFailed(m: Memory, now: Long): Memory = m.copy(ours = false, lookUntil = null, retryAt = now + RETRY_MS)
+    fun startFailed(m: Memory, now: Long): Memory = m.copy(ours = false, lookUntil = null, retryAt = now + RETRY_MS, heldUntil = null)
+
+    /** A phone that is nearly flat does not start a hotspot, whoever asks. */
+    fun tooLow(s: Sight): Boolean = lowBattery(s)
+
+    /**
+     * The owner asked HQ to turn the hotspot on. That beats an earlier Turn off and a spent data limit. With the automatic
+     * switch off, the hotspot is left alone until the owner asks for it to go.
+     */
+    fun asked(m: Memory, s: Sight, enabled: Boolean): Step {
+        // The owner's own hotspot, already up, stays theirs.
+        if (s.hotspotOn && !m.ours) return Step(m)
+        if (!s.hotspotOn && tooLow(s)) return Step(m)
+        if (!enabled) return Step(Memory(atHome = m.atHome), if (s.hotspotOn) Act.Nothing else Act.Start)
+        val held = if (s.wifi == Wifi.None) m.heldUntil else s.now + HOLD_MS
+        if (s.hotspotOn) return Step(m.copy(heldUntil = held), nextAt = s.now + CHECK_MS)
+        // A data limit that was reached starts again from here: this ask is the owner's leave to use more.
+        val spent = m.blocked == Block.DataLimit
+        val from = m.copy(blocked = null, retryAt = 0, lookUntil = null, lookAt = s.now + LOOK_EVERY_MS, heldUntil = held, startBytes = if (spent) null else m.startBytes)
+        return start(from, s)
+    }
 
     private fun online(m: Memory, s: Sight): Step {
         val since = m.onlineSince ?: s.now
         // A hotspot that is already off (a look) is nothing of ours any more: a Wi-Fi that drops again gets the grace time.
         val seen = m.copy(goneSince = null, onlineSince = since, lookUntil = null, ours = m.ours && s.hotspotOn)
+        val held = seen.heldUntil
+        if (seen.ours && held != null && s.now < held) return overLimit(seen, s) ?: Step(seen, nextAt = minOf(held, s.now + CHECK_MS))
         if (s.now - since < SETTLE_MS) return Step(seen, nextAt = since + SETTLE_MS)
         val act = if (m.ours && s.hotspotOn) Act.Stop(Why.WifiBack) else Act.Nothing
         return Step(Memory(atHome = m.atHome, onlineSince = since), act)
@@ -123,11 +151,13 @@ internal object HotspotRules {
         // The owner's own hotspot is left alone.
         if (!m.ours) return Step(m.copy(lookUntil = null))
         overLimit(m, s)?.let { return it }
-        if (!s.wifiRadioOn && s.now >= m.lookAt) {
+        // Asked for by the owner: not dropped to look for Wi-Fi until the hold is over.
+        val lookFrom = maxOf(m.lookAt, m.heldUntil ?: 0)
+        if (!s.wifiRadioOn && s.now >= lookFrom) {
             return Step(m.copy(lookUntil = s.now + LOOK_MS, lookAt = s.now + LOOK_EVERY_MS), Act.Stop(Why.Look), s.now + LOOK_MS)
         }
         val check = s.now + CHECK_MS
-        val next = if (s.wifiRadioOn) check else minOf(check, m.lookAt)
+        val next = if (s.wifiRadioOn) check else minOf(check, lookFrom)
         return Step(m.copy(lookUntil = null), nextAt = next)
     }
 
@@ -137,7 +167,7 @@ internal object HotspotRules {
             return start(m.copy(lookUntil = null), s)
         }
         // It was ours and it is off without us asking: Android's own timer, or the owner.
-        if (m.ours) return Step(m.copy(ours = false, retryAt = s.now + RETRY_MS), nextAt = s.now + RETRY_MS)
+        if (m.ours) return Step(m.copy(ours = false, retryAt = s.now + RETRY_MS, heldUntil = null), nextAt = s.now + RETRY_MS)
         val blocked = m.blocked.takeUnless { it == Block.Battery && s.charging }
         if (!m.atHome || blocked != null) return Step(m.copy(blocked = blocked))
         val due = maxOf(since + GRACE_MS, m.retryAt)
@@ -162,6 +192,6 @@ internal object HotspotRules {
             else -> return null
         }
         val block = if (why == Why.Battery) Block.Battery else Block.DataLimit
-        return Step(m.copy(ours = false, blocked = block, lookUntil = null), Act.Stop(why))
+        return Step(m.copy(ours = false, blocked = block, lookUntil = null, heldUntil = null), Act.Stop(why))
     }
 }
