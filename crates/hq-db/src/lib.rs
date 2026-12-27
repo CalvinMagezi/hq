@@ -52,6 +52,7 @@ pub mod intake;
 pub mod lane_health;
 pub mod machine_grants;
 pub mod machines;
+pub mod night_tests;
 pub mod restore_points;
 pub mod secret_scrub;
 pub mod self_watch;
