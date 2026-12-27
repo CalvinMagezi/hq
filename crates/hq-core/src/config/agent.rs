@@ -88,6 +88,11 @@ pub struct DaemonConfig {
     #[serde(default = "default_true")]
     pub scorecard: bool,
 
+    /// A weekly run of the vault score (`hq vault score`), only where a question sheet is kept
+    /// under `Exports/Vault-Score/`, and on a phone only while it charges and is not hot.
+    #[serde(default = "default_true")]
+    pub vault_score: bool,
+
     /// A weekly inbox item when there is no backup or the newest one is more than two days old.
     /// Looks at the backup folder only; says nothing while a recent backup exists.
     #[serde(default = "default_true")]
@@ -188,6 +193,7 @@ impl Default for DaemonConfig {
             tool_failure_digest: true,
             adoption_digest: true,
             scorecard: true,
+            vault_score: true,
             backup_digest: true,
             finance_nudge: true,
             helper_setup_offer: true,
