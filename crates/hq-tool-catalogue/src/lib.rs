@@ -22,6 +22,10 @@ mod keeper;
 mod services;
 
 pub use chat::run_origin;
+
+/// The one tool outside the `remote_mcp` category that is built by its group. A server whose
+/// connected tools change adds and drops it with them.
+pub const WITH_THE_CONNECTED: &str = hq_tools::connected_work::sent::TOOL;
 pub use services::{ChatTurn, FileState, SecretIntake, Surface, ToolServices};
 
 use hq_tool_api::registry::HqTool;

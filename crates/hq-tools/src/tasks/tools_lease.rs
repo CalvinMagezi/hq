@@ -53,9 +53,16 @@ fn own_queue_names(args: &Value) -> Option<(String, String)> {
     if !is_outside_agent(args) {
         return None;
     }
-    let proved = match crate::harness_session::connector_label(args) {
-        Some(label) => crate::harness_session::connector_actor(label),
-        None => proved_actor(args)?,
+    let proved = proved_actor(args)?;
+    // An agent key carries a label too, and keeps its own id: only a grant's id names nobody.
+    let proved = match (
+        hq_db::actors::kind_of(&proved),
+        crate::harness_session::connector_label(args),
+    ) {
+        (Some(hq_db::actors::Kind::Grant), Some(label)) => {
+            crate::harness_session::connector_actor(label)
+        }
+        _ => proved,
     };
     let short = t::name_forms(&proved).pop()?;
     Some((proved, short))

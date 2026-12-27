@@ -702,7 +702,7 @@ mod tests {
 
         let mut config = server_at(server.uri());
         config.name = "hinted".into();
-        let pair = create_remote_mcp_tools(&[config], RemoteMcpAsk::Writes, None);
+        let pair = create_remote_mcp_tools(&[config], RemoteMcpAsk::Writes, None, None);
         // Nothing listed yet, so nothing is turned down.
         let call = json!({"tool": "send_mail"});
         assert_eq!(pair[1].validate(&call).await, ValidationResult::ok());
