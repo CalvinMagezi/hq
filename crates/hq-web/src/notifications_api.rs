@@ -339,6 +339,10 @@ pub(crate) struct NotificationActionRequest {
     /// `lock_guard` lets a locked phone allow. Absent for every other answer.
     #[serde(default)]
     pub(crate) from: Option<String>,
+    /// With `reject`: what the owner tells whoever asked. A connected app that raised the request
+    /// reads it (`hq_db::connector_requests`).
+    #[serde(default)]
+    pub(crate) note: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1062,6 +1066,17 @@ pub(crate) async fn notification_action_handler(
     // An item that points at a brief handles the brief too, so the card and the inbox agree.
     crate::briefs_api::before_answer(&state, val_id, &body.action).await;
     use hq_db::value_items::Answered;
+    // Before the answer, so a caller waiting on it never reads the no without its words.
+    if engagement != ENGAGEMENT_APPROVED
+        && let Some(note) = body.note.as_deref()
+        && let Err(e) = hq_db::connector_requests::set_owner_note(&state.db, val_id, note)
+    {
+        warn!(id = %id, error = %e, "keeping the note with a no failed");
+        return ApiError::internal(format!(
+            "Your no was not recorded, because your note could not be saved: {e}. Try again."
+        ))
+        .into_response();
+    }
     let answer = record_action(&state.db, val_id, engagement);
     // A repeat of an answer already given must not count as another approval.
     let first_answer = matches!(answer, Ok(Answered::Recorded));
