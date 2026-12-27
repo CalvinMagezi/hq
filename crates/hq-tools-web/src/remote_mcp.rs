@@ -208,7 +208,14 @@ impl RemoteMcpClient {
         args: Value,
         asked: Option<hq_lockbox::Opened>,
     ) -> Result<Value> {
-        let result = self.run(Work::Call(tool, &args), asked).await?;
+        let hint = || {
+            wire::not_listed(&self.server.name, &self.server.url, tool)
+                .map_or_else(String::new, |h| format!("\n{h}"))
+        };
+        let result = self
+            .run(Work::Call(tool, &args), asked)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}{}", hint()))?;
         if result["resultType"] == "input_required" {
             anyhow::bail!(
                 "{} did not do it: it wants an answer from a person first, which HQ cannot pass on. \
@@ -234,7 +241,11 @@ impl RemoteMcpClient {
             obj.insert("image".to_string(), img);
         }
         if result["isError"].as_bool().unwrap_or(false) {
-            anyhow::bail!("{} tool {tool} returned an error: {out}", self.server.name);
+            anyhow::bail!(
+                "{} tool {tool} returned an error: {out}{}",
+                self.server.name,
+                hint()
+            );
         }
         Ok(out)
     }
@@ -689,6 +700,45 @@ mod tests {
         assert!(!asks_owner(RemoteMcpCaller::Agent, "listed_call", &read));
         assert!(asks_owner(RemoteMcpCaller::Agent, "listed_call", &change));
         assert!(asks_owner(RemoteMcpCaller::Connector, "listed_call", &read));
+    }
+
+    /// A server that runs its tools through one of its own: the error says so, only where it helps.
+    #[tokio::test]
+    async fn a_tool_the_server_does_not_list_is_answered_with_what_it_lists() {
+        use wiremock::matchers::{body_partial_json, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        for (asked, result) in [
+            (
+                "tools/list",
+                json!({"tools": [{"name": "find_tool"}, {"name": "run_tool"}]}),
+            ),
+            (
+                "tools/call",
+                json!({"isError": true, "content": [{"type": "text", "text": "Tool not found"}]}),
+            ),
+        ] {
+            let reply = json!({"jsonrpc": "2.0", "id": 1, "result": result});
+            Mock::given(method("POST"))
+                .and(body_partial_json(json!({"method": asked})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+                .mount(&server)
+                .await;
+        }
+        let mut wrapped = server_at(server.uri());
+        wrapped.name = "wrapped".into();
+        let tools = create_remote_mcp_tools(&[wrapped], RemoteMcpAsk::Writes, None);
+        let call = tools.iter().find(|t| t.name() == "wrapped_call").unwrap();
+        let said = async |tool: &str| {
+            let done = call.execute(json!({"tool": tool, "args": {}})).await;
+            done.unwrap_err().to_string()
+        };
+        let direct = said("send_note").await;
+        assert!(direct.contains("Tool not found"), "{direct}");
+        assert!(direct.contains("find_tool, run_tool."), "{direct}");
+        assert!(direct.contains("wrapped_discover"), "{direct}");
+        let listed = said("run_tool").await;
+        assert!(!listed.contains("It lists"), "{listed}");
     }
 
     /// Asked before anything is sent, and told how far the call goes.
