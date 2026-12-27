@@ -37,6 +37,7 @@ mod unmoved;
 mod wait;
 mod watch;
 pub use outside::OutsideScreenTool;
+pub(crate) use outside::{name_of, one_line};
 pub use watch::{Watched, on_change, watching};
 
 pub const TOOL: &str = "computer_screen";

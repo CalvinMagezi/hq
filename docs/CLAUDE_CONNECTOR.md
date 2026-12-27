@@ -201,6 +201,9 @@ On top of the scope:
 - **Coding sessions are not gated**, so Claude can drive agents for you, but only in the host's
   HQ folder, `handoff_cwd_allow` folders and folders you approved when it asked, only the sessions it started (yours stay yours: it cannot drive them, list them, read their status or have a session it starts observe them), and
   every one it starts sends you a notice with what it was told and which sessions it observes.
+- **Running commands takes a work pass** (`work_pass`): one card for one computer, one folder
+  and up to 8 hours, then Claude builds and tests there in the strict helper sandbox without
+  asking per command. Only a full ("Everything") connection has it: `docs/security/WORK_PASS.md`.
 - **Provenance.** Tasks Claude writes are attributed to `mcp:connector/<connection name>`.
 - **Limits and records.** 120 calls a minute per connection. Every call is logged (tool, outcome
   and a hash of its arguments, never the arguments) for 30 days: Settings shows the newest, and

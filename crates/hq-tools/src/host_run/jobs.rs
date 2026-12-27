@@ -111,6 +111,7 @@ pub fn start(
         env: Vec::new(),
         cwd: Some(cwd.clone()),
         logins: free,
+        confine: None,
         meta: vec![
             ("spawned_by_kind".into(), "ask".into()),
             ("purpose".into(), "job".into()),
@@ -194,6 +195,10 @@ pub fn chat_line(job: &HostJob, exit_code: Option<i64>, reason: &str, now: i64) 
 }
 
 fn post_line(db: &Database, job: &HostJob, line: &str) -> Result<()> {
+    // A work pass was approved once for many commands; a line for each would bury the chat.
+    if crate::work_pass::pane_ends_at(&job.pane).is_some() {
+        return Ok(());
+    }
     let subject = format!("{}/{}", job.host, job.pane);
     db.with_conn(|c| {
         let thread = hq_db::topics::chat::report_thread(c, job.owner_thread.as_deref())?;
@@ -223,6 +228,12 @@ pub type Resolve<'a> = &'a dyn Fn(&str) -> Result<Host>;
 pub fn sweep(db: &Database, resolve: Resolve<'_>, now: i64) -> Result<Swept> {
     let mut swept = Swept::default();
     for job in host_jobs::running(db)? {
+        // A work pass's command ends with its pass, also when HQ restarted and forgot the pass.
+        if crate::work_pass::pane_ends_at(&job.pane).is_some_and(|ends| now >= ends)
+            && let Err(e) = resolve(&job.host).and_then(|h| Ok(h.close_workspace(&job.pane)?))
+        {
+            tracing::warn!(error = %e, pane = %job.pane, "host-jobs: could not close an expired pass's command");
+        }
         let seen = resolve(&job.host).map(|h| h.agent(&job.pane));
         let ending = match seen {
             Ok(Ok(Some(a))) if a.exited => Some((a.exit_code.map(i64::from), "exited")),

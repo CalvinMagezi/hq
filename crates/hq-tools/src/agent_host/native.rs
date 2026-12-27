@@ -630,6 +630,30 @@ impl NativeBackend {
     }
 }
 
+impl NativeBackend {
+    /// The sandbox a command pane starts under.
+    fn command_sandbox(
+        &self,
+        run: &super::backend::CommandRun,
+    ) -> Result<Option<Value>, AgentHostError> {
+        if let Some(extra) = &run.confine {
+            let Some((_, strict)) = &self.strict else {
+                return Err(AgentHostError::Api {
+                    code: "unsupported".into(),
+                    message: format!("host '{}' has no strict sandbox to run in", self.name()),
+                });
+            };
+            let mut plan = super::sandbox::extend_plan(strict.clone(), extra, "");
+            plan["hide_credentials"] = json!(true);
+            return Ok(Some(plan));
+        }
+        Ok(match &self.lift {
+            Some((wide, _)) if run.logins => Some(wide.clone()),
+            _ => self.sandbox.clone(),
+        })
+    }
+}
+
 impl HostBackend for NativeBackend {
     fn name(&self) -> &str {
         self.host_name()
@@ -673,10 +697,7 @@ impl HostBackend for NativeBackend {
             .collect();
         // No agent kind, so the host reads no state from it; the sandbox is the one every
         // agent on this host starts under. `meta` is left out when empty, for older hosts.
-        let sandbox = match &self.lift {
-            Some((wide, _)) if run.logins => Some(wide),
-            _ => self.sandbox.as_ref(),
-        };
+        let sandbox = self.command_sandbox(run)?;
         let mut params = json!({
             "name": run.name, "argv": run.argv,
             "cwd": run.cwd.as_deref().unwrap_or(SETUP_CWD), "agent": null,
@@ -1591,6 +1612,35 @@ mod tests {
         for other in [None, Some("reviewer"), Some("builder")] {
             assert!(under(other).get("read_only_project").is_none(), "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_confined_command_is_strict_with_logins_hidden_whatever_the_host_allows() {
+        use crate::agent_host::CommandRun;
+        use serde_json::json;
+        let confined = CommandRun {
+            logins: true,
+            confine: Some(hq_core::grants::SandboxDelta {
+                allow: vec![("registry.example.com".into(), 443)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let backend = NativeBackend::new(std::env::temp_dir())
+            .with_sandbox(json!({ "mode": "none" }))
+            .with_strict_paths(
+                Vec::new(),
+                json!({ "mode": "process", "profile": "strict", "hide_credentials": false }),
+            )
+            .with_lift_plans(json!({ "profile": "open" }), json!({ "mode": "none" }));
+        let plan = backend.command_sandbox(&confined).unwrap().unwrap();
+        assert_eq!(plan["mode"], "process");
+        assert_eq!(plan["profile"], "strict");
+        assert_eq!(plan["hide_credentials"], true);
+        assert!(plan["allow"].to_string().contains("registry.example.com"));
+        // No strict plan, no run: never the host's ordinary one instead.
+        let bare = NativeBackend::new(std::env::temp_dir()).with_sandbox(json!({ "mode": "none" }));
+        assert!(bare.command_sandbox(&confined).is_err());
     }
 
     #[test]

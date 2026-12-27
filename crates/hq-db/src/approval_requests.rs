@@ -31,6 +31,7 @@ pub const SOURCES: &[&str] = &[
     "session-merge",
     "session-publish",
     "spawn-limits",
+    "work-pass",
 ];
 
 const WAITING: &str = "state IN ('pending','routed','delivered')";
@@ -41,7 +42,7 @@ const PERMISSION: &str = "(id IN (SELECT item_id FROM owner_approvals)
     OR (kind = 'action_needed' AND source_task IN
         ('owner-approval','lockbox','machine-read','mcp-connector','sandbox-grants','screen-control',
          'self-update','session-command','session-folders','session-merge','session-publish',
-         'spawn-limits')))";
+         'spawn-limits','work-pass')))";
 
 /// The source of a question HQ asks (`ask_owner`): it lets nothing run, but it waits for the owner.
 const QUESTION_SOURCE: &str = "owner-ask";

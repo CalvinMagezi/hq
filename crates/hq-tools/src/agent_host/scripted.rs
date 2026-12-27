@@ -651,10 +651,13 @@ impl ScriptedHost {
             .iter()
             .map(|(k, v)| (k.clone(), Value::String(v.clone())))
             .collect();
-        let params = serde_json::json!({
+        let mut params = serde_json::json!({
             "name": run.name, "argv": run.argv, "cwd": run.cwd, "meta": meta,
-        })
-        .to_string();
+        });
+        if let Some(confine) = &run.confine {
+            params["confine"] = serde_json::json!(confine);
+        }
+        let params = params.to_string();
         self.text(&["run", &params], self.command_timeout)
             .map(|_| ())
     }

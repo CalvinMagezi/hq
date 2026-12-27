@@ -81,6 +81,8 @@ pub struct Report {
     pub phone_sessions: usize,
     /// Computers HQ had been allowed to click and type on, now closed to it.
     pub screens: usize,
+    /// Passes outside agents held to run commands. Their commands close with the background runs.
+    pub work_passes: usize,
     /// Keys and sign-ins in the Lockbox, which is now shut until the owner opens it.
     pub lockbox_items: usize,
     /// Terminals HQ had open on a computer, now closed.
@@ -115,6 +117,7 @@ impl Report {
             && self.agent_keys_paused == 0
             && self.phone_sessions == 0
             && self.screens == 0
+            && self.work_passes == 0
             && self.lockbox_items == 0
             && self.terminals_closed == 0
             && self.waiting_starts == 0
@@ -234,6 +237,12 @@ impl Report {
                 "ended its control of {}",
                 count(self.screens, "computer screen")
             ));
+        }
+        if self.work_passes > 0 {
+            done.push(match self.work_passes {
+                1 => "ended 1 agent's pass to run commands".to_string(),
+                n => format!("ended {n} passes agents held to run commands"),
+            });
         }
         if self.lockbox_items > 0 {
             done.push(format!(
@@ -431,6 +440,11 @@ pub fn run(db: &Database) -> Report {
 
     step(&mut report, "the control of screens", |r| {
         r.screens = hq_tools::computer_screen::end_all();
+        Ok(())
+    });
+
+    step(&mut report, "the work passes", |r| {
+        r.work_passes = hq_tools::work_pass::end_all();
         Ok(())
     });
 

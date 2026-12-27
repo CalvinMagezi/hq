@@ -15,17 +15,26 @@ pub(crate) struct Computer {
 
 impl Computer {
     pub(crate) fn start() -> Self {
+        Self::start_in(&std::env::temp_dir())
+    }
+
+    /// The same, under `parent`: a sandbox test needs the host outside `/tmp`.
+    pub(crate) fn start_in(parent: &Path) -> Self {
         // Not the usual hidden `.tmp` name: a hidden folder has rules of its own.
         let dir = tempfile::Builder::new()
             .prefix("computer-")
-            .tempdir()
+            .tempdir_in(parent)
             .unwrap();
         let run = dir.path().join("run");
-        let real = Arc::new(
-            RealHost::new()
-                .with_require_sandbox(true)
-                .with_state_dir(&run),
-        );
+        let mut real = RealHost::new()
+            .with_require_sandbox(true)
+            .with_state_dir(&run);
+        // A strict sandbox on Linux reaches its proxy through `hq` itself, which a test binary
+        // is not.
+        if let Some(hq) = std::env::var_os("HQ_TEST_BINARY") {
+            real = real.with_helper_binary(hq);
+        }
+        let real = Arc::new(real);
         let server = Server::bind(&run, real.clone()).unwrap();
         let stop = server.stop_handle();
         let thread = Some(std::thread::spawn(move || server.serve()));

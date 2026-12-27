@@ -134,6 +134,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("job_card", &[ZoneC, OwnerAttested]),
     ("my_tool", &[UntrustedSource, ZoneC, NoticeR3, OwnerAttested]),
     ("computer_screen", &[KeyAgent, KeySession, UntrustedSource, OwnerAttested]),
+    // Full scope only: it asks on a card of its own, and runs nothing wider than a helper would.
+    ("work_pass", &[UntrustedSource]),
     ("phone_adb", &[OwnerAttested]),
     ("pr_merge", &[ZoneB, OwnerAttested]),
     ("report_blocked", &[KeySession, OwnToolNoAsk]),

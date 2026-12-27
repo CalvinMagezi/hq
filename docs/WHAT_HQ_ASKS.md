@@ -24,6 +24,7 @@ Sometimes HQ is not asking permission but asking what you want: the goal is uncl
 In plain words, HQ asks before it:
 
 - runs a command on a computer that cannot be put back, or that sends something: a push or a pull request other people can see, a deploy, a sign-in, `ssh`, a delete outside a project (`host_run` shows the computer, the folder and every word of the command);
+- lets an agent from outside HQ run commands on one of your computers (`work_pass`): once for one folder and a few hours, not once per command;
 - types into a terminal it keeps open on one of your computers (`host_terminal`), for work such as a shell on a plugged-in phone. The card shows the exact text, and you can allow typing in that one terminal for 8 hours. A line that deletes, sends something out, needs `sudo` or cannot be undone still asks, as far as HQ can tell from its words;
 - replaces a file on one of your computers, or puts one where programs and settings live (`host_file`). A new file in an ordinary folder of yours does not ask, unless the chat has just read text from outside your computers;
 - starts a coding helper in a chat that read outside text this turn, or with its sandbox lifted (a clean chat starts one with no card), or sends something to another machine or agent;
