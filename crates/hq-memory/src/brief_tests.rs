@@ -56,27 +56,24 @@ fn ask(about: &str) -> Ask {
 fn a_brief_says_where_a_plan_stands_and_what_was_decided() {
     let (_dir, vault, db) = vault_with_notes();
     let brief = build(&vault, &db, &ask("solar pump tank"), Utc::now()).unwrap();
-    let keys: Vec<&String> = brief.as_object().unwrap().keys().collect();
+    let order: Vec<&String> = brief["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p.as_object().unwrap().keys())
+        .collect();
     assert_eq!(
-        keys[..7],
-        [
-            "about",
-            "stands",
-            "decisions",
-            "changed",
-            "open",
-            "sections",
-            "match"
-        ]
+        order,
+        ["stands", "decisions", "changed", "open", "sections"]
     );
-    let stands = brief["stands"].to_string();
+    let stands = part(&brief, "stands").to_string();
     assert!(stands.contains("stopped, the tank leaked"), "{stands}");
     assert!(
-        brief["decisions"]
+        part(&brief, "decisions")
             .to_string()
             .contains("use the solar pump")
     );
-    assert!(brief["open"].to_string().contains("which tank size"));
+    assert!(part(&brief, "open").to_string().contains("which tank size"));
     assert_eq!(brief["match"][0]["match"], "strong");
     assert!(brief["receipt"].as_str().unwrap().starts_with("br-"));
 }

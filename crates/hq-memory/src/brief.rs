@@ -19,7 +19,8 @@ use crate::packet_rules::{is_private, named_in, reads_outward};
 /// Characters in a brief unless the caller asks for more or less.
 pub const DEFAULT_BUDGET: usize = 6_000;
 pub const MIN_BUDGET: usize = 2_000;
-pub const MAX_BUDGET: usize = 20_000;
+/// More than this and the gateway cuts the middle out of the answer.
+pub const MAX_BUDGET: usize = 11_000;
 
 /// Parts of one question searched on their own.
 const PARTS: usize = 5;
@@ -282,6 +283,14 @@ fn changed(
         .collect())
 }
 
+/// What a brief's part called `name` holds.
+pub fn part<'a>(brief: &'a Value, name: &str) -> &'a Value {
+    brief["parts"]
+        .as_array()
+        .and_then(|parts| parts.iter().find_map(|p| p.get(name)))
+        .unwrap_or(&Value::Null)
+}
+
 /// Build a brief. `about` must hold at least one word.
 pub fn build(vault: &VaultClient, db: &Database, ask: &Ask, now: DateTime<Utc>) -> Result<Value> {
     let asked = parts(&ask.about);
@@ -345,6 +354,8 @@ pub fn build(vault: &VaultClient, db: &Database, ask: &Ask, now: DateTime<Utc>) 
             ),
         ];
         let mut used_paths: Vec<String> = Vec::new();
+        // A list, so the parts arrive in the order a reader needs them.
+        let mut told = Vec::new();
         for (name, items, share) in groups {
             let (kept, used, over) = fit(items, budget * share / 100);
             left = left.saturating_sub(used);
@@ -357,7 +368,7 @@ pub fn build(vault: &VaultClient, db: &Database, ask: &Ask, now: DateTime<Utc>) 
             if over > 0 {
                 omitted.insert(name.into(), json!(over));
             }
-            out.insert(name.into(), Value::Array(kept));
+            told.push(json!({ name: kept }));
         }
 
         // What the other parts did not use goes to the sections.
@@ -385,7 +396,8 @@ pub fn build(vault: &VaultClient, db: &Database, ask: &Ask, now: DateTime<Utc>) 
         if sections.len() < hits.len() {
             omitted.insert("sections".into(), json!(hits.len() - sections.len()));
         }
-        out.insert("sections".into(), Value::Array(sections));
+        told.push(json!({ "sections": sections }));
+        out.insert("parts".into(), Value::Array(told));
         out.insert("match".into(), Value::Array(matches));
 
         let mut held_back = Map::new();

@@ -4,9 +4,11 @@
 by rule from the section index (`section-search.md`), the state lines (`state-lines.md`) and the
 change list. No model is called and no note is changed.
 
-## What it answers, in order
+## What it answers
 
-| Part | Holds |
+`parts` is a list, in this order: where it stands, decisions, changes, open questions, sections.
+
+| Key | Holds |
 |------|-------|
 | `stands` | Each note's first `Status:` line, and results of plans |
 | `decisions` | `Decision` lines, newest first, with who typed them |

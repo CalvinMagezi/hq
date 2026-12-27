@@ -517,10 +517,11 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
         );
     }
     if registry.get("find").is_some() {
-        if registry.get("brief").is_some() {
-            instructions.push_str("For where a subject stands, start with `brief`. ");
-        }
-        instructions.push_str("To look something up, start with `find`.\n\n");
+        instructions.push_str(if registry.get("brief").is_some() {
+            "Start with `brief` on a subject, `find` for one thing.\n\n"
+        } else {
+            "To look something up, start with `find`.\n\n"
+        });
     }
     let core = [
         "vault_search",

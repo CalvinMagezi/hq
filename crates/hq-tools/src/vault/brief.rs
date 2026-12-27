@@ -63,6 +63,10 @@ impl HqTool for BriefTool {
         "brief"
     }
 
+    fn search_hint(&self) -> Option<&str> {
+        Some("where a subject stands")
+    }
+
     fn description(&self) -> &str {
         "Start here to learn where a subject stands. One short answer built from the vault: where \
          it stands, decisions, what changed, what is open, the sections that say it with their \
@@ -146,6 +150,10 @@ impl HqTool for BriefCheckTool {
         "brief_check"
     }
 
+    fn search_hint(&self) -> Option<&str> {
+        Some("a brief gone stale")
+    }
+
     fn description(&self) -> &str {
         "Which notes behind an earlier `brief` have changed since, from its `receipt`. Ask before \
          acting on a brief you have held for a while."
@@ -200,7 +208,11 @@ mod tests {
             .execute(json!({"about": "kiln Fridays"}))
             .await
             .unwrap();
-        assert!(out["decisions"].to_string().contains("fire the kiln"));
+        assert!(
+            brief::part(&out, "decisions")
+                .to_string()
+                .contains("fire the kiln")
+        );
         let checked = BriefCheckTool::new(vault, db)
             .execute(json!({"receipt": out["receipt"]}))
             .await
