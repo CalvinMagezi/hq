@@ -655,8 +655,9 @@ fn initialize_result(
 }
 
 /// What a connection is told about the server. Read-only (Spark) callers see only their allowlist
-/// through hq_discover, so they get no catalog; the key is omitted rather than null because strict
-/// clients (the TS SDK's optional string) reject null.
+/// through hq_discover, so they are told where to start and get no catalog. Any other list gets
+/// nothing, and the key is then omitted rather than null because strict clients (the TS SDK's
+/// optional string) reject null.
 fn instructions(
     registry: Option<&hq_tool_api::registry::ToolRegistry>,
     allowed: Option<&[&str]>,
@@ -672,6 +673,9 @@ fn instructions(
         }
         (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::session_allowlist() => {
             Some(hq_mcp::gateway::session_scope_instructions())
+        }
+        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::spark_readonly_allowlist() => {
+            Some(hq_mcp::gateway::read_scope_instructions())
         }
         _ => None,
     };
@@ -781,6 +785,16 @@ mod tests {
             initialize_result(Some(&registry), None, &Reach::default(), &req)["instructions"]
                 .is_string()
         );
+    }
+
+    #[test]
+    fn a_read_only_connection_is_told_where_to_start() {
+        let registry = hq_tool_api::registry::ToolRegistry::new();
+        let read = hq_mcp::gateway::spark_readonly_allowlist();
+        let result = initialize_result(Some(&registry), Some(read), &Reach::default(), &json!({}));
+        let text = result["instructions"].as_str().unwrap();
+        assert!(text.starts_with("Start with `"), "{text}");
+        assert!(text.contains("Then `vault_changes`. Read sections, not whole notes."));
     }
 
     #[test]

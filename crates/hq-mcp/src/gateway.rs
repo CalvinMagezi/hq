@@ -469,6 +469,19 @@ pub fn tasks_scope_instructions() -> String {
     format!("{SCOPED_INSTRUCTIONS}\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}")
 }
 
+/// What a read-only connection is told on connect. A client may keep only the first 512
+/// characters, so where to start comes first.
+pub fn read_scope_instructions() -> String {
+    let first = if spark_readonly_allowlist().contains(&"brief") {
+        "brief"
+    } else {
+        "find"
+    };
+    format!(
+        "Start with `{first}`. Then `vault_changes`. Read sections, not whole notes.\n\n{SCOPED_INSTRUCTIONS}\n\nThis connection only reads."
+    )
+}
+
 /// What a notes-scoped connection is told on connect: the restricted-access note, the notes it
 /// may write and how to work a task with the tools it has.
 pub fn notes_scope_instructions() -> String {
@@ -504,6 +517,9 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
         );
     }
     if registry.get("find").is_some() {
+        if registry.get("brief").is_some() {
+            instructions.push_str("For where a subject stands, start with `brief`. ");
+        }
         instructions.push_str("To look something up, start with `find`.\n\n");
     }
     let core = [
