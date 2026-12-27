@@ -15,6 +15,7 @@ use hq_core::config::{BackendEntry, BackendKind, BackgroundWork, HqConfig, WireA
 use tokio_stream::Stream;
 
 use crate::anthropic::AnthropicProvider;
+use crate::chatgpt::ChatgptProvider;
 use crate::copilot::CopilotProvider;
 use crate::cost::ProviderClass;
 use crate::instrument::{InstrumentedProvider, Instruments};
@@ -76,7 +77,9 @@ pub fn resolve_credential(entry: &BackendEntry, creds: &ConfigCredentials) -> Op
         BackendKind::Openrouter => creds.openrouter.clone(),
         BackendKind::AnthropicCompatible => creds.anthropic.clone(),
         BackendKind::OpenaiCompatible => creds.openai.clone(),
-        BackendKind::GithubCopilotCli | BackendKind::GithubCopilotApi => None,
+        BackendKind::GithubCopilotCli
+        | BackendKind::GithubCopilotApi
+        | BackendKind::ChatgptPlan => None,
     };
     if fallback.is_some() {
         return fallback;
@@ -162,6 +165,9 @@ fn build_api_provider(
         BackendKind::GithubCopilotCli => Ok(None),
         // Auth resolves dynamically (env vars, else `gh auth token`).
         BackendKind::GithubCopilotApi => Ok(Some(Arc::new(CopilotProvider::new()))),
+        // Its own sign-in file holds the tokens; without one the backend is skipped.
+        BackendKind::ChatgptPlan => Ok(crate::chatgpt::store::connected()
+            .then(|| Arc::new(ChatgptProvider::new(entry.effort.clone())) as Arc<dyn LlmProvider>)),
         BackendKind::OpenaiCompatible if entry.unix_socket.is_some() => {
             let endpoint = endpoint()?;
             let Some(key) = resolve_credential(entry, creds) else {
@@ -229,9 +235,10 @@ fn should_fail_over(err: &anyhow::Error) -> bool {
 pub fn backend_class(entry: &BackendEntry) -> ProviderClass {
     match entry.kind {
         BackendKind::GithubCopilotApi => ProviderClass::Allowance,
-        BackendKind::GithubCopilotCli | BackendKind::KimiCode | BackendKind::OpencodeGo => {
-            ProviderClass::Flat
-        }
+        BackendKind::GithubCopilotCli
+        | BackendKind::KimiCode
+        | BackendKind::OpencodeGo
+        | BackendKind::ChatgptPlan => ProviderClass::Flat,
         _ => ProviderClass::of_endpoint(entry.resolved_endpoint().as_deref()),
     }
 }
@@ -248,7 +255,7 @@ impl ChainProvider {
     /// leads when `background_scope` covers that kind (see `BackendsConfig::chain_order_for`).
     pub fn from_config_for(config: &HqConfig, work: Option<BackgroundWork>) -> Option<Self> {
         let creds = ConfigCredentials::from_config(config);
-        let backends = config.backends_in_force();
+        let backends = config.backends_for(work == Some(BackgroundWork::Background));
         let mut links = Vec::new();
         for name in backends.chain_order_for(work) {
             let Some(entry) = backends.backend(&name).filter(|e| e.enabled) else {

@@ -176,6 +176,27 @@ fn note_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
 fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
         .route("/api/settings", get(settings_api::settings_handler))
+        .route("/api/chatgpt", get(chatgpt_signin_api::status_handler))
+        .route(
+            "/api/chatgpt/signin",
+            post(chatgpt_signin_api::start_handler).delete(chatgpt_signin_api::cancel_handler),
+        )
+        .route(
+            "/api/chatgpt/signin/callback",
+            post(chatgpt_signin_api::callback_handler),
+        )
+        .route(
+            "/api/chatgpt/signout",
+            post(chatgpt_signin_api::signout_handler),
+        )
+        .route(
+            "/api/chatgpt/settings",
+            post(chatgpt_signin_api::settings_handler),
+        )
+        .route(
+            "/api/chatgpt/models",
+            get(chatgpt_signin_api::models_handler),
+        )
         .route(
             "/api/copilot/signin",
             get(copilot_signin_api::status_handler)

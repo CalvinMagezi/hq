@@ -640,7 +640,14 @@ impl SessionBuilder {
     /// Points the provider and the session's model at the backend that serves `model`. Without a
     /// `backends:` chain the legacy router resolves the name itself, so only the model is set.
     fn pin_to(&mut self, model: &str) -> Result<()> {
-        let registry = crate::backend::registry::BackendRegistry::from_config(&self.config);
+        let turn = provider::TurnKind::of(
+            &self.session_config_override.clone().unwrap_or_default(),
+            self.subagent_depth,
+        );
+        let registry = crate::backend::registry::BackendRegistry::for_turn(
+            &self.config,
+            turn != provider::TurnKind::Live,
+        );
         self.pin_with(model, registry)
     }
 

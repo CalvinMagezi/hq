@@ -18,7 +18,9 @@ delete /api/chat-folders/{thread}/{id}
 post /api/chat/messages/{id}/scrub-secret
 post /api/chat/threads/{thread_id}/reviewed
 post /api/chat/uploads
+delete /api/chatgpt/signin
 delete /api/copilot/signin
+post /api/chatgpt/signout
 post /api/copilot/signout
 post /api/desks/ask
 post /api/desktop/pairing-pending
