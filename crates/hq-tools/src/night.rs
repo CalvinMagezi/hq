@@ -48,6 +48,39 @@ fn read_power() -> Power {
     Power::Unknown
 }
 
+/// Whether work that runs the processor for a while may start now: never while the machine runs
+/// hot, and on a phone only while it charges. A computer that cannot tell is let through.
+pub fn hub_may_work_hard() -> bool {
+    let on_battery = match read_power() {
+        Power::Charging => false,
+        Power::OnBattery => true,
+        Power::Unknown => cfg!(target_os = "android"),
+    };
+    !on_battery && !app_says_hot(chrono::Utc::now().timestamp())
+}
+
+/// What the app last reported about heat, when it is recent.
+fn app_says_hot(now: i64) -> bool {
+    use crate::machines::own_device;
+    let Some(report) = std::fs::read(own_device::report_path())
+        .ok()
+        .and_then(|bytes| own_device::parse(&bytes))
+    else {
+        return false;
+    };
+    let at = report
+        .parts_at
+        .get("thermal")
+        .copied()
+        .unwrap_or(report.taken_at);
+    (0..=own_device::FRESH_SECS).contains(&(now - at))
+        && report.thermal.is_some_and(|t| {
+            t.throttled == Some(true)
+                || t.celsius
+                    .is_some_and(|c| c >= hq_core::machine_facts::HOT_CELSIUS)
+        })
+}
+
 /// What the app reported about the charger (`device-facts.json`), when it is recent. Android often
 /// refuses the kernel's battery files to an app's own process, and the app can always read its own
 /// battery.
