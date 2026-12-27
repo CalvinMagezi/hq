@@ -455,6 +455,7 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
       )}
       <ApprovalCard
         title={item.title}
+        request={item.metadata.request}
         quoteTitle={t('approval_quote_chat')}
         summary={item.metadata.approval?.summary}
         message={item.waiting?.quote}

@@ -383,6 +383,9 @@ internal fun NeedCard(
         card.quote?.let { QuoteLine(it, card.createdAt) }
         if (card.kind == CardKind.SandboxGrant && card.sandboxGrant != null) {
             SandboxGrantBody(card.sandboxGrant)
+        } else if (card.kind == CardKind.Approval && card.request != null) {
+            RequestBox(card.request, full = false) { path, name -> actions.onOpenRequestFile(card, path, name) }
+            ReadFirstNote(card)
         } else if (card.sends != null) {
             MessageQuoteBox(card.sends)
         } else if (card.summary.isNotEmpty()) {
@@ -810,8 +813,15 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
                 }
             }
             card.quote?.let { QuoteLine(it, card.createdAt) }
-            // A card with facts shows them first, each whole; the raw call is tucked away under "Show the exact request".
-            if (card.summary.isNotEmpty()) {
+            // A request laid out to be read comes first, whole; HQ's own words for it are under "Show the exact request".
+            val request = card.request
+            if (request != null) {
+                card.outcome?.let { Text(it, style = HqType.Body, color = Mts.Ink) }
+                RequestBox(request, full = true) { path, name -> actions.onOpenRequestFile(card, path, name) }
+                if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
+                val exact = card.fullBody.ifEmpty { card.body }
+                RawRequest(card.tool ?: card.title, card.toolArgs ?: exact, open = false)
+            } else if (card.summary.isNotEmpty()) {
                 SummaryBox(card.summary)
                 if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
                 if (card.tool != null) Text(stringResource(R.string.approval_in_words), style = HqType.BodySmBold, color = Mts.Ink)
@@ -823,10 +833,10 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
             }
             if (card.kind == CardKind.SandboxGrant && card.sandboxGrant != null) {
                 SandboxGrantBody(card.sandboxGrant)
-            } else {
+            } else if (request == null) {
                 Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.fullBody.ifEmpty { card.body }, style = HqType.Body, color = Mts.InkMuted)
             }
-            if (card.summary.isNotEmpty()) card.tool?.let { RawRequest(it, card.toolArgs, open = false) }
+            if (request == null && card.summary.isNotEmpty()) card.tool?.let { RawRequest(it, card.toolArgs, open = false) }
             card.fileName?.let { name -> FileButton(name, card, actions) }
             if (card.kind == CardKind.Ask) AskAnswerRow(card, answer == Answer.Sending, offline, actions)
             if (card.canAllow || card.kind == CardKind.Approval) {
@@ -841,6 +851,10 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
         Column(Modifier.fillMaxWidth().background(Mts.Surface100).drawBehind { drawLine(Mts.Hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp)) {
             (answer as? Answer.Failed)?.let { Text(it.reason, style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(bottom = 8.dp)) }
             AnswerRow(card, answer, offline, actions, onTakeLook = onTakeLook, onDetailsPage = true, starters = starters)
+            val asker = card.request?.who
+            if (card.kind == CardKind.Approval && asker != null) {
+                DeclineWithReason(card.id, asker, enabled = answer != Answer.Sending && !offline) { actions.onDeclineWith(card, it) }
+            }
         }
     }
 }
