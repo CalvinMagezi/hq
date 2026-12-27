@@ -991,8 +991,9 @@ class ShellActivity : ComponentActivity() {
                 go(Place.Chat)
             }
         }
-        ChatOverlays(chatState, chat.actions, onOpenHelper = { id -> chat.actions.onCloseSessions(); helpers.openSession(id) { go(Place.Helpers) } }) { path -> notes.openFromChat(path) }
-        inboxState.details?.let { InboxDetails(it, inboxState.answering[it.id], inboxState.offline, inbox.actions, starters = inboxState.sandboxStarters, onTopic = { ref -> inbox.actions.onDetails(null); onLeaveTray(); go(if (chat.showTopic(ref)) Place.Topics else Place.Chat) }) { card -> inbox.actions.onDetails(null); openFromInbox(card, go) } }
+        ChatOverlays(chatState, chat.actions, onOpenHelper = { id -> chat.actions.onCloseSessions(); helpers.openSession(id) { go(Place.Helpers) } }, underPicture = {
+            inboxState.details?.let { InboxDetails(it, inboxState.answering[it.id], inboxState.offline, inbox.actions, starters = inboxState.sandboxStarters, onTopic = { ref -> inbox.actions.onDetails(null); onLeaveTray(); go(if (chat.showTopic(ref)) Place.Topics else Place.Chat) }) { card -> inbox.actions.onDetails(null); openFromInbox(card, go) } }
+        }) { path -> notes.openFromChat(path) }
         SignOutAsk(inboxState, inbox.actions)
         inboxState.allowed?.let { a -> AllowedPage(a, inbox.actions) { thread -> inbox.actions.onAllowedDone(); chat.actions.onOpenChat(thread); go(Place.Chat) } }
         tasksState.detail?.let { TaskPage(it, tasksState.today, tasks.actions) }
