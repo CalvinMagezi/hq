@@ -28,12 +28,13 @@ pub(crate) fn take(args: &Value, frontmatter: &mut HashMap<String, serde_yaml::V
     }
 }
 
-/// The reminder for a knowledge note that lists no questions and has no summary.
+/// What to tell the writer of a knowledge note: that its title and state lines disagree, or that
+/// it lists no questions and has no summary.
 pub(crate) fn tip(
     path: &str,
     frontmatter: &HashMap<String, serde_yaml::Value>,
     content: &str,
-) -> Option<&'static str> {
+) -> Option<String> {
     let listed = content.lines().any(|l| {
         l.trim_start_matches('#')
             .trim()
@@ -41,7 +42,18 @@ pub(crate) fn tip(
     });
     let has_answers = frontmatter.contains_key("answers") || listed;
     let wanted = path.starts_with("Notebooks/") && !hq_db::search::is_background(path);
-    (wanted && !(has_answers && frontmatter.contains_key("summary"))).then_some(TIP)
+    if !wanted {
+        return None;
+    }
+    let title = frontmatter
+        .get("title")
+        .and_then(serde_yaml::Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| hq_db::search::title_from_path(path));
+    let clash = hq_db::sections::state::disagreement(&title, content);
+    let missing = (!(has_answers && frontmatter.contains_key("summary"))).then(|| TIP.to_string());
+    let said: Vec<String> = clash.into_iter().chain(missing).collect();
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 #[cfg(test)]

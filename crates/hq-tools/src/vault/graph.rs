@@ -116,6 +116,7 @@ impl HqTool for VaultSearchTool {
                 "sort_by": { "type": "string", "enum": ["relevance", "recency"], "description": "Result ordering (default: relevance)", "default": "relevance" },
                 "limit": { "type": "integer", "description": "Max results (default 20)", "default": 20 },
                 "offset": { "type": "integer", "description": "recent mode" },
+                "include_superseded": { "type": "boolean" },
                 "notebook": { "type": "string", "description": "e.g. Projects" },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Tag filters. `saved-item` finds what the owner saved from elsewhere: shared links and Keep notes" }
             },
@@ -175,9 +176,19 @@ impl HqTool for VaultSearchTool {
         let mode_owned = mode.to_string();
         let query_owned = query.clone();
         let sort_by_owned = sort_by.clone();
-        let index = self.sections.clone();
+        let include_superseded = args
+            .get("include_superseded")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let index = self.sections.clone().map(|index| {
+            if include_superseded {
+                index.with_replaced()
+            } else {
+                index
+            }
+        });
 
-        let (results, mtimes, has_more, sections, writers) =
+        let (results, mtimes, has_more, sections, writers, said) =
             tokio::task::spawn_blocking(move || {
                 db.with_conn(|conn| {
                     let by_section = match (mode_owned.as_str(), &index) {
@@ -197,9 +208,9 @@ impl HqTool for VaultSearchTool {
                         }),
                         _ => None,
                     };
-                    let (found_by_section, sections) = match by_section {
-                        Some((results, sections)) => (Some(results), Some(sections)),
-                        None => (None, None),
+                    let (found_by_section, sections, said) = match by_section {
+                        Some((results, sections, said)) => (Some(results), Some(sections), said),
+                        None => (None, None, StateSaid::default()),
                     };
                     let mut results = match mode_owned.as_str() {
                         _ if found_by_section.is_some() => found_by_section.unwrap_or_default(),
@@ -260,7 +271,7 @@ impl HqTool for VaultSearchTool {
                         }
                         _ => Default::default(),
                     };
-                    Ok((results, mtimes, has_more, sections, writers))
+                    Ok((results, mtimes, has_more, sections, writers, said))
                 })
             })
             .await??;
@@ -311,6 +322,9 @@ impl HqTool for VaultSearchTool {
                         hit["lines"] = json!(format!("{}-{}", found.start_line, found.end_line));
                     }
                 }
+                if let Some(state) = said.marks.about(&r.note_path) {
+                    hit["state"] = state;
+                }
                 if let Some(by) = writers.get(&r.note_path) {
                     hit["by"] = json!(by);
                 }
@@ -329,6 +343,12 @@ impl HqTool for VaultSearchTool {
         if let Some(strength) = strength {
             found["match"] = json!(strength.as_str());
         }
+        if !said.held_back.is_empty() {
+            found["held_back"] = json!(format!(
+                "{} replaced note(s) left out; include_superseded: true shows them.",
+                said.held_back.len()
+            ));
+        }
         if recent {
             found["offset"] = json!(offset);
             found["has_more"] = json!(has_more);
@@ -346,6 +366,14 @@ impl HqTool for VaultSearchTool {
 
 type Sections = std::collections::HashMap<String, hq_db::sections::Hit>;
 
+/// What a search over sections found beside the hits: what the state lines say, and how many
+/// replaced notes were left out.
+#[derive(Default)]
+struct StateSaid {
+    marks: hq_db::sections::state::Marks,
+    held_back: Vec<(String, String)>,
+}
+
 /// Notes found through their sections, with each note's section, or `None` while the index is
 /// not built.
 fn section_search(
@@ -354,12 +382,20 @@ fn section_search(
     query: &str,
     meaning: Option<(&[f32], &str)>,
     limit: usize,
-) -> Result<Option<(Vec<hq_core::types::SearchResult>, Sections)>> {
-    let Some((results, hits)) = index.answer(conn, query, meaning, limit)? else {
+) -> Result<Option<(Vec<hq_core::types::SearchResult>, Sections, StateSaid)>> {
+    let Some(answer) = index.answer(conn, query, meaning, limit)? else {
         return Ok(None);
     };
-    let by_path = hits.into_iter().map(|h| (h.path.clone(), h)).collect();
-    Ok(Some((results, by_path)))
+    let by_path = answer
+        .hits
+        .into_iter()
+        .map(|h| (h.path.clone(), h))
+        .collect();
+    let said = StateSaid {
+        marks: answer.marks,
+        held_back: answer.held_back,
+    };
+    Ok(Some((answer.results, by_path, said)))
 }
 
 /// What a search hit can say about a note's age. A hit has no text to read, so only the name and

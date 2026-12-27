@@ -3,6 +3,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_db::Database;
+use hq_db::sections::SectionIndex;
 use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -76,6 +77,8 @@ impl HqTool for VaultHealthTool {
         let vault_path = self.vault.vault_path().to_path_buf();
         let db = self.db.clone();
 
+        let state_db = self.db.clone();
+        let state_vault = vault_path.clone();
         let report = tokio::task::spawn_blocking(move || -> Result<_> {
             let ignored = match &db {
                 Some(db) => crate::vault_health::load_ignored(db)?,
@@ -92,8 +95,29 @@ impl HqTool for VaultHealthTool {
         })
         .await??;
 
+        // State lines that point nowhere, or at each other. Listed, never counted as broken.
+        let marks = match state_db.filter(|_| !asked_one_note) {
+            Some(db) => tokio::task::spawn_blocking(move || {
+                db.with_conn(|c| SectionIndex::of_vault(&state_vault).marks(c))
+            })
+            .await?
+            .unwrap_or_default(),
+            None => Default::default(),
+        };
         let healthy = report.counts.problems() == 0;
         let mut out = serde_json::to_value(&report)?;
+        if !marks.missing.is_empty() {
+            let listed: Vec<Value> = marks
+                .missing
+                .iter()
+                .take(20)
+                .map(|(note, name)| json!({"note": note, "names": name}))
+                .collect();
+            out["state_links_missing"] = json!(listed);
+        }
+        if !marks.circles.is_empty() {
+            out["notes_replacing_each_other"] = json!(marks.circles);
+        }
         out["healthy"] = json!(healthy);
         // A check that did not run finds nothing, which must not read as nothing there.
         if report.counts.similar_checked == 0 && !asked_one_note {

@@ -552,6 +552,32 @@ fn mark_conflicts(entries: &mut [PacketEntry]) {
     }
 }
 
+/// Say beside each quoted note what its state lines say of it: a plan's result, and the note that
+/// replaced it. A plan is never quoted without its result.
+fn mark_state(vault: &Path, db: &Database, entries: &mut [PacketEntry]) {
+    let index = SectionIndex::of_vault(vault);
+    let marks = match db.with_conn(|conn| index.marks(conn)) {
+        Ok(marks) => marks,
+        Err(e) => {
+            tracing::warn!("context packet: state lines unreadable: {e:#}");
+            return;
+        }
+    };
+    for entry in entries {
+        if let Some(by) = marks.replaced.get(&entry.path) {
+            entry.freshness = Freshness::Historical;
+            entry.freshness_note = format!("superseded by {by}");
+        }
+        if let Some(results) = marks.results.get(&entry.path) {
+            let said: Vec<String> = results
+                .iter()
+                .map(|r| format!("{} ({}), see {}", r.text, r.date, r.said_in))
+                .collect();
+            entry.freshness_note = format!("Result: {}. {}", said.join("; "), entry.freshness_note);
+        }
+    }
+}
+
 fn direct_candidates(need: &ContextNeed) -> Vec<Candidate> {
     need.refs
         .iter()
@@ -630,7 +656,7 @@ fn notes_for(
 ) -> anyhow::Result<Vec<hq_core::types::SearchResult>> {
     let limit = SEARCH_LIMIT_PER_QUERY;
     match index.answer(conn, query, meaning, limit) {
-        Ok(Some((found, _))) => return Ok(found),
+        Ok(Some(answer)) => return Ok(answer.results),
         Ok(None) => {}
         Err(e) => tracing::warn!("context packet: section index unreadable: {e:#}"),
     }
@@ -925,6 +951,9 @@ pub fn build_packet(
         });
     }
     mark_conflicts(&mut entries);
+    if let Some(db) = db {
+        mark_state(vault.vault_path(), db, &mut entries);
+    }
     ContextPacket {
         task: task.to_string(),
         need: need.clone(),

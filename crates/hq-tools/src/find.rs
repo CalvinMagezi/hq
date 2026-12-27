@@ -383,8 +383,12 @@ fn notes(
         }
         None => None,
     };
+    let marks = answered
+        .as_ref()
+        .map(|a| a.marks.clone())
+        .unwrap_or_default();
     let (found, by_section) = match answered {
-        Some((found, sections)) => (found, Some(sections)),
+        Some(answer) => (answer.results, Some(answer.hits)),
         // Without meaning, `hybrid_search` keeps only notes that hold every word when any does.
         None => {
             let found = match meaning {
@@ -408,6 +412,9 @@ fn notes(
         let mut body = json!({"path": r.note_path, "text": line(&snippet, query)});
         if let Some(found) = section_of(&r.note_path).filter(|s| s.start_line > 0) {
             body["lines"] = json!(format!("{}-{}", found.start_line, found.end_line));
+        }
+        if let Some(said) = marks.about(&r.note_path) {
+            body["state"] = said;
         }
         let mut hit = Hit::new(Kind::Note, place, body);
         // Judged on the whole note: a 30-word snippet made a note look like a worse answer than
