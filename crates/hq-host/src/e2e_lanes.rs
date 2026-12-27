@@ -17,6 +17,8 @@
 //! - A lane may run on an Android phone plugged into this computer instead (`phone`): in a browser app
 //!   kept for tests, never the owner's Chrome.
 //! - A lane belongs to whoever opened it (`holder`), as HQ proved who that is. Nobody else can use it.
+//! - The owner's chat may have a lane of our engine recorded, and play it again with no network
+//!   (`tape.rs`).
 //!
 //! The model never reaches this module by itself: `e2e` and `test_browser` (hq-tools) have the owner's
 //! yes before `e2e.open`, and the gate lists these four methods.
@@ -33,6 +35,9 @@ use std::time::{Duration, Instant};
 
 mod phone;
 mod setup;
+mod tape;
+
+use tape::Tape;
 
 type Failure = (&'static str, String);
 
@@ -397,7 +402,7 @@ impl Lanes {
     }
 
     /// Starts the engine's process and reads its first line, which says who it is.
-    fn start_worker(&self, engine: &str) -> Result<(Worker, Value), Failure> {
+    fn start_worker(&self, engine: &str, extra: &[String]) -> Result<(Worker, Value), Failure> {
         let chromium = engine == "chromium";
         let command = if chromium {
             self.chromium_command()?
@@ -408,7 +413,7 @@ impl Lanes {
             .split_first()
             .ok_or(("unsupported", "no worker command".into()))?;
         let mut cmd = Command::new(program);
-        cmd.args(args).env_clear();
+        cmd.args(args).args(extra).env_clear();
         if chromium {
             for key in CHROMIUM_ENV {
                 if let Some(v) = std::env::var_os(key) {
@@ -537,6 +542,9 @@ impl Lanes {
             }
         };
         let holder = holder_of(p).to_string();
+        let tape = Tape::asked(p, engine, &holder)?;
+        // Old recordings go whenever a run starts, asked for or not.
+        self.recordings();
         let mut profiles = Vec::new();
         for name in p
             .get("profiles")
@@ -579,11 +587,12 @@ impl Lanes {
             *n += 1;
             format!("l{}-{}", now(), *n)
         };
-        let (mut worker, mut hello) = self.start_worker(engine)?;
+        let extra = self.tape_args(tape.as_ref(), &id)?;
+        let (mut worker, mut hello) = self.start_worker(engine, &extra)?;
         if hello["error"] == json!(setup::NO_DRIVER) {
             worker.kill();
             self.fetch_driver()?;
-            (worker, hello) = self.start_worker(engine)?;
+            (worker, hello) = self.start_worker(engine, &extra)?;
         }
         if hello["error"] == json!(setup::NO_DRIVER) {
             worker.kill();
@@ -594,6 +603,7 @@ impl Lanes {
         }
         if hello["hello"] != json!("ekyuma") || hello["protocol"] != json!(PROTOCOL) {
             worker.kill();
+            self.drop_tape(tape.as_ref(), &id);
             return Err((
                 "lane_protocol",
                 "the lane did not say hello in a protocol this host knows".into(),
@@ -672,6 +682,7 @@ impl Lanes {
             Ok(r) if r["ok"] == json!(true) => r,
             Ok(r) => {
                 lane.kill();
+                self.drop_tape(tape.as_ref(), &id);
                 return Err((
                     "lane_init",
                     r["error"]["message"]
@@ -682,15 +693,20 @@ impl Lanes {
             }
             Err(e) => {
                 lane.kill();
+                self.drop_tape(tape.as_ref(), &id);
                 return Err(e);
             }
         };
+        if matches!(tape, Some(Tape::Record)) {
+            self.label_tape(&id, &lane.meta, &allow);
+        }
         lane.set("state", json!("running"));
         lane.set("step", json!("ready"));
         self.write_meta(&lane.meta);
         self.lock().insert(id.clone(), lane);
         Ok(
-            json!({ "lane": id, "engine": engine, "device": device, "network": network, "data_limit_kb": data_limit, "target": target, "holder": holder, "profiles": reply["result"]["profiles"] }),
+            // `record` and `play` back, so HQ knows a host that took no notice of them.
+            json!({ "lane": id, "engine": engine, "device": device, "network": network, "data_limit_kb": data_limit, "target": target, "holder": holder, "profiles": reply["result"]["profiles"], "record": matches!(tape, Some(Tape::Record)), "play": match &tape { Some(Tape::Play(from)) => Some(from), _ => None } }),
         )
     }
 
@@ -845,6 +861,7 @@ impl Lanes {
         let mut out = json!({ "lanes": lanes, "max": MAX_LANES, "holders": true });
         if holder == HQ {
             out["profiles"] = json!(self.profile_names());
+            out["recordings"] = json!(self.recordings());
         }
         if let Some(phones) = phones {
             out["phones"] = json!(phones);

@@ -119,15 +119,23 @@ function unanswered(ctx) {
   return new ctx.Refusal('connection_failed', 'the connection failed while signing in, so it is not known whether the site got the login: look at the page, then try again');
 }
 
+// Whether the site now asks for a one-time code. A code box that was already beside the password
+// (a second way in) says nothing until the password box has gone.
+async function asksCode(page, before) {
+  if (!(await first(page, CODE))) return false;
+  return !before || (await page.locator(PASSWORD).count()) === 0;
+}
+
 // How the site answered: `signed_in`, `needs_code`, `robot_check` or `refused`.
-async function answer(page, ctx) {
+// `before`: a code box was on the page when the password went.
+async function answer(page, ctx, before) {
   const sent = Date.now();
   let clear = 0;
   while (Date.now() - sent < ANSWER_WAIT_MS && Date.now() < ctx.until) {
     // The browser's own error page has no password box either.
     if (page.url().startsWith('chrome-error:')) throw unanswered(ctx);
     await page.waitForTimeout(250);
-    if (await first(page, CODE)) return 'needs_code';
+    if (await asksCode(page, before)) return 'needs_code';
     if (await first(page, ROBOT_CHECK)) return 'robot_check';
     const asks = (await page.locator(PASSWORD).count()) > 0;
     // Once is a page being redrawn; three looks in a row is a page that moved on.
@@ -135,7 +143,7 @@ async function answer(page, ctx) {
     if (clear >= 3) {
       await page.waitForLoadState('networkidle', { timeout: left(ctx, 5000) }).catch(() => {});
       if (page.url().startsWith('chrome-error:')) throw unanswered(ctx);
-      if (await first(page, CODE)) return 'needs_code';
+      if (await asksCode(page, before)) return 'needs_code';
       if ((await page.locator(PASSWORD).count()) === 0) return 'signed_in';
       clear = 0;
     }
@@ -179,9 +187,10 @@ async function signIn(page, name, login, ctx) {
   }
   const password = page.locator(PASSWORD).first();
   await type(password, login.pass, ctx);
+  const codeBefore = !!(await first(page, CODE));
   ctx.sending();
   await submit(password, ctx);
-  const said = await answer(page, ctx);
+  const said = await answer(page, ctx, codeBefore);
   if (said === 'refused') refused.set(name, lost + 1);
   if (said === 'signed_in') refused.delete(name);
   return said;
