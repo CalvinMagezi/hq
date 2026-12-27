@@ -18,9 +18,10 @@ const ASSIGNED_VALUE_MIN = 12
 /** A bare token this long, made only of key characters, mixing cases and digits. */
 const BARE_TOKEN = /[A-Za-z0-9_+/=-]{32,}/g
 const BARE_TOKEN_MIN_ENTROPY = 3.5
-/** The pieces of a long hyphenated name (`Topics-Design-and-Build-Spec-2026-12-04`): a plain or capitalised word, or a short number such as `2026` or `Q3`. */
+/** The pieces of a long hyphenated name (`Topics-Design-and-Build-Spec-2026-12-04`): a plain or capitalised word, a short number such as `2026` or `Q3`, or capitals such as `HQ`. */
 const NAME_WORD = /^[A-Z]?[a-z]+$/
 const NAME_NUMBER = /^[A-Za-z]?\d{1,4}$/
+const NAME_CAPITALS = /^[A-Z]{2,5}$/
 const NAME_JOINERS = /[-_/+=]+/
 
 function mixesLettersAndDigits(value: string): boolean {
@@ -35,11 +36,11 @@ function entropy(value: string): number {
   return bits
 }
 
-/** A note title or file name written with hyphens: at least three real words and nothing else in it that is not a word or a short number. */
+/** A note title or file name written with hyphens: at least three real words and nothing else in it that is not a word, a short number or capitals. */
 function looksLikeName(value: string): boolean {
   const parts = value.split(NAME_JOINERS).filter((p) => p.length > 0)
   const words = parts.filter((p) => p.length >= 3 && NAME_WORD.test(p)).length
-  return words >= 3 && parts.every((p) => NAME_WORD.test(p) || NAME_NUMBER.test(p))
+  return words >= 3 && parts.every((p) => NAME_WORD.test(p) || NAME_NUMBER.test(p) || NAME_CAPITALS.test(p))
 }
 
 function looksRandom(value: string): boolean {
