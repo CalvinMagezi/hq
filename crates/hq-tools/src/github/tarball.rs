@@ -294,7 +294,7 @@ async fn resolve_commit(
                 "GitHub returned {status} resolving {repo}'s commit: {}",
                 match git_ref {
                     Some(r) => format!("HQ's GitHub sign-in cannot see the repository, or it has no `{r}`"),
-                    None => "HQ's GitHub sign-in cannot see the repository. Use a helper on a computer that is signed in to it, or add it to HQ's GitHub App".to_string(),
+                    None => "HQ's GitHub sign-in cannot see the repository. A paired computer may be signed in with access: read it there with `host_run` and `gh`, or start a helper there".to_string(),
                 }
             );
         }

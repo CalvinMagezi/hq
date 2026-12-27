@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::edit::names_another;
 use crate::model::{Element, Kind};
 use crate::parse::{normalize, parse, tidy};
 use crate::{CanvasError, Edit, apply};
@@ -173,28 +174,35 @@ fn rename(
     if to.is_empty() {
         return Ok(Vec::new());
     }
-    // Links first, while the names they use are still there.
+    // Links first, while the names they use are still there. A part's `on` has to name a part at
+    // every step, so it is taken off before the ids change and put back after.
     let mut edits: Vec<Edit> = Vec::new();
+    let mut put_back: Vec<Edit> = Vec::new();
     let pinned = pin(fresh)?;
     let canvas = parse(&pinned)?;
     let mut all = Vec::new();
     canvas.root.walk(&mut all);
-    for link in all
-        .iter()
-        .filter(|e| matches!(e.kind, Kind::Link | Kind::Message))
-    {
-        let attrs: Vec<(String, Option<String>)> = ["from", "to"]
+    for link in &all {
+        let attrs: Vec<(String, Option<String>)> = names_another(link.kind)
             .iter()
             .filter_map(|end| {
                 let new = to.get(link.attr(end)?)?;
                 Some((end.to_string(), Some(new.clone())))
             })
             .collect();
-        if !attrs.is_empty() {
+        if attrs.is_empty() {
+            continue;
+        }
+        let mut id = link.id.clone();
+        if link.kind == Kind::Part {
             edits.push(Edit::Set {
-                id: link.id.clone(),
-                attrs,
+                id: id.clone(),
+                attrs: attrs.iter().map(|(name, _)| (name.clone(), None)).collect(),
             });
+            id = to.get(&id).cloned().unwrap_or(id);
+            put_back.push(Edit::Set { id, attrs });
+        } else {
+            edits.push(Edit::Set { id, attrs });
         }
     }
     let mut renamed: Vec<(String, String)> = to.into_iter().collect();
@@ -203,6 +211,7 @@ fn rename(
         id: old.clone(),
         attrs: vec![("id".to_string(), Some(new.clone()))],
     }));
+    edits.extend(put_back);
     *fresh = apply(&pinned, &edits)?;
     Ok(renamed)
 }

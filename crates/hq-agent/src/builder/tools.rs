@@ -14,6 +14,16 @@ use crate::governance::{GovernedRegistry, ToolGuardian};
 use crate::session::SessionConfig;
 use crate::tools::AgentTool;
 
+/// What an explorer child looks things up with besides files. Every one only reads.
+const LOOKUP_TOOLS: [&str; 6] = [
+    "find",
+    "vault_read",
+    "vault_list",
+    "task_get",
+    "task_list",
+    "github_read",
+];
+
 impl SessionBuilder {
     /// Paths the session's file tools may touch.
     pub(super) fn allowed_paths(&self, vault_path: &Path) -> Vec<PathBuf> {
@@ -79,6 +89,43 @@ impl SessionBuilder {
         tools
     }
 
+    /// HQ's own reading tools for an explorer child ([`LOOKUP_TOOLS`]), built when one starts.
+    pub(super) fn lookup_tools(
+        &self,
+        vault_path: &Path,
+        shared_db: Option<Arc<hq_db::Database>>,
+        session_id: &str,
+    ) -> crate::agents::LookupTools {
+        let config = self.config.clone();
+        let identity = self.identity.clone();
+        let vault_path = vault_path.to_path_buf();
+        let session_id = session_id.to_string();
+        Arc::new(move || {
+            let turn = ChatTurn {
+                identity: identity.clone(),
+                provenance: hq_core::self_management::Provenance::SubAgent,
+                allowed: Vec::new(),
+            };
+            let services = ToolServices::chat(
+                &vault_path,
+                shared_db.clone(),
+                &config,
+                turn,
+                &session_id,
+                FileState {
+                    cache: Default::default(),
+                    history: Default::default(),
+                },
+            );
+            hq_tool_catalogue::build_tools(&services)
+                .into_iter()
+                .filter(|tool| LOOKUP_TOOLS.contains(&tool.name()))
+                .filter(|tool| !config.profile.drops_tool_category(tool.category()))
+                .map(|inner| Box::new(HqToolAdapter { inner }) as Box<dyn AgentTool>)
+                .collect()
+        })
+    }
+
     /// `governance.bash` resolved against this session's writable roots.
     pub(super) fn bash_settings(&self, vault_path: &Path) -> crate::bash_sandbox::BashSettings {
         crate::bash_sandbox::BashSettings::from_config(
@@ -133,6 +180,7 @@ impl SessionBuilder {
     }
 
     /// Delegation tools, unless this session is already at max sub-agent depth.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn subagent_tools(
         &self,
         provider: &Arc<dyn LlmProvider>,
@@ -141,6 +189,7 @@ impl SessionBuilder {
         session_config: &SessionConfig,
         shared_db: Option<Arc<hq_db::Database>>,
         taint: &crate::governance::TaintTracker,
+        session_id: &str,
     ) -> Vec<Box<dyn AgentTool>> {
         let mut tools: Vec<Box<dyn AgentTool>> = Vec::new();
         // Sub-agent tools (if not at max depth)
@@ -181,7 +230,12 @@ impl SessionBuilder {
                 .with_permission_mode(self.permission_mode.clone())
                 .with_owner_approval(self.owner_approval.clone())
                 .with_taint(taint.clone())
-                .with_egress_gate(self.egress_gate.clone()),
+                .with_egress_gate(self.egress_gate.clone())
+                .with_lookup_tools(self.lookup_tools(
+                    vault_path,
+                    shared_db.clone(),
+                    session_id,
+                )),
             );
 
             let child_ctx = crate::agents::ChildExecContext {
