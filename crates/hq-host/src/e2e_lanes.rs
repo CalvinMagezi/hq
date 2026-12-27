@@ -894,7 +894,7 @@ fn global() -> &'static Lanes {
             "--max-cpu-secs".into(),
             "900".into(),
         ];
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", target_os = "android")) {
             command.extend(["--max-memory-mb".into(), "1536".into()]);
         }
         Lanes::new(

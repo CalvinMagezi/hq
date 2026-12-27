@@ -41,8 +41,14 @@ function Summary({ time }: { time: TimeSummary }) {
       <div className="l-grid">
         <Stat
           label="Worked"
-          value={time.lease_count === 0 ? 'none yet' : formatDuration(time.leased_seconds)}
-          note={time.live ? 'a session is working now' : undefined}
+          value={time.leased_seconds === 0 && !time.live ? 'not timed' : formatDuration(time.leased_seconds)}
+          note={
+            time.live
+              ? 'a session is working now'
+              : time.reported_seconds > 0
+                ? `the agent reported ${formatDuration(time.reported_seconds)}`
+                : undefined
+          }
         />
         <Stat
           label="Estimate"
@@ -50,7 +56,11 @@ function Summary({ time }: { time: TimeSummary }) {
           note={variance === null ? undefined : `${formatSignedMinutes(variance)} against it`}
         />
         <Stat label="Time to start" value={formatDuration(time.time_to_start_seconds)} />
-        <Stat label="Cycle time" value={time.cycle_seconds === null ? 'not complete' : formatDuration(time.cycle_seconds)} />
+        <Stat
+          label="Start to done"
+          value={time.cycle_seconds === null ? 'not complete' : formatDuration(time.cycle_seconds)}
+          note={time.cycle_seconds === null ? undefined : 'includes waiting'}
+        />
       </div>
       {time.status_seconds ? (
         <div className="l-wrap a-cap a-muted l-pad">

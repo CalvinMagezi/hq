@@ -2477,6 +2477,51 @@ fn the_lease_policy_costs_nothing_unless_a_task_is_being_started_without_one() {
 }
 
 #[tokio::test]
+async fn an_mcp_agent_handing_over_untimed_work_is_asked_how_long_it_took() {
+    let tools = tools_with(hq_core::config::LeaseMode::Warn);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Done elsewhere" }))
+        .await
+        .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    let agent = |mut args: serde_json::Value| {
+        args[hq_db::actors::ACTOR_ARG] = json!("env:full");
+        args
+    };
+    let handed = call_tool(
+        &tools,
+        "task_update",
+        agent(json!({ "id": id, "status": "ready_for_review" })),
+    )
+    .await
+    .unwrap();
+    assert!(
+        handed["warnings"].to_string().contains("worked_minutes"),
+        "{handed}"
+    );
+    let told = call_tool(
+        &tools,
+        "task_update",
+        agent(json!({ "id": id, "worked_minutes": 25 })),
+    )
+    .await
+    .unwrap();
+    assert!(told.get("warnings").is_none(), "{told}");
+    let got = call_tool(&tools, "task_get", json!({ "id": id }))
+        .await
+        .unwrap();
+    let reported = got["time"]["reported_seconds"].as_i64().unwrap();
+    assert!((reported - 25 * 60).abs() <= 5, "{got}");
+    assert_eq!(got["time"]["leased_seconds"], 0);
+    let too_long = call_tool(
+        &tools,
+        "task_update",
+        agent(json!({ "id": id, "worked_minutes": 5000 })),
+    )
+    .await;
+    assert!(too_long.unwrap_err().to_string().contains("worked_minutes"));
+}
+
+#[tokio::test]
 async fn the_configured_mode_governs_starting_a_task_over_mcp() {
     use hq_core::config::LeaseMode::*;
     for (mode, expect) in [(Off, "ok"), (Warn, "warned"), (Enforce, "refused")] {

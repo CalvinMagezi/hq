@@ -52,6 +52,7 @@ pub mod jobs;
 mod new_project;
 pub mod outbound;
 pub mod own_repo;
+mod owner_wait;
 mod plain_look;
 pub mod private_save;
 pub(crate) mod probe;
@@ -299,6 +300,9 @@ pub fn refusal(args: &Value) -> Option<String> {
         return Some(
             "A word of the command looks like a password or token. Do not put secrets on a command line: the computer's own logins are used. When a secret has to reach the computer, ask for it with secret_request: the owner types it on their phone and you never see it.".into(),
         );
+    }
+    if let Some(why) = owner_wait::refusal(&argv) {
+        return Some(why);
     }
     // With the owner's Skip permissions on there is no card to be better than another.
     let free = skip_permissions::on();
