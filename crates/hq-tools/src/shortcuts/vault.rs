@@ -114,7 +114,7 @@ impl HqTool for VaultNoteShortcut {
     }
 
     fn parameters(&self) -> Value {
-        json!({"type":"object","properties":{"content":{"type":"string","description":"Note content in markdown"},"title":{"type":"string","description":"Title (auto-generated if omitted)"},"folder":{"type":"string","description":"Sub-folder under Notebooks/, nested folders allowed as Projects/Name (default: Inbox)"}},"required":["content"]})
+        json!({"type":"object","properties":{"content":{"type":"string","description":"Note content in markdown"},"title":{"type":"string","description":"Title (auto-generated if omitted)"},"folder":{"type":"string","description":"Sub-folder under Notebooks/, nested folders allowed as Projects/Name (default: Inbox)"},"tags":{"type":"array","items":{"type":"string"}}},"required":["content"]})
     }
 
     fn tool_policy(&self) -> ToolPolicy {
@@ -144,7 +144,7 @@ impl HqTool for VaultNoteShortcut {
         } = hq_vault::frontmatter::merge_leading_frontmatter(
             given_title.to_string(),
             &content,
-            vec![],
+            hq_tool_api::util::arg_str_list(&args, "tags"),
         );
 
         let title = if title.trim().is_empty() {

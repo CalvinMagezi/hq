@@ -31,7 +31,9 @@ accepted is a **suggestion**.
   accepted, so the pin is a suggestion again until the owner keeps it.
 - `reviewed` does not count: agents may set it on each other's work.
 - A version nobody recorded (edited outside HQ's tools, or pinned before this
-  rule) stays trusted, except under `Notebooks/Memories/`. Only HQ's memory
+  rule) stays trusted, unless the last version anyone did record is an agent's
+  that the owner has not accepted: changing the bytes does not make it theirs.
+  The other exception is under `Notebooks/Memories/`. Only HQ's memory
   consolidator writes there, from text it read and summarised, so a pin on a
   version nobody recorded, or one recorded as a system write, is a suggestion
   until the owner keeps it.

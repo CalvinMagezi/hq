@@ -9,6 +9,7 @@
 //!
 //! Who wrote a note is not stored here (see `sql/182_note_index.sql`).
 
+pub mod guesses;
 pub mod links;
 pub mod meta;
 pub mod moves;
@@ -94,6 +95,7 @@ pub fn ensure(conn: &Connection, rel: &str, raw: &str, mtime: i64, hash: &str) -
 /// Remove a note's row. Returns how many rows went.
 pub fn remove(conn: &Connection, rel: &str) -> Result<usize> {
     links::remove(conn, rel)?;
+    guesses::remove(conn, rel)?;
     Ok(conn.execute("DELETE FROM note_index WHERE path = ?1", [rel])?)
 }
 

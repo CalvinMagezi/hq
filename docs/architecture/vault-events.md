@@ -151,10 +151,10 @@ daemon:
   `hybrid` and `semantic` searches match notes by meaning; with `remote`, queries are not
   embedded and those modes are keyword searches. On a phone, `local` embeds even with
   `mobile.data_saver` on, since it uses no data after the model download.
-- With `local`, the inbox triage (recent untagged notes in `Notebooks/`) asks no model: a note
-  takes the tags that at least two of its closest tagged notes share (similarity 0.4 or more,
-  three tags at most), or stays untagged. It also runs under the data saver. With `remote` it
-  is an LLM classification and needs `openrouter_api_key`.
+- With `local`, the inbox triage (recent untagged notes in `Notebooks/`) guesses the tags that
+  at least two of a note's closest tagged notes share (similarity 0.4 or more, three tags at
+  most). A guess is kept in `vault.db` (`note_tag_guesses`), never written into the note, and no
+  model is asked. It also runs under the data saver. With `remote` there is no triage.
 - The provider is fixed while `hq` runs: a config reload that changes it is refused, and a
   restart applies it.
 - `daemon.memory_extraction: local` (the default; `llm` opts in to one model call per turn) turns

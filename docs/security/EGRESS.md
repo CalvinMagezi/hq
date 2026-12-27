@@ -51,7 +51,7 @@ From chat, ask HQ to set `egress.rules`; it shows a card first.
   a fallback model never receives what the first one was allowed to read.
 - After a chat has read a ruled note, HQ does not ask a second model for advice and does not
   capture that chat into memory.
-- The remote note embedder and the model that tags new notes skip ruled notes.
+- The remote note embedder skips ruled notes.
 
 ## What it does not cover
 
