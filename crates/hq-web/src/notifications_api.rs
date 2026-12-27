@@ -19,6 +19,7 @@ use crate::standing_allow::{ALLOW_FOLDER_ACTION, ALLOW_PATTERN_ACTION, ALLOW_RUL
 use hq_db::notification_chat::web_chat_of;
 
 mod rows;
+pub(crate) mod sections;
 #[cfg(test)]
 pub(crate) use rows::scan_value_items;
 pub(crate) use rows::scan_value_rows;
@@ -285,6 +286,9 @@ pub(crate) struct NotificationItem {
     pub(crate) reach: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) waiting: Option<crate::waiting::Waiting>,
+    /// Which part of the Inbox shows it (see [`sections`]); absent when none does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) section: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -300,6 +304,8 @@ pub(crate) struct NotificationsResponse {
     /// Waiting requests from helpers that their own parent, chat or policy answers. They are
     /// listed, never counted as Needs you.
     pub(crate) needs_you_helpers: usize,
+    /// Results not yet seen: the lines under "While you were away".
+    pub(crate) away_count: usize,
     /// Items the tidy moved out of Needs you that can still be restored.
     pub(crate) expired_count: usize,
     /// While the owner is walking away: how many questions wait for the end. They are in no list and
@@ -594,6 +600,7 @@ fn notification_from_row(
         notice_words,
         reach: None,
         waiting: None,
+        section: None,
     };
     item.reach = crate::approval_reach::reach_json(&item, Utc::now());
     item.waiting = crate::waiting::of(&item, row.get(29)?, Utc::now());
@@ -627,6 +634,7 @@ pub(crate) fn aggregate_notifications(
     for n in &mut all {
         let source = &n.metadata.extra["source_task"];
         n.silenced = quiet.covers(source) || waits_for_the_day(source);
+        n.section = sections::of(n);
     }
 
     let pending = || all.iter().filter(|n| n.state == NotificationState::Pending);
@@ -634,9 +642,10 @@ pub(crate) fn aggregate_notifications(
         pending()
             .filter(|n| n.kind == NotificationKind::ActionNeeded && !n.silenced && needs_a_human(n))
     };
-    // The badge: a silenced topic waits in the list without counting, and so does a helper's
-    // request that its own session answers.
-    let pending_approvals_count = waiting_decisions().filter(|n| !fleet_handled(n)).count();
+    // The badge counts Needs you and nothing else.
+    let in_section = |s: &str| all.iter().filter(|n| n.section == Some(s)).count();
+    let pending_approvals_count = in_section(sections::NEEDS_YOU);
+    let away_count = in_section(sections::AWAY);
     let unread_updates_count = pending()
         .filter(|n| n.kind == NotificationKind::ValueItem && !n.read && !n.silenced)
         .count();
@@ -655,6 +664,7 @@ pub(crate) fn aggregate_notifications(
         unread_updates_count,
         needs_you_owner_only,
         needs_you_helpers,
+        away_count,
         expired_count,
         set_aside,
     })
@@ -663,13 +673,7 @@ pub(crate) fn aggregate_notifications(
 /// Cuts the newest-first list to `limit`, but never drops a request the owner has to answer: a
 /// crowd of newer updates and helper traffic must not push it off the list while it still counts.
 fn keep_requests_in_cut(all: &mut Vec<NotificationItem>, limit: usize) {
-    let counts = |n: &NotificationItem| {
-        n.state == NotificationState::Pending
-            && n.kind == NotificationKind::ActionNeeded
-            && !n.silenced
-            && needs_a_human(n)
-            && !fleet_handled(n)
-    };
+    let counts = |n: &NotificationItem| n.section == Some(sections::NEEDS_YOU);
     let mut room = limit.saturating_sub(all.iter().filter(|n| counts(n)).count());
     all.retain(|n| {
         if counts(n) {
@@ -1255,6 +1259,7 @@ pub(crate) fn announce_inbox(state: &WsState) {
                 "unread_count": res.unread_count,
                 "pending_approvals_count": res.pending_approvals_count,
                 "unread_updates_count": res.unread_updates_count,
+                "away_count": res.away_count,
             })
             .to_string(),
         );

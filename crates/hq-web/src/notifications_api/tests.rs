@@ -1899,3 +1899,52 @@ fn a_routine_card_does_not_say_it_runs_once() {
         );
     }
 }
+
+/// The Inbox sorts every open item once: what waits on the owner, what happened that is worth a
+/// line, and the rest. Finished work waiting for a check is in none of them.
+#[test]
+fn the_inbox_shows_what_is_stopped_on_the_owner_and_what_happened() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let db = hq_db::Database::open_memory().unwrap();
+    let put = |source: &str, kind: ValueKind, key: &str, owner_only: bool| {
+        let item = ValueItem::new(source, kind, "t", "b")
+            .with_dedup_key(key)
+            .owner_only(owner_only);
+        hq_db::value_items::insert(&db, &item).unwrap();
+        format!("val_{}", item.id)
+    };
+    let sign_in = put("device-sign-in", ValueKind::ActionNeeded, "s1", true);
+    let reminder = put(hq_core::types::REMINDER_SOURCE, ValueKind::Fyi, "r1", true);
+    let review = put(
+        hq_tools::tasks::TASK_REVIEW_SOURCE,
+        ValueKind::ActionNeeded,
+        "v1",
+        true,
+    );
+    let helper = put(
+        "session-supervisor",
+        ValueKind::ActionNeeded,
+        "session-blocked-hs-1-1",
+        false,
+    );
+    let result = put(hq_tools::notify::NOTIFY_SOURCE, ValueKind::Fyi, "b1", true);
+    let tip = put("skill_review", ValueKind::Fyi, "t1", true);
+    let upkeep = put("memory-consolidation", ValueKind::Fyi, "m1", true);
+
+    let res = aggregate_notifications(&db, Some("pending"), None, 50, true).unwrap();
+    let section = |id: &str| {
+        res.notifications
+            .iter()
+            .find(|n| n.id == id)
+            .and_then(|n| n.section)
+    };
+    assert_eq!(section(&sign_in), Some(sections::NEEDS_YOU));
+    assert_eq!(section(&reminder), Some(sections::NEEDS_YOU));
+    assert_eq!(section(&review), None);
+    assert_eq!(section(&helper), Some(sections::QUIET));
+    assert_eq!(section(&result), Some(sections::AWAY));
+    assert_eq!(section(&upkeep), None);
+    assert_eq!(section(&tip), None, "the line that kept coming back");
+    assert_eq!(res.pending_approvals_count, 2, "only what needs the owner");
+    assert_eq!(res.away_count, 1);
+}
