@@ -6,13 +6,17 @@ use crate::WsState;
 use crate::mcp_http::{CallCaller, call_tool, rpc_ok};
 use axum::Json;
 use hq_core::types::{ValueItem, ValueKind};
+use hq_db::connector_requests::{self as requests, Run};
 use hq_db::mcp_connector::{self as store, GrantAccess};
 use hq_db::value_items;
 use hq_mcp::reach::Reach;
+use hq_tools::approval_note::{ARGS_LEAD, MAX_REASON_CHARS};
+use hq_tools::own_approvals as own;
 use serde_json::{Value, json};
 use std::time::Duration;
 
 mod batch;
+mod by_id;
 mod tasks;
 
 pub(crate) use tasks::request as task_request;
@@ -84,7 +88,7 @@ pub(crate) async fn connector_call(
         allowed,
         reach,
     } = from;
-    let call = Call::of(body);
+    let mut call = Call::of(body);
     let now = super::now();
     if over_limit(&state.db, &grant.grant_id, MAX_CALLS_PER_MINUTE, now) {
         log(&state.db, &grant.grant_id, &call, "rate_limited");
@@ -94,19 +98,32 @@ pub(crate) async fn connector_call(
             "Too many calls from this connection in the last minute; wait and try again.",
         );
     }
-    match confirmation(state, grant, actor, &call, allowed, reach, takes_tasks).await {
-        Some(Held::Stopped(stop)) => {
+    // `approval_run` is the held call sent again: from here on it is judged as that call.
+    let replayed = match by_id::replayed(state, grant, &call, body) {
+        Ok(replayed) => replayed,
+        Err(stop) => {
+            log(&state.db, &grant.grant_id, &call, stop.outcome);
+            return tool_text(id, stop.is_error, &stop.text);
+        }
+    };
+    let body = replayed.as_ref().unwrap_or(body);
+    if replayed.is_some() {
+        call = Call::of(body);
+    }
+    let approved = match confirmation(state, grant, actor, &call, allowed, reach, takes_tasks).await
+    {
+        Err(Held::Stopped(stop)) => {
             if stop.outcome == DECLINED {
                 hq_mcp::reach::note_declined(&state.db, actor, &call.tool, &call.args);
             }
             log(&state.db, &grant.grant_id, &call, stop.outcome);
             return tool_text(id, stop.is_error, &stop.text);
         }
-        Some(Held::Task { key, stored }) => {
+        Err(Held::Task { key, stored }) => {
             return tasks::keep(state, id, body, grant, &call, &key, stored.as_deref());
         }
-        None => {}
-    }
+        Ok(approved) => approved,
+    };
     let caller = CallCaller {
         connector: Some(&grant.label),
         actor: Some(actor),
@@ -129,7 +146,26 @@ pub(crate) async fn connector_call(
         &call,
         if failed { "error" } else { "ok" },
     );
+    if let Some(key) = approved {
+        record_run(&state.db, &key, &reply.0);
+    }
     reply
+}
+
+/// Keeps how an approved call ended, for the connection to ask about.
+fn record_run(db: &hq_db::Database, key: &str, reply: &Value) {
+    let said = reply["error"]["message"]
+        .as_str()
+        .or_else(|| reply["result"]["content"][0]["text"].as_str());
+    let failed = reply.get("error").is_some() || reply["result"]["isError"] == true;
+    let (run, detail) = if failed {
+        (Run::Error, said)
+    } else {
+        (Run::Ok, None)
+    };
+    if let Err(e) = requests::record_run(db, key, run, detail) {
+        tracing::warn!("connector: recording how an approved call ended failed: {e}");
+    }
 }
 
 /// The body with the owner's attestation in the inner arguments, for a call that changes HQ
@@ -227,6 +263,7 @@ pub(crate) fn pass_allowed(db: &hq_db::Database, actor: &str, max: i64) -> bool 
         digest: String::new(),
         via_hq_call: false,
         through_read: false,
+        why: None,
     };
     let ok = !over_limit(db, &key, max, super::now());
     log(db, &key, &call, if ok { "ok" } else { "rate_limited" });
@@ -250,6 +287,9 @@ struct Call {
     via_hq_call: bool,
     /// It came in as `hq_read`, which the gateway refuses for any tool that is not read-only.
     through_read: bool,
+    /// Why the caller says it is asking, beside the arguments and never part of them: it does
+    /// not reach the tool or the approval's digest.
+    why: Option<String>,
 }
 
 impl Call {
@@ -282,6 +322,10 @@ impl Call {
             digest,
             via_hq_call,
             through_read: outer == hq_mcp::gateway::READ_TOOL,
+            why: params["arguments"]["why"]
+                .as_str()
+                .filter(|_| via_hq_call)
+                .map(str::to_string),
         }
     }
 }
@@ -321,18 +365,14 @@ impl From<Stop> for Held {
     }
 }
 
-/// What the key of every approval of one connection begins with.
-fn grant_prefix(grant_id: &str) -> String {
-    format!("connector:{grant_id}:")
-}
-
 /// What the key of every approval of one connection's calls to `tool` begins with.
 pub(crate) fn approval_prefix(grant_id: &str, tool: &str) -> String {
-    format!("{}{tool}:", grant_prefix(grant_id))
+    format!("{}{tool}:", requests::key_prefix(grant_id))
 }
 
-/// `None` when the call may run now; otherwise what it gets instead. An approval is bound to this
-/// grant, this tool and these exact arguments, and is spent by the one call it lets through.
+/// `Ok` when the call may run now, with the approval's key when one was spent on it; otherwise
+/// what it gets instead. An approval is bound to this grant, this tool and these exact
+/// arguments, and is spent by the one call it lets through.
 async fn confirmation(
     state: &WsState,
     grant: &GrantAccess,
@@ -341,8 +381,10 @@ async fn confirmation(
     allowed: Option<&[&str]>,
     reach: &Reach,
     takes_tasks: bool,
-) -> Option<Held> {
-    let registry = &state.registry()?;
+) -> Result<Option<String>, Held> {
+    let Some(registry) = &state.registry() else {
+        return Ok(None);
+    };
     // A tool outside the grant's scope is refused by the gateway; the owner is never asked.
     // `hq_read` of a tool that can change things is refused by the gateway, so the owner is not
     // asked about a call that cannot run.
@@ -355,55 +397,70 @@ async fn confirmation(
         && reach.has(allowed, &call.tool)
         && hq_mcp::gateway::needs_owner_confirmation(registry, &call.tool, &call.args);
     if !gated {
-        return None;
+        return Ok(None);
     }
     if let Some(stop) = batch::refusal(state, registry, call, actor, allowed, reach) {
-        return Some(stop.into());
+        return Err(stop.into());
     }
     // The owner said ahead of time how far this app goes with that tool, so they are not asked again.
     if let Some(text) = hq_mcp::reach::too_far(&state.db, actor, &call.tool, &call.args) {
-        return Some(
-            Stop {
-                outcome: "refused",
-                is_error: true,
-                text,
-            }
-            .into(),
-        );
+        return Err(Stop {
+            outcome: "refused",
+            is_error: true,
+            text,
+        }
+        .into());
     }
     // A handoff of a stored task types the task's text: the approval shows it and is bound to it.
     let Some(stored) = stored_text(state, call) else {
-        return Some(lookup_failed().into());
+        return Err(lookup_failed().into());
     };
-    let prefix = grant_prefix(&grant.grant_id);
+    let prefix = requests::key_prefix(&grant.grant_id);
     let digest = hq_tools::approval_note::bound_digest(&call.digest, stored.as_deref());
     let key = format!("{prefix}{}:{digest}", call.tool);
     // Before the approval is looked up, since looking uses it up: a call that could not run now
     // (its computer is off, a program is missing) raises no card and leaves a yes unused.
     if let Some(stop) = cannot_run_now(registry, call, &marked).await {
-        return Some(stop.into());
+        return Err(stop.into());
     }
     match gate(&state.db, &key) {
-        None => return Some(lookup_failed().into()),
-        Some(Gate::Run) => return unchanged(state, call, stored.as_deref()).map(Held::from),
-        Some(Gate::Declined) => return Some(declined().into()),
+        None => return Err(lookup_failed().into()),
+        Some(Gate::Run) => return spent(state, call, key, stored.as_deref()),
+        Some(Gate::Declined) => return Err(declined(&state.db, &grant.grant_id, &key).into()),
         Some(Gate::Ask) => {
             if let Some(stop) = cannot_run(registry, grant, call, &marked).await {
-                return Some(stop.into());
+                return Err(stop.into());
             }
             if let Err(stop) = ask_owner(state, grant, call, &key, &prefix, stored.as_deref()) {
-                return Some(stop.into());
+                return Err(stop.into());
             }
         }
         Some(Gate::Wait) => {}
     }
     if takes_tasks {
-        return Some(Held::Task { key, stored });
+        return Err(Held::Task { key, stored });
     }
-    match wait_for_owner(&state.db, &key, &call.tool).await {
-        None => unchanged(state, call, stored.as_deref()).map(Held::from),
-        stop => stop.map(Held::from),
+    match wait_for_owner(state, grant, &call.tool, &key).await {
+        None => spent(state, call, key, stored.as_deref()),
+        Some(stop) => Err(stop.into()),
     }
+}
+
+/// An approval just spent on `call`: it runs unless what it works on changed since the owner saw
+/// it.
+fn spent(
+    state: &WsState,
+    call: &Call,
+    key: String,
+    stored: Option<&str>,
+) -> Result<Option<String>, Held> {
+    let Some(stop) = unchanged(state, call, stored) else {
+        return Ok(Some(key));
+    };
+    if let Err(e) = requests::record_run(&state.db, &key, Run::Refused, Some(&stop.text)) {
+        tracing::warn!("connector: recording a refused call failed: {e}");
+    }
+    Err(stop.into())
 }
 
 /// The arguments of a call to a tool, with what HQ proved about the caller ([`Reach::marked`]).
@@ -503,27 +560,63 @@ fn gate(db: &hq_db::Database, key: &str) -> Option<Gate> {
     })
 }
 
-async fn wait_for_owner(db: &hq_db::Database, key: &str, tool: &str) -> Option<Stop> {
+async fn wait_for_owner(
+    state: &WsState,
+    grant: &GrantAccess,
+    tool: &str,
+    key: &str,
+) -> Option<Stop> {
+    let db = &state.db;
     let deadline = tokio::time::Instant::now() + APPROVAL_WAIT;
     while tokio::time::Instant::now() < deadline {
         tokio::time::sleep(APPROVAL_POLL).await;
         match gate(db, key) {
             Some(Gate::Run) => return None,
-            Some(Gate::Declined) => return Some(declined()),
+            Some(Gate::Declined) => return Some(declined(db, &grant.grant_id, key)),
             None => return Some(lookup_failed()),
             _ => {}
         }
     }
-    let together = batch::hint(tool);
     Some(Stop {
         outcome: "pending",
         is_error: false,
-        text: format!(
-            "Waiting for the owner to approve this {tool} call in HQ (sent to their chat and the web inbox). \
-             Once they say it is approved, call hq_call again with exactly the same tool and arguments; \
-             any change needs a new approval.{together}"
-        ),
+        text: pending_text(db, &grant.grant_id, tool, key),
     })
+}
+
+/// What a call that still waits is told: that it has not run, where the owner sees it, when it
+/// lapses, and how to check, run or take back the request without sending it all again.
+fn pending_text(db: &hq_db::Database, grant_id: &str, tool: &str, key: &str) -> String {
+    let together = batch::hint(tool);
+    let mut text = format!(
+        "Waiting for the owner to approve this {tool} call in HQ (sent to their chat and the web \
+         inbox). It has not run, so do not say it was done."
+    );
+    let Ok(Some(request)) = requests::latest_by_key(db, grant_id, key) else {
+        return format!(
+            "{text} Once they say it is approved, call hq_call again with exactly the same tool \
+             and arguments; any change needs a new approval.{together}"
+        );
+    };
+    let id = &request.id;
+    text.push_str(&format!(" Request id {id}."));
+    if let Some(at) = request.lapses_at {
+        text.push_str(&format!(" It lapses {} if nobody answers.", own::stamp(at)));
+    }
+    if let Some(away) = own::away_line(db) {
+        text.push(' ');
+        text.push_str(&away);
+    }
+    text.push_str(&format!(
+        " To see where it stands without asking again: hq_read {status}. Once approved, run it \
+         with hq_write {run} args {{\"id\": \"{id}\"}} (sending exactly the same tool and arguments \
+         again also works; any change needs a new approval). If you no longer need it: \
+         {withdraw}.{together}",
+        status = own::STATUS_TOOL,
+        run = own::RUN_TOOL,
+        withdraw = own::WITHDRAW_TOOL,
+    ));
+    text
 }
 
 /// Where an approval for one exact call stands.
@@ -563,13 +656,20 @@ fn lookup_failed() -> Stop {
     }
 }
 
-fn declined() -> Stop {
+fn declined(db: &hq_db::Database, grant_id: &str, key: &str) -> Stop {
+    let mut text = String::from(
+        "The owner declined this exact call. Do not retry it with the same arguments; \
+         ask them what they want instead.",
+    );
+    if let Ok(Some(request)) = requests::latest_by_key(db, grant_id, key)
+        && let Some(note) = request.owner_note
+    {
+        text.push_str(&format!(" They wrote: \"{note}\""));
+    }
     Stop {
         outcome: DECLINED,
         is_error: true,
-        text: "The owner declined this exact call. Do not retry it with the same arguments; \
-               ask them what they want instead."
-            .into(),
+        text,
     }
 }
 
@@ -587,21 +687,24 @@ fn ask_owner(
     let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
     let waiting = value_items::count_waiting_since_with_prefix(&state.db, prefix, since)
         .map_err(|_| lookup_failed())?;
-    let replaced = waiting >= MAX_WAITING_APPROVALS
-        && value_items::retire_oldest_waiting_since_with_prefix(
-            &state.db,
-            prefix,
-            since,
-            chrono::Utc::now() - chrono::Duration::minutes(STALE_CARD_MINUTES),
-        )
+    // Cards taken back a moment ago count too, so filing and withdrawing cannot buzz the owner
+    // without end.
+    let stale = chrono::Utc::now() - chrono::Duration::minutes(STALE_CARD_MINUTES);
+    let taken_back = requests::withdrawn_since(&state.db, &grant.grant_id, stale)
         .map_err(|_| lookup_failed())?;
-    if waiting >= MAX_WAITING_APPROVALS && !replaced {
+    let full = waiting + taken_back >= MAX_WAITING_APPROVALS;
+    let replaced = full
+        && value_items::retire_oldest_waiting_since_with_prefix(&state.db, prefix, since, stale)
+            .map_err(|_| lookup_failed())?;
+    if full && !replaced {
         return Err(Stop {
             outcome: "refused",
             is_error: true,
             text: format!(
                 "{MAX_WAITING_APPROVALS} approval requests from this connection are already waiting \
-                 for the owner. Wait for them to answer before asking for more."
+                 for the owner, or were just taken back. Wait for them to answer before asking \
+                 for more; {status} lists them.",
+                status = own::STATUS_TOOL
             ),
         });
     }
@@ -623,13 +726,18 @@ fn ask_owner(
         .chain(stored.map(hq_tools::approval_note::stored_note))
         .map(|n| format!("{n}\n\n"))
         .collect::<String>();
+    let why = call
+        .why
+        .as_deref()
+        .and_then(|why| hq_tools::approval_note::reason_line(&grant.label, why));
+    let why_shown = why.map(|line| format!("{line}\n\n")).unwrap_or_default();
     let mut item = ValueItem::new(
         SOURCE,
         ValueKind::ActionNeeded,
         batch::title(&grant.label, call),
         hq_core::text::show_hidden(&format!(
-            "The connection \"{}\" asks to run {} with exactly these arguments:\n\n{shown}\n\n\
-             {note}{} If you did not ask for this, \
+            "The connection \"{}\" asks to run {} {ARGS_LEAD}{shown}\n\n\
+             {note}{why_shown}{} If you did not ask for this, \
              dismiss it and disconnect the connection in Settings.",
             grant.label,
             call.tool,
@@ -639,7 +747,24 @@ fn ask_owner(
     .with_dedup_key(key.to_string())
     .owner_only(true);
     item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(APPROVAL_TTL_HOURS));
-    hq_db::approval_requests::file(&state.db, &item).map_err(|_| lookup_failed())?;
+    let filed = hq_db::approval_requests::file(&state.db, &item).map_err(|_| lookup_failed())?;
+    if filed == hq_db::approval_requests::Filed::New {
+        let held = requests::HeldCall {
+            from: grant.label.clone(),
+            tool: call.tool.clone(),
+            args: call.args.clone(),
+            stored: stored.map(str::to_string),
+            why: call
+                .why
+                .as_deref()
+                .map(|w| hq_db::card_withdraw::plain_line(w, MAX_REASON_CHARS))
+                .filter(|w| !w.is_empty()),
+        };
+        // Without it the card still works; only running it by id does not.
+        if let Err(e) = requests::hold_call(&state.db, &item.id, &held) {
+            tracing::warn!("connector: keeping the call behind a card failed: {e}");
+        }
+    }
     Ok(())
 }
 

@@ -14,6 +14,7 @@ use serde_json::Value;
 mod name;
 mod words;
 
+pub use name::words as words_of;
 pub use words::{Shown, addresses_named, record, shown, to_whom};
 
 /// The suffix of the tool that calls a server's tools; the rest of its name is the server.
@@ -147,6 +148,37 @@ fn judge_itself(tool: &str, said: name::Says, label: Option<Label>, args: &Value
         return Reach::Acts;
     }
     base
+}
+
+/// The tools a call to a connected app runs, from what its gateway tool takes (`tool` and `args`):
+/// the one it names, or those it is handed to run.
+pub fn tools_run(call: &Value) -> Vec<&str> {
+    let Some(tool) = call.get("tool").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let args = call.get("args").unwrap_or(&Value::Null);
+    let said = name::says(tool);
+    if said == name::Says::Runs || names_a_tool(args) {
+        let mut inner = inner_calls(args);
+        if !inner.is_empty() {
+            // "update_page" with a `tool` beside it may do its own deed too.
+            if said != name::Says::Runs {
+                inner.push(tool);
+            }
+            return inner;
+        }
+    }
+    vec![tool]
+}
+
+/// Whether a tool's name says it only reads.
+pub fn only_reads_name(tool: &str) -> bool {
+    name::says(tool) == name::Says::Looks
+}
+
+/// Whether a tool's name says it only reads or writes a draft.
+pub fn reads_or_drafts_name(tool: &str) -> bool {
+    matches!(name::says(tool), name::Says::Looks | name::Says::Drafts)
 }
 
 /// The names of the tools a "run a tool" call would run, wherever in it they stand.
@@ -347,8 +379,9 @@ fn mentions(text: &str) -> bool {
     false
 }
 
-/// A switch such as `send: true` or `notifyUsers: ["1"]` that makes a save reach somebody.
-fn sends_now(args: &Value) -> bool {
+/// A switch such as `send: true`, `isSchedule: true` or `status: "publish"` that makes a save reach
+/// somebody, now or later.
+pub fn sends_now(args: &Value) -> bool {
     match args {
         Value::Object(map) => map.iter().any(|(k, v)| {
             let on = match v {
@@ -359,7 +392,9 @@ fn sends_now(args: &Value) -> bool {
                 ),
                 _ => true,
             };
-            on && name::is_a_send_switch(k) || sends_now(v)
+            let publishes = name::is_a_draft_switch(k) && matches!(v, Value::Bool(false))
+                || v.as_str().is_some_and(|s| name::is_a_sending_value(k, s));
+            on && name::is_a_send_switch(k) || publishes || sends_now(v)
         }),
         Value::Array(list) => list.iter().any(sends_now),
         _ => false,

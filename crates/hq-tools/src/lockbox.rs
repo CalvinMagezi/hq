@@ -19,6 +19,7 @@ use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use hq_core::types::ValidationResult;
 use hq_lockbox::{Access, Kind, Lockbox, LockboxError, SendAs};
+use hq_tool_api::connected;
 use reqwest::Method;
 use serde_json::{Value, json};
 use url::Url;
@@ -114,7 +115,7 @@ impl Call {
     /// GraphQL query. Anything not plainly one of those counts as a change.
     fn only_reads(&self) -> bool {
         if matches!(self.method, Method::GET | Method::HEAD) {
-            return true;
+            return !address_acts(&self.url);
         }
         if self.method != Method::POST {
             return false;
@@ -151,6 +152,44 @@ impl Call {
     fn what(&self) -> String {
         format!("{} {}", self.method, self.url.host_str().unwrap_or("?"))
     }
+}
+
+/// Some APIs act on a GET: a text message gateway that sends on `/sendsms?to=..`, or one that takes
+/// the deed as a parameter (`?action=delete`). Those are changes, whatever the method says.
+fn address_acts(url: &Url) -> bool {
+    const DEEDS: &[&str] = &[
+        "send",
+        "sendsms",
+        "sendmessage",
+        "sendmail",
+        "sendemail",
+        "sendbulk",
+        "delete",
+    ];
+    const KEYS: &[&str] = &[
+        "action",
+        "cmd",
+        "command",
+        "op",
+        "operation",
+        "method",
+        "act",
+        "do",
+        "task",
+    ];
+    let deed = |s: &str| {
+        connected::words_of(s)
+            .iter()
+            .any(|w| DEEDS.contains(&w.as_str()))
+    };
+    // `form_urlencoded` also undoes percent escapes in a path segment.
+    let in_path = url.path_segments().into_iter().flatten().any(|segment| {
+        url::form_urlencoded::parse(segment.as_bytes()).any(|(k, v)| deed(&k) || deed(&v))
+    });
+    in_path
+        || url
+            .query_pairs()
+            .any(|(k, v)| KEYS.contains(&k.to_ascii_lowercase().as_str()) && deed(&v))
 }
 
 /// A GraphQL document with no mutation in it. The word anywhere counts, so a query that merely
@@ -227,7 +266,13 @@ pub(crate) fn change(args: &Value) -> Option<Change> {
             call.url.host_str().unwrap_or("").to_ascii_lowercase(),
             call.url.path()
         ),
-        path: call.url.path().to_string(),
+        // For a GET that acts, the deed may be in the parameters.
+        path: match call.url.query() {
+            Some(query) if matches!(call.method, Method::GET | Method::HEAD) => {
+                format!("{}?{query}", call.url.path())
+            }
+            _ => call.url.path().to_string(),
+        },
         document: document.unwrap_or_default(),
         deletes: call.method == Method::DELETE,
     })
