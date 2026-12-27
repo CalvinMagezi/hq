@@ -386,6 +386,29 @@ where
 /// owner.
 pub(crate) const UNATTRIBUTED_AGENT: &str = "an unattributed agent";
 
+/// What a writer sends to say why, shown beside the change in `vault_changes`.
+pub const REASON_ARG: &str = "reason";
+
+/// Every note under the folder `root`, as vault paths. Symlinked folders are not followed.
+fn notes_under(vault_path: &Path, root: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_string()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(vault_path.join(&folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let rel = format!("{folder}/{}", entry.file_name().to_string_lossy());
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => folders.push(rel),
+                Ok(t) if t.is_file() && rel.ends_with(".md") => found.push(rel),
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
 /// Records writes. Best effort: a failure here is logged and never fails the write it describes.
 #[derive(Clone)]
 pub struct Recorder {
@@ -411,7 +434,12 @@ impl Recorder {
                 .actor_id
                 .get_or_insert_with(|| UNATTRIBUTED_AGENT.to_string());
         }
-        self.record_traced(rel, &writer, text_arg(args, hq_db::actors::TRACE_ARG));
+        self.record_traced(
+            rel,
+            &writer,
+            text_arg(args, hq_db::actors::TRACE_ARG),
+            text_arg(args, REASON_ARG),
+        );
     }
 
     fn is_pinned(&self, rel: &str) -> bool {
@@ -421,12 +449,18 @@ impl Recorder {
 
     /// A note was written by `writer`, which the caller already knows (the web app, a command).
     pub fn record(&self, rel: &str, writer: &Writer) {
-        self.record_traced(rel, writer, None);
+        self.record_traced(rel, writer, None, None);
     }
 
     /// As [`Recorder::record`], with the trace id of the call that wrote it, so a trace names the
     /// versions it made.
-    fn record_traced(&self, rel: &str, writer: &Writer, trace_id: Option<&str>) {
+    fn record_traced(
+        &self,
+        rel: &str,
+        writer: &Writer,
+        trace_id: Option<&str>,
+        reason: Option<&str>,
+    ) {
         // Hash the file as it is now: that is the version this record describes.
         let raw = match std::fs::read_to_string(self.vault_path.join(rel)) {
             Ok(raw) => raw,
@@ -439,6 +473,20 @@ impl Recorder {
         let result = self.db.with_conn(|conn| {
             hq_db::provenance::record(conn, rel, &hash, &writer.attribution())?;
             hq_db::provenance::clear_deleted(conn, rel)?;
+            if let Err(e) = hq_db::note_changes::record(
+                conn,
+                hq_db::note_changes::Kind::Written,
+                &hq_db::note_changes::New {
+                    path: rel,
+                    actor: writer.actor_id.as_deref(),
+                    hash: Some(&hash),
+                    reason,
+                    private: hq_db::note_changes::is_private(&raw),
+                    ..Default::default()
+                },
+            ) {
+                debug!(path = rel, error = %e, "provenance: could not list the change");
+            }
             // The text of this version, for a diff. Never decides trust and never fails the write.
             if let Err(e) =
                 hq_db::note_versions::record(conn, rel, &raw, &writer.attribution(), trace_id)
@@ -540,6 +588,7 @@ impl Recorder {
         {
             tracing::warn!(from, to, error = %e, "provenance: could not carry records to the new path");
         }
+        self.list_move(from, to, &writer, args);
         // The moved note is the same text unless it linked to itself.
         if self.hash_of(to) != before.0.get(from).cloned() {
             self.record(to, &writer);
@@ -566,6 +615,10 @@ impl Recorder {
     ) {
         let writer = resolve(args, &self.db);
         let prefix = format!("{to_root}/");
+        for rel in notes_under(&self.vault_path, to_root) {
+            let from = format!("{from_root}/{}", rel.strip_prefix(&prefix).unwrap_or(&rel));
+            self.list_move(&from, &rel, &writer, args);
+        }
         for rel in rewritten {
             let old = match rel.strip_prefix(&prefix) {
                 Some(rest) => format!("{from_root}/{rest}"),
@@ -577,8 +630,48 @@ impl Recorder {
         }
     }
 
+    /// Add a move to the change list: the watcher only sees one note go and another appear.
+    fn list_move(&self, from: &str, to: &str, writer: &Writer, args: &Value) {
+        let Ok(raw) = std::fs::read_to_string(self.vault_path.join(to)) else {
+            return;
+        };
+        let hash = hq_db::search::content_hash(&raw);
+        let listed = self.db.with_conn(|conn| {
+            hq_db::note_changes::record(
+                conn,
+                hq_db::note_changes::Kind::Moved,
+                &hq_db::note_changes::New {
+                    path: to,
+                    from_path: Some(from),
+                    actor: writer.actor_id.as_deref(),
+                    hash: Some(&hash),
+                    reason: text_arg(args, REASON_ARG),
+                    private: hq_db::note_changes::is_private(&raw),
+                },
+            )
+        });
+        if let Err(e) = listed {
+            debug!(path = to, error = %e, "provenance: could not list the move");
+        }
+    }
+
     /// A note was deleted: keep who wrote it for a retention period, and its earlier text goes.
-    pub fn after_delete(&self, rel: &str) {
+    pub fn after_delete(&self, rel: &str, writer: &Writer, reason: Option<&str>) {
+        let listed = self.db.with_conn(|conn| {
+            hq_db::note_changes::record(
+                conn,
+                hq_db::note_changes::Kind::Removed,
+                &hq_db::note_changes::New {
+                    path: rel,
+                    actor: writer.actor_id.as_deref(),
+                    reason,
+                    ..Default::default()
+                },
+            )
+        });
+        if let Err(e) = listed {
+            debug!(path = rel, error = %e, "provenance: could not list the removal");
+        }
         let rel_owned = rel.to_string();
         let marked = self.db.with_conn(move |conn| {
             hq_db::note_keep::remove(conn, &rel_owned)?;

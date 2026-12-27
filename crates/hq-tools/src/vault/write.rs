@@ -99,6 +99,7 @@ impl HqTool for VaultWriteNoteTool {
                 "title": { "type": "string", "description": "Note title" },
                 "content": { "type": "string", "description": "Markdown content body" },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags", "default": [] },
+                "reason": { "type": "string" },
                 "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" }
             },
             "required": ["path", "title", "content"]
@@ -232,6 +233,7 @@ impl HqTool for VaultAppendNoteTool {
                 "path": { "type": "string", "description": "Relative note path" },
                 "content": { "type": "string", "description": "Text content to append" },
                 "heading": { "type": "string", "description": "Optional section heading title under which to append" },
+                "reason": { "type": "string" },
                 "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" }
             },
             "required": ["path", "content"]
@@ -319,6 +321,7 @@ impl HqTool for VaultPatchSectionTool {
                 "path": { "type": "string", "description": "Relative note path" },
                 "heading": { "type": "string", "description": "Section heading title to patch" },
                 "content": { "type": "string", "description": "New body content for this section" },
+                "reason": { "type": "string" },
                 "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" }
             },
             "required": ["path", "heading", "content"]

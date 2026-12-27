@@ -173,6 +173,20 @@ and search compares a query only with vectors from the same model. Switching pro
 every note for re-embedding; until that finishes, notes not yet re-embedded are found by
 keyword only.
 
+## The change list
+
+`note_changes` is the list a returning agent reads: a running number, the note, what happened
+(`written`, `moved`, `removed`), who, when, the writer's `reason`, and the area (the folder under
+`Notebooks`, or the project). The write recorder and the reconcile scan both add to it; the same
+version seen by both is one row, and the row takes the author once one is known. A change nobody
+made through HQ has no author.
+
+`vault_changes(reader, seen, since, area, limit)` reads it oldest first in pages, grouped by area
+and newest first inside a page. Passing a reply's `cursor` back as `seen` moves the reader's place,
+which is kept per reader and area, so a reader that stops half way reads the page again. The
+reader's own writes and HQ's own folders are counted, not listed, and an outside agent is told how
+many private notes were held back. A new reader starts seven days back.
+
 ## Provenance: who wrote which version
 
 `crates/hq-db/src/provenance.rs`, tables `note_provenance` and `note_review_events`

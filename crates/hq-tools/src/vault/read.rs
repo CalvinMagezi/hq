@@ -538,8 +538,8 @@ impl HqTool for VaultListTool {
             "properties": {
                 "directory": { "type": "string", "description": "Relative directory to list (default: root)", "default": "" },
                 "recursive": { "type": "boolean", "description": "Recurse into subdirectories", "default": false },
-                "offset": { "type": "integer", "description": "next_offset of the last page" },
-                "limit": { "type": "integer", "description": "Paths per page (default 100)" }
+                "offset": { "type": "integer" },
+                "limit": { "type": "integer", "description": "Default 100" }
             },
             "required": []
         })

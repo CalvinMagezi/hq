@@ -48,7 +48,15 @@ pub fn forget_trashed(
     if let Err(e) = noted {
         tracing::warn!(error = %e, "trash: could not note who deleted the note");
     }
-    crate::provenance::Recorder::new(db.clone(), vault_path.to_path_buf()).after_delete(path);
+    crate::provenance::Recorder::new(db.clone(), vault_path.to_path_buf()).after_delete(
+        path,
+        &if by_owner {
+            crate::provenance::Writer::owner()
+        } else {
+            crate::provenance::Writer::unknown()
+        },
+        None,
+    );
 }
 
 /// Moves a note to the trash and drops it from search and provenance. The tool and the apps
@@ -232,6 +240,13 @@ impl HqTool for VaultDeleteTool {
         if !dry_run {
             let trashed_to =
                 trash_and_forget(self.vault.clone(), self.db.clone(), &path, false).await?;
+            // Name who asked, which the shared delete path cannot know.
+            if let Some(db) = &self.db {
+                let writer = crate::provenance::resolve(&args, db);
+                let rel = hq_vault::rel_path::RelPath::parse(&path)?.normalized();
+                crate::provenance::Recorder::new(db.clone(), self.vault.vault_path().to_path_buf())
+                    .after_delete(&rel, &writer, None);
+            }
             return Ok(json!({ "trashed_to": trashed_to, "dry_run": false }));
         }
         let vault = self.vault.clone();
@@ -261,6 +276,7 @@ impl HqTool for VaultFrontmatterUpdateTool {
                 "path": { "type": "string", "description": "Relative note path" },
                 "set": { "type": "object", "description": "Keys to set (string, number, bool, or list values)", "default": {} },
                 "remove": { "type": "array", "items": { "type": "string" }, "description": "Keys to remove", "default": [] },
+                "reason": { "type": "string" },
                 "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" }
             },
             "required": ["path"]
