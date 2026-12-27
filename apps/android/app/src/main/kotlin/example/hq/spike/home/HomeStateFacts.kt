@@ -13,6 +13,7 @@ import example.hq.spike.data.Instants
 import example.hq.spike.ui.chat.blocks.Plain
 import example.hq.spike.ui.inbox.CardKind
 import example.hq.spike.ui.inbox.InboxCard
+import example.hq.spike.ui.inbox.InboxSections
 import example.hq.spike.ui.inbox.InboxWords
 import java.time.Instant
 import java.time.ZoneId
@@ -38,11 +39,13 @@ internal fun approvalItems(items: List<JSONObject>): List<HqState.ApprovalItem> 
     approvalItemsFromInbox(items.mapNotNull { runCatching { AlertPoster.itemOf(it) }.getOrNull() })
 
 internal fun approvalItemsFromInbox(items: List<HqClient.InboxItem>): List<HqState.ApprovalItem> =
-    items.filter { !it.silenced }.mapNotNull(::approvalItem).take(APPROVAL_ITEMS_CAP)
+    items.filter(::asksTheOwner).mapNotNull(::approvalItem).take(APPROVAL_ITEMS_CAP)
 
 /** The open questions HQ asked, for the launcher. Buttons ride along only for the one-question, low-risk ask the server marked quick. */
 internal fun askItemsFromInbox(items: List<HqClient.InboxItem>): List<HqState.AskItem> =
-    items.filter { !it.silenced }.mapNotNull(::askItem).take(ASK_ITEMS_CAP)
+    items.filter(::asksTheOwner).mapNotNull(::askItem).take(ASK_ITEMS_CAP)
+
+private fun asksTheOwner(item: HqClient.InboxItem): Boolean = !item.silenced && InboxSections.asks(InboxWords.card(item))
 
 internal fun askItem(item: HqClient.InboxItem): HqState.AskItem? {
     val ask = item.ask?.takeIf { it.open && it.status != "snoozed" } ?: return null
