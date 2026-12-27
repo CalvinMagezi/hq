@@ -262,6 +262,8 @@ async fn a_web_chat_prompt_carries_the_clarity_rule_and_names_ask_owner() {
                 .unwrap()
         )
     );
+    // Handed work is started the same way every turn: one gathering step, then helpers.
+    assert!(front.contains(prompt::PICKUP_GUIDANCE.trim_start()));
     // A turn that is not a web chat gets none of it.
     let cli = build(&config, |b| b).await;
     assert!(!front_of(&cli).await.contains("ask_owner` (load it"));

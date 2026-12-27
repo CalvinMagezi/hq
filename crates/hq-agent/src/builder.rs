@@ -763,6 +763,7 @@ impl SessionBuilder {
             &session_config,
             shared_db.clone(),
             &taint,
+            &session_id,
         ));
         tools.extend(std::mem::take(&mut self.extra_tools));
         let (governed_registry, preset) = self.govern_tools(
