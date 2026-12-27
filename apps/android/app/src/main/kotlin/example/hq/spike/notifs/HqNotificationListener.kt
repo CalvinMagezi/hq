@@ -40,7 +40,8 @@ class HqNotificationListener : NotificationListenerService() {
             }
         }
         val filter = IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) }
-        ContextCompat.registerReceiver(this, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Exported so the unlock is heard: it comes from the system's lock screen app. Only Android may send either.
+        ContextCompat.registerReceiver(this, r, filter, ContextCompat.RECEIVER_EXPORTED)
         receiver = r
         rebuild()
     }

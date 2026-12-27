@@ -44,7 +44,8 @@ object HqStateFeed {
         wantedGap = minOf(wantedGap, CHANGED_MS)
     }
 
-    /** The launcher came on screen and wants facts from now. */
+    /** The launcher came on screen, or is about to, and wants facts from now. */
+    @JvmStatic
     fun launcherAsked() {
         wantedGap = ASKED_MS
         HubService.wakeAlerts()

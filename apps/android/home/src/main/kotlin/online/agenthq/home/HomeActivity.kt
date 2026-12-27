@@ -71,6 +71,12 @@ class HomeActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Focus arrives as the lock screen leaves, which can be after home has already resumed behind it.
+        if (hasFocus) home?.updateLocked()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         home?.widgets?.save(outState)
@@ -154,7 +160,7 @@ private class HomeSession(
                 val warm = remember(repository.snapshot, repository.homeStyle, repository.favourites, repository.rankedApps) {
                     iconsToWarm(repository.snapshot, repository.homeStyle, repository.favourites, repository.rankedApps)
                 }
-                HomeIcons(repository.iconStyle, repository.snapshot, warm) {
+                HomeIcons(repository.iconStyle, repository.snapshot ?: repository.early, warm) {
                     HomeScreen(
                         repository, widgets, hqFeed, locked, drawerOpening, { drawerOpening = it },
                         HomeHqControls(mode, ::persistMode, digest, hqFeed.isActing(), onStopActing),
@@ -224,7 +230,9 @@ private class HomeSession(
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        ContextCompat.registerReceiver(activity, lockReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Exported, because "the phone was unlocked" comes from the system's lock screen app, which a private receiver never
+        // hears. All three are broadcasts only Android may send.
+        ContextCompat.registerReceiver(activity, lockReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
         observingLock = true
         updateLocked()
     }
