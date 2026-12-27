@@ -85,7 +85,7 @@ fn select_next(
            AND NOT EXISTS (SELECT 1 FROM tasks k WHERE k.parent_task_id = t.id AND k.archived_at IS NULL \
                            AND k.hold IS NULL AND k.status IN ('to_do', 'in_progress', 'blocked')) \
            AND (t.start_date IS NULL OR t.start_date <= date('now')) \
-           AND (EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.assignee = ?1) \
+           AND (EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.assignee IN (?1, ?7)) \
                 OR (?2 AND NOT EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id))) \
            AND (?3 IS NULL OR t.initiative_id = ?3) \
            AND (?4 IS NULL OR EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = ?4)) \
@@ -94,6 +94,9 @@ fn select_next(
         code_work = code_work_sql("t")
     );
     let assignee = super::leases::clean_label(q.assignee);
+    let other_name = super::names::name_forms(&assignee)
+        .pop()
+        .unwrap_or_default();
     let mut stmt = conn.prepare(&sql)?;
     let mut tasks: Vec<Task> = stmt
         .query_map(
@@ -103,7 +106,8 @@ fn select_next(
                 q.initiative_id,
                 q.tag,
                 q.no_code_work,
-                limit as i64
+                limit as i64,
+                other_name
             ],
             row_to_task,
         )?

@@ -496,6 +496,7 @@ mod merge;
 #[cfg(test)]
 mod merge_tests;
 mod messages;
+mod names;
 mod now;
 mod org;
 mod origin;
@@ -560,6 +561,7 @@ pub use leases::*;
 pub use links::*;
 pub use merge::*;
 pub use messages::*;
+pub use names::*;
 pub use now::*;
 pub use org::*;
 pub use origin::{is_origin_tainted, mark_origin_tainted, names_origin_tainted};

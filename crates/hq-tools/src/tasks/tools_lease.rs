@@ -101,7 +101,7 @@ fn own_queue_names(args: &Value) -> Option<(String, String)> {
         return None;
     }
     let proved = proved_actor(args)?;
-    let short = proved.strip_prefix("pr_").unwrap_or(&proved).to_string();
+    let short = t::name_forms(&proved).pop()?;
     Some((proved, short))
 }
 
@@ -804,7 +804,8 @@ impl HqTool for TaskNextTool {
                     "task_next takes work from your own queue ({short}); to see {named}'s queue use task_list with assignee"
                 );
             }
-            assignee = short.clone();
+            // The queue reads both spellings from the full one.
+            assignee = proved.clone();
         }
         let actor = lease_actor(&args, &actor)?;
         let scoped = crate::harness_session::is_tasks_scope(&args);

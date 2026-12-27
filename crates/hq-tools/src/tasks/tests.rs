@@ -1420,6 +1420,46 @@ async fn a_claim_can_ask_for_quiet_time_on_claim_and_on_heartbeat() {
     assert_eq!(beat["ttl_secs"], 240 * 60, "{beat}");
 }
 
+#[tokio::test]
+async fn an_agent_takes_work_assigned_to_either_of_its_names_and_is_told_to_claim() {
+    let fx = ScopeFixture::new();
+    let connection = |mut args: serde_json::Value| {
+        args[crate::harness_session::CONNECTOR_ARG] = json!("Test app");
+        args[hq_db::actors::ACTOR_ARG] = json!("mcp:connector/Test app");
+        args
+    };
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "oil the hinge", "assignees": ["Test app"]}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+
+    let seen = fx
+        .tool("task_get")
+        .execute(connection(json!({"id": id})))
+        .await
+        .unwrap();
+    assert_eq!(
+        seen["claim_first"],
+        "Nobody holds this. Claim before you work."
+    );
+
+    let next = fx
+        .tool("task_next")
+        .execute(connection(json!({"actor": "run"})))
+        .await
+        .unwrap();
+    assert_eq!(next["task"]["id"], json!(id), "{next}");
+
+    let held = fx
+        .tool("task_get")
+        .execute(connection(json!({"id": id})))
+        .await
+        .unwrap();
+    assert!(held["claim_first"].is_null(), "{held}");
+}
+
 /// A key HQ can name is the author of what it writes, whatever name it types: create, claim and
 /// comment all record the proved actor. A call with no proved actor (HQ's own chat) still writes
 /// under the name it gave.
