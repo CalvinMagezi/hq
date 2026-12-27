@@ -133,7 +133,10 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
             // A connected tool's own facts, not the wrapping HQ and the service put round them.
             let facts = hq_tool_api::connected::shown(tool, args).map(|c| c.facts);
             let (rows, whole) = generic_rows(facts.as_ref().unwrap_or(args));
-            (rows, whole && !acts_on_stored_text(tool))
+            let more = acts_on_stored_text(tool)
+                || (hq_tool_api::connected::server_of(tool).is_some()
+                    && crate::connected_work::has_files(args));
+            (rows, whole && !more)
         }
     };
     if rows.is_empty() {
@@ -500,7 +503,8 @@ pub fn stored_text(
         | crate::harness_session::tainted_launch::RESUME_TOOL => {
             crate::harness_session::tainted_launch::stored_text(db, tool, args)
         }
-        _ => Ok(None),
+        // A connected tool: the files that go with it, and whether it was done before.
+        _ => crate::connected_work::card_facts(db, tool, args),
     }
 }
 
@@ -544,6 +548,12 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
         return format!(
             "The tool as HQ stored it:\n\n{stored}\n\nThis is all of its code. If it changes \
              before it is registered, it needs a new approval."
+        );
+    }
+    if hq_tool_api::connected::server_of(tool).is_some() {
+        return format!(
+            "As HQ knows it:\n\n{stored}\n\nIf a file or the record changes before the call runs, \
+             it needs a new approval."
         );
     }
     stored_note(stored)

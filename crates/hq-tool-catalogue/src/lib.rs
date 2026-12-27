@@ -17,6 +17,7 @@
 mod chat;
 mod explain;
 mod groups;
+mod hands;
 mod keeper;
 mod services;
 

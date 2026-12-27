@@ -17,6 +17,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("approvals_census", &[ReadOnly]),
     ("hq_presence", &[KeyRead, KeyPresence, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("list_agents", &[ReadOnly]),
+    ("sent_log", &[UntrustedSource, ReadOnly]),
     ("load_agent", &[]),
     ("night_ready", &[]),
     ("subagent_run_cancel", &[]),

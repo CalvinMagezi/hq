@@ -1479,6 +1479,30 @@ async fn an_agent_takes_work_assigned_to_either_of_its_names_and_is_told_to_clai
 /// comment all record the proved actor. A call with no proved actor (HQ's own chat) still writes
 /// under the name it gave.
 #[tokio::test]
+async fn a_connection_takes_the_task_another_one_gave_it_by_name() {
+    let fx = ScopeFixture::new();
+    let from = |label: &str, grant: &str, mut args: serde_json::Value| {
+        args["_hq_connector"] = json!(label);
+        args[hq_db::actors::ACTOR_ARG] = json!(hq_db::actors::grant(grant));
+        args
+    };
+    fx.tool("task_create")
+        .execute(from(
+            "Writer",
+            "gr-1",
+            json!({"title": "send the draft", "assignees": ["Sender"]}),
+        ))
+        .await
+        .unwrap();
+    let next = fx
+        .tool("task_next")
+        .execute(from("Sender", "gr-2", json!({"actor": "Sender"})))
+        .await
+        .unwrap();
+    assert_eq!(next["task"]["title"], "send the draft", "{next}");
+}
+
+#[tokio::test]
 async fn a_proved_actor_replaces_a_typed_name_on_task_writes() {
     let fx = ScopeFixture::new();
     let proved = |mut args: serde_json::Value| {

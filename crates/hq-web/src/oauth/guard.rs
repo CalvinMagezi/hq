@@ -143,6 +143,13 @@ fn attested_body(state: &WsState, call: &Call, body: &Value) -> Option<Value> {
     }
     let mut body = body.clone();
     let inner = body.pointer_mut("/params/arguments")?.as_object_mut()?;
+    // A connected call sends the files the card named, byte for byte, or nothing.
+    if hq_mcp::reach::is_remote(registry, &call.tool)
+        && let Some(approved) = call.approved.get()
+        && let Some(args) = inner.get_mut("args")
+    {
+        *args = hq_tools::connected_work::pinned(args, approved);
+    }
     let args = inner.entry("args").or_insert_with(|| json!({}));
     if args.is_null() {
         *args = json!({});
@@ -222,6 +229,7 @@ pub(crate) fn pass_allowed(db: &hq_db::Database, actor: &str, max: i64) -> bool 
         digest: String::new(),
         via_hq_call: false,
         through_read: false,
+        approved: Default::default(),
     };
     let ok = !over_limit(db, &key, max, super::now());
     log(db, &key, &call, if ok { "ok" } else { "rate_limited" });
@@ -245,6 +253,8 @@ struct Call {
     via_hq_call: bool,
     /// It came in as `hq_read`, which the gateway refuses for any tool that is not read-only.
     through_read: bool,
+    /// The stored text of the approval this call spent, when it had any.
+    approved: std::sync::OnceLock<String>,
 }
 
 impl Call {
@@ -277,6 +287,7 @@ impl Call {
             digest,
             via_hq_call,
             through_read: outer == hq_mcp::gateway::READ_TOOL,
+            approved: Default::default(),
         }
     }
 }
@@ -352,6 +363,25 @@ async fn confirmation(
                 outcome: "refused",
                 is_error: true,
                 text,
+            }
+            .into(),
+        );
+    }
+    // Before any file the call names is read: may this caller send it at all.
+    if hq_mcp::reach::is_remote(registry, &call.tool)
+        && let Some(why) = hq_mcp::reach::may_not_attach(
+            Some(reach),
+            allowed,
+            Some(actor),
+            Some(&grant.label),
+            &call.args,
+        )
+    {
+        return Some(
+            Stop {
+                outcome: "refused",
+                is_error: true,
+                text: format!("{why} Nothing ran and the owner was not asked."),
             }
             .into(),
         );
@@ -465,14 +495,21 @@ fn stored_text(state: &WsState, call: &Call) -> Option<Option<String>> {
 /// An approval covers the stored text the owner saw; a call whose text changed does not run.
 fn unchanged(state: &WsState, call: &Call, approved: Option<&str>) -> Option<Stop> {
     match stored_text(state, call) {
-        Some(now) if now.as_deref() == approved => None,
-        Some(_) => Some(Stop {
+        Some(now) if now.as_deref() == approved => {
+            if let Some(text) = now {
+                // What the owner saw goes with the call, so it can be held to it.
+                let _ = call.approved.set(text);
+            }
+            None
+        }
+        Some(now) => Some(Stop {
             outcome: "refused",
             is_error: true,
             text: format!(
-                "The task this {} call works on changed after the owner approved it, so nothing \
-                 ran. Call again to ask the owner about the task as it is now.",
-                call.tool
+                "What this {} call works on changed after the owner approved it, so nothing \
+                 ran. Call again to ask the owner about it as it is now.{}",
+                call.tool,
+                now.map(|n| format!("\n\n{n}")).unwrap_or_default()
             ),
         }),
         None => Some(lookup_failed()),
@@ -605,7 +642,7 @@ fn ask_owner(
     }
     let note = hq_tools::approval_note::for_call(&call.tool, &call.args)
         .into_iter()
-        .chain(stored.map(hq_tools::approval_note::stored_note))
+        .chain(stored.map(|s| hq_tools::approval_note::stored_note_for(&call.tool, s)))
         .map(|n| format!("{n}\n\n"))
         .collect::<String>();
     let mut item = ValueItem::new(

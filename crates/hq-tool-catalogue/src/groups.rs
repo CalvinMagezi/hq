@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use hq_tool_api::registry::HqTool;
+use hq_tools::connected_work;
 use hq_tools::lockbox::door::Door;
 use hq_tools_coding::coding;
 use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
 use hq_tools_web::{imagegen, remote_mcp, web};
 
+use crate::hands::Hands;
 use crate::keeper::AtTheDoor;
 use crate::{Surface, Surfaces, ToolServices, ToolSpec};
 
@@ -534,7 +536,26 @@ fn remote_mcp_tools(s: &ToolServices) -> Tools {
         Door::Chat => None,
         door => Some(Arc::new(AtTheDoor(door))),
     };
-    remote_mcp::create_remote_mcp_tools(&remotes, config.governance.remote_mcp_ask, keeper)
+    for server in &remotes {
+        connected_work::set_vault(&server.name, &s.vault_path);
+    }
+    let around = Arc::new(Hands(connected_work::Around {
+        vault: s.vault_path.clone(),
+        db: s.db.clone(),
+    }));
+    let mut tools = remote_mcp::create_remote_mcp_tools(
+        &remotes,
+        config.governance.remote_mcp_ask,
+        keeper,
+        Some(around),
+    );
+    // Only where there is something connected, so an install without any carries no extra tool.
+    if !tools.is_empty()
+        && let Some(db) = s.db.clone()
+    {
+        tools.push(Box::new(connected_work::sent::SentLogTool { db }));
+    }
+    tools
 }
 
 /// `web_search`: SearxNG when configured, then the built-in keyless engines, then Brave. The chat

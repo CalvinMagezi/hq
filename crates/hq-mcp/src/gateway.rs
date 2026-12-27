@@ -856,6 +856,24 @@ pub(crate) async fn handle_call_as(
             obj.insert("batch_id".into(), json!(hq_db::ledger::new_batch_id()));
         }
     }
+    let client = caller
+        .connector
+        .or_else(|| caller.origin.and_then(|o| o.client.as_deref()))
+        .or(caller.client_name);
+    if tool.category() == hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY
+        && let Some(why) = crate::reach::may_not_attach(
+            caller.reach,
+            allowed,
+            caller.actor.or(caller.principal),
+            client,
+            &call_args,
+        )
+    {
+        return Err(ErrorData::invalid_params(
+            format!("{}: {why}", args.tool),
+            None,
+        ));
+    }
     let ledger_args = ledger::digest(&call_args);
     let call_started = std::time::Instant::now();
     let mut door = egress::Door::new(&caller);
@@ -2021,7 +2039,7 @@ mod tests {
             live_user_turn_only: false,
         };
         let mut registry = ToolRegistry::new();
-        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None) {
+        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None, None) {
             registry.register(tool);
         }
         record_tool_list(

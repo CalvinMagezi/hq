@@ -89,6 +89,19 @@ alone would ask at every step. What a look or a save carries goes only to the se
 to. The exception is a web address the chat made up, given to a tool as a field of its own: that asks.
 On a turn with nobody to ask, after outside text, a look runs and a save does not.
 
+**Files and earlier sends** (`hq_tools::connected_work`). An agent cannot retype a file into a call, so it
+writes `{"$hq_file": "<vault path>"}` where the tool wants the bytes in base64, and HQ puts them there. A
+file in `_data`, another private folder, a hidden folder or outside the vault is refused. A caller from
+outside needs `vault_read` and the folder rules (`docs/security/EGRESS.md`) for that path, and both are
+checked before anyone is asked. The card lists each file by name, vault path and size, also when a later
+send names only the handle an upload returned, and says `-` for a file HQ never saw. An approval is bound
+to the file's hash: if it changes, nothing is sent. Every call that acts is written down with who made it,
+whom it reached and which files went (`sent_log`), and a card for a send that already went out in the last
+seven days says so ("Already done: ..."). That line is a warning, not a block: the owner decides.
+
+A save that names a file follows the same rule as any save, so an upload to the owner's own mail or drive
+runs without a card. What reaches another person still asks.
+
 The card says what happens in words ("HQ wants to send an email in Zoho") with the call's own facts under
 it, and the exact call under Details. An app connected from outside is held to the level the
 owner set for it (`docs/security/LOCKBOX.md`, "Levels"). For a tool used without a sign-in from the Lockbox

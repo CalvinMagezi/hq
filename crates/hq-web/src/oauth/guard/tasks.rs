@@ -270,9 +270,12 @@ async fn decide(state: &Arc<WsState>, grant: &GrantAccess, actor: &str, task: &T
 /// Runs an approved call and keeps what it answered.
 async fn run(state: Arc<WsState>, grant: GrantAccess, actor: String, task: Task, body: Value) {
     let tool = {
-        let (state, body) = (state.clone(), body.clone());
+        let (state, body, stored) = (state.clone(), body.clone(), task.stored.clone());
         tokio::spawn(async move {
             let call = Call::of(&body);
+            if let Some(stored) = stored {
+                let _ = call.approved.set(stored);
+            }
             let allowed = grant_allowlist(grant.grant_scope);
             // As the owner's levels are now, not as they were when it was asked.
             let reach = hq_mcp::reach::Reach::of(&state.db, &actor, allowed);
@@ -351,6 +354,7 @@ fn logged(task: &Task) -> Call {
         digest: task.args_sha256.clone(),
         via_hq_call: true,
         through_read: false,
+        approved: Default::default(),
     }
 }
 

@@ -36,6 +36,7 @@ pub mod chat_scrub;
 pub mod collection_tip;
 pub mod computer_screen;
 pub mod config_edit;
+pub mod connected_work;
 pub mod contacts;
 pub mod context_gateway;
 pub mod convert;
