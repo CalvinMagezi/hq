@@ -97,6 +97,32 @@ pub(super) fn may_end(ask: Ask, action: &str, lane: &str) -> Result<()> {
     Ok(())
 }
 
+/// [`may_end`] for a tester who is not HQ's chat: no answer means no. The one thing they may still
+/// close on a run that no longer answers them is a walk of their own.
+pub(super) fn must_hold(ask: Ask, action: &str, lane: &str, own_walk: bool) -> Result<()> {
+    let reply = ask(
+        "e2e.call",
+        json!({ "lane": lane, "request": { "op": "who" } }),
+    );
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(_) if action == "finish" && own_walk => return Ok(()),
+        Err(gone) => return Err(gone),
+    };
+    // A host from before seats answers only the one who started the lane, and knows no `who`.
+    if reply["ok"] != json!(true) {
+        return Ok(());
+    }
+    let is = |key: &str| reply["result"][key] == json!(true);
+    if action == "finish" && !own_walk && !is("you_own_it") {
+        bail!("only whoever started this run can finish it: `leave` it instead");
+    }
+    if action == "replay" && !is("you_have_the_wheel") {
+        bail!("a replay presses the page: ask for the wheel first");
+    }
+    Ok(())
+}
+
 /// What a host says of an invite, as the owner's card is built from it.
 fn run_of(facts: &Value, computer: &str, lane: &str) -> Result<test_run::Run> {
     let run = &facts["run"];

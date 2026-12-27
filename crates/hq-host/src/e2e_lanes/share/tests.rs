@@ -290,3 +290,38 @@ fn a_run_with_a_login_kept_on_the_computer_is_not_shared() {
     let r = send(&l, &lane, "hq", json!({"op":"share"})).unwrap();
     assert_eq!(r["error"]["code"], "private_run");
 }
+
+#[test]
+fn who_did_what_is_kept_when_a_run_is_stopped_for_sitting_idle() {
+    let (l, dir) = lanes();
+    let lane = open(&l);
+    let code = invite(&l, &lane, "watch");
+    join(&l, &lane, TWO, "Claude Duet", &code);
+    l.lock().get_mut(&lane).unwrap().last_used =
+        std::time::Instant::now() - std::time::Duration::from_secs(super::super::IDLE_SECS + 5);
+    l.tidy();
+    let kept = dir.path().join("browser/runs").join(&lane).join("who.json");
+    assert!(std::fs::read_to_string(kept).unwrap().contains("joined"));
+}
+
+#[test]
+fn a_seat_taken_away_while_its_call_waits_leaves_the_lane_idle() {
+    let (l, _dir) = lanes();
+    let lane = open(&l);
+    let code = invite(&l, &lane, "watch");
+    join(&l, &lane, TWO, "Claude Duet", &code);
+    let worker = std::sync::Arc::clone(&l.lock().get(&lane).unwrap().worker);
+    std::thread::scope(|s| {
+        // Somebody's slow call holds the pipes, and the watcher's look waits behind it.
+        let held = super::super::held(&worker.pipes);
+        let look = s.spawn(|| send(&l, &lane, TWO, json!({"op":"snapshot"})));
+        while l.lock().get(&lane).unwrap().busy == 0 {
+            std::thread::yield_now();
+        }
+        let gone = send(&l, &lane, ONE, json!({"op":"leave","who":"Claude Duet"}));
+        assert_eq!(gone.unwrap()["ok"], true);
+        drop(held);
+        assert_eq!(look.join().unwrap(), Err("no_lane"));
+    });
+    assert_eq!(l.lock().get(&lane).unwrap().busy, 0);
+}

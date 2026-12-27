@@ -147,3 +147,25 @@ fn the_words_are_checked_before_anything_is_sent() {
         assert_eq!(mistake(&args, action).is_none(), ok, "{action} {args}");
     }
 }
+
+#[test]
+fn an_agent_with_no_seat_cannot_close_anothers_walk() {
+    use super::super::seats::must_hold;
+    let gone = |_: &str, _: Value| -> anyhow::Result<Value> {
+        anyhow::bail!("there is no running lane with that id")
+    };
+    assert!(must_hold(&gone, "finish", "l1-1", false).is_err());
+    assert!(must_hold(&gone, "replay", "l1-1", true).is_err());
+    // Their own walk, on a run that idled out, still gets its report.
+    assert!(must_hold(&gone, "finish", "l1-1", true).is_ok());
+    let seated = |_: &str, _: Value| -> anyhow::Result<Value> {
+        Ok(json!({"ok": true, "result": {"you_own_it": false, "you_have_the_wheel": false}}))
+    };
+    assert!(must_hold(&seated, "finish", "l1-1", false).is_err());
+    assert!(must_hold(&seated, "replay", "l1-1", false).is_err());
+    let owner = |_: &str, _: Value| -> anyhow::Result<Value> {
+        Ok(json!({"ok": true, "result": {"you_own_it": true, "you_have_the_wheel": true}}))
+    };
+    assert!(must_hold(&owner, "finish", "l1-1", false).is_ok());
+    assert!(must_hold(&owner, "replay", "l1-1", false).is_ok());
+}

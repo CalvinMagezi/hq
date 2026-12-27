@@ -158,7 +158,7 @@ impl Run {
                 ),
             };
             return format!(
-                "{} is testing a web app on {}, on {}, and invited {who} into the same browser, to {}. {who} will see the pages as they are now.{signed_in} Your yes covers this one run, and Stop everything ends it. If you did not ask for this, dismiss it.",
+                "{} is testing a web app on {}, on {}, and invited {who} into the same browser, to {}. {who} will see the pages and what has happened in the run so far.{signed_in} Your yes covers this one run, and Stop everything ends it. If you did not ask for this, dismiss it.",
                 j.owner,
                 self.addresses.join(", "),
                 self.computer,

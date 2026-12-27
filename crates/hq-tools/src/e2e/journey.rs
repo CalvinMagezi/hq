@@ -148,6 +148,8 @@ pub(super) struct Journey {
 }
 
 struct Walk {
+    /// Who is walking, when that is not HQ's own chat.
+    by: String,
     journey: Journey,
     /// What was saved under this name when the walk began.
     before: Option<Journey>,
@@ -383,6 +385,7 @@ pub(super) fn begin(computer: &str, lane: &str, plan: Plan) -> Option<Value> {
     walks.insert(
         key_of(computer, lane),
         Walk {
+            by: String::new(),
             journey,
             before,
             started: Instant::now(),
@@ -764,6 +767,20 @@ fn whole_page(ask: Ask, lane: &str) -> Option<String> {
 }
 
 /// Whether a walk is being walked on this lane.
+/// Says which outside tester is walking a lane, so they can still close their own walk once the
+/// lane itself has gone.
+pub(super) fn claim(computer: &str, lane: &str, by: &str) {
+    if let Some(walk) = walks().get_mut(&key_of(computer, lane)) {
+        walk.by = by.to_string();
+    }
+}
+
+pub(super) fn walked_by(computer: &str, lane: &str, by: &str) -> bool {
+    walks()
+        .get(&key_of(computer, lane))
+        .is_some_and(|w| w.by == by)
+}
+
 pub(super) fn walking_on(computer: &str, lane: &str) -> bool {
     walks().contains_key(&key_of(computer, lane))
 }

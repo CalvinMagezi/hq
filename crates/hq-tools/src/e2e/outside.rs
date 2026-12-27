@@ -321,7 +321,12 @@ impl TestBrowserTool {
                 host.lane(method, &params)
                     .map_err(|e| host_error(&host, &e))
             };
-            act(
+            let lane = word(&args, "lane");
+            if matches!(action.as_str(), "finish" | "replay") {
+                let own = journey::walked_by(host.name(), &lane, &holder);
+                seats::must_hold(&ask, &action, &lane, own)?;
+            }
+            let reply = act(
                 &ask,
                 host.name(),
                 &action,
@@ -329,7 +334,13 @@ impl TestBrowserTool {
                 lent,
                 on_phone.as_ref(),
                 walk,
-            )
+            )?;
+            if action == "start"
+                && let Some(started) = reply["lane"].as_str()
+            {
+                journey::claim(host.name(), started, &holder);
+            }
+            Ok(reply)
         })
         .await?
     }

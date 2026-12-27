@@ -394,7 +394,23 @@ impl Lanes {
         }
     }
 
+    /// Writes who did what beside a shared run's trace, however the run ends.
+    fn keep_who(&self, lane: &Lane) -> Option<Value> {
+        if !lane.seats.shared() {
+            return None;
+        }
+        let who = json!(lane.seats.did());
+        let dir = self.browser.join("runs").join(&lane.id);
+        let kept = std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(dir.join("who.json"), who.to_string()));
+        if let Err(e) = kept {
+            eprintln!("hq host: who did what on {} was not kept: {e}", lane.id);
+        }
+        Some(who)
+    }
+
     fn ended(&self, mut lane: Lane, state: &str) {
+        self.keep_who(&lane);
         lane.kill();
         lane.set("state", json!(state));
         lane.set("ended_at", json!(now()));
@@ -931,9 +947,17 @@ impl Lanes {
         // lane's record is up to date, so a close that was waiting reads it whole.
         let mut pipes = held(&worker.pipes);
         // Looked at in turn order: the wheel may have passed, or the seat gone, while this waited.
-        let whole = {
+        let (whole, watching) = {
             let mut map = self.lock();
-            let lane = find(&mut map, p, false)?;
+            let lane = match find(&mut map, p, false) {
+                Ok(lane) => lane,
+                Err(gone) => {
+                    if let Some(lane) = map.get_mut(&id) {
+                        lane.busy = lane.busy.saturating_sub(1);
+                    }
+                    return Err(gone);
+                }
+            };
             if let Some(why) = lane.seats.refusal(&holder, as_op) {
                 lane.busy = lane.busy.saturating_sub(1);
                 return Ok(
@@ -942,9 +966,11 @@ impl Lanes {
             }
             // `changes` counts from the last read by anyone, so after somebody else's it would miss
             // things: the whole page is read instead.
-            matches!(op.as_str(), "snapshot" | "diff")
-                && lane.seats.read_after_another(&holder)
-                && op == "diff"
+            let read = matches!(op.as_str(), "snapshot" | "diff");
+            let other = read && lane.seats.read_after_another(&holder);
+            // Settled now: the wheel may pass while the worker is busy with this very step.
+            let watching = lane.seats.refusal(&holder, "act").is_some();
+            (other && op == "diff", watching)
         };
         if whole {
             clean["op"] = json!("snapshot");
@@ -965,7 +991,7 @@ impl Lanes {
                     if whole && reply["ok"] == json!(true) {
                         reply["result"]["whole_page"] = json!(true);
                     }
-                    if lane.seats.refusal(&holder, "act").is_some() {
+                    if watching {
                         reply["watching"] = json!(true);
                     }
                     let done = lane.meta["steps_done"].as_u64().unwrap_or(0) + 1;
@@ -1053,7 +1079,7 @@ impl Lanes {
                 lane.meta["steps_done"].clone(),
                 lane.meta["data_kb"].clone(),
             );
-            let who = lane.seats.shared().then(|| lane.seats.did());
+            let who = self.keep_who(&lane);
             self.ended(lane, state);
             let mut out = json!({ "closed": id, "state": state, "steps": steps, "trace": null, "data_kb": data_kb });
             if let Some(who) = who {
@@ -1076,15 +1102,7 @@ impl Lanes {
         if let Ok(mut last) = pipes.ask(&json!({ "op": "close" })) {
             count_data(&mut lane.meta, &mut last);
         }
-        let who = lane.seats.shared().then(|| lane.seats.did());
-        if let Some(who) = &who
-            && let Some(dir) = trace.as_str()
-        {
-            let _ = std::fs::write(
-                std::path::Path::new(dir).join("who.json"),
-                json!(who).to_string(),
-            );
-        }
+        let who = self.keep_who(&lane);
         lane.set("trace", trace.clone());
         let steps = lane.meta["steps_done"].clone();
         let (data_kb, limit) = (
