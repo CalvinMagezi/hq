@@ -66,7 +66,7 @@ internal fun ClipboardPanel(clips: List<Clip>, height: Dp, actions: ClipActions)
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         BasicText(
-                            clip.text.take(200).replace('\n', ' '),
+                            onOneLine(clip.text, 200),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(color = Tokens.Ink, fontSize = 16.sp),
@@ -82,6 +82,11 @@ internal fun ClipboardPanel(clips: List<Clip>, height: Dp, actions: ClipActions)
         }
     }
 }
+
+/** The start of [text] as one line: a note's blank lines and indents would otherwise show as gaps. */
+internal fun onOneLine(text: String, most: Int): String = text.take(most * 2).trim().replace(SPACES, " ").take(most)
+
+private val SPACES = Regex("""\s+""")
 
 @Composable
 private fun Action(label: String, color: Color, onClick: () -> Unit) {
