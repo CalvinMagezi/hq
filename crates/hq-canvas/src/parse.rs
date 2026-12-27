@@ -51,6 +51,15 @@ fn own_attributes(kind: Kind) -> &'static [&'static str] {
         Node => &["text", "tone"],
         Step => &["shape", "tone", "label"],
         Link => &["from", "to", "label", "dashed"],
+        Chart => &["type", "name", "title", "unit", "labels", "direction"],
+        Series => &["name", "values", "tone"],
+        Table => &["name", "title", "columns"],
+        Tr => &["tone"],
+        Timeline => &["name", "title", "direction"],
+        Event => &["when", "title", "state", "tone"],
+        Sequence => &["name", "title"],
+        Actor => &["label"],
+        Message => &["from", "to", "label", "dashed"],
         Model => &["name", "views", "units"],
         Part => &[
             "shape", "w", "h", "d", "dia", "top", "wall", "tube", "points", "side", "align",
@@ -64,14 +73,21 @@ fn own_attributes(kind: Kind) -> &'static [&'static str] {
 fn allowed_children(kind: Kind) -> Option<&'static [Kind]> {
     use Kind::*;
     match kind {
-        Canvas => Some(&[Board, Mindmap, Flow, Model]),
+        Canvas => Some(&[
+            Board, Mindmap, Flow, Chart, Table, Timeline, Sequence, Model,
+        ]),
         Model | Part => Some(&[Part]),
+        Chart => Some(&[Series]),
+        Table => Some(&[Tr]),
+        Timeline => Some(&[Event]),
+        Sequence => Some(&[Actor, Message]),
         Tabbar => Some(&[Tab]),
         Mindmap => Some(&[Node]),
         Node => Some(&[Node]),
         Flow => Some(&[Step, Link]),
         Text | Icon | Image | Divider | Spacer | Input | Checkbox | Radio | Toggle | Chip
-        | Badge | Avatar | Progress | Stat | Tab | Step | Link => Some(&[]),
+        | Badge | Avatar | Progress | Stat | Tab | Step | Link | Series | Tr | Event | Actor
+        | Message => Some(&[]),
         _ => None,
     }
 }
@@ -80,7 +96,20 @@ fn takes_words(kind: Kind) -> bool {
     use Kind::*;
     matches!(
         kind,
-        Text | Button | Checkbox | Radio | Toggle | Chip | Badge | Note | Node | Step | Item
+        Text | Button
+            | Checkbox
+            | Radio
+            | Toggle
+            | Chip
+            | Badge
+            | Note
+            | Node
+            | Step
+            | Item
+            | Tr
+            | Event
+            | Actor
+            | Message
     )
 }
 
@@ -429,6 +458,10 @@ fn only_inside(child: &Element, parent: Kind) -> Result<(), CanvasError> {
         Kind::Tab => Some(Kind::Tabbar),
         Kind::Node => Some(Kind::Mindmap),
         Kind::Step | Kind::Link => Some(Kind::Flow),
+        Kind::Series => Some(Kind::Chart),
+        Kind::Tr => Some(Kind::Table),
+        Kind::Event => Some(Kind::Timeline),
+        Kind::Actor | Kind::Message => Some(Kind::Sequence),
         Kind::Board | Kind::Canvas => Some(Kind::Canvas),
         Kind::Part if parent != Kind::Model && parent != Kind::Part => Some(Kind::Model),
         _ => None,
@@ -502,7 +535,14 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
     let built = b.element(node, 0)?;
     let mut root = match built.kind {
         Kind::Canvas => built,
-        Kind::Board | Kind::Mindmap | Kind::Flow | Kind::Model => Element {
+        Kind::Board
+        | Kind::Mindmap
+        | Kind::Flow
+        | Kind::Chart
+        | Kind::Table
+        | Kind::Timeline
+        | Kind::Sequence
+        | Kind::Model => Element {
             kind: Kind::Canvas,
             id: String::new(),
             named: false,
@@ -516,7 +556,8 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
             return Err(err(
                 built.line,
                 format!(
-                    "a canvas starts with <canvas>, <board>, <mindmap>, <flow> or <model>, not <{}>",
+                    "a canvas starts with <canvas>, <board>, <model> or a diagram such as \
+                     <flow> or <chart>, not <{}>",
                     other.name()
                 ),
             ));
@@ -525,7 +566,7 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
     if root.children.is_empty() {
         return Err(err(
             root.line,
-            "the canvas is empty: add a <board>, <mindmap> or <flow>",
+            "the canvas is empty: add a <board> or a diagram such as <flow> or <chart>",
         ));
     }
     b.number(&mut root);
