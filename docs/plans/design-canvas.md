@@ -18,6 +18,10 @@ when the result is checked and looked at before it is done. So:
    things off the board, targets too small to tap, links to nowhere.
 4. The agent looks at the picture and fixes by id (`edit`), without redrawing the whole board.
 
+Pictures are judged on a phone. A diagram takes a shape that reads there (a wide mind map becomes
+cards, a wide flow runs downward), a board of only diagrams takes their size, and the checks say when
+words come out too small or content sits in one corner of a fixed board.
+
 It is pure Rust and draws with resvg, which HQ already ships for document export, so it adds a
 few crates and about 800 KB of fonts. No browser, no GPU, no service. On a desktop-class x86 core
 a layout takes a few milliseconds and a phone board draws in well under 100 ms.

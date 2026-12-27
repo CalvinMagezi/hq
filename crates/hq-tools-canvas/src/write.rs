@@ -290,6 +290,7 @@ fn export(vault: &Path, args: &Value) -> Result<Value> {
             format,
             scale,
             max_side: None,
+            min_side: Some(look::SHARP_SIDE),
         };
         let picture = hq_canvas::render(&laid, board.map(|b| b.id.as_str()), &opts)?;
         smaller |= scale.is_some_and(|s| picture.scale < s);
