@@ -521,7 +521,8 @@ impl Cx<'_> {
     }
 
     fn icon(&mut self, el: &Element, name: &str, size: f32, color: Rgba) -> Block {
-        let found = ICONS.iter().find(|(n, _)| *n == name);
+        let drawn = crate::icons::canonical(name);
+        let found = ICONS.iter().find(|(n, _)| *n == drawn);
         if found.is_none() {
             let near: Vec<&str> = ICONS
                 .iter()

@@ -1,6 +1,30 @@
 //! Icon drawings, on a 24 by 24 grid with a stroke of 2. From Lucide (ISC licence, see
 //! `assets/LUCIDE-LICENSE`), version 0.525.0, the set the web app already uses.
 
+/// Names an agent is likely to write for an icon that is here under another one.
+#[rustfmt::skip]
+const ALSO: &[(&str, &str)] = &[
+    ("add", "plus"), ("alert", "alert-triangle"), ("analytics", "activity"), ("attach", "paperclip"),
+    ("cart", "shopping-cart"), ("chart", "pie-chart"), ("chat", "message-circle"), ("close", "x"),
+    ("cog", "settings"), ("comment", "message-circle"), ("delete", "trash-2"), ("delivery", "truck"),
+    ("dollar", "dollar-sign"), ("email", "mail"), ("error", "x-circle"), ("filter", "sliders-horizontal"),
+    ("gear", "settings"), ("help", "info"), ("idea", "zap"), ("location", "map-pin"),
+    ("money", "dollar-sign"), ("more", "more-horizontal"), ("notification", "bell"),
+    ("pencil-square", "edit"), ("people", "users"), ("person", "user"), ("photo", "image"),
+    ("picture", "image"), ("remove", "minus"), ("share", "share-2"), ("success", "check-circle"),
+    ("tick", "check"), ("time", "clock"), ("trash", "trash-2"), ("user-circle", "user"),
+    ("warning", "alert-triangle"),
+];
+
+/// The name `name` is drawn under: itself, or the one here that means the same. A set's prefix
+/// (`lucide:heart`) is left off.
+pub(crate) fn canonical(name: &str) -> &str {
+    let name = name.rsplit(':').next().unwrap_or(name);
+    ALSO.iter()
+        .find(|(other, _)| *other == name)
+        .map_or(name, |(_, here)| here)
+}
+
 /// (name, the SVG elements inside the icon), sorted by name.
 #[rustfmt::skip]
 pub(crate) const ICONS: &[(&str, &str)] = &[
@@ -112,3 +136,21 @@ pub(crate) const ICONS: &[(&str, &str)] = &[
     ("x-circle", r#"<circle cx="12" cy="12" r="10"/> <path d="m15 9-6 6"/> <path d="m9 9 6 6"/>"#),
     ("zap", r#"<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>"#),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_other_name_leads_to_an_icon_that_is_here() {
+        for (other, here) in ALSO {
+            assert!(ICONS.iter().any(|(n, _)| n == here), "{other} -> {here}");
+            assert!(
+                !ICONS.iter().any(|(n, _)| n == other),
+                "{other} is already an icon"
+            );
+        }
+        assert_eq!(canonical("lucide:trash"), "trash-2");
+        assert_eq!(canonical("heart"), "heart");
+    }
+}
