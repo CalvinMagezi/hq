@@ -277,7 +277,19 @@ pub fn pin_suggested_by(conn: &Connection, path: &str, raw: &str) -> Result<Opti
     let hash = crate::search::content_hash(raw);
     let machine = machine_written(path);
     let Some(p) = current(conn, path, &hash)? else {
-        return Ok(machine.then(|| UNRECORDED_MACHINE_WRITER.to_string()));
+        if machine {
+            return Ok(Some(UNRECORDED_MACHINE_WRITER.to_string()));
+        }
+        // Bytes nobody recorded, on top of an agent's version the owner never accepted: whatever
+        // changed them, the pin is no more the owner's than it was before.
+        return Ok(history(conn, path, 1)?
+            .into_iter()
+            .next()
+            .filter(|p| {
+                matches!(p.source_kind, SourceKind::Agent | SourceKind::Generated)
+                    && p.review_state != ReviewState::Accepted
+            })
+            .map(|p| p.actor_id));
     };
     let from_agent = matches!(p.source_kind, SourceKind::Agent | SourceKind::Generated)
         || (machine && matches!(p.source_kind, SourceKind::System | SourceKind::Unknown));
@@ -658,6 +670,24 @@ mod tests {
             pin_suggested_by(&conn, "n.md", edited).unwrap().as_deref(),
             Some("hs-2"),
             "another agent's review does not vouch for a pin"
+        );
+    }
+
+    #[test]
+    fn changing_the_bytes_of_an_agents_note_does_not_make_its_pin_trusted() {
+        let conn = db();
+        let written = "---\npinned: true\n---\nx";
+        record(
+            &conn,
+            "n.md",
+            &crate::search::content_hash(written),
+            &agent("hs-1", "hs-1", None),
+        )
+        .unwrap();
+        let touched = "---\npinned: true\ntags: [a]\n---\nx";
+        assert_eq!(
+            pin_suggested_by(&conn, "n.md", touched).unwrap().as_deref(),
+            Some("hs-1")
         );
     }
 
