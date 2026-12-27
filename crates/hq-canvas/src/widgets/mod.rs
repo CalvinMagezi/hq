@@ -37,6 +37,8 @@ pub(crate) struct Cx<'a> {
     /// The ink and alignment text takes from the element around it.
     pub color: Rgba,
     pub align: Align,
+    /// The board is much wider than tall and watched that way, so a diagram may stay wide.
+    pub sideways: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -399,6 +401,7 @@ impl Cx<'_> {
         }
         let mut block = self.kind(el, parent);
         self.common(el, &mut block, parent);
+        tidy(&mut block);
         (self.color, self.align) = saved;
         if parent == Axis::Col {
             // Heights are never squeezed: what does not fit is reported, not hidden.
@@ -462,6 +465,9 @@ impl Cx<'_> {
             style.padding = pad2(24.0, 24.0);
             style.gap = gap(12.0);
         }
+        if el.attr("align") == Some("center") {
+            self.align = Align::Center;
+        }
         let mut block = boxed(style, Paint::default(), self.children(el, axis));
         for (child, built) in el.children.iter().zip(&mut block.children) {
             if child.kind == Kind::Tabbar {
@@ -491,6 +497,7 @@ impl Cx<'_> {
                 _ => JustifyContent::FLEX_START,
             };
         }
+        tidy(&mut block);
         let bg = self.colour(el, "bg").unwrap_or(self.theme.bg);
         (block, bg.over(self.theme.bg))
     }
@@ -1015,6 +1022,8 @@ impl Cx<'_> {
                 }
                 let style = Style {
                     padding: pad2(14.0, 16.0),
+                    // Figures side by side fill the row between them.
+                    flex_grow: if parent == Axis::Row { 1.0 } else { 0.0 },
                     ..col(4.0)
                 };
                 boxed(
@@ -1049,11 +1058,11 @@ impl Cx<'_> {
                 boxed(style, paint, inside)
             }
             Kind::Mindmap => {
-                let drawing = diagram::mindmap(el, theme);
+                let drawing = diagram::mindmap(el, theme, self.sideways);
                 self.diagram(drawing, parent)
             }
             Kind::Flow => {
-                let drawing = diagram::flow(el, theme, self.findings);
+                let drawing = diagram::flow(el, theme, self.findings, self.sideways);
                 self.diagram(drawing, parent)
             }
         }
@@ -1068,6 +1077,28 @@ impl Cx<'_> {
             },
             content: Content::Diagram(drawing),
             ..Default::default()
+        }
+    }
+}
+
+/// What a container does to the parts just put in it: a list row inside padding drops its own
+/// side padding so its words line up with the heading above, and parts that keep to the left by
+/// default follow a container that centres or right aligns.
+fn tidy(block: &mut Block) {
+    let zero = lp(0.0);
+    let padded = block.style.padding.left != zero && block.style.padding.right != zero;
+    let placed = matches!(
+        block.style.align_items,
+        AlignItems::CENTER | AlignItems::FLEX_END
+    );
+    for child in &mut block.children {
+        let bare = child.paint.fill.is_none() && child.paint.stroke.is_none();
+        if padded && bare && child.owner.as_ref().is_some_and(|o| o.kind == "item") {
+            child.style.padding.left = zero;
+            child.style.padding.right = zero;
+        }
+        if placed && child.style.align_self == Some(AlignSelf::FLEX_START) {
+            child.style.align_self = None;
         }
     }
 }

@@ -1,13 +1,14 @@
 //! A mind map: a tree drawn from a centre, its branches balanced to the right and left (or all to
-//! the right with `direction="right"`). Each branch keeps one colour.
+//! the right with `direction="right"`). Each branch keeps one colour. One too wide to read on a
+//! phone is drawn as [`super::cards`].
 
-use super::{Drawing, Label, label, placed};
+use super::{Drawing, Label, PHONE_LIMIT, label, may_be_wide, placed};
 use crate::model::Element;
 use crate::paint::{Rect, Shape, Style};
 use crate::theme::{Rgba, Theme};
 
-const H_GAP: f32 = 56.0;
-const V_GAP: f32 = 14.0;
+const H_GAP: f32 = 40.0;
+const V_GAP: f32 = 12.0;
 const MARGIN: f32 = 8.0;
 
 struct Node<'a> {
@@ -24,9 +25,9 @@ fn build<'a>(el: &'a Element, depth: usize, tone: Rgba, theme: &Theme) -> Node<'
     let tone = el.attr("tone").and_then(|t| theme.color(t)).unwrap_or(tone);
     let words = el.words("text");
     let label = match depth {
-        0 => label(&words, 17.0, 700, (20.0, 14.0), 220.0),
-        1 => label(&words, 14.0, 600, (14.0, 9.0), 200.0),
-        _ => label(&words, 13.0, 400, (10.0, 6.0), 220.0),
+        0 => label(&words, 19.0, 700, (20.0, 14.0), 220.0),
+        1 => label(&words, 16.0, 600, (14.0, 9.0), 180.0),
+        _ => label(&words, 14.0, 400, (11.0, 7.0), 180.0),
     };
     let children: Vec<Node> = el
         .children
@@ -126,7 +127,7 @@ fn place(
     }
 }
 
-pub(crate) fn mindmap(el: &Element, theme: &Theme) -> Drawing {
+pub(crate) fn mindmap(el: &Element, theme: &Theme, sideways: bool) -> Drawing {
     let mut drawing = Drawing::default();
     // Several top nodes get a centre named after the map.
     let mut roots: Vec<&Element> = el.children.iter().collect();
@@ -137,7 +138,7 @@ pub(crate) fn mindmap(el: &Element, theme: &Theme) -> Drawing {
     } else {
         (el.attr("name").unwrap_or("Ideas").to_string(), el, roots)
     };
-    let centre = label(&centre_text, 17.0, 700, (22.0, 16.0), 240.0);
+    let centre = label(&centre_text, 19.0, 700, (20.0, 16.0), 200.0);
 
     let nodes: Vec<Node> = branches
         .iter()
@@ -171,6 +172,10 @@ pub(crate) fn mindmap(el: &Element, theme: &Theme) -> Drawing {
         w: centre.w,
         h: centre.h,
     };
+    if drawing.w > PHONE_LIMIT && !may_be_wide(el, sideways) {
+        let branches: Vec<&Element> = right.iter().chain(&left).map(|n| n.el).collect();
+        return super::cards::cards(centre_el, &centre_text, &branches, theme);
+    }
     let mid = drawing.h / 2.0;
     place(&mut drawing, &right, (c.right(), mid), mid, 1.0, theme);
     place(&mut drawing, &left, (c.x, mid), mid, -1.0, theme);
