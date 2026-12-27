@@ -39,25 +39,31 @@ private const val STEEPEST = 90f
 private const val SWEEP = 270f
 private const val DEPTH_BITS = 16
 
-// The same shading as the web view, so a model looks the same on both.
+// The same light as the web view and the drawn pictures, so a model looks the same on all three.
 private const val VERTEX = """
 attribute vec3 position;
 attribute vec3 normal;
 attribute vec4 color;
 uniform mat3 turn;
-varying vec3 shade;
+varying vec3 front;
+varying vec3 back;
+vec3 lit(vec3 n) {
+  float key = max(dot(n, vec3(-0.37, 0.56, 0.74)), 0.0);
+  return color.rgb * (0.45 + 0.48 * key + 0.15 * (0.5 + 0.5 * n.y)) + 0.10 * key * key;
+}
 void main() {
   vec3 at = turn * position;
   vec3 facing = turn * normal;
-  float lit = dot(facing.z < 0.0 ? -facing : facing, vec3(-0.37, 0.56, 0.74));
-  shade = color.rgb * (0.45 + 0.55 * max(lit, 0.0));
+  front = lit(facing);
+  back = lit(-facing);
   gl_Position = vec4(at.xy * 0.95, -at.z * 0.5, 1.0);
 }"""
 
 private const val FRAGMENT = """
 precision mediump float;
-varying vec3 shade;
-void main() { gl_FragColor = vec4(shade, 1.0); }"""
+varying vec3 front;
+varying vec3 back;
+void main() { gl_FragColor = vec4(gl_FrontFacing ? front : back, 1.0); }"""
 
 /** Column-major turn of [yaw] degrees around the upright axis, then [pitch] towards the viewer. */
 internal fun turnMatrix(yaw: Float, pitch: Float): FloatArray {

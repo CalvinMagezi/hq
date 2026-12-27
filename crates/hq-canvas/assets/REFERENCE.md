@@ -162,7 +162,7 @@ the right, `y` is up, `z` comes towards the viewer. `units` is only the word wri
 
 ```
 <model name="Side table">
-  <part id="top" w="600" h="30" d="400" color="#a06b3b">
+  <part id="top" w="600" h="30" d="400" round="8" color="#a06b3b">
     <part id="leg" w="40" h="500" d="40" side="bottom" align="left front" inset="25" mirror="xz"/>
     <part id="shelf" w="500" h="18" d="300" side="bottom" gap="300"/>
     <part id="bowl" shape="lathe" points="0,0 40,0 90,60 84,60 36,8 0,8" side="top"/>
@@ -180,7 +180,8 @@ The first part takes no placing or copying. Further parts written beside it atta
 Placing, against the part it is nested in: `side` = top (default), bottom, left, right, front,
 back or center. `align` = faces to line up (`"left front"`), with `inset` in from them. `gap`
 away from the face (negative sinks in). `offset="x y z"` is a last nudge. `turn="x y z"` turns
-the part itself, in degrees. `color` is a hex.
+the part itself, in degrees. `color` is a hex. `round="r"` rounds the edges of a box or the rims
+of a cylinder; use a little on anything a hand touches.
 
 Copies, each carrying what is nested in it: `mirror="x"`, `"z"` or `"xz"` reflects to the other
 side; `repeat="4" axis="y"` spaces them evenly; `ring="6"` sets them round the upright axis (move

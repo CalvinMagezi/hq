@@ -12,7 +12,9 @@ use crate::model::{Element, Kind};
 use crate::theme::{self, Rgba};
 pub(crate) use mesh::bytes as mesh_bytes;
 pub(crate) use raster::{View, png};
-use shapes::{SEGMENTS, Triangle, Vec3, extrude, revolve};
+use shapes::{
+    SEGMENTS, Triangle, Vec3, corner_normals, extrude, revolve, rounded_box, rounded_profile,
+};
 pub(crate) use sheet::model;
 
 /// The most triangles one model may hold, so that copies of copies cannot use up a phone.
@@ -31,6 +33,8 @@ pub(crate) struct Piece {
     pub id: String,
     pub color: Rgba,
     pub triangles: Vec<Triangle>,
+    /// The way each triangle's corners look, filled in once everything is placed.
+    pub normals: Vec<[Vec3; 3]>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -158,7 +162,15 @@ fn outline(el: &Element) -> Result<Vec<(f32, f32)>, CanvasError> {
 /// The part's own triangles, centred on the origin, before it is turned or placed.
 fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
     let kind = el.attr("shape").unwrap_or("box");
+    let round = number(el, "round")?.unwrap_or(0.0).max(0.0);
+    if round > 0.0 && kind != "box" && kind != "cylinder" {
+        return Err(wrong(el, "`round` is for a box or a cylinder"));
+    }
     let mut triangles = match kind {
+        "box" if round > 0.0 => {
+            let half = [size(el, "w")?, size(el, "h")?, size(el, "d")?].map(|v| v / 2.0);
+            rounded_box(half, half.into_iter().fold(round, f32::min))
+        }
         "box" => {
             let (w, h) = (size(el, "w")? / 2.0, size(el, "h")? / 2.0);
             let face = [(-w, -h), (w, -h), (w, h), (-w, h)];
@@ -171,7 +183,11 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
                 ("cone", None) => 0.0,
                 _ => r,
             };
-            revolve(&[(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)])
+            if round > 0.0 {
+                revolve(&rounded_profile(r, h, round.min(r).min(h / 2.0)))
+            } else {
+                revolve(&[(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)])
+            }
         }
         "tube" => {
             let (r, h) = (size(el, "dia")? / 2.0, size(el, "h")?);
@@ -197,10 +213,11 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
             if thick >= r {
                 return Err(wrong(el, "`tube` must be smaller than half of `dia`"));
             }
-            let ring: Vec<(f32, f32)> = (0..=SEGMENTS / 2)
+            let sides = SEGMENTS / 2;
+            let ring: Vec<(f32, f32)> = (0..=sides)
                 .map(|i| {
                     let (s, c) =
-                        (std::f32::consts::TAU * i as f32 / (SEGMENTS / 2) as f32).sin_cos();
+                        (std::f32::consts::TAU * (i % sides) as f32 / sides as f32).sin_cos();
                     (r - thick + thick * c, thick * s)
                 })
                 .collect();
@@ -401,6 +418,7 @@ fn part(el: &Element, host: Option<&Bounds>) -> Result<Vec<Piece>, CanvasError> 
         id: el.id.clone(),
         color,
         triangles,
+        normals: Vec::new(),
     }];
     for child in &el.children {
         group.extend(part(child, Some(&placed))?);
@@ -442,6 +460,9 @@ pub(crate) fn build(el: &Element) -> Result<Solid, CanvasError> {
         return Err(wrong(el, "holds no <part>"));
     }
     let bounds = bounds(&pieces);
+    for piece in &mut pieces {
+        piece.normals = corner_normals(&piece.triangles);
+    }
     Ok(Solid { pieces, bounds })
 }
 
