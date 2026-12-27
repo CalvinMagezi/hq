@@ -198,6 +198,24 @@ impl SectionIndex {
         }
     }
 
+    /// Who wrote each of these notes as it reads now. A note changed outside HQ, or never
+    /// recorded, has no one to name and is left out.
+    pub fn writers<'a>(
+        &self,
+        main: &Connection,
+        paths: impl Iterator<Item = &'a str>,
+    ) -> std::collections::HashMap<String, String> {
+        paths
+            .filter_map(|path| {
+                let raw = std::fs::read_to_string(self.vault.join(path)).ok()?;
+                let hash = crate::search::content_hash(&raw);
+                let written = crate::provenance::current(main, path, &hash).ok()??;
+                (written.actor_id != crate::provenance::UNKNOWN)
+                    .then(|| (path.to_string(), written.actor_id))
+            })
+            .collect()
+    }
+
     /// Whether a first build has finished.
     pub fn is_built(&self) -> Result<bool> {
         Ok(self.file.exists() && Self::built(&open(&self.file)?)?)

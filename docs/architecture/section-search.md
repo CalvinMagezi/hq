@@ -25,3 +25,5 @@ from section vectors once nearly all sections have one, and from whole-note vect
 
 Each answer says how good it is: `strong`, `weak` or `none`, from the share of the query's words
 the first hits hold. A hit found by meaning alone is `none`.
+
+A `vault_search` hit also says who wrote the note as it now reads (`by`), when a record says.

@@ -371,6 +371,8 @@ mod vault_tools_tests {
             .unwrap();
         let index = hq_db::sections::SectionIndex::of_vault(dir.path());
         db.with_conn(|c| index.build(c, 100)).unwrap();
+        crate::provenance::Recorder::new(db.clone(), dir.path().to_path_buf())
+            .record("Notebooks/yard.md", &crate::provenance::Writer::owner());
 
         let tool = VaultSearchTool::new(db).with_sections(index);
         let res = tool
@@ -379,6 +381,7 @@ mod vault_tools_tests {
             .unwrap();
         assert_eq!(res["results"][0]["section"], "Fence");
         assert_eq!(res["results"][0]["lines"], "5-7");
+        assert_eq!(res["results"][0]["by"], "owner");
         assert_eq!(res["match"], "strong");
         // The lines a search names are the lines a read returns.
         let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());

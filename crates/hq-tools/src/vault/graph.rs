@@ -177,84 +177,93 @@ impl HqTool for VaultSearchTool {
         let sort_by_owned = sort_by.clone();
         let index = self.sections.clone();
 
-        let (results, mtimes, has_more, sections) = tokio::task::spawn_blocking(move || {
-            db.with_conn(|conn| {
-                let by_section = match (mode_owned.as_str(), &index) {
-                    ("hybrid" | "keyword", Some(index)) => section_search(
-                        index,
-                        conn,
-                        &query_owned,
-                        query_vector
-                            .as_ref()
-                            .filter(|_| mode_owned == "hybrid")
-                            .map(|(v, model)| (v.as_slice(), model.as_str())),
-                        fetch,
-                    )
-                    .unwrap_or_else(|e| {
-                        tracing::warn!(error = %e, "vault_search: section index unreadable");
-                        None
-                    }),
-                    _ => None,
-                };
-                let (found_by_section, sections) = match by_section {
-                    Some((results, sections)) => (Some(results), Some(sections)),
-                    None => (None, None),
-                };
-                let mut results = match mode_owned.as_str() {
-                    _ if found_by_section.is_some() => found_by_section.unwrap_or_default(),
-                    "recent" => hq_db::search::recent_notes(conn, fetch)?,
-                    "keyword" => hq_db::search::keyword_search(conn, &query_owned, fetch)?,
-                    _ => {
-                        let vector = query_vector
-                            .as_ref()
-                            .map(|(v, model)| (v.as_slice(), model.as_str()));
-                        match vector {
-                            Some((vector, model)) if mode_owned == "semantic" => {
-                                hq_db::search::semantic_search(conn, vector, model, fetch)?
+        let (results, mtimes, has_more, sections, writers) =
+            tokio::task::spawn_blocking(move || {
+                db.with_conn(|conn| {
+                    let by_section = match (mode_owned.as_str(), &index) {
+                        ("hybrid" | "keyword", Some(index)) => section_search(
+                            index,
+                            conn,
+                            &query_owned,
+                            query_vector
+                                .as_ref()
+                                .filter(|_| mode_owned == "hybrid")
+                                .map(|(v, model)| (v.as_slice(), model.as_str())),
+                            fetch,
+                        )
+                        .unwrap_or_else(|e| {
+                            tracing::warn!(error = %e, "vault_search: section index unreadable");
+                            None
+                        }),
+                        _ => None,
+                    };
+                    let (found_by_section, sections) = match by_section {
+                        Some((results, sections)) => (Some(results), Some(sections)),
+                        None => (None, None),
+                    };
+                    let mut results = match mode_owned.as_str() {
+                        _ if found_by_section.is_some() => found_by_section.unwrap_or_default(),
+                        "recent" => hq_db::search::recent_notes(conn, fetch)?,
+                        "keyword" => hq_db::search::keyword_search(conn, &query_owned, fetch)?,
+                        _ => {
+                            let vector = query_vector
+                                .as_ref()
+                                .map(|(v, model)| (v.as_slice(), model.as_str()));
+                            match vector {
+                                Some((vector, model)) if mode_owned == "semantic" => {
+                                    hq_db::search::semantic_search(conn, vector, model, fetch)?
+                                }
+                                // Without a query vector, "semantic" falls back to keywords.
+                                _ => {
+                                    hq_db::search::hybrid_search(conn, &query_owned, vector, fetch)?
+                                }
                             }
-                            // Without a query vector, "semantic" falls back to keywords.
-                            _ => hq_db::search::hybrid_search(conn, &query_owned, vector, fetch)?,
                         }
-                    }
-                };
+                    };
 
-                results.retain(|r| {
-                    if let Some(ref nb) = notebook_filter
-                        && r.notebook.to_lowercase() != *nb
-                    {
-                        return false;
-                    }
-                    if !tag_filters.is_empty() {
-                        let has_tag = tag_filters
-                            .iter()
-                            .any(|t| r.tags.iter().any(|rt| rt.eq_ignore_ascii_case(t)));
-                        if !has_tag {
+                    results.retain(|r| {
+                        if let Some(ref nb) = notebook_filter
+                            && r.notebook.to_lowercase() != *nb
+                        {
                             return false;
                         }
-                    }
-                    true
-                });
-
-                let mut mtimes = std::collections::HashMap::new();
-                for r in &results {
-                    if let Ok(Some(m)) = hq_db::vault_cache::get_mtime(conn, &r.note_path) {
-                        mtimes.insert(r.note_path.clone(), m);
-                    }
-                }
-
-                if sort_by_owned == "recency" {
-                    results.sort_by_key(|r| {
-                        std::cmp::Reverse(mtimes.get(&r.note_path).copied().unwrap_or(0))
+                        if !tag_filters.is_empty() {
+                            let has_tag = tag_filters
+                                .iter()
+                                .any(|t| r.tags.iter().any(|rt| rt.eq_ignore_ascii_case(t)));
+                            if !has_tag {
+                                return false;
+                            }
+                        }
+                        true
                     });
-                }
-                let has_more = results.len() > offset.saturating_add(limit);
-                results.drain(..offset.min(results.len()));
-                results.truncate(limit);
 
-                Ok((results, mtimes, has_more, sections))
+                    let mut mtimes = std::collections::HashMap::new();
+                    for r in &results {
+                        if let Ok(Some(m)) = hq_db::vault_cache::get_mtime(conn, &r.note_path) {
+                            mtimes.insert(r.note_path.clone(), m);
+                        }
+                    }
+
+                    if sort_by_owned == "recency" {
+                        results.sort_by_key(|r| {
+                            std::cmp::Reverse(mtimes.get(&r.note_path).copied().unwrap_or(0))
+                        });
+                    }
+                    let has_more = results.len() > offset.saturating_add(limit);
+                    results.drain(..offset.min(results.len()));
+                    results.truncate(limit);
+
+                    let writers = match (&index, &sections) {
+                        (Some(index), Some(_)) => {
+                            index.writers(conn, results.iter().map(|r| r.note_path.as_str()))
+                        }
+                        _ => Default::default(),
+                    };
+                    Ok((results, mtimes, has_more, sections, writers))
+                })
             })
-        })
-        .await??;
+            .await??;
 
         let recent = mode == "recent";
         // Judged over the hits shown, so a filtered search does not borrow another's strength.
@@ -301,6 +310,9 @@ impl HqTool for VaultSearchTool {
                     if found.start_line > 0 {
                         hit["lines"] = json!(format!("{}-{}", found.start_line, found.end_line));
                     }
+                }
+                if let Some(by) = writers.get(&r.note_path) {
+                    hit["by"] = json!(by);
                 }
                 if let Some(at) = mtimes
                     .get(&r.note_path)
