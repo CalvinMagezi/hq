@@ -92,6 +92,8 @@ export interface NotificationItem {
   topic?: string
   /** Its topic is silenced: listed, but no notification and no count on the badge. */
   silenced?: boolean
+  /** Where the Inbox draws it, decided by HQ: stopped on the owner, a result to glance at, or open but silent. */
+  section?: 'needs' | 'away' | 'quiet'
   /** Only the owner can decide it (a sign-in, a connector, a block that would lose work). Absent from an older HQ. */
   owner_only?: boolean
   /** Who it is from: `you`, `helpers` or `system`. Absent from an older HQ. */
@@ -178,6 +180,8 @@ export function unsilenceTopic(topic: SilenceTopic | 'all'): Promise<Silences> {
 }
 
 interface NotificationsResponse {
+  /** How many results wait under While you were away. */
+  away_count?: number
   notifications: NotificationItem[]
   unread_count: number
   pending_approvals_count: number

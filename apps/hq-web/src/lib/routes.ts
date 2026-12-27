@@ -71,7 +71,7 @@ export const PLACES: Place[] = [
   { id: 'inbox', path: '/inbox', phone: 'hq://inbox' },
 ]
 
-/** The rail and bar order: Notes, Chat, Topics, Inbox. Where Chat exists the Inbox is not a place of its own (see `placesFor`). */
+/** The rail and bar order: Notes, Chat, Topics, Inbox. Lite draws only Notes and the Inbox (see `placesFor`). */
 export const BAR_PLACES: Place['id'][] = ['notes', 'chat', 'topics', 'inbox']
 
 /** The Settings pages that have an address (a name beyond these opens the Settings home). */

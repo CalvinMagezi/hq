@@ -58,12 +58,11 @@ export function useEdition(): Edition | null {
 }
 
 /**
- * The places the rail and the bar show. With Chat they are three, Notes, Chat and Topics: what needs the
- * person is reached from the pill in the chat's head, and the Inbox page stays at its address.
- * Lite, and an edition not yet known, have no Chat and no Topics, so the Inbox keeps its place beside Notes.
+ * The places the rail and the bar show: Notes, Chat, Topics and the Inbox.
+ * Lite, and an edition not yet known, have no Chat and no Topics.
  */
 export function placesFor(edition: Edition | null): Place[] {
   const bar = PLACES.filter((p) => BAR_PLACES.includes(p.id))
   const withChat = edition === 'full' || edition === 'mobile'
-  return withChat ? bar.filter((p) => p.id !== 'inbox') : bar.filter((p) => p.id !== 'chat' && p.id !== 'topics')
+  return withChat ? bar : bar.filter((p) => p.id !== 'chat' && p.id !== 'topics')
 }

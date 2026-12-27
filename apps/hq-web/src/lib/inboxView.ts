@@ -1,25 +1,7 @@
-// The rules behind the Inbox's desktop layout: which item opens by itself, which requests fold under
-// helpers, the one digest row for helper updates, and what waits for later. Pure, so each is tested.
+// The rules behind the Inbox's history: the one digest row for helper updates, moving with the keys, and
+// what waits for later. Pure, so each is tested.
 import type { NotificationItem } from './notificationsApi'
 import { updateKind } from '../components/notifications/updateKind'
-import { isFleetHandled } from './notificationsApi'
-
-/** The item the card shows when nothing is open: a sign-in first, since only the owner can answer it, then the oldest. */
-export function preferredItem(items: NotificationItem[]): NotificationItem | null {
-  const waiting = items.filter((n) => n.state === 'pending')
-  const signIn = waiting.find((n) => n.metadata.sign_in)
-  if (signIn) return signIn
-  // The top row of the list, so the open item is the one the eye lands on; never one folded away with the helpers'.
-  return splitHelpers(waiting).mine[0] ?? null
-}
-
-/**
- * Requests a helper's own session answers fold into one quiet row and do not count. A helper's block that only the owner
- * can decide (it would lose work, or a policy escalated it) stays in the list with the owner's own.
- */
-export function splitHelpers(items: NotificationItem[]): { mine: NotificationItem[]; helpers: NotificationItem[] } {
-  return { mine: items.filter((n) => !isFleetHandled(n)), helpers: items.filter(isFleetHandled) }
-}
 
 /** How many helper updates make a digest instead of a row each. */
 export const DIGEST_MIN = 3

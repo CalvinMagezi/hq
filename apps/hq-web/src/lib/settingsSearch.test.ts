@@ -29,13 +29,13 @@ describe('the work pane choice', () => {
     const data: Record<string, string> = {}
     return { getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v) }
   }
-  test('is automatic until chosen, and a damaged value reads as automatic', () => {
+  test('is beside the chat until chosen, and an old or damaged value reads as that', () => {
     const s = store()
-    expect(readPaneMode(s)).toBe('auto')
+    expect(readPaneMode(s)).toBe('card')
     writePaneMode('never', s)
     expect(readPaneMode(s)).toBe('never')
-    s.setItem('hq-pane-mode', 'sideways')
-    expect(readPaneMode(s)).toBe('auto')
-    expect(readPaneMode({ getItem: () => { throw new Error('blocked') } })).toBe('auto')
+    s.setItem('hq-pane-mode', 'auto')
+    expect(readPaneMode(s)).toBe('card')
+    expect(readPaneMode({ getItem: () => { throw new Error('blocked') } })).toBe('card')
   })
 })

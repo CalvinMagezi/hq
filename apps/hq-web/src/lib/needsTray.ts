@@ -17,13 +17,13 @@ export function trayHiddenOn(pathname: string): boolean {
 const openTopic = (pathname: string): string | undefined => /^\/topics\/([^/]+)/.exec(pathname)?.[1]
 
 /**
- * Everything that waits, what holds work up first, each group oldest first. A silenced topic stays quiet, and so does the
+ * Everything that waits, what holds work up first, each group oldest first. What the Inbox keeps quiet stays quiet, and so does the
  * topic open at [pathname]: one request is never answered in two places on one screen.
  */
 export function trayItems(items: NotificationItem[], pathname = ''): TrayItem[] {
   const open = openTopic(pathname)
   return items
-    .filter((i): i is TrayItem => i.state === 'pending' && !i.silenced && Boolean(i.waiting) && !(open && i.chat_topic?.id === open))
+    .filter((i): i is TrayItem => i.state === 'pending' && !i.silenced && i.section !== 'quiet' && Boolean(i.waiting) && !(open && i.chat_topic?.id === open))
     .sort((a, b) => Number(b.waiting.blocks) - Number(a.waiting.blocks) || Date.parse(a.created_at) - Date.parse(b.created_at))
 }
 

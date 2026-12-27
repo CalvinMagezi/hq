@@ -72,7 +72,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
   })
   const device = devices.data?.devices.find((d) => d.id === signInId)?.label ?? null
   const back = (
-    <Link to="/inbox" className="a-ib a-back" aria-label={t('inbox_back')}>
+    <Link to="/inbox" search={true} className="a-ib a-back" aria-label={t('inbox_back')}>
       <ArrowLeft className="a-ic" aria-hidden="true" />
     </Link>
   )
