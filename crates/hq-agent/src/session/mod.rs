@@ -198,6 +198,26 @@ pub trait TurnRecall: Send + Sync {
     }
 }
 
+/// What a look in the vault brought up for one message.
+pub struct Looked {
+    /// The note to show the model.
+    pub block: String,
+    /// Some of it is not the owner's own words, so the chat has read outside text.
+    pub untrusted: bool,
+}
+
+/// Looks in the vault for one message before it is sent. Like [`TurnRecall`], it must be cheap
+/// and never fail.
+#[async_trait::async_trait]
+pub trait TurnLookup: Send + Sync {
+    /// Sections that fit `message`, held to the folder rules `gate` carries.
+    async fn look(
+        &self,
+        message: &str,
+        gate: Option<std::sync::Arc<hq_tools::egress_gate::Gate>>,
+    ) -> Option<Looked>;
+}
+
 /// A subscriber over the correlated [`SessionEventEnvelope`] stream.
 pub type EnvelopeSubscriber = Box<dyn Fn(SessionEventEnvelope) + Send + Sync>;
 
@@ -266,6 +286,8 @@ pub struct AgentSession {
     /// Memories that fit the message being sent, looked up fresh for every prompt and added to
     /// the same note as `turn_context`, so they never touch the cached system prompt.
     pub(super) turn_recall: Option<Arc<dyn TurnRecall>>,
+    /// Looks in the vault for every prompt, when this session is the owner's own chat.
+    pub(super) turn_lookup: Option<Arc<dyn TurnLookup>>,
     /// The tools the last "tools that may fit" line named, so a later load of one of them can be
     /// counted as the hint being followed. Never sent anywhere.
     pub(super) last_hinted: Vec<String>,
@@ -370,6 +392,7 @@ impl AgentSession {
             turn_context: None,
             catalog_in_note: false,
             turn_recall: None,
+            turn_lookup: None,
             last_hinted: Vec::new(),
             last_resolved_model: None,
             turn_backend: String::new(),
@@ -590,6 +613,11 @@ impl AgentSession {
     /// Keep the deferred-tool list out of the system message; see the `catalog_in_note` field.
     pub fn set_catalog_in_note(&mut self, on: bool) {
         self.catalog_in_note = on;
+    }
+
+    /// Look in the vault for every prompt from now on; see the `turn_lookup` field.
+    pub fn set_turn_lookup(&mut self, lookup: Arc<dyn TurnLookup>) {
+        self.turn_lookup = Some(lookup);
     }
 
     /// Look up what HQ remembers for every prompt from now on; see the `turn_recall` field.

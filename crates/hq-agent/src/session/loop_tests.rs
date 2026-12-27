@@ -2661,6 +2661,44 @@ async fn recalled_memories_go_in_the_turn_note_just_before_the_message_and_not_t
     );
 }
 
+struct ScriptedLookup {
+    untrusted: bool,
+}
+
+#[async_trait::async_trait]
+impl crate::session::TurnLookup for ScriptedLookup {
+    async fn look(
+        &self,
+        _message: &str,
+        _gate: Option<Arc<hq_tools::egress_gate::Gate>>,
+    ) -> Option<crate::session::Looked> {
+        Some(crate::session::Looked {
+            block: "[Notebooks/kiln.md lines 3-5] Firing\nFridays.".to_string(),
+            untrusted: self.untrusted,
+        })
+    }
+}
+
+#[tokio::test]
+async fn looked_up_sections_join_the_turn_note_and_others_words_taint_the_chat() {
+    for untrusted in [false, true] {
+        let provider = Arc::new(MockProvider::new(
+            vec![BufferedReply::Complete("ok".to_string())],
+            vec![],
+        ));
+        let mut agent = session(provider.clone(), vec![]);
+        let taint = crate::governance::TaintTracker::new();
+        agent.set_taint(taint.clone());
+        agent.set_turn_lookup(Arc::new(ScriptedLookup { untrusted }));
+
+        agent.prompt("when is the kiln fired?").await.unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        assert!(notes_in(&requests)[0].contains("Notebooks/kiln.md lines 3-5"));
+        assert_eq!(taint.is_tainted(), untrusted);
+    }
+}
+
 #[tokio::test]
 async fn nothing_recalled_means_no_note_at_all() {
     let provider = Arc::new(MockProvider::new(

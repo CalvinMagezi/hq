@@ -22,6 +22,7 @@ use crate::session::SessionConfig;
 mod ingest;
 mod progress;
 mod recall;
+mod vault_lookup;
 
 pub use ingest::{TurnSource, wire_post_turn_ingestion};
 use ingest::{estimate_tokens, result_text};
@@ -31,6 +32,7 @@ pub use progress::{
     render_progress_note,
 };
 pub use recall::{MemoryTurnRecall, wire_turn_recall};
+pub use vault_lookup::{VaultLookup, wire_vault_lookup};
 
 /// Quality fed to the router on a clean completion. Soft limits (max turns / budget)
 /// and hard failures score lower so the self-learning signal reflects how it ended.
@@ -431,6 +433,15 @@ pub async fn run_native_hq(
             config.daemon.memory_recall,
             TurnSource::from_identity(hooks.identity.as_ref()).thread_id,
         );
+        // Only for words the owner typed: work HQ sets itself brings nothing up unasked.
+        if owner_typed && config.daemon.vault_lookup {
+            wire_vault_lookup(
+                &mut session,
+                &config.db_path(),
+                &config.vault_path,
+                TurnSource::from_identity(hooks.identity.as_ref()).thread_id,
+            );
+        }
     }
     // The owner's own time, in their zone, for words like "tomorrow at 4". It rides in the per-turn
     // note, not the cached system prompt.

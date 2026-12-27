@@ -60,6 +60,11 @@ pub struct DaemonConfig {
     #[serde(default)]
     pub memory_recall: MemoryRecall,
 
+    /// Look in the vault for each message the owner types, and show the model up to three note
+    /// sections that strongly match. Done on this device; no model chooses them.
+    #[serde(default = "default_true")]
+    pub vault_lookup: bool,
+
     /// A weekly inbox item bringing up one saved note that matches open tasks. No model is used.
     #[serde(default = "default_true")]
     pub collection_tip: bool,
@@ -187,6 +192,7 @@ impl Default for DaemonConfig {
             memory_extraction: MemoryExtraction::default(),
             memory_consolidation: false,
             memory_recall: MemoryRecall::default(),
+            vault_lookup: true,
             collection_tip: true,
             identity_note: true,
             link_capture: true,
