@@ -54,7 +54,13 @@ pub fn spark_readonly_allowlist() -> &'static [&'static str] {
 
 /// Tools whose results the door cannot fully screen afterwards: a packet renders note text into
 /// prose, and the change list names notes that are gone. Each is told someone outside is asking.
-const TOLD_OUTSIDE: &[&str] = &["context_packet", "vault_changes", "vault_state"];
+const TOLD_OUTSIDE: &[&str] = &[
+    "brief",
+    "brief_check",
+    "context_packet",
+    "vault_changes",
+    "vault_state",
+];
 
 /// Polled every few seconds by a screen: its calls are not recorded, and its reply stays
 /// compact JSON, since a cut reply cannot be parsed.
@@ -463,6 +469,19 @@ pub fn tasks_scope_instructions() -> String {
     format!("{SCOPED_INSTRUCTIONS}\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}")
 }
 
+/// What a read-only connection is told on connect. A client may keep only the first 512
+/// characters, so where to start comes first.
+pub fn read_scope_instructions() -> String {
+    let first = if spark_readonly_allowlist().contains(&"brief") {
+        "brief"
+    } else {
+        "find"
+    };
+    format!(
+        "Start with `{first}`. Then `vault_changes`. Read sections, not whole notes.\n\n{SCOPED_INSTRUCTIONS}\n\nThis connection only reads."
+    )
+}
+
 /// What a notes-scoped connection is told on connect: the restricted-access note, the notes it
 /// may write and how to work a task with the tools it has.
 pub fn notes_scope_instructions() -> String {
@@ -498,7 +517,11 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
         );
     }
     if registry.get("find").is_some() {
-        instructions.push_str("To look something up, start with `find`.\n\n");
+        instructions.push_str(if registry.get("brief").is_some() {
+            "Start with `brief` on a subject, `find` for one thing.\n\n"
+        } else {
+            "To look something up, start with `find`.\n\n"
+        });
     }
     let core = [
         "vault_search",
