@@ -119,4 +119,10 @@ class ClipboardTest {
         history.offer("second", start + 2, start + 2)
         assertEquals("second", history.fresh(start + 3)?.text)
     }
+
+    @Test
+    fun aNoteShowsAsOneLineWithoutItsGaps() {
+        assertEquals("Line one Line two Line five", onOneLine("\n  Line one\nLine two\n\n\n\tLine five  ", 200))
+        assertEquals("abc d", onOneLine("abc   def", 5))
+    }
 }
