@@ -2,6 +2,7 @@
 // note it shows before opening it. The rest of the palette is the search in `lib/search.ts`.
 import type { NoteTreeNode } from './vaultApi'
 import { matchWords } from './search'
+import { canvasSourceAsWords } from './suiteApi'
 
 export type DoId = 'new-note' | 'new-meeting' | 'new-chat' | 'pane' | 'go-vault' | 'go-chat' | 'go-inbox' | 'go-settings'
 
@@ -69,7 +70,7 @@ export function matchFolders(root: NoteTreeNode | undefined, query: string, limi
 
 /** The first lines of a note for the preview: no frontmatter, no blank lines, no more than `max`. */
 export function previewLines(content: string, max = 8): string[] {
-  const body = content.replace(/^---\n[\s\S]*?\n---\n?/, '')
+  const body = canvasSourceAsWords(content.replace(/^---\n[\s\S]*?\n---\n?/, ''))
   return body
     .split('\n')
     .map((l) => l.trim())

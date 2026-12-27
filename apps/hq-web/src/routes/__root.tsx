@@ -321,7 +321,6 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   const lite = edition === 'lite'
   const navigate = useNavigate()
   // Active is every task not yet done, the same count as Tasks' Active chip.
-  const activeTasks = useHQStore((s) => s.tasks.filter((x) => x.status !== 'complete').length)
   const workingHelpers = useHQStore((s) => s.workingHelpersCount)
   const statusLineRef = useRef<HTMLButtonElement>(null)
   const cover = isCover(framePath)
@@ -479,7 +478,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
             <HeaderTitle
               title={placeTitle(framePath)}
               connection={connection}
-              fact={placeFact(framePath, { activeTasks, workingHelpers })}
+              fact={placeFact(framePath, { workingHelpers })}
               onClick={() => setSheetOpen(true)}
               buttonRef={statusLineRef}
             />

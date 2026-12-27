@@ -59,10 +59,9 @@ export function placeTitle(pathname: string): string {
   }
 }
 
-/** The place's one fact for the status line: tasks in progress on Tasks, helpers working on the Workbench. */
-export function placeFact(pathname: string, counts: { activeTasks: number; workingHelpers: number }): string | null {
+/** The place's one fact for the status line: helpers working on the Workbench. Nothing counts what is left to do. */
+export function placeFact(pathname: string, counts: { workingHelpers: number }): string | null {
   const first = pathname.split('/')[1] ?? ''
-  if (first === 'tasks' && counts.activeTasks > 0) return t('fact_active', { n: counts.activeTasks })
   if (first === 'helpers' && counts.workingHelpers > 0) return t('fact_working', { n: counts.workingHelpers })
   return null
 }

@@ -150,7 +150,7 @@ export function VaultNoteDrawer() {
         </div>
       )}
 
-      {!loading && !error && isNote && hasPages(suiteKindOf(data.content)) && <NotePages path={data.path} />}
+      {!loading && !error && isNote && hasPages(suiteKindOf(data.content)) && <NotePages path={data.path} kind={suiteKindOf(data.content)} rev={data.hash} />}
       {!loading && !error && isNote && <NoteBody content={data.content || t('note_drawer_empty')} activePath={data.path} hash={data.hash} />}
     </Sheet>
   )

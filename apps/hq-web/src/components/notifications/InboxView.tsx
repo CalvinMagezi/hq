@@ -159,13 +159,15 @@ function InboxHistory(p: InboxViewProps) {
   const counts = countByKind(p.tab === 'all' ? p.items : [])
   const shown = p.tab === 'all' && p.filter !== 'all' ? p.items.filter((n) => updateKind(n) === p.filter) : p.items
   const searching = p.query.trim() !== ''
+  // Only the kinds that are here get a chip, with no counts; with one kind there is nothing to narrow.
+  const filters = UPDATE_FILTERS.filter((f) => f === 'all' || f === p.filter || counts[f] > 0)
   const also = p.alsoWaiting ?? []
   const showAlso = p.tab === 'all' && also.length > 0 && !searching
 
   return (
     <>
       <PaneHead
-        title={t('inbox_title')}
+        title={t('inbox_history_link')}
         back={
           <button type="button" className="a-ib" aria-label={t('inbox_back')} onClick={() => p.onTab('pending')}>
             <ArrowLeft className="a-ic" aria-hidden="true" />
@@ -202,13 +204,15 @@ function InboxHistory(p: InboxViewProps) {
       <div className="hq-inbox-scroll">
         {p.tab === 'all' && (
           <>
-            <div className="a-chips" role="group" aria-label={t('tasks_show')}>
-              {UPDATE_FILTERS.map((f) => (
-                <button key={f} type="button" className="a-chip" aria-pressed={p.filter === f} onClick={() => p.onFilter(f)}>
-                  {t(CHIP_LABEL[f])} <em>{counts[f]}</em>
-                </button>
-              ))}
-            </div>
+            {filters.length > 2 && (
+              <div className="a-chips" role="group" aria-label={t('tasks_show')}>
+                {filters.map((f) => (
+                  <button key={f} type="button" className="a-chip" aria-pressed={p.filter === f} onClick={() => p.onFilter(f)}>
+                    {t(CHIP_LABEL[f])}
+                  </button>
+                ))}
+              </div>
+            )}
             {(p.onClearAll || p.onReadAll) && (
               <div className="hq-inbox-clear">
                 {p.onReadAll && (

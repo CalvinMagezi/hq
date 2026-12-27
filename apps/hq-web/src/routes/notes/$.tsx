@@ -374,7 +374,7 @@ ${safeHtml}
                             onChanged={() => queryClient.invalidateQueries({ queryKey: vaultKeys.note(filePath) })}
                         />
                     )}
-                    {hasPages(suiteKindOf(content)) && <NotePages path={filePath} />}
+                    {hasPages(suiteKindOf(content)) && <NotePages path={filePath} kind={suiteKindOf(content)} rev={hash} />}
                     {!content.trim() && <p className="a-muted">{t('note_drawer_empty')}</p>}
                     <NoteBody content={content} activePath={filePath} zoom={mdZoom} hash={hash} onSaved={() => queryClient.invalidateQueries({ queryKey: vaultKeys.note(filePath) })} />
                 </>
