@@ -98,7 +98,7 @@ impl HqTool for BriefTool {
         let mut ask = Ask {
             since: text(&args, "since"),
             reader: text(&args, "reader"),
-            me: crate::provenance::resolve(&args, &self.db).actor_id,
+            me: crate::provenance::own_actor(&args, &self.db),
             budget: args
                 .get("budget")
                 .and_then(Value::as_u64)

@@ -353,6 +353,12 @@ pub fn build(vault: &VaultClient, db: &Database, ask: &Ask, now: DateTime<Utc>) 
                 15,
             ),
         ];
+        if ask.since.is_some()
+            && start_of(conn, ask, now)? == 0
+            && let Some(at) = note_changes::starts(conn)?
+        {
+            out.insert("changes_listed_from".into(), json!(at));
+        }
         let mut used_paths: Vec<String> = Vec::new();
         // A list, so the parts arrive in the order a reader needs them.
         let mut told = Vec::new();
