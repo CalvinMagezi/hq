@@ -2501,7 +2501,8 @@
     <string name="pages_turn">Turn it</string>
     <string name="pages_turn_stop">Show the four views</string>
     <string name="pages_turn_hint">3D model. Drag or use the arrow keys to turn it.</string>
-    <string name="pages_turn_failed">This browser could not draw the model. The four views still work.</string>
+    <string name="pages_turn_failed">This device could not draw the model. The four views still work.</string>
+    <string name="pages_turn_drag">3D model. Drag to turn it.</string>
     <string name="pages_hide">Hide the pages</string>
     <string name="pages_loading">Drawing the pages</string>
     <string name="pages_failed">The pages could not be drawn. The note is still here.</string>

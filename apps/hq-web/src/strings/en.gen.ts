@@ -1316,7 +1316,7 @@ export const en = {
   pages_turn: "Turn it",
   pages_turn_stop: "Show the four views",
   pages_turn_hint: "3D model. Drag or use the arrow keys to turn it.",
-  pages_turn_failed: "This browser could not draw the model. The four views still work.",
+  pages_turn_failed: "This device could not draw the model. The four views still work.",
   pages_hide: "Hide the pages",
   pages_loading: "Drawing the pages",
   pages_failed: "The pages could not be drawn. The note is still here.",
