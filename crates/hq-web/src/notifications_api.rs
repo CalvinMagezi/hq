@@ -67,6 +67,9 @@ pub(crate) struct NotificationMetadata {
     /// The same request laid out to be read: who asks, and an email as an email.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) request: Option<hq_tools::request_view::View>,
+    /// What became of a connection's request once answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) outcome: Option<String>,
     /// For a new sign-in: the device, so "Sign it out" signs out exactly that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sign_in: Option<serde_json::Value>,
@@ -343,6 +346,10 @@ pub(crate) struct NotificationActionRequest {
     /// `lock_guard` lets a locked phone allow. Absent for every other answer.
     #[serde(default)]
     pub(crate) from: Option<String>,
+    /// With `reject`: what the owner tells whoever asked. A connected app that raised the request
+    /// reads it (`hq_db::connector_requests`).
+    #[serde(default)]
+    pub(crate) note: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -557,10 +564,15 @@ fn notification_from_row(
                 .or_else(|| crate::notice_words::notice_for(approval.as_ref(), dialog.as_ref()))
         })
         .flatten();
-    // Laid out only while it waits: afterwards the item's own words are the record.
-    let request = (state == NotificationState::Pending)
-        .then(|| request::of(&source_for_group, &description, approval.as_ref()))
-        .flatten();
+    let held: Option<String> = row.get(33)?;
+    let request = request::of(held.as_deref(), &description, approval.as_ref());
+    let outcome = request::outcome(
+        held.as_deref(),
+        &state_str,
+        row.get::<_, Option<String>>(34)?.as_deref(),
+        row.get::<_, Option<String>>(35)?.as_deref(),
+        row.get::<_, Option<String>>(36)?.as_deref(),
+    );
     let mut item = NotificationItem {
         id: format!("val_{id}"),
         kind,
@@ -581,6 +593,7 @@ fn notification_from_row(
             dialog,
             approval,
             request,
+            outcome,
             sign_in,
             ask: ask.map(|a| a.card),
         },
@@ -1071,6 +1084,17 @@ pub(crate) async fn notification_action_handler(
     // An item that points at a brief handles the brief too, so the card and the inbox agree.
     crate::briefs_api::before_answer(&state, val_id, &body.action).await;
     use hq_db::value_items::Answered;
+    // Before the answer, so a caller waiting on it never reads the no without its words.
+    if engagement != ENGAGEMENT_APPROVED
+        && let Some(note) = body.note.as_deref()
+        && let Err(e) = hq_db::connector_requests::set_owner_note(&state.db, val_id, note)
+    {
+        warn!(id = %id, error = %e, "keeping the note with a no failed");
+        return ApiError::internal(format!(
+            "Your no was not recorded, because your note could not be saved: {e}. Try again."
+        ))
+        .into_response();
+    }
     let answer = record_action(&state.db, val_id, engagement);
     // A repeat of an answer already given must not count as another approval.
     let first_answer = matches!(answer, Ok(Answered::Recorded));

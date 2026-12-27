@@ -92,6 +92,7 @@ mod note_claims;
 mod note_hints;
 pub mod note_index;
 pub mod notify;
+pub mod own_approvals;
 pub mod owner_attestation;
 pub mod pdf_form;
 pub mod phone_adb;

@@ -1,54 +1,39 @@
-//! A waiting request laid out to be read (`hq_tools::request_view`): who asks, and an email as an
-//! email. Built from the fixed words HQ wrote on the item, or from the call of an approval.
+//! A request laid out to be read (`hq_tools::request_view`): who asks, and an email as an email,
+//! with how it ended once answered. Built from the call HQ kept beside the card, or from the call
+//! of an approval. A card with neither is shown in its own words.
 
+use hq_db::connector_requests::HeldCall;
 use hq_tools::approval_note;
 use hq_tools::request_view::{self, View};
 use serde_json::Value;
 
-pub(crate) const CONNECTOR_SOURCE: &str = "mcp-connector";
-
-/// A connection's request as HQ wrote it.
-struct Asked<'a> {
-    who: &'a str,
-    tool: &'a str,
-    args: Value,
-    /// What HQ added between the arguments and the closing line.
-    note: &'a str,
-}
-
-/// The first line is HQ's and is matched whole, so a connection's name cannot pose as the rest.
-fn asked(description: &str) -> Option<Asked<'_>> {
-    let (first, rest) = description.split_once('\n')?;
-    let first = first
-        .strip_prefix("The connection \"")?
-        .strip_suffix(" with exactly these arguments:")?;
-    let (who, tool) = first.rsplit_once("\" asks to run ")?;
-    let rest = rest.strip_prefix('\n')?;
-    let mut values = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
-    let args = values.next()?.ok()?;
-    let note = approval_note::before_closing(&rest[values.byte_offset()..])?;
-    Some(Asked {
-        who,
-        tool,
-        args,
-        note: note.trim(),
-    })
+/// The layout of a connection's kept call.
+fn connector(held: &HeldCall) -> View {
+    let why = held.why.as_deref();
+    let mut view = request_view::of(&held.tool, &held.args).from(Some(&held.from), why);
+    // What HQ says of a call repeats an email the card already lays out.
+    if view.mail.is_none()
+        && let Some(said) = approval_note::for_call(&held.tool, &held.args)
+    {
+        view.notes.push(hq_core::text::show_hidden(&said));
+    }
+    match held.stored.as_deref() {
+        Some(stored) if stored.lines().any(|l| l.starts_with("Attachment:")) => {
+            view.with_stored(stored)
+        }
+        Some(stored) => {
+            let note = approval_note::stored_note(stored);
+            view.notes.push(hq_core::text::show_hidden(&note));
+            view
+        }
+        None => view,
+    }
 }
 
 /// The layout for an item, or `None` to show it as it is.
-pub(super) fn of(source: &str, description: &str, approval: Option<&Value>) -> Option<View> {
-    if source == CONNECTOR_SOURCE {
-        let asked = asked(description)?;
-        let view = request_view::of(asked.tool, &asked.args).from(Some(asked.who), None);
-        // What HQ says of the call repeats an email the card already lays out.
-        let said = approval_note::for_call(asked.tool, &asked.args)
-            .map(|s| hq_core::text::show_hidden(&s))
-            .filter(|_| view.mail.is_some());
-        let note = match &said {
-            Some(said) => asked.note.replacen(said.as_str(), "", 1),
-            None => asked.note.to_string(),
-        };
-        return Some(view.with_stored(&note));
+pub(super) fn of(held: Option<&str>, description: &str, approval: Option<&Value>) -> Option<View> {
+    if let Some(held) = held.and_then(|h| serde_json::from_str::<HeldCall>(h).ok()) {
+        return Some(connector(&held));
     }
     let approval = approval?;
     let tool = approval.get("tool")?.as_str()?;
@@ -60,42 +45,95 @@ pub(super) fn of(source: &str, description: &str, approval: Option<&Value>) -> O
     Some(view.with_stored(&stored.join("\n")))
 }
 
+/// What became of an answered request, in a sentence. `None` while it waits, or when there is
+/// nothing to add to Approved or Declined.
+pub(super) fn outcome(
+    held: Option<&str>,
+    state: &str,
+    run: Option<&str>,
+    detail: Option<&str>,
+    note: Option<&str>,
+) -> Option<String> {
+    let held: HeldCall = serde_json::from_str(held?).ok()?;
+    let detail = detail.map(str::trim).filter(|d| !d.is_empty());
+    let because = |lead: &str| match detail {
+        Some(detail) => format!("{lead}: {}", hq_core::text::show_hidden(detail)),
+        None => format!("{lead}."),
+    };
+    match (state, run) {
+        ("engaged", Some("ok")) => Some("It ran after you allowed it.".into()),
+        ("engaged", Some("error")) => Some(because("You allowed it, and it failed")),
+        ("engaged", Some("refused")) => Some(because("You allowed it, and HQ did not run it")),
+        ("engaged", _) => Some(format!(
+            "You allowed it. It has not run yet: {} has to send it again.",
+            held.from
+        )),
+        ("dismissed", _) => note
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(|n| format!("You told {}: {}", held.from, hq_core::text::show_hidden(n))),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    fn body(who: &str, tool: &str, args: &Value, note: &str) -> String {
-        format!(
-            "The connection \"{who}\" asks to run {tool} with exactly these arguments:\n\n{}\n\n\
-             {note}{} If you did not ask for this, dismiss it.",
-            serde_json::to_string_pretty(args).unwrap(),
-            approval_note::closing(tool)
-        )
+    fn held(tool: &str, args: Value, stored: Option<&str>) -> String {
+        serde_json::to_string(&HeldCall {
+            from: "Claude".into(),
+            tool: tool.into(),
+            args,
+            stored: stored.map(str::to_string),
+            why: Some("to file the note".into()),
+        })
+        .unwrap()
     }
 
     #[test]
-    fn a_connection_s_request_says_who_asks_and_keeps_every_value() {
+    fn a_connection_s_request_says_who_asks_why_and_keeps_every_value() {
         let args = json!({"path": "Notes/a.md", "content": "two\n\nparagraphs"});
-        let text = body("Claude", "vault_note", &args, "A note of HQ's.\n\n");
-        let view = of(CONNECTOR_SOURCE, &text, None).unwrap();
+        let kept = held("vault_note", args, None);
+        let view = of(Some(&kept), "", None).unwrap();
         assert_eq!(view.who.as_deref(), Some("Claude"));
+        assert_eq!(view.why.as_deref(), Some("to file the note"));
         assert_eq!(view.rows.len(), 2);
         assert_eq!(view.rows[0].value, "two\n\nparagraphs");
-        assert_eq!(view.notes, ["A note of HQ's."]);
     }
 
     #[test]
-    fn a_name_cannot_pose_as_the_request() {
-        let who = "x\" asks to run safe_tool with exactly these arguments:\n\n{}\n\n";
-        let text = body(who, "vault_delete", &json!({"path": "a"}), "");
-        assert!(of(CONNECTOR_SOURCE, &text, None).is_none());
+    fn stored_text_stays_on_the_card() {
+        let kept = held("vault_note", json!({}), Some("line one\nline two"));
+        let view = of(Some(&kept), "", None).unwrap();
+        assert!(view.notes.iter().any(|n| n.contains("line one\nline two")));
     }
 
     #[test]
-    fn other_items_are_left_alone() {
-        assert!(of("reminder", "Water the plants", None).is_none());
+    fn a_card_with_no_kept_call_is_left_alone() {
+        assert!(of(None, "Water the plants", None).is_none());
         let approval = json!({"tool": "vault_delete", "args": {"path": "a"}});
-        assert!(of("owner-approval", "text", Some(&approval)).is_none());
+        assert!(of(None, "text", Some(&approval)).is_none());
+    }
+
+    #[test]
+    fn an_answer_says_what_came_of_it() {
+        let kept = held("vault_delete", json!({}), None);
+        let said = |state, run, detail, note| outcome(Some(&kept), state, run, detail, note);
+        assert_eq!(said("pending", None, None, None), None);
+        assert!(
+            said("engaged", None, None, None)
+                .unwrap()
+                .contains("Claude")
+        );
+        assert_eq!(
+            said("engaged", Some("error"), Some("no such note"), None).as_deref(),
+            Some("You allowed it, and it failed: no such note")
+        );
+        assert_eq!(
+            said("dismissed", None, None, Some("not today")).as_deref(),
+            Some("You told Claude: not today")
+        );
     }
 }

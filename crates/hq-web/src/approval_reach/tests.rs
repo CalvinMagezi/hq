@@ -76,6 +76,7 @@ fn at(item: &NotificationItem, surface: Surface) -> Reach {
 
 async fn answer(state: &Arc<WsState>, id: &str, action: &str, from: Option<&str>) -> u16 {
     let body = NotificationActionRequest {
+        note: None,
         action: action.into(),
         starter: None,
         minutes: None,

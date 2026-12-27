@@ -148,8 +148,10 @@ fn collapse(text: &str) -> String {
 /// The arguments of a connection's request, from its fixed wording, as one compact line, and any plain
 /// note HQ added after them. `None` when the text is not in the shape HQ wrote it, so nothing is guessed.
 fn connector_line(item: &NotificationItem) -> Option<String> {
-    const LEAD: &str = "with exactly these arguments:\n\n";
-    let after = item.description.split_once(LEAD)?.1;
+    let after = item
+        .description
+        .split_once(hq_tools::approval_note::ARGS_LEAD)?
+        .1;
     let (args_text, rest) = after.split_once("\n\n")?;
     // A long email may be asked for, and it is read with the card open.
     if args_text.chars().count() > LONG_REQUEST_CHARS {

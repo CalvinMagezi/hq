@@ -42,6 +42,7 @@ pub(super) fn refusal(
             digest: hq_core::approval_key::args_digest(args),
             via_hq_call: true,
             through_read: false,
+            why: None,
         };
         let on_its_own =
             !run_steps::batchable(tool, args) || !matches!(stored_text(state, &one), Some(None));
