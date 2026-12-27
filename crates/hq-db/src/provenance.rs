@@ -256,6 +256,26 @@ pub fn current(conn: &Connection, path: &str, content_hash: &str) -> Result<Opti
     Ok(by_version(conn, path, content_hash)?.filter(|p| !p.redacted))
 }
 
+/// Whether this version already has a writer on record, or had it wiped on request.
+pub fn settled(conn: &Connection, path: &str, content_hash: &str) -> Result<bool> {
+    Ok(by_version(conn, path, content_hash)?.is_some_and(|p| p.redacted || !p.is_unattributed()))
+}
+
+/// Take back a writer put on the record after the fact. `keep_row` leaves the version on record
+/// with no writer, as it was; otherwise the row goes.
+pub fn unrecord(conn: &Connection, path: &str, content_hash: &str, keep_row: bool) -> Result<()> {
+    let sql = if keep_row {
+        "UPDATE note_provenance SET actor_id = 'unknown', source_kind = 'unknown',
+                session_id = NULL, task_id = NULL, recorded_late = 0
+          WHERE path = ?1 AND content_hash = ?2 AND redacted = 0"
+    } else {
+        "DELETE FROM note_provenance WHERE path = ?1 AND content_hash = ?2 AND redacted = 0"
+    };
+    conn.execute(sql, params![path, content_hash])?;
+    crate::tasks::changed_outside_tx(conn);
+    Ok(())
+}
+
 /// Folders only HQ's own background work writes (the memory consolidator's insight notes),
 /// from text it read and summarised. A pin there is never the owner's unless they accepted it.
 const MACHINE_WRITTEN_DIRS: &[&str] = &["Notebooks/Memories/"];

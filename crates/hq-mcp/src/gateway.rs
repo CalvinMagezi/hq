@@ -1121,6 +1121,9 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     if tool == hq_tools::lockbox::CALL_TOOL {
         return hq_tools::lockbox::changes_something(args);
     }
+    if tool == "vault_bulk" && hq_tools::vault_bulk::asks_owner(args) {
+        return true;
+    }
     if traits::has(tool, Trait::VaultWrite) {
         return touches_system_folder(tool, args);
     }
@@ -2119,6 +2122,9 @@ mod tests {
             "vault_export",
             &json!({"output": "/home/u/.bashrc"})
         ));
+        // Saying who a note was written by is the owner's to approve, batched or not.
+        let authors = json!({ "step": "apply", "action": "authors" });
+        assert!(needs_owner_confirmation(&registry, "vault_bulk", &authors));
         assert!(!needs_owner_confirmation(
             &registry,
             "vault_export",

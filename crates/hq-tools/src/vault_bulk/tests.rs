@@ -270,3 +270,58 @@ async fn a_plan_is_applied_only_as_previewed_and_helpers_are_refused() {
         .await;
     assert!(pin.is_err());
 }
+
+#[tokio::test]
+async fn a_writer_the_tagger_lost_comes_back_only_where_a_version_proves_it() {
+    let f = fixture();
+    let written = "---\ntitle: Pump\n---\nbody\n";
+    let tagged = "---\ntitle: Pump\ntags:\n  - solar\n---\nbody\n";
+    let by_agent = hq_db::provenance::SourceKind::Agent;
+    let record = |path: &str| {
+        let who = hq_db::provenance::Attribution {
+            actor_id: Some("scout"),
+            source_kind: Some(by_agent),
+            ..Default::default()
+        };
+        f.db.with_conn(|c| hq_db::note_versions::record(c, path, written, &who, None))
+            .unwrap();
+    };
+    for path in ["Notebooks/tagged.md", "Notebooks/edited.md"] {
+        record(path);
+    }
+    f.write("Notebooks/tagged.md", tagged);
+    f.write(
+        "Notebooks/edited.md",
+        &tagged.replace("body", "another body"),
+    );
+    let writer = |path: &str, raw: &str| {
+        let hash = hq_db::search::content_hash(raw);
+        f.db.with_conn(|c| hq_db::provenance::current(c, path, &hash))
+            .unwrap()
+            .map(|p| p.actor_id)
+    };
+
+    let preview = f
+        .run(json!({ "step": "preview", "action": "authors" }))
+        .await
+        .unwrap();
+    assert_eq!(preview["count"], 1, "{preview}");
+    assert_eq!(preview["notes"][0], "Notebooks/tagged.md <- scout");
+    assert_eq!(writer("Notebooks/tagged.md", tagged), None);
+
+    // The plan alone is not enough: the owner is asked by the action named on the call.
+    assert!(f.apply(&preview, json!({})).await.is_err());
+    let applied = f
+        .apply(&preview, json!({ "action": "authors" }))
+        .await
+        .unwrap();
+    assert_eq!(applied["changed"], 1, "{applied}");
+    assert_eq!(f.read("Notebooks/tagged.md"), tagged, "no text changes");
+    assert_eq!(
+        writer("Notebooks/tagged.md", tagged).as_deref(),
+        Some("scout")
+    );
+
+    f.undo(&preview).await.unwrap();
+    assert_eq!(writer("Notebooks/tagged.md", tagged), None);
+}
