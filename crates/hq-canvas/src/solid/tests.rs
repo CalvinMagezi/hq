@@ -485,3 +485,48 @@ fn a_step_beside_a_steep_face_keeps_its_line() {
     let darkest = (47..54).map(|y| drawn.get_pixel(350, y).0[0]).min();
     assert!(darkest < Some(130), "{darkest:?}");
 }
+
+#[test]
+fn a_pipe_takes_straight_runs_gentle_turns_and_ends_that_nearly_meet() {
+    // A point on a straight run does not take room from the bend beside it.
+    solid(r#"<model><part shape="pipe" dia="2" points="0,0 2,0 4,0 4,4"/></model>"#);
+    // A turn of a degree or two still folds a very thick pipe.
+    let e = parse(r#"<model><part shape="pipe" dia="200" points="0,0 1,0 2,0.03"/></model>"#);
+    assert!(e.unwrap_err().to_string().contains("more tightly"));
+    // Ends that only nearly meet stay two ends.
+    let open = solid(
+        r#"<model><part shape="pipe" dia="2"
+             points="0,0 20,0 20,20 -20,20 -20,0 -0.0005,0"/></model>"#,
+    );
+    let at_the_gap = open.pieces[0].triangles.iter().filter(|t| {
+        t.iter()
+            .all(|p| (p[0] - t[0][0]).abs() < 1e-6 && p[0].abs() < 0.01)
+    });
+    assert_eq!(at_the_gap.count(), 40);
+}
+
+#[test]
+fn a_hair_wide_notch_is_not_filled_twice() {
+    let notched = [
+        (39999.0, -2.0),
+        (40001.0, -2.0),
+        (40001.0, 1.0),
+        (40000.004, 1.0),
+        (40000.0, 0.0),
+        (40000.0, 1.0),
+        (39999.0, 1.0),
+    ];
+    let hole = vec![(39999.4, -1.0), (39999.6, -1.0), (39999.5, -0.8)];
+    let faces = shapes::extrude(&notched, &[hole], 1.0).unwrap();
+    let beside = faces
+        .iter()
+        .filter(|t| t.iter().all(|p| p[2] > 0.0 && p[1] >= 0.0));
+    let area: f64 = beside
+        .map(|t| {
+            let [a, b, c] = t.map(|p| p.map(f64::from));
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
+        })
+        .sum();
+    let notch = f64::from(40000.004_f32 - 40000.0) / 2.0;
+    assert!((area - (2.0 - notch)).abs() < 1e-6, "{area}");
+}

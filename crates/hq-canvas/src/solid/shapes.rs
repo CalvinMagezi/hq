@@ -13,6 +13,8 @@ pub(crate) const SEGMENTS: usize = 40;
 const PIPE_SIDES: usize = 20;
 /// The most of a turn drawn as one straight piece of a bent pipe, in degrees.
 const BEND_STEP: f32 = 12.0;
+/// Two legs this nearly in line are one straight run (cosine).
+const STRAIGHT: f32 = 0.999_999;
 /// Sides of a quarter circle on a rounded edge.
 const CORNER_STEPS: usize = 4;
 /// Faces meeting at less than this angle are one round surface to the light (cosine of 40 degrees).
@@ -248,7 +250,9 @@ fn strips(loops: &[&[Flat]]) -> Vec<[Flat; 3]> {
                 (x(low), x(high))
             })
             .collect();
-        crossing.sort_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
+        // Added exactly, so that two edges a hair apart do not sort as one.
+        let middle = |c: &(f32, f32)| f64::from(c.0) + f64::from(c.1);
+        crossing.sort_by(|a, b| middle(a).total_cmp(&middle(b)));
         for pair in crossing.as_chunks::<2>().0 {
             let [(l0, l1), (r0, r1)] = *pair;
             out.push([(l0, low), (r0, low), (r1, high)]);
@@ -330,6 +334,21 @@ pub(crate) fn bent(points: &[Vec3], bend: f32, r: f32) -> Result<Vec<Vec3>, &'st
     if points.len() < 2 {
         return Err(NOWHERE);
     }
+    // A point part way along a straight run is no corner, and would only shorten the room beside it.
+    let end = points[points.len() - 1];
+    let mut corners = vec![points[0]];
+    for pair in points[1..].windows(2) {
+        let from = corners[corners.len() - 1];
+        let on = dot(
+            normalise(minus(pair[0], from)),
+            normalise(minus(pair[1], pair[0])),
+        );
+        if on <= STRAIGHT {
+            corners.push(pair[0]);
+        }
+    }
+    corners.push(end);
+    let points = corners;
     let mut out = vec![points[0]];
     for (i, corner) in points.windows(3).enumerate() {
         let (a, p, b) = (corner[0], corner[1], corner[2]);
@@ -337,10 +356,6 @@ pub(crate) fn bent(points: &[Vec3], bend: f32, r: f32) -> Result<Vec<Vec3>, &'st
         let between = dot(u, v).clamp(-1.0, 1.0);
         if between > 0.999 {
             return Err(NOWHERE);
-        }
-        if between < -0.999 {
-            out.push(p);
-            continue;
         }
         let angle = between.acos();
         // A leg between two corners is shared by both bends; an end leg belongs to one.
@@ -363,12 +378,15 @@ pub(crate) fn bent(points: &[Vec3], bend: f32, r: f32) -> Result<Vec<Vec3>, &'st
             plus(ends, times(p, 2.0 * s * (1.0 - s)))
         }));
     }
-    out.push(points[points.len() - 1]);
+    out.push(end);
     // Two bends that meet half way leave points all but on top of each other.
     out.dedup_by(|a, b| long(minus(*a, *b)) <= r * 1e-3);
     if out.len() < 2 {
         return Err(NOWHERE);
     }
+    // Exactly, so that a loop is known by its ends.
+    let last = out.len() - 1;
+    out[last] = end;
     Ok(out)
 }
 
@@ -393,7 +411,7 @@ pub(crate) fn sweep(path: &[Vec3], r: f32) -> Vec<Triangle> {
         })
         .collect();
     // A loop comes back with its ring turned; that turn is shared out so that the ends meet.
-    let closed = last > 1 && long(minus(path[0], path[last])) <= r * 1e-3;
+    let closed = last > 1 && path[0] == path[last];
     let (end, start) = (frames[last].1, frames[0].1);
     let twist = if closed {
         dot(frames[0].0, cross3(end, start)).atan2(dot(end, start))
