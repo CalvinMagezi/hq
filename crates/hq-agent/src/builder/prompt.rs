@@ -56,8 +56,17 @@ impl SessionBuilder {
                         .as_ref()
                         .is_none_or(|g| g.allows_pinned(path))
             };
-            let sys_ctx = hq_vault::system::get_system_context_keeping(vault_path, &owner_pin)
-                .unwrap_or_default();
+            // The index names the pins under Notebooks, so a turn does not walk the vault.
+            let indexed = inputs
+                .shared_db
+                .as_deref()
+                .and_then(|db| db.with_conn(hq_db::note_index::pinned_paths).ok().flatten());
+            let sys_ctx = hq_vault::system::get_system_context_keeping(
+                vault_path,
+                &owner_pin,
+                indexed.as_deref(),
+            )
+            .unwrap_or_default();
 
             let soul_with_user = self.compose_soul(&inputs);
             let budget_note = self.budget_note(&inputs);
