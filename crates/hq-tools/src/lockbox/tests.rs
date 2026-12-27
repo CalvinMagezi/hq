@@ -136,10 +136,18 @@ fn looking_is_free_and_changing_asks() {
             "https://api.example.com/graphql",
             json!("{\"query\":\"query A { a }\"}"),
         ),
+        json!({"item": "a", "url": "https://api.example.com/v1/senders?sort=sent&action=list"}),
+        json!({"item": "a", "url": "https://api.example.com/v1/messages?q=delete"}),
     ] {
         assert!(!asks(free.clone()), "{free}");
     }
     for change in [
+        // Gateways that act on a GET.
+        json!({"item": "a", "url": "https://sms.example.com/sendsms.php?to=1&msg=hi"}),
+        json!({"item": "a", "url": "https://api.example.com/bot/sendMessage?chat_id=1&text=hi"}),
+        json!({"item": "a", "url": "https://api.example.com/v1/%73end?to=1"}),
+        json!({"item": "a", "url": "https://api.example.com/api?action=delete&id=1"}),
+        json!({"item": "a", "url": "https://api.example.com/api?cmd=sendsms&to=1"}),
         post("https://api.example.com/v1/pages", json!({"title": "x"})),
         post(
             "https://api.example.com/v1/database/query",

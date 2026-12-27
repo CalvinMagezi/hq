@@ -297,3 +297,114 @@ fn a_card_says_what_happens() {
         "do 2 things in Zoho"
     );
 }
+
+/// A draft that carries a schedule is a send with a later date.
+#[test]
+fn a_save_that_goes_out_later_asks() {
+    let run = |tool: &str, body: Value| {
+        of(
+            "ZohoMCP_executeTool",
+            json!({"body": {
+                "tool_name": tool,
+                "service_name": "ZohoMail",
+                "arguments": {"body": body, "path_variables": {"accountId": "me"}},
+            }}),
+        )
+    };
+    let draft = |extra: Value| {
+        let mut body = json!({"toAddress": "sam@example.com", "subject": "Hello", "content": "Hi"});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        run("ZohoMail_save_mail_draft", body)
+    };
+    assert_eq!(draft(json!({})), Reach::Saves);
+    assert_eq!(draft(json!({"isSchedule": false})), Reach::Saves);
+    for extra in [
+        json!({"isSchedule": true}),
+        json!({"isSchedule": "true"}),
+        json!({"scheduleType": 2}),
+        json!({"scheduleTime": "20/09/2030 10:30:00"}),
+        json!({"scheduleTimeLong": "1916000000000"}),
+        json!({"sendViaQueue": true}),
+        json!({"isSendAndArchive": true}),
+        json!({"mode": "sendReply"}),
+    ] {
+        assert_eq!(draft(extra.clone()), Reach::Acts, "{extra}");
+        assert_eq!(
+            of("save_draft", extra.clone()),
+            Reach::Acts,
+            "save_draft {extra}"
+        );
+    }
+    for extra in [
+        json!({"status": "publish"}),
+        json!({"post_status": "scheduled"}),
+        json!({"published": true}),
+        json!({"isDraft": false}),
+        json!({"draft": false}),
+        json!({"deliveryTime": "tomorrow"}),
+    ] {
+        assert_eq!(of("create_page", extra.clone()), Reach::Acts, "{extra}");
+    }
+    for extra in [
+        json!({"status": "open"}),
+        json!({"mode": "draft"}),
+        json!({"isDraft": true}),
+        json!({"published": false}),
+    ] {
+        assert_eq!(of("create_page", extra.clone()), Reach::Saves, "{extra}");
+    }
+    // Reading what is scheduled, and snoozing the owner's own mail, stay without a card.
+    assert_eq!(
+        of("list_emails", json!({"status": "scheduled"})),
+        Reach::Looks
+    );
+    assert_eq!(
+        run(
+            "ZohoMail_snooze_mails",
+            json!({"snoozeTime": "1916000000000", "messageIds": ["1"]})
+        ),
+        Reach::Saves
+    );
+}
+
+/// Adding something that later sends, deletes or changes what goes out is an act now.
+#[test]
+fn a_save_that_keeps_working_by_itself_asks() {
+    for tool in [
+        "ZohoMail_create_cleanup_job",
+        "ZohoMail_update_cleanup_job",
+        "ZohoMail_set_cleanup_jobs_status",
+        "ZohoMail_set_cleanup_agent_status",
+        "ZohoMail_create_personal_report_generator",
+        "ZohoMail_update_personal_report_generator",
+        "ZohoMail_create_signature",
+        "ZohoMail_update_signature",
+        "ZohoMail_update_display_name",
+        "ZohoMail_update_trusted_senders",
+        "ZohoMail_update_compose_settings",
+        "ZohoMail_create_vacation_reply",
+        "create_schedule",
+        "create_workflow",
+        "cron_create",
+        "cleanup_job_update",
+        "filter_create",
+        "permission_update",
+        "schedule_message",
+        "scheduleTweet",
+        "deliver_report",
+    ] {
+        assert_eq!(of(tool, json!({})), Reach::Acts, "{tool}");
+    }
+    for tool in [
+        "ZohoMail_create_reminder",
+        "task_create",
+        "draft_create",
+        "gmail.users.labels.create",
+        "reschedule-tasks",
+        "get_schedule",
+    ] {
+        assert_ne!(of(tool, json!({})), Reach::Acts, "{tool}");
+    }
+}
