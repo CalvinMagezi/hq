@@ -213,7 +213,11 @@ pub fn gather(conn: &Connection, thread: &str, now: i64, owner_seen: i64) -> Res
         &[&format!("-{LEASE_FRESH_SECS} seconds")],
     )?;
     let review = count(
-        "SELECT COUNT(*) FROM tasks WHERE status = 'ready_for_review' AND updated_at >= datetime('now', ?1)",
+        concat!(
+            "SELECT COUNT(*) FROM tasks t WHERE t.status = 'ready_for_review' \
+             AND t.updated_at >= datetime('now', ?1) AND NOT ",
+            crate::tasks::quiet_review_sql!()
+        ),
         &[&fresh],
     )?;
     let blocked = count(
@@ -427,7 +431,15 @@ pub fn detail(conn: &Connection, thread: &str, owner_seen: i64) -> Result<Detail
             ),
             &[&thread, &owner_seen, &fresh],
         )?,
-        review: task_ids("ready_for_review")?,
+        review: ids(
+            concat!(
+                "SELECT t.display_id FROM tasks t WHERE t.status = 'ready_for_review' \
+                 AND t.updated_at >= datetime('now', ?1) AND NOT ",
+                crate::tasks::quiet_review_sql!(),
+                " ORDER BY t.updated_at DESC LIMIT 6"
+            ),
+            &[&fresh],
+        )?,
         blocked: task_ids("blocked")?,
         idle: ids(
             &format!(

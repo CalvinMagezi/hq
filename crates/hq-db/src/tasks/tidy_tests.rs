@@ -177,9 +177,16 @@ fn a_parent_is_found_once_its_last_sub_task_is_done() {
                 },
             )?;
         }
-        status(c, "a", STATUS_COMPLETE);
+        // Written past `update_task`, as sub-tasks finished before HQ moved parents on the spot.
+        let done = |id: &str| {
+            c.execute(
+                "UPDATE tasks SET status = 'complete' WHERE id = ?1",
+                params![id],
+            )
+        };
+        done("a")?;
         assert!(finished_parents(c, TTL)?.is_empty(), "one is still open");
-        status(c, "b", STATUS_COMPLETE);
+        done("b")?;
         assert_eq!(ids(&finished_parents(c, TTL)?), ["parent"]);
         let moved = move_tidied(
             c,

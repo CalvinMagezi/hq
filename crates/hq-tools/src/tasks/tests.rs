@@ -380,7 +380,11 @@ async fn subtasks_and_dependencies() {
         got["work_started_at"].is_null(),
         "unstarted task has unknown work_started_at"
     );
-    assert_eq!(got["lifecycle_events"], json!([]));
+    assert_eq!(
+        got["status"], "ready_for_review",
+        "its one sub-task is done"
+    );
+    assert_eq!(got["lifecycle_events"][0]["actor"], "hq-rollup");
     assert_eq!(got["subtasks"][0]["display_id"], child_id);
 
     let top = tool("task_list")

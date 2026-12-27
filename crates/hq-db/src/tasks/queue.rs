@@ -82,6 +82,8 @@ fn select_next(
            AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks b ON b.id = d.depends_on_task_id \
                            WHERE d.task_id = t.id AND b.status <> 'complete' AND b.archived_at IS NULL) \
            AND NOT EXISTS (SELECT 1 FROM task_work_sessions s WHERE s.task_id = t.id AND s.ended_at IS NULL) \
+           AND NOT EXISTS (SELECT 1 FROM tasks k WHERE k.parent_task_id = t.id AND k.archived_at IS NULL \
+                           AND k.hold IS NULL AND k.status IN ('to_do', 'in_progress', 'blocked')) \
            AND (t.start_date IS NULL OR t.start_date <= date('now')) \
            AND (EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.assignee = ?1) \
                 OR (?2 AND NOT EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id))) \

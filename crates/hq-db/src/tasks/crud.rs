@@ -572,7 +572,12 @@ fn apply_update(
         )?;
     }
 
-    get_task(conn, &current.id)?.ok_or_else(|| anyhow::anyhow!("task {id} vanished after update"))
+    let updated = get_task(conn, &current.id)?
+        .ok_or_else(|| anyhow::anyhow!("task {id} vanished after update"))?;
+    if updated.status != current.status {
+        super::rollup::after_child_status(conn, &updated, &current.status)?;
+    }
+    Ok(updated)
 }
 
 /// Keeps the blocked bookkeeping in step with the status: `blocked_since` stamps the move
