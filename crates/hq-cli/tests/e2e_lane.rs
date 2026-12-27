@@ -899,3 +899,109 @@ fn an_ekyuma_run_with_only_a_data_limit_counts_its_data() {
     assert!(page["result"]["over_data_limit"].is_null(), "{page}");
     lanes.close(&json!({"lane": lane})).unwrap();
 }
+
+/// HQ's own sign-in page has a one-time code box beside its password box. That box is another way
+/// in, so a login the site is still taking is not answered with "needs a code".
+#[test]
+fn a_code_box_beside_the_password_is_not_a_request_for_a_code() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|request| {
+        if request.starts_with("POST ") {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            return html("<h1>dashboard</h1>");
+        }
+        // A form its own script sends, as HQ's is: the page still shows both boxes while it waits.
+        html(&SCRIPT_FORM.replace(
+            "<form>",
+            "<form method=post action=/code><input autocomplete=one-time-code><button>Use code</button></form><form id=p>",
+        ).replace("document.forms[0]", "document.forms.p"))
+    });
+    let (_dir, lanes, lane) = login_lane(&app, "online");
+    let went = call(&lanes, &lane, json!({"op": "sign_in", "url": app}));
+    assert_eq!(went["result"]["outcome"], "signed_in", "{went}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// A run of our engine is recorded, and played again without asking the site anything. The
+/// recording holds no login, is the owner's alone and is listed for them by the run's id.
+#[test]
+fn a_recorded_run_plays_again_without_asking_the_site() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let base = site(move |request| {
+        count.fetch_add(1, Ordering::SeqCst);
+        if request.starts_with("POST ") {
+            return html("<h1>dashboard</h1>");
+        }
+        html(POST_FORM)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let browser = dir.path().join("browser");
+    std::fs::create_dir_all(browser.join("profiles")).unwrap();
+    let file = browser.join("profiles/fixture.json");
+    std::fs::write(
+        &file,
+        json!({"name":"fixture","origins":[base],"secrets":{"user":CANARY_USER,"pass":CANARY_PASS}})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        browser.clone(),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let run = |extra: Value| {
+        let mut open = json!({"target": base, "title": "sign in", "profiles": ["fixture"]});
+        for (k, v) in extra.as_object().unwrap() {
+            open[k] = v.clone();
+        }
+        let opened = lanes.open(&open).unwrap();
+        let lane = opened["lane"].as_str().unwrap().to_string();
+        let went = call(&lanes, &lane, json!({"op": "sign_in", "url": base}));
+        assert_eq!(went["result"]["outcome"], "signed_in", "{went}");
+        let page = call(&lanes, &lane, json!({"op": "snapshot"}))["result"]["text"].clone();
+        lanes.close(&json!({"lane": lane})).unwrap();
+        (lane, opened, page)
+    };
+
+    let (first, opened, page) = run(json!({"record": true}));
+    assert_eq!(opened["record"], true, "{opened}");
+    let tape = browser.join("runs").join(&first).join("tape.jsonl");
+    let kept = std::fs::read_to_string(&tape).unwrap();
+    assert!(
+        !kept.contains(CANARY_PASS) && !kept.contains(CANARY_USER),
+        "{kept}"
+    );
+    let mode = std::fs::metadata(&tape).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0, "the recording is the owner's alone");
+    let listed = lanes.list(&json!({}));
+    assert_eq!(listed["recordings"][0]["lane"], json!(first), "{listed}");
+    // Nobody else hears of it.
+    let other = lanes.list(&json!({"holder": "helper:one"}));
+    assert!(other["recordings"].is_null(), "{other}");
+
+    let before = asked.load(Ordering::SeqCst);
+    let (_, opened, again) = run(json!({"play": first}));
+    assert_eq!(opened["play"], json!(first), "{opened}");
+    assert_eq!(again, page, "the played run shows what the first one did");
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        before,
+        "the site heard nothing"
+    );
+
+    for bad in [
+        json!({"target": base, "play": "l1-9"}),
+        json!({"target": base, "play": "../x"}),
+        json!({"target": base, "record": true, "play": first}),
+        json!({"target": base, "record": true, "engine": "chromium"}),
+        json!({"target": base, "record": true, "holder": "helper:one"}),
+    ] {
+        assert!(lanes.open(&bad).is_err(), "{bad}");
+    }
+}
