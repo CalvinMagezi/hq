@@ -102,7 +102,7 @@ async fn one_yes_starts_the_same_run_all_day_and_nothing_else() {
     // The password goes to the computer and nowhere else.
     let opened = sent(dir.path(), "e2e.open");
     assert_eq!(opened[0]["holder"], json!(actors::agent_key("robin")));
-    assert_eq!(opened[0]["engine"], "chromium");
+    assert_eq!(opened[0]["engine"], "ekyuma");
     assert!(opened[0].to_string().contains(PASSWORD));
 
     let out = tool

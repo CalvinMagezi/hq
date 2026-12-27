@@ -123,6 +123,9 @@ pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker)
 
 /// `agent_host.host_run_unasked_in_work_folders` and the owner's own work folders.
 fn work_folder_setting() -> (bool, Vec<String>) {
+    if hq_tools::host_run::NoWorkFolders::held() {
+        return (false, Vec::new());
+    }
     hq_core::config::HqConfig::load_cached()
         .map(|c| {
             (

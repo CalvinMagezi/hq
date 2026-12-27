@@ -562,8 +562,37 @@ fn starts_a_project(args: &Value) -> Option<ExecWall> {
         .then_some(new.wall)
 }
 
+thread_local!(static NO_WORK_FOLDERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// While this is held, the gate on this thread treats no folder as a work folder, so a build asks.
+/// For tests that make their project folders inside the checkout: under `~/Developer` and the like
+/// that is a work folder. It can only make HQ ask more.
+#[doc(hidden)]
+pub struct NoWorkFolders(());
+
+impl NoWorkFolders {
+    #[allow(clippy::new_without_default)]
+    pub fn hold() -> Self {
+        NO_WORK_FOLDERS.set(true);
+        Self(())
+    }
+
+    pub fn held() -> bool {
+        NO_WORK_FOLDERS.get()
+    }
+}
+
+impl Drop for NoWorkFolders {
+    fn drop(&mut self) {
+        NO_WORK_FOLDERS.set(false);
+    }
+}
+
 /// Whether workspace commands in `cwd` run with no card (the owner's setting and work folders).
 fn runs_unasked_here(cwd: &str) -> bool {
+    if NoWorkFolders::held() {
+        return false;
+    }
     match hq_core::config::HqConfig::load_cached() {
         Ok(c) => {
             c.agent_host.host_run_unasked_in_work_folders

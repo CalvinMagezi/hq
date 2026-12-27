@@ -12,7 +12,7 @@ import { blockRemoteImages } from '~/lib/remoteImages'
 import { chartSlot, fillChartSlots } from '~/lib/chartSlots'
 import { commentMarker, foldComments, isCommentLang } from '~/lib/commentView'
 import { parseChart, parseMermaidPie, renderChartHtml } from '~/lib/chart'
-import { codespanHtml, vaultFileLinkTarget, vaultLinkTarget } from '~/lib/noteRefs'
+import { codespanHtml, hasFilePage, vaultAnchorAttrs, vaultFileLinkTarget, vaultLinkTarget } from '~/lib/noteRefs'
 import { wikilinkExtension } from '~/lib/wikilinks'
 import { isHtmlPath } from '~/lib/htmlDashboard'
 import { downloadVaultFile, vaultFileExists } from '~/lib/vaultApi'
@@ -128,6 +128,8 @@ function configureMarked() {
                 return `<blockquote class="md-blockquote">${this.parser.parse(token.tokens)}</blockquote>`
             },
             link(this: any, token: any) {
+                const vault = vaultAnchorAttrs(token.href)
+                if (vault) return `<a ${vault} class="md-link">${this.parser.parseInline(token.tokens)}</a>`
                 return `<a href="${token.href}" class="md-link" target="_blank" rel="noopener noreferrer">${this.parser.parseInline(token.tokens)}</a>`
             },
             table(this: any, token: any) {
@@ -224,7 +226,8 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
         if (!container) return
         let active = true
         container.querySelectorAll<HTMLAnchorElement>('a.md-link').forEach((link) => {
-            const file = vaultFileLinkTarget(link.getAttribute('href'))
+            if (link.hasAttribute('data-vault-note')) return
+            const file = link.getAttribute('data-vault-file') ?? vaultFileLinkTarget(link.getAttribute('href'))
             if (!file) return
             void vaultFileExists(file).then((exists) => {
                 if (!active || exists) return
@@ -287,8 +290,16 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
                     else useVaultNoteStore.getState().openNote(file, trigger)
                     return
                 }
-                const name = file.split('/').pop() ?? file
-                downloadVaultFile(file, name).catch(() => toastNotice(t('chat_file_link_missing')))
+                const missing = () => toastNotice(t('chat_file_link_missing'))
+                // What HQ can show opens in HQ: the shell owns the router, so it is told which file.
+                if (hasFilePage(file)) {
+                    void vaultFileExists(file).then((exists) => {
+                        if (exists) window.dispatchEvent(new CustomEvent('hq:open-file', { detail: file }))
+                        else missing()
+                    })
+                    return
+                }
+                downloadVaultFile(file, file.split('/').pop() ?? file).catch(missing)
             }
 
             const fileBtn = (e.target as Element).closest<HTMLElement>('[data-vault-file]')
