@@ -91,6 +91,40 @@ pub fn read(vault: &Path, reference: &str, offset: usize, limit: usize) -> Resul
     Ok((slice, total))
 }
 
+/// Matches one `find` shows, and how much text it shows around each.
+const MAX_MATCHES: usize = 8;
+const BEFORE_MATCH: usize = 100;
+const AFTER_MATCH: usize = 500;
+
+/// The places `wanted` appears from character `offset` on, ASCII case aside, each with the text
+/// around it. The last value is the offset to search on from, when there is more.
+fn find(text: &str, wanted: &str, offset: usize) -> (Vec<Value>, Option<usize>) {
+    let all: Vec<char> = text.chars().collect();
+    let wanted: Vec<char> = wanted.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let mut matches = Vec::new();
+    let mut at = offset;
+    while at + wanted.len() <= all.len() {
+        let here = all[at..]
+            .iter()
+            .zip(&wanted)
+            .all(|(c, w)| c.to_ascii_lowercase() == *w);
+        if !here {
+            at += 1;
+            continue;
+        }
+        if matches.len() == MAX_MATCHES {
+            return (matches, Some(at));
+        }
+        let from = at.saturating_sub(BEFORE_MATCH);
+        let to = (at + AFTER_MATCH).min(all.len());
+        let around: String = all[from..to].iter().collect();
+        matches.push(json!({"offset": from, "text": around}));
+        // A match inside the text just shown is not shown again.
+        at = to.max(at + 1);
+    }
+    (matches, None)
+}
+
 /// Deletes spill files older than `max_age` and the session folders left empty. Returns how many
 /// files went.
 pub fn prune(vault: &Path, max_age: Duration) -> usize {
@@ -141,7 +175,7 @@ impl HqTool for ToolOutputReadTool {
     fn description(&self) -> &str {
         "Read the full text of a tool output that was cut to fit, or of earlier messages this \
          turn compacted away. Pass the spill:... ref from the note that says the full text was \
-         kept, and an offset to read further."
+         kept, and an offset to read further, or `find` to search it."
     }
 
     fn parameters(&self) -> Value {
@@ -149,6 +183,7 @@ impl HqTool for ToolOutputReadTool {
             "type": "object",
             "properties": {
                 "ref": {"type": "string", "description": "The spill:<session>/<name> ref."},
+                "find": {"type": "string", "description": "Text to search for."},
                 "offset": {"type": "integer", "default": 0, "description": "Character to start from."},
                 "limit": {"type": "integer", "default": 8000, "maximum": 20000, "description": "Characters to return."}
             },
@@ -183,6 +218,21 @@ impl HqTool for ToolOutputReadTool {
             .and_then(|v| v.as_u64())
             .unwrap_or(8_000)
             .clamp(1, MAX_READ_CHARS as u64) as usize;
+        if let Some(wanted) = args.get("find").and_then(|v| v.as_str())
+            && !wanted.is_empty()
+        {
+            return Ok(match read(&self.vault, reference, 0, usize::MAX) {
+                Ok((text, total)) => {
+                    let (matches, next) = find(&text, wanted, offset);
+                    let mut out = json!({"ref": reference, "find": wanted, "total": total, "matches": matches});
+                    if let Some(next) = next {
+                        out["next_offset"] = json!(next);
+                    }
+                    out
+                }
+                Err(e) => json!({"error": e.to_string()}),
+            });
+        }
         match read(&self.vault, reference, offset, limit) {
             Ok((text, total)) => {
                 let end = (offset + text.chars().count()).min(total);
@@ -240,6 +290,35 @@ mod tests {
         assert!(read(dir.path(), &r, 0, 10).is_ok());
         assert_eq!(prune(dir.path(), Duration::ZERO), 1);
         assert!(read(dir.path(), &r, 0, 10).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_tool_searches_a_spill() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = format!("{}Send_Mail{}", "a".repeat(2_000), "b".repeat(2_000));
+        let r = write(dir.path(), "s", "out", &body).unwrap();
+        let tool = ToolOutputReadTool::new(dir.path().to_path_buf());
+        let out = tool
+            .execute(json!({"ref": r, "find": "send_mail"}))
+            .await
+            .unwrap();
+        let matches = out["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["offset"], 1_900);
+        assert!(matches[0]["text"].as_str().unwrap().contains("Send_Mail"));
+        assert!(out.get("next_offset").is_none());
+
+        // More matches than one answer shows: the next call takes up where this one stopped.
+        let many = format!("x{}", " ".repeat(600)).repeat(MAX_MATCHES + 1);
+        let r = write(dir.path(), "s", "many", &many).unwrap();
+        let out = tool.execute(json!({"ref": r, "find": "x"})).await.unwrap();
+        assert_eq!(out["matches"].as_array().map(Vec::len), Some(MAX_MATCHES));
+        let next = out["next_offset"].as_u64().unwrap();
+        let out = tool
+            .execute(json!({"ref": r, "find": "x", "offset": next}))
+            .await
+            .unwrap();
+        assert_eq!(out["matches"].as_array().map(Vec::len), Some(1));
     }
 
     #[tokio::test]

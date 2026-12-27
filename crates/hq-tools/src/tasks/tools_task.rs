@@ -791,6 +791,10 @@ impl HqTool for TaskUpdateTool {
                 }
                 super::field_ledger::record(c, &scope_args, &actor.name, &previous, &task);
                 let time_warning = record_time(c, &previous, &task, &actor.name, worked, asks_for_time)?;
+                // The writes above can move the row version after `task` was read, and the
+                // caller sends that version back as `if_version`.
+                task = t::get_task(c, &task.id)?
+                    .ok_or_else(|| anyhow::anyhow!("task vanished after update"))?;
                 Ok((task, previous, lease_warning, time_warning, queued, peer_review))
             })
         }).await?;

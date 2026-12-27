@@ -558,10 +558,10 @@ fn type_text(screen: &mut dyn Screen, text: &str, held: &mut Held) -> Result<(),
 }
 
 /// A computer with no screen to drive: `open` always fails on it, so nothing here ever runs.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) enum Unsupported {}
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 impl Screen for Unsupported {
     fn platform(&self) -> &'static str {
         match *self {}

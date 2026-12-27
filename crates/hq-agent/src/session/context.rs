@@ -474,7 +474,7 @@ impl AgentSession {
         };
         match self.spill(vault, tool_name, &result_text) {
             Ok(r) => format!(
-                "{}\n\n[Output cut to fit; the full {} tokens are kept as {r}. tool_output_read(\"{r}\") reads any part of it.]",
+                "{}\n\n[Output cut to fit; the full {} tokens are kept as {r}. tool_output_read(\"{r}\") reads any part of it, and its `find` searches it.]",
                 mc.text, mc.original_tokens
             ),
             Err(e) => {
