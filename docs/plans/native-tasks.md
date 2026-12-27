@@ -257,8 +257,13 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
 - **Attribution is per task.** A lease names who is acting on any task, but an event is recorded
   under the lease (`work_session_id`) only on the lease's own task.
 - **`tasks.require_lease`** is `off`, `warn` (default) or `enforce`. It covers every agent that
-  starts a task with `task_update` or `task_update_many`: any call over MCP (connector, agent key,
-  environment key), a launched helper, and HQ's own chat in a turn the owner did not start. It
+  changes a task's status with `task_update` or `task_update_many`: any call over MCP (connector,
+  agent key, environment key), a launched helper, and HQ's own chat in a turn the owner did not
+  start. Reading, commenting, filing, linking, other fields and `task_verify` need no lease, and
+  neither does reopening a finished task, which cannot be claimed until it is open. A refusal says
+  who holds the task or how to claim it, and names free tasks in the same list. A small job already
+  done takes one call: `task_release` with `task_id` in place of a lease, on a free task, claims it,
+  hands it over and records it as claimed after the work, with `worked_minutes`. It
   never covers the owner: the web board, the CLI, a paired device's own screens and a turn the owner
   typed. `warn` adds a warning to the reply, `enforce` refuses and says how to claim. The owner
   changes it with `task_lifecycle_set` (an approval card), and it applies on the next start. A note

@@ -313,8 +313,8 @@ impl Default for TidyConfig {
 /// Task system settings (`tasks:` in the config).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TasksConfig {
-    /// Applies to agents calling `task_update` over MCP. People using the web
-    /// board are never asked for a lease.
+    /// Whether an agent must hold a task's lease to change its status. Never applies to the owner:
+    /// the web board, the CLI and a turn the owner typed are not asked for a lease.
     #[serde(default)]
     pub require_lease: LeaseMode,
 
