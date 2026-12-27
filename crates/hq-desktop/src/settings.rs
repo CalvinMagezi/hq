@@ -51,6 +51,25 @@ pub struct Settings {
     /// turned on from the menu bar. Written only when on, so an older app can still read the file.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub bar_on_wait: bool,
+    /// Keep this Mac from sleeping on mains while the app is open (`reachable`). On unless
+    /// turned off. Written only when off, so an older app can still read the file.
+    #[serde(skip_serializing_if = "is_true")]
+    pub keep_reachable: bool,
+    /// On battery, the hold lets go at this level. Written only when changed.
+    #[serde(skip_serializing_if = "is_default_floor")]
+    pub reach_floor_percent: u8,
+}
+
+/// The levels the app offers for `reach_floor_percent`.
+pub const REACH_FLOORS: [u8; 4] = [10, 20, 30, 50];
+pub const DEFAULT_REACH_FLOOR: u8 = 30;
+
+fn is_default_floor(percent: &u8) -> bool {
+    *percent == DEFAULT_REACH_FLOOR
+}
+
+fn is_true(on: &bool) -> bool {
+    *on
 }
 
 impl Default for Settings {
@@ -71,6 +90,8 @@ impl Default for Settings {
             share_model: false,
             shared_model: None,
             bar_on_wait: false,
+            keep_reachable: true,
+            reach_floor_percent: DEFAULT_REACH_FLOOR,
         }
     }
 }
@@ -95,6 +116,9 @@ impl Settings {
         }
         if self.try_it_dir.as_deref().is_some_and(|d| !d.is_absolute()) {
             bail!("try_it_dir must be an absolute path");
+        }
+        if !REACH_FLOORS.contains(&self.reach_floor_percent) {
+            bail!("reach_floor_percent must be 10, 20, 30 or 50");
         }
         Ok(())
     }
@@ -167,6 +191,28 @@ mod tests {
         assert!(!s.start_host_on_launch);
         assert!(!s.share_model, "the model is not shared unless turned on");
         assert_eq!(s.relay, RELAY_NONE);
+        assert!(
+            s.keep_reachable,
+            "the one thing on from the start: it opens nothing"
+        );
+    }
+
+    #[test]
+    fn keeping_reachable_is_written_only_when_turned_off() {
+        let on = serde_json::to_string(&Settings::default()).unwrap();
+        assert!(!on.contains("keep_reachable"), "{on}");
+        let off = Settings {
+            keep_reachable: false,
+            ..Settings::default()
+        };
+        let text = serde_json::to_string(&off).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), off);
+        assert!(!on.contains("reach_floor"), "{on}");
+        let odd = Settings {
+            reach_floor_percent: 0,
+            ..Settings::default()
+        };
+        assert!(odd.validate().is_err(), "until flat is not offered");
     }
 
     #[test]
