@@ -17,7 +17,6 @@ import { useLiveScreen } from '~/components/screen/useLiveScreen'
 import { screenTargets, THIS_PHONE, type ScreenTarget } from '~/lib/screenTargets'
 import { addAction, Gestures, HOLD_MS, keyAction, type Gesture, type Point } from '~/lib/screenGestures'
 import { t } from '~/strings'
-import './screen.phone.css'
 
 /** Most actions one call carries (hq-screen). */
 const BATCH = 32
