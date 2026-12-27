@@ -113,7 +113,11 @@ nullable columns on `tasks` (`parent_task_id`, `start_date`) and a
   sub-task is reopened or started. That review is left to the owner: the verifier skips it, since
   a parent has nothing of its own to inspect. It is not counted as waiting for a check, listed
   as waiting on the owner or swept. A parent that is set aside, archived, blocked,
-  complete or claimed is not moved. While a sub-task has work in it, the parent is not claimed
+  complete or claimed is not moved.
+  Once every sub-task is complete, HQ closes the parent itself, on the owner's standing yes
+  (2026-12-27). It leaves to the owner a parent assigned to or waiting on them, a long-running
+  or tier 2 one, one with code of its own or an open dependency, and one sent back with no work
+  started under it since. While a sub-task has work in it, the parent is not claimed
   and `task_next` does not offer it.
 - **Dependencies** are finish-to-start and soft. Cycles and self-links are
   rejected (recursive CTE in `add_dependency`). Nothing blocks a status change:

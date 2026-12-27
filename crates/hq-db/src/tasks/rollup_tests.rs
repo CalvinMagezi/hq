@@ -93,8 +93,8 @@ fn a_parent_starts_with_its_first_claim_and_goes_to_review_after_its_last_hand_o
 fn a_reopened_sub_task_takes_back_a_parent_hq_put_in_review() {
     family()
         .with_conn(|c| {
-            set(c, "roof", STATUS_COMPLETE);
-            set(c, "door", STATUS_COMPLETE);
+            set(c, "roof", STATUS_READY_FOR_REVIEW);
+            set(c, "door", STATUS_READY_FOR_REVIEW);
             assert_eq!(status(c, "shed"), STATUS_READY_FOR_REVIEW);
 
             set(c, "door", STATUS_TO_DO);
@@ -170,6 +170,68 @@ fn a_parent_with_open_sub_tasks_is_neither_claimed_nor_offered() {
                 .collect();
             assert_eq!(offered.len(), 2, "{offered:?}");
             assert!(!offered.contains(&"shed".to_string()));
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_parent_closes_once_every_sub_task_is_accepted() {
+    family()
+        .with_conn(|c| {
+            set(c, "roof", STATUS_READY_FOR_REVIEW);
+            set(c, "door", STATUS_READY_FOR_REVIEW);
+            set(c, "roof", STATUS_COMPLETE);
+            assert_eq!(
+                status(c, "shed"),
+                STATUS_READY_FOR_REVIEW,
+                "one is unaccepted"
+            );
+            set(c, "door", STATUS_COMPLETE);
+            assert_eq!(status(c, "shed"), STATUS_COMPLETE);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_parent_that_is_the_owners_or_was_sent_back_is_not_closed() {
+    for setup in [
+        "INSERT INTO task_assignees (task_id, assignee) VALUES ('shed', 'owner')",
+        "UPDATE tasks SET long_horizon = 1 WHERE id = 'shed'",
+        "INSERT INTO task_tags (task_id, tag) VALUES ('shed', 'security')",
+        "INSERT INTO task_links (task_id, kind, ref, direction, created_by) \
+         VALUES ('shed', 'pr', 'owner/repo#1', 'produced', 'test')",
+    ] {
+        family()
+            .with_conn(|c| {
+                c.execute(setup, [])?;
+                set(c, "roof", STATUS_COMPLETE);
+                set(c, "door", STATUS_COMPLETE);
+                assert_eq!(status(c, "shed"), STATUS_READY_FOR_REVIEW, "{setup}");
+                Ok(())
+            })
+            .unwrap();
+    }
+    family()
+        .with_conn(|c| {
+            set(c, "roof", STATUS_READY_FOR_REVIEW);
+            set(c, "door", STATUS_READY_FOR_REVIEW);
+            set(c, "shed", STATUS_TO_DO);
+            set(c, "roof", STATUS_COMPLETE);
+            set(c, "door", STATUS_COMPLETE);
+            assert_eq!(
+                status(c, "shed"),
+                STATUS_TO_DO,
+                "sent back, nothing new since"
+            );
+            set(c, "door", STATUS_IN_PROGRESS);
+            set(c, "door", STATUS_COMPLETE);
+            assert_eq!(
+                status(c, "shed"),
+                STATUS_COMPLETE,
+                "what was missing is done"
+            );
             Ok(())
         })
         .unwrap();

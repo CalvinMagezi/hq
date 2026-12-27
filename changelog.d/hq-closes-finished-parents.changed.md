@@ -1,0 +1,1 @@
+HQ now closes a task with sub-tasks itself once every sub-task is complete. It leaves to you one that is yours, long-running, tier 2, has code of its own, or that you sent back with nothing started under it since.

@@ -353,6 +353,13 @@ impl ActorHints {
                 t::WEB_ACTOR
             );
         }
+        let typed = t::clean_label(&self.named);
+        if [t::ROLLUP_ACTOR, t::STALE_PASS_ACTOR]
+            .iter()
+            .any(|own| typed.eq_ignore_ascii_case(own))
+        {
+            bail!("'{typed}' is a name HQ uses for itself; write under your own name");
+        }
         // A name of the scope's shape would let the scope edit that task's text as its own.
         if !self.tasks_scope
             && crate::harness_session::is_tasks_scope_actor(&t::clean_label(&self.named))
