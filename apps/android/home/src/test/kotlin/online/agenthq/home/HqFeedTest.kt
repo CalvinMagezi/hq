@@ -12,6 +12,15 @@ class HqFeedTest {
     private val now = 1_800_000_000_000L
     private val live = HqState(1, emptyList(), now)
 
+    @Test fun aShortWaitIsNotMentionedAndALongOneIs() {
+        val held = hqFeed(true, null, live, now)
+        assertTrue(held.settled(0).quiet)
+        assertTrue(held.settled(GRACE_MS - 1).quiet)
+        assertEquals(held, held.settled(GRACE_MS))
+        val fresh = hqFeed(true, live, null, now)
+        assertEquals(fresh, fresh.settled(0))
+    }
+
     @Test fun showsNothingWithoutHq() {
         assertEquals(HqFeed(), hqFeed(false, live, live, now))
     }
