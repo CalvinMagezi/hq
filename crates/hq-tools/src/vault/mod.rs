@@ -8,6 +8,7 @@ pub(crate) use crate::write_policy::{
     names_private_folder, validate_path, validate_path_in_vault, validate_write_path,
 };
 
+mod brief;
 mod changes;
 mod connected;
 mod context;
@@ -22,6 +23,7 @@ mod review;
 mod state;
 mod write;
 
+pub use brief::{BriefCheckTool, BriefTool};
 pub use changes::VaultChangesTool;
 pub use connected::VaultBacklinksTool;
 pub use context::*;
@@ -125,6 +127,11 @@ pub fn create_vault_tools(
         tools.push(Box::new(NoteProvenanceTool::new(vault.clone(), db.clone())));
         tools.push(Box::new(NoteHistoryTool::new(vault.clone(), db.clone())));
         tools.push(Box::new(VaultChangesTool::new(db.clone())));
+        tools.push(Box::new(
+            BriefTool::new(vault.clone(), db.clone())
+                .with_query_embedder(graph::configured_query_embedder()),
+        ));
+        tools.push(Box::new(BriefCheckTool::new(vault.clone(), db.clone())));
         tools.push(Box::new(VaultStateTool::new(
             db.clone(),
             vault.vault_path().to_path_buf(),

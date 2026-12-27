@@ -251,6 +251,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // terminal
     ("slash_command_manage", &[ConnectorConfirm, ZoneC, NoticeR3]),
     // vault
+    ("brief", &[UntrustedSource, ReadOnly]),
+    ("brief_check", &[UntrustedSource, ReadOnly]),
     ("context_packet", &[UntrustedSource, ReadOnly]),
     ("identity_note", &[]),
     ("note_history", &[UntrustedSource, ReadOnly]),
