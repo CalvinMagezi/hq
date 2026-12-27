@@ -96,6 +96,8 @@ pub struct Key {
 /// `agent_host.open_hosts` (2026-12-27) is the owner's standing yes for work on a computer of
 /// theirs (`crate::open_computers`); its card says in capitals what stops asking.
 /// `egress.rules` can tighten or loosen who reads a folder, so its card says which way loosens.
+/// `night_tests.repos` (2026-12-27) lets HQ start helpers by itself at night
+/// (docs/NIGHT_TESTS.md): listing a repository is the opt-in, and the card says so in capitals.
 pub const KEYS: &[Key] = &[
     Key {
         path: "daemon.memory_recall",
@@ -256,6 +258,31 @@ pub const KEYS: &[Key] = &[
         path: "egress.rules",
         ty: Ty::List(ListKind::FolderRule),
         what: "which providers may read which vault folders, one line per folder such as `Notebooks/Finances = anthropic` or `Family = local` (empty: no limits)",
+    },
+    Key {
+        path: NIGHT_REPOS_KEY,
+        ty: Ty::List(ListKind::Repo),
+        what: "projects HQ tests by itself at night on fresh copies and files what it finds (empty: no night testing)",
+    },
+    Key {
+        path: "night_tests.computers",
+        ty: Ty::List(ListKind::Name),
+        what: "computers, by host name, that night tests may run on (empty: every connected computer)",
+    },
+    Key {
+        path: "night_tests.start_hour",
+        ty: Ty::Int(0, 23),
+        what: "hour on the owner's clock from which night test runs start, for five hours",
+    },
+    Key {
+        path: "night_tests.runs_per_night",
+        ty: Ty::Int(1, 12),
+        what: "most night test runs that reach an end in one night",
+    },
+    Key {
+        path: "night_tests.min_allowance_left",
+        ty: Ty::Int(0, 95),
+        what: "night tests use a coding agent only while at least this percentage of its allowance is left",
     },
 ];
 
@@ -589,6 +616,7 @@ const STANDING_HOST_KEYS: &[&str] = &[
     "agent_host.unsandboxed.trusted_hosts",
     "agent_host.open_hosts",
 ];
+const NIGHT_REPOS_KEY: &str = "night_tests.repos";
 
 /// Stop everything: empties both lists of computers that run something with no card. Returns how
 /// many entries were on them. Nothing is written for a list that was already empty.
@@ -599,16 +627,26 @@ pub fn forget_trusted_hosts() -> Result<usize> {
 fn forget_trusted_hosts_in(path: &Path) -> Result<usize> {
     let mut forgotten = 0;
     for name in STANDING_HOST_KEYS {
-        let Some(key) = key(name) else {
-            bail!("{name} is not a setting HQ knows");
-        };
-        let held = current(path, key.path).as_array().map_or(0, Vec::len);
-        if held > 0 {
-            write_key(path, key, &json!([]))?;
-        }
-        forgotten += held;
+        forgotten += empty_list_in(path, name)?;
     }
     Ok(forgotten)
+}
+
+/// Stop everything: ends night testing, the standing yes to helpers HQ starts by itself. Returns
+/// how many repositories were listed.
+pub fn forget_night_tests() -> Result<usize> {
+    empty_list_in(&HqConfig::config_file_path(), NIGHT_REPOS_KEY)
+}
+
+fn empty_list_in(path: &Path, name: &str) -> Result<usize> {
+    let Some(key) = key(name) else {
+        bail!("{name} is not a setting HQ knows");
+    };
+    let held = current(path, key.path).as_array().map_or(0, Vec::len);
+    if held > 0 {
+        write_key(path, key, &json!([]))?;
+    }
+    Ok(held)
 }
 
 /// The value in force for a listed key in the real config file, `null` when it cannot be read.
@@ -663,6 +701,13 @@ fn sandbox_warning(key: &Key, rendered: &str) -> Option<&'static str> {
              reaches the whole phone. Payments, messages, deletes outside a project, sending keys \
              out and tapping the phone by hand still ask, judged from the words of a command, which \
              a script can hide. Stop everything takes this back, and so does removing the computer.",
+        ),
+        (NIGHT_REPOS_KEY, list) if list != "[]" => Some(
+            "THIS LETS HQ START HELPERS WITHOUT ASKING. Every night HQ starts coding helpers on \
+             your connected computers, using your agents' allowance, to attack and use a fresh \
+             copy of each repository listed. They are told to change nothing outside their own \
+             copy, never to push or publish and only to report. HQ files what they find as tasks \
+             and tells you in the morning. Set the list to empty to stop.",
         ),
         ("agent_host.publish.merge.on_green", list) if list != "[]" => Some(
             "THIS ALLOWS MERGES WITH NO CARD. In the repositories listed, when HQ's own pipeline's \
