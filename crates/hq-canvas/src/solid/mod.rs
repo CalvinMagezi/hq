@@ -15,7 +15,8 @@ use crate::theme::{self, Rgba};
 pub(crate) use mesh::bytes as mesh_bytes;
 pub(crate) use raster::{View, png};
 use shapes::{
-    SEGMENTS, Triangle, Vec3, corner_normals, extrude, revolve, rounded_box, rounded_profile,
+    SEGMENTS, Triangle, Vec3, bent, corner_normals, extrude, revolve, rounded_box, rounded_profile,
+    sweep,
 };
 pub(crate) use sheet::model;
 
@@ -28,12 +29,24 @@ const MAX_SIZE: f32 = 100_000.0;
 /// The most points of a `lathe` or `extrude` outline.
 const MAX_POINTS: usize = 200;
 const PART_COLOR: Rgba = Rgba::rgb(0x8fa3b8);
+/// The most holes in one flat part, and the sides each is drawn with.
+const MAX_HOLES: usize = 64;
+const HOLE_SIDES: usize = 24;
+
+/// How a part's surface takes the light. The number is what the apps' views are sent for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Finish {
+    Matte = 255,
+    Gloss = 170,
+    Metal = 85,
+}
 
 /// One part's triangles, in the model's space.
 #[derive(Debug, Clone)]
 pub(crate) struct Piece {
     pub id: String,
     pub color: Rgba,
+    pub finish: Finish,
     pub triangles: Vec<Triangle>,
     normals: OnceLock<Vec<[Vec3; 3]>>,
 }
@@ -168,6 +181,97 @@ fn outline(el: &Element) -> Result<Vec<(f32, f32)>, CanvasError> {
     Ok(pairs.iter().map(|p| (p[0], p[1])).collect())
 }
 
+/// The points written in `name`, one per word, each two or three numbers joined by commas.
+fn points(el: &Element, name: &str, what: &str) -> Result<Vec<Vec<f32>>, CanvasError> {
+    let written = el.attr(name).unwrap_or_default();
+    let mut out = Vec::new();
+    for word in written.split_whitespace() {
+        let point: Option<Vec<f32>> = word
+            .split(',')
+            .map(|s| s.parse().ok().filter(|v: &f32| v.abs() <= MAX_SIZE))
+            .collect();
+        match point {
+            Some(p) if p.len() == 2 || p.len() == 3 => out.push(p),
+            _ => return Err(wrong(el, format!("`{word}` in `{name}` is not {what}"))),
+        }
+    }
+    Ok(out)
+}
+
+fn path(el: &Element) -> Result<Vec<Vec3>, CanvasError> {
+    let written = points(el, "points", "a point like 0,0 or 0,40,10")?;
+    if written.len() < 2 || written.len() > MAX_POINTS {
+        return Err(wrong(
+            el,
+            "a pipe needs from 2 to 200 `points` like \"0,0 0,40 30,40\"",
+        ));
+    }
+    let at = |p: &Vec<f32>| [p[0], p[1], p.get(2).copied().unwrap_or(0.0)];
+    Ok(written.iter().map(at).collect())
+}
+
+/// Whether `at` is inside the outline and further than `r` from each of its sides.
+fn clear_of(outline: &[(f32, f32)], at: (f32, f32), r: f32) -> bool {
+    let mut inside = false;
+    for i in 0..outline.len() {
+        let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+        if (a.1 > at.1) != (b.1 > at.1) && at.0 < a.0 + (b.0 - a.0) * (at.1 - a.1) / (b.1 - a.1) {
+            inside = !inside;
+        }
+        let side = (b.0 - a.0, b.1 - a.1);
+        let long = (side.0 * side.0 + side.1 * side.1).max(f32::MIN_POSITIVE);
+        let t = (((at.0 - a.0) * side.0 + (at.1 - a.1) * side.1) / long).clamp(0.0, 1.0);
+        if (at.0 - a.0 - t * side.0).hypot(at.1 - a.1 - t * side.1) <= r {
+            return false;
+        }
+    }
+    inside
+}
+
+/// The round holes written as `holes="x,y,dia"`, each inside the outline and apart from the rest.
+fn holes(el: &Element, outline: &[(f32, f32)]) -> Result<Vec<Vec<(f32, f32)>>, CanvasError> {
+    let written = points(el, "holes", "a hole like x,y,dia")?;
+    if written.len() > MAX_HOLES {
+        return Err(wrong(el, "has more than 64 `holes`"));
+    }
+    let mut placed: Vec<(f32, f32, f32)> = Vec::new();
+    let mut out = Vec::new();
+    for hole in &written {
+        let [x, y, dia] = hole[..] else {
+            return Err(wrong(el, "each of `holes` is x,y,dia"));
+        };
+        let r = dia / 2.0;
+        if r <= 0.0 || !clear_of(outline, (x, y), r) {
+            return Err(wrong(
+                el,
+                format!("the hole at {x},{y} is not inside the outline"),
+            ));
+        }
+        if placed
+            .iter()
+            .any(|&(px, py, pr)| (x - px).hypot(y - py) <= r + pr)
+        {
+            return Err(wrong(el, format!("the hole at {x},{y} runs into another")));
+        }
+        placed.push((x, y, r));
+        let around = (0..HOLE_SIDES).map(|i| {
+            let (s, c) = (std::f32::consts::TAU * i as f32 / HOLE_SIDES as f32).sin_cos();
+            (x + r * c, y + r * s)
+        });
+        out.push(around.collect());
+    }
+    Ok(out)
+}
+
+fn finish(el: &Element) -> Result<Finish, CanvasError> {
+    match el.attr("finish").unwrap_or("matte") {
+        "matte" => Ok(Finish::Matte),
+        "gloss" => Ok(Finish::Gloss),
+        "metal" => Ok(Finish::Metal),
+        _ => Err(wrong(el, "`finish` is matte, gloss or metal")),
+    }
+}
+
 /// The part's own triangles, centred on the origin, before it is turned or placed.
 fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
     let kind = el.attr("shape").unwrap_or("box");
@@ -175,6 +279,13 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
     let straight = kind == "box" || (kind == "cylinder" && el.attr("top").is_none());
     if round > 0.0 && !straight {
         return Err(wrong(el, "`round` is for a box or a straight cylinder"));
+    }
+    let holed = el.attr("holes").is_some();
+    if holed && !(kind == "extrude" || kind == "box" && round == 0.0) {
+        return Err(wrong(
+            el,
+            "`holes` go through a box without `round`, or an extrude",
+        ));
     }
     let mut triangles = match kind {
         "box" if round > 0.0 => {
@@ -184,7 +295,15 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
         "box" => {
             let (w, h) = (size(el, "w")? / 2.0, size(el, "h")? / 2.0);
             let face = [(-w, -h), (w, -h), (w, h), (-w, h)];
-            extrude(&face, size(el, "d")?).ok_or_else(|| wrong(el, "cannot be drawn"))?
+            extrude(&face, &holes(el, &face)?, size(el, "d")?)
+                .ok_or_else(|| wrong(el, "cannot be drawn"))?
+        }
+        "pipe" => {
+            let dia = size(el, "dia")?;
+            let bend = number(el, "bend")?.unwrap_or(dia).max(dia / 2.0);
+            let line = bent(&path(el)?, bend)
+                .ok_or_else(|| wrong(el, "`points` must go somewhere and not double back"))?;
+            sweep(&line, dia / 2.0)
         }
         "cylinder" | "cone" => {
             let (r, h) = (size(el, "dia")? / 2.0, size(el, "h")?);
@@ -249,7 +368,7 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
             if round.first() == round.last() {
                 round.pop();
             }
-            extrude(&round, size(el, "d")?)
+            extrude(&round, &holes(el, &round)?, size(el, "d")?)
                 .ok_or_else(|| wrong(el, "`points` must go round the outline without crossing"))?
         }
         other => {
@@ -257,13 +376,16 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
                 el,
                 format!(
                     "there is no shape `{other}`; use box, cylinder, cone, tube, sphere, torus, \
-                     lathe or extrude"
+                     lathe, extrude or pipe"
                 ),
             ));
         }
     };
     if triangles.is_empty() {
         return Err(wrong(el, "encloses nothing; give its `points` some width"));
+    }
+    if triangles.len() > MAX_TRIANGLES {
+        return Err(wrong(el, "has too much detail; use fewer points or holes"));
     }
     turn(&mut triangles, &numbers(el, "turn")?);
     Ok(triangles)
@@ -427,6 +549,7 @@ fn part(el: &Element, host: Option<&Bounds>) -> Result<Vec<Piece>, CanvasError> 
     let mut group = vec![Piece {
         id: el.id.clone(),
         color,
+        finish: finish(el)?,
         triangles,
         normals: OnceLock::new(),
     }];

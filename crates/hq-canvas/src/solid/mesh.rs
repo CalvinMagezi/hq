@@ -2,7 +2,8 @@
 
 use super::Solid;
 
-/// Bytes of one corner: position and normal as little-endian floats, then red, green, blue, 255.
+/// Bytes of one corner: position and normal as little-endian floats, then red, green, blue and the
+/// finish.
 pub(crate) const STRIDE: usize = 28;
 
 /// Every triangle of the model, centred and scaled so that it fits a ball of radius 1 and can be
@@ -31,7 +32,12 @@ pub(crate) fn bytes(solid: &Solid) -> Vec<u8> {
                 {
                     out.extend_from_slice(&v.to_le_bytes());
                 }
-                out.extend_from_slice(&[piece.color.r, piece.color.g, piece.color.b, 255]);
+                out.extend_from_slice(&[
+                    piece.color.r,
+                    piece.color.g,
+                    piece.color.b,
+                    piece.finish as u8,
+                ]);
             }
         }
     }

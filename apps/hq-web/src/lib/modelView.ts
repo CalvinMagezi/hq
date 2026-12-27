@@ -19,7 +19,12 @@ varying vec3 front;
 varying vec3 back;
 vec3 lit(vec3 n) {
   float key = max(dot(n, vec3(-0.37, 0.56, 0.74)), 0.0);
-  return color.rgb * (${AMBIENT} + ${KEY} * key + ${SKY} * (0.5 + 0.5 * n.y)) + ${SHEEN} * key * key;
+  vec3 base = color.rgb * (${AMBIENT} + ${KEY} * key + ${SKY} * (0.5 + 0.5 * n.y));
+  float shine = max(dot(n, vec3(-0.198, 0.299, 0.933)), 0.0);
+  if (color.a > 0.9) return base + ${SHEEN} * key * key;
+  if (color.a > 0.5) return base + 0.5 * pow(shine, 30.0);
+  float mirrored = 0.2 * max(n.y, 0.0) + 0.6 * pow(shine, 6.0);
+  return color.rgb * (0.7 * (${AMBIENT} + ${KEY} * key + ${SKY} * (0.5 + 0.5 * n.y)) + mirrored) + 0.35 * pow(shine, 30.0);
 }
 void main() {
   vec3 at = turn * position;

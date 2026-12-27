@@ -5,8 +5,8 @@ use std::io::Cursor;
 
 use image::{ImageFormat, RgbaImage};
 
-use super::Solid;
 use super::shapes::{Vec3, across, dot, normalise};
+use super::{Finish, Solid};
 
 /// Samples along each side of one output pixel.
 const SAMPLES: usize = 2;
@@ -19,6 +19,8 @@ const KEY: f32 = 0.48;
 const SKY: f32 = 0.15;
 /// White added where a face looks into the light, so that dark parts still show their shape.
 const SHEEN: f32 = 0.10;
+/// Half way between the light and the viewer, where a shiny face throws the light back.
+const GLINT: Vec3 = [-0.198, 0.299, 0.933];
 /// A colour with every channel under this takes a lighter line, not a darker one.
 const DARK: u8 = 70;
 const DARK_LIFT: u8 = 50;
@@ -116,10 +118,22 @@ struct Face {
     corners: [[f32; 3]; 3],
 }
 
-fn lit(color: [f32; 3], n: Vec3) -> [f32; 3] {
+/// The apps' views do the same sums, so change them together.
+fn lit(color: [f32; 3], finish: Finish, n: Vec3) -> [f32; 3] {
     let key = dot(n, LIGHT).max(0.0);
     let shade = AMBIENT + KEY * key + SKY * (0.5 + 0.5 * n[1]);
-    color.map(|c| (c * shade + SHEEN * key * key * 255.0).min(255.0))
+    let shine = dot(n, GLINT).max(0.0);
+    color.map(|c| {
+        let out = match finish {
+            Finish::Matte => c * shade + SHEEN * key * key * 255.0,
+            Finish::Gloss => c * shade + 0.5 * shine.powi(30) * 255.0,
+            Finish::Metal => {
+                let mirrored = 0.2 * n[1].max(0.0) + 0.6 * shine.powi(6);
+                c * (0.7 * shade + mirrored) + 0.35 * shine.powi(30) * 255.0
+            }
+        };
+        out.min(255.0)
+    })
 }
 
 /// Returns how many samples it tested.
@@ -167,13 +181,20 @@ fn fill(buffer: &mut [Sample], w: usize, h: usize, t: &[Vec3; 3], face: &Face) -
     x1.saturating_sub(x0) * y1.saturating_sub(y0)
 }
 
-/// Whether a line is drawn between two neighbouring samples.
-fn edge_between(a: &Sample, b: &Sample, step: f32) -> bool {
+/// Whether a line is drawn between a sample and its neighbour, on its right or else below it.
+fn edge_between(a: &Sample, b: &Sample, step: f32, right: bool) -> bool {
     if a.piece != b.piece {
         return true;
     }
     let dot: f32 = (0..3).map(|i| a.normal[i] * b.normal[i]).sum();
-    a.piece != 0 && (dot < CREASE || (a.depth - b.depth).abs() > step)
+    // How much deeper the neighbour would be if a face carried on to it. A step in depth is what
+    // neither face explains, so that one seen almost edge on is not taken for a line.
+    let slope = |n: Vec3| if right { -n[0] / n[2] } else { n[1] / n[2] };
+    let deeper = b.depth - a.depth;
+    let jump = (deeper - slope(a.normal))
+        .abs()
+        .min((deeper - slope(b.normal)).abs());
+    a.piece != 0 && (dot < CREASE || jump > step)
 }
 
 /// The model seen from `view`, `w` by `h` pixels at `unit` pixels per model unit, on nothing.
@@ -207,7 +228,7 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
                 dark: [piece.color.r, piece.color.g, piece.color.b]
                     .iter()
                     .all(|c| *c < DARK),
-                corners: corners.map(|c| lit(color, c)),
+                corners: corners.map(|c| lit(color, piece.finish, c)),
             };
             if left > 0 {
                 left = left.saturating_sub(fill(&mut buffer, bw, bh, &on_screen, &face));
@@ -223,8 +244,8 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
         for (dx, dy) in (0..SAMPLES).flat_map(|dy| (0..SAMPLES).map(move |dx| (dx, dy))) {
             let (sx, sy) = (x as usize * SAMPLES + dx, y as usize * SAMPLES + dy);
             let at = buffer[sy * bw + sx];
-            let line = (sx + 1 < bw && edge_between(&at, &buffer[sy * bw + sx + 1], step))
-                || (sy + 1 < bh && edge_between(&at, &buffer[(sy + 1) * bw + sx], step));
+            let line = (sx + 1 < bw && edge_between(&at, &buffer[sy * bw + sx + 1], step, true))
+                || (sy + 1 < bh && edge_between(&at, &buffer[(sy + 1) * bw + sx], step, false));
             let rgba = match (line, at.piece) {
                 (false, 0) => continue,
                 (true, 0) => [40, 46, 54, 255],

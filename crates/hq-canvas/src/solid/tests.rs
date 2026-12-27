@@ -308,3 +308,110 @@ fn a_rounded_part_is_closed_up_to_full_rounding() {
         assert!(edges.values().all(|walked| *walked == 0), "{attrs}");
     }
 }
+
+/// Every edge is walked once each way when a surface has no gap.
+fn closed(triangles: &[[[f32; 3]; 3]]) -> bool {
+    let key = |p: [f32; 3]| p.map(|v| (v + 0.0).to_bits());
+    let mut edges = std::collections::HashMap::new();
+    for t in triangles {
+        for i in 0..3 {
+            let (a, b) = (key(t[i]), key(t[(i + 1) % 3]));
+            *edges.entry((a.min(b), a.max(b))).or_insert(0i32) += if a < b { 1 } else { -1 };
+        }
+    }
+    edges.values().all(|walked| *walked == 0)
+}
+
+#[test]
+fn a_pipe_follows_its_points_round_the_bends() {
+    let handle = solid(
+        r#"<model><part shape="pipe" dia="10" bend="15" points="0,60 40,60 40,0 0,0"/></model>"#,
+    );
+    let size = handle.bounds.size();
+    assert!(
+        (size[0] - 45.0).abs() < 0.5 && (size[1] - 70.0).abs() < 0.5,
+        "{size:?}"
+    );
+    assert!((size[2] - 10.0).abs() < 0.01, "{size:?}");
+    assert!(closed(&handle.pieces[0].triangles));
+    // The corner is bent, not mitred: nothing reaches where the two outer sides would meet.
+    let corner = |p: &[f32; 3]| (p[0] - 22.5).hypot(p[1] - 70.0);
+    let near = handle.pieces[0].triangles.iter().flatten().map(corner);
+    assert!(near.fold(f32::MAX, f32::min) > 5.0);
+
+    for loop_or_line in [
+        "0,0 50,0 50,50 0,50 0,0",
+        "0,0,0 0,80,0 30,80,40",
+        "0,0 0,5 1,5 1,0",
+    ] {
+        let s = solid(&format!(
+            r#"<model><part shape="pipe" dia="4" points="{loop_or_line}"/></model>"#
+        ));
+        let finite = s.pieces[0]
+            .triangles
+            .iter()
+            .flatten()
+            .flatten()
+            .all(|v| v.is_finite());
+        assert!(
+            finite && !s.pieces[0].triangles.is_empty(),
+            "{loop_or_line}"
+        );
+    }
+    for bad in ["0,0", "0,0 0,0", "0,0 10,0 0,0"] {
+        let markup = format!(r#"<model><part shape="pipe" dia="4" points="{bad}"/></model>"#);
+        assert!(parse(&markup).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn holes_go_right_through() {
+    let plate = solid(r#"<model><part w="100" h="60" d="8" holes="-30,0,10 30,10,16"/></model>"#);
+    assert_eq!(plate.bounds.size().map(f32::round), [100.0, 60.0, 8.0]);
+    let front = plate.pieces[0]
+        .triangles
+        .iter()
+        .filter(|t| t.iter().all(|p| (p[2] - 4.0).abs() < 1e-3));
+    let area: f32 = front.map(|t| shapes::across(t)[2] / 2.0).sum();
+    // The face less two 24-sided holes.
+    let hole = |r: f32| 12.0 * r * r * (std::f32::consts::TAU / 24.0).sin();
+    let want = 100.0 * 60.0 - hole(5.0) - hole(8.0);
+    assert!((area - want).abs() < 1.0, "{area} {want}");
+    for (holes, says) in [
+        ("49,0,10", "not inside"),
+        ("80,0,2", "not inside"),
+        ("0,0,10 6,0,4", "runs into"),
+        ("0,0", "x,y,dia"),
+        ("0,0,0", "not inside"),
+    ] {
+        let markup = format!(r#"<model><part w="100" h="60" d="8" holes="{holes}"/></model>"#);
+        let e = parse(&markup).unwrap_err().to_string();
+        assert!(e.contains(says), "{holes}: {e}");
+    }
+    let e = parse(r#"<model><part shape="sphere" dia="4" holes="0,0,1"/></model>"#).unwrap_err();
+    assert!(e.to_string().contains("`holes` go through"), "{e}");
+}
+
+#[test]
+fn each_finish_reaches_the_apps() {
+    let three = solid(
+        r#"<model><part w="4" h="4" d="4"><part w="1" h="1" d="1" finish="gloss"/>
+             <part w="1" h="1" d="1" side="right" finish="metal"/></part></model>"#,
+    );
+    let mesh = mesh_bytes(&three);
+    let last = |i: usize| mesh[i * 36 * 28 + 27];
+    assert_eq!([last(0), last(1), last(2)], [255, 170, 85]);
+    assert!(parse(r#"<model><part w="1" h="1" d="1" finish="wood"/></model>"#).is_err());
+}
+
+#[test]
+fn a_face_seen_almost_edge_on_is_not_painted_as_a_line() {
+    let taper = solid(
+        r##"<model><part shape="cylinder" dia="100" top="90" h="100" color="#d9d9de"/></model>"##,
+    );
+    let drawn = raster::png(&taper, raster::View::TOP, 440, 440, 4.0).unwrap();
+    let drawn = image::load_from_memory(&drawn).unwrap().to_rgba8();
+    // Half way across the slanted ring, on its right.
+    let ring = drawn.get_pixel(220 + 190, 220).0;
+    assert!(ring[0] > 90 && ring[3] == 255, "{ring:?}");
+}

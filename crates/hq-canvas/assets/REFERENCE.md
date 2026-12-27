@@ -165,7 +165,7 @@ the right, `y` is up, `z` comes towards the viewer. `units` is only the word wri
   <part id="top" w="600" h="30" d="400" round="8" color="#a06b3b">
     <part id="leg" w="40" h="500" d="40" side="bottom" align="left front" inset="25" mirror="xz"/>
     <part id="shelf" w="500" h="18" d="300" side="bottom" gap="300"/>
-    <part id="bowl" shape="lathe" points="0,0 40,0 90,60 84,60 36,8 0,8" side="top"/>
+    <part id="bowl" shape="lathe" points="0,0 40,0 90,60 84,60 36,8 0,8" side="top" finish="gloss"/>
   </part>
 </model>
 ```
@@ -173,7 +173,10 @@ the right, `y` is up, `z` comes towards the viewer. `units` is only the word wri
 Shapes (`shape`, default box): `box w h d`; `cylinder dia h`; `cone dia h` (`top` for a flat
 top); `tube dia h wall`; `sphere dia`; `torus dia tube` (lies flat); `lathe points` (pairs of
 radius,height turned around the upright axis: cups, bowls, knobs, bottles); `extrude points d`
-(a flat outline in x,y pushed `d` deep: brackets, letters, gables; no holes).
+(a flat outline in x,y pushed `d` deep: brackets, letters, gables); `pipe points dia` (a round rod
+along points x,y or x,y,z, corners bent to `bend`: handles, bent legs, rails, hooks; repeat the
+first point to close it). `holes="x,y,dia x,y,dia"` cuts round holes through a box or an extrude,
+measured from a box's middle.
 
 The first part takes no placing or copying. Further parts written beside it attach to it.
 
@@ -181,7 +184,8 @@ Placing, against the part it is nested in: `side` = top (default), bottom, left,
 back or center. `align` = faces to line up (`"left front"`), with `inset` in from them. `gap`
 away from the face (negative sinks in). `offset="x y z"` is a last nudge. `turn="x y z"` turns
 the part itself, in degrees. `color` is a hex. `round="r"` rounds the edges of a box or the rims
-of a cylinder; use a little on anything a hand touches.
+of a cylinder; use a little on anything a hand touches. `finish="gloss"` (paint, glaze, plastic)
+or `"metal"` shines; the default is matte.
 
 Copies, each carrying what is nested in it: `mirror="x"`, `"z"` or `"xz"` reflects to the other
 side; `repeat="4" axis="y"` spaces them evenly; `ring="6"` sets them round the upright axis (move
