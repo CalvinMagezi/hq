@@ -2,6 +2,7 @@
 //! sits against (a part nested in a part is attached to it); the positions are worked out here.
 //! `x` is to the right, `y` is up and `z` comes towards the viewer.
 
+mod mesh;
 mod raster;
 mod shapes;
 mod sheet;
@@ -9,6 +10,7 @@ mod sheet;
 use crate::CanvasError;
 use crate::model::{Element, Kind};
 use crate::theme::{self, Rgba};
+pub(crate) use mesh::bytes as mesh_bytes;
 pub(crate) use raster::{View, png};
 use shapes::{SEGMENTS, Triangle, Vec3, extrude, revolve};
 pub(crate) use sheet::model;
@@ -46,10 +48,8 @@ impl Bounds {
     pub(crate) fn of(triangles: &[Triangle]) -> Bounds {
         let mut b = Bounds::EMPTY;
         for p in triangles.iter().flatten() {
-            for axis in 0..3 {
-                b.min[axis] = b.min[axis].min(p[axis]);
-                b.max[axis] = b.max[axis].max(p[axis]);
-            }
+            b.min = [0, 1, 2].map(|a| b.min[a].min(p[a]));
+            b.max = [0, 1, 2].map(|a| b.max[a].max(p[a]));
         }
         b
     }
@@ -151,7 +151,12 @@ fn outline(el: &Element) -> Result<Vec<(f32, f32)>, CanvasError> {
     if flat.len() < 4 || flat.len() % 2 != 0 || flat.len() > MAX_POINTS * 2 {
         return Err(wrong(el, "`points` is pairs like \"0,0 40,0 40,10\""));
     }
-    Ok(flat.chunks_exact(2).map(|p| (p[0], p[1])).collect())
+    Ok(flat
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| (p[0], p[1]))
+        .collect())
 }
 
 /// The part's own triangles, centred on the origin, before it is turned or placed.

@@ -151,6 +151,25 @@ fn a_model_board_draws_four_views_and_lists_its_parts() {
 }
 
 #[test]
+fn the_mesh_for_the_apps_fits_a_unit_ball() {
+    let laid = layout(&parse(TABLE).unwrap(), &NoAssets).unwrap();
+    let mesh = laid.boards[0].mesh().unwrap();
+    assert!(laid.boards[0].has_model());
+    // Five boxes of twelve triangles.
+    assert_eq!(mesh.len(), 5 * 12 * 3 * 28);
+    let longest = mesh
+        .as_chunks::<28>()
+        .0
+        .iter()
+        .map(|c| {
+            let at = |i: usize| f32::from_le_bytes(c[i * 4..i * 4 + 4].try_into().unwrap());
+            (at(0).powi(2) + at(1).powi(2) + at(2).powi(2)).sqrt()
+        })
+        .fold(0.0, f32::max);
+    assert!((longest - 1.0).abs() < 1e-4, "{longest}");
+}
+
+#[test]
 fn a_part_left_in_the_air_is_reported() {
     let laid = layout(
         &parse(r#"<model><part id="a" w="10" h="10" d="10"><part id="b" w="10" h="10" d="10" gap="5"/></part></model>"#).unwrap(),

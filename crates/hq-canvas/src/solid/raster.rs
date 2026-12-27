@@ -88,7 +88,7 @@ const EMPTY: Sample = Sample {
     color: [0; 3],
 };
 
-fn normal(t: &[Vec3; 3]) -> Vec3 {
+pub(super) fn normal(t: &[Vec3; 3]) -> Vec3 {
     let u = [0, 1, 2].map(|a| t[1][a] - t[0][a]);
     let v = [0, 1, 2].map(|a| t[2][a] - t[0][a]);
     let n = [

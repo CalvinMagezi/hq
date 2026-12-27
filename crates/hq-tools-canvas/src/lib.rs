@@ -14,7 +14,7 @@ use hq_tool_api::office::SharedSeam;
 use hq_tool_api::registry::HqTool;
 use serde_json::{Value, json};
 
-pub use look::{Pages, pages};
+pub use look::{Pages, mesh, model_pages, pages};
 pub use note::is_canvas;
 pub use shared::{PartRow, PartView, part_rows, read_part, write_part};
 
