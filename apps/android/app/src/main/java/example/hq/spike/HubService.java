@@ -306,6 +306,8 @@ public class HubService extends Service {
             new Thread(() -> example.hq.spike.bridge.DeviceFactsWatch.watch(getApplicationContext(), () -> gen == generation.get()), "device-facts").start();
             new Thread(() -> example.hq.spike.bridge.DeviceAppsWatch.watch(getApplicationContext(), () -> gen == generation.get()), "device-apps").start();
             example.hq.spike.watches.Watches.start(getApplicationContext());
+            // Does nothing until the owner has turned it on (Permissions and privacy, Power cuts).
+            example.hq.spike.hotspot.PowerCutHotspot.INSTANCE.start(getApplicationContext());
         }
         registerLockReceiver();
         // Does nothing until the owner has turned paired devices on (the pairing screen).

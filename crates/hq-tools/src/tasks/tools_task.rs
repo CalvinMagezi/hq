@@ -25,6 +25,9 @@ const SCOPED_TITLE_MAX: usize = 500;
 pub(super) const SKIP_ADVICE_ARG: &str = "_hq_native_skip_advice";
 const SCOPED_TEXT_MAX: usize = 20_000;
 
+/// The most time one `worked_minutes` can claim: a day.
+const MAX_WORKED_MINUTES: i64 = 24 * 60;
+
 /// A title as it is kept: trimmed, not blank, and short enough to be read in a list.
 fn clean_title(title: &str) -> Result<String> {
     let title = title.trim();
@@ -446,6 +449,51 @@ fn require_block_reason(patch: &t::TaskPatch, previous: &t::Task) -> Result<()> 
 
 /// The `estimate_minutes` argument: absent is untouched, null clears, a whole number
 /// sets. Anything else (a string, 30.5) is an error, never a silent clear or drop.
+/// `worked_minutes`, within a day, or an error for anything else.
+fn worked_minutes_arg(args: &Value) -> Result<Option<i64>> {
+    match args.get("worked_minutes") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_i64() {
+            Some(minutes) if (1..=MAX_WORKED_MINUTES).contains(&minutes) => Ok(Some(minutes)),
+            _ => bail!("worked_minutes must be a whole number from 1 to {MAX_WORKED_MINUTES}"),
+        },
+    }
+}
+
+/// Files the caller's own figure for its work, or, when the call hands over a task nothing timed,
+/// asks for one. Returns what to tell the caller.
+fn record_time(
+    conn: &rusqlite::Connection,
+    previous: &t::Task,
+    task: &t::Task,
+    actor: &str,
+    worked: Option<i64>,
+    asks_for_time: bool,
+) -> Result<Option<String>> {
+    if let Some(minutes) = worked {
+        let filed = t::record_reported(conn, &task.id, actor, minutes)?;
+        return Ok((!filed).then(|| {
+            format!(
+                "{} already has time from a work session, so worked_minutes was not added",
+                task.display_id
+            )
+        }));
+    }
+    let done = |status: &str| matches!(status, t::STATUS_READY_FOR_REVIEW | t::STATUS_COMPLETE);
+    if asks_for_time
+        && done(&task.status)
+        && !done(&previous.status)
+        && t::is_untimed(conn, &task.id)?
+    {
+        return Ok(Some(format!(
+            "Nothing timed {id}: send task_update with id {id} and worked_minutes (your best figure), \
+             and next time call task_claim before you start",
+            id = task.display_id
+        )));
+    }
+    Ok(None)
+}
+
 fn estimate_arg(args: &Value) -> Result<Option<Option<i64>>> {
     match args.get("estimate_minutes") {
         None => Ok(None),
@@ -516,7 +564,8 @@ impl HqTool for TaskUpdateTool {
                 "if_version": { "type": "integer", "minimum": 0, "description": "`version` from task_get; refused if it changed since" },
                 "expected_status": { "type": "string", "description": "Apply only if still in this status" },
                 "lease": { "type": "string", "description": "Lease token from task_claim" },
-                "actor": { "type": "string", "description": "Your name when you have no lease" }
+                "actor": { "type": "string", "description": "Your name when you have no lease" },
+                "worked_minutes": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "Time you spent, if you held no lease" }
             },
             "required": ["id"]
         })
@@ -610,6 +659,12 @@ impl HqTool for TaskUpdateTool {
             .map(String::from);
         let add_deps = tags_from_args(&args, "add_depends_on");
         let remove_deps = tags_from_args(&args, "remove_depends_on");
+        let worked = worked_minutes_arg(&args)?;
+        // Agents on the MCP side are asked for the time of work nothing measured. HQ's own helpers
+        // are timed by their session, and the owner's chat is not doing the work.
+        let asks_for_time = super::tools_lease::proved_actor(&args).is_some()
+            && crate::harness_session::caller_session(&args).is_none()
+            && super::tools_lease::native_session(&args).is_none();
 
         // Handing work over is the cheapest time to find what it produced.
         let mut handover_warning = None;
@@ -648,7 +703,7 @@ impl HqTool for TaskUpdateTool {
         let entering_in_progress = patch.status.as_deref() == Some(t::STATUS_IN_PROGRESS);
         // One transaction: the status and the dependency change commit together
         // or not at all, and "previous" is read under the same write lock.
-        let (task, previous, lease_warning, queued, peer_review) = self.db.call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+        let (task, previous, lease_warning, time_warning, queued, peer_review) = self.db.call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
             t::in_write_tx(c, |c| {
                 let previous = t::get_task(c, &id_for_update)?
                     .ok_or_else(|| anyhow::anyhow!("task {id_for_update} not found"))?;
@@ -711,7 +766,8 @@ impl HqTool for TaskUpdateTool {
                         .ok_or_else(|| anyhow::anyhow!("task vanished after update"))?;
                 }
                 super::field_ledger::record(c, &scope_args, &actor.name, &previous, &task);
-                Ok((task, previous, lease_warning, queued, peer_review))
+                let time_warning = record_time(c, &previous, &task, &actor.name, worked, asks_for_time)?;
+                Ok((task, previous, lease_warning, time_warning, queued, peer_review))
             })
         }).await?;
         let became_ready_for_review = task.status == t::STATUS_READY_FOR_REVIEW
@@ -722,6 +778,9 @@ impl HqTool for TaskUpdateTool {
         }
         let mut out = task_json_with_warnings(&task);
         if let Some(warning) = lease_warning {
+            add_warning(&mut out, warning);
+        }
+        if let Some(warning) = time_warning {
             add_warning(&mut out, warning);
         }
         if let Some(warning) = handover_warning {

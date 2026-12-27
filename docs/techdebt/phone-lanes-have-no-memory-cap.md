@@ -1,10 +1,10 @@
 # Lanes on the phone have no memory cap
 
-**Reason skipped:** the pinned Ekyuma release refuses `--max-memory-mb` on Android, and the change that
-accepts it there is not released.
-**Date:** 2026-12-26
+**Reason skipped:** the cap is passed on Android since HQ moved to Ekyuma 0.1.12, but no lane has been
+seen to start under it on a real phone.
+**Date:** 2026-12-27
 **Where:** `crates/hq-host/src/e2e_lanes.rs` (`global`)
-**Remove when:** HQ is on the first Ekyuma release after 0.1.11, Android is in the condition that adds
-the flag, and a lane was seen to start under the cap on a real phone.
+**Remove when:** a lane was seen to start under the cap on a real phone.
 
-Until then a page that grows without end is left to Android's low-memory killer.
+If the phone's system does not apply the limit, a page that grows without end is still left to
+Android's low-memory killer.

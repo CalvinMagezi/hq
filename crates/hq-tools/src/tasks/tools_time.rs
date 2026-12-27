@@ -26,10 +26,10 @@ impl HqTool for TaskTimeReportTool {
         "task_time_report"
     }
     fn description(&self) -> &str {
-        "Where the time went over the last N days: leased hours, completed tasks, mean cycle time and \
-         estimate accuracy per initiative, and leased hours per agent. A task with no recorded start \
-         is counted as unknown, never guessed. Time comes from work leases, so only tasks claimed \
-         with task_claim (or run by an HQ session) have any."
+        "Where the time went over the last N days: work hours, review waits and estimate accuracy per \
+         initiative, hours per agent, and `coverage`: how many completed tasks were timed at all. \
+         Time comes from task_claim or an HQ session; an agent's own `worked_minutes` is shown apart. \
+         Quote mean_worked_seconds as how long work takes; mean_cycle_seconds includes waiting."
     }
     fn parameters(&self) -> Value {
         json!({

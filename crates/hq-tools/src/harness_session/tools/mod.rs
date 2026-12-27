@@ -31,6 +31,7 @@ pub use inspect::{
 };
 pub use spawn::HarnessSessionSpawnTool;
 pub(super) use spawn::run_waiting_start;
+pub use spawn::start_unwatched;
 
 /// Most sessions one wait may cover.
 const MAX_FAN_IN: usize = 10;

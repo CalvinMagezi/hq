@@ -647,7 +647,8 @@ sends it back to the agent with the findings when that evidence is missing or sa
 | Finished a turn (`done`) | `in_progress` becomes `ready_for_review` | relay message, batched with other updates |
 | Exited while no other session of the task is running | `in_progress` becomes `blocked` | relay message sent as an interrupt |
 | Exited while another session of the task still runs | unchanged | relay message, batched |
-| Stopped by hand | unchanged | none |
+| Stopped while nothing else holds the task | `in_progress` becomes `blocked` (a follow-up on work already up for review goes back to `ready_for_review`) | none |
+| Stopped while another session holds the task, or closed by HQ after it finished | unchanged | none |
 
 Each event is recorded right after the registry claim that makes it happen once
 (`claim_state_alert`, or the running-to-exited update), and before the exit summary, so
