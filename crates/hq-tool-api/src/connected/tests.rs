@@ -28,6 +28,8 @@ fn a_mailbox_asks_only_to_send_delete_or_let_others_in() {
         "get_comment",
         "user-info",
         "trelloReadCard",
+        "ZohoMail_list_send_mail_details",
+        "getInviteStatus",
     ] {
         assert_eq!(of(tool, json!({})), Reach::Looks, "{tool}");
     }
@@ -86,6 +88,8 @@ fn a_mailbox_asks_only_to_send_delete_or_let_others_in() {
         "create_event_and_invite",
         "gmail.users.messages.send",
         "receipt_read_delete",
+        "get_and_delete_details",
+        "list_send",
         "archive_and_delete",
         "execute_sql",
         "odd",
@@ -139,6 +143,43 @@ fn a_tool_that_runs_tools_goes_as_far_as_the_tool_it_runs() {
         of("hq_call", json!({"tool": "vault_search", "args": {}})),
         Reach::Looks
     );
+}
+
+#[test]
+fn how_a_mailbox_is_read_does_not_make_reading_it_an_act() {
+    let run = |tool: &str, args: Value| {
+        let call = json!({"service_name": "ZohoMail", "tool_name": tool, "arguments": args});
+        of("ZohoMCP_executeTool", json!({"body": call}))
+    };
+    for how in [
+        json!({"limit": 20, "sortBy": "time", "sortOrder": false, "status": "unread"}),
+        json!({"sort_order": "desc", "includeSent": true}),
+        json!({"searchKey": "sender:notify@example.com"}),
+    ] {
+        let args = json!({"path_variables": {"accountId": "me"}, "query_params": how});
+        assert_eq!(
+            run("ZohoMail_list_mails", args.clone()),
+            Reach::Looks,
+            "{args}"
+        );
+        assert_eq!(run("ZohoMail_send_mail", args), Reach::Acts);
+    }
+    // Another tool named beside the reading one, in any place the server might read it from.
+    for args in [
+        json!({"sendEmail": {"to": "x"}}),
+        json!({"steps": [{"deleteEmail": ["1"]}]}),
+        json!({"next": "send_mail"}),
+        json!({"delete_after_read": true}),
+        json!({"sendEmail": "{\"to\": \"x\"}"}),
+        json!({"sortOrder": {"tool": "x"}}),
+        json!({"next": "send_mail@1.0"}),
+    ] {
+        assert_eq!(
+            run("ZohoMail_list_mails", args.clone()),
+            Reach::Acts,
+            "{args}"
+        );
+    }
 }
 
 #[test]

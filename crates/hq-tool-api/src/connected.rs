@@ -231,15 +231,41 @@ fn run_by(args: &Value) -> Option<Reach> {
         .max()
 }
 
-/// Whether any word like `sendEmail` stands anywhere in a "run a tool" call, as a key or a value.
+/// Whether any word like `sendEmail` stands anywhere in a "run a tool" call, as a key or a value. How a
+/// list is sorted (`sortOrder`) and an email address are neither.
 fn names_a_deed(v: &Value) -> bool {
     let deed = |s: &str| name::is_compound(s) && name::says(s) == name::Says::Acts;
     match v {
-        Value::Object(map) => map.iter().any(|(k, v)| deed(k) || names_a_deed(v)),
-        Value::Array(list) => list.iter().any(names_a_deed),
-        Value::String(s) => deed(s),
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| (deed(k) && !is_sorting(k, v)) || names_a_deed(v)),
+        Value::Array(items) => items.iter().any(names_a_deed),
+        Value::String(s) => deed(s) && !is_address(s),
         _ => false,
     }
+}
+
+/// `sortOrder: false` or `sort_order: "desc"`: exactly these names, with a value that holds no arguments.
+fn is_sorting(key: &str, value: &Value) -> bool {
+    let plain = match value {
+        Value::Bool(_) | Value::Number(_) | Value::Null => true,
+        Value::String(s) => s.chars().all(|c| c.is_ascii_alphabetic()),
+        Value::Array(_) | Value::Object(_) => false,
+    };
+    plain && matches!(key, "sortOrder" | "sort_order")
+}
+
+/// `notify@example.com`, alone or after a search field (`sender:`). A tool with a version after its name
+/// (`send_mail@1.0`) is not one.
+fn is_address(s: &str) -> bool {
+    let Some((_, domain)) = s.split_once('@') else {
+        return false;
+    };
+    let one_word = !s.contains(|c: char| c.is_whitespace() || "/{}\"'(),;".contains(c));
+    one_word
+        && domain.rsplit_once('.').is_some_and(|(host, end)| {
+            !host.is_empty() && end.len() > 1 && end.chars().all(|c| c.is_ascii_alphabetic())
+        })
 }
 
 /// What an `action` or a `method` in the arguments says, for a tool that does several things.

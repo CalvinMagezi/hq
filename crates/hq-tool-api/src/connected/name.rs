@@ -25,6 +25,8 @@ const LOOKS: &[&str] = &[
 ];
 /// Endings that say as much when the name has no verb: `user-info`.
 const LOOKS_AT: &[&str] = &["info", "status", "schema", "stats", "help"];
+/// What a look at a deed's own record ends with: `list_send_mail_details`.
+const RECORDS: &[&str] = &["details", "info", "status"];
 const TIDIES: &[&str] = &[
     "move",
     "mark",
@@ -411,8 +413,11 @@ pub(super) fn says(name: &str) -> Says {
     };
     // "search_and_send", "list_add_member", "draft_send": a deed later in the name counts.
     let joined = |j: usize| j > 0 && JOINS.contains(&rest[j - 1].as_str());
+    let of_a_record = first == Says::Looks
+        && matches!(words[at].as_str(), "get" | "list")
+        && rest.last().is_some_and(|w| RECORDS.contains(&w.as_str()));
     let deed_later = rest.iter().enumerate().any(|(j, w)| match verb(w) {
-        Some(Says::Acts) => true,
+        Some(Says::Acts) => !of_a_record || joined(j),
         Some(Says::Perhaps | Says::Runs) => joined(j),
         _ => false,
     });
