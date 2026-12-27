@@ -168,6 +168,9 @@ checkout() {
   [ -n "$REPO_URL" ] || die "run it from a checkout, or name the repository in HQ_BENCH_REPO"
   # Only the newest commit: the history is most of the download, and a slow link drops it halfway.
   [ -d "$SRC/.git" ] || git init --quiet "$SRC" || die "cannot make $SRC"
+  # A power cut in the middle of git leaves lock files that would stop every later run. The bench lock is
+  # ours by now, so nothing else is using them.
+  rm -f "$SRC/.git/index.lock" "$SRC/.git/shallow.lock" "$SRC/.git/config.lock" "$SRC/.git/HEAD.lock"
   git -C "$SRC" remote remove origin 2>/dev/null
   git -C "$SRC" remote add origin "$REPO_URL"
   local try
@@ -439,7 +442,8 @@ main() {
   mkdir -p "$BENCH" "$TOOLS" || die "cannot make $BENCH"
   # One run at a time: two would fight over the build folder and the phone.
   if ! mkdir "$BENCH/lock" 2>/dev/null; then
-    kill -0 "$(cat "$BENCH/lock/pid" 2>/dev/null)" 2>/dev/null && die "a run is already going"
+    # By name, not only by number: after a restart the old number can belong to any program.
+    has 'device-bench' ps -p "$(cat "$BENCH/lock/pid" 2>/dev/null)" -o command= && die "a run is already going"
   fi
   echo $$ >"$BENCH/lock/pid"
   trap cleanup EXIT
