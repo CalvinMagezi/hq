@@ -793,7 +793,7 @@ mod tests {
         let read = hq_mcp::gateway::spark_readonly_allowlist();
         let result = initialize_result(Some(&registry), Some(read), &Reach::default(), &json!({}));
         let text = result["instructions"].as_str().unwrap();
-        assert!(text.starts_with("Start with `"), "{text}");
+        assert!(text.starts_with("Start with `brief`."), "{text}");
         assert!(text.contains("Then `vault_changes`. Read sections, not whole notes."));
     }
 

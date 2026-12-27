@@ -38,5 +38,6 @@ It is not saved and is not part of the note's `content_hash`.
 
 ## Who has it
 
-HQ's own chat and full-access connections. Limited keys are not given `brief` or `brief_check`
-until the owner asks for it.
+HQ's own chat, full-access connections and the limited keys that read notes (read, hand-off, notes
+and agent), as the owner chose on 27 December 2026. A read-only connection is told on connect to
+start with `brief`.
