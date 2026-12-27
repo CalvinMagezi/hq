@@ -79,6 +79,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         "lockdown" => lockdown(&dir, arg.as_deref()),
         "unlock" => unlock(&dir),
         "screen-password" => screen_password(&dir, arg.as_deref()),
+        "windows-screen" => super::host_windows_screen::run(arg.as_deref()),
         "phone-pin" => phone_pin(arg.as_deref()),
         "report" => report(dir_arg),
         "policy-check" => policy_check(arg.as_deref()),
@@ -253,6 +254,8 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     }
     // A Mac that can be unlocked from afar has to be awake to be reached.
     hq_host::hold_screen_reachable();
+    // On a Windows PC (WSL2) the desktop is reached through a program on the Windows side.
+    hq_host::serve_windows_link(super::host_windows_screen::link_file());
     let gate_config = plan_gate()?;
     refresh_chrome_extension();
     let mut server = match &inherited {

@@ -70,11 +70,18 @@ jobs:
           HQ_GIT_SHA: ${{ env.SRC_SHA }}
         run: cargo build -p hq-cli --release --locked
 
+      # The screen program for a PC whose HQ runs in WSL2; install.ps1 -Screen installs it.
+      - name: Build hq-screen.exe
+        shell: pwsh
+        run: cargo build -p hq-screen --release --locked
+
       - name: Check there is no Visual C++ runtime dependency
         shell: pwsh
         run: |
-          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target\release\hq.exe"))
-          if ($text -match '(VCRUNTIME140|MSVCP140|CONCRT140)') { throw 'hq.exe imports the Visual C++ runtime DLLs' }
+          foreach ($exe in 'hq.exe', 'hq-screen.exe') {
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target\release\$exe"))
+            if ($text -match '(VCRUNTIME140|MSVCP140|CONCRT140)') { throw "$exe imports the Visual C++ runtime DLLs" }
+          }
 
       - name: Package
         id: pkg
@@ -86,6 +93,7 @@ jobs:
           $dir = "dist\$name"
           New-Item -ItemType Directory -Force "$dir\web" | Out-Null
           Copy-Item target\release\hq.exe "$dir\hq.exe"
+          Copy-Item target\release\hq-screen.exe "$dir\hq-screen.exe"
           Copy-Item -Recurse apps\hq-web\dist\client\* "$dir\web\"
           @"
           HQ Lite for Windows (portable, no installer, no administrator rights needed).
@@ -93,6 +101,9 @@ jobs:
           Run:      .\hq.exe web          (opens the web app on this machine)
           Tasks:    .\hq.exe task list
           Editors:  .\hq.exe mcp install
+
+          hq-screen.exe is only for a PC whose HQ runs in WSL2: it lets that HQ see and control
+          this screen. install.ps1 -Screen sets it up (docs/SCREEN_CONTROL.md).
 
           This build is signed with the HQ release key (minisign), not with a Windows code-signing
           certificate. install.ps1 checks the signature for you; by hand, check the zip against
