@@ -19,6 +19,10 @@ pub const END_EXPIRED: &str = "expired";
 pub const END_SUPERSEDED: &str = "superseded";
 pub const END_SESSION_ENDED: &str = "session_ended";
 
+/// The `harness` of a row an agent filled in after the fact with its own figure. It is not
+/// measured, so it never counts as leased time.
+pub const REPORTED_HARNESS: &str = "self-reported";
+
 /// Longest label (actor, harness, host, cwd, branch, session ref) kept.
 const MAX_LABEL_CHARS: usize = 120;
 /// Longest release summary kept on the task thread.
@@ -180,6 +184,15 @@ pub(super) fn is_invisible(c: char) -> bool {
             | '\u{FFA0}'
             | '\u{E0000}'..='\u{E007F}'
     )
+}
+
+/// A claimer's harness label, never the one that marks a row as not measured.
+fn measured_harness(harness: &str) -> String {
+    let harness = clean_label(harness);
+    match harness == REPORTED_HARNESS {
+        true => String::new(),
+        false => harness,
+    }
 }
 
 /// Names a claimer may not take, because HQ writes under them: spawned sessions
@@ -591,7 +604,7 @@ pub fn claim(
                 id,
                 task.id,
                 actor,
-                clean_label(who.harness),
+                measured_harness(who.harness),
                 clean_label(who.external_session_ref),
                 clean_label(who.host),
                 clean_label(who.cwd),
@@ -912,6 +925,56 @@ pub fn open_for_session(
     surface(conn, task_id)?;
     changed_outside_tx(conn);
     Ok(id)
+}
+
+/// Whether someone other than the session `harness_session_id` holds an open lease on the task.
+pub fn held_by_other(conn: &Connection, task_id: &str, harness_session_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM task_work_sessions WHERE task_id = ?1 AND ended_at IS NULL \
+           AND harness_session_id IS NOT ?2)",
+        params![task_id, harness_session_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Records `actor`'s own figure for work it did on a task without holding a lease, replacing any
+/// figure it gave before. `false` when a lease already measured time on the task, which wins.
+pub fn record_reported(
+    conn: &Connection,
+    task_id: &str,
+    actor: &str,
+    minutes: i64,
+) -> Result<bool> {
+    let actor = clean_label(actor);
+    let measured: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM task_work_sessions WHERE task_id = ?1 AND harness <> ?2 \
+           AND COALESCE(ended_at, datetime('now')) > started_at)",
+        params![task_id, REPORTED_HARNESS],
+        |r| r.get(0),
+    )?;
+    if measured {
+        return Ok(false);
+    }
+    conn.execute(
+        "DELETE FROM task_work_sessions WHERE task_id = ?1 AND actor = ?2 AND harness = ?3",
+        params![task_id, actor, REPORTED_HARNESS],
+    )?;
+    conn.execute(
+        "INSERT INTO task_work_sessions \
+         (id, task_id, actor, harness, token_hash, started_at, last_heartbeat_at, ended_at, end_reason) \
+         VALUES (?1, ?2, ?3, ?4, ?5, datetime('now', ?6), datetime('now'), datetime('now'), ?7)",
+        params![
+            format!("ws-{}", uuid::Uuid::new_v4().simple()),
+            task_id,
+            actor,
+            REPORTED_HARNESS,
+            hash_token(&new_token()),
+            format!("-{minutes} minutes"),
+            END_RELEASED
+        ],
+    )?;
+    changed_outside_tx(conn);
+    Ok(true)
 }
 
 /// Ends every open lease of a spawned session. Returns how many it ended.

@@ -1,7 +1,8 @@
-//! Time on a task, from three separate sources: leased active time (the union of
-//! work lease intervals), wall-clock time in each status (from the event log) and
-//! the estimate. Anything that cannot be known is `None`, never guessed: a task
-//! that predates the full event log has no status durations.
+//! Time on a task, from separate sources kept apart: leased active time (the union of
+//! work lease intervals), an agent's own figure for work it did without a lease,
+//! wall-clock time in each status (from the event log) and the estimate. Anything
+//! that cannot be known is `None`, never guessed: a task that predates the full
+//! event log has no status durations.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -17,6 +18,8 @@ pub struct TimeSummary {
     /// counted once. A live external lease counts up to its last heartbeat.
     pub leased_seconds: i64,
     pub lease_count: i64,
+    /// What agents said they spent on work no lease measured. Never part of `leased_seconds`.
+    pub reported_seconds: i64,
     /// A lease is open now.
     pub live: bool,
     /// Created to first in_progress. `None` when the task was never started or
@@ -122,11 +125,11 @@ fn lease_intervals(conn: &Connection, task_id: &str) -> Result<(Vec<(i64, i64)>,
                 {EPOCH}COALESCE(ended_at, CASE WHEN harness_session_id IS NULL \
                     THEN last_heartbeat_at ELSE datetime('now') END)) AS INTEGER), \
                 ended_at IS NULL \
-         FROM task_work_sessions WHERE task_id = ?1"
+         FROM task_work_sessions WHERE task_id = ?1 AND harness <> ?2"
     ))?;
     let mut live = false;
     let mut out = Vec::new();
-    for row in stmt.query_map(params![task_id], |r| {
+    for row in stmt.query_map(params![task_id, REPORTED_HARNESS], |r| {
         Ok((
             r.get::<_, Option<i64>>(0)?,
             r.get::<_, Option<i64>>(1)?,
@@ -167,10 +170,11 @@ fn leases_for<'a>(
         "SELECT task_id, {EPOCH}started_at) AS INTEGER), \
                 {EPOCH}COALESCE(ended_at, CASE WHEN harness_session_id IS NULL \
                     THEN last_heartbeat_at ELSE datetime('now') END)) AS INTEGER) \
-         FROM task_work_sessions WHERE task_id IN (SELECT value FROM json_each(?1))"
+         FROM task_work_sessions WHERE task_id IN (SELECT value FROM json_each(?1)) \
+           AND harness <> ?2"
     ))?;
     let mut out: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
-    for row in stmt.query_map(params![ids], |r| {
+    for row in stmt.query_map(params![ids, REPORTED_HARNESS], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, Option<i64>>(1)?,
@@ -184,6 +188,19 @@ fn leases_for<'a>(
         }
     }
     Ok(out)
+}
+
+/// Seconds agents reported for a task, counting only those filed since `since` when given.
+fn reported_seconds(conn: &Connection, task_id: &str, since: Option<&str>) -> Result<i64> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT COALESCE(SUM({EPOCH}ended_at) AS INTEGER) - {EPOCH}started_at) AS INTEGER)), 0) \
+             FROM task_work_sessions WHERE task_id = ?1 AND harness = ?2 \
+               AND (?3 IS NULL OR ended_at >= ?3)"
+        ),
+        params![task_id, REPORTED_HARNESS, since],
+        |r| r.get(0),
+    )?)
 }
 
 /// The task's logged moves, or `None` when one has a timestamp that cannot be read.
@@ -236,6 +253,13 @@ pub fn leased_seconds(conn: &Connection, task_id: &str) -> Result<i64> {
     Ok(union_seconds(&mut intervals))
 }
 
+/// Whether nothing says how long the task took: no lease open, none that lasted any time, and no
+/// figure from an agent.
+pub fn is_untimed(conn: &Connection, task_id: &str) -> Result<bool> {
+    let (mut intervals, live) = lease_intervals(conn, task_id)?;
+    Ok(!live && union_seconds(&mut intervals) == 0 && reported_seconds(conn, task_id, None)? == 0)
+}
+
 /// Everything known about the time spent on `id_or_display_id`. Leases that went
 /// silent past `ttl_secs` are closed first, so `live` and the totals never include
 /// a session that is already gone.
@@ -284,6 +308,7 @@ pub fn time_summary(
         estimate_minutes: task.estimate_minutes,
         leased_seconds,
         lease_count,
+        reported_seconds: reported_seconds(conn, &task.id, None)?,
         live,
         time_to_start_seconds: started.map(|s| (s - created).max(0)),
         cycle_seconds,
@@ -310,6 +335,26 @@ pub struct InitiativeTime {
     pub mean_actual_over_estimate: Option<f64>,
     /// Tasks in the initiative with no recorded start, counted but never guessed.
     pub unknown_tasks: i64,
+    /// Completed tasks with no leased time and no figure from an agent.
+    pub untimed_completed: i64,
+    /// What agents said they spent, filed in the window. Never part of `leased_seconds`.
+    pub reported_seconds: i64,
+    /// Mean leased time of the completed tasks that have any: work, without the waiting.
+    pub mean_worked_seconds: Option<i64>,
+    /// Mean time completed tasks sat in `ready_for_review`, where the event log covers them.
+    pub mean_review_wait_seconds: Option<i64>,
+}
+
+/// How much of the completed work in the window was timed at all.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TimeCoverage {
+    pub completed: i64,
+    /// Measured by a work lease.
+    pub measured: i64,
+    /// Not measured, but an agent said how long it took.
+    pub reported_only: i64,
+    /// Neither: how long these took is not known.
+    pub untimed: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -322,6 +367,7 @@ pub struct ActorTime {
 #[derive(Debug, Clone, Serialize)]
 pub struct TimeReport {
     pub since: String,
+    pub coverage: TimeCoverage,
     pub initiatives: Vec<InitiativeTime>,
     pub actors: Vec<ActorTime>,
 }
@@ -333,6 +379,27 @@ struct ReportTask {
     estimate: Option<i64>,
     cycle: Option<i64>,
     done: bool,
+}
+
+fn mean(values: &[i64]) -> Option<i64> {
+    (!values.is_empty()).then(|| values.iter().sum::<i64>() / values.len() as i64)
+}
+
+/// Seconds a completed task spent waiting for review. `None` when the log does not cover it.
+fn review_wait_seconds(conn: &Connection, task_id: &str) -> Result<Option<i64>> {
+    let created = epoch(
+        conn,
+        &format!("SELECT {EPOCH}created_at) AS INTEGER) FROM tasks WHERE id = ?1"),
+        task_id,
+    )?;
+    let (Some(created), Some(moves)) = (created, moves(conn, task_id)?) else {
+        return Ok(None);
+    };
+    // A completed task's time in `complete` is not counted, so `now` only has to be later.
+    Ok(
+        status_durations(created, &moves, i64::MAX / 2, STATUS_COMPLETE)
+            .map(|d| d.get(STATUS_READY_FOR_REVIEW).copied().unwrap_or(0)),
+    )
 }
 
 /// Time since `since_days` ago, by initiative and by actor. Leases are counted
@@ -394,6 +461,9 @@ pub fn time_report(conn: &Connection, since_days: i64, ttl_secs: i64) -> Result<
     // Every lease of every task in the report, read in one query and grouped here, instead of one
     // query per task.
     let mut leases_by_task = leases_for(conn, by_task.keys())?;
+    let mut coverage = TimeCoverage::default();
+    let mut worked: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut waits: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     for (task, row) in &by_task {
         let ReportTask {
             initiative_id: init,
@@ -404,9 +474,10 @@ pub fn time_report(conn: &Connection, since_days: i64, ttl_secs: i64) -> Result<
         } = row;
         // Only the part of each lease inside the window counts, so an old lease on a
         // task worked again this week adds nothing from last year.
-        let mut intervals: Vec<(i64, i64)> = leases_by_task
-            .remove(task)
-            .unwrap_or_default()
+        let all = leases_by_task.remove(task).unwrap_or_default();
+        // A finished task's own time is all of it, however long ago some of it was.
+        let whole = union_seconds(&mut all.clone());
+        let mut intervals: Vec<(i64, i64)> = all
             .into_iter()
             .map(|(s, e)| (s.max(since_epoch), e))
             .collect();
@@ -423,13 +494,31 @@ pub fn time_report(conn: &Connection, since_days: i64, ttl_secs: i64) -> Result<
                 estimated_completed: 0,
                 mean_actual_over_estimate: None,
                 unknown_tasks: 0,
+                untimed_completed: 0,
+                reported_seconds: 0,
+                mean_worked_seconds: None,
+                mean_review_wait_seconds: None,
             });
+        entry.reported_seconds += reported_seconds(conn, task, Some(&since))?;
         entry.leased_seconds += leased;
         if leased > 0 {
             entry.tasks_worked += 1;
         }
         if *done {
             entry.tasks_completed += 1;
+            coverage.completed += 1;
+            if whole > 0 {
+                coverage.measured += 1;
+                worked.entry(init.clone()).or_default().push(whole);
+            } else if reported_seconds(conn, task, None)? > 0 {
+                coverage.reported_only += 1;
+            } else {
+                coverage.untimed += 1;
+                entry.untimed_completed += 1;
+            }
+            if let Some(wait) = review_wait_seconds(conn, task)? {
+                waits.entry(init.clone()).or_default().push(wait);
+            }
             match cycle {
                 Some(c) => cycles.entry(init.clone()).or_default().push(*c),
                 None => entry.unknown_tasks += 1,
@@ -444,10 +533,9 @@ pub fn time_report(conn: &Connection, since_days: i64, ttl_secs: i64) -> Result<
         }
     }
     for (init, entry) in initiatives.iter_mut() {
-        entry.mean_cycle_seconds = cycles
-            .get(init)
-            .filter(|v| !v.is_empty())
-            .map(|v| v.iter().sum::<i64>() / v.len() as i64);
+        entry.mean_cycle_seconds = cycles.get(init).and_then(|v| mean(v));
+        entry.mean_worked_seconds = worked.get(init).and_then(|v| mean(v));
+        entry.mean_review_wait_seconds = waits.get(init).and_then(|v| mean(v));
         entry.mean_actual_over_estimate = ratios
             .get(init)
             .filter(|v| !v.is_empty())
@@ -457,12 +545,12 @@ pub fn time_report(conn: &Connection, since_days: i64, ttl_secs: i64) -> Result<
         "SELECT actor, {EPOCH}started_at) AS INTEGER), \
                 {EPOCH}COALESCE(ended_at, CASE WHEN harness_session_id IS NULL \
                     THEN last_heartbeat_at ELSE datetime('now') END)) AS INTEGER) \
-         FROM task_work_sessions WHERE ended_at IS NULL OR ended_at >= ?1"
+         FROM task_work_sessions WHERE (ended_at IS NULL OR ended_at >= ?1) AND harness <> ?2"
     ))?;
     // Per actor the union of everything inside the window, so two sessions of one
     // agent working at once are one agent's time, not two.
     let mut per_actor: BTreeMap<String, (Vec<(i64, i64)>, i64)> = BTreeMap::new();
-    for row in stmt.query_map(params![since], |r| {
+    for row in stmt.query_map(params![since, REPORTED_HARNESS], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, Option<i64>>(1)?,
@@ -497,6 +585,7 @@ pub fn time_report(conn: &Connection, since_days: i64, ttl_secs: i64) -> Result<
     });
     Ok(TimeReport {
         since,
+        coverage,
         initiatives,
         actors,
     })
