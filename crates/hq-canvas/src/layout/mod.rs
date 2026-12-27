@@ -223,8 +223,14 @@ pub(crate) fn layout(canvas: &Canvas, assets: &dyn Assets) -> Result<Layout, Can
     for el in &root.children {
         let spec = board_spec(el, &mut findings);
         let theme = board_theme(root, el, &mut findings);
-        let mut scene = Scene::default();
-        let (w, h, bg) = board(el, &spec, &theme, assets, &mut scene, &mut findings)?;
+        let Drawn {
+            w,
+            h,
+            bg,
+            scene,
+            findings: found,
+        } = best(el, &spec, &theme, assets)?;
+        findings.extend(found);
         let placed_by_hand = el.number("x").is_some() || el.number("y").is_some();
         let (x, y) = if el.kind == Kind::Board && placed_by_hand {
             (el.number("x").unwrap_or(0.0), el.number("y").unwrap_or(0.0))
@@ -261,20 +267,73 @@ pub(crate) fn layout(canvas: &Canvas, assets: &dyn Assets) -> Result<Layout, Can
     })
 }
 
-/// Lays out one board and paints it. Returns its size and background.
+/// One board laid out and painted.
+struct Drawn {
+    w: f32,
+    h: f32,
+    bg: Rgba,
+    scene: Scene,
+    findings: Vec<Finding>,
+}
+
+/// How much larger than written a slide is set, largest first. A slide with room to spare would
+/// otherwise carry words as small as a screen's, which nobody reads from across a table.
+const SLIDE_ZOOM: [f32; 3] = [1.5, 1.3, 1.15];
+/// The width a board with no size of its own wraps its rows to, so a phone can read it.
+const WRAPPED: f32 = 640.0;
+
+fn wraps(el: &Element) -> bool {
+    (el.kind == Kind::Row && el.flag("wrap")) || el.children.iter().any(wraps)
+}
+
+/// The board at its best: a sparse slide set larger, a wrapping board no wider than a phone
+/// reads. A change of size is kept only when it costs nothing, so nothing that fitted stops
+/// fitting.
+fn best(
+    el: &Element,
+    spec: &BoardSpec,
+    theme: &Theme,
+    assets: &dyn Assets,
+) -> Result<Drawn, CanvasError> {
+    let plain = board(el, spec, theme, assets, spec.w, 1.0)?;
+    let costs_nothing = |other: &Drawn| other.findings.iter().all(|f| plain.findings.contains(f));
+    let slide = el.kind == Kind::Board
+        && el.attr("size") == Some("slide")
+        && el.attr("w").is_none()
+        && el.attr("h").is_none();
+    if slide {
+        for zoom in SLIDE_ZOOM {
+            let larger = board(el, spec, theme, assets, spec.w, zoom)?;
+            if costs_nothing(&larger) {
+                return Ok(larger);
+            }
+        }
+    } else if spec.w.is_none() && !spec.hugs_diagrams && plain.w > WRAPPED && wraps(el) {
+        let narrow = board(el, spec, theme, assets, Some(WRAPPED), 1.0)?;
+        if costs_nothing(&narrow) {
+            return Ok(narrow);
+        }
+    }
+    Ok(plain)
+}
+
+/// Lays out one board `width` wide and paints it, with everything set `zoom` times larger.
 fn board(
     el: &Element,
     spec: &BoardSpec,
     theme: &Theme,
     assets: &dyn Assets,
-    scene: &mut Scene,
-    findings: &mut Vec<Finding>,
-) -> Result<(f32, f32, Rgba), CanvasError> {
+    width: Option<f32>,
+    zoom: f32,
+) -> Result<Drawn, CanvasError> {
+    let mut drawn_scene = Scene::default();
+    let mut found = Vec::new();
+    let (scene, findings) = (&mut drawn_scene, &mut found);
     let sideways = spec.w.zip(spec.h).is_some_and(|(w, h)| w >= h * 1.4);
     let mut cx = crate::widgets::Cx {
         theme,
         assets,
-        findings,
+        findings: &mut *findings,
         color: theme.text,
         align: Align::Start,
         sideways,
@@ -283,9 +342,12 @@ fn board(
     if diagrams_only(el) {
         frame_diagrams(&mut block, spec.hugs_diagrams);
     }
-    let solved = Solved::new(block, spec.w, spec.h)?;
+    let solved = Solved::new(block, width.map(|w| w / zoom), spec.h.map(|h| h / zoom))?;
     let (w, h) = solved.size();
     let (w, h) = (w.min(MAX_SIDE), h.min(MAX_SIDE));
+    if zoom != 1.0 {
+        scene.shapes.push(Shape::Shift(0.0, 0.0, zoom));
+    }
     scene.shapes.push(Shape::Rect(
         Rect {
             x: 0.0,
@@ -300,21 +362,28 @@ fn board(
     ));
     let mut painter = Painter {
         tree: &solved.tree,
-        scene,
-        findings,
+        scene: &mut *scene,
+        findings: &mut *findings,
         seen: Vec::new(),
     };
     painter.paint(solved.root, (0.0, 0.0), bg, None, 0)?;
     let seen = painter.seen;
     let touch = el.kind == Kind::Board && w <= 900.0 && h >= 600.0;
     lint::boxes(&seen, &el.id, (w, h), touch, findings);
+    if zoom != 1.0 {
+        scene.shapes.push(Shape::EndShift);
+        for p in &mut scene.placed {
+            (p.x, p.y, p.w, p.h) = (p.x * zoom, p.y * zoom, p.w * zoom, p.h * zoom);
+        }
+    }
+    let (w, h) = (width.unwrap_or(w * zoom), spec.h.unwrap_or(h * zoom));
     let size = el.attr("size").unwrap_or("");
     let close_up = matches!(size, "desktop" | "tablet" | "a4") && !spec.hugs_diagrams;
     let page = lint::Page {
         on_phone: !close_up,
         sideways,
         filled: el.kind == Kind::Board
-            && spec.w.is_some()
+            && width.is_some()
             && spec.h.is_some()
             && !matches!(size, "" | "phone" | "small-phone" | "tablet" | "a4"),
     };
@@ -322,7 +391,13 @@ fn board(
     if seen.is_empty() {
         findings.push(Finding::new(&el.id, "the board is empty"));
     }
-    Ok((w, h, bg))
+    Ok(Drawn {
+        w,
+        h,
+        bg,
+        scene: drawn_scene,
+        findings: found,
+    })
 }
 
 /// Draws a diagram that fits itself. In a frame of a fixed shape it is enlarged to fill, as the

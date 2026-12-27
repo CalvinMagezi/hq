@@ -1394,6 +1394,32 @@ async fn a_second_run_on_the_same_connection_cannot_change_a_held_task() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn a_claim_can_ask_for_quiet_time_on_claim_and_on_heartbeat() {
+    let fx = ScopeFixture::new();
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "sand the gate"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+
+    let claimed = fx
+        .tool("task_claim")
+        .execute(json!({"task_id": id, "actor": "run", "quiet_minutes": 180}))
+        .await
+        .unwrap();
+    assert_eq!(claimed["ttl_secs"], 180 * 60, "{claimed}");
+    assert!(claimed["quiet_until"].is_string(), "{claimed}");
+
+    let beat = fx
+        .tool("task_heartbeat")
+        .execute(json!({"lease": claimed["lease"], "quiet_minutes": 9999}))
+        .await
+        .unwrap();
+    assert_eq!(beat["ttl_secs"], 240 * 60, "{beat}");
+}
+
 /// A key HQ can name is the author of what it writes, whatever name it types: create, claim and
 /// comment all record the proved actor. A call with no proved actor (HQ's own chat) still writes
 /// under the name it gave.

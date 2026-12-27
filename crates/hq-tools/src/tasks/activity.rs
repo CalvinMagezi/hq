@@ -215,6 +215,7 @@ fn lease_json(l: &t::WorkSession) -> Value {
         "harness_session": l.harness_session_id,
         "started_at": l.started_at,
         "last_heartbeat_at": l.last_heartbeat_at,
+        "quiet_until": l.quiet_until,
         "ended_at": l.ended_at,
         "end_reason": l.end_reason,
         "live": l.ended_at.is_none(),

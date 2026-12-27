@@ -504,6 +504,9 @@ mod overview;
 mod overview_tests;
 mod pickup;
 mod queue;
+mod quiet;
+#[cfg(test)]
+mod quiet_tests;
 mod refs;
 mod related;
 mod reverify;
@@ -563,6 +566,7 @@ pub use origin::{is_origin_tainted, mark_origin_tainted, names_origin_tainted};
 pub use overview::{INITIATIVE_AGE_COLUMNS, initiative_ages, overview};
 pub use pickup::*;
 pub use queue::*;
+pub use quiet::*;
 pub use refs::*;
 pub use related::*;
 pub use reverify::*;

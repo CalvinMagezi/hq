@@ -37,7 +37,7 @@ fn lay(vault: &Path, markup: &str) -> Result<Layout> {
 }
 
 /// What a write answers with: the boards, what is wrong on them and the note's new version.
-fn report(vault: &Path, rel: &str, laid: &Layout) -> Value {
+fn report(vault: &Path, rel: &str, laid: &Layout, mut left_out: Vec<String>) -> Value {
     let boards: Vec<Value> = laid
         .boards
         .iter()
@@ -51,10 +51,15 @@ fn report(vault: &Path, rel: &str, laid: &Layout) -> Value {
         "boards": boards,
         "findings": look::findings(laid),
     });
-    out["next"] = json!(if laid.findings.is_empty() {
+    let clean = laid.findings.is_empty() && left_out.is_empty();
+    if !left_out.is_empty() {
+        left_out.truncate(MAX_FINDINGS);
+        out["left_out"] = json!(left_out);
+    }
+    out["next"] = json!(if clean {
         "Look at it with canvas_look before you say it is ready."
     } else {
-        "Fix the findings with action edit, then look with canvas_look."
+        "Fix what is listed with action edit, then look with canvas_look."
     });
     out
 }
@@ -114,7 +119,8 @@ pub(crate) fn told(rel: &str) {
 }
 
 fn draw(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> {
-    let markup = hq_canvas::pin(text(args, "markup")?)?;
+    let tidied = hq_canvas::tidy(text(args, "markup")?)?;
+    let markup = hq_canvas::pin(&tidied.markup)?;
     let laid = lay(vault, &markup)?;
     let title = args
         .get("title")
@@ -168,7 +174,7 @@ fn draw(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
         }
     }
     told(&rel);
-    Ok(report(vault, &rel, &laid))
+    Ok(report(vault, &rel, &laid, tidied.left_out))
 }
 
 fn change(value: &Value) -> Result<Edit> {
@@ -235,18 +241,20 @@ fn edit(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
         .map(change)
         .collect::<Result<Vec<_>>>()?;
     let mut laid = None;
+    let mut left_out = Vec::new();
     locked(seam, &rel, args, &mut || {
         let before = std::fs::read_to_string(vault.join(&rel))
             .with_context(|| format!("note not found in the vault: {rel}"))?;
         unchanged(vault, &rel, args, false)?;
-        let markup = hq_canvas::apply(note::markup(&before, &rel)?, &changes)?;
+        let (markup, dropped) = hq_canvas::apply_noted(note::markup(&before, &rel)?, &changes)?;
+        left_out = dropped;
         let markup = hq_canvas::pin(&markup)?;
         laid = Some(lay(vault, &markup)?);
         save(vault, &rel, &note::with_markup(&before, &markup))
     })?;
     told(&rel);
     let laid = laid.context("the edit produced no result")?;
-    Ok(report(vault, &rel, &laid))
+    Ok(report(vault, &rel, &laid, left_out))
 }
 
 /// The boards an export asks for: `None` is the whole canvas in one picture.

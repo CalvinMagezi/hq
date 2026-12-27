@@ -1,5 +1,5 @@
 import { parseSqliteUtc } from '~/lib/tasksApi'
-import { relTime } from '~/lib/time'
+import { clockTime, relTime } from '~/lib/time'
 import { t, type StringKey } from '~/strings'
 import type {
   ActivityGap,
@@ -21,6 +21,14 @@ export function ageLabel(text: string | null | undefined, nowMs: number = Date.n
   const then = parseStamp(text).getTime()
   if (Number.isNaN(then)) return t('time_unknown')
   return relTime(then, nowMs)
+}
+
+/** For a holder that asked for quiet time: until when, or that the time has passed. Empty otherwise. */
+export function quietLabel(until: string | null | undefined, nowMs: number = Date.now()): string {
+  if (!until) return ''
+  const then = parseStamp(until)
+  if (Number.isNaN(then.getTime())) return ''
+  return then.getTime() > nowMs ? t('act_holder_quiet_until', { time: clockTime(then) }) : t('act_holder_gone_quiet')
 }
 
 export interface Badge {
