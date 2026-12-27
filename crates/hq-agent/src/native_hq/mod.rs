@@ -305,6 +305,7 @@ fn native_builder(
     base_builder = base_builder
         .unattended(hooks.unattended)
         .resumed_by_answer(hooks.resumed_by_answer)
+        .hq_prompted(hooks.prompt_by_hq)
         .resume_allows(hooks.resume_allowed_tools.clone())
         .ask_turn(hooks.ask_turn);
     if let Some(event) = hooks.internal_repo_event.clone() {

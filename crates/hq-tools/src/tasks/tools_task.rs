@@ -12,7 +12,7 @@ use super::json::*;
 use super::placement::*;
 use super::tools_lease::{ActorHints, add_warning, lease_policy, with_onboarding};
 use super::tools_links::{advice_for_new_task, check_links, link_requests};
-use hq_core::config::TasksConfig;
+use hq_core::config::{LeaseMode, TasksConfig};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::{arg_str, generate_id};
 
@@ -744,8 +744,13 @@ impl HqTool for TaskUpdateTool {
                 }
                 require_block_reason(&patch, &previous)?;
                 let started = entering_in_progress && previous.status != t::STATUS_IN_PROGRESS;
+                let mode = if super::tools_lease::must_claim(&scope_args) {
+                    settings.require_lease
+                } else {
+                    LeaseMode::Off
+                };
                 let lease_warning = lease_policy(
-                    settings.require_lease,
+                    mode,
                     started,
                     actor.holds(&previous.id),
                     &previous.display_id,

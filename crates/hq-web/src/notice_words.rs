@@ -86,7 +86,7 @@ fn tool_label(tool: &str) -> &'static str {
         "watch_create" => "Start a recurring watch",
         "routine" => "Set up a routine",
         "watcher" => "Set up a watch",
-        "task_lifecycle_set" => "Change how tasks get closed",
+        "task_lifecycle_set" => "Change how tasks are claimed and closed",
         "model_switch" => "Change the model",
         "config_edit" => "Change a setting",
         "remote_mcp_add" => "Connect a tool server",

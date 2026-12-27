@@ -16,14 +16,14 @@ pub const MIN_AUTO_ARCHIVE_DAYS: u32 = 7;
 /// The oldest age the sweep accepts, ten years, which is also the most the database allows.
 pub const MAX_AUTO_ARCHIVE_DAYS: u32 = 3650;
 
-/// Whether an agent must hold a work lease to start a task.
+/// Whether an agent must hold a work lease to start a task. Never applies to the owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LeaseMode {
-    /// Nothing is checked. The default, so a fresh install needs no setup.
-    #[default]
+    /// Nothing is checked.
     Off,
-    /// Starting a task without a lease succeeds and the reply carries a warning.
+    /// Starting a task without a lease succeeds and the reply carries a warning. The default.
+    #[default]
     Warn,
     /// Starting a task without a lease is refused with how to claim one.
     Enforce,
@@ -397,7 +397,7 @@ mod tests {
     #[test]
     fn defaults_ask_for_nothing() {
         let cfg: TasksConfig = serde_yaml::from_str("{}").unwrap();
-        assert_eq!(cfg.require_lease, LeaseMode::Off);
+        assert_eq!(cfg.require_lease, LeaseMode::Warn);
         assert_eq!(cfg.lease_ttl_secs, DEFAULT_LEASE_TTL_SECS);
         assert_eq!(cfg.stale_hours(), DEFAULT_STALE_AFTER_HOURS);
     }

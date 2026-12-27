@@ -104,6 +104,9 @@ fn part(text: &str) -> String {
 pub const SESSION_ARG: &str = "_hq_agent_session";
 pub const CLIENT_ARG: &str = "_hq_client";
 pub const TRACE_ARG: &str = "_hq_trace_id";
+/// Set by the MCP gateway on every call: it came over a connection, not from the owner's own
+/// screens or chat. A caller's own copy is dropped first.
+pub const MCP_ARG: &str = "_hq_mcp";
 
 /// Where a client puts the handle HQ issued it, in a call's `_meta`, and where HQ hands one back.
 pub const SESSION_META_KEY: &str = "hq/agentSession";

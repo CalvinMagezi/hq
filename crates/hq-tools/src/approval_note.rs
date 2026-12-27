@@ -439,7 +439,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         "skill_manage" => "change one of its skills",
         "slash_command_manage" => "change one of its commands",
         "watch_create" => "start a recurring watch",
-        "task_lifecycle_set" => "change how tasks get closed",
+        "task_lifecycle_set" => "change how tasks are claimed and closed",
         "model_switch" => "change the model",
         crate::config_edit::CONFIG_TOOL => "change a setting",
         crate::config_edit::MCP_ADD_TOOL => "connect a tool server",
