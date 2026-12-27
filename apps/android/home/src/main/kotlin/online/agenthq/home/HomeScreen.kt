@@ -101,7 +101,7 @@ internal fun HomeScreen(
                         snapshot?.layout?.reduceMotion == true, actions.rankedApps, closeDrawer, actions::launch,
                     )
                 } else {
-                    HomePages(snapshot, feed, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
+                    HomePages(snapshot, repository.early, feed, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
                 }
             }
             DraggedHomeIcon(arrangement)

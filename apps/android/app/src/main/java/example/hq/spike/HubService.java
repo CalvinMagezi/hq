@@ -318,7 +318,7 @@ public class HubService extends Service {
 
     private android.content.BroadcastReceiver lockReceiver;
 
-    /** The phone locking and unlocking reach only a receiver registered while the service runs. */
+    /** The screen coming on and the phone locking and unlocking reach only a receiver registered while the service runs. */
     private void registerLockReceiver() {
         if (lockReceiver != null) return;
         lockReceiver = new android.content.BroadcastReceiver() {
@@ -328,11 +328,16 @@ public class HubService extends Service {
                 Context app = context.getApplicationContext();
                 if (Intent.ACTION_SCREEN_OFF.equals(action)) new Thread(() -> Alerts.onLocked(app), "alerts-lock").start();
                 else if (Intent.ACTION_USER_PRESENT.equals(action)) new Thread(() -> Alerts.refresh(app), "alerts-unlock").start();
+                // The home screen is about to be looked at: read HQ now, while the owner is still unlocking.
+                if (!Intent.ACTION_SCREEN_OFF.equals(action)) example.hq.spike.home.HqStateFeed.launcherAsked();
             }
         };
         android.content.IntentFilter filter = new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_USER_PRESENT);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(lockReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        // Exported, because the unlock comes from the system's lock screen app, which a private receiver never hears.
+        // All three are broadcasts only Android may send.
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(lockReceiver, filter, Context.RECEIVER_EXPORTED);
         else registerReceiver(lockReceiver, filter);
     }
 
