@@ -1,5 +1,8 @@
 ---
 audience: owner
+order: 155
+summary: "A weekly score for how well HQ finds the notes that answer your own questions."
+updated: 2026-12-27
 ---
 # Vault score
 
