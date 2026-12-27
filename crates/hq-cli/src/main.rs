@@ -132,6 +132,7 @@ async fn async_main() -> Result<()> {
                 | "lockdown"
                 | "unlock"
                 | "screen-password"
+                | "windows-screen"
                 | "sign"
                 | "reload"
                 | "handoff-version"

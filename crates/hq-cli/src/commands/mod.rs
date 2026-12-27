@@ -30,6 +30,8 @@ pub mod host_hello;
 pub mod host_install;
 #[cfg(unix)]
 pub mod host_update;
+#[cfg(unix)]
+mod host_windows_screen;
 pub mod inbox;
 pub mod machines;
 pub mod model_probe;

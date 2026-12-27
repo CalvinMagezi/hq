@@ -5440,15 +5440,18 @@ version = "0.9.2"
 dependencies = [
  "base64 0.22.1",
  "hex",
+ "hmac",
  "image",
  "objc2-application-services",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "rand 0.8.8",
  "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "windows",
  "x11rb",
 ]
 

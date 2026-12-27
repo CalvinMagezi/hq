@@ -10,6 +10,11 @@ caller without that card, or from a process where `driving()` cannot hold the ow
 
 - `x11.rs`, `mac.rs`, `phone.rs` (an Android phone over `adb`) and `app.rs` (the phone HQ runs on,
   through the HQ app) implement `trait Screen`. Another platform adds a file, not a branch.
+- Windows is `win.rs` and `win_ui.rs`, run by the `hq-screen` program (`bin/hq-screen.rs`) in the signed-in person's
+  session, because HQ's host there runs in WSL2 and has no screen. `link.rs` joins them: the host listens on WSL's
+  loopback, the program dials in, both prove they hold the key in `~/.hq/windows-screen.json`, and only `screen.*`
+  crosses. A new platform rule goes in `win.rs`, never in the link. CI runs `tests/windows_desktop.rs` on a real
+  desktop.
 - The phone HQ runs on is listed as `this-phone` and is not a host: `hq-tools/src/phone_app.rs` holds
   the socket the app's `screen/HqScreenService.kt` connects to. The app decides what HQ is kept out
   of; every request says whether it is the owner's own.

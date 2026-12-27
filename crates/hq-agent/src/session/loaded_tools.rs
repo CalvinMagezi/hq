@@ -16,6 +16,7 @@ use hq_core::types::{ToolCall, ToolDefinition};
 use serde_json::{Map, Value, json};
 
 use super::AgentSession;
+use crate::tools::ToolRegistry;
 
 pub(super) const CALL_TOOL: &str = "call_tool";
 
@@ -91,6 +92,23 @@ fn real_call(call: &ToolCall) -> Result<ToolCall, &'static str> {
     })
 }
 
+/// Tools named in a refusal at most; more than that says nothing.
+const MAX_SUGGESTED: usize = 6;
+
+/// [`NO_NAME`], with the tools that change things and could take `args`. None is run for the model.
+fn who_takes(tools: &ToolRegistry, args: &Map<String, Value>) -> String {
+    let mut names: Vec<&str> = tools
+        .names()
+        .filter(|name| *name != CALL_TOOL)
+        .filter(|name| tools.definition_for(name).is_some_and(|d| fits(&d, args)))
+        .collect();
+    names.sort_unstable();
+    match names.len() {
+        1..=MAX_SUGGESTED => format!("{NO_NAME} These take such arguments: {}.", names.join(", ")),
+        _ => NO_NAME.to_string(),
+    }
+}
+
 impl AgentSession {
     /// Keep the tool list as it is when a tool is loaded; see the `stable_tools` field.
     pub fn set_stable_tools(&mut self, on: bool) {
@@ -147,7 +165,8 @@ impl AgentSession {
             .collect();
         fitting.sort();
         match fitting.as_slice() {
-            [] => Err(NO_NAME.to_string()),
+            // Nothing that only reads takes these. Say what does, so the next call can name it.
+            [] => Err(who_takes(&tools, args)),
             [name] => Ok(ToolCall {
                 id: call.id.clone(),
                 name: name.clone(),
