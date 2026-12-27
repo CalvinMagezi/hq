@@ -217,7 +217,8 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
             is Page.SelectText -> SelectTextPage(page.text, actions.onClosePage, blocks.takeIf { page.formatted })
             is Page.Chart -> ChartPage(page.spec, actions.onClosePage)
             is Page.Table -> TablePage(page, actions.onClosePage, blocks.onOpenNote) { actions.onNotice("Copied the table") }
-            null -> {}
+            // Drawn further down, over the note sheet it may have been opened from.
+            is Page.Picture, null -> {}
         }
         state.note?.let { sheet ->
             NoteSheetView(
@@ -250,6 +251,7 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
                 UsedSheet(ReplyUsages.of(m.tools), onOpenNote = { path -> actions.onCloseUsed(); actions.onOpenNote(path) }, onOpenPage = actions.onOpenLink, onClose = actions.onCloseUsed)
             }
         }
+        (state.page as? Page.Picture)?.let { PicturePage(it.source, actions.onClosePage, actions.onOpenFileOutside) }
         // A page, a sheet or the picker hides the bar, so a notice from here sits at the screen edge, not over the bar.
         val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null || state.topics.groupOpen != null || state.topics.fix != null || state.topics.choice != null
         androidx.compose.runtime.CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides coversBar) {

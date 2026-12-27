@@ -48,12 +48,23 @@ suspend fun HqClient.notePathById(id: String): String = withContext(Dispatchers.
 }
 
 /** Saves a vault file (an upload, say) to [dest]. */
-suspend fun HqClient.download(path: String, dest: java.io.File) = withContext(Dispatchers.IO) {
-    val request = authed("/api/vault-asset?path=${java.net.URLEncoder.encode(path, "UTF-8")}").build()
+suspend fun HqClient.download(path: String, dest: java.io.File) =
+    saveTo("/api/vault-asset?path=${java.net.URLEncoder.encode(path, "UTF-8")}", dest, http)
+
+/** How many boards of the canvas note at [path] HQ has drawn to show. HQ draws them all for this answer, so it can take a while. */
+suspend fun HqClient.boardCount(path: String): Int =
+    send(authed("/api/suite/pages?path=${java.net.URLEncoder.encode(path, "UTF-8")}").build(), suiteHttp) { JSONObject(it).optInt("shown") }
+
+/** Saves board [n], counted from 1, of the canvas note at [path] to [dest] as a picture. */
+suspend fun HqClient.boardPicture(path: String, n: Int, dest: java.io.File) =
+    saveTo("/api/suite/page?path=${java.net.URLEncoder.encode(path, "UTF-8")}&n=$n", dest, suiteHttp)
+
+private suspend fun HqClient.saveTo(route: String, dest: java.io.File, caller: okhttp3.OkHttpClient) = withContext(Dispatchers.IO) {
+    val request = authed(route).build()
     try {
-        http.newCall(request).execute().use { r ->
+        caller.newCall(request).execute().use { r ->
             if (r.code == HqClient.HTTP_UNAUTHORIZED) refused()
-            if (!r.isSuccessful) throw HqUnavailable("HTTP ${r.code} for /api/vault-asset", status = r.code)
+            if (!r.isSuccessful) throw HqUnavailable("HTTP ${r.code} for ${route.substringBefore('?')}", status = r.code)
             dest.parentFile?.mkdirs()
             r.body.byteStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
         }

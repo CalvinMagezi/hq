@@ -48,7 +48,7 @@ private val CaptionStyle = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18
 
 /** A page of its own over the whole shell: a back arrow, a title, and no bars or composer. */
 @Composable
-private fun PageFrame(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
+internal fun PageFrame(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {

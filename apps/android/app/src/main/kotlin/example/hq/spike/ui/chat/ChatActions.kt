@@ -56,6 +56,8 @@ class ChatActions(
     val onOpenTable: (Block.Table) -> Unit = {},
     val onClosePage: () -> Unit = {},
     val onOpenFile: (Attachment) -> Unit = {},
+    val onShowPicture: (example.hq.spike.ui.chat.blocks.PictureSource) -> Unit = {},
+    val onOpenFileOutside: (Attachment) -> Unit = {},
     val onExportFile: (Attachment, String) -> Unit = { _, _ -> },
     val onRemoveContext: (ContextRef) -> Unit = {},
     val onOpenAdd: () -> Unit = {},

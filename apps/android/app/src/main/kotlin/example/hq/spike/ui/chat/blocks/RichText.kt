@@ -100,7 +100,7 @@ private fun AnnotatedString.Builder.noteLink(path: String?, links: InlineLinks?,
 
 private fun AnnotatedString.Builder.externalOrNote(href: String, links: InlineLinks?, outside: Boolean, label: AnnotatedString.Builder.() -> Unit) {
     if (links == null) { label(); return }
-    val note = NoteRefs.fromLink(href)
+    val note = NoteRefs.fromLink(href) ?: Pictures.fromLink(href)
     val event = CalendarLinks.parse(href)
     val contact = ContactLinks.parse(href)
     when {

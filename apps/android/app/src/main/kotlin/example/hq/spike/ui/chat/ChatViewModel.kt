@@ -126,6 +126,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onOpenNote = noteFiles::open, onCloseNote = { _state.update { it.copy(note = null) } }, onAskAboutNote = noteFiles::askAbout,
         onOpenChart = { spec -> _state.update { it.copy(page = Page.Chart(spec)) } }, onOpenTable = noteFiles::openTable,
         onClosePage = { _state.update { it.copy(page = null) } }, onOpenFile = noteFiles::openFile, onExportFile = noteFiles::exportFile,
+        onShowPicture = noteFiles::show, onOpenFileOutside = noteFiles::openOutside,
         onRemoveContext = composer::removeContext,
         onOpenAdd = composer::openAdd, onCloseAdd = composer::closeAdd, onPickKind = composer::openPicker, onPickerQuery = composer::queryPicker,
         onClosePicker = composer::closePicker, onChoose = composer::choose, onFiles = composer::addFiles, onRetryFile = composer::retry,
