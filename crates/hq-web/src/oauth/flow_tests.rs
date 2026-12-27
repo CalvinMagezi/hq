@@ -146,6 +146,15 @@ fn app_and_db_consenting_at(consent: &str) -> (axum::Router, Arc<WsState>, tempf
     registry.register(Box::new(EchoArgs));
     registry.register(Box::new(EchoConfig));
     let vault = tempfile::TempDir::new().unwrap();
+    // A second handle on the database the state opens below.
+    let db = Arc::new(hq_db::Database::open(&vault.path().join("_data").join("vault.db")).unwrap());
+    registry.register(Box::new(hq_tools::own_approvals::ApprovalStatusTool::new(
+        db.clone(),
+    )));
+    registry.register(Box::new(
+        hq_tools::own_approvals::ApprovalWithdrawTool::new(db),
+    ));
+    registry.register(Box::new(hq_tools::own_approvals::ApprovalRunTool));
     let mut state =
         WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry));
     state.connector = Some(settings(consent));
@@ -1122,7 +1131,6 @@ mod batch;
 
 #[cfg(unix)]
 mod level_tests;
-#[cfg(test)]
+mod own_requests;
 mod registry;
-
 mod tasks;
