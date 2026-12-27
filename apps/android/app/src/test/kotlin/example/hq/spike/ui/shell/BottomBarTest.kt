@@ -2,6 +2,7 @@ package example.hq.spike.ui.shell
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -32,9 +33,9 @@ class BottomBarTest {
         rule.onNodeWithText("9+", useUnmergedTree = true).assertIsDisplayed()
     }
 
-    @Test fun theBarIsVaultChatTopicsAndInbox() {
+    @Test fun theBarIsVaultChatWorkAndInbox() {
         rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0) {} } }
-        for (name in listOf("Vault", "Chat", "Topics", "Inbox")) rule.onNodeWithText(name).assertIsDisplayed()
+        for (name in listOf("Vault", "Chat", "Work", "Inbox")) rule.onNodeWithText(name).assertIsDisplayed()
     }
 
     @Test fun aTapOnAPlaceSelectsIt() {
@@ -66,17 +67,16 @@ class BottomBarTest {
         rule.onNodeWithTag("notes-dot", useUnmergedTree = true).assertIsDisplayed()
     }
 
-    @Test fun theTopicsTabSaysWhenHqIsWorkingOnOne() {
-        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0, topicsDot = true) {} } }
-        rule.onNodeWithTag("topics-dot", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithContentDescription("Topics, HQ is working on one").assertIsDisplayed()
+    @Test fun theWorkTabCountsWhatIsRunning() {
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0, running = 2) {} } }
+        rule.onNodeWithTag("work-count", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Work, 2 running").assertIsDisplayed()
     }
 
-    @Test fun theTopicsTabCountsNewAnswersInPlaceOfTheDot() {
-        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0, topicsDot = true, topicsUnread = 2) {} } }
-        rule.onNodeWithTag("topics-count", useUnmergedTree = true).assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithTagCount("topics-dot"))
-        rule.onNodeWithContentDescription("Topics, 2 have new answers").assertIsDisplayed()
+    @Test fun topicsKeepsTheWorkTabSelected() {
+        rule.setContent { HqTheme { BottomBar(Place.Topics, needs = 0) {} } }
+        rule.onNode(androidx.compose.ui.test.hasText("Work") and androidx.compose.ui.test.isSelectable()).assertIsSelected()
+        assertEquals(0, rule.onAllNodesWithTagCount("work-count"))
     }
 
     @Test fun noDotUnlessAsked() {

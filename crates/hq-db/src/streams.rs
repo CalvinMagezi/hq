@@ -32,6 +32,8 @@ pub struct Stream {
     pub fork_message_id: String,
     pub title: String,
     pub status: String,
+    /// RFC 3339.
+    pub created_at: String,
 }
 
 impl Stream {
@@ -69,7 +71,7 @@ pub fn add(
     Ok(())
 }
 
-const COLUMNS: &str = "thread_id, home_thread, fork_message_id, title, status";
+const COLUMNS: &str = "thread_id, home_thread, fork_message_id, title, status, created_at";
 
 fn from_row(row: &Row) -> rusqlite::Result<Stream> {
     Ok(Stream {
@@ -78,6 +80,7 @@ fn from_row(row: &Row) -> rusqlite::Result<Stream> {
         fork_message_id: row.get(2)?,
         title: row.get(3)?,
         status: row.get(4)?,
+        created_at: row.get(5)?,
     })
 }
 

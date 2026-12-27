@@ -12,6 +12,8 @@ use serde_json::{Map, Value, json};
 
 /// Caps on what one reply stores, so a 50-step turn stays small on a phone.
 const MAX_STEPS: usize = 200;
+/// Most steps of a running job the Work screen lists.
+const WORK_STEPS: usize = 30;
 const MAX_STEP_ARGS_CHARS: usize = 2_000;
 const MAX_STEP_RESULT_CHARS: usize = 1_000;
 const MAX_REASONING_CHARS: usize = 20_000;
@@ -216,6 +218,15 @@ impl TurnRecord {
             did_work: !self.content.trim().is_empty() || !self.steps.is_empty(),
             by_hq: self.driver.is_some(),
         })
+    }
+
+    /// The latest steps, oldest first, each with whether it has finished: what the Work screen lists for a job.
+    pub(super) fn latest_steps(&self) -> Vec<(StepWords, bool)> {
+        let from = self.steps.len().saturating_sub(WORK_STEPS);
+        self.steps[from..]
+            .iter()
+            .map(|s| (s.words.clone(), s.result.is_some()))
+            .collect()
     }
 
     /// Grows whenever there is more to keep. `None` once the reply was saved.
@@ -1021,6 +1032,20 @@ mod tests {
             tool_call_id: id.into(),
             result: result.into(),
         }
+    }
+
+    #[test]
+    fn a_job_lists_its_latest_steps_and_which_are_finished() {
+        let mut record = TurnRecord::default();
+        for i in 0..WORK_STEPS + 2 {
+            record.observe(&start(&i.to_string(), json!({ "command": "ls" })));
+        }
+        record.observe(&end(&(WORK_STEPS + 1).to_string(), "ok"));
+
+        let steps = record.latest_steps();
+        assert_eq!(steps.len(), WORK_STEPS);
+        assert!(!steps[0].1);
+        assert!(steps[WORK_STEPS - 1].1);
     }
 
     #[test]

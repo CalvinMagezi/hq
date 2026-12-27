@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,6 +26,14 @@ import androidx.compose.runtime.produceState
 import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.StreamMark
+import example.hq.spike.data.StreamStatus
+import example.hq.spike.data.WorkItem
+import example.hq.spike.ui.chat.LocalJobNow
+import example.hq.spike.ui.work.JobNow
+import example.hq.spike.ui.work.WorkScreen
+import example.hq.spike.ui.work.WorkUi
+import example.hq.spike.ui.work.WorkViewModel
 import example.hq.spike.data.Connection
 import example.hq.spike.ui.chat.ChatOverlays
 import example.hq.spike.ui.chat.ChatScreen
@@ -132,6 +141,7 @@ class ShellActivity : ComponentActivity() {
     private val notes: NotesViewModel by viewModels()
     private val inbox: InboxViewModel by viewModels()
     private val tasks: TasksViewModel by viewModels()
+    private val work: WorkViewModel by viewModels()
     private val helpers: HelpersViewModel by viewModels()
     private val settings: SettingsViewModel by viewModels()
     private val usage: UsageViewModel by viewModels()
@@ -393,6 +403,7 @@ class ShellActivity : ComponentActivity() {
         when (t.place) {
             Place.Chat -> { t.id?.let(chat::openLinked); if (t.compose) chat.focusComposer() }
             Place.Topics -> t.id?.let(chat::openLinkedTopic)
+            Place.Work -> Unit
             Place.Inbox -> t.id?.let { id -> inbox.openItem(id) { requested = Place.Inbox } }
             Place.Tasks -> if (t.away) tasks.actions.onAway(true) else t.id?.let { tasks.openById(it) { } }
             Place.Notes -> { t.path?.let(notes::openNote); t.folder?.let(notes::openFolder); t.noteId?.let(notes::openNoteById); t.search?.let { openSearch(example.hq.spike.ui.search.SearchStart(it)) } }
@@ -579,6 +590,10 @@ class ShellActivity : ComponentActivity() {
             val chatState by chat.state.collectAsStateWithLifecycle()
             val notesState by notes.state.collectAsStateWithLifecycle()
             val inboxState by inbox.state.collectAsStateWithLifecycle()
+            val workState by work.state.collectAsStateWithLifecycle()
+            // The job opened from Work: its chat shows under that tab, and Back returns to the list.
+            var workJob by rememberSaveable { mutableStateOf<String?>(null) }
+            val jobOpen = workJob != null && chatState.job != null && chatState.threadId == workJob
             val tasksState by tasks.state.collectAsStateWithLifecycle()
             val helpersState by helpers.state.collectAsStateWithLifecycle()
             val settingsState by settings.state.collectAsStateWithLifecycle()
@@ -643,6 +658,7 @@ class ShellActivity : ComponentActivity() {
                         Place.Notes -> notes.actions.onRefresh()
                         Place.Tasks -> tasks.refresh()
                         Place.Helpers -> helpers.refresh()
+                        Place.Work -> work.refresh()
                         Place.Inbox -> inbox.refresh()
                         Place.Topics -> chat.actions.onTopicsRefresh()
                         else -> Unit
@@ -663,13 +679,13 @@ class ShellActivity : ComponentActivity() {
             val hasChatNeeds = chatNeeds.isNotEmpty() ||
                 example.hq.spike.ui.secrets.secretsOfChat(inboxState.secrets, chatState.threadId).isNotEmpty() ||
                 example.hq.spike.ui.secrets.receiptsOfChat(inboxState.secretReceipts, chatState.threadId).isNotEmpty()
-            // The one chat screen: the main chat on the Chat tab, a topic's own chat on the Topics tab.
+            // The one chat screen: the main chat on the Chat tab, a topic's own chat on the Topics screen.
             val chatPlace: @androidx.compose.runtime.Composable () -> Unit = {
                 ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved, threadId = chatState.threadId, through = chatState.newestRenderedId, streaming = chatState.running, onMarkReviewed = inbox::markThreadReviewed, onRefreshThread = chat::reloadOpen) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq,
                     onMarkReviewed = inbox::markThreadReviewed,
                     onRefreshThread = chat::reloadOpen)
             }
-            val inChat = { place: Place -> place == Place.Chat || (place == Place.Topics && chatState.topics.chat != null) }
+            val inChat = { place: Place -> place == Place.Chat || (place == Place.Topics && chatState.topics.chat != null) || (place == Place.Work && jobOpen) }
             val blockedByOtherSlot = example.hq.spike.ui.chat.LaterAskDecider.blockedByOtherSlot(
                 connected = shown is Connection.Connected,
                 hasChatNeeds = hasChatNeeds,
@@ -723,13 +739,14 @@ class ShellActivity : ComponentActivity() {
                     onUsage = { target -> if (usageDetail != null) usageOpen = true else if (target == ChipTarget.Spending) openSpending() else openAiService() },
                     onSpending = { openSpending() }, spendingHint = UsageSheetWords.menuHint(usageWords, usageDetail),
                     notesDot = notesState.dot, status = shown,
-                    topicsDot = example.hq.spike.ui.chat.TopicListRules.anyRunning(chatState.topics), topicsUnread = example.hq.spike.ui.chat.TopicListRules.unreadCount(chatState.topics), topicOpen = chatState.topics.chat != null,
-                    // The Chat tab is always the main chat. The Topics tab goes back into the topic that was left for it, and a second tap shows the list.
+                    running = workState.items.size, topicOpen = chatState.topics.chat != null,
+                    // The Chat tab is always the main chat. A second tap on Work shows the list again.
                     onGo = { to -> if (to == Place.Chat) chat.leaveTopicChat() },
-                    onTab = { to, reselected -> if (to == Place.Topics) { if (reselected) chat.closeTopicChat() else chat.returnToTopic() } },
+                    onTab = { to, reselected -> if (to == Place.Work && reselected && jobOpen) { workJob = null; chat.actions.onBackToMain() } },
                     onSearch = { openSearch(example.hq.spike.ui.search.SearchStart()) }, onOpenSearch = ::openSearch, onSettings = settings.actions.onOpen, updateDot = settingsState.updateDot,
                     subline = { place ->
                         when {
+                            place == Place.Work && !jobOpen && workState.loaded -> workState.items.size.let { n -> if (n == 0) getString(R.string.work_nothing_running) else resources.getQuantityString(R.plurals.work_running, n, n.toString()) }
                             place == Place.Tasks && tasksState.tab == TaskTab.All -> TaskFilterWords.bar(tasksState.scoped.count { TasksLogic.open(it) })
                             // The one chat has no name to show, so the bar says which AI is answering: the model Settings and the picker name.
                             inChat(place) && shown is Connection.Connected -> activeModel?.let { example.hq.spike.ui.usage.UsageWords.barModel(it) }
@@ -758,6 +775,9 @@ class ShellActivity : ComponentActivity() {
                     lastPlace = place
                     // A link, an alert or a message sent from a topic's page can open a topic's chat while the Chat tab is lit. The view model is asked, as the drawn state may be one frame old.
                     if (place == Place.Chat) LaunchedEffect(chatState.topics.chat?.id) { if (chat.state.value.topics.chat != null) requested = Place.Topics }
+                    // The Chat tab is the main chat, so a job opened from Work is put away when the owner gets there.
+                    if (place == Place.Chat) LaunchedEffect(Unit) { workJob?.let { if (chat.state.value.threadId == it) chat.actions.onBackToMain() }; workJob = null }
+                    androidx.compose.runtime.SideEffect { work.looking = place == Place.Work }
                     val chatShown = inChat(place)
                     // Which chat it is, so an answer in a topic counts as seen only when that topic is the one on screen.
                     val shownChat = if (!chatShown) null else chatState.threadId.takeIf { chatState.topics.chat != null } ?: example.hq.spike.update.AppVisibility.MAIN_CHAT
@@ -772,6 +792,7 @@ class ShellActivity : ComponentActivity() {
                                 onRefresh = chat.actions.onTopicsRefresh, onSettings = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Topics) },
                             )
                         }
+                        Place.Work -> if (jobOpen) WorkJob(workState.items.firstOrNull { it.job && it.id == workJob }, chatPlace) else WorkPlace(workState, chatState, onJob = { workJob = it })
                         Place.Notes -> NotesPlace(notesState)
                         Place.Inbox -> InboxPlace(inboxState)
                         Place.Tasks -> TasksPlace(tasksState)
@@ -814,6 +835,39 @@ class ShellActivity : ComponentActivity() {
                 onCopyDetails = ::copyStartDetails,
             ),
         ) { connectionOpen = false }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun WorkPlace(workState: WorkUi, chatState: ChatUiState, onJob: (String) -> Unit) {
+        val go = LocalGoTo.current
+        LaunchedEffect(Unit) { work.refresh() }
+        WorkScreen(
+            workState,
+            onOpen = { item ->
+                if (item.job) {
+                    onJob(item.id)
+                    chat.actions.onOpenJob(StreamMark(item.id, item.title, if (item.waiting) StreamStatus.Waiting else StreamStatus.Running))
+                } else {
+                    helpers.openSession(item.id) { go(Place.Helpers) }
+                }
+            },
+            onAnswer = { go(Place.Inbox) },
+            onTopics = { go(Place.Topics) },
+            newAnswers = example.hq.spike.ui.chat.TopicListRules.unreadCount(chatState.topics),
+        )
+    }
+
+    /** The open job's chat. While it runs, what it has done so far stands where the reply would be written. */
+    @androidx.compose.runtime.Composable
+    private fun WorkJob(item: WorkItem?, chatPlace: @androidx.compose.runtime.Composable () -> Unit) {
+        val running = item?.takeUnless { it.waiting }
+        val steps: (@androidx.compose.runtime.Composable () -> Unit)? = running?.let { { JobNow(it) } }
+        // Read as often as the list while a job is being watched.
+        DisposableEffect(Unit) {
+            work.watching = true
+            onDispose { work.watching = false }
+        }
+        CompositionLocalProvider(LocalJobNow provides steps) { chatPlace() }
     }
 
     @androidx.compose.runtime.Composable

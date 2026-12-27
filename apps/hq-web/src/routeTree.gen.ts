@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as WorkRouteImport } from './routes/work'
 import { Route as VaultRouteImport } from './routes/vault'
 import { Route as UsageRouteImport } from './routes/usage'
 import { Route as TopicsRouteImport } from './routes/topics'
@@ -60,6 +61,11 @@ import { Route as ChatIdRouteImport } from './routes/chat/$id'
 import { Route as NotesTopicIdRouteImport } from './routes/notes/topic.$id'
 import { Route as NotesNIdRouteImport } from './routes/notes/n.$id'
 
+const WorkRoute = WorkRouteImport.update({
+  id: '/work',
+  path: '/work',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VaultRoute = VaultRouteImport.update({
   id: '/vault',
   path: '/vault',
@@ -331,6 +337,7 @@ export interface FileRoutesByFullPath {
   '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
+  '/work': typeof WorkRoute
   '/chat/$id': typeof ChatIdRoute
   '/helpers/$id': typeof HelpersIdRoute
   '/inbox/$id': typeof InboxIdRoute
@@ -381,6 +388,7 @@ export interface FileRoutesByTo {
   '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
+  '/work': typeof WorkRoute
   '/chat/$id': typeof ChatIdRoute
   '/helpers/$id': typeof HelpersIdRoute
   '/inbox/$id': typeof InboxIdRoute
@@ -434,6 +442,7 @@ export interface FileRoutesById {
   '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
+  '/work': typeof WorkRoute
   '/chat/$id': typeof ChatIdRoute
   '/helpers/$id': typeof HelpersIdRoute
   '/inbox/$id': typeof InboxIdRoute
@@ -488,6 +497,7 @@ export interface FileRouteTypes {
     | '/topics'
     | '/usage'
     | '/vault'
+    | '/work'
     | '/chat/$id'
     | '/helpers/$id'
     | '/inbox/$id'
@@ -538,6 +548,7 @@ export interface FileRouteTypes {
     | '/topics'
     | '/usage'
     | '/vault'
+    | '/work'
     | '/chat/$id'
     | '/helpers/$id'
     | '/inbox/$id'
@@ -590,6 +601,7 @@ export interface FileRouteTypes {
     | '/topics'
     | '/usage'
     | '/vault'
+    | '/work'
     | '/chat/$id'
     | '/helpers/$id'
     | '/inbox/$id'
@@ -643,10 +655,18 @@ export interface RootRouteChildren {
   TopicsRoute: typeof TopicsRouteWithChildren
   UsageRoute: typeof UsageRoute
   VaultRoute: typeof VaultRouteWithChildren
+  WorkRoute: typeof WorkRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/work': {
+      id: '/work'
+      path: '/work'
+      fullPath: '/work'
+      preLoaderRoute: typeof WorkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/vault': {
       id: '/vault'
       path: '/vault'
@@ -1150,6 +1170,7 @@ const rootRouteChildren: RootRouteChildren = {
   TopicsRoute: TopicsRouteWithChildren,
   UsageRoute: UsageRoute,
   VaultRoute: VaultRouteWithChildren,
+  WorkRoute: WorkRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

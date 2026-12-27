@@ -80,16 +80,17 @@ import example.hq.spike.ui.theme.Mts
 import example.hq.spike.ui.theme.sideSafe
 
 /**
- * Every place the shell can show. Four are on the bar, left to right: Vault, Chat, Topics and Inbox. The Inbox holds what is
- * stopped until the owner acts and what happened while they were away, so the Chat carries neither. Tasks and Helpers are
- * where HQ and its agents work: they keep their pages and open from an Inbox item, a chat card, search, a link or Settings,
- * never from the bar.
+ * Every place the shell can show. Four are on the bar, left to right: Vault, Chat, Work and Inbox. Work lists what is running
+ * beside the chat. The Inbox holds what is stopped until the owner acts and what happened while they were away, so the Chat
+ * carries neither. Topics is one row inside Work. Tasks and Helpers keep their pages and open from a Work row, an Inbox item,
+ * a chat card, search, a link or Settings, never from the bar.
  */
 enum class Place(@StringRes val label: Int, val icon: ImageVector?, val onBar: Boolean = true) {
     Notes(R.string.place_notes, HqIcons.Notes),
     Tasks(R.string.place_tasks, HqIcons.Tasks, onBar = false),
     Chat(R.string.place_chat, null),
-    Topics(R.string.place_topics, HqIcons.Topic),
+    Work(R.string.place_work, HqIcons.Work),
+    Topics(R.string.place_topics, HqIcons.Topic, onBar = false),
     Helpers(R.string.place_helpers, HqIcons.Helpers, onBar = false),
     Inbox(R.string.place_inbox, HqIcons.Tray),
     ;
@@ -147,10 +148,8 @@ fun HqShell(
     updateDot: Boolean = false,
     /** A quiet dot on the Notes place when HQ filed something new; data comes later. */
     notesDot: Boolean = false,
-    /** HQ is at work in a topic: the dot on the Topics tab. */
-    topicsDot: Boolean = false,
-    /** How many topics have an answer the owner has not looked at: the number on the Topics tab, in place of the dot. */
-    topicsUnread: Int = 0,
+    /** How many jobs and helpers are running: the number on the Work tab. */
+    running: Int = 0,
     /** A topic's own chat is what the Topics place shows, so the Chat's head and cards belong there too. */
     topicOpen: Boolean = false,
     /** The person moves to a place by a tab, Back or a button (not a link), before it shows. A second tap on the open tab says so too. */
@@ -171,7 +170,8 @@ fun HqShell(
     var current by rememberSaveable { mutableStateOf(startAt) }
     LaunchedEffect(request) { if (request != null) { current = request; onRequestHandled() } }
     val go: (Place) -> Unit = { onGo(it); current = it }
-    BackHandler(enabled = current != Place.Chat) { go(Place.Chat) }
+    // Topics is reached through Work, so Back returns there.
+    BackHandler(enabled = current != Place.Chat) { go(if (current == Place.Topics) Place.Work else Place.Chat) }
     val inChat = current == Place.Chat || (current == Place.Topics && topicOpen)
     val narrow = ChatHead.narrow(LocalConfiguration.current.screenWidthDp)
     // Under 360 dp Search, Spending and Settings fold into one More menu; it closes by itself when the phone turns wide.
@@ -212,7 +212,7 @@ fun HqShell(
                         val height = ImeBar.height(placeable.height, ime.getBottom(this))
                         layout(placeable.width, height) { placeable.place(0, 0) }
                     }.clipToBounds()) {
-                        BottomBar(current, needs, notesDot, topicsDot, topicsUnread, awayDot) { onTab(it, it == current); if (it == current) { onGo(it); bus.tap(it) } else go(it) }
+                        BottomBar(current, needs, notesDot, running, awayDot) { onTab(it, it == current); if (it == current) { onGo(it); bus.tap(it) } else go(it) }
                     }
                 }
             }
@@ -297,22 +297,22 @@ fun TopBar(
     }
 }
 
-/** Search is on the places that hold things to look through: Notes, Chat and the Inbox. The gear is on every place. */
-private val SEARCH_PLACES = setOf(Place.Notes, Place.Chat, Place.Inbox)
+/** Search is on the places that hold things to look through: Notes, Chat, Work and the Inbox. The gear is on every place. */
+private val SEARCH_PLACES = setOf(Place.Notes, Place.Chat, Place.Work, Place.Inbox)
 
 /**
- * The slim bar: Vault, Chat, Topics and Inbox, one 56 dp row under a line, each an icon over its name. The selected place has a
- * green bar on top of it. [needs] is the only number: what is stopped until the person acts.
+ * The slim bar: Vault, Chat, Work and Inbox, one 56 dp row under a line, each an icon over its name. The selected place has a
+ * green bar on top of it. [needs], in amber, is what is stopped until the person acts; [running], in white, is what is at work.
  */
 @Composable
-fun BottomBar(current: Place, needs: Int, notesDot: Boolean = false, topicsDot: Boolean = false, topicsUnread: Int = 0, awayDot: Boolean = false, onSelect: (Place) -> Unit) {
+fun BottomBar(current: Place, needs: Int, notesDot: Boolean = false, running: Int = 0, awayDot: Boolean = false, onSelect: (Place) -> Unit) {
     val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val w = rememberWords()
     Column(Modifier.fillMaxWidth().background(Mts.Surface100).testTag("slim-bar")) {
         Box(Modifier.fillMaxWidth().height(SlimBarLine).background(Mts.Hairline))
         Row(Modifier.fillMaxWidth().heightIn(min = SlimBarHeight)) {
             for (place in Place.bar) {
-                val selected = place == current
+                val selected = place == current || (place == Place.Work && current == Place.Topics)
                 Box(
                     Modifier.weight(1f).heightIn(min = SlimBarHeight)
                         .selectable(selected, role = Role.Tab, onClick = { onSelect(place) })
@@ -320,8 +320,7 @@ fun BottomBar(current: Place, needs: Int, notesDot: Boolean = false, topicsDot: 
                             if (place == Place.Inbox && needs == 1) contentDescription = w.s(R.string.nav_inbox_needs_one)
                             else if (place == Place.Inbox && needs > 1) contentDescription = w.s(R.string.nav_inbox_needs_many, needs)
                             else if (place == Place.Inbox && awayDot) contentDescription = w.s(R.string.nav_inbox_away)
-                            else if (place == Place.Topics && topicsUnread > 0) contentDescription = w.n(R.plurals.topic_list_tab_unread, topicsUnread, topicsUnread.toString())
-                            else if (place == Place.Topics && topicsDot) contentDescription = w.s(R.string.topic_list_tab_working)
+                            else if (place == Place.Work && running > 0) contentDescription = w.n(R.plurals.nav_work_running, running, running.toString())
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -332,7 +331,7 @@ fun BottomBar(current: Place, needs: Int, notesDot: Boolean = false, topicsDot: 
                             when (place) {
                                 Place.Chat -> ChatMark(selected)
                                 Place.Inbox -> PlaceIcon(place, selected, dot = needs == 0 && awayDot, dotTag = "away-dot", count = needs, countTag = "inbox-count", countColor = Mts.Amber)
-                                Place.Topics -> PlaceIcon(place, selected, dot = topicsDot, dotTag = "topics-dot", count = topicsUnread, countTag = "topics-count")
+                                Place.Work -> PlaceIcon(place, selected, dot = false, dotTag = "", count = running, countTag = "work-count", countColor = Mts.Ink)
                                 else -> PlaceIcon(place, selected, dot = place == Place.Notes && notesDot, dotTag = "notes-dot", dotWords = stringResource(R.string.notes_dot_new))
                             }
                         }

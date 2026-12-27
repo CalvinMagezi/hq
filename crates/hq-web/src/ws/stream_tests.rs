@@ -286,3 +286,30 @@ async fn adding_to_a_finished_stream_puts_it_back_to_work() {
 
     assert_eq!(status(&state, &stream.thread_id), streams::RUNNING);
 }
+
+#[tokio::test]
+async fn the_work_list_names_each_job_and_what_it_is_doing() {
+    let (state, main) = state();
+    let job = started(&state, &main);
+
+    let listed = crate::ws::at_work(&state).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["id"], job.thread_id.as_str());
+    assert_eq!(listed[0]["title"], "Book the van");
+    assert_eq!(listed[0]["state"], "working");
+    assert_eq!(listed[0]["now"], Value::Null);
+
+    state
+        .db
+        .with_conn(|c| streams::settle(c, &job, streams::WAITING, "2026-01-01T00:00:00Z"))
+        .unwrap();
+    assert_eq!(
+        crate::ws::at_work(&state).await.unwrap()[0]["state"],
+        "waiting"
+    );
+    state
+        .db
+        .with_conn(|c| streams::settle(c, &job, streams::DONE, "2026-01-01T00:00:00Z"))
+        .unwrap();
+    assert!(crate::ws::at_work(&state).await.unwrap().is_empty());
+}

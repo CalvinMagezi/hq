@@ -293,7 +293,7 @@ const refetchBudgetQueries = () => {
   for (const queryKey of BUDGET_QUERY_KEYS) void queryClient.invalidateQueries({ queryKey: [queryKey] })
 }
 
-const LITE_PLACE_NAMES = { chat: 'place_chat', topics: 'place_topics', helpers: 'place_helpers' } as const
+const LITE_PLACE_NAMES = { chat: 'place_chat', work: 'place_work', topics: 'place_topics', helpers: 'place_helpers' } as const
 
 function VaultShell({ embedded }: { embedded: boolean }) {
   useEffect(() => startDataCounter(), [])

@@ -80,10 +80,10 @@ class ChatHeadTest {
     @Test fun onlyATapOnTheBarIsReportedAsATabTapWithWhetherThatPlaceWasOnScreen() {
         val taps = mutableListOf<Pair<Place, Boolean>>()
         rule.setContent { HqTheme { HqShell(onTab = { place, reselected -> taps += place to reselected }) { place -> Text("page $place") } } }
-        val tab = androidx.compose.ui.test.hasText("Topics") and androidx.compose.ui.test.isSelectable()
+        val tab = androidx.compose.ui.test.hasText("Work") and androidx.compose.ui.test.isSelectable()
         rule.onNode(tab).performClick()
         rule.onNode(tab).performClick()
-        rule.runOnIdle { assertEquals(listOf(Place.Topics to false, Place.Topics to true), taps) }
+        rule.runOnIdle { assertEquals(listOf(Place.Work to false, Place.Work to true), taps) }
     }
 
     @Test fun theInboxTabOpensTheInboxAsAWholeScreen() {

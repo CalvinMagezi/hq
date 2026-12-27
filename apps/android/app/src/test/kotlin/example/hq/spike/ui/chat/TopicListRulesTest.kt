@@ -79,11 +79,4 @@ class TopicListRulesTest {
         assertFalse(TopicListRules.isNew(quiet.copy(createdAt = "2026-01-01T11:00:00Z"), now))
         assertFalse(TopicListRules.isNew(quiet.copy(createdAt = ""), now))
     }
-
-    @Test
-    fun theTabHasADotWhileAReplyOrAHelperRunsInAnyTopic() {
-        assertFalse(TopicListRules.anyRunning(TopicsUi(chats = listOf(quiet), list = TopicList(listOf(waiting)))))
-        assertTrue(TopicListRules.anyRunning(TopicsUi(chats = listOf(working))))
-        assertTrue(TopicListRules.anyRunning(TopicsUi(list = TopicList(listOf(topic("x").copy(running = true))))))
-    }
 }

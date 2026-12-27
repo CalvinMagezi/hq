@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { t } from '~/strings'
 import { useWS } from '~/context/WebSocketContext'
 import { useSharedConnection } from '~/lib/connection'
 import { errorCode, topicsApi, type TopicRef } from '~/lib/topicsApi'
-import { rememberTopic } from '~/lib/lastTopic'
 import { Panes } from '../ui/Panes'
 import { TopicPane } from '../chat/TopicPane'
 import { TopicsUiContext, type OpenTopicOptions, type TopicsUi } from '../chat/TopicsContext'
@@ -36,8 +35,6 @@ export function TopicsPage({ id, at }: Props) {
   const ref: TopicRef | undefined = listed ?? asked.data?.topic
 
   const gone = errorCode(asked.error) === 'unknown_topic'
-  // The Topics place comes back to what was open here; the list, or a topic that no longer exists, clears it.
-  useEffect(() => rememberTopic(gone ? null : (id ?? null)), [id, gone])
 
   const missing = gone ? 'topic_gone' : 'topic_failed'
   const words = !id ? 'topic_list_pick' : asked.isError ? missing : 'topic_loading'

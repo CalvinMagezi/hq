@@ -105,8 +105,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** The chats just left, drawn again at once on the way back. */
     private val kept = ChatKept()
 
-    /** The topic whose chat was open when the owner moved to the main chat. */
-    private var leftTopic: TopicRef? = null
     private var openedLatest = false
     private val savedChat = SavedChat(SavedCopy.of(app))
     var onLocalOfferAccepted: (LocalOfferKind) -> Unit = {}
@@ -120,7 +118,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBeside = { beside -> _state.update { it.copy(besideChosen = beside) } }, onAsksOwner = { asks -> _state.update { it.copy(asksOwner = asks) } },
         onOpenJob = { openThread(it.threadId, job = it) }, onStopJob = ::stopThread,
-        onBackToMain = { leftTopic = null; backToMain() }, onOpenChat = { openThread(it) },
+        onBackToMain = { backToMain() }, onOpenChat = { openThread(it) },
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
         onOpenNote = noteFiles::open, onCloseNote = { _state.update { it.copy(note = null) } }, onAskAboutNote = noteFiles::askAbout,
@@ -1257,7 +1255,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(contexts = items.take(MAX_ATTACHED)) }
     }
 
-    /** A topic found in search or in the Vault: its own chat, on the Topics tab. True for that; false on an HQ without topic chats, where it opens over the main chat. */
+    /** A topic found in search or in the Vault: its own chat, on the Topics screen. True for that; false on an HQ without topic chats, where it opens over the main chat. */
     fun showTopic(ref: TopicRef): Boolean {
         if (_state.value.topics.hasChats) {
             openTopicChat(ref)
@@ -1286,31 +1284,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return _state.value.topics.hasChats
     }
 
-    /** True when [threadId] is known to be a topic's own chat, which the Topics tab shows. */
+    /** True when [threadId] is known to be a topic's own chat, which the Topics screen shows. */
     fun isTopicChat(threadId: String): Boolean = _state.value.topics.chats.any { it.chat?.threadId == threadId }
 
     /** Out of a topic's chat: this screen holds the main chat again, which is what the Chat tab shows. */
     fun leaveTopicChat() {
         val topics = _state.value.topics
-        val open = topics.chat ?: topics.opening ?: return
-        leftTopic = open
+        if (topics.chat == null && topics.opening == null) return
         _state.update { it.copy(topics = it.topics.copy(opening = null)) }
         if (topics.chat != null) backToMain()
     }
 
-    /** The Topics tab is tapped from somewhere else: back into the topic that was left for it, if one was. */
-    fun returnToTopic() {
-        val left = leftTopic ?: return
-        leftTopic = null
-        if (_state.value.topics.chat != null || _state.value.topics.opening != null) return
-        // Under the name it has now; a topic that was removed or merged away meanwhile leaves the list on screen.
-        val now = _state.value.topics.chats.firstOrNull { it.id == left.id } ?: return
-        openTopicChat(now.ref)
-    }
-
-    /** The owner asked for the list (the Topics tab again, or Back): the topic is left for good. */
+    /** The owner asked for the topic list (Back): the topic is left. */
     fun closeTopicChat() {
-        leftTopic = null
         _state.update { it.copy(topics = it.topics.copy(opening = null)) }
         if (_state.value.topics.chat != null) backToMain()
     }
