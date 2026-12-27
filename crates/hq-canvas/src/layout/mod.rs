@@ -51,6 +51,8 @@ pub(crate) struct Block {
     pub style: Style,
     pub paint: Paint,
     pub ellipse: bool,
+    /// Grows only into room nothing else wants, and is drawn at its own size there.
+    pub spare_only: bool,
     pub opacity: Option<f32>,
     pub content: Content,
     pub children: Vec<Block>,
@@ -589,7 +591,7 @@ impl Painter<'_> {
                 self.diagram(drawing, rect, centred, depth);
             }
             Content::Fluid(f) => {
-                let framed = block.style.flex_grow > 0.0;
+                let framed = block.style.flex_grow > 0.0 && !block.spare_only;
                 let drawing = fitted(f.as_ref(), rect, framed, self.findings);
                 self.diagram(&drawing, rect, framed, depth);
             }

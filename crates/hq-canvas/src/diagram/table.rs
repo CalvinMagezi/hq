@@ -8,7 +8,7 @@ use crate::model::{Element, Kind};
 use crate::paint::{Align, Rect, Shape, Style};
 use crate::theme::{Rgba, Theme};
 
-const SIZE: f32 = 13.0;
+const SIZE: f32 = 14.0;
 const PAD_X: f32 = 12.0;
 const PAD_Y: f32 = 8.0;
 /// A column takes no more than this before others have had their share.
@@ -82,7 +82,13 @@ impl Table {
                 let weight = if head { 600 } else { self.weight(i) };
                 let whole = wrap(cell, SIZE, weight, f32::MAX, None).width;
                 want[i] = want[i].max(whole.min(WIDE).ceil() + PAD_X * 2.0 + 1.0);
-                least[i] = least[i].max(widest_word(cell, SIZE, weight).ceil() + PAD_X * 2.0 + 1.0);
+                // A figure is never broken: `UGX` on one line and `22,000` on the next misleads.
+                let unbroken = if !head && self.figures[i] {
+                    whole
+                } else {
+                    widest_word(cell, SIZE, weight)
+                };
+                least[i] = least[i].max(unbroken.ceil() + PAD_X * 2.0 + 1.0);
             }
         }
         for (w, l) in want.iter_mut().zip(&least) {
@@ -143,7 +149,7 @@ impl Fluid for Table {
             .iter()
             .sum::<f32>()
             .max(title)
-            .min(600.0)
+            .min(520.0)
             .max(self.min_width())
             .max(240.0)
     }
