@@ -342,7 +342,7 @@ fn a_pipe_follows_its_points_round_the_bends() {
     for loop_or_line in [
         "0,0 50,0 50,50 0,50 0,0",
         "0,0,0 0,80,0 30,80,40",
-        "0,0 0,5 1,5 1,0",
+        "0,0 0,50 8,50 8,0",
     ] {
         let s = solid(&format!(
             r#"<model><part shape="pipe" dia="4" points="{loop_or_line}"/></model>"#
@@ -414,4 +414,74 @@ fn a_face_seen_almost_edge_on_is_not_painted_as_a_line() {
     // Half way across the slanted ring, on its right.
     let ring = drawn.get_pixel(220 + 190, 220).0;
     assert!(ring[0] > 90 && ring[3] == 255, "{ring:?}");
+}
+
+#[test]
+fn a_pipe_that_cannot_be_made_says_so() {
+    for (markup, says) in [
+        (
+            r#"<part shape="pipe" dia="4" points="0,0 0.001,0"/>"#,
+            "go somewhere",
+        ),
+        (
+            r#"<part shape="pipe" dia="4" points="0,0 1,0 1,1"/>"#,
+            "more tightly",
+        ),
+    ] {
+        let e = parse(&format!("<model>{markup}</model>")).unwrap_err();
+        assert!(e.to_string().contains(says), "{e}");
+    }
+    // A short end leg has its whole length to bend in, and no bend still does not fold.
+    solid(r#"<model><part shape="pipe" dia="10" bend="0" points="0,0 0,60 8,60"/></model>"#);
+}
+
+#[test]
+fn a_loop_out_of_one_plane_is_welded() {
+    let loop_ = solid(
+        r#"<model><part shape="pipe" dia="4"
+             points="0,0,0 50,0,0 50,50,0 0,50,50 0,0,0"/></model>"#,
+    );
+    assert!(closed(&loop_.pieces[0].triangles));
+}
+
+#[test]
+fn a_hole_is_cut_however_large_the_board() {
+    for hole in ["0,0,1", "0,49999.6,0.6"] {
+        let plate = solid(&format!(
+            r#"<model><part w="100000" h="100000" d="10" holes="{hole}"/></model>"#
+        ));
+        let size = plate.bounds.size();
+        let front = plate.pieces[0].triangles.iter();
+        let front = front.filter(|t| t.iter().all(|p| (p[2] - 5.0).abs() < 1e-3));
+        // A point inside the hole is covered by no face. The board stands on the floor.
+        let y: f32 = hole.split(',').nth(1).unwrap().parse::<f32>().unwrap() + 50_000.0;
+        // Wide thin triangles need more exact sums than the model's own numbers allow.
+        let holds = |t: &[[f32; 3]; 3]| {
+            let side = |i: usize| {
+                let (a, b) = (t[i].map(f64::from), t[(i + 1) % 3].map(f64::from));
+                (b[0] - a[0]) * (f64::from(y) - a[1]) - (b[1] - a[1]) * (0.0 - a[0])
+            };
+            (0..3).all(|i| side(i) > 0.0)
+        };
+        let over: Vec<_> = front.filter(|t| holds(t)).collect();
+        assert!(over.is_empty(), "{hole} {size:?} {over:?}");
+    }
+}
+
+#[test]
+fn a_speck_of_a_model_still_draws() {
+    let speck = solid(r##"<model><part shape="sphere" dia="1e-24" color="#101010"/></model>"##);
+    assert!(raster::png(&speck, raster::View::ANGLED, 40, 40, 2e25).is_some());
+}
+
+#[test]
+fn a_step_beside_a_steep_face_keeps_its_line() {
+    let ledge = solid(
+        r##"<model><part shape="extrude" d="604.8" turn="0 90" color="#dddddd"
+             points="-70,20 -30,0 -20,0 780,-20 800,-20 800,20"/></model>"##,
+    );
+    let drawn = raster::png(&ledge, raster::View::FRONT, 700, 100, 1.0).unwrap();
+    let drawn = image::load_from_memory(&drawn).unwrap().to_rgba8();
+    let darkest = (47..54).map(|y| drawn.get_pixel(350, y).0[0]).min();
+    assert!(darkest < Some(130), "{darkest:?}");
 }

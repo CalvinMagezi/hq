@@ -27,6 +27,9 @@ pub(crate) fn dot(a: Vec3, b: Vec3) -> f32 {
 }
 
 pub(crate) fn normalise(n: Vec3) -> Vec3 {
+    // Measured against the largest part first, so that squaring a tiny one does not lose it.
+    let large = n.iter().fold(f32::MIN_POSITIVE, |m, v| m.max(v.abs()));
+    let n = n.map(|v| v / large);
     let long = dot(n, n).sqrt().max(f32::MIN_POSITIVE);
     n.map(|v| v / long)
 }
@@ -232,23 +235,22 @@ fn strips(loops: &[&[Flat]]) -> Vec<[Flat; 3]> {
         .collect();
     let mut levels: Vec<f32> = edges.iter().map(|e| e.0.1).collect();
     levels.sort_by(f32::total_cmp);
-    let tall = levels.last().copied().unwrap_or(0.0) - levels.first().copied().unwrap_or(0.0);
-    levels.dedup_by(|a, b| (*a - *b).abs() <= tall * 1e-5);
+    levels.dedup();
     let mut out = Vec::new();
     for level in levels.windows(2) {
         let (low, high) = (level[0], level[1]);
-        let mid = (low + high) / 2.0;
-        let mut crossing: Vec<(f32, f32, f32)> = edges
+        // No corner lies between two levels, so an edge either spans the strip or misses it.
+        let mut crossing: Vec<(f32, f32)> = edges
             .iter()
-            .filter(|(a, b)| (a.1 < mid) != (b.1 < mid))
+            .filter(|(a, b)| a.1.min(b.1) <= low && a.1.max(b.1) >= high)
             .map(|&(a, b)| {
                 let x = |y: f32| a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1);
-                (x(mid), x(low), x(high))
+                (x(low), x(high))
             })
             .collect();
-        crossing.sort_by(|a, b| a.0.total_cmp(&b.0));
+        crossing.sort_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
         for pair in crossing.as_chunks::<2>().0 {
-            let [(_, l0, l1), (_, r0, r1)] = *pair;
+            let [(l0, l1), (r0, r1)] = *pair;
             out.push([(l0, low), (r0, low), (r1, high)]);
             out.push([(l0, low), (r1, high), (l1, high)]);
         }
@@ -311,9 +313,12 @@ fn long(a: Vec3) -> f32 {
     dot(a, a).sqrt()
 }
 
-/// The line a pipe follows: the written points with each corner bent to about `bend`. `None`
-/// when there are not two different points or the line doubles straight back.
-pub(crate) fn bent(points: &[Vec3], bend: f32) -> Option<Vec<Vec3>> {
+/// The line a pipe of radius `r` follows: the written points with each corner bent to about
+/// `bend`, and never so tightly that the pipe folds into itself.
+pub(crate) fn bent(points: &[Vec3], bend: f32, r: f32) -> Result<Vec<Vec3>, &'static str> {
+    const NOWHERE: &str = "`points` must go somewhere and not double back";
+    const TIGHT: &str = "`points` turn more tightly than the pipe is thick; lengthen the legs \
+                         or use a smaller `dia`";
     let mut points = points.to_vec();
     points.dedup();
     // A loop starts in the middle of a side, so that every corner bends and the ends meet straight.
@@ -323,23 +328,32 @@ pub(crate) fn bent(points: &[Vec3], bend: f32) -> Option<Vec<Vec3>> {
         points.push(middle);
     }
     if points.len() < 2 {
-        return None;
+        return Err(NOWHERE);
     }
     let mut out = vec![points[0]];
-    for corner in points.windows(3) {
+    for (i, corner) in points.windows(3).enumerate() {
         let (a, p, b) = (corner[0], corner[1], corner[2]);
         let (u, v) = (normalise(minus(a, p)), normalise(minus(b, p)));
         let between = dot(u, v).clamp(-1.0, 1.0);
         if between > 0.999 {
-            return None;
+            return Err(NOWHERE);
         }
         if between < -0.999 {
             out.push(p);
             continue;
         }
         let angle = between.acos();
-        let room = long(minus(a, p)).min(long(minus(b, p))) / 2.0;
-        let reach = (bend / (angle / 2.0).tan()).min(room);
+        // A leg between two corners is shared by both bends; an end leg belongs to one.
+        let before = long(minus(a, p)) / if i == 0 { 1.0 } else { 2.0 };
+        let after = long(minus(b, p)) / if i + 3 == points.len() { 1.0 } else { 2.0 };
+        let room = before.min(after);
+        let (sin, cos) = (angle / 2.0).sin_cos();
+        // The curve is tightest half way round, where its radius is `reach * sin² / cos`.
+        let least = r * cos / (sin * sin);
+        if room < least {
+            return Err(TIGHT);
+        }
+        let reach = (bend * cos / sin).max(least).min(room);
         let (from, to) = (plus(p, times(u, reach)), plus(p, times(v, reach)));
         let turned = (std::f32::consts::PI - angle).to_degrees();
         let steps = (turned / BEND_STEP).ceil().max(1.0) as usize;
@@ -351,8 +365,11 @@ pub(crate) fn bent(points: &[Vec3], bend: f32) -> Option<Vec<Vec3>> {
     }
     out.push(points[points.len() - 1]);
     // Two bends that meet half way leave points all but on top of each other.
-    out.dedup_by(|a, b| long(minus(*a, *b)) <= bend * 1e-3);
-    Some(out)
+    out.dedup_by(|a, b| long(minus(*a, *b)) <= r * 1e-3);
+    if out.len() < 2 {
+        return Err(NOWHERE);
+    }
+    Ok(out)
 }
 
 /// A round rod of radius `r` along `path`, with flat ends.
@@ -368,21 +385,39 @@ pub(crate) fn sweep(path: &[Vec3], r: f32) -> Vec<Triangle> {
         [1.0, 0.0, 0.0]
     };
     let mut side = normalise(cross3(first, away));
-    let rings: Vec<Vec<Vec3>> = path
-        .iter()
-        .enumerate()
-        .map(|(i, &p)| {
+    let frames: Vec<(Vec3, Vec3)> = (0..path.len())
+        .map(|i| {
             let along = ahead(i);
             side = normalise(minus(side, times(along, dot(side, along))));
+            (along, side)
+        })
+        .collect();
+    // A loop comes back with its ring turned; that turn is shared out so that the ends meet.
+    let closed = last > 1 && long(minus(path[0], path[last])) <= r * 1e-3;
+    let (end, start) = (frames[last].1, frames[0].1);
+    let twist = if closed {
+        dot(frames[0].0, cross3(end, start)).atan2(dot(end, start))
+    } else {
+        0.0
+    };
+    let mut rings: Vec<Vec<Vec3>> = path
+        .iter()
+        .zip(&frames)
+        .enumerate()
+        .map(|(i, (&p, &(along, side)))| {
             let up = cross3(along, side);
+            let turned = twist * i as f32 / last as f32;
             (0..PIPE_SIDES)
                 .map(|k| {
-                    let (s, c) = (TAU * k as f32 / PIPE_SIDES as f32).sin_cos();
+                    let (s, c) = (TAU * k as f32 / PIPE_SIDES as f32 + turned).sin_cos();
                     plus(p, plus(times(side, r * c), times(up, r * s)))
                 })
                 .collect()
         })
         .collect();
+    if closed {
+        rings[last] = rings[0].clone();
+    }
     let next = |k: usize| (k + 1) % PIPE_SIDES;
     let mut out = Vec::new();
     for pair in rings.windows(2) {
@@ -391,7 +426,7 @@ pub(crate) fn sweep(path: &[Vec3], r: f32) -> Vec<Triangle> {
             out.push([pair[0][k], pair[1][next(k)], pair[1][k]]);
         }
     }
-    for k in 0..PIPE_SIDES {
+    for k in (0..PIPE_SIDES).filter(|_| !closed) {
         out.push([path[0], rings[0][next(k)], rings[0][k]]);
         out.push([path[last], rings[last][k], rings[last][next(k)]]);
     }

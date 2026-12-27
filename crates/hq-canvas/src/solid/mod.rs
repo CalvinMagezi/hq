@@ -240,8 +240,10 @@ fn holes(el: &Element, outline: &[(f32, f32)]) -> Result<Vec<Vec<(f32, f32)>>, C
         let [x, y, dia] = hole[..] else {
             return Err(wrong(el, "each of `holes` is x,y,dia"));
         };
+        // Far from zero a corner lands less exactly, so holes there keep further apart.
         let r = dia / 2.0;
-        if r <= 0.0 || !clear_of(outline, (x, y), r) {
+        let spare = r + (x.abs() + y.abs()) * f32::EPSILON * 4.0;
+        if r <= 0.0 || !clear_of(outline, (x, y), spare) {
             return Err(wrong(
                 el,
                 format!("the hole at {x},{y} is not inside the outline"),
@@ -249,11 +251,11 @@ fn holes(el: &Element, outline: &[(f32, f32)]) -> Result<Vec<Vec<(f32, f32)>>, C
         }
         if placed
             .iter()
-            .any(|&(px, py, pr)| (x - px).hypot(y - py) <= r + pr)
+            .any(|&(px, py, pr)| (x - px).hypot(y - py) <= spare + pr)
         {
             return Err(wrong(el, format!("the hole at {x},{y} runs into another")));
         }
-        placed.push((x, y, r));
+        placed.push((x, y, spare));
         let around = (0..HOLE_SIDES).map(|i| {
             let (s, c) = (std::f32::consts::TAU * i as f32 / HOLE_SIDES as f32).sin_cos();
             (x + r * c, y + r * s)
@@ -300,9 +302,8 @@ fn shape(el: &Element) -> Result<Vec<Triangle>, CanvasError> {
         }
         "pipe" => {
             let dia = size(el, "dia")?;
-            let bend = number(el, "bend")?.unwrap_or(dia).max(dia / 2.0);
-            let line = bent(&path(el)?, bend)
-                .ok_or_else(|| wrong(el, "`points` must go somewhere and not double back"))?;
+            let bend = number(el, "bend")?.unwrap_or(dia);
+            let line = bent(&path(el)?, bend, dia / 2.0).map_err(|why| wrong(el, why))?;
             sweep(&line, dia / 2.0)
         }
         "cylinder" | "cone" => {

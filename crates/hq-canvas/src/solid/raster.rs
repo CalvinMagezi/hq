@@ -118,21 +118,18 @@ struct Face {
     corners: [[f32; 3]; 3],
 }
 
-/// The apps' views do the same sums, so change them together.
+/// The apps' views do the same sums, so change them together. Clamped only once blended.
 fn lit(color: [f32; 3], finish: Finish, n: Vec3) -> [f32; 3] {
     let key = dot(n, LIGHT).max(0.0);
     let shade = AMBIENT + KEY * key + SKY * (0.5 + 0.5 * n[1]);
     let shine = dot(n, GLINT).max(0.0);
-    color.map(|c| {
-        let out = match finish {
-            Finish::Matte => c * shade + SHEEN * key * key * 255.0,
-            Finish::Gloss => c * shade + 0.5 * shine.powi(30) * 255.0,
-            Finish::Metal => {
-                let mirrored = 0.2 * n[1].max(0.0) + 0.6 * shine.powi(6);
-                c * (0.7 * shade + mirrored) + 0.35 * shine.powi(30) * 255.0
-            }
-        };
-        out.min(255.0)
+    color.map(|c| match finish {
+        Finish::Matte => c * shade + SHEEN * key * key * 255.0,
+        Finish::Gloss => c * shade + 0.5 * shine.powi(30) * 255.0,
+        Finish::Metal => {
+            let mirrored = 0.2 * n[1].max(0.0) + 0.6 * shine.powi(6);
+            c * (0.7 * shade + mirrored) + 0.35 * shine.powi(30) * 255.0
+        }
     })
 }
 
@@ -187,14 +184,14 @@ fn edge_between(a: &Sample, b: &Sample, step: f32, right: bool) -> bool {
         return true;
     }
     let dot: f32 = (0..3).map(|i| a.normal[i] * b.normal[i]).sum();
-    // How much deeper the neighbour would be if a face carried on to it. A step in depth is what
-    // neither face explains, so that one seen almost edge on is not taken for a line.
+    // A face seen almost edge on gets deeper quickly without any step. It is one only when both
+    // samples' faces, carried on to each other, would explain the change in depth.
     let slope = |n: Vec3| if right { -n[0] / n[2] } else { n[1] / n[2] };
     let deeper = b.depth - a.depth;
-    let jump = (deeper - slope(a.normal))
-        .abs()
-        .min((deeper - slope(b.normal)).abs());
-    a.piece != 0 && (dot < CREASE || jump > step)
+    let explained = [a.normal, b.normal]
+        .iter()
+        .all(|&n| (deeper - slope(n)).abs() <= step);
+    a.piece != 0 && (dot < CREASE || (deeper.abs() > step && !explained))
 }
 
 /// The model seen from `view`, `w` by `h` pixels at `unit` pixels per model unit, on nothing.
@@ -251,7 +248,7 @@ pub(crate) fn png(solid: &Solid, view: View, w: u32, h: u32, unit: f32) -> Optio
                 (true, 0) => [40, 46, 54, 255],
                 (true, _) => {
                     let [r, g, b] = at.color.map(|c| match at.dark {
-                        true => c + DARK_LIFT,
+                        true => c.saturating_add(DARK_LIFT),
                         false => (f32::from(c) * LINE_SHADE) as u8,
                     });
                     [r, g, b, 255]
