@@ -7,6 +7,8 @@ import example.hq.spike.ui.shell.rememberAttentionKey
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -503,13 +505,16 @@ private fun iconFor(group: String): ImageVector = when (group) {
 
 @Composable
 private fun EmptyChat(suggestions: List<Suggestion>, onPick: (String) -> Unit, choices: Boolean, onFewer: (String) -> Unit, onNever: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
+    // Sits on the composer. With the keyboard up or large text it no longer fits, so it scrolls, starting at the chips.
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
+    Column(Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Image(painterResource(R.drawable.hq_mark), null, Modifier.size(56.dp).alpha(0.8f), contentScale = ContentScale.Fit)
         Column {
             Text(stringResource(R.string.chat_what_would_you_like), style = HqType.H2, color = Mts.Ink)
             Text(stringResource(R.string.chat_hq_can_read_your), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(top = 4.dp))
         }
         suggestions.take(Suggestions.MAX).forEach { s -> SuggestionChip(iconFor(s.group), Suggestions.cap(s.label), s.id.takeIf { choices && it.isNotEmpty() }, onFewer, onNever) { onPick(s.text) } }
+    }
     }
 }
 
