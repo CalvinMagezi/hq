@@ -27,33 +27,28 @@ pub fn load(conn: &Connection, thread_id: &str) -> Result<Vec<String>> {
 /// Records `urls` for the thread as seen now, drops expired rows and keeps the newest [`MAX_PER_THREAD`].
 pub fn add(conn: &Connection, thread_id: &str, urls: &[String]) -> Result<()> {
     let now = Utc::now().to_rfc3339();
-    // One write for the whole page, unless the caller has one open.
-    let all = conn
-        .is_autocommit()
-        .then(|| conn.unchecked_transaction())
-        .transpose()?;
-    for url in urls {
-        conn.prepare_cached(
-            "INSERT INTO thread_seen_urls (thread_id, url, seen_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(thread_id, url) DO UPDATE SET seen_at = excluded.seen_at",
-        )?
-        .execute(params![thread_id, url, now])?;
-    }
-    let floor = (Utc::now() - Duration::days(EXPIRY_DAYS)).to_rfc3339();
-    conn.execute(
-        "DELETE FROM thread_seen_urls WHERE seen_at < ?1",
-        params![floor],
-    )?;
-    conn.execute(
-        "DELETE FROM thread_seen_urls WHERE rowid IN (
-             SELECT rowid FROM thread_seen_urls WHERE thread_id = ?1
-             ORDER BY seen_at DESC, rowid DESC LIMIT -1 OFFSET ?2)",
-        params![thread_id, MAX_PER_THREAD as i64],
-    )?;
-    if let Some(all) = all {
-        all.commit()?;
-    }
-    Ok(())
+    // One write for the whole page.
+    crate::write_tx::atomically(conn, "seen_urls", || {
+        for url in urls {
+            conn.prepare_cached(
+                "INSERT INTO thread_seen_urls (thread_id, url, seen_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(thread_id, url) DO UPDATE SET seen_at = excluded.seen_at",
+            )?
+            .execute(params![thread_id, url, now])?;
+        }
+        let floor = (Utc::now() - Duration::days(EXPIRY_DAYS)).to_rfc3339();
+        conn.execute(
+            "DELETE FROM thread_seen_urls WHERE seen_at < ?1",
+            params![floor],
+        )?;
+        conn.execute(
+            "DELETE FROM thread_seen_urls WHERE rowid IN (
+                 SELECT rowid FROM thread_seen_urls WHERE thread_id = ?1
+                 ORDER BY seen_at DESC, rowid DESC LIMIT -1 OFFSET ?2)",
+            params![thread_id, MAX_PER_THREAD as i64],
+        )?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]
