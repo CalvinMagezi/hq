@@ -135,8 +135,9 @@ fn every_kind_fits_a_phone_board() {
         .trim_end_matches("</canvas>")
         .replace("<sequence id=\"seq\"", "<sequence id=\"seq\" w=\"342\"");
     let start = inner.find("<sequence").unwrap();
+    // A nav bar makes it a screen of an app, so nothing is scaled to fill it.
     let laid = laid(&format!(
-        r#"<board size="390x2400" pad="24">{}</board>"#,
+        r#"<board h="hug"><nav title="Money"/><col pad="24" gap="16">{}</col></board>"#,
         &inner[..start]
     ));
     assert_eq!(said(&laid), ["#series4: has 1 values for 2 labels"]);
@@ -228,4 +229,40 @@ fn a_redrawn_sequence_keeps_its_messages_on_its_renamed_actors() {
     let replaced = replace_part(canvas, "board:Two", part).unwrap();
     assert_eq!(replaced.renamed, [("hub".to_string(), "hub-2".to_string())]);
     assert_eq!(said(&laid(&replaced.markup)), [] as [&str; 0]);
+}
+
+#[test]
+fn a_slide_or_a_bare_board_takes_the_shape_of_what_it_shows() {
+    let chart = r#"<chart title="Money" labels="Oct, Nov"><series values="5 9"/></chart>"#;
+    let table = r#"<table columns="A | B"><tr>x | 1</tr></table>"#;
+    let slide = laid(&format!(r#"<board size="slide">{chart}</board>"#));
+    assert_eq!(said(&slide), [] as [&str; 0]);
+    let drawn = slide.boards[0].elements()[0].clone();
+    assert!(drawn.w > 850.0 && drawn.h > 400.0, "{drawn:?}");
+    let both = laid(&format!(r#"<board size="slide">{chart}{table}</board>"#));
+    assert_eq!(said(&both), [] as [&str; 0]);
+    inside(&both.boards[0]);
+    let bare = laid(&format!("<board>{table}</board>"));
+    assert_eq!(said(&bare), [] as [&str; 0]);
+    assert!(bare.boards[0].h < 300.0, "{}", bare.boards[0].h);
+}
+
+#[test]
+fn a_crowded_one_of_each_can_still_be_read_on_a_phone() {
+    let months = "Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec";
+    let values = "1 2 3 4 5 6 7 8 9 10 11 12";
+    let long = "a fairly long cell of words that has to wrap somewhere";
+    let laid = laid(&format!(
+        r#"<canvas>
+            <chart labels="{months}"><series values="{values}"/><series values="{values}"/></chart>
+            <table columns="One | Two | Three | Four"><tr>{long} | {long} | {long} | {long}</tr></table>
+            <timeline direction="right"><event when="1">a</event><event when="2">b</event>
+              <event when="3">c</event><event when="4">d</event><event when="5">e</event></timeline>
+            <sequence><actor id="a" label="Phone"/><actor id="b" label="Relay"/>
+              <actor id="c" label="Mac"/><actor id="d" label="Helper"/>
+              <message from="a" to="b">{long}</message><message from="b" to="c">{long}</message>
+              <message from="c" to="d">{long}</message></sequence>
+        </canvas>"#
+    ));
+    assert_eq!(said(&laid), [] as [&str; 0]);
 }

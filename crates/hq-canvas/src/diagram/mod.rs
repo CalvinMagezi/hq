@@ -2,6 +2,7 @@
 //! so two boxes can never overlap. Each diagram becomes one drawing of a known size, which sits on
 //! a board like any other element.
 
+mod cards;
 mod chart;
 mod flow;
 #[cfg(test)]
@@ -23,6 +24,17 @@ use crate::layout::text::{Wrapped, wrap};
 use crate::model::Element;
 use crate::paint::{Align, Rect, Scene, Shape};
 use crate::theme::Rgba;
+
+/// The widest a diagram may be and still have words a person can read on a phone held upright
+/// (about 390 points wide). A wider one is drawn another way, unless the markup or the board asks
+/// for the wide shape.
+pub(crate) const PHONE_LIMIT: f32 = 640.0;
+
+/// Whether a diagram may stay wide: a slide is watched sideways, and `layout="map"` asks for the
+/// branches or the direction as written.
+fn may_be_wide(el: &crate::model::Element, sideways: bool) -> bool {
+    sideways || el.attr("layout") == Some("map")
+}
 
 /// A diagram, drawn with its top left corner at (0, 0).
 #[derive(Debug, Default)]
@@ -93,6 +105,10 @@ pub(crate) trait Fluid {
     fn natural_width(&self) -> f32;
     /// The narrowest it can be drawn and still read.
     fn min_width(&self) -> f32;
+    /// Whether it uses whatever height it is given at `width`, as a plot does.
+    fn fills_height(&self, _width: f32) -> bool {
+        false
+    }
     /// How tall it is at `width`.
     fn height(&self, width: f32) -> f32;
     /// Draws it, saying what does not fit at this size.

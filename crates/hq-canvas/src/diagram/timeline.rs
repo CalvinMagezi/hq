@@ -333,7 +333,7 @@ impl Timeline {
 impl Fluid for Timeline {
     fn natural_width(&self) -> f32 {
         if self.across {
-            (self.events.len() as f32 * 160.0).clamp(320.0, 1600.0)
+            (self.events.len() as f32 * 160.0).clamp(320.0, 600.0)
         } else {
             400.0
         }

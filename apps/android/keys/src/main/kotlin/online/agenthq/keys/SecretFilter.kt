@@ -4,12 +4,34 @@ package online.agenthq.keys
  * Whether copied text looks like something that must never be kept: a password, a one-time code or PIN, a key,
  * a card number or a recovery phrase. It errs towards yes, since a clip left out costs one more copy and a
  * secret kept is a leak. It cannot catch everything: a password made of ordinary words looks like any sentence.
+ * Names of things (see [isName]) are let through, or no copied path would ever be kept.
  */
 internal fun looksSecret(text: String): Boolean {
     val t = text.trim()
     if (t.isEmpty()) return false
-    return CODE.matches(t) || KEY.containsMatchIn(t) || namesASecret(t) || hasCardNumber(t) ||
-        isRecoveryPhrase(t) || (t.none(Char::isWhitespace) && looksGenerated(t))
+    if (CODE.matches(t) || KEY.containsMatchIn(t)) return true
+    val oneRun = t.none(Char::isWhitespace)
+    // Before the guesses: a note's path carries a date, and may carry a word like "token".
+    if (oneRun && isName(t)) return false
+    return namesASecret(t) || hasCardNumber(t) || isRecoveryPhrase(t) || (oneRun && looksGenerated(t))
+}
+
+/** A file, a folder path, a version or a task's id: they mix letters and digits and open nothing. */
+private fun isName(t: String) = FILE.matches(t) || VERSION.matches(t) || TASK_ID.matches(t) || isPath(t)
+
+private val FILE = Regex(
+    """(?i)\S+\.(md|txt|pdf|docx?|xlsx?|pptx?|csv|json|ya?ml|toml|html?|png|jpe?g|webp|gif|mp3|mp4|m4a|zip|apk|kt|rs|ts|tsx|js|py|sh|log)""",
+)
+private val VERSION = Regex("""v?\d+(\.\d+){1,3}(-(main|rc|alpha|beta|dev)(\.\d+)?)?""")
+private val TASK_ID = Regex("""[A-Z]{2,}(-[A-Z]{2,})+-\d{1,5}""")
+
+// A word, a number, or a short tag such as "v2" or "A32". A random token breaks into none of these.
+private val PATH_PART = Regex("""[A-Z]?[a-z]+|[A-Z]+|\d{1,8}|[A-Za-z]{1,2}\d{1,4}""")
+
+private fun isPath(t: String): Boolean {
+    if ('/' !in t) return false
+    val parts = t.split('/', '-', '_', '.', '~').filter { it.isNotEmpty() }
+    return parts.all(PATH_PART::matches) && parts.count { it.length >= 3 && it.all(Char::isLetter) } >= 2
 }
 
 // 3 to 8 digits, perhaps grouped or behind a short prefix ("482913", "482 913", "G-482913"). Phone numbers
@@ -29,7 +51,20 @@ private val SECRET_WORD = Regex(
 // A message that names a secret and then carries one: digits, or "password: something".
 private val CARRIES = Regex("""(?i)\d([ -]?\d){3,}|\b(otp|pin|cvv|cvc|passcode|password|passwd|pwd|secret|token|key)\s*([:=]|\bis\b)\s*\S""")
 
-private fun namesASecret(t: String) = SECRET_WORD.containsMatchIn(t) && CARRIES.containsMatchIn(t)
+/** Text no longer than this is judged whole, as a message. */
+private const val MESSAGE = 400
+private const val NEAR = 40
+private val DATE = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
+
+// In a long note the word and the value must be near each other, or every note that says "code" and
+// carries a date would be dropped.
+private fun namesASecret(t: String): Boolean {
+    if (t.length <= MESSAGE) return SECRET_WORD.containsMatchIn(t) && CARRIES.containsMatchIn(t)
+    val dateless = t.replace(DATE, "date")
+    return SECRET_WORD.findAll(dateless).any {
+        CARRIES.containsMatchIn(dateless.substring(maxOf(0, it.range.first - NEAR), minOf(dateless.length, it.range.last + 1 + NEAR)))
+    }
+}
 
 private val DIGIT_RUN = Regex("""\d([ -]?\d){12,18}""")
 
@@ -51,7 +86,7 @@ private fun luhn(digits: String): Boolean {
 private val PHRASE = Regex("""[a-z]{3,8}([ \n]+[a-z]{3,8}){11,}""")
 
 private fun isRecoveryPhrase(t: String): Boolean =
-    PHRASE.matches(t) && t.split(' ', '\n').count { it.isNotEmpty() } in setOf(12, 15, 18, 21, 24)
+    t.length <= MESSAGE && PHRASE.matches(t) && t.split(' ', '\n').count { it.isNotEmpty() } in setOf(12, 15, 18, 21, 24)
 
 private val WEB_OR_MAIL = Regex("""(?i)(https?://|www\.)\S+|[\w.+-]+@[\w-]+(\.[\w-]+)+|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?""")
 private val PHONE = Regex("""\+?[\d().-]+""")

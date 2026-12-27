@@ -16,9 +16,10 @@ object SecretGuard {
     private val assignment = Regex("""\b[A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)\b["']?\s*[:=]\s*["']?([^\s"']{8,})""", RegexOption.IGNORE_CASE)
     private val bareToken = Regex("""[A-Za-z0-9_+/=-]{32,}""")
 
-    /** The pieces of a long hyphenated name (`Topics-Design-and-Build-Spec-2026-12-04`): a plain or capitalised word, or a short number such as `2026` or `Q3`. */
+    /** The pieces of a long hyphenated name (`Topics-Design-and-Build-Spec-2026-12-04`): a plain or capitalised word, a short number such as `2026` or `Q3`, or capitals such as `HQ`. */
     private val nameWord = Regex("""[A-Z]?[a-z]+""")
     private val nameNumber = Regex("""[A-Za-z]?\d{1,4}""")
+    private val nameCapitals = Regex("""[A-Z]{2,5}""")
     private val nameJoiners = Regex("""[-_/+=]+""")
 
     /** A value after `KEY=` must look like a credential, so `token: expired` and `max_tokens: 4096` pass. */
@@ -75,10 +76,10 @@ object SecretGuard {
     private fun looksRandom(v: String): Boolean =
         v.any { it in 'a'..'z' } && v.any { it in 'A'..'Z' } && v.any(Char::isDigit) && entropy(v) >= BARE_TOKEN_MIN_ENTROPY
 
-    /** A note title or file name written with hyphens: at least three real words and nothing else in it that is not a word or a short number. */
+    /** A note title or file name written with hyphens: at least three real words and nothing else in it that is not a word, a short number or capitals. */
     private fun looksLikeName(v: String): Boolean {
         val parts = v.split(nameJoiners).filter { it.isNotEmpty() }
-        return parts.count { it.length >= NAME_WORD_MIN && nameWord.matches(it) } >= NAME_WORDS_MIN && parts.all { nameWord.matches(it) || nameNumber.matches(it) }
+        return parts.count { it.length >= NAME_WORD_MIN && nameWord.matches(it) } >= NAME_WORDS_MIN && parts.all { nameWord.matches(it) || nameNumber.matches(it) || nameCapitals.matches(it) }
     }
 
     private fun entropy(v: String): Double {

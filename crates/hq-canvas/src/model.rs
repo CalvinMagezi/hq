@@ -68,6 +68,21 @@ kinds! {
     Message => "message",
 }
 
+impl Kind {
+    /// Whether the engine draws it as one diagram of its own shape.
+    pub(crate) fn is_diagram(self) -> bool {
+        matches!(
+            self,
+            Kind::Mindmap
+                | Kind::Flow
+                | Kind::Chart
+                | Kind::Table
+                | Kind::Timeline
+                | Kind::Sequence
+        )
+    }
+}
+
 /// One element of the markup.
 #[derive(Debug, Clone)]
 pub struct Element {

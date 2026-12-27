@@ -137,7 +137,15 @@ impl Table {
 impl Fluid for Table {
     fn natural_width(&self) -> f32 {
         let title = wrap(&self.title, TITLE.0, TITLE.1, 480.0, None).width;
-        self.wants().0.iter().sum::<f32>().max(title).max(240.0)
+        // Past this its words come out too small on a phone, so cells wrap instead.
+        self.wants()
+            .0
+            .iter()
+            .sum::<f32>()
+            .max(title)
+            .min(600.0)
+            .max(self.min_width())
+            .max(240.0)
     }
 
     fn min_width(&self) -> f32 {

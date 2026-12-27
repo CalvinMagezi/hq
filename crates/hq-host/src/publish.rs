@@ -1176,6 +1176,26 @@ mod tests {
     }
 
     #[test]
+    fn the_wording_of_a_task_is_refused_only_where_that_wording_is_private() {
+        let f = fixture();
+        f.commit("a.txt", "north beds flood after rain\n");
+        let commits = [run(&f.worktree, &["rev-parse", "HEAD"])];
+        let check = |slug: &str| {
+            let tasks = "# repo: ana/hub\nGARDEN-004\tnorth beds flood after rain\n";
+            let words = PrivateWords::new("", &[]).unwrap().with_task_words(tasks);
+            private::check(&f.worktree, &commits, slug, &[], Some(&f.gh), words)
+        };
+        let Err(WorktreeError::Refused(msg)) = check("ana/hub") else {
+            panic!("expected a refusal");
+        };
+        assert!(
+            msg.contains("a.txt in commit") && !msg.contains("beds"),
+            "{msg}"
+        );
+        assert!(check("ana/garden").is_ok());
+    }
+
+    #[test]
     fn a_check_only_request_reports_the_repository_and_pushes_nothing() {
         let f = fixture();
         f.commit("a.txt", "one\n");

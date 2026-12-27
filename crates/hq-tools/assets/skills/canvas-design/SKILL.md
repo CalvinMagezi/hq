@@ -52,7 +52,7 @@ An agent with its own connection to HQ can work on the same canvas without `offi
 - One clear thing per screen: a title, the key figure or list, one primary button.
 - Space before boxes. Group with `gap` and `pad`; add a `<card>` only when a group needs a frame.
 - Keep to the colour names so light and dark both work. Set one `accent` for the whole canvas.
-- Phone first unless asked otherwise. Many of the people HQ builds for read on small, cheap phones: large text, big targets, plain words.
+- Phone first unless asked otherwise. Many of the people HQ builds for read on small, cheap phones: large text, big targets, plain words. For a mind map or flowchart, write `<mindmap>` or `<flow>` on its own with short labels, and do not put it on a desktop board.
 - For a flow of screens, make several boards side by side and name them in order.
 
 ## Answering

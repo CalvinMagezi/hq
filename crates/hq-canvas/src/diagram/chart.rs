@@ -13,6 +13,8 @@ const MAX_POINTS: usize = 60;
 const MAX_SERIES: usize = 8;
 /// Narrow on purpose: a chart on its own is read on a phone, and a wide one shrinks its words.
 const NATURAL: f32 = 400.0;
+/// Wider than this and its words come out too small on a phone.
+const WIDEST: f32 = 600.0;
 const PLOT: f32 = 220.0;
 const SMALL: f32 = 13.0;
 const TITLE: (f32, u16) = (16.0, 600);
@@ -671,12 +673,16 @@ impl Fluid for Chart {
             NATURAL
         } else {
             let groups = self.labels.len() as f32;
-            (groups * (self.series.len() as f32 * 36.0 + 14.0) + 50.0).clamp(NATURAL, 900.0)
+            (groups * (self.series.len() as f32 * 36.0 + 14.0) + 50.0).clamp(NATURAL, WIDEST)
         }
     }
 
     fn min_width(&self) -> f32 {
         220.0
+    }
+
+    fn fills_height(&self, width: f32) -> bool {
+        !self.labels.is_empty() && self.shown != Shown::Donut && !self.lies(width)
     }
 
     fn height(&self, width: f32) -> f32 {

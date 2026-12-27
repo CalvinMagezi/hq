@@ -84,6 +84,26 @@ struct BoardSpec {
     w: Option<f32>,
     h: Option<f32>,
     scale: f32,
+    /// A board of diagrams with no shape of its own to keep: it takes the diagrams' size.
+    hugs_diagrams: bool,
+}
+
+/// The narrowest a board sized by its diagrams becomes, which is a phone's width.
+const NARROWEST: f32 = 390.0;
+/// The most a diagram is enlarged to fill a board.
+const MAX_ENLARGE: f32 = 2.5;
+
+/// Whether the board is there to show diagrams, with at most a heading beside them.
+fn diagrams_only(el: &Element) -> bool {
+    el.kind == Kind::Board
+        && el.children.iter().any(|c| c.kind.is_diagram())
+        && el.children.iter().all(|c| {
+            c.kind.is_diagram()
+                || matches!(
+                    c.kind,
+                    Kind::Text | Kind::Divider | Kind::Spacer | Kind::Badge
+                )
+        })
 }
 
 fn board_spec(el: &Element, findings: &mut Vec<Finding>) -> BoardSpec {
@@ -101,12 +121,14 @@ fn board_spec(el: &Element, findings: &mut Vec<Finding>) -> BoardSpec {
             w: None,
             h: None,
             scale: 2.0,
+            hugs_diagrams: false,
         }
     } else if let Some((w, h, scale)) = theme::board_size(size) {
         BoardSpec {
             w: Some(w),
             h,
             scale,
+            hugs_diagrams: false,
         }
     } else if let Some((w, h)) = size
         .split_once('x')
@@ -116,6 +138,7 @@ fn board_spec(el: &Element, findings: &mut Vec<Finding>) -> BoardSpec {
             w: Some(w),
             h: Some(h),
             scale: 2.0,
+            hugs_diagrams: false,
         }
     } else {
         findings.push(Finding::new(
@@ -126,6 +149,7 @@ fn board_spec(el: &Element, findings: &mut Vec<Finding>) -> BoardSpec {
             w: Some(390.0),
             h: Some(844.0),
             scale: 2.0,
+            hugs_diagrams: false,
         }
     };
     if el.kind == Kind::Board {
@@ -140,6 +164,18 @@ fn board_spec(el: &Element, findings: &mut Vec<Finding>) -> BoardSpec {
                 None => {}
             }
         }
+    }
+    // A screen size says nothing about the shape a diagram needs, so it does not hold one. A
+    // slide or a poster keeps its shape, and the diagram is scaled into it.
+    let screen = matches!(
+        size,
+        "phone" | "small-phone" | "tablet" | "desktop" | "auto"
+    );
+    if screen && diagrams_only(el) && el.attr("w").is_none() && el.attr("h").is_none() {
+        spec.w = None;
+        spec.h = None;
+        spec.scale = 2.0;
+        spec.hugs_diagrams = true;
     }
     spec.w = spec.w.map(|v| v.clamp(16.0, MAX_SIDE));
     spec.h = spec.h.map(|v| v.clamp(16.0, MAX_SIDE));
@@ -232,14 +268,19 @@ fn board(
     scene: &mut Scene,
     findings: &mut Vec<Finding>,
 ) -> Result<(f32, f32, Rgba), CanvasError> {
+    let sideways = spec.w.zip(spec.h).is_some_and(|(w, h)| w >= h * 1.4);
     let mut cx = crate::widgets::Cx {
         theme,
         assets,
         findings,
         color: theme.text,
         align: Align::Start,
+        sideways,
     };
-    let (block, bg) = cx.board(el);
+    let (mut block, bg) = cx.board(el);
+    if diagrams_only(el) {
+        frame_diagrams(&mut block, spec.hugs_diagrams);
+    }
     let solved = Solved::new(block, spec.w, spec.h)?;
     let (w, h) = solved.size();
     let (w, h) = (w.min(MAX_SIDE), h.min(MAX_SIDE));
@@ -265,10 +306,74 @@ fn board(
     let seen = painter.seen;
     let touch = el.kind == Kind::Board && w <= 900.0 && h >= 600.0;
     lint::boxes(&seen, &el.id, (w, h), touch, findings);
+    let size = el.attr("size").unwrap_or("");
+    let close_up = matches!(size, "desktop" | "tablet" | "a4") && !spec.hugs_diagrams;
+    let page = lint::Page {
+        on_phone: !close_up,
+        sideways,
+        filled: el.kind == Kind::Board
+            && spec.w.is_some()
+            && spec.h.is_some()
+            && !matches!(size, "" | "phone" | "small-phone" | "tablet" | "a4"),
+    };
+    lint::page(&scene.shapes, &el.id, (w, h), &page, findings);
     if seen.is_empty() {
         findings.push(Finding::new(&el.id, "the board is empty"));
     }
     Ok((w, h, bg))
+}
+
+/// Draws a diagram that fits itself. In a frame of a fixed shape it is enlarged to fill, as the
+/// other diagrams are, and [`Painter::diagram`] shrinks it when it is too tall.
+fn fitted(f: &dyn Fluid, rect: Rect, framed: bool, findings: &mut Vec<Finding>) -> Drawing {
+    if !framed {
+        return f.draw(rect.w, rect.h, findings);
+    }
+    let natural = f.natural_width();
+    let k = (rect.w / natural.max(1.0))
+        .min(rect.h / f.height(natural).max(1.0))
+        .clamp(1.0, MAX_ENLARGE);
+    let width = rect.w / k;
+    let mut tall = f.height(width);
+    if f.fills_height(width) {
+        tall = tall.max(rect.h / k);
+    }
+    f.draw(width, tall, findings)
+}
+
+/// Places the diagrams of a board that shows little else: a board sized by them is as wide as
+/// they are (headings wrap to that), and a board with a shape of its own scales them into what is
+/// left of it.
+fn frame_diagrams(board: &mut Block, hugs: bool) {
+    let widest = board
+        .children
+        .iter()
+        .filter_map(|c| match &c.content {
+            Content::Diagram(d) => Some(d.w),
+            Content::Fluid(f) => Some(f.natural_width()),
+            _ => None,
+        })
+        .fold(0.0, f32::max);
+    if hugs {
+        board.style.min_size.width = LengthPercentageAuto::length(NARROWEST);
+    }
+    for child in &mut board.children {
+        if matches!(child.content, Content::Diagram(_) | Content::Fluid(_)) {
+            child.style.align_self = Some(AlignSelf::CENTER);
+            if !hugs {
+                child.style.align_self = Some(AlignSelf::STRETCH);
+                child.style.flex_grow = 1.0;
+                child.style.flex_shrink = 1.0;
+                child.style.flex_basis = Dimension::length(0.0);
+                child.style.min_size = Size {
+                    width: LengthPercentageAuto::length(0.0),
+                    height: LengthPercentageAuto::length(0.0),
+                };
+            }
+        } else if hugs {
+            child.style.max_size.width = LengthPercentageAuto::length(widest.max(NARROWEST - 48.0));
+        }
+    }
 }
 
 struct Solved {
@@ -461,7 +566,17 @@ impl Painter<'_> {
 
         match &block.content {
             Content::None => {}
-            Content::Words(words) => self.words(words, rect, under, parent),
+            Content::Words(words) => {
+                // Words keep inside the box's own padding.
+                let (pad, line) = (layout.padding, layout.border);
+                let inside = Rect {
+                    x: rect.x + pad.left + line.left,
+                    y: rect.y + pad.top + line.top,
+                    w: rect.w - pad.left - pad.right - line.left - line.right,
+                    h: rect.h - pad.top - pad.bottom - line.top - line.bottom,
+                };
+                self.words(words, inside, under, parent);
+            }
             Content::Icon(name, color) => self.scene.shapes.push(Shape::Icon(rect, name, *color)),
             Content::Image { href, cover, .. } => self.scene.shapes.push(Shape::Image {
                 rect,
@@ -469,10 +584,14 @@ impl Painter<'_> {
                 cover: *cover,
                 radius: block.paint.radius,
             }),
-            Content::Diagram(drawing) => self.diagram(drawing, rect, depth),
+            Content::Diagram(drawing) => {
+                let centred = block.style.flex_grow > 0.0;
+                self.diagram(drawing, rect, centred, depth);
+            }
             Content::Fluid(f) => {
-                let drawing = f.draw(rect.w, rect.h, self.findings);
-                self.diagram(&drawing, rect, depth);
+                let framed = block.style.flex_grow > 0.0;
+                let drawing = fitted(f.as_ref(), rect, framed, self.findings);
+                self.diagram(&drawing, rect, framed, depth);
             }
         }
 
@@ -549,9 +668,17 @@ impl Painter<'_> {
         }
     }
 
-    fn diagram(&mut self, drawing: &Drawing, rect: Rect, depth: usize) {
-        let (dx, dy) = (rect.x, rect.y);
-        self.scene.shapes.push(Shape::Shift(dx, dy));
+    /// Draws a diagram in its box, scaled to the box when the box was made to fit the board.
+    fn diagram(&mut self, drawing: &Drawing, rect: Rect, centred: bool, depth: usize) {
+        let fit = (rect.w / drawing.w.max(1.0)).min(rect.h / drawing.h.max(1.0));
+        let k = if fit > 0.0 { fit.min(MAX_ENLARGE) } else { 1.0 };
+        let (mut dx, mut dy) = (rect.x, rect.y);
+        if centred {
+            dx += (rect.w - drawing.w * k) / 2.0;
+            dy += (rect.h - drawing.h * k) / 2.0;
+        }
+        let k = if centred { k } else { k.min(1.0) };
+        self.scene.shapes.push(Shape::Shift(dx, dy, k));
         self.scene
             .shapes
             .extend(drawing.scene.shapes.iter().cloned());
@@ -561,8 +688,10 @@ impl Painter<'_> {
             .placed
             .extend(drawing.scene.placed.iter().map(|p| Placed {
                 depth: depth + p.depth,
-                x: p.x + dx,
-                y: p.y + dy,
+                x: p.x * k + dx,
+                y: p.y * k + dy,
+                w: p.w * k,
+                h: p.h * k,
                 ..p.clone()
             }));
     }

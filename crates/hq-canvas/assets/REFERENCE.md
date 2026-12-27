@@ -33,6 +33,8 @@ desktop (1440x900), slide (960x540), square (540x540), portrait (540x675), story
 a4 (794x1123), auto (as large as its content), or `WIDTHxHEIGHT`. `h="hug"` fits the height to
 the content (a long page). A board with `<nav>` or `<tabbar>` has no padding, so put the body in
 `<col pad="16" gap="12" grow="1">`. Boards are laid out in rows; `x` and `y` place one by hand.
+A board that holds only a mind map or flowchart (and a heading) takes the diagram's size, unless it
+is a slide, square, portrait, story, a4 or `WIDTHxHEIGHT`, where the diagram is scaled to fit.
 
 ## Layout
 
@@ -84,6 +86,9 @@ Write `\n` for a new line.
 One root node, nested as deep as you like. Branches fan out on both sides unless
 `direction="right"`. A branch takes its parent's colour unless it has a `tone`.
 
+A map too wide to read on a phone is drawn as cards, one per branch, except on a slide.
+`layout="map"` keeps the branches.
+
 ## Flowcharts
 
 ```
@@ -100,7 +105,8 @@ One root node, nested as deep as you like. Branches fan out on both sides unless
 ```
 
 `direction`: down (default) or right. `shape`: box (default), start or end (pill), decision
-(diamond), card. Give every step an `id` for the links.
+(diamond), card. Give every step an `id` for the links. A flow written across that would be too
+wide for a phone runs downward, except on a slide or with `layout="map"`.
 
 ## Charts, tables, timelines, sequences
 

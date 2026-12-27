@@ -100,7 +100,7 @@ impl HqTool for CanvasTool {
                 },
                 "format": { "type": "string", "enum": ["png", "jpg", "svg"], "description": "export: default png." },
                 "board": { "type": "string", "description": "export: a board's name or id, `all` (default, one file each) or `sheet` (the whole canvas in one)." },
-                "scale": { "type": "number", "description": "export: pixels per unit; default is the board's own." }
+                "scale": { "type": "number", "description": "export: pixels per unit; default is sharp." }
             }
         })
     }

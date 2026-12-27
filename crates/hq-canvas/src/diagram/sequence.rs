@@ -98,7 +98,14 @@ pub(crate) fn sequence(el: &Element, theme: &Theme, findings: &mut Vec<Finding>)
             el: m,
             from,
             to,
-            words: wrap(&m.words("label"), TEXT, 400, WORDS, None),
+            // Many columns share the width, so their words wrap sooner.
+            words: wrap(
+                &m.words("label"),
+                TEXT,
+                400,
+                if actors.len() > 3 { WORDS * 0.7 } else { WORDS },
+                None,
+            ),
             dashed: m.flag("dashed"),
         });
     }

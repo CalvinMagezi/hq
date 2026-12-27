@@ -20,6 +20,8 @@
 # .personal-data-allow (one per line) are skipped in the working-tree scan and for the file types.
 # New content (every mode but the working tree) is also held to scripts/secret-shapes.txt, and the
 # denylist then ignores letter case. A made-up key in a test says `gitleaks:allow` on its line.
+# New content is also held to the wording of your own HQ tasks, where you keep that list
+# (scripts/task-words.py says how).
 # KEY_SHAPES=0 leaves the key shapes out, where gitleaks reads the same commits (CI).
 #
 # The working-tree scan also treats the copyright holder named in LICENSE as private: each word of
@@ -36,6 +38,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 BASELINE="${PERSONAL_BASELINE:-scripts/personal-data-baseline.txt}"
 SHAPES="$HERE/secret-shapes.txt"
 ALLOW=".personal-data-allow"
+export AGENT_HQ_TASK_WORDS="${AGENT_HQ_TASK_WORDS:-${HOME:-}/.config/agent-hq/task-words}"
+TASK_WORDS="$AGENT_HQ_TASK_WORDS"
 # Files that hold keys, databases, logs or a phone's photos. The text scan cannot read most of them.
 BLOCKED='\.(heic|heif|db|sqlite3?|log|pem|key|p12|pfx|jks|keystore|mobileprovision|har|pcapng|pcap|hprof|pyc|vcf|mbox)(-wal|-shm|-journal)?$|(^|/)(\.env(\..*)?|denylist|id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.ds_store)$'
 BLOCKED_OK='(^|/)\.env\.(example|sample|template)$'
@@ -120,6 +124,9 @@ new_lines() {
         [ "$rc" -le 1 ] || die "grep failed (status $rc)"
         cut -d: -f1 "$work/one" >> "$work/numbers"
     done
+    if [ -e "$TASK_WORDS" ]; then
+        python3 -I "$HERE/task-words.py" match < "$1" >> "$work/numbers" || die "the list of task wording could not be used"
+    fi
     sort -n -u "$work/numbers"
 }
 refused_type() {
