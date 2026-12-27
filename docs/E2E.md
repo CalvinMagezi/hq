@@ -47,7 +47,8 @@ it find its own way, then HQ says where the app got in the way. Ask in the main 
 "walk this on a phone over 3g as a first-time user: stop HQ buzzing my phone at night".
 
 - `start` takes `goal` and `done_when`: words the app shows only once the goal is met, or a path like
-  `/inbox`. A journey runs on Chromium unless `engine` says otherwise (on a phone, on Ekyuma). The tester is told to
+  `/inbox`. A journey with a saved login runs on Ekyuma, one without on Chromium, unless `engine` says otherwise
+  (on a phone, on Ekyuma). The tester is told to
   act only on what is on screen.
 - At `finish`, HQ reads the last page itself. What the tester claims does not decide the outcome:
   words still sitting in a field do not count, and a check that was already true at the start fails.
@@ -145,8 +146,12 @@ Once, for a site with a sign-in:
 Then ask HQ to test it, or ask HQ to have a helper test it. You approve one card, and the tester signs in
 and carries on. If a site and its sign-in page are on different addresses, both are on the card.
 
-`sign_in` works on both engines. A run with a login uses Chromium unless you ask for `engine: ekyuma`,
-and then a page that draws its own form needs `scripts: true`. `sign_in` answers with one word:
+`sign_in` works on both engines. A run with a login uses Ekyuma, HQ's own engine, and its page scripts
+run unless the call says `scripts: false`. Ekyuma loads only from the addresses on the card. So if your app
+needs files or a sign-in service from another address, list that address in `allow`, or ask for
+`engine: chromium`, which may load such parts from other public addresses (`services`). A run as a phone
+(`device`, `phone`) still uses Chromium, and so does one that asks for `services: true`.
+`sign_in` answers with one word:
 
 | Outcome | What it means |
 |---|---|
@@ -171,9 +176,10 @@ A helper that has to wait for your answer is told when it comes, and carries on 
 sees and uses only the browsers it started. HQ's own chat sees them all and can stop them, and Stop
 everything ends every one.
 
-`test_browser` uses a real browser that starts empty, unless the tester asks for `engine: ekyuma`, HQ's
-own light engine: then the page's scripts run, there is no phone screen and nothing loads from addresses
-off the card, and the card names the engine. A yes for one engine does not cover the other. Neither is your
+`test_browser` uses HQ's own light engine for a run with a login, as `e2e` does, and a real browser that
+starts empty for a run without one. The tester can ask for either with `engine`. On Ekyuma the page's
+scripts run, there is no phone screen and nothing loads from addresses off the card, and the card names
+the engine. A yes for one engine does not cover the other. Neither is your
 own Chrome, which stays closed to helpers unless you lend them a site (`helper_browser`), and closed to
 outside agents.
 
@@ -239,11 +245,11 @@ event log (`crates/hq-cli/tests/e2e_lane.rs`).
 
 ## Two engines, one protocol
 
-- **ekyuma** (default without a login): the open-source Rust engine, run as `hq e2e-worker`. It reads pages the
+- **ekyuma** (the default, a saved login included): the open-source Rust engine, run as `hq e2e-worker`. It reads pages the
   server renders. With `scripts: true` it also runs the page's own scripts (React apps included,
   with fetch, XHR and WebSocket through the lane's address list). It has no layout and no streams. A live page answers late: `wait` listens for a while, then `look`.
-- **chromium** (default when the test has a login): a real Chromium driven through Playwright, for pages
-  that need scripts. It needs node 20 or newer on that computer. If Playwright is not there, HQ fetches its
+- **chromium** (the default as a phone, and for a journey or a poor connection with no login): a real
+  Chromium driven through Playwright. It needs node 20 or newer on that computer. If Playwright is not there, HQ fetches its
   driver once, one package held to a known hash with no install script run, into
   `~/.hq/browser/chromium/driver`. The browser is Playwright's own if it is installed, else the Chrome
   already on the computer, started with an empty profile that is thrown away. To bring your own:
