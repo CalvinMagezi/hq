@@ -25,6 +25,15 @@ const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
 
 // Tokens arrive far faster than a screen needs them; each store write re-renders the chat and re-parses the reply.
 const DELTA_FLUSH_MS = 60
+const DELTA_FLUSH_MAX_MS = 300
+
+/**
+ * How long tokens wait before they are shown. Redrawing a reply takes longer the longer it is (about 40 ms for
+ * 12,000 characters on a slow laptop), so a long one is written less often and the page stays free to scroll.
+ */
+export function flushDelayMs(replyChars: number): number {
+  return Math.min(DELTA_FLUSH_MAX_MS, Math.max(DELTA_FLUSH_MS, Math.round(replyChars / 100)))
+}
 const pending = new Map<string, { content: string; reasoning: string }>()
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 let fallbackIds = 0
@@ -45,7 +54,7 @@ function queueDelta(tid: string, field: 'content' | 'reasoning', delta: string) 
   const buffered = pending.get(tid) ?? { content: '', reasoning: '' }
   buffered[field] += delta
   pending.set(tid, buffered)
-  flushTimer ??= setTimeout(flushPendingDeltas, DELTA_FLUSH_MS)
+  flushTimer ??= setTimeout(flushPendingDeltas, flushDelayMs(useThreadStore.getState().live[tid]?.content.length ?? 0))
 }
 
 /**

@@ -386,9 +386,7 @@ impl Screen for Mac {
             }
         }
         let bytes = std::fs::read(&file).map_err(|e| broke(e.to_string()))?;
-        image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
-            .map(|picture| picture.into_rgb8())
-            .map_err(|e| broke(e.to_string()))
+        crate::picture::read_capture(&bytes).map_err(|e| broke(e.to_string()))
     }
 
     fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
