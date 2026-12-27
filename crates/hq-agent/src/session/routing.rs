@@ -258,7 +258,7 @@ impl AgentSession {
     pub(super) fn attested_arguments(&self, arguments: &serde_json::Value) -> serde_json::Value {
         use hq_tools::provenance::{
             NATIVE_AGENT_ARG, NATIVE_BACKEND_ARG, NATIVE_LEASES_ARG, NATIVE_MODEL_ARG,
-            NATIVE_RUN_ARG, NATIVE_SESSION_ARG, NATIVE_TAINTED_ARG,
+            NATIVE_RUN_ARG, NATIVE_SESSION_ARG, NATIVE_TAINTED_ARG, NATIVE_UNPROMPTED_ARG,
         };
 
         let mut args = arguments.clone();
@@ -282,6 +282,9 @@ impl AgentSession {
         // A session that cannot say counts as tainted, as the skill review does.
         let tainted = self.taint.as_ref().is_none_or(|t| t.is_hard_tainted());
         object.insert(NATIVE_TAINTED_ARG.into(), tainted.into());
+        if self.taint.as_ref().is_none_or(|t| !t.owner_started()) {
+            object.insert(NATIVE_UNPROMPTED_ARG.into(), true.into());
+        }
         let leases = self
             .held_leases
             .lock()

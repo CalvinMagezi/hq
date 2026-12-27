@@ -234,6 +234,8 @@ pub struct SessionBuilder {
     unattended: bool,
     /// The owner's answer to a parked request started this turn: it can ask, but nobody typed it.
     resumed_by_answer: bool,
+    /// HQ wrote this turn's prompt; see [`Self::hq_prompted`].
+    hq_prompted: bool,
     /// Tools of the calls the owner approved that a turn their answer started may list although
     /// the table withholds them (`resume_allows`).
     resume_allows: Vec<String>,
@@ -298,6 +300,7 @@ impl SessionBuilder {
             on_taint: None,
             unattended: false,
             resumed_by_answer: false,
+            hq_prompted: false,
             resume_allows: Vec::new(),
             owner_words: Vec::new(),
             seen_words: Vec::new(),
@@ -567,6 +570,12 @@ impl SessionBuilder {
         self
     }
 
+    /// Mark a turn whose prompt HQ wrote, so its task writes are held to the claim rules.
+    pub fn hq_prompted(mut self, prompted: bool) -> Self {
+        self.hq_prompted = prompted;
+        self
+    }
+
     /// The tools of the calls the owner approved, on a turn their answer started. Those tools are
     /// listed although `hq_core::self_management` withholds them from a turn nobody typed: the
     /// approved call is made again by this turn, and without the tool in its list the approval could
@@ -724,6 +733,9 @@ impl SessionBuilder {
         }
         if self.resumed_by_answer {
             taint.set_resumed_by_answer();
+        }
+        if self.hq_prompted {
+            taint.set_hq_prompted();
         }
         if self
             .identity

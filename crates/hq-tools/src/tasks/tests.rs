@@ -2533,7 +2533,7 @@ async fn the_configured_mode_governs_starting_a_task_over_mcp() {
         let started = call_tool(
             &tools,
             "task_update",
-            json!({ "id": id, "status": "in_progress" }),
+            json!({ "id": id, "status": "in_progress", "_hq_mcp": true }),
         )
         .await;
         match (expect, started) {
@@ -2562,7 +2562,7 @@ async fn the_configured_mode_governs_starting_a_task_over_mcp() {
                 call_tool(
                     &tools,
                     "task_update",
-                    json!({ "id": id, "status": "in_progress", "lease": lease })
+                    json!({ "id": id, "status": "in_progress", "lease": lease, "_hq_mcp": true })
                 )
                 .await
                 .is_ok()
@@ -2571,11 +2571,89 @@ async fn the_configured_mode_governs_starting_a_task_over_mcp() {
         let blocked = call_tool(
             &tools,
             "task_update",
-            json!({ "id": id, "status": "blocked", "blocked_reason": "waiting" }),
+            json!({ "id": id, "status": "blocked", "blocked_reason": "waiting", "_hq_mcp": true }),
         )
         .await;
         assert!(blocked.is_ok(), "{mode:?}: only starting needs a lease");
     }
+}
+
+/// Who must claim: every connection, key, helper and turn the owner did not start. Never the
+/// owner, whose web board and CLI send no marker at all.
+#[test]
+fn everyone_but_the_owner_has_to_claim() {
+    use crate::harness_session::{CALLER_SESSION_ARG, CONNECTOR_ARG, TASKS_SCOPE_ARG};
+    use hq_db::actors::{ACTOR_ARG, MCP_ARG};
+    let must = |args: serde_json::Value| super::tools_lease::must_claim(&args);
+
+    for agent in [
+        json!({ MCP_ARG: true, ACTOR_ARG: "env:full" }),
+        json!({ MCP_ARG: true, ACTOR_ARG: "env:notes" }),
+        json!({ MCP_ARG: true, ACTOR_ARG: "pr_codex" }),
+        json!({ MCP_ARG: true, ACTOR_ARG: "grant:g1", CONNECTOR_ARG: "Claude" }),
+        json!({ MCP_ARG: true, TASKS_SCOPE_ARG: true }),
+        // A stdio server proves no actor.
+        json!({ MCP_ARG: true }),
+        json!({ CALLER_SESSION_ARG: "hs-1" }),
+        json!({ "_hq_native_session": "s-1", "_hq_native_unprompted": true }),
+    ] {
+        assert!(must(agent.clone()), "{agent}");
+    }
+    for owner in [
+        json!({}),
+        json!({ "_hq_native_session": "s-1" }),
+        json!({ MCP_ARG: true, ACTOR_ARG: "owner@0123456789ab" }),
+    ] {
+        assert!(!must(owner.clone()), "{owner}");
+    }
+}
+
+#[tokio::test]
+async fn the_owner_is_never_held_to_a_claim_and_hq_on_its_own_is() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let file = |title: &str| call_tool(&tools, "task_create", json!({ "title": title }));
+    let typed = file("Owner types it").await.unwrap();
+    call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": typed["display_id"], "status": "in_progress", "_hq_native_session": "s-1" }),
+    )
+    .await
+    .expect("a turn the owner typed needs no claim");
+
+    let woken = file("HQ starts it by itself").await.unwrap();
+    let args = json!({
+        "updates": [{ "id": woken["display_id"], "status": "in_progress" }],
+        "_hq_native_session": "s-1",
+        "_hq_native_unprompted": true,
+    });
+    let out = call_tool(&tools, "task_update_many", args).await.unwrap();
+    assert_eq!(out["failed"], 1, "{out}");
+    assert!(out.to_string().contains("task_claim"), "{out}");
+}
+
+#[tokio::test]
+async fn a_bulk_item_cannot_pose_as_the_owner() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Bulk" }))
+        .await
+        .unwrap();
+    let out = call_tool(
+        &tools,
+        "task_update_many",
+        json!({
+            "updates": [{
+                "id": task["display_id"],
+                "status": "in_progress",
+                "_hq_actor": "owner@0123456789ab",
+            }],
+            "_hq_mcp": true,
+            "_hq_actor": "env:full",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["failed"], 1, "{out}");
 }
 
 #[tokio::test]

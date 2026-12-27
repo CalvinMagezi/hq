@@ -112,7 +112,7 @@ pub const TOOLS: &[Entry] = &[
         class: Class::Change,
         withheld_on: NOT_TYPED,
         in_chat: true,
-        instead: "ask in the main chat to change how tasks are closed",
+        instead: "ask in the main chat to change how tasks are claimed and closed",
     },
     Entry {
         tool: "config_edit",

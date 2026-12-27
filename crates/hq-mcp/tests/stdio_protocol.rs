@@ -240,7 +240,8 @@ async fn tools_call_runs_the_named_tool_through_hq_call() {
     assert_eq!(result["isError"], false);
     assert_eq!(result["content"][0]["type"], "text");
     let text: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(text, json!({"echo": {"x": 1}}));
+    // The gateway marks every call that came over MCP, so tasks can hold it to the claim rules.
+    assert_eq!(text, json!({"echo": {"_hq_mcp": true, "x": 1}}));
 }
 
 #[tokio::test]
