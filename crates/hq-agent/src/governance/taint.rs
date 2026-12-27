@@ -257,6 +257,8 @@ pub struct TaintTracker {
     driver_turn: Arc<AtomicBool>,
     resumed_by_answer: Arc<AtomicBool>,
     fetches: Arc<std::sync::atomic::AtomicUsize>,
+    /// A session offered `web_search` without `web_fetch` may not have search open pages for it.
+    pages_closed: Arc<AtomicBool>,
     composed: Arc<std::sync::atomic::AtomicUsize>,
     /// Spills this session wrote before any hard taint, and whether the chat was softly tainted
     /// then. Memory only, so no tool argument can add one; the files sit in the vault's `_data`,
@@ -570,6 +572,15 @@ impl TaintTracker {
         let host = bare(host);
         let hosts = self.owner_hosts.lock().expect("TaintTracker lock poisoned");
         hosts.iter().any(|named| bare(named) == host)
+    }
+
+    /// For a session that may search but not open pages.
+    pub fn close_pages(&self) {
+        self.pages_closed.store(true, Ordering::Relaxed);
+    }
+
+    pub fn pages_closed(&self) -> bool {
+        self.pages_closed.load(Ordering::Relaxed)
     }
 
     /// Counts a `web_fetch` made after the session was tainted and returns how many there have

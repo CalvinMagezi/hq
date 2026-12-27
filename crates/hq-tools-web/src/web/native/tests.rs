@@ -38,6 +38,8 @@ fn hit(url: &str, snippet: &str, engine: &str) -> SearchResult {
         published: None,
         engines: vec![engine.into()],
         flagged: false,
+        excerpt: None,
+        unread: None,
     }
 }
 
@@ -2067,8 +2069,8 @@ async fn record_ranking_fixtures() {
         };
         let mut engines = Vec::new();
         for engine in Engine::for_category(opts.category) {
-            if engine.paced() {
-                super::google::pace().await;
+            if let Some(lane) = engine.pace_lane() {
+                super::pace::wait(lane).await;
             }
             let base = engine.default_base(&opts);
             let fetched = engine.fetch(client, &base, query, &opts).await;

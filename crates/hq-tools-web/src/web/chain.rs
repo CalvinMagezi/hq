@@ -42,7 +42,7 @@ pub async fn web_search(
         .filter(|s| !s.is_empty())
         .map(|key| (BRAVE_ENDPOINT, key));
     let env = native.then(NativeEnv::production);
-    search_chain(
+    let mut results = search_chain(
         query,
         opts,
         searxng_url,
@@ -50,7 +50,9 @@ pub async fn web_search(
         env.as_ref(),
         &DEFAULT_BUDGETS,
     )
-    .await
+    .await?;
+    read::read_top(&mut results, opts.read).await;
+    Ok(results)
 }
 
 pub(super) async fn search_chain(
@@ -176,23 +178,18 @@ pub(super) async fn search_chain_via(
     {
         if opts.page > BRAVE_MAX_PAGE {
             attempts.push(ProviderAttempt {
-                provider: "brave".into(),
+                provider: BRAVE_API_LABEL.into(),
                 outcome: format!("skipped: Brave serves pages 1..={BRAVE_MAX_PAGE} only"),
             });
         } else {
-            let backend = Backend {
-                key: endpoint,
-                label: "brave",
-                budget: budgets.brave,
-                backoff: brave_backoff,
-            };
             debug!(query = %query, "searching Brave Search");
-            let page = try_backend(
-                &backend,
+            let page = search_brave(
+                (endpoint, api_key),
+                query,
+                opts,
                 deadline,
+                budgets.brave,
                 &mut attempts,
-                || brave_request(endpoint, api_key, query, opts),
-                |json| parse_brave_results(json, opts).map_err(ProviderError::from),
             )
             .await;
             if let Some(page) = page {
@@ -210,8 +207,63 @@ pub(super) async fn search_chain_via(
                 .iter()
                 .map(|a| format!("{}: {}", a.provider, a.outcome))
                 .collect();
-            bail!("All web search backends failed ({})", summary.join("; "))
+            bail!(
+                "All web search backends failed ({}). {SEARCH_FAILED_ADVICE}",
+                summary.join("; ")
+            )
         }
+    }
+}
+
+/// What to do next, said to the model that asked: without it, it retries until the turn runs out.
+const SEARCH_FAILED_ADVICE: &str = "Searching again at once will fail the same way. To carry on now, \
+    open a page you know with web_fetch (a shop's or site's own search page works); otherwise tell \
+    the owner search is unavailable and when the engines above are ready.";
+
+/// The paid API's name in the list of attempts; the built-in pool has a `brave` engine too.
+const BRAVE_API_LABEL: &str = "brave api";
+
+/// Brave's API, spaced out so parallel searches do not run into its per-second limit, and asked
+/// once more when the limit it reports clears within a moment.
+async fn search_brave(
+    (endpoint, api_key): (&str, &str),
+    query: &str,
+    opts: &SearchOptions,
+    deadline: Instant,
+    budget: Duration,
+    attempts: &mut Vec<ProviderAttempt>,
+) -> Option<Page> {
+    let backend = Backend {
+        key: endpoint,
+        label: BRAVE_API_LABEL,
+        budget,
+        backoff: brave_backoff,
+    };
+    let time_left = || with_health(endpoint, |h| h.time_left()).flatten();
+    let mut retried = false;
+    loop {
+        if time_left().is_none() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            // Out of time while queueing: `try_backend` says so.
+            let _ = tokio::time::timeout(remaining, pace::wait("brave api")).await;
+        }
+        let page = try_backend(
+            &backend,
+            deadline,
+            attempts,
+            || brave_request(endpoint, api_key, query, opts),
+            |json| parse_brave_results(json, opts).map_err(ProviderError::from),
+        )
+        .await;
+        if page.is_some() || retried {
+            return page;
+        }
+        let wait = time_left().filter(|w| *w <= SHORT_WAIT)?;
+        if Instant::now() + wait + SHORT_WAIT >= deadline {
+            return None;
+        }
+        retried = true;
+        tokio::time::sleep(wait).await;
     }
 }
 
@@ -288,11 +340,15 @@ pub fn web_search_parameters() -> Value {
             },
             "max_results": {
                 "type": "integer",
-                "description": "Default 5, max 20; domain filters can return fewer"
+                "description": "Default 5, max 20"
+            },
+            "read": {
+                "type": "integer",
+                "description": "Open the top N (max 4) and quote matches"
             },
             "page": {
                 "type": "integer",
-                "description": "1-based page (default 1); use next_page from the last reply. Some engines serve only page 1."
+                "description": "From 1; pass next_page from the last reply. Some engines serve page 1 only."
             },
             "freshness": {
                 "type": "string",

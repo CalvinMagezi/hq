@@ -123,32 +123,34 @@ impl Store {
 const SUSPENSION_PREFIX: &str = "suspended:";
 
 /// Persist or clear an endpoint's suspension after a call.
-pub(super) fn save_health(key: &str, failures: u32, remaining: Option<Duration>) {
+pub(super) fn save_health(key: &str, failures: u32, remaining: Option<Duration>, reason: &str) {
     if let (true, Some(store)) = (is_persistable(key), production()) {
-        store.save_health(key, failures, remaining);
+        store.save_health(key, failures, remaining, reason);
     }
 }
 
 /// Suspensions still running when the process started.
-pub(super) fn load_health() -> Vec<(String, u32, Duration)> {
+pub(super) fn load_health() -> Vec<(String, u32, Duration, String)> {
     production().map(Store::load_health).unwrap_or_default()
 }
 
 impl Store {
-    fn save_health(&self, key: &str, failures: u32, remaining: Option<Duration>) {
+    fn save_health(&self, key: &str, failures: u32, remaining: Option<Duration>, reason: &str) {
         let row = format!("{SUSPENSION_PREFIX}{key}");
         match remaining {
-            Some(left) if !left.is_zero() => self.put(&row, &failures.to_string(), left),
+            Some(left) if !left.is_zero() => self.put(&row, &format!("{failures}\t{reason}"), left),
             _ => self.remove(&row),
         }
     }
 
-    fn load_health(&self) -> Vec<(String, u32, Duration)> {
+    fn load_health(&self) -> Vec<(String, u32, Duration, String)> {
         self.live_with_prefix(SUSPENSION_PREFIX)
             .into_iter()
             .filter_map(|(key, value, left)| {
                 let key = key.strip_prefix(SUSPENSION_PREFIX)?.to_string();
-                Some((key, value.parse().unwrap_or(1), Duration::from_secs(left)))
+                let (failures, reason) = value.split_once('\t').unwrap_or((&value, ""));
+                let failures = failures.parse().unwrap_or(1);
+                Some((key, failures, Duration::from_secs(left), reason.to_string()))
             })
             .collect()
     }
@@ -206,13 +208,15 @@ mod tests {
             "https://e.example#native:x",
             3,
             Some(Duration::from_secs(120)),
+            "rate limited (HTTP 429)",
         );
         store.save_health(
             "https://f.example#native:y",
             1,
             Some(Duration::from_secs(120)),
+            "",
         );
-        store.save_health("https://f.example#native:y", 0, None);
+        store.save_health("https://f.example#native:y", 0, None, "");
         drop(store);
         let again = Store::open(&dir.path().join(FILE_NAME)).unwrap();
         let restored = again.load_health();
@@ -220,6 +224,7 @@ mod tests {
         assert_eq!(restored[0].0, "https://e.example#native:x");
         assert_eq!(restored[0].1, 3);
         assert!(restored[0].2 > Duration::from_secs(100));
+        assert_eq!(restored[0].3, "rate limited (HTTP 429)");
     }
 
     #[test]

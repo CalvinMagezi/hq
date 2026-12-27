@@ -113,6 +113,8 @@ pub(super) fn parse(json: &Value) -> Result<Page, String> {
                     .filter_map(|e| e.as_str().map(str::to_string))
                     .collect(),
                 flagged: false,
+                excerpt: None,
+                unread: None,
                 url,
             })
         })
