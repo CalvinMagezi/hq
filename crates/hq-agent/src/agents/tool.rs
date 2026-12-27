@@ -258,15 +258,10 @@ impl AgentTool for ReportProgressTool {
     }
 
     fn description(&self) -> &str {
-        "Report a brief progress update to the user while you work. Use this \
-         during long-running tasks (multi-step builds, research, sub-agent \
-         runs) to say what you've done and what's next. Keep `message` short \
-         (one or two sentences). Does not interrupt your work. \
-         If you have stopped to wait on an answer from the operator or another \
-         agent, set `blocked_on` to who you're waiting on so it reads \
-         differently from ordinary progress. If you gave up waiting and \
-         proceeded on a guess instead, set `resumed_with_assumption` to what \
-         you assumed, so it can be checked and corrected later."
+        "During long work (builds, research, sub-agent runs), tell the user in one or two \
+         sentences what is done and what is next. It does not interrupt you. Set \
+         `blocked_on` if you stopped to wait for someone, or `resumed_with_assumption` if \
+         you gave up waiting and guessed, so the guess can be checked."
     }
 
     fn parameters(&self) -> Value {
@@ -275,15 +270,15 @@ impl AgentTool for ReportProgressTool {
             "properties": {
                 "message": {
                     "type": "string",
-                    "description": "Short progress note for the user (one or two sentences)."
+                    "description": "The note."
                 },
                 "blocked_on": {
                     "type": "string",
-                    "description": "Who you've stopped to wait on (e.g. 'the operator'), if you have. Omit for ordinary progress."
+                    "description": "Who you are waiting on, e.g. 'the operator'."
                 },
                 "resumed_with_assumption": {
                     "type": "string",
-                    "description": "The assumption you made to keep going instead of waiting further, if you did. Omit otherwise."
+                    "description": "What you assumed."
                 }
             },
             "required": ["message"]
