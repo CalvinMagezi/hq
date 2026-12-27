@@ -307,7 +307,8 @@ impl HqTool for VaultFrontmatterUpdateTool {
                 "set": { "type": "object", "description": "Keys to set (string, number, bool, or list values)", "default": {} },
                 "remove": { "type": "array", "items": { "type": "string" }, "description": "Keys to remove", "default": [] },
                 "reason": { "type": "string" },
-                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" }
+                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" },
+                "lease": { "type": "string" }
             },
             "required": ["path"]
         })
@@ -334,6 +335,7 @@ impl HqTool for VaultFrontmatterUpdateTool {
         let vault = self.vault.clone();
         let db = self.db.clone();
         let p = path.clone();
+        let caller = args.clone();
         // Run keep + write + record inside spawn_blocking so the NoteGuard is never held across .await.
         tokio::task::spawn_blocking(move || {
             crate::provenance::locked_tool_write(db.as_ref(), vault.vault_path(), &p, &args, || {
@@ -342,7 +344,9 @@ impl HqTool for VaultFrontmatterUpdateTool {
         })
         .await??;
         let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
-        Ok(json!({ "updated": path, "content_hash": content_hash }))
+        let mut out = json!({ "updated": path, "content_hash": content_hash });
+        crate::note_claims::note_unheld(&mut out, self.db.as_ref(), &path, &caller);
+        Ok(out)
     }
 }
 

@@ -250,9 +250,11 @@ pub fn leased_task(args: &Value, db: &Database) -> Option<String> {
 pub fn resolve(args: &Value, db: &Database) -> Writer {
     // What the client said about its own run. Recorded, not trusted for authority.
     let agent_session = text_arg(args, hq_db::actors::SESSION_ARG).map(str::to_string);
+    // A claim's token ties a write to its task: nobody else has it.
+    let claimed = crate::note_claims::claimed_task(db, args);
     if let Some(label) = connector_label(args) {
         return Writer {
-            task_id: None,
+            task_id: claimed,
             actor_id: Some(connector_actor(label)),
             source_kind: SourceKind::Agent,
             session_id: agent_session,
@@ -263,7 +265,9 @@ pub fn resolve(args: &Value, db: &Database) -> Writer {
     }
     if let Some(session) = text_arg(args, NATIVE_SESSION_ARG) {
         let leases = lease_ids(args);
-        let task_id = if leases.is_empty() {
+        let task_id = if claimed.is_some() {
+            claimed
+        } else if leases.is_empty() {
             None
         } else {
             db.with_conn(move |conn| native_task(conn, &leases))
@@ -281,7 +285,7 @@ pub fn resolve(args: &Value, db: &Database) -> Writer {
     // launched session: it used to be written as unknown.
     if let Some(actor) = text_arg(args, hq_db::actors::ACTOR_ARG) {
         return Writer {
-            task_id: None,
+            task_id: claimed,
             actor_id: Some(actor.to_string()),
             source_kind: SourceKind::Agent,
             session_id: agent_session,
@@ -353,8 +357,25 @@ pub fn locked_tool_write<T, F>(
 where
     F: FnOnce() -> anyhow::Result<T>,
 {
+    locked_write(db, vault_path, rel, args, false, write)
+}
+
+/// [`locked_tool_write`], for a write that names the version it replaces by some means of its own
+/// (`names_version`), which a held task's note asks for.
+fn locked_write<T, F>(
+    db: Option<&Arc<Database>>,
+    vault_path: &Path,
+    rel: &str,
+    args: &Value,
+    names_version: bool,
+    write: F,
+) -> anyhow::Result<T>
+where
+    F: FnOnce() -> anyhow::Result<T>,
+{
     let _held = hq_vault::note_lock::lock_note(rel);
     check_if_hash(vault_path, rel, args)?;
+    let ties = crate::note_claims::before(db, rel, args, names_version)?;
     let recorder = db.map(|db| Recorder::new(db.clone(), vault_path.to_path_buf()));
     if let Some(ref rec) = recorder {
         rec.before_write(rel, args);
@@ -364,6 +385,8 @@ where
             if let Some(ref rec) = recorder {
                 rec.after_write(rel, args);
             }
+            let writer = db.and_then(|db| resolve(args, db).actor_id);
+            crate::note_claims::after(db, &ties, writer.as_deref());
             Ok(value)
         }
         Err(e) => {
@@ -838,7 +861,11 @@ impl hq_tool_api::office::NoteWriteSeam for DbWriteSeam {
         args: &Value,
         write: &mut dyn FnMut() -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        locked_tool_write(Some(&self.db), &self.vault_path, rel, args, write)
+        // An office edit names the block it replaces by that block's `hash`, which the edit
+        // itself checks against the note.
+        let names_block = text_arg(args, "hash").is_some();
+        let db = Some(&self.db);
+        locked_write(db, &self.vault_path, rel, args, names_block, write)
     }
 
     fn created(&self, rel: &str, args: &Value) {

@@ -102,6 +102,7 @@ impl HqTool for OfficeEditTool {
         // (name, type, description): one line each keeps the schema readable and the macro shallow.
         const PROPS: &[(&str, &str, &str)] = &[
             ("note", "string", "Vault-relative path of the note."),
+            ("lease", "string", "Your claim on the note's task."),
             ("index", "integer", "Block index, from `blocks`."),
             (
                 "after_index",
