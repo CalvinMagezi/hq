@@ -114,7 +114,7 @@ impl HqTool for VaultNoteShortcut {
     }
 
     fn parameters(&self) -> Value {
-        json!({"type":"object","properties":{"content":{"type":"string","description":"Note content in markdown"},"title":{"type":"string","description":"Title (auto-generated if omitted)"},"folder":{"type":"string","description":"Sub-folder under Notebooks/, nested folders allowed as Projects/Name (default: Inbox)"},"tags":{"type":"array","items":{"type":"string"}},"reason":{"type":"string"}},"required":["content"]})
+        json!({"type":"object","properties":{"content":{"type":"string","description":"Markdown"},"title":{"type":"string","description":"Title (made if omitted)"},"folder":{"type":"string","description":"Under Notebooks/, e.g. Projects/Name (default: Inbox)"},"tags":{"type":"array","items":{"type":"string"}},"reason":{"type":"string"},"answers":{"type":"array","items":{"type":"string"}},"summary":{"type":"string"}},"required":["content"]})
     }
 
     fn tool_policy(&self) -> ToolPolicy {
@@ -182,6 +182,8 @@ impl HqTool for VaultNoteShortcut {
         .await
         .unwrap_or_default();
 
+        crate::note_hints::take(&args, &mut frontmatter);
+        let tip = crate::note_hints::tip(&relative_path, &frontmatter, &content);
         frontmatter.insert("title".into(), serde_yaml::Value::String(title.clone()));
         frontmatter
             .entry("created".into())
@@ -234,6 +236,9 @@ impl HqTool for VaultNoteShortcut {
         }
         if !filing.is_empty() {
             result["filing"] = serde_json::to_value(&filing)?;
+        }
+        if let Some(tip) = tip {
+            result["tip"] = json!(tip);
         }
         Ok(result)
     }

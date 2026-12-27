@@ -65,19 +65,19 @@ impl HqTool for VaultReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read a vault note by relative path. A long note comes back a page at a time: while `more` is true, call again with start_line = `next_start_line`."
+        "Read a vault note by path. A long note comes in pages: while `more`, call again from `next_start_line`."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Relative path (e.g. Notebooks/Projects/foo.md)" },
-                "start_line": { "type": "integer", "description": "Optional 1-indexed start line" },
-                "end_line": { "type": "integer", "description": "Optional 1-indexed end line" },
+                "path": { "type": "string", "description": "e.g. Notebooks/Projects/foo.md" },
+                "start_line": { "type": "integer", "description": "1-indexed" },
+                "end_line": { "type": "integer", "description": "1-indexed" },
                 "include_frontmatter": { "type": "boolean", "description": "Include properties (default true)", "default": true },
                 "start_col": { "type": "integer", "description": "For a line longer than a page: `next_start_col`" },
-                "heading": { "type": "string", "description": "Only this section, as a search names it" }
+                "heading": { "type": "string", "description": "A search hit's section" }
             },
             "required": ["path"]
         })

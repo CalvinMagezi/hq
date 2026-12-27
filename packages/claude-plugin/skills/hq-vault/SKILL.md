@@ -14,7 +14,8 @@ Tasks track work. Notes hold knowledge. If another session or agent will need a 
 ## Reading
 
 - `vault_search` finds notes by keyword, meaning, or recency. Run it before you write anything, and before you start work in an area you have not seen.
-- `vault_read` reads one note by path. Use `start_line` and `end_line` for a slice of a long one.
+- A search hit names the `section` and `lines` that matched, and says how good the match is (`strong`, `weak` or `none`). On `none` or `weak`, say you did not find it rather than guess.
+- `vault_read` reads one note by path. Pass the hit's `heading` to read only that section, or `start_line` and `end_line` for a slice.
 - `vault_read_section` reads only the part under one heading.
 - `vault_batch_read` reads up to 20 notes in one call.
 
@@ -25,6 +26,8 @@ Tasks track work. Notes hold knowledge. If another session or agent will need a 
 3. `vault_write_note` creates a note or overwrites one. Use it for a new note, not to edit an old one.
 4. `vault_frontmatter_update` changes tags, status or other frontmatter without touching the body.
 5. `vault_pin` pins a note the owner should keep in view, such as a decision or a running plan. Your pin shows in their pinned notes as a suggestion with your name, and it joins HQ's own context only once they keep it. You can unpin your own suggestions, never the owner's pins.
+
+Give a new note `answers` (a few questions it answers, in the words someone would ask) and a one-line `summary`. An `## Answers these questions` list in the text works too. Each question is searched like a title.
 
 Keep to one topic per note, with a title someone would search for. Link related notes with `[[note name]]`. State facts plainly and say where they came from.
 
