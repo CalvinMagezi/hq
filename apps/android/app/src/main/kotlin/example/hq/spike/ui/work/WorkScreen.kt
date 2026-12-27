@@ -22,7 +22,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,11 +43,16 @@ import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.WorkItem
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.NotAnsweringLine
+import example.hq.spike.ui.shell.Place
+import example.hq.spike.ui.shell.ReselectEffect
+import example.hq.spike.ui.shell.SkeletonCards
 import example.hq.spike.ui.shell.Words
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import kotlinx.coroutines.delay
 
 /**
  * The Work place: what is running beside the main chat, one row each, and a way to the topics under it. Running things
@@ -53,19 +62,24 @@ import java.time.ZoneOffset
  * answer not yet looked at.
  */
 @Composable
-fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, onTopics: () -> Unit, newAnswers: Int = 0) {
+fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, onTopics: () -> Unit, newAnswers: Int = 0, onRetry: () -> Unit = {}) {
     val context = LocalContext.current
     val w = remember(context) { Words.of(context) }
+    // The rows say how long each thing has run, which moves on while the list itself stays the same.
+    val now by produceState(utcNow()) { while (true) { value = utcNow(); delay(AGE_EVERY_MS) } }
+    val list = rememberLazyListState()
+    ReselectEffect(Place.Work, list)
     Column(Modifier.fillMaxSize()) {
-        if (state.failed) Text(stringResource(R.string.work_failed), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = HqType.BodySm, color = Mts.InkMuted)
-        if (state.loaded && state.items.isEmpty()) {
+        if (state.failed) NotAnsweringLine(stringResource(R.string.work_failed), onRetry)
+        if (!state.loaded) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { if (!state.failed) SkeletonCards() }
+        } else if (state.items.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.work_none_title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
                 Text(stringResource(R.string.work_none_body), Modifier.padding(top = 8.dp), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center)
             }
         } else {
-            val now = LocalDateTime.now(ZoneOffset.UTC)
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.items, key = { (if (it.job) "job:" else "helper:") + it.id }) { item -> WorkRow(w, item, now, onOpen, onAnswer) }
             }
         }
@@ -100,6 +114,10 @@ private fun WorkRow(w: Words, item: WorkItem, now: LocalDateTime, onOpen: (WorkI
         }
     }
 }
+
+private const val AGE_EVERY_MS = 30_000L
+
+private fun utcNow(): LocalDateTime = LocalDateTime.now(ZoneOffset.UTC)
 
 /** Past talk is filed by topic behind this row: HQ does the filing, so it is a place to look things up, not to live in. */
 @Composable

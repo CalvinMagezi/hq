@@ -18,7 +18,6 @@ import example.hq.spike.AlertPoster
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import example.hq.spike.data.inProgress
@@ -90,7 +89,6 @@ object Widgets {
     private const val TASKS_FRAME_DP = 72
     /** One task on one line of 14 sp text. */
     private const val TASK_ROW_DP = 22
-    private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
 
     @Volatile private var tasksAt = 0L
 
@@ -103,7 +101,7 @@ object Widgets {
     @JvmStatic
     fun needs(c: Context, count: Int, newestTitle: String?) {
         val now = System.currentTimeMillis()
-        val clock = LocalTime.now().format(CLOCK)
+        val clock = example.hq.spike.ui.shell.PhoneClock.also { it.read(c) }.time(LocalTime.now())
         val step = NeedsStamp.decide(needsFacts(c), count, newestTitle, now, clock)
         if (step.persist) prefs(c).edit().putInt(COUNT, count).putString(TITLE, newestTitle).putString(CHECKED, clock).putLong(CHECKED_MS, now).apply()
         if (step.render) renderAll(c)

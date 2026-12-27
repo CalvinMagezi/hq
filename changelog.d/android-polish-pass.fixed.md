@@ -1,0 +1,1 @@
+**Phone app polish.** The app no longer asks every helper for its screen while you are elsewhere, which leaves HQ on the same phone in peace. The Work tab shows outlines while it loads, keeps its ages current and offers Try again. Times follow your 12 or 24-hour setting, and what came of the last Inbox action stays on screen when the list empties.

@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,6 +76,9 @@ internal fun InboxHome(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCar
         if (nothing) {
             // Only promise a ring when a notification can reach the owner.
             item(key = "quiet") { NothingNeedsYou(rings = ui.banner == null) }
+            // Approving or filing the last of them empties the list; what that tap did is still said.
+            ui.batchNote?.let { note -> item(key = "batch-approve") { BatchApproveCard(emptyList(), ui.batchBusy, ui.offline, note) {} } }
+            ui.handoffNote?.let { note -> item(key = "handoff-desk") { HandoffDeskCard(0, ui.handoffBusy, ui.offline, note) {} } }
         } else {
             item(key = "needs-head") { SectionHead(stringResource(R.string.inbox_tab_needs)) }
             val batch = BatchApprove.pick(mine)
@@ -103,10 +108,12 @@ internal fun InboxHome(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCar
     }
 }
 
+/** A section's name with a note at the far end, which drops under the name when large text leaves no room beside it. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SectionHead(name: String, side: String? = null) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f).asHeading())
+    FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+        Text(name, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.padding(end = 8.dp).asHeading())
         side?.let { Text(it, style = HqType.Caption, color = Mts.InkMuted, maxLines = 1) }
     }
 }
