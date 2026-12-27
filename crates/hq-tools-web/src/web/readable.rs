@@ -14,6 +14,8 @@ const MAX_EMBEDDED_CHARS: usize = 20_000;
 const NEXT_DATA_ID: &str = "__NEXT_DATA__";
 /// Longer targets are tracking or prefilled-form URLs that cost tokens and mean nothing.
 const MAX_LINK_URL_CHARS: usize = 200;
+/// A shop writes a product's whole name into its path, and without the link nobody can open it.
+const MAX_LINK_PATH_CHARS: usize = 500;
 
 const NOISE_TAGS: &[&str] = &[
     "script", "style", "noscript", "template", "svg", "nav", "footer", "iframe", "button",
@@ -346,7 +348,10 @@ fn push_link(el: ElementRef<'_>, base: Option<&reqwest::Url>, out: &mut String) 
         .attr("href")
         .and_then(|h| base.and_then(|b| b.join(h).ok()))
         .filter(|u| {
-            matches!(u.scheme(), "http" | "https") && u.as_str().len() <= MAX_LINK_URL_CHARS
+            let path = u.path().len();
+            matches!(u.scheme(), "http" | "https")
+                && path <= MAX_LINK_PATH_CHARS
+                && u.as_str().len() - path <= MAX_LINK_URL_CHARS
         });
     if !out.is_empty() && !out.ends_with(['\n', ' ', '(']) {
         out.push(' ');
@@ -581,6 +586,22 @@ mod tests {
         );
         assert!(
             out.contains("Report a problem") && !out.contains(&long),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_shop_link_that_spells_out_the_product_is_kept() {
+        let path = "/portable-power-station".repeat(12);
+        let html = format!(
+            r#"<html><body><main><p>{filler}</p><a href="{path}-1.html">Power station</a></main></body></html>"#,
+            filler = "Enough ordinary prose to pass the minimum size for trusting the extraction result. ".repeat(4)
+        );
+        let out = extract(&html).expect("article").render();
+        assert!(
+            out.contains(&format!(
+                "[Power station](https://example.com{path}-1.html)"
+            )),
             "{out}"
         );
     }

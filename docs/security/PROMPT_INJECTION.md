@@ -119,18 +119,22 @@ normal and the `BypassPermissions` paths.
    to another agent once the session is tainted. In a chat the owner drives
    (one with an approval store, `OWNER_APPROVAL.md`) they wait for the owner's
    approval in any permission mode but bypass:
-   - the web is decided by code first (`web_refusal`). Once the chat has
-     read outside text, `web_fetch` runs for exactly an address HQ saw arrive from outside the
-     model (a search result, a page it fetched, the owner's own message; compared after
-     normalizing, never by prefix, so an added query or a new host label is a different
-     address), for a short address on a host the owner named in their own words, and for a site
-     the owner allowed. Any other address, one the model composed, waits for the owner on a card in a
-     chat they drive (`web_ask_note`; the card shows the exact address, and "Allow all for this
-     site" is offered as before), and is refused where nobody can be asked. A search over 300
-     characters and the 30-fetch cap are still plain refusals: they cost the model a shorter query,
-     not the owner a decision. The seen set is kept per chat thread
-     for seven days (`hq_db::thread_seen_urls`, 2,000 addresses); sub-agents share it. Left
-     open: a handful of bits can still leave by choosing among seen addresses, and hiding done
+   - the web is decided by code first (`web_refusal`, `judge`), and reading it is ordinary work.
+     Once the chat has read outside text, `web_fetch` runs for an address HQ saw arrive from outside
+     the model (a search result, a page it fetched, the owner's own message; compared after
+     normalizing), for such an address with something left off (its tracking, its last folders),
+     for a short address on a host the owner named, and for a site the owner allowed. An address the
+     model wrote itself is weighed (`composed.rs`): a word costs its length, words in an order the web
+     showed cost one byte each, and it runs up to 60 bytes an address and 300 a turn. Over that it is
+     a plain refusal that sends the model to a search, never a card. One that holds what looks like a
+     key, a mailbox, a code or a number of five digits or more that no page showed waits for the
+     owner on a card (`web_ask_note`; the card shows the exact address, and "Allow all for this site"
+     is offered as before). A turn with nobody there opens only what it was shown and sites the
+     owner named. `browser` `open` follows the same measure. A search over 300 characters and the
+     30-fetch cap are plain refusals too. The seen set is kept per chat thread for seven days
+     (`hq_db::thread_seen_urls`, the newest 10,000 addresses); sub-agents share it. Left open, and
+     accepted so that reading the web asks nobody: a few dozen plain words a turn can leave in
+     addresses the model wrote, and a handful of bits by choosing among seen ones; hiding done
      through an external style sheet is invisible to HQ;
    - `harness_session_send`, which types into a running coding agent. A
      tainted turn may also type into or answer (`harness_session_answer`) only a
@@ -260,7 +264,7 @@ text, an MCP question, a shared screen or an outsider's words in view. **Inherit
 the stamp an earlier turn's reply left in the view (`NativeHqHooks::history_taint`); the model has the
 owner's own words in front of it and HQ's earlier reply, and read nothing outside itself. Every rule
 that stops something leaving HQ or changing HQ asks `is_tainted` and treats both the same: a fetched
-address the model composed, outbound network from bash, a project secret, a command on a computer,
+address that may hold something of the owner's, outbound network from bash, a project secret, a command on a computer,
 typing into a running agent, a change to HQ's settings, a message or a calendar write. An inherited
 mark also still stamps the reply this turn writes, so the view keeps holding it as before.
 

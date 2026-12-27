@@ -102,9 +102,9 @@ task history.
 
 Once the session has read outside text, a few more calls ask, in every permission mode but bypass
 (`tainted_reason` in `crates/hq-agent/src/governance/tainted_calls.rs`): `harness_session_send`,
-and the calls the zones list. `web_fetch` and `web_search` no longer ask: once the chat has read
-outside text a fetch runs for an address HQ saw come from outside and is refused for one the model
-composed, and a search is refused above 300 characters (`web_refusal`, `PROMPT_INJECTION.md` rule 4).
+and the calls the zones list. `web_search` never asks, and `web_fetch` asks only for an address the
+model wrote that may hold something of the owner's: a key, a mailbox, a code, a long number. One that is
+only wordy is refused, so the model searches instead, and so is a search above 300 characters (`web_refusal`, `PROMPT_INJECTION.md` rule 4).
 A tainted turn may type
 into or answer only a coding agent its own web chat watches. The reasoning is in
 `PROMPT_INJECTION.md`, rules 4 and 5. This list is narrower than the claude.ai connector's (`connector_confirm_tools()` in
@@ -113,7 +113,7 @@ into or answer only a coding agent its own web chat watches. The reasoning is in
 ## What a rule would refuse, put to the owner instead
 
 A call that a rule stops only because the chat read outside text (a command that opens a network
-connection, a project secret such as `.env`, a model change, a web address the model composed) or
+connection, a project secret such as `.env`, a model change, a web address that may hold something of theirs) or
 because it names a folder outside the ones HQ uses on its own, is not refused in a chat the owner
 drives: it waits on a card like any other call, opening with a line that says why it is there.
 The approval is the same one-call approval as above. Not offered: credential material HQ keeps

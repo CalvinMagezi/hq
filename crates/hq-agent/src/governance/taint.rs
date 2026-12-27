@@ -234,7 +234,7 @@ pub type MarkHook = Box<dyn Fn(&str) + Send + Sync>;
 /// A shareable [`MarkHook`], for a caller that hands one to a builder.
 pub type TaintSink = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Called with the addresses a tracker has just learned, so they outlive the turn.
+/// Called with the addresses a tracker has just seen, so they outlive the turn.
 pub type SeenHook = Box<dyn Fn(&[String]) + Send + Sync>;
 
 /// Session-scoped taint flag, shared by every governed tool in a session and
@@ -246,7 +246,9 @@ pub struct TaintTracker {
     state: Arc<Mutex<(Option<String>, TaintProvenance)>>,
     on_first_mark: Arc<Mutex<Option<MarkHook>>>,
     owner_hosts: Arc<Mutex<HashSet<String>>>,
-    seen_urls: Arc<Mutex<HashSet<String>>>,
+    seen_urls: Arc<Mutex<super::seen_urls::SeenUrls>>,
+    /// Words the web showed this turn and the owner typed, to weigh an address the model wrote.
+    words: Arc<Mutex<super::composed::Words>>,
     on_new_urls: Arc<Mutex<Option<SeenHook>>>,
     unattended: Arc<AtomicBool>,
     /// Something this turn took in (a tool's result, the prompt itself) tainted it, as opposed to
@@ -452,6 +454,10 @@ impl TaintTracker {
     /// messages, a watch they created). Never text a tool returned or HQ wrote.
     pub fn note_owner_words(&self, text: &str) {
         self.note_seen_text(text);
+        self.words
+            .lock()
+            .expect("TaintTracker lock poisoned")
+            .typed(text);
         let mut hosts = self.owner_hosts.lock().expect("TaintTracker lock poisoned");
         for m in OWNER_HOST.captures_iter(text).filter_map(|c| c.get(1)) {
             hosts.insert(m.as_str().to_ascii_lowercase());
@@ -461,29 +467,61 @@ impl TaintTracker {
     /// Remember every address in `text` that HQ saw arrive from outside: a search result, a
     /// fetched page, the owner's own message. Never text the model wrote.
     pub fn note_seen_text(&self, text: &str) {
-        let fresh: Vec<String> = {
-            let mut seen = self.seen_urls.lock().expect("TaintTracker lock poisoned");
-            super::seen_urls::extract(text)
-                .into_iter()
-                .filter(|u| seen.len() < super::seen_urls::MAX_SEEN && seen.insert(u.clone()))
-                .collect()
-        };
-        if fresh.is_empty() {
+        self.note_seen_urls(super::seen_urls::extract(text));
+    }
+
+    /// Remember a search result or a fetched page: its addresses, and its words. `asked` is what
+    /// the model sent to get it, which the result repeats.
+    pub fn note_web_text(&self, text: &str, asked: &str) {
+        let mut urls = super::seen_urls::extract(text);
+        // What the model sent is its own, unless a page came back from that address.
+        if !text.contains("\"final_url\"") {
+            let own = super::seen_urls::extract(asked);
+            urls.retain(|u| !own.contains(u));
+        }
+        self.note_seen_urls(urls);
+        self.words
+            .lock()
+            .expect("TaintTracker lock poisoned")
+            .read(text, asked);
+    }
+
+    fn note_seen_urls(&self, urls: Vec<String>) {
+        if urls.is_empty() {
             return;
         }
+        {
+            let mut seen = self.seen_urls.lock().expect("TaintTracker lock poisoned");
+            urls.iter().for_each(|u| seen.insert(u.clone()));
+        }
         if let Some(hook) = &*self.on_new_urls.lock().expect("TaintTracker lock poisoned") {
-            hook(&fresh);
+            hook(&urls);
         }
     }
 
-    /// Start with addresses an earlier turn of the thread saw. Not reported to the hook again.
+    /// Start with addresses an earlier turn of the thread saw, oldest first. Not reported to the
+    /// hook again.
     pub fn load_seen(&self, urls: impl IntoIterator<Item = String>) {
         let mut seen = self.seen_urls.lock().expect("TaintTracker lock poisoned");
-        for u in urls {
-            if seen.len() < super::seen_urls::MAX_SEEN {
-                seen.insert(u);
-            }
-        }
+        urls.into_iter().for_each(|u| seen.insert(u));
+    }
+
+    /// What an address the model wrote would tell the site it opens.
+    pub(super) fn weigh(&self, url: &url::Url) -> super::composed::Carries {
+        let seen = self.seen_urls.lock().expect("TaintTracker lock poisoned");
+        let words = self.words.lock().expect("TaintTracker lock poisoned");
+        super::composed::weigh(url, &words, seen.iter())
+    }
+
+    /// Whether `url` is an address HQ saw with something left off, so it holds nothing the model
+    /// added.
+    pub(super) fn shortens_seen(&self, url: &url::Url) -> bool {
+        self.seen_urls
+            .lock()
+            .expect("TaintTracker lock poisoned")
+            .iter()
+            .filter_map(|s| url::Url::parse(s).ok())
+            .any(|s| super::composed::shortens(url, &s))
     }
 
     pub fn on_new_urls(&self, hook: SeenHook) {

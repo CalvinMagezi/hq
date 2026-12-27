@@ -1,16 +1,51 @@
 //! URLs HQ saw arrive from outside the model. A `web_fetch` of exactly one of them carries no
 //! bytes the model wrote, so it needs no approval; a URL the model composed on a host nobody
-//! showed it can carry notes in its path, query or even its host name, so it is refused.
+//! showed it can carry notes in its path, query or even its host name, so it is weighed first
+//! (`composed.rs`).
 //!
 //! Matching is exact on a normalized form (lowercase scheme and host, default port and fragment
 //! dropped, path and query untouched). A prefix match would let `https://x.example/?d=<notes>`
 //! pass after `https://x.example/` was seen.
 
 use regex::Regex;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
-/// URLs one tracker remembers; the persisted set is capped separately per thread.
-pub const MAX_SEEN: usize = 2000;
+/// URLs one tracker remembers. A page of a shop links to hundreds, and there is one long chat.
+pub const MAX_SEEN: usize = hq_db::thread_seen_urls::MAX_PER_THREAD;
+
+/// The newest [`MAX_SEEN`] addresses, normalized. A new one always goes in: the oldest makes room.
+#[derive(Debug, Default)]
+pub struct SeenUrls {
+    turn: u64,
+    at: HashMap<String, u64>,
+    by_age: BTreeMap<u64, String>,
+}
+
+impl SeenUrls {
+    /// Remembers `url` as the newest.
+    pub fn insert(&mut self, url: String) {
+        self.turn += 1;
+        if let Some(old) = self.at.insert(url.clone(), self.turn) {
+            self.by_age.remove(&old);
+        }
+        self.by_age.insert(self.turn, url);
+        if self.at.len() > MAX_SEEN
+            && let Some((_, oldest)) = self.by_age.pop_first()
+        {
+            self.at.remove(&oldest);
+        }
+    }
+
+    pub fn contains(&self, url: &str) -> bool {
+        self.at.contains_key(url)
+    }
+
+    /// Newest first.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.by_age.values().rev().map(String::as_str)
+    }
+}
 
 static URL_IN_TEXT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"https?://[^\s<>"'`\\]+"#).expect("static url pattern must compile")
@@ -54,8 +89,8 @@ pub fn extract(text: &str) -> Vec<String> {
     found
 }
 
-/// Why a tainted `web_fetch` of an unseen address is refused, for the model.
-pub const REFUSAL: &str = "Not fetched: this address did not come from a search result, a page you fetched or the owner's own message, and this chat has read outside text, so HQ will not send a URL you composed. Search for it and fetch a result, or ask the owner to paste the link.";
+/// Why a tainted `web_fetch` of an address the model wrote is refused, for the model.
+pub const REFUSAL: &str = "Not fetched: you wrote this address yourself, it holds more words than HQ sends without having seen them on the web, and this chat has read outside text. Do not ask the owner: search for the page and fetch the exact address of a result, or open a shorter address of the site and follow its links.";
 
 #[cfg(test)]
 mod tests {
@@ -87,6 +122,20 @@ mod tests {
             seen,
             "trailing dot"
         );
+    }
+
+    #[test]
+    fn a_full_list_still_learns_new_addresses() {
+        let mut seen = SeenUrls::default();
+        let url = |i: usize| format!("https://x.example/{i}");
+        (0..MAX_SEEN).for_each(|i| seen.insert(url(i)));
+        seen.insert(url(0));
+        seen.insert("https://new.example/".into());
+        assert!(seen.contains("https://new.example/"));
+        assert!(seen.contains(&url(0)), "seen again, so not the oldest");
+        assert!(!seen.contains(&url(1)));
+        assert_eq!(seen.iter().count(), MAX_SEEN);
+        assert_eq!(seen.iter().next(), Some("https://new.example/"));
     }
 
     #[test]

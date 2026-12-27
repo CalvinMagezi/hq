@@ -1360,14 +1360,23 @@ impl AgentTool for GovernedTool {
         let tool_name = self.inner.name();
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);
+        let asked_of_the_web = ["url", "query"]
+            .iter()
+            .find_map(|k| args.get(*k).and_then(Value::as_str))
+            .unwrap_or_default()
+            .to_string();
+        let opens = (tool_name == hq_tools::browser::TOOL).then(|| args.clone());
         // A call inside one the switch let through is judged for itself.
         let mut result =
             hq_tool_api::skip_permissions::scoped(false, self.execute_governed(id, args)).await;
+        if let Some(args) = opens {
+            super::tainted_calls::count_browser_open(tool_name, &args, &self.taint);
+        }
         if traits::has(tool_name, Trait::SeenUrlSource)
             && let Ok(tr) = &result
         {
             for part in &tr.content {
-                self.taint.note_seen_text(&part.text);
+                self.taint.note_web_text(&part.text, &asked_of_the_web);
             }
         }
         if let Ok(tr) = &mut result
