@@ -1,7 +1,7 @@
 ---
 name: canvas-design
-description: Design screens, mockups, mind maps, flowcharts and posters on HQ's own canvas, and export them as images
-hints: [design a screen, mockup, wireframe, app screen, ui design, ux design, landing page design, mind map, mindmap, flowchart, user flow, diagram, poster, social graphic, brainstorm board, sticky notes]
+description: Design screens, mockups, charts, timelines, diagrams and posters on HQ's own canvas, and export them as images
+hints: [design a screen, mockup, wireframe, app screen, ui design, ux design, landing page design, mind map, mindmap, flowchart, user flow, diagram, chart, graph, roadmap, timeline, sequence diagram, comparison table, poster, social graphic, brainstorm board, sticky notes]
 provenance:
   mintedBy: hq
 ---
@@ -15,6 +15,16 @@ These tools may not be in your tool list yet: they load on demand. Call `tool_se
 ## Before drawing
 
 Say to yourself in one line who will look at this and what it must get them to do or understand. A screen that does not answer that is decoration. If the owner's ask does not say, make the most likely reading and name it in your answer.
+
+## Pick the kind
+
+- Numbers to compare: `<chart>` (bar), over time: `type="line"`, shares of a whole: `type="donut"`.
+- Options against criteria, or a price list: `<table>`.
+- A plan or what happened when: `<timeline>`.
+- Who calls whom, in order (devices, services, people): `<sequence>`.
+- Choices and branches: `<flow>`. Ideas around one topic: `<mindmap>`.
+
+A sheet or a document is still the place for numbers the owner will keep and add to. The canvas is for the picture.
 
 ## The steps
 

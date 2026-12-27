@@ -7,7 +7,7 @@ pub(crate) mod text;
 
 use taffy::prelude::*;
 
-use crate::diagram::Drawing;
+use crate::diagram::{Drawing, Fluid};
 use crate::lint::{self, Finding, Seen};
 use crate::model::{Canvas, Element, Kind};
 use crate::paint::{Align, Rect, Scene, Shape, Style as Paint};
@@ -40,6 +40,7 @@ pub(crate) enum Content {
         cover: bool,
     },
     Diagram(Drawing),
+    Fluid(Box<dyn Fluid>),
 }
 
 /// One box on its way to the page.
@@ -322,6 +323,24 @@ fn board(
     Ok((w, h, bg))
 }
 
+/// Draws a diagram that fits itself. In a frame of a fixed shape it is enlarged to fill, as the
+/// other diagrams are, and [`Painter::diagram`] shrinks it when it is too tall.
+fn fitted(f: &dyn Fluid, rect: Rect, framed: bool, findings: &mut Vec<Finding>) -> Drawing {
+    if !framed {
+        return f.draw(rect.w, rect.h, findings);
+    }
+    let natural = f.natural_width();
+    let k = (rect.w / natural.max(1.0))
+        .min(rect.h / f.height(natural).max(1.0))
+        .clamp(1.0, MAX_ENLARGE);
+    let width = rect.w / k;
+    let mut tall = f.height(width);
+    if f.fills_height(width) {
+        tall = tall.max(rect.h / k);
+    }
+    f.draw(width, tall, findings)
+}
+
 /// Places the diagrams of a board that shows little else: a board sized by them is as wide as
 /// they are (headings wrap to that), and a board with a shape of its own scales them into what is
 /// left of it.
@@ -331,6 +350,7 @@ fn frame_diagrams(board: &mut Block, hugs: bool) {
         .iter()
         .filter_map(|c| match &c.content {
             Content::Diagram(d) => Some(d.w),
+            Content::Fluid(f) => Some(f.natural_width()),
             _ => None,
         })
         .fold(0.0, f32::max);
@@ -338,7 +358,7 @@ fn frame_diagrams(board: &mut Block, hugs: bool) {
         board.style.min_size.width = LengthPercentageAuto::length(NARROWEST);
     }
     for child in &mut board.children {
-        if matches!(child.content, Content::Diagram(_)) {
+        if matches!(child.content, Content::Diagram(_) | Content::Fluid(_)) {
             child.style.align_self = Some(AlignSelf::CENTER);
             if !hugs {
                 child.style.align_self = Some(AlignSelf::STRETCH);
@@ -452,6 +472,14 @@ fn measure(
             }
         }
         Some(Content::Diagram(d)) => fixed(d.w, d.h),
+        Some(Content::Fluid(f)) => {
+            let w = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(a) => a.min(f.natural_width()),
+                AvailableSpace::MaxContent => f.natural_width(),
+                AvailableSpace::MinContent => f.min_width(),
+            });
+            fixed(w, f.height(w))
+        }
         _ => fixed(0.0, 0.0),
     }
 }
@@ -559,6 +587,11 @@ impl Painter<'_> {
             Content::Diagram(drawing) => {
                 let centred = block.style.flex_grow > 0.0;
                 self.diagram(drawing, rect, centred, depth);
+            }
+            Content::Fluid(f) => {
+                let framed = block.style.flex_grow > 0.0;
+                let drawing = fitted(f.as_ref(), rect, framed, self.findings);
+                self.diagram(&drawing, rect, framed, depth);
             }
         }
 

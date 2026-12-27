@@ -57,12 +57,29 @@ kinds! {
     Flow => "flow",
     Step => "step",
     Link => "link",
+    Chart => "chart",
+    Series => "series",
+    Table => "table",
+    Tr => "tr",
+    Timeline => "timeline",
+    Event => "event",
+    Sequence => "sequence",
+    Actor => "actor",
+    Message => "message",
 }
 
 impl Kind {
     /// Whether the engine draws it as one diagram of its own shape.
     pub(crate) fn is_diagram(self) -> bool {
-        matches!(self, Kind::Mindmap | Kind::Flow)
+        matches!(
+            self,
+            Kind::Mindmap
+                | Kind::Flow
+                | Kind::Chart
+                | Kind::Table
+                | Kind::Timeline
+                | Kind::Sequence
+        )
     }
 }
 

@@ -4,7 +4,8 @@ You write what is on the canvas, never where it goes. The engine sizes and place
 draws it, and lists what looks wrong. It is XML: close every tag, quote every value.
 
 A canvas is an unlimited plane of boards. A board is one screen, page, poster or diagram.
-`<mindmap>` and `<flow>` can also stand on their own.
+`<mindmap>`, `<flow>`, `<chart>`, `<table>`, `<timeline>` and `<sequence>` can also stand on their
+own, or sit on a board.
 
 ```
 <canvas theme="light" accent="#0f766e">
@@ -106,6 +107,44 @@ A map too wide to read on a phone is drawn as cards, one per branch, except on a
 `direction`: down (default) or right. `shape`: box (default), start or end (pill), decision
 (diamond), card. Give every step an `id` for the links. A flow written across that would be too
 wide for a phone runs downward, except on a slide or with `layout="map"`.
+
+## Charts, tables, timelines, sequences
+
+```
+<canvas>
+  <chart type="bar" title="Money in and out" unit="UGX" labels="Oct, Nov, Dec">
+    <series name="In" values="1,200,000 1,450,000 980,000" tone="success"/>
+    <series name="Out" values="900,000 1,100,000 1,050,000" tone="warning"/>
+  </chart>
+  <table title="Where should the relay run?" columns="Option | Monthly cost | Phone off">
+    <tr>Phone only | UGX 0 | Nothing arrives</tr>
+    <tr tone="success">Small server | UGX 22,000 | Messages wait</tr>
+  </table>
+  <timeline title="Release">
+    <event when="Mon" title="Build" state="done">All checks passed</event>
+    <event when="Tue" title="Phone test" state="now"/>
+    <event when="Thu" title="Ship" state="next"/>
+  </timeline>
+  <sequence title="Approving a command">
+    <actor id="mac" label="Mac"/>
+    <actor id="phone" label="Phone"/>
+    <message from="mac" to="phone">Asks to run a command</message>
+    <message from="phone" to="phone">Checks the rules</message>
+    <message from="phone" to="mac" dashed>Allowed</message>
+  </sequence>
+</canvas>
+```
+
+- `<chart type labels title unit direction>`: bar (default), line or donut. One `<series name
+  values tone>` per set of numbers, one number per label; a donut draws one. Separate labels with
+  `,` (or `|` if a label holds a comma) and numbers with spaces. Bars lie down by themselves when
+  the labels are long; `direction="right"` or `"down"` decides it.
+- `<table title columns="A | B">` holds `<tr tone>cell | cell</tr>`. Figures line up on the right;
+  a `tone` marks the row that matters.
+- `<timeline title direction>` holds `<event when title state tone>detail</event>`. `state`: done,
+  now, next. Down the page unless `direction="right"` (for a few short steps).
+- `<sequence title>` holds `<actor id label>` and `<message from to dashed>words</message>`, in
+  order. `dashed` is for replies; `from` equal to `to` is a step one actor takes alone.
 
 ## Working well
 

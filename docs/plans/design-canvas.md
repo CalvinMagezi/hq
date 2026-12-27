@@ -55,6 +55,7 @@ helper's write is then refused), and parts smaller than a board.
 
 1. **Done in the first change:** engine, both tools, checks, PNG, JPG and SVG, web note pages, a
    `canvas-design` skill.
+   Added since: bar, line and donut charts, tables, timelines and sequence diagrams.
 2. **Brand kits.** Draw a board with a project's colours, logo and font, after brand kits land for
    documents.
 3. **Handoff to code.** Export a screen as HTML and CSS a coding helper can start from. PDF export.
