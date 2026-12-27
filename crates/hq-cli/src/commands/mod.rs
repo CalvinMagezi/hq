@@ -67,6 +67,7 @@ pub mod backup;
 pub mod backup_pull;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge;
+mod bridge_carried;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge_control;
 #[cfg(all(unix, feature = "bridge"))]

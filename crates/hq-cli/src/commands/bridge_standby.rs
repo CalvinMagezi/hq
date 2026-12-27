@@ -2,6 +2,7 @@
 //! "Live copy"): the hub answers the devices in `bridge.standbys`, and a standby keeps asking.
 //! What goes into the copy is `hq_backup::mirror`; the bridge carries it (`hq_bridge::replica`).
 
+use super::bridge_carried::Carried;
 use anyhow::{Result, anyhow};
 use hq_backup::mirror::{self, Outcome, Source, Standby};
 use hq_bridge::{
@@ -17,8 +18,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// The folder beside the config file that holds the copy.
-const DIR: &str = "standby-copy";
 /// Beside the config file on a hub: when each device's copy was last current.
 const SEEN_FILE: &str = "standby-seen.json";
 const EVERY: Duration = Duration::from_secs(60);
@@ -37,6 +36,16 @@ static COPY: LazyLock<Arc<tokio::sync::Mutex<()>>> = LazyLock::new(Default::defa
 
 fn beside_config(name: &str) -> PathBuf {
     HqConfig::config_file_path().with_file_name(name)
+}
+
+/// What `hub` sent beside the copy kept next to the config at `config_path`, when the copy there
+/// is that hub's.
+pub(crate) fn carried_from(config_path: &Path, hub: &str) -> Option<Carried> {
+    let dir = config_path.with_file_name("standby-copy");
+    if !mirror::hub_of(&dir)?.eq_ignore_ascii_case(hub) {
+        return None;
+    }
+    Carried::from_text(&mirror::carried(&dir)?)
 }
 
 fn now_ms() -> i64 {
@@ -136,6 +145,7 @@ pub(crate) fn offer(
     ));
     let hours = config.backup.warm_mobile_hours;
     let seen = beside_config(SEEN_FILE);
+    let config_path = HqConfig::config_file_path();
     let listener = ReplicaListener::serve(Arc::new(move |ask: &[u8]| {
         let mobile = on_mobile_data();
         let mut hub = hub.lock().unwrap_or_else(PoisonError::into_inner);
@@ -143,6 +153,13 @@ pub(crate) fn offer(
         if mobile && !gate.may_send(hours, Instant::now()) {
             return mirror::held("mobile_data");
         }
+        // Read each time: the owner changes these rules from the chat while this runs. A config
+        // that cannot be read sends nothing, so the standby keeps what it has.
+        source.carry(
+            HqConfig::load_from_path(&config_path)
+                .ok()
+                .and_then(|c| Carried::from_config(&c).to_text()),
+        );
         let answer = source.answer(ask, now_ms());
         if let Some(at) = answer.current_ms {
             note_seen(&seen, &answer.device, at);
@@ -169,8 +186,8 @@ async fn once(bridge: &Bridge, peer: &str, with_manifest: bool) -> Result<Outcom
     let hub = peer.to_string();
     let (mut standby, request, guard) = tokio::task::spawn_blocking(move || {
         // So a take-over never mistakes another hub's copy for this one's.
-        mirror::copy_of(&beside_config(DIR), &hub)?;
-        let standby = Standby::open(&beside_config(DIR))?;
+        mirror::copy_of(&HqConfig::standby_copy_dir(), &hub)?;
+        let standby = Standby::open(&HqConfig::standby_copy_dir())?;
         let request = standby.request(&device, with_manifest);
         anyhow::Ok((standby, request, guard))
     })
@@ -258,7 +275,7 @@ fn age(at_ms: i64) -> String {
 /// `hq bridge standby --export <folder>`: writes the copy out as a vault, for a take-over, and
 /// says when it was current and whose it is.
 pub(crate) fn export(into: &Path) -> Result<()> {
-    let dir = beside_config(DIR);
+    let dir = HqConfig::standby_copy_dir();
     let as_of_ms = mirror::export(&dir, into)?;
     println!(
         "{}",
@@ -269,7 +286,7 @@ pub(crate) fn export(into: &Path) -> Result<()> {
 
 /// `hq bridge standby`: how old the copy kept here is, and whose copies this hub has seen current.
 pub(crate) fn status(db: &Database) -> Result<()> {
-    let dir = beside_config(DIR);
+    let dir = HqConfig::standby_copy_dir();
     let own = mirror::as_of_ms(&dir);
     if let Some(at) = own {
         println!(

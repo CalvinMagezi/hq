@@ -127,7 +127,13 @@ object PairingWords {
 
     /** The take-over dialog when this phone keeps a live copy: nothing to type. */
     fun liveTakeOverWarning(atMs: Long, nowMs: Long): String =
-        "This replaces what is on this phone with the live copy it keeps of that HQ, ${liveAge(atMs, nowMs)}, and then runs HQ here. Anything written there after that stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one."
+        "This replaces what is on this phone with the live copy it keeps of that HQ, ${liveAge(atMs, nowMs)}, and then runs HQ here. Anything written there after that stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Once it is back, it keeps a live copy of this one."
+
+    const val MOVE_LEAVES_LOCKBOX = "Logins and keys in the Lockbox stay on that phone."
+    const val NO_AI_KEY = "This phone has no AI key of its own, so HQ may not be able to answer here until you add one in Settings."
+
+    /** What a move would not bring, said before it happens. */
+    fun moveGaps(hasModelKey: Boolean): String = if (hasModelKey) MOVE_LEAVES_LOCKBOX else "$MOVE_LEAVES_LOCKBOX $NO_AI_KEY"
 
     /** How old the live copy is, in the same words as a backup's age. */
     fun liveAge(atMs: Long, nowMs: Long): String = example.hq.spike.bridge.Takeover.ageWordsFor(atMs / 1000, nowMs)

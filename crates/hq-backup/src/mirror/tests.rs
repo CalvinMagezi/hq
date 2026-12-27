@@ -261,7 +261,13 @@ fn a_reply_that_reaches_outside_the_copy_or_was_altered_is_refused() {
             }],
             ..Delta::default()
         };
-        let reply = encode(&Reply::Round { delta }, &[]);
+        let reply = encode(
+            &Reply::Round {
+                delta,
+                carried: None,
+            },
+            &[],
+        );
         assert!(standby.accept(&reply, 0).is_err(), "{path:?}");
     }
     assert!(!dir.path().join("out").exists());
@@ -278,7 +284,13 @@ fn a_reply_that_reaches_outside_the_copy_or_was_altered_is_refused() {
     };
     let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     std::io::Write::write_all(&mut zip, b"abd").unwrap();
-    let reply = encode(&Reply::Round { delta }, &zip.finish().unwrap());
+    let reply = encode(
+        &Reply::Round {
+            delta,
+            carried: None,
+        },
+        &zip.finish().unwrap(),
+    );
     assert!(standby.accept(&reply, 0).is_err());
     assert!(!standby.vault().join("a").exists());
 }
@@ -339,4 +351,30 @@ fn a_copy_that_was_changed_on_this_disk_is_not_taken_over() {
     fs::write(standby.vault().join("Notebooks/a.md"), b"A note").unwrap();
     assert!(export(dir.path(), &into).is_err());
     assert!(!into.exists(), "nothing half made is left");
+}
+
+#[test]
+fn the_text_beside_the_files_is_kept_follows_changes_and_goes_with_the_hub() {
+    let mut hub = Hub::new();
+    let dir = TempDir::new().unwrap();
+    let copy = dir.path().join("copy");
+    copy_of(&copy, "hub-one").unwrap();
+    let mut standby = Standby::open(&copy).unwrap();
+    hub.note("Notebooks/a.md", b"a");
+    hub.source.carry(Some("first".into()));
+    sync(&mut hub, &mut standby);
+    assert_eq!(carried(&copy).as_deref(), Some("first"));
+
+    // Only the text changed: nothing differs in the files, and it still arrives.
+    hub.source.carry(Some("second".into()));
+    assert_eq!(sync(&mut hub, &mut standby).last, Outcome::UpToDate);
+    assert_eq!(carried(&copy).as_deref(), Some("second"));
+
+    // A hub that sends none leaves what is held.
+    hub.source.carry(None);
+    sync(&mut hub, &mut standby);
+    assert_eq!(carried(&copy).as_deref(), Some("second"));
+
+    copy_of(&copy, "hub-two").unwrap();
+    assert_eq!(carried(&copy), None);
 }

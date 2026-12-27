@@ -55,6 +55,7 @@ pub struct Source {
     files: HashMap<String, Cached>,
     database: Option<DbRead>,
     known: VecDeque<Known>,
+    carried: Option<String>,
 }
 
 struct Known {
@@ -142,7 +143,13 @@ impl Source {
             files: HashMap::new(),
             database: None,
             known: VecDeque::new(),
+            carried: None,
         }
+    }
+
+    /// The text sent with the answers from here on, for the standby to keep ([`super::carried`]).
+    pub fn carry(&mut self, text: Option<String>) {
+        self.carried = text;
     }
 
     /// Answers one request. A failure is told to the standby, not raised.
@@ -195,14 +202,16 @@ impl Source {
             }
             answer.current_ms = Some(now_ms);
             self.remember(have, Some(now_ms));
-            return Ok(encode(&Reply::Same, &[]));
+            let carried = self.carried.clone();
+            return Ok(encode(&Reply::Same { carried }, &[]));
         }
         let mut after = have;
         after.apply(&delta);
         self.remember(after, delta.complete.then_some(now_ms));
         let mut zip = GzEncoder::new(Vec::new(), Compression::fast());
         zip.write_all(&body)?;
-        Ok(encode(&Reply::Round { delta }, &zip.finish()?))
+        let carried = self.carried.clone();
+        Ok(encode(&Reply::Round { delta, carried }, &zip.finish()?))
     }
 
     fn remember(&mut self, manifest: Manifest, taken_ms: Option<i64>) {
