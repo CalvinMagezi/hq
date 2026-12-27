@@ -138,9 +138,25 @@ impl Engine {
         }
     }
 
-    /// Whether searches to this engine are spaced out (Google throttles bursts).
-    pub(in crate::web) fn paced(self) -> bool {
-        matches!(self, Engine::GoogleCse | Engine::GoogleCseImages)
+    /// The queue its searches wait in, when they are spaced out: the engines that judge a caller
+    /// by how fast its requests arrive. Both Google endpoints share one.
+    pub(in crate::web) fn pace_lane(self) -> Option<&'static str> {
+        match self {
+            Engine::GoogleCse | Engine::GoogleCseImages => Some("google"),
+            Engine::DuckDuckGo => Some("duckduckgo"),
+            Engine::Brave => Some("brave"),
+            Engine::Mojeek => Some("mojeek"),
+            _ => None,
+        }
+    }
+
+    /// Its share of time. Mojeek may need a proof of work and four round trips, which a phone on
+    /// mobile data does not finish in the time the others get.
+    pub(in crate::web) fn budget(self, usual: Duration) -> Duration {
+        match self {
+            Engine::Mojeek => usual * 7 / 4,
+            _ => usual,
+        }
     }
 
     /// Highest results page the engine serves; Google's element endpoint stops at 5.
@@ -494,6 +510,8 @@ pub(super) fn result(title: String, url: String, snippet: String) -> SearchResul
         published: None,
         engines: Vec::new(),
         flagged: false,
+        excerpt: None,
+        unread: None,
     }
 }
 
