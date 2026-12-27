@@ -9,6 +9,12 @@ pub(crate) type Triangle = [Vec3; 3];
 
 /// Sides of a full circle. Enough to read as round at the sizes a phone shows.
 pub(crate) const SEGMENTS: usize = 40;
+/// Sides around a pipe.
+const PIPE_SIDES: usize = 20;
+/// The most of a turn drawn as one straight piece of a bent pipe, in degrees.
+const BEND_STEP: f32 = 12.0;
+/// Two legs this nearly in line are one straight run (cosine).
+const STRAIGHT: f32 = 0.999_999;
 /// Sides of a quarter circle on a rounded edge.
 const CORNER_STEPS: usize = 4;
 /// Faces meeting at less than this angle are one round surface to the light (cosine of 40 degrees).
@@ -23,6 +29,9 @@ pub(crate) fn dot(a: Vec3, b: Vec3) -> f32 {
 }
 
 pub(crate) fn normalise(n: Vec3) -> Vec3 {
+    // Measured against the largest part first, so that squaring a tiny one does not lose it.
+    let large = n.iter().fold(f32::MIN_POSITIVE, |m, v| m.max(v.abs()));
+    let n = n.map(|v| v / large);
     let long = dot(n, n).sqrt().max(f32::MIN_POSITIVE);
     n.map(|v| v / long)
 }
@@ -217,22 +226,227 @@ fn ears(points: &[(f32, f32)]) -> Option<Vec<[usize; 3]>> {
     Some(out)
 }
 
-/// An outline in the x and y plane given depth along z, centred on z = 0.
-pub(crate) fn extrude(outline: &[(f32, f32)], depth: f32) -> Option<Vec<Triangle>> {
+type Flat = (f32, f32);
+
+/// Fills an outline that has holes, in level strips. Across a strip, what lies between the first
+/// and second edge is inside, between the second and third outside, and so on.
+fn strips(loops: &[&[Flat]]) -> Vec<[Flat; 3]> {
+    let edges: Vec<(Flat, Flat)> = loops
+        .iter()
+        .flat_map(|l| (0..l.len()).map(move |i| (l[i], l[(i + 1) % l.len()])))
+        .collect();
+    let mut levels: Vec<f32> = edges.iter().map(|e| e.0.1).collect();
+    levels.sort_by(f32::total_cmp);
+    levels.dedup();
+    let mut out = Vec::new();
+    for level in levels.windows(2) {
+        let (low, high) = (level[0], level[1]);
+        // No corner lies between two levels, so an edge either spans the strip or misses it.
+        let mut crossing: Vec<(f32, f32)> = edges
+            .iter()
+            .filter(|(a, b)| a.1.min(b.1) <= low && a.1.max(b.1) >= high)
+            .map(|&(a, b)| {
+                let x = |y: f32| a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1);
+                (x(low), x(high))
+            })
+            .collect();
+        // Added exactly, so that two edges a hair apart do not sort as one.
+        let middle = |c: &(f32, f32)| f64::from(c.0) + f64::from(c.1);
+        crossing.sort_by(|a, b| middle(a).total_cmp(&middle(b)));
+        for pair in crossing.as_chunks::<2>().0 {
+            let [(l0, l1), (r0, r1)] = *pair;
+            out.push([(l0, low), (r0, low), (r1, high)]);
+            out.push([(l0, low), (r1, high), (l1, high)]);
+        }
+    }
+    out.retain(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]);
+    out
+}
+
+/// An outline in the x and y plane given depth along z, centred on z = 0. Holes must lie inside
+/// it and apart from each other.
+pub(crate) fn extrude(outline: &[Flat], holes: &[Vec<Flat>], depth: f32) -> Option<Vec<Triangle>> {
     if outline.len() < 3 || crosses_itself(outline) {
         return None;
     }
     let half = depth / 2.0;
-    let at = |i: usize, z: f32| [outline[i].0, outline[i].1, z];
+    let faces = if holes.is_empty() {
+        let corners = ears(outline)?;
+        corners.iter().map(|t| t.map(|i| outline[i])).collect()
+    } else {
+        let mut loops = vec![outline];
+        loops.extend(holes.iter().map(Vec::as_slice));
+        strips(&loops)
+    };
     let mut out = Vec::new();
-    for [a, b, c] in ears(outline)? {
+    for [a, b, c] in faces {
+        let at = |p: Flat, z: f32| [p.0, p.1, z];
         out.push([at(a, half), at(b, half), at(c, half)]);
         out.push([at(a, -half), at(c, -half), at(b, -half)]);
     }
-    for i in 0..outline.len() {
-        let j = (i + 1) % outline.len();
-        out.push([at(i, half), at(i, -half), at(j, -half)]);
-        out.push([at(i, half), at(j, -half), at(j, half)]);
+    // A hole's walls run the other way round, so that they look into the hole.
+    let mut walls = vec![outline.to_vec()];
+    walls.extend(holes.iter().map(|h| h.iter().rev().copied().collect()));
+    for wall in walls {
+        for i in 0..wall.len() {
+            let (p, q) = (wall[i], wall[(i + 1) % wall.len()]);
+            out.push([[p.0, p.1, half], [p.0, p.1, -half], [q.0, q.1, -half]]);
+            out.push([[p.0, p.1, half], [q.0, q.1, -half], [q.0, q.1, half]]);
+        }
     }
     Some(out)
+}
+
+fn plus(a: Vec3, b: Vec3) -> Vec3 {
+    [0, 1, 2].map(|i| a[i] + b[i])
+}
+
+fn minus(a: Vec3, b: Vec3) -> Vec3 {
+    [0, 1, 2].map(|i| a[i] - b[i])
+}
+
+fn times(a: Vec3, by: f32) -> Vec3 {
+    a.map(|v| v * by)
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 {
+    across(&[[0.0; 3], a, b])
+}
+
+fn long(a: Vec3) -> f32 {
+    dot(a, a).sqrt()
+}
+
+/// The line a pipe of radius `r` follows: the written points with each corner bent to about
+/// `bend`, and never so tightly that the pipe folds into itself.
+pub(crate) fn bent(points: &[Vec3], bend: f32, r: f32) -> Result<Vec<Vec3>, &'static str> {
+    const NOWHERE: &str = "`points` must go somewhere and not double back";
+    const TIGHT: &str = "`points` turn more tightly than the pipe is thick; lengthen the legs \
+                         or use a smaller `dia`";
+    let mut points = points.to_vec();
+    points.dedup();
+    // A loop starts in the middle of a side, so that every corner bends and the ends meet straight.
+    if points.len() > 3 && points.first() == points.last() {
+        let middle = times(plus(points[0], points[1]), 0.5);
+        points[0] = middle;
+        points.push(middle);
+    }
+    if points.len() < 2 {
+        return Err(NOWHERE);
+    }
+    // A point part way along a straight run is no corner, and would only shorten the room beside it.
+    let end = points[points.len() - 1];
+    let mut corners = vec![points[0]];
+    for pair in points[1..].windows(2) {
+        let from = corners[corners.len() - 1];
+        let on = dot(
+            normalise(minus(pair[0], from)),
+            normalise(minus(pair[1], pair[0])),
+        );
+        if on <= STRAIGHT {
+            corners.push(pair[0]);
+        }
+    }
+    corners.push(end);
+    let points = corners;
+    let mut out = vec![points[0]];
+    for (i, corner) in points.windows(3).enumerate() {
+        let (a, p, b) = (corner[0], corner[1], corner[2]);
+        let (u, v) = (normalise(minus(a, p)), normalise(minus(b, p)));
+        let between = dot(u, v).clamp(-1.0, 1.0);
+        if between > 0.999 {
+            return Err(NOWHERE);
+        }
+        let angle = between.acos();
+        // A leg between two corners is shared by both bends; an end leg belongs to one.
+        let before = long(minus(a, p)) / if i == 0 { 1.0 } else { 2.0 };
+        let after = long(minus(b, p)) / if i + 3 == points.len() { 1.0 } else { 2.0 };
+        let room = before.min(after);
+        let (sin, cos) = (angle / 2.0).sin_cos();
+        // The curve is tightest half way round, where its radius is `reach * sin² / cos`.
+        let least = r * cos / (sin * sin);
+        if room < least {
+            return Err(TIGHT);
+        }
+        let reach = (bend * cos / sin).max(least).min(room);
+        let (from, to) = (plus(p, times(u, reach)), plus(p, times(v, reach)));
+        let turned = (std::f32::consts::PI - angle).to_degrees();
+        let steps = (turned / BEND_STEP).ceil().max(1.0) as usize;
+        out.extend((0..=steps).map(|i| {
+            let s = i as f32 / steps as f32;
+            let ends = plus(times(from, (1.0 - s) * (1.0 - s)), times(to, s * s));
+            plus(ends, times(p, 2.0 * s * (1.0 - s)))
+        }));
+    }
+    out.push(end);
+    // Two bends that meet half way leave points all but on top of each other.
+    out.dedup_by(|a, b| long(minus(*a, *b)) <= r * 1e-3);
+    if out.len() < 2 {
+        return Err(NOWHERE);
+    }
+    // Exactly, so that a loop is known by its ends.
+    let last = out.len() - 1;
+    out[last] = end;
+    Ok(out)
+}
+
+/// A round rod of radius `r` along `path`, with flat ends.
+pub(crate) fn sweep(path: &[Vec3], r: f32) -> Vec<Triangle> {
+    let last = path.len() - 1;
+    let ahead = |i: usize| normalise(minus(path[(i + 1).min(last)], path[i.saturating_sub(1)]));
+    // Any direction across the first stretch starts the rings; each one carries it on, so that
+    // the rod does not twist.
+    let first = ahead(0);
+    let away = if first[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let mut side = normalise(cross3(first, away));
+    let frames: Vec<(Vec3, Vec3)> = (0..path.len())
+        .map(|i| {
+            let along = ahead(i);
+            side = normalise(minus(side, times(along, dot(side, along))));
+            (along, side)
+        })
+        .collect();
+    // A loop comes back with its ring turned; that turn is shared out so that the ends meet.
+    let closed = last > 1 && path[0] == path[last];
+    let (end, start) = (frames[last].1, frames[0].1);
+    let twist = if closed {
+        dot(frames[0].0, cross3(end, start)).atan2(dot(end, start))
+    } else {
+        0.0
+    };
+    let mut rings: Vec<Vec<Vec3>> = path
+        .iter()
+        .zip(&frames)
+        .enumerate()
+        .map(|(i, (&p, &(along, side)))| {
+            let up = cross3(along, side);
+            let turned = twist * i as f32 / last as f32;
+            (0..PIPE_SIDES)
+                .map(|k| {
+                    let (s, c) = (TAU * k as f32 / PIPE_SIDES as f32 + turned).sin_cos();
+                    plus(p, plus(times(side, r * c), times(up, r * s)))
+                })
+                .collect()
+        })
+        .collect();
+    if closed {
+        rings[last] = rings[0].clone();
+    }
+    let next = |k: usize| (k + 1) % PIPE_SIDES;
+    let mut out = Vec::new();
+    for pair in rings.windows(2) {
+        for k in 0..PIPE_SIDES {
+            out.push([pair[0][k], pair[0][next(k)], pair[1][next(k)]]);
+            out.push([pair[0][k], pair[1][next(k)], pair[1][k]]);
+        }
+    }
+    for k in (0..PIPE_SIDES).filter(|_| !closed) {
+        out.push([path[0], rings[0][next(k)], rings[0][k]]);
+        out.push([path[last], rings[last][k], rings[last][next(k)]]);
+    }
+    out
 }

@@ -481,6 +481,9 @@ mod checkpoints;
 mod crud;
 mod due;
 mod field_changes;
+mod free;
+#[cfg(test)]
+mod free_tests;
 mod handover;
 mod hold;
 #[cfg(test)]
@@ -496,6 +499,7 @@ mod merge;
 #[cfg(test)]
 mod merge_tests;
 mod messages;
+mod names;
 mod now;
 mod org;
 mod origin;
@@ -536,6 +540,7 @@ mod tidy;
 #[cfg(test)]
 mod tidy_tests;
 mod time;
+mod unblock;
 mod verification;
 #[cfg(test)]
 mod verification_tests;
@@ -553,6 +558,7 @@ pub use checkpoints::*;
 pub use crud::*;
 pub use due::*;
 pub use field_changes::{FieldChange, Marks, diff as field_diff, diff_marks, marks};
+pub use free::*;
 pub use handover::*;
 pub use hold::*;
 pub use inbox::*;
@@ -560,6 +566,7 @@ pub use leases::*;
 pub use links::*;
 pub use merge::*;
 pub use messages::*;
+pub use names::*;
 pub use now::*;
 pub use org::*;
 pub use origin::{is_origin_tainted, mark_origin_tainted, names_origin_tainted};
@@ -584,6 +591,7 @@ pub use stale_pass::*;
 pub use sweeps::*;
 pub use tidy::*;
 pub use time::*;
+pub use unblock::*;
 pub use verification::*;
 pub use veto::*;
 pub use waits::*;

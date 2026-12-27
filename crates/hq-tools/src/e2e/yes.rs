@@ -46,6 +46,8 @@ fn key(args: &Value) -> String {
         scripts_on(args),
         services_on(args),
         network_run(args),
+        records(args),
+        word(args, "play"),
         logins
     ])
     .to_string()

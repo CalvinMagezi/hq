@@ -64,14 +64,30 @@ fn outside_refusal(args: &Value) -> Option<String> {
             "This tool tests on the owner's computers: name one, or leave host out.".into(),
         );
     }
-    mistake(args, false)
+    if taped(args) {
+        return Some("Recordings are made in the owner's own chat.".into());
+    }
+    if !matches!(word(args, "engine").as_str(), "" | "chromium" | "ekyuma") {
+        return Some(
+            "engine is chromium (a real browser, the default) or ekyuma (HQ's own, light)".into(),
+        );
+    }
+    mistake(&settled(args.clone()), false)
 }
 
-/// The call as this tool runs it: always a real browser, and no more page than one reply carries.
+/// The call as this tool runs it: a real browser unless the tester asks for HQ's own engine, which
+/// then runs the page's scripts as a browser would, and no more page than one reply carries.
 fn settled(mut args: Value) -> Value {
+    let ours = word(&args, "engine") == "ekyuma";
     if let Some(map) = args.as_object_mut() {
-        map.insert("engine".into(), json!("chromium"));
+        map.insert(
+            "engine".into(),
+            json!(if ours { "ekyuma" } else { "chromium" }),
+        );
         map.remove("scripts");
+        if ours {
+            map.insert("scripts".into(), json!(true));
+        }
         let asked = map.get("max_chars").and_then(Value::as_u64);
         map.insert(
             "max_chars".into(),
@@ -161,6 +177,7 @@ impl HqTool for TestBrowserTool {
                 "profiles": { "type": "array", "items": { "type": "string" }, "description": "start: logins by name, up to 3; [] for none." },
                 "allow": { "type": "array", "items": { "type": "string" }, "description": "start: up to 5 more origins to open pages on, such as a separate sign-in site." },
                 "device": { "type": "string", "enum": DEVICES, "description": "start: the screen to test on (default desktop)." },
+                "engine": { "type": "string", "enum": ["chromium", "ekyuma"], "description": "start: chromium (default), or ekyuma, HQ's own light engine: no phone screen, and no other public addresses." },
                 "network": { "type": "string", "enum": NETWORKS, "description": "start: test on this connection. network: change it." },
                 "data_limit_kb": { "type": "integer", "description": "start: fail the run if it uses more mobile data than this." },
                 "reference": { "type": "string", "description": "screenshot: an element to scroll to first." },
@@ -255,6 +272,7 @@ impl TestBrowserTool {
                 addresses: addresses(&args),
                 services: services_on(&args),
                 network: network_run(&args),
+                ours: engine_of(&args) == "ekyuma",
                 logins: list_of(&args, "profiles")
                     .iter()
                     .filter_map(|name| lockbox::logins::find(name))

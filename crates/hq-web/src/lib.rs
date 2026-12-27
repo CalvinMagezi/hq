@@ -117,6 +117,7 @@ mod suite_api;
 #[cfg(feature = "suite")]
 mod suite_pages;
 mod talk_api;
+mod task_claims_api;
 mod tasks_api;
 mod tasks_watch;
 mod teams_api;

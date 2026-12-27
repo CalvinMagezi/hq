@@ -20,6 +20,10 @@ use crate::WsState;
 
 /// Tasks named by id in one prompt, for each kind.
 const IDS: usize = 6;
+/// How long a wait that looks over stays in the morning message before it steps back.
+const WAIT_OVER_DAYS: i64 = 3;
+/// How far back a background task that did not finish is still the morning's news.
+const UNFINISHED_SECS: i64 = 86_400;
 /// How far back an overdue task still counts.
 const OVERDUE_DAYS: i64 = 14;
 /// The daemon's brief pass runs every five minutes; twice that is "it has not looked yet".
@@ -203,10 +207,23 @@ pub(super) fn prompt(state: &WsState, thread: &str, f: &Facts, since: i64) -> St
             &detail.finished,
         ));
         out.push_str(&id_line("In progress with nobody on them", &detail.idle));
+        out.push_str(&id_line(
+            "Blocked, but what they waited on looks over (a comment on each says what happened)",
+            &hq_db::tasks::waits_over(c, WAIT_OVER_DAYS, IDS)?,
+        ));
         let review = hq_db::tasks::review_queue(c)?.waiting;
         if review > 0 {
             out.push_str(&format!(
                 "- Finished tasks waiting for a check: {review}.\n"
+            ));
+        }
+        let (failed, blocked) =
+            hq_db::subagent_runs::unfinished_since(c, f.now - UNFINISHED_SECS)?;
+        if failed > 0 {
+            out.push_str(&format!(
+                "- Background tasks that did not finish in the last day: {failed} ({blocked} say what \
+                 blocks them). Read them with `subagent_run_list`, and name one only if the owner can \
+                 move it.\n"
             ));
         }
         Ok(out)

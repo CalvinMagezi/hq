@@ -424,7 +424,7 @@ impl AgentSession {
             if !blank {
                 self.push_assistant(rest, tool_calls.clone());
             }
-            let tool_calls = self.calls_to_run(tool_calls, &mut unreadable);
+            let tool_calls = self.calls_to_run(tool_calls, &mut unreadable).await;
 
             // Terminal when: the model asked for no tools, the backend does not
             // drive our tool loop (CLI), or the turn ended in a post-output error.

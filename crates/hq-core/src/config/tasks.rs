@@ -22,10 +22,10 @@ pub const MAX_AUTO_ARCHIVE_DAYS: u32 = 3650;
 pub enum LeaseMode {
     /// Nothing is checked.
     Off,
-    /// Starting a task without a lease succeeds and the reply carries a warning. The default.
-    #[default]
+    /// Starting a task without a lease succeeds and the reply carries a warning.
     Warn,
-    /// Starting a task without a lease is refused with how to claim one.
+    /// Starting a task without a lease is refused with how to claim one. The default.
+    #[default]
     Enforce,
 }
 
@@ -397,7 +397,7 @@ mod tests {
     #[test]
     fn defaults_ask_for_nothing() {
         let cfg: TasksConfig = serde_yaml::from_str("{}").unwrap();
-        assert_eq!(cfg.require_lease, LeaseMode::Warn);
+        assert_eq!(cfg.require_lease, LeaseMode::Enforce);
         assert_eq!(cfg.lease_ttl_secs, DEFAULT_LEASE_TTL_SECS);
         assert_eq!(cfg.stale_hours(), DEFAULT_STALE_AFTER_HOURS);
     }

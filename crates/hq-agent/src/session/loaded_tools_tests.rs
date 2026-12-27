@@ -155,6 +155,92 @@ async fn a_call_that_names_no_tool_or_has_no_readable_arguments_is_explained_and
     }
 }
 
+#[test]
+fn arguments_fit_only_a_tool_that_has_them_all() {
+    let def = hq_core::types::ToolDefinition {
+        name: "look".to_string(),
+        description: String::new(),
+        parameters: serde_json::json!({"required": ["action"], "properties": {
+            "action": {"enum": ["file", "api"]}, "path": {"type": "string"}}}),
+    };
+    let fits = |args: serde_json::Value| {
+        crate::session::loaded_tools::fits(&def, args.as_object().unwrap())
+    };
+    assert!(fits(serde_json::json!({"action": "file", "path": "a.ts"})));
+    assert!(!fits(
+        serde_json::json!({"action": "delete", "path": "a.ts"})
+    ));
+    assert!(!fits(serde_json::json!({"action": "file", "other": 1})));
+    assert!(!fits(serde_json::json!({"path": "a.ts"})));
+}
+
+/// A tool that reads, or one that writes, taking the same arguments.
+struct Takes {
+    name: &'static str,
+    reads: bool,
+}
+
+#[async_trait]
+impl crate::tools::AgentTool for Takes {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn description(&self) -> &str {
+        "Read or write a file"
+    }
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object", "properties": {"repo": {}, "path": {}}})
+    }
+    fn is_read_only(&self) -> bool {
+        self.reads
+    }
+    async fn execute(&self, _id: &str, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
+        anyhow::bail!("not run here")
+    }
+}
+
+#[tokio::test]
+async fn a_missing_name_is_filled_in_only_when_one_reading_tool_fits() {
+    let nameless = ToolCall {
+        id: "call".to_string(),
+        name: "call_tool".to_string(),
+        arguments: serde_json::json!({"args": {"repo": "o/r", "path": "a.ts"}}),
+    };
+    for (reading, expected) in [
+        (vec!["look"], Ok("look")),
+        (vec!["look", "peek"], Err("these fit: look, peek")),
+        (vec![], Err("in `name`")),
+    ] {
+        let mut tools: Vec<Box<dyn crate::tools::AgentTool>> = vec![Box::new(Takes {
+            name: "change",
+            reads: false,
+        })];
+        for name in reading {
+            tools.push(Box::new(Takes { name, reads: true }));
+        }
+        let (mut agent, _) = looks_up(BufferedReply::Complete(String::new()), true);
+        let mut registry = crate::governance::ToolGuardian::with_default_mode(
+            vec![std::env::current_dir().unwrap()],
+            SecurityProfile::Guarded,
+        )
+        .build_registry(tools, crate::governance::LiveUserTurn::unattended());
+        registry.keep_eager_only(Vec::new());
+        agent.tools = Arc::new(tokio::sync::Mutex::new(registry));
+        let mut unreadable = HashMap::new();
+        let run = agent
+            .calls_to_run(vec![nameless.clone()], &mut unreadable)
+            .await;
+        match expected {
+            Ok(name) => {
+                assert_eq!(run[0].name, name);
+                assert_eq!(run[0].arguments["path"], "a.ts");
+                assert!(unreadable.is_empty());
+            }
+            Err(says) => assert!(unreadable["call"].contains(says), "{unreadable:?}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn arguments_written_as_a_json_string_are_read() {
     let (mut agent, provider) = looks_up(

@@ -694,6 +694,53 @@ fn is_refusal(text: &str) -> bool {
     REFUSALS.iter().any(|r| start.starts_with(r))
 }
 
+/// How the line that opens a record reads, once any Markdown in front of it is set aside. The
+/// fold rules ask for it, so an answer without it is something else: most often a model writing
+/// about how it will write the record.
+const RECORD_HEADING: &str = "goal as of this block";
+
+/// Added to the rules for the second try, when the first answer was not a record.
+const RECORD_ONLY: &str = "Reply with the record itself and nothing else, with no notes on how \
+you will write it. Its first line is `Goal as of this block:` and one line.";
+
+fn is_heading(line: &str) -> bool {
+    line.trim_start_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+        .starts_with(RECORD_HEADING)
+}
+
+/// Whether `text` is a record: its heading is among the first lines, so a `#tag` section title or
+/// one line of preamble may stand in front of it.
+fn is_record(text: &str) -> bool {
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(3)
+        .any(is_heading)
+}
+
+/// Asks for a record and accepts nothing else, because a summary replaces the messages it covers:
+/// whatever is stored here is all HQ will remember of them. A second try says so plainly. If that
+/// one still writes notes first, the record below them is kept. Otherwise this fails and the
+/// messages stay as they were said until a later fold.
+async fn write_record(summarizer: &dyn Summarizer, rules: &str, input: &str) -> Result<String> {
+    let first = summarizer.summarize(rules, input).await?;
+    if is_record(&first) {
+        return Ok(first);
+    }
+    tracing::warn!("the fold summary was not a record, asking once more");
+    let again = summarizer
+        .summarize(&format!("{rules}\n\n{RECORD_ONLY}"), input)
+        .await?;
+    if is_record(&again) {
+        return Ok(again);
+    }
+    let lines: Vec<&str> = again.lines().collect();
+    match lines.iter().position(|l| is_heading(l)) {
+        Some(at) => Ok(lines[at..].join("\n")),
+        None => bail!("the fold summary was not a record"),
+    }
+}
+
 /// Takes back blocks that hold a refusal where a record should be, saved before refusals were
 /// refused. A distilled block gives its place back to the summaries it replaced; the newest block
 /// leaves its messages to be folded again. One in the middle with nothing under it stays, since
@@ -776,7 +823,7 @@ pub async fn fold_thread(
             };
             let input = render_input_tagged(&on_record, OWNER_SPEAKER, &tags);
             let fold_rules = topic_fold::rules_for(rules::TIER1_RULES, &tags);
-            summarizer.summarize(&fold_rules, &input).await?
+            write_record(summarizer, &fold_rules, &input).await?
         };
         let (raw, mut relations) = split_relations(&raw, &on_record);
         let tainted = range.iter().any(is_untrusted);
@@ -856,7 +903,7 @@ async fn distill(
         .map(|b| format!("[{}]\n{}\n", b.short_ref(), b.summary.trim()))
         .collect::<Vec<_>>()
         .join("\n");
-    let raw = summarizer.summarize(rules::TIER2_RULES, &input).await?;
+    let raw = write_record(summarizer, rules::TIER2_RULES, &input).await?;
     let first_day = chosen[0]
         .summary
         .lines()

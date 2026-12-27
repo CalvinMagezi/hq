@@ -4,6 +4,9 @@
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_core::config::{HqConfig, LeaseMode, TasksConfig};
+
+pub(super) use crate::caller_rules::proved_actor;
+pub(crate) use crate::caller_rules::{is_outside_agent, must_claim};
 use hq_db::Database;
 use hq_db::tasks as t;
 use serde_json::{Value, json};
@@ -42,57 +45,6 @@ pub(super) fn ttl_secs(settings: &TasksConfig) -> i64 {
     i64::try_from(settings.lease_ttl()).unwrap_or(i64::MAX)
 }
 
-/// The actor id the gateway proved for this call (`hq_db::actors`), when it came through the MCP
-/// gateway on a key HQ can name. It replaces a name the caller typed: `named: "claude"` on the
-/// full key is still `env:full`.
-pub(super) fn proved_actor(args: &Value) -> Option<String> {
-    args.get(hq_db::actors::ACTOR_ARG)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|a| !a.is_empty())
-        .map(str::to_string)
-}
-
-/// Whether the call comes from an outside agent: an agent key, a claude.ai grant, a connector
-/// or the tasks-scoped key. The owner's own ways in (the chat, the web, the CLI, a paired
-/// device, the full key) and HQ's own helpers are never one, and are never held back by a lease.
-pub(crate) fn is_outside_agent(args: &Value) -> bool {
-    if crate::harness_session::caller_session(args).is_some() {
-        return false;
-    }
-    if crate::harness_session::connector_label(args).is_some()
-        || crate::harness_session::is_tasks_scope(args)
-    {
-        return true;
-    }
-    proved_actor(args)
-        .and_then(|id| hq_db::actors::kind_of(&id))
-        .is_some_and(|kind| {
-            matches!(
-                kind,
-                hq_db::actors::Kind::AgentKey | hq_db::actors::Kind::Grant
-            )
-        })
-}
-
-/// Whether the caller has to claim a task before working on it (`tasks.require_lease`): every
-/// launched helper, every call over MCP (a key, a grant, a connector) and HQ's own chat in a turn
-/// the owner did not start. Never the owner: the web and the CLI do not come this way, a paired
-/// device's own screens are proved as the owner's, and so is a turn the owner typed.
-/// Wider than [`is_outside_agent`], which privacy rules use and which stays as it is.
-pub(crate) fn must_claim(args: &Value) -> bool {
-    if crate::harness_session::caller_session(args).is_some() || is_outside_agent(args) {
-        return true;
-    }
-    let flag = |key: &str| args.get(key).and_then(Value::as_bool) == Some(true);
-    if flag(crate::provenance::NATIVE_UNPROMPTED_ARG) {
-        return true;
-    }
-    flag(hq_db::actors::MCP_ARG)
-        && proved_actor(args).and_then(|id| hq_db::actors::kind_of(&id))
-            != Some(hq_db::actors::Kind::OwnerDevice)
-}
-
 /// For an outside agent HQ can name: its proved actor id and the short name tasks are assigned
 /// to it by (`pr_codex` is `codex`). `None` for the owner, helpers and any caller with no proved
 /// actor, which still name their own queue.
@@ -101,7 +53,7 @@ fn own_queue_names(args: &Value) -> Option<(String, String)> {
         return None;
     }
     let proved = proved_actor(args)?;
-    let short = proved.strip_prefix("pr_").unwrap_or(&proved).to_string();
+    let short = t::name_forms(&proved).pop()?;
     Some((proved, short))
 }
 
@@ -804,7 +756,8 @@ impl HqTool for TaskNextTool {
                     "task_next takes work from your own queue ({short}); to see {named}'s queue use task_list with assignee"
                 );
             }
-            assignee = short.clone();
+            // The queue reads both spellings from the full one.
+            assignee = proved.clone();
         }
         let actor = lease_actor(&args, &actor)?;
         let scoped = crate::harness_session::is_tasks_scope(&args);
