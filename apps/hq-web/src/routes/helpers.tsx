@@ -348,7 +348,8 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
             </span>
             <p className="a-body-b">{t('helpers_empty_title')}</p>
             <p className="a-body-sm a-muted">{t('helpers_empty_body')}</p>
-            <button type="button" onClick={onNew} className="a-btn">
+            {/* On a phone the floating button below is the one way to start: two of them read as two things. */}
+            <button type="button" onClick={onNew} className="a-btn a-wide-only">
               <Plus className="a-ic" aria-hidden="true" />
               {t('helpers_start_a_helper')}
             </button>
