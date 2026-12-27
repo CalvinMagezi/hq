@@ -19,6 +19,7 @@ mod linked;
 mod person;
 mod read;
 mod review;
+mod state;
 mod write;
 
 pub use changes::VaultChangesTool;
@@ -34,6 +35,7 @@ pub use import::{
 pub use person::PersonRecordFactTool;
 pub use read::*;
 pub use review::{NoteProvenanceTool, NoteReviewTool, Reviewed, Reviewer, review_note};
+pub use state::VaultStateTool;
 pub use write::*;
 
 // ─── Helpers ────────────────────────────────────────────────────
@@ -94,12 +96,18 @@ pub fn create_vault_tools(
     let importer = Arc::new(Importer::new(vault.clone(), db.clone()));
 
     let mut tools: Vec<Box<dyn hq_tool_api::registry::HqTool>> = vec![
-        Box::new(VaultReadTool::new(vault.clone())),
+        Box::new(match &db {
+            Some(db) => VaultReadTool::new(vault.clone()).with_state(db.clone()),
+            None => VaultReadTool::new(vault.clone()),
+        }),
         Box::new(VaultOutlineTool::new(vault.clone())),
         Box::new(VaultReadSectionTool::new(vault.clone())),
         Box::new(VaultContextTool::new(vault.clone())),
         Box::new(VaultListTool::new(vault.clone())),
-        Box::new(VaultBatchReadTool::new(vault.clone())),
+        Box::new(match &db {
+            Some(db) => VaultBatchReadTool::new(vault.clone()).with_state(db.clone()),
+            None => VaultBatchReadTool::new(vault.clone()),
+        }),
         Box::new(VaultAppendNoteTool::new(vault.clone(), db.clone())),
         Box::new(VaultPatchSectionTool::new(vault.clone(), db.clone())),
         Box::new(VaultLinksTool::new(vault.clone())),
@@ -117,6 +125,10 @@ pub fn create_vault_tools(
         tools.push(Box::new(NoteProvenanceTool::new(vault.clone(), db.clone())));
         tools.push(Box::new(NoteHistoryTool::new(vault.clone(), db.clone())));
         tools.push(Box::new(VaultChangesTool::new(db.clone())));
+        tools.push(Box::new(VaultStateTool::new(
+            db.clone(),
+            vault.vault_path().to_path_buf(),
+        )));
         tools.push(Box::new(
             VaultSearchTool::new(db.clone())
                 .with_query_embedder(graph::configured_query_embedder())

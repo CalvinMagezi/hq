@@ -54,7 +54,7 @@ pub fn spark_readonly_allowlist() -> &'static [&'static str] {
 
 /// Tools whose results the door cannot fully screen afterwards: a packet renders note text into
 /// prose, and the change list names notes that are gone. Each is told someone outside is asking.
-const TOLD_OUTSIDE: &[&str] = &["context_packet", "vault_changes"];
+const TOLD_OUTSIDE: &[&str] = &["context_packet", "vault_changes", "vault_state"];
 
 /// Polled every few seconds by a screen: its calls are not recorded, and its reply stays
 /// compact JSON, since a cut reply cannot be parsed.

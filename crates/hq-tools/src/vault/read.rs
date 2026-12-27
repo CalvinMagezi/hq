@@ -2,6 +2,9 @@
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
+use hq_db::Database;
+use hq_db::sections::SectionIndex;
+use hq_db::sections::state::Marks;
 use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -41,11 +44,44 @@ const MAX_SAME_NAME: usize = 3;
 /// Read a single note by relative path with line slicing options.
 pub struct VaultReadTool {
     vault: Arc<VaultClient>,
+    state: Option<StateOf>,
 }
 
 impl VaultReadTool {
     pub fn new(vault: Arc<VaultClient>) -> Self {
-        Self { vault }
+        Self { vault, state: None }
+    }
+
+    /// Say beside a note what the state lines of the vault say of it.
+    pub fn with_state(mut self, db: Arc<Database>) -> Self {
+        self.state = Some(StateOf::new(&self.vault, db));
+        self
+    }
+}
+
+/// Reads the state lines from the section index, for tools that hand a note's text out.
+#[derive(Clone)]
+struct StateOf {
+    index: SectionIndex,
+    db: Arc<Database>,
+}
+
+impl StateOf {
+    fn new(vault: &VaultClient, db: Arc<Database>) -> Self {
+        Self {
+            index: SectionIndex::of_vault(vault.vault_path()),
+            db,
+        }
+    }
+
+    /// Empty while there is no index, and when it cannot be read: a read never fails for it.
+    fn marks(&self) -> Marks {
+        self.db
+            .with_conn(|conn| self.index.marks(conn))
+            .unwrap_or_else(|e| {
+                tracing::warn!("vault_read: state lines unreadable: {e:#}");
+                Marks::default()
+            })
     }
 }
 
@@ -219,6 +255,13 @@ impl HqTool for VaultReadTool {
                 // A line longer than a page: where in it the next page starts.
                 out["next_start_col"] = json!(col);
             }
+        }
+        if let Some(state) = self
+            .state
+            .as_ref()
+            .and_then(|s| s.marks().about(path.trim_start_matches("./")))
+        {
+            out["state"] = state;
         }
         Ok(out)
     }
@@ -699,11 +742,18 @@ fn folders_in(here: &std::path::Path, dir: &str) -> Result<Vec<String>> {
 /// Read up to 20 notes at once.
 pub struct VaultBatchReadTool {
     vault: Arc<VaultClient>,
+    state: Option<StateOf>,
 }
 
 impl VaultBatchReadTool {
     pub fn new(vault: Arc<VaultClient>) -> Self {
-        Self { vault }
+        Self { vault, state: None }
+    }
+
+    /// As [`VaultReadTool::with_state`].
+    pub fn with_state(mut self, db: Arc<Database>) -> Self {
+        self.state = Some(StateOf::new(&self.vault, db));
+        self
     }
 }
 
@@ -755,11 +805,19 @@ impl HqTool for VaultBatchReadTool {
         }
 
         let vault = self.vault.clone();
+        let state = self.state.clone();
         let results = tokio::task::spawn_blocking(move || -> Vec<Value> {
+            let marks = state.map(|s| s.marks()).unwrap_or_default();
             paths
                 .iter()
                 .map(|p| match vault.read_note(p) {
-                    Ok(note) => note_to_json(vault.vault_path(), &note),
+                    Ok(note) => {
+                        let mut out = note_to_json(vault.vault_path(), &note);
+                        if let Some(said) = marks.about(p.trim_start_matches("./")) {
+                            out["state"] = said;
+                        }
+                        out
+                    }
                     Err(e) => json!({ "path": p, "error": e.to_string() }),
                 })
                 .collect()

@@ -13,6 +13,7 @@ use crate::note_index::meta::{parse_front_matter, yaml_str, yaml_str_list};
 
 mod results;
 pub mod split;
+pub mod state;
 #[cfg(test)]
 mod tests;
 mod vectors;
@@ -24,7 +25,7 @@ pub use vectors::{covered, pending, store};
 /// Added to the main database's file name.
 const SUFFIX: &str = "-sections";
 /// Changing what is stored means raising this: the index is emptied and made again.
-const SHAPE: i64 = 1;
+const SHAPE: i64 = 2;
 
 /// Where the section index of the database at `main` is kept.
 pub fn path_beside(main: &Path) -> PathBuf {
@@ -54,6 +55,7 @@ pub fn prepare(conn: &Connection) -> Result<()> {
          DROP TABLE IF EXISTS sections_fts;
          DROP TABLE IF EXISTS built;
          DROP TABLE IF EXISTS vectors;
+         DROP TABLE IF EXISTS state_lines;
          CREATE TABLE notes (path TEXT PRIMARY KEY, hash TEXT NOT NULL);
          CREATE TABLE sections (
              id INTEGER PRIMARY KEY,
@@ -70,6 +72,7 @@ pub fn prepare(conn: &Connection) -> Result<()> {
              title, heading, body, tokenize='porter unicode61'
          );",
     )?;
+    conn.execute_batch(state::TABLE)?;
     conn.pragma_update(None, "user_version", SHAPE)?;
     Ok(())
 }
@@ -84,6 +87,7 @@ fn drop_note(index: &Connection, path: &str) -> Result<()> {
         [path],
     )?;
     index.execute("DELETE FROM sections WHERE path = ?1", [path])?;
+    index.execute("DELETE FROM state_lines WHERE path = ?1", [path])?;
     index.execute("DELETE FROM notes WHERE path = ?1", [path])?;
     Ok(())
 }
@@ -116,6 +120,7 @@ pub fn put(index: &Connection, path: &str, hash: &str, raw: &str) -> Result<()> 
             params![tx.last_insert_rowid(), title, section.heading, section.text],
         )?;
     }
+    state::store(&tx, path, raw)?;
     tx.execute(
         "INSERT INTO notes (path, hash) VALUES (?1, ?2)",
         params![path, hash],
@@ -187,6 +192,16 @@ pub const CATCH_UP: usize = 50;
 pub struct SectionIndex {
     file: PathBuf,
     vault: PathBuf,
+    with_replaced: bool,
+}
+
+/// What a search found in the index.
+pub struct Answer {
+    pub results: Vec<hq_core::types::SearchResult>,
+    pub hits: Vec<Hit>,
+    /// Replaced notes left out, each with the note that replaced it.
+    pub held_back: Vec<(String, String)>,
+    pub marks: state::Marks,
 }
 
 impl SectionIndex {
@@ -195,6 +210,7 @@ impl SectionIndex {
         Self {
             file: path_beside(&vault.join("_data").join("vault.db")),
             vault: vault.to_path_buf(),
+            with_replaced: false,
         }
     }
 
@@ -259,7 +275,7 @@ impl SectionIndex {
         query: &str,
         meaning: Option<(&[f32], &str)>,
         limit: usize,
-    ) -> Result<Option<(Vec<hq_core::types::SearchResult>, Vec<Hit>)>> {
+    ) -> Result<Option<Answer>> {
         let Some(index) = self.ready(main)? else {
             return Ok(None);
         };
@@ -274,8 +290,53 @@ impl SectionIndex {
             Some((vector, model)) => crate::search::semantic_search(main, vector, model, wide)?,
             None => Vec::new(),
         };
-        let found = results(main, query, &hits, by_note, limit)?;
-        Ok(Some((found, hits)))
+        let marks = state::marks(&index)?;
+        let mut found = results(main, query, &hits, by_note, limit)?;
+        let mut hits = hits;
+        let mut held_back = Vec::new();
+        if !self.with_replaced {
+            found.retain(|r| match marks.replaced.get(&r.note_path) {
+                Some(by) => {
+                    held_back.push((r.note_path.clone(), by.clone()));
+                    false
+                }
+                None => true,
+            });
+            hits.retain(|h| !marks.replaced.contains_key(&h.path));
+        }
+        Ok(Some(Answer {
+            results: found,
+            hits,
+            held_back,
+            marks,
+        }))
+    }
+
+    /// The same index, answering with replaced notes too.
+    pub fn with_replaced(mut self) -> Self {
+        self.with_replaced = true;
+        self
+    }
+
+    /// The state lines of the given kinds, with what they say about each note. `None` until the
+    /// index is built.
+    pub fn state(
+        &self,
+        main: &Connection,
+        kinds: &[state::StateKind],
+    ) -> Result<Option<state::Said>> {
+        let Some(index) = self.ready(main)? else {
+            return Ok(None);
+        };
+        Ok(Some((state::lines(&index, kinds)?, state::marks(&index)?)))
+    }
+
+    /// What the state lines say about the vault's notes. Empty until the index is built.
+    pub fn marks(&self, main: &Connection) -> Result<state::Marks> {
+        match self.ready(main)? {
+            Some(index) => state::marks(&index),
+            None => Ok(state::Marks::default()),
+        }
     }
 
     /// The index to search, brought a little further up to date. `None` until a first build has
