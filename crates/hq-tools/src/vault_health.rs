@@ -329,8 +329,9 @@ pub fn detect_renames(
 const SIMILAR_COSINE: f32 = 0.97;
 /// And they are listed only if this share of their words is the same.
 const SIMILAR_WORDS: f32 = 0.8;
-/// Comparing every pair is quadratic; past this many notes the check does not run.
-const SIMILAR_MAX_NOTES: usize = 6000;
+/// The first run compares every pair, which is quadratic; past this many notes the check does not
+/// run. Later runs compare only the notes that changed.
+const SIMILAR_MAX_NOTES: usize = 12_000;
 /// The on-device model's name starts with this. A remote model is never used for this: it
 /// would send the notes to a provider.
 const LOCAL_MODEL_PREFIX: &str = "model2vec/";
@@ -362,13 +363,68 @@ fn words(text: &str) -> HashSet<String> {
 }
 
 /// Notes the on-device model finds near each other, confirmed on their whole text. Notes with
-/// no vector from that model, or in a group of exact repeats, are not compared.
+/// no vector from that model, or in a group of exact repeats, are not compared. A pair of notes
+/// that have not changed since the last run is remembered, not compared again.
 pub fn near_duplicates(db: &Database, snap: &Snapshot, report: &Report) -> Vec<SimilarPair> {
-    let rows = embedded_notes(db, snap);
+    let mut rows = embedded_notes(db, snap);
     if rows.len() < 2 || rows.len() > SIMILAR_MAX_NOTES {
         return Vec::new();
     }
     let dim = rows[0].1.len();
+    rows.retain(|(_, v)| v.len() == dim);
+    let texts: HashMap<&str, &str> = snap
+        .notes
+        .iter()
+        .map(|n| (n.path.as_str(), n.text.as_str()))
+        .collect();
+    let last = db
+        .with_conn(hq_db::vault_health::compared)
+        .unwrap_or_default();
+    let stamps: HashMap<String, String> = rows
+        .iter()
+        .map(|(path, v)| {
+            let text = texts.get(path.as_str()).copied().unwrap_or_default();
+            (path.clone(), stamp(text, v))
+        })
+        .collect();
+    let same = |path: &str| {
+        stamps
+            .get(path)
+            .is_some_and(|s| last.stamps.get(path) == Some(s))
+    };
+    let mut pairs: Vec<(String, String, u8)> = last
+        .pairs
+        .iter()
+        .filter(|(a, b, _)| same(a) && same(b))
+        .cloned()
+        .collect();
+
+    // Unchanged notes first, so each changed one is compared with every row before it: all the
+    // unchanged, and the changed ones once.
+    rows.sort_by_key(|(path, _)| !same(path));
+    let unchanged = rows.iter().take_while(|(path, _)| same(path)).count();
+    let mut flat: Vec<f32> = Vec::with_capacity(rows.len() * dim);
+    for (_, v) in &rows {
+        flat.extend_from_slice(v);
+    }
+    for (i, (b, vb)) in rows.iter().enumerate().skip(unchanged) {
+        let scores = hq_db::search::batch_cosine_similarity(vb, &flat[..i * dim], dim);
+        for (j, score) in scores.into_iter().enumerate() {
+            if score < SIMILAR_COSINE {
+                continue;
+            }
+            let a = &rows[j].0;
+            let (Some(ta), Some(tb)) = (texts.get(a.as_str()), texts.get(b.as_str())) else {
+                continue;
+            };
+            let Some(percent) = shared_words(ta, tb) else {
+                continue;
+            };
+            let (a, b) = if a < b { (a, b) } else { (b, a) };
+            pairs.push((a.clone(), b.clone(), percent));
+        }
+    }
+
     let exact: HashSet<(&str, &str)> = report
         .duplicates
         .iter()
@@ -378,57 +434,56 @@ pub fn near_duplicates(db: &Database, snap: &Snapshot, report: &Report) -> Vec<S
                 .flat_map(|a| g.notes.iter().map(move |b| (a.as_str(), b.as_str())))
         })
         .collect();
-    let texts: HashMap<&str, &str> = snap
-        .notes
+    let mut out: Vec<SimilarPair> = pairs
         .iter()
-        .map(|n| (n.path.as_str(), n.text.as_str()))
+        .filter(|(a, b, _)| !exact.contains(&(a.as_str(), b.as_str())))
+        .map(|(a, b, percent)| SimilarPair {
+            a: a.clone(),
+            b: b.clone(),
+            percent: *percent,
+        })
         .collect();
-    let rows: Vec<&(String, Vec<f32>)> = rows.iter().filter(|(_, v)| v.len() == dim).collect();
-    let mut flat: Vec<f32> = Vec::with_capacity(rows.len() * dim);
-    for (_, v) in &rows {
-        flat.extend_from_slice(v);
-    }
-    let mut out = Vec::new();
-    for (i, (a, va)) in rows.iter().enumerate() {
-        let scores = hq_db::search::batch_cosine_similarity(va, &flat[(i + 1) * dim..], dim);
-        for (offset, score) in scores.into_iter().enumerate() {
-            if score < SIMILAR_COSINE {
-                continue;
-            }
-            let b = &rows[i + 1 + offset].0;
-            if exact.contains(&(a.as_str(), b.as_str())) {
-                continue;
-            }
-            let (Some(ta), Some(tb)) = (texts.get(a.as_str()), texts.get(b.as_str())) else {
-                continue;
-            };
-            let (wa, wb) = (words(ta), words(tb));
-            let (small, big) = if wa.len() <= wb.len() {
-                (&wa, &wb)
-            } else {
-                (&wb, &wa)
-            };
-            if small.len() < 8 {
-                continue;
-            }
-            let shared = small.iter().filter(|w| big.contains(*w)).count() as f32;
-            let union = (wa.len() + wb.len()) as f32 - shared;
-            let share = shared / union;
-            if share >= SIMILAR_WORDS {
-                out.push(SimilarPair {
-                    a: a.to_string(),
-                    b: b.to_string(),
-                    percent: (share * 100.0).round().min(100.0) as u8,
-                });
-            }
-        }
-    }
     out.sort_by(|x, y| {
         y.percent
             .cmp(&x.percent)
             .then_with(|| x.key().cmp(&y.key()))
     });
+    let now = hq_db::vault_health::Compared { stamps, pairs };
+    if let Err(e) = db.with_conn(|c| hq_db::vault_health::save_compared(c, &now)) {
+        tracing::warn!(error = %e, "near-duplicate check: could not keep what it compared");
+    }
     out
+}
+
+/// A note as compared: its text and its vector. The leading number changes with the thresholds,
+/// so that everything is compared again.
+fn stamp(text: &str, vector: &[f32]) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    for x in vector {
+        x.to_bits().hash(&mut hasher);
+    }
+    format!(
+        "1:{}:{:x}",
+        hq_db::search::content_hash(text),
+        hasher.finish()
+    )
+}
+
+/// The share of words two texts have in common, as a percent, when it is high enough to list.
+fn shared_words(a: &str, b: &str) -> Option<u8> {
+    let (wa, wb) = (words(a), words(b));
+    let (small, big) = if wa.len() <= wb.len() {
+        (&wa, &wb)
+    } else {
+        (&wb, &wa)
+    };
+    if small.len() < 8 {
+        return None;
+    }
+    let shared = small.iter().filter(|w| big.contains(*w)).count() as f32;
+    let share = shared / ((wa.len() + wb.len()) as f32 - shared);
+    (share >= SIMILAR_WORDS).then(|| (share * 100.0).round().min(100.0) as u8)
 }
 
 // ─── Repairing ───────────────────────────────────────────────────────────────
@@ -1043,6 +1098,24 @@ mod tests {
         );
         assert!(pairs[0].percent >= 80);
         assert_eq!(similar_checked(&db, &snap), 3);
+        // Nothing changed: the pair is remembered.
+        assert_eq!(near_duplicates(&db, &snap, &report), pairs);
+        // C takes B's words. It is compared with the notes that did not change.
+        std::fs::write(v.path().join("Notebooks/C.md"), b).unwrap();
+        let snap = snapshot(v.path());
+        let report = health::scan_full(&snap);
+        let found: Vec<(String, String)> = near_duplicates(&db, &snap, &report)
+            .into_iter()
+            .map(|p| (p.a, p.b))
+            .collect();
+        // B and C are now exact repeats, listed as such and not here.
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.contains(&("Notebooks/A.md".into(), "Notebooks/C.md".into())));
+        // A note that changes away drops its pairs.
+        std::fs::write(v.path().join("Notebooks/A.md"), c).unwrap();
+        let snap = snapshot(v.path());
+        let report = health::scan_full(&snap);
+        assert!(near_duplicates(&db, &snap, &report).is_empty());
     }
 
     #[test]

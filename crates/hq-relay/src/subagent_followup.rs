@@ -238,7 +238,7 @@ mod tests {
         );
         let item = hq_db::value_items::find_active_by_dedup(
             &db,
-            ValueKind::ActionNeeded,
+            ValueKind::Fyi,
             "subagent-run-run-guest111",
         )
         .unwrap();

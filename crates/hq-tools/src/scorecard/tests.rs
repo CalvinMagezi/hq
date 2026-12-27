@@ -66,6 +66,9 @@ fn an_empty_install_measures_nothing_and_says_so() {
         "helper_prompts",
         "idle_after_done",
         "office_files",
+        "owner_answered",
+        "told_after_done",
+        "blocked_moved",
     ] {
         let m = find(&snap, id);
         assert_eq!(m.value, None, "{id} must not invent a number");
@@ -307,4 +310,89 @@ fn the_note_carries_counts_and_never_the_words_of_a_chat() {
     hq_db::value_items::insert(&db, &item).unwrap();
     let text = render(&collect(&db, &inputs(Utc::now())), &[]);
     assert!(!text.contains("Moses") && !text.contains("secret"));
+}
+
+#[test]
+fn what_came_of_hq_speaking_first_is_counted() {
+    let db = Database::open_memory().unwrap();
+    let now = Utc::now();
+    let at = |mins: i64| (now - Duration::minutes(mins)).to_rfc3339();
+    let text = |mins: i64| {
+        (now - Duration::minutes(mins))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    };
+    exec(
+        &db,
+        "INSERT INTO chat_threads (thread_id, title, created_at, updated_at)
+         VALUES ('main', 't', ?1, ?1)",
+        &[&at(3000)],
+    );
+    let say = |id: &str, role: &str, mins: i64, meta: Option<&str>| {
+        exec(
+            &db,
+            "INSERT INTO chat_messages (message_id, thread_id, role, content, created_at, meta)
+             VALUES (?1, 'main', ?2, 'x', ?3, ?4)",
+            &[&id, &role, &at(mins), &meta],
+        );
+    };
+    let done = r#"{"driver":{"mode":"pulse_wrap","reason":"pulse"}}"#;
+    let silent = r#"{"driver":{"mode":"pulse_wrap","reason":"pulse_continue"}}"#;
+    say("m1", "assistant", 2000, Some(done));
+    say("u1", "user", 1990, None);
+    say("m2", "assistant", 1000, Some(done));
+    say("u2", "user", 500, None);
+    say("m3", "assistant", 1500, Some(silent));
+    // Too new to judge.
+    say("m4", "assistant", 10, Some(done));
+
+    // Finished half an hour before the first message; the second finished long after the last.
+    for (id, mins) in [("hs-told", 2030), ("hs-waiting", 2)] {
+        session(&db, id);
+        exec(
+            &db,
+            "UPDATE harness_sessions SET owner_thread = 'main', done_reported_at = ?2
+             WHERE id = ?1",
+            &[&id, &text(mins)],
+        );
+    }
+
+    let snap = collect(&db, &inputs(now));
+    let answered = find(&snap, "owner_answered");
+    assert_eq!(answered.value, Some(50.0), "{}", answered.note);
+    let told = find(&snap, "told_after_done");
+    assert!((told.value.unwrap() - 30.0).abs() < 0.1, "{told:?}");
+    assert!(told.note.contains("1 of 2"), "{}", told.note);
+}
+
+#[test]
+fn a_task_that_left_blocked_is_counted_once() {
+    let db = Database::open_memory().unwrap();
+    let now = Utc::now();
+    assert_eq!(
+        find(&collect(&db, &inputs(now)), "blocked_moved").value,
+        None
+    );
+    db.with_conn(|c| {
+        hq_db::tasks::create_initiative(c, "in-1", "personal", None, "Work", "work", "WK")?;
+        let task = hq_db::tasks::NewTask {
+            title: "x",
+            created_by: "test",
+            ..Default::default()
+        };
+        hq_db::tasks::create_task(c, "t1", "in-1", &task)?;
+        for status in ["blocked", "to_do", "blocked", "to_do"] {
+            c.execute(
+                "INSERT INTO task_events (task_id, event_type, from_status, to_status)
+                 VALUES ('t1', 'entered_to_do',
+                         (SELECT status FROM tasks WHERE id = 't1'), ?1)",
+                [status],
+            )?;
+            c.execute("UPDATE tasks SET status = ?1 WHERE id = 't1'", [status])?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let snap = collect(&db, &inputs(now));
+    assert_eq!(find(&snap, "blocked_moved").value, Some(1.0));
 }

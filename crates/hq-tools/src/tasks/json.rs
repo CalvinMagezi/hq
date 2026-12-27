@@ -286,7 +286,8 @@ pub async fn notify_briefing(vault_path: PathBuf, text: String) {
     emit_value(vault_path, item, "the briefing");
 }
 
-/// Best-effort: one alert a day when the verification queue needs the owner's attention.
+/// Best-effort: one update a day when the verification queue is unwell. It is HQ's own upkeep, so it
+/// asks nothing of the owner and stays out of Needs you.
 pub async fn notify_queue_alert(vault_path: PathBuf, alerts: &[String]) {
     if alerts.is_empty() {
         return;
@@ -294,7 +295,7 @@ pub async fn notify_queue_alert(vault_path: PathBuf, alerts: &[String]) {
     let key = format!("task-queue-alert-{}", chrono::Utc::now().format("%Y-%m-%d"));
     let item = hq_core::types::ValueItem::new(
         TASK_QUEUE_ALERT_SOURCE,
-        hq_core::types::ValueKind::ActionNeeded,
+        hq_core::types::ValueKind::Fyi,
         "The verification queue needs attention".to_string(),
         alerts.join("\n"),
     )

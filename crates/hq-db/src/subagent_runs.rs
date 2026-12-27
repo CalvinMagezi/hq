@@ -504,6 +504,17 @@ pub fn mark_escalated(conn: &Connection, run_id: &str, now: i64) -> Result<()> {
     Ok(())
 }
 
+/// Runs given up on since `after` that nobody has looked at since, and how many of those say what
+/// they are blocked on.
+pub fn unfinished_since(conn: &Connection, after: i64) -> Result<(i64, i64)> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*), COUNT(blocker_reason) FROM subagent_runs
+         WHERE escalated_at >= ?1 AND reviewed_at IS NULL",
+        params![after],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
 /// Parent verdict on a settled run. Refuses an unsettled one: acceptance
 /// needs a finished result to check.
 pub fn review(

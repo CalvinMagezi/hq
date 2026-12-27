@@ -37,9 +37,8 @@ If no computer is connected and none is named, HQ says this and asks you on a ne
 
 Only HQ's own engine (Ekyuma) runs there, so `engine chromium`, `device` and `phone` are refused, and a
 page built by its own scripts needs `scripts: true`. `test_browser`, for helpers and outside agents,
-still tests on your computers only. Two things differ from a computer: the engine's memory is not
-capped yet (`docs/techdebt/phone-lanes-have-no-memory-cap.md`), and a lane is a process of the HQ app,
-so it can read the files the app can read if a flaw in the engine let a page take it over.
+still tests on your computers only. One thing differs from a computer: a lane is a process of the HQ
+app, so it can read the files the app can read if a flaw in the engine let a page take it over.
 
 ## Journeys: a tester that acts like a person
 
@@ -87,6 +86,22 @@ on Chromium). It works on both engines, and a saved login is kept out of it:
 
 Pictures are kept as other browser screenshots are: owner-only, under `~/.hq/browser/shots`, removed
 after six hours. Looking at one taints the chat, like reading the page.
+
+## Recording a run and playing it again
+
+`start` with `record: true` keeps what the pages were answered. Later, `start` with `play: "<that run's
+lane id>"` (and the same target, logins and `scripts`) runs it again with no network: nothing is looked up
+or fetched, so it costs no data, works when the app's server is down, and shows the same pages while you
+fix how they are read. `list` shows the recordings kept.
+
+- Only HQ's own engine records and plays, so such a run is `ekyuma` even with a login, and has no phone
+  screen. Only your own chat can ask: `test_browser` refuses both words.
+- The card says which it is. A yes for a plain run does not cover a recorded one.
+- A recording is in `~/.hq/browser/runs/<lane>/tape.jsonl` on the computer that ran it, readable by you
+  alone, and removed after 7 days. It holds no saved login and no cookie value, but it does hold what the
+  pages showed, and any token a server put in an answer. Treat it as you would the account.
+- Requests are matched by method and address, in order, not by what they send. A WebSocket is not
+  recorded, so a played run of a live page stops at the point it would have listened.
 
 ## A bad connection and a weak phone
 
@@ -151,8 +166,11 @@ A helper that has to wait for your answer is told when it comes, and carries on 
 sees and uses only the browsers it started. HQ's own chat sees them all and can stop them, and Stop
 everything ends every one.
 
-`test_browser` is always a real browser that starts empty. It is not your own Chrome, which stays closed to
-helpers unless you lend them a site (`helper_browser`), and closed to outside agents.
+`test_browser` uses a real browser that starts empty, unless the tester asks for `engine: ekyuma`, HQ's
+own light engine: then the page's scripts run, there is no phone screen and nothing loads from addresses
+off the card, and the card names the engine. A yes for one engine does not cover the other. Neither is your
+own Chrome, which stays closed to helpers unless you lend them a site (`helper_browser`), and closed to
+outside agents.
 
 ## On a real Android phone
 
@@ -235,6 +253,19 @@ event log (`crates/hq-cli/tests/e2e_lane.rs`).
   as scripts, fonts and its own servers, from other public addresses over https, and never from your
   computer or your network. With it off, everything is held to the list. Downloads, popups, permissions and
   service workers are off.
+
+Where they stand, run on Linux on 2026-12-27 with Ekyuma 0.1.12, the same steps on each:
+
+| Flow | Ekyuma | Chromium |
+|---|---|---|
+| Sign in: server form, two pages, form drawn by script | pass | pass |
+| HQ's own app: send a chat message, open a note, open a Settings section | pass | pass |
+| HQ's own app: sign in with its token | fail, answers `needs_code` though it signed in; fixed in Ekyuma after 0.1.12 | pass, after a fix to HQ's worker |
+| Picture of the page | pass | pass |
+| Reopen an app with no network (service worker), including HQ's own | pass | pass |
+| Slow link (`3g`, `2g`) | passes, but the time is counted, not waited, so nothing times out | pass, really slow |
+| Data used on a first load of HQ's app | counts 2,037 KB: with no HTTP cache, shared files are fetched twice | 729 KB |
+| A phone's screen, a real Android phone, parts from other public addresses (`services`) | not offered | offered |
 
 Both speak the same lines, so one test can run on both and a difference between them is a finding. Start
 one lane of each on the same target, drive both through the same steps, then `compare` with the two lane

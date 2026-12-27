@@ -654,3 +654,20 @@ fn search_matches_goal_literally_and_stays_on_its_platform() {
     assert!(search(&c, "web", "%", 10).unwrap().len() == 1);
     assert!(search(&c, "web", "  ", 10).unwrap().is_empty());
 }
+
+#[test]
+fn what_was_given_up_on_is_counted_until_somebody_looks() {
+    let c = conn();
+    for id in ["run-blocked", "run-half", "run-seen", "run-old"] {
+        insert_run(&c, &new_run(id, "t1"), 100).unwrap();
+        let mut s = settlement(EXEC_COMPLETED, ACCEPT_PARTIAL, "x");
+        s.blocker_reason = (id == "run-blocked").then(|| "no key".to_string());
+        settle(&c, id, &s, 110, false).unwrap();
+    }
+    for id in ["run-blocked", "run-half", "run-seen"] {
+        mark_escalated(&c, id, 1_000).unwrap();
+    }
+    mark_escalated(&c, "run-old", 200).unwrap();
+    review(&c, "run-seen", ACCEPT_PARTIAL, &[], None, 1_100).unwrap();
+    assert_eq!(unfinished_since(&c, 500).unwrap(), (2, 1));
+}
