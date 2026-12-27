@@ -169,6 +169,7 @@ impl HqGatewayTool {
             "find" => {
                 crate::find::FindTool::new(self.db.clone())
                     .in_chat(self.chat.clone())
+                    .with_vault(&self.vault_path)
                     .execute(args)
                     .await
             }

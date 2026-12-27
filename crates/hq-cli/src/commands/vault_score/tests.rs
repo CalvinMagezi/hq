@@ -144,6 +144,7 @@ async fn a_run_places_each_answer_and_saves_no_question_or_note_name() {
     let lantern = saved.lines().find(|l| l.starts_with("Q1\t")).unwrap();
     assert_eq!(lantern, "Q1\t1\t1\t1\t1", "{saved}");
     let ferry = saved.lines().find(|l| l.starts_with("Q4\t")).unwrap();
-    assert_eq!(ferry, "Q4\t-\t-\t-\t-", "{saved}");
+    // Both searches that judge their matches say nothing was found.
+    assert_eq!(ferry, "Q4\tnone\tnone\t-\tnone", "{saved}");
     assert!(!due(dir.path(), Local::now().date_naive()));
 }

@@ -119,7 +119,8 @@ pub fn create_vault_tools(
         tools.push(Box::new(VaultChangesTool::new(db.clone())));
         tools.push(Box::new(
             VaultSearchTool::new(db.clone())
-                .with_query_embedder(graph::configured_query_embedder()),
+                .with_query_embedder(graph::configured_query_embedder())
+                .with_sections(hq_db::sections::SectionIndex::of_vault(vault.vault_path())),
         ));
         tools.push(Box::new(VaultFindSimilarTool::new(db.clone())));
         tools.push(Box::new(VaultTagsTool::new(db.clone())));
@@ -353,6 +354,52 @@ mod vault_tools_tests {
 
         let plain = VaultSearchTool::new(db).execute(query).await.unwrap();
         assert_eq!(plain["count"], 0);
+    }
+
+    #[tokio::test]
+    async fn a_built_section_index_answers_with_the_lines_and_says_how_good_the_match_is() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::create_dir_all(dir.path().join("_data")).unwrap();
+        std::fs::write(
+            dir.path().join("Notebooks/yard.md"),
+            "---\ntitle: Yard\n---\n\n# Roof\n\nTiles.\n\n# Fence\n\nThe fence wire costs forty.\n",
+        )
+        .unwrap();
+        let db = Arc::new(Database::open_memory().unwrap());
+        db.with_conn(|c| hq_db::search::reconcile_path(c, dir.path(), "Notebooks/yard.md"))
+            .unwrap();
+        let index = hq_db::sections::SectionIndex::of_vault(dir.path());
+        db.with_conn(|c| index.build(c, 100)).unwrap();
+        crate::provenance::Recorder::new(db.clone(), dir.path().to_path_buf())
+            .record("Notebooks/yard.md", &crate::provenance::Writer::owner());
+
+        let tool = VaultSearchTool::new(db).with_sections(index);
+        let res = tool
+            .execute(json!({ "query": "what does the fence wire cost" }))
+            .await
+            .unwrap();
+        assert_eq!(res["results"][0]["section"], "Fence");
+        assert_eq!(res["results"][0]["lines"], "5-7");
+        assert_eq!(res["results"][0]["by"], "owner");
+        assert_eq!(res["match"], "strong");
+        // The lines a search names are the lines a read returns.
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        let read = VaultReadTool::new(vault)
+            .execute(json!({ "path": "Notebooks/yard.md", "heading": "Fence" }))
+            .await
+            .unwrap();
+        assert_eq!(
+            (&read["start_line"], &read["end_line"]),
+            (&json!(5), &json!(7))
+        );
+        assert!(read["content"].as_str().unwrap().starts_with("# Fence"));
+        let none = tool
+            .execute(json!({ "query": "ferry timetable" }))
+            .await
+            .unwrap();
+        assert_eq!(none["match"], "none");
+        assert_eq!(none["count"], 0);
     }
 
     #[tokio::test]

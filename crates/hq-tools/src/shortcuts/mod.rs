@@ -28,7 +28,11 @@ pub fn create_shortcut_tools_in_chat(
 ) -> Vec<Box<dyn HqTool>> {
     vec![
         // Vault shortcuts
-        Box::new(crate::find::FindTool::new(db.clone()).in_chat(chat.clone())),
+        Box::new(
+            crate::find::FindTool::new(db.clone())
+                .in_chat(chat.clone())
+                .with_vault(&vault_path),
+        ),
         Box::new(
             vault::VaultNoteShortcut::new(vault_path.clone()).with_recorder(
                 crate::provenance::Recorder::new(db.clone(), vault_path.clone()),
