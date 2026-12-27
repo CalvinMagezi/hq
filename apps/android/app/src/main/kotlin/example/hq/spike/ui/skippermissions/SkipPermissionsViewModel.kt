@@ -3,6 +3,7 @@ package example.hq.spike.ui.skippermissions
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import example.hq.spike.data.AFTER_RETURN_MS
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.pollWhileShown
@@ -32,7 +33,7 @@ class SkipPermissionsViewModel(app: Application) : AndroidViewModel(app) {
     val ui: StateFlow<SkipPermissionsUi> = _ui
 
     init {
-        viewModelScope.launch { pollWhileShown(POLL_MS) { read() } }
+        viewModelScope.launch { pollWhileShown(POLL_MS, onReturnAfterMs = AFTER_RETURN_MS) { read() } }
     }
 
     /** Counts the taps that change it, so a read that was out during one does not put the old state back. */

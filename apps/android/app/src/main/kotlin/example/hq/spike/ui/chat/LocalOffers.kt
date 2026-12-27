@@ -16,6 +16,8 @@ class LocalOffers(
     private val onAccepted: (LocalOfferKind) -> Unit,
 ) {
     fun checkAssistant() {
+        // The two facts kept on this phone come first: the rest asks Android three times, and this runs on every return to the app.
+        if (state.value.localOffer != null || !LaterAsksPrefs.voiceTurnDone(app) || LaterAsksPrefs.wasAsked(app, LocalOfferKind.Assistant)) return
         val show = LaterAskDecider.shouldOfferAssistantOnResume(
             hasLocalOffer = state.value.localOffer != null,
             voiceTurnDone = LaterAsksPrefs.voiceTurnDone(app),

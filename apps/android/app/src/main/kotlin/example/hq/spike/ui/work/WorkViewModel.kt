@@ -3,6 +3,7 @@ package example.hq.spike.ui.work
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import example.hq.spike.data.AFTER_RETURN_MS
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.WorkItem
@@ -41,7 +42,7 @@ class WorkViewModel(app: Application) : AndroidViewModel(app) {
     private var ticks = 0
 
     init {
-        viewModelScope.launch { pollWhileShown(LOOKING_MS) { if (!frozen && (looking || watching || ticks++ % QUIET_EVERY == 0)) refresh() } }
+        viewModelScope.launch { pollWhileShown(LOOKING_MS, onReturnAfterMs = AFTER_RETURN_MS) { if (!frozen && (looking || watching || ticks++ % QUIET_EVERY == 0)) refresh() } }
     }
 
     suspend fun refresh() {

@@ -10,10 +10,16 @@ import kotlinx.coroutines.flow.collectLatest
  * process, and the hub service keeps the process alive with the screen off, so a plain loop would keep asking hq for lists nobody
  * is looking at. When the app comes back the loop starts again with a step at once, so the first thing on screen is fresh.
  * What must reach the owner with the app closed (a question waiting, a reminder) goes through the hub service's alert watch instead.
+ *
+ * [onReturnAfterMs] holds back the step made on the way back, not the first one: the list from before is still there, and on a slow
+ * phone that also runs HQ, every list asked for in the same instant takes the processor from the screen being drawn and touched.
  */
-suspend fun pollWhileShown(everyMs: Long, onScreen: StateFlow<Boolean> = AppVisibility.onScreen, step: suspend () -> Unit) {
+suspend fun pollWhileShown(everyMs: Long, onScreen: StateFlow<Boolean> = AppVisibility.onScreen, onReturnAfterMs: Long = 0, step: suspend () -> Unit) {
+    var shownBefore = false
     onScreen.collectLatest { shown ->
         if (!shown) return@collectLatest
+        if (shownBefore) delay(onReturnAfterMs)
+        shownBefore = true
         while (true) {
             step()
             delay(everyMs)
@@ -38,6 +44,9 @@ suspend fun readWhenMoved(moved: StateFlow<Int>, onScreen: StateFlow<Boolean> = 
         }
     }
 }
+
+/** How long the lists that are not on the first screen wait after a return to the app. */
+const val AFTER_RETURN_MS = 1_500L
 
 /** The server sends a change and then the new counts; this long folds them into one read. */
 private const val SETTLE_MS = 150L

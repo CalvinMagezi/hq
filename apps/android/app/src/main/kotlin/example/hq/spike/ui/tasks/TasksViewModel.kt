@@ -3,6 +3,7 @@ package example.hq.spike.ui.tasks
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import example.hq.spike.data.AFTER_RETURN_MS
 import example.hq.spike.data.HqClient.TaskComment
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqClient.TaskItem
@@ -255,7 +256,7 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
     init {
         loadSavedAway()
         viewModelScope.launch {
-            pollWhileShown(POLL_MS) {
+            pollWhileShown(POLL_MS, onReturnAfterMs = AFTER_RETURN_MS) {
                 if (!frozen) refresh()
                 if (!frozen && _state.value.tab == TaskTab.Today) readAway()
             }

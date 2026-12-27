@@ -218,8 +218,10 @@ class ShellActivity : ComponentActivity() {
     private var awayMinutes = AppLock.DEFAULT_AWAY_MINUTES
     private var lockHandler: (() -> Unit)? = null
 
+    private fun secondFromIcon() = !isTaskRoot && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+
     override fun onDestroy() {
-        if (AppLock.onLocked === lockHandler) AppLock.onLocked = null
+        if (lockHandler != null && AppLock.onLocked === lockHandler) AppLock.onLocked = null
         super.onDestroy()
     }
 
@@ -526,6 +528,12 @@ class ShellActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Opened by a notice, widget or link, a task keeps that intent, so Android answers each later tap on the icon with a
+        // second shell on top of it: the whole app built again. Ending this one shows the one already there.
+        if (savedInstanceState == null && secondFromIcon()) {
+            finish()
+            return
+        }
         // Two launches in a row that never drew a frame: this one goes to the screen that saves the notes.
         if (debugExtra(intent, "fixture") == null && example.hq.spike.safe.CrashMarker.begin(filesDir)) {
             example.hq.spike.safe.SafeModeActivity.open(this)
