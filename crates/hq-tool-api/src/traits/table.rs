@@ -79,6 +79,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("handoff", &[TaskWrite]),
     // harness
     ("allowance", &[ReadOnly]),
+    ("app_test", &[KeyAgent, KeySession, UntrustedSource, OwnToolNoAsk]),
     ("browser", &[UntrustedSource]),
     ("helper_browser", &[KeySession, UntrustedSource, OwnToolNoAsk]),
     ("test_browser", &[KeyAgent, KeySession, UntrustedSource, OwnToolNoAsk]),

@@ -22,6 +22,7 @@ pub mod subagent_runs;
 pub mod advisor;
 pub mod agent_host;
 pub mod allowance;
+pub mod app_test;
 pub mod approval_note;
 pub mod approvals_census;
 pub mod awake_hold;

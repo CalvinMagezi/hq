@@ -297,6 +297,8 @@ mod tests {
             "lockbox_from_file",
             // A browser HQ runs for a test. It starts only on the owner's card for that very run.
             "test_browser",
+            // The shared list of one app test: areas, bugs and second tries. It drives no browser.
+            "app_test",
             // What one agent warns the next about. An agent with its own key is who it is for.
             "trail_marks",
             // The owner's screens. Nothing is seen or touched before a card that names the agent.

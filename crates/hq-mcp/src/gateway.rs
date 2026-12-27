@@ -3305,6 +3305,9 @@ mod tests {
             // Reviewed: a browser HQ runs, empty, on the addresses one owner's card named. It names a
             // login and never gets one.
             "test_browser",
+            // Reviewed: the shared list of one app test. It records what testers found and starts
+            // nothing: the browser is `test_browser`, with its own card.
+            "app_test",
             // Reviewed: reaches only the part a helper holds a lease on, in a note HQ opened.
             "office_part",
             // Reviewed: the owner's keys and sign-ins. One card per item before the first look, and
