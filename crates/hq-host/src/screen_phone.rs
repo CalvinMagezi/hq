@@ -2,9 +2,9 @@
 //! `screen.phone_ui` and `screen.phone_act`, and the `phones` list in `screen.status`. The work is `hq_screen`'s; this
 //! finds `adb`, checks the serial and decides which apps HQ is kept out of.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use hq_screen::{AdbProgram, call_phone, phones};
+use hq_screen::{Adb, AdbProgram, call_phone, phones};
 use serde_json::{Value, json};
 
 use crate::{phone_adb, phone_allow};
@@ -23,12 +23,35 @@ fn keep_out(front: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Where the owner says this host runs on a phone it may drive: the file holds the port `adb`
+/// listens on there, after `adb tcpip <port>` was run on that phone.
+fn self_marker() -> PathBuf {
+    hq_core::config::HqConfig::hq_dir()
+        .join("phone")
+        .join("self")
+}
+
+/// Joins `adb` here to the phone this host runs on, when `marker` names its port. `adb` forgets a
+/// network phone when its server restarts, so this runs before each use.
+fn join_self(adb: &dyn Adb, marker: &Path) {
+    let port = std::fs::read_to_string(marker)
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .filter(|p| *p != 0);
+    if let Some(port) = port {
+        // A phone that restarted no longer listens: it is then simply not in the list.
+        let _ = adb.run(&["connect", &format!("127.0.0.1:{port}")]);
+    }
+}
+
 /// Adds the phones plugged in here to a `screen.status` answer.
 pub(crate) fn add_to_status(status: &mut Value) {
     if let Some(adb) = phone_adb::adb_program()
         && status.is_object()
     {
-        status["phones"] = json!(phones(&AdbProgram(adb)));
+        let adb = AdbProgram(adb);
+        join_self(&adb, &self_marker());
+        status["phones"] = json!(phones(&adb));
     }
 }
 
@@ -53,7 +76,11 @@ fn call_with(adb: Option<PathBuf>, method: &str, params: &Value) -> Result<Value
 }
 
 pub(crate) fn call(method: &str, params: &Value) -> Result<Value, Fail> {
-    call_with(phone_adb::adb_program(), method, params)
+    let adb = phone_adb::adb_program();
+    if let Some(adb) = &adb {
+        join_self(&AdbProgram(adb.clone()), &self_marker());
+    }
+    call_with(adb, method, params)
 }
 
 #[cfg(test)]
@@ -101,6 +128,30 @@ mod tests {
             call_with(None, "screen.phone_look", &ok).unwrap_err().0,
             "adb_missing"
         );
+    }
+
+    #[test]
+    fn a_host_on_a_phone_joins_it_only_when_the_owner_named_a_port() {
+        #[derive(Default)]
+        struct Asked(std::cell::RefCell<Vec<String>>);
+        impl Adb for Asked {
+            fn run(&self, args: &[&str]) -> Result<Vec<u8>, Fail> {
+                self.0.borrow_mut().push(args.join(" "));
+                Ok(Vec::new())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("self");
+        let adb = Asked::default();
+        join_self(&adb, &marker);
+        for bad in ["", "0", "70000", "5555; reboot", "example.com:5555"] {
+            std::fs::write(&marker, bad).unwrap();
+            join_self(&adb, &marker);
+        }
+        assert!(adb.0.borrow().is_empty());
+        std::fs::write(&marker, "5555\n").unwrap();
+        join_self(&adb, &marker);
+        assert_eq!(*adb.0.borrow(), ["connect 127.0.0.1:5555"]);
     }
 
     #[cfg(unix)]

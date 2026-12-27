@@ -45,6 +45,42 @@ controlled this way.
 On a phone, tap taps, hold is a long press, and there are keys for Back, Home, Recent apps and Wake.
 Typing takes plain English characters only. A banking app and some lock screens picture black.
 
+## A phone that runs its own host
+
+An Android phone that runs an HQ host of its own (in Termux, see [AGENT_HOST.md](AGENT_HOST.md)) can be driven by that
+host, so no computer has to stay on beside it. This is the phone that stays at home while you are away. HQ can stay on
+another phone.
+
+Read this first. `adb` can do almost anything on the phone, and it goes to everything that runs in that phone's Linux, not
+only HQ: coding helpers there run without a sandbox, so they can see and use the whole phone, money apps included, with no
+card. Take money apps off such a phone, or do not do this.
+
+Once, with the phone plugged into a computer that already has `adb` allowed on it:
+
+1. In the phone's Linux, install `adb` (Ubuntu: `apt install adb`) and name the port:
+   `mkdir -p ~/.hq/phone && echo 5555 > ~/.hq/phone/self`.
+2. On the computer: `adb tcpip 5555`.
+3. Look at the phone and tap **Allow** on "Allow USB debugging", with "Always allow" ticked. The question comes the first
+   time the host looks for the phone.
+
+It then shows on the Screen page as "<model> on <that host>", with or without the cable, on Wi-Fi or mobile data.
+
+While `adb` listens on a port, anyone on the same network can knock on it. The phone lets in only computers you allowed,
+so never tap Allow on a question you did not expect.
+
+- **A restart of the phone ends it.** Run `adb tcpip 5555` from the computer again, over the cable.
+- **Screen lock.** HQ cannot unlock a phone. From the Screen page you can: swipe up and type the PIN. The PIN screen may
+  picture black; type it and press **Type and Enter** anyway.
+- **Android 12 and newer stop extra background programs**, which ends helpers part way. From that Linux, once:
+  `adb -s 127.0.0.1:5555 shell device_config set_sync_disabled_for_tests persistent` and
+  `adb -s 127.0.0.1:5555 shell device_config put activity_manager max_phantom_processes 2147483647`
+  (the first stops the value being overwritten, and also stops Google's other remote settings changes;
+  `... set_sync_disabled_for_tests none` puts them back). On 12L and newer use
+  `adb -s 127.0.0.1:5555 shell settings put global settings_enable_monitor_phantom_procs false` instead.
+- **It cannot start a phone that is switched off.** A phone whose battery ran out stays off until someone presses the
+  power button.
+- Not yet tried on a real phone.
+
 ## The phone HQ runs on, with no computer
 
 When HQ runs on an Android phone (Android 11 or newer), the HQ app can show and use that phone's own screen. Once:
