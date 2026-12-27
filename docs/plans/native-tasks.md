@@ -266,6 +266,10 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
   since, the same condition `release` applies. The expired interval keeps its end at the last sign
   of life, so the silent gap is never counted as work, and a comment says the lease resumed. If
   another session took the task, or anything moved it, the call is refused and says which.
+- **A live lease is a lock.** `task_update` from anyone who has to claim (every agent, see below)
+  is refused on a held task unless it is made under that task's own lease, by token or a launched
+  helper's proved session. A matching name is not enough, since every run on one connection shares
+  it. A run that lost its token claims again with the same actor and `session_ref`.
 - **Attribution is per task.** A lease names who is acting on any task, but an event is recorded
   under the lease (`work_session_id`) only on the lease's own task.
 - **`tasks.require_lease`** is `off`, `warn` (default) or `enforce`. It covers every agent that

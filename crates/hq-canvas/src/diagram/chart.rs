@@ -13,11 +13,13 @@ const MAX_POINTS: usize = 60;
 const MAX_SERIES: usize = 8;
 /// Narrow on purpose: a chart on its own is read on a phone, and a wide one shrinks its words.
 const NATURAL: f32 = 400.0;
-/// Wider than this and its words come out too small on a phone.
-const WIDEST: f32 = 600.0;
+/// Wider than this and its words come out small on a phone.
+const WIDEST: f32 = 520.0;
 const PLOT: f32 = 220.0;
 const SMALL: f32 = 13.0;
 const TITLE: (f32, u16) = (16.0, 600);
+/// The widest unit that fits inside a donut's ring.
+const DONUT_UNIT: f32 = 90.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Shown {
@@ -155,6 +157,17 @@ fn filled(color: Rgba, radius: f32) -> Style {
     }
 }
 
+/// The warm colours are dark enough to read as text, and as a block of paint that reads brown.
+/// Bars and slices take a clearer amber.
+fn fill(color: Rgba, theme: &Theme) -> Rgba {
+    let warm = color == theme.warning || color == Rgba::rgb(0xb45309);
+    if warm && !theme.dark {
+        Rgba::rgb(0xd97706)
+    } else {
+        color
+    }
+}
+
 impl Chart {
     fn words(&self, drawing: &mut Drawing, text: &str, x: f32, y: f32, anchor: Align, color: Rgba) {
         drawing.scene.text(Shape::Text {
@@ -196,6 +209,24 @@ impl Chart {
         (at, y + 26.0)
     }
 
+    /// The title's width when the unit goes after it on the same line, and `None` when the unit
+    /// needs a line of its own.
+    fn unit_beside(&self, width: f32) -> Option<f32> {
+        if self.title.is_empty() {
+            return None;
+        }
+        let title = self.title(width);
+        let unit = crate::fonts::width(&self.unit, SMALL, 400);
+        (title.lines.len() == 1 && title.width + 8.0 + unit <= width).then_some(title.width)
+    }
+
+    /// Whether the unit is written above the plot. A donut writes it under its total.
+    fn unit_in_head(&self) -> bool {
+        !self.unit.is_empty()
+            && (self.shown != Shown::Donut
+                || crate::fonts::width(&self.unit, SMALL, 400) > DONUT_UNIT)
+    }
+
     /// The height of the title, the unit and the legend.
     fn head(&self, width: f32) -> f32 {
         let title = if self.title.is_empty() {
@@ -203,7 +234,11 @@ impl Chart {
         } else {
             self.title(width).height() + 6.0
         };
-        let unit = if self.unit.is_empty() { 0.0 } else { 18.0 };
+        let unit = if self.unit_in_head() && self.unit_beside(width).is_none() {
+            18.0
+        } else {
+            0.0
+        };
         title + unit + self.legend(width).1
     }
 
@@ -219,9 +254,19 @@ impl Chart {
                 self.theme.text,
                 Align::Start,
             );
+            if let Some(after) = self.unit_beside(width).filter(|_| self.unit_in_head()) {
+                self.words(
+                    drawing,
+                    &self.unit,
+                    after + 8.0,
+                    top + title.baseline(0),
+                    Align::Start,
+                    self.theme.muted,
+                );
+            }
             top += title.height() + 6.0;
         }
-        if !self.unit.is_empty() {
+        if self.unit_in_head() && self.unit_beside(width).is_none() {
             self.words(
                 drawing,
                 &self.unit,
@@ -318,8 +363,23 @@ impl Chart {
         let left = self.side();
         let n = self.labels.len();
         let slot = (width - left) / n as f32;
-        let under = self.under(slot);
-        if self.crowded(width) {
+        // A line can name every second or third point and still be read; bars cannot.
+        let every = if self.shown == Shown::Line && self.crowded(width) {
+            let widest = self
+                .labels
+                .iter()
+                .map(|l| crate::fonts::width(l, SMALL, 400))
+                .fold(0.0, f32::max);
+            (((widest + 8.0) / slot).ceil() as usize).max(1)
+        } else {
+            1
+        };
+        let under = if every > 1 {
+            self.under(slot * every as f32)
+        } else {
+            self.under(slot)
+        };
+        if self.crowded(width * every as f32) {
             findings.push(Finding::new(
                 &self.id,
                 "its labels do not fit under the chart; use direction=\"right\", shorter labels or \
@@ -350,7 +410,7 @@ impl Chart {
                 self.theme.muted,
             );
         }
-        for (i, words) in under.iter().enumerate() {
+        for (i, words) in under.iter().enumerate().step_by(every) {
             block(
                 &mut drawing.scene,
                 words,
@@ -404,18 +464,24 @@ impl Chart {
             return;
         }
         let count = self.series.len() as f32;
-        let bar = (slot * 0.72 / count).clamp(1.5, 56.0);
-        // A number is written over its bar only where it cannot run into the next one.
-        let room = if self.series.len() == 1 {
-            slot
-        } else {
-            bar + 2.0
-        };
-        let fits = self.series.iter().all(|s| {
-            s.values
-                .iter()
-                .all(|v| crate::fonts::width(&short(*v), SMALL, 400) <= room - 2.0)
-        });
+        let bar = (slot * 0.76 / count).clamp(1.5, 56.0);
+        // Numbers are written over the bars only where none would run into its neighbour: side by
+        // side they need to be clear of each other, or at clearly different heights.
+        let mut written: Vec<(f32, f32, f32)> = Vec::new();
+        for i in 0..n {
+            let start = left + slot * (i as f32 + 0.5) - bar * count / 2.0;
+            for (k, s) in self.series.iter().enumerate() {
+                if let Some(v) = s.values.get(i) {
+                    let w = crate::fonts::width(&short(*v), SMALL, 400);
+                    written.push((start + bar * (k as f32 + 0.5), y(*v), w));
+                }
+            }
+        }
+        let fits = written.iter().all(|(_, _, w)| *w <= slot - 2.0)
+            && written.windows(2).all(|p| {
+                let (a, b) = (p[0], p[1]);
+                (b.0 - a.0) >= (a.2 + b.2) / 2.0 + 2.0 || (a.1 - b.1).abs() >= SMALL + 2.0
+            });
         for i in 0..n {
             let start = left + slot * (i as f32 + 0.5) - bar * count / 2.0;
             for (k, s) in self.series.iter().enumerate() {
@@ -562,14 +628,28 @@ impl Chart {
         let (beside, _) = self.donut_shape(width);
         let ring = width.min(180.0);
         let color = |i: usize| {
-            let c = self.theme.series(i);
+            let c = fill(self.theme.series(i), &self.theme);
             if i >= 6 {
                 c.alpha(0.55).over(self.theme.bg)
             } else {
                 c
             }
         };
-        let key = width.min(320.0);
+        let figures: Vec<String> = values
+            .iter()
+            .map(|v| {
+                let share = if total > 0.0 { v / total * 100.0 } else { 0.0 };
+                format!("{} · {share:.0}%", full(*v))
+            })
+            .collect();
+        // The key is only as wide as its words, so a name and its number stay together.
+        let widest = |texts: &[String]| {
+            texts
+                .iter()
+                .map(|t| crate::fonts::width(t, SMALL, 400))
+                .fold(0.0, f32::max)
+        };
+        let key = (16.0 + widest(&self.labels) + 28.0 + widest(&figures)).min(width.min(320.0));
         let (cx, cy) = (
             if beside { ring / 2.0 } else { width / 2.0 },
             top + ring / 2.0,
@@ -604,9 +684,20 @@ impl Chart {
             done += share;
         }
         let sum = short(total);
+        let unit = !self.unit.is_empty() && !self.unit_in_head();
+        if unit {
+            self.words(
+                drawing,
+                &self.unit,
+                cx,
+                cy + 19.0,
+                Align::Center,
+                self.theme.muted,
+            );
+        }
         drawing.scene.text(Shape::Text {
             x: cx,
-            y: cy + 7.0,
+            y: cy + if unit { 1.0 } else { 7.0 },
             text: sum,
             size: 20.0,
             weight: 700,
@@ -619,12 +710,10 @@ impl Chart {
         } else {
             ((width - key) / 2.0, top + ring + 14.0)
         };
-        let end = width.min(kx + 320.0);
+        let end = width.min(kx + key);
         let mut cut = false;
-        for (i, v) in values.iter().enumerate() {
-            let share = if total > 0.0 { v / total * 100.0 } else { 0.0 };
-            let figure = format!("{} · {share:.0}%", full(*v));
-            let room = end - kx - 16.0 - crate::fonts::width(&figure, SMALL, 400) - 10.0;
+        for (i, figure) in figures.iter().enumerate() {
+            let room = end - kx - 16.0 - crate::fonts::width(figure, SMALL, 400) - 10.0;
             let name = wrap(self.label_of(i), SMALL, 400, room.max(24.0), Some(1));
             cut |= name.cut;
             drawing.scene.shapes.push(Shape::Rect(
@@ -646,7 +735,7 @@ impl Chart {
             );
             self.words(
                 drawing,
-                &figure,
+                figure,
                 end,
                 ky + 14.0,
                 Align::End,
@@ -774,10 +863,12 @@ pub(crate) fn chart(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) ->
                     .attr("name")
                     .map_or_else(|| format!("Series {}", i + 1), str::to_string),
                 values,
-                color: s
-                    .attr("tone")
-                    .and_then(|t| theme.color(t))
-                    .unwrap_or_else(|| theme.series(i)),
+                color: fill(
+                    s.attr("tone")
+                        .and_then(|t| theme.color(t))
+                        .unwrap_or_else(|| theme.series(i)),
+                    theme,
+                ),
             }
         })
         .collect();

@@ -6,14 +6,16 @@ use crate::Finding;
 use crate::layout::text::{Wrapped, wrap};
 use crate::model::{Element, Kind};
 use crate::paint::{Align, Rect, Shape, Style};
-use crate::theme::Theme;
+use crate::theme::{Rgba, Theme};
 
 const MARGIN: f32 = 12.0;
-const TEXT: f32 = 13.0;
+const TEXT: f32 = 14.0;
 const TITLE: (f32, u16) = (16.0, 600);
 /// The widest a message's words may be before they wrap.
 const WORDS: f32 = 200.0;
 const LOOP: f32 = 28.0;
+/// The radius of the numbered dot each message starts from.
+const DOT: f32 = 9.0;
 const MAX_ACTORS: usize = 12;
 const MAX_MESSAGES: usize = 80;
 
@@ -27,13 +29,17 @@ struct Message<'a> {
 
 fn head(drawing: &mut Drawing, (x, y): (f32, f32), dir: f32, style: &Style) {
     let back = x - dir * 7.0;
+    let color = style.stroke.map(|(c, _)| c);
     drawing.scene.shapes.push(Shape::Path(
         format!(
-            "M {back:.1} {:.1} L {x:.1} {y:.1} L {back:.1} {:.1}",
-            y - 4.5,
-            y + 4.5
+            "M {back:.1} {:.1} L {x:.1} {y:.1} L {back:.1} {:.1} Z",
+            y - 5.0,
+            y + 5.0
         ),
-        style.clone(),
+        Style {
+            fill: color,
+            ..style.clone()
+        },
     ));
 }
 
@@ -63,6 +69,38 @@ fn named_by_messages(el: &Element) -> Vec<Element> {
             line: el.line,
         })
         .collect()
+}
+
+/// The step's number, in its sender's colour, where the message leaves.
+fn step(drawing: &mut Drawing, (x, y): (f32, f32), number: usize, color: Rgba) {
+    let ink = if color.contrast(Rgba::rgb(0xffffff)) >= color.contrast(Rgba::rgb(0x111827)) {
+        Rgba::rgb(0xffffff)
+    } else {
+        Rgba::rgb(0x111827)
+    };
+    let dot = Rect {
+        x: x - DOT,
+        y: y - DOT,
+        w: DOT * 2.0,
+        h: DOT * 2.0,
+    };
+    drawing.scene.shapes.push(Shape::Ellipse(
+        dot,
+        Style {
+            fill: Some(color),
+            ..Default::default()
+        },
+    ));
+    drawing.scene.text(Shape::Text {
+        x,
+        y: y + 4.0,
+        text: number.to_string(),
+        size: 12.0,
+        weight: 700,
+        color: ink,
+        anchor: Align::Center,
+        strike: false,
+    });
 }
 
 pub(crate) fn sequence(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) -> Drawing {
@@ -133,7 +171,7 @@ pub(crate) fn sequence(el: &Element, theme: &Theme, findings: &mut Vec<Finding>)
                 &m.words("label"),
                 TEXT,
                 400,
-                if actors.len() > 3 { WORDS * 0.7 } else { WORDS },
+                if actors.len() > 3 { WORDS * 0.6 } else { WORDS },
                 None,
             ),
             dashed: m.flag("dashed"),
@@ -204,17 +242,18 @@ pub(crate) fn sequence(el: &Element, theme: &Theme, findings: &mut Vec<Finding>)
             Align::Start,
         );
     }
-    for x in &xs {
+    // Each actor has a colour, and their line and the steps they take carry it.
+    for (i, x) in xs.iter().enumerate() {
         drawing.scene.shapes.push(Shape::Path(
             format!("M {x:.1} {:.1} V {:.1}", top + tall, height - MARGIN),
             Style {
-                stroke: Some((theme.border, 1.5)),
-                dashed: true,
+                stroke: Some((theme.series(i).alpha(0.3).over(theme.bg), 2.0)),
                 ..Default::default()
             },
         ));
     }
-    for ((actor, name, made), x) in actors.iter().zip(&xs) {
+    for (i, ((actor, name, made), x)) in actors.iter().zip(&xs).enumerate() {
+        let (tint, ink) = theme.tinted(theme.series(i), 0.12);
         let r = Rect {
             x: x - made.w / 2.0,
             y: top,
@@ -224,21 +263,22 @@ pub(crate) fn sequence(el: &Element, theme: &Theme, findings: &mut Vec<Finding>)
         drawing.scene.shapes.push(Shape::Rect(
             r,
             Style {
-                fill: Some(theme.surface),
-                stroke: Some((theme.border, 1.0)),
+                fill: Some(tint),
+                stroke: Some((theme.series(i), 1.5)),
                 radius: 8.0,
                 ..Default::default()
             },
         ));
-        made.draw(&mut drawing.scene, r, theme.text);
+        made.draw(&mut drawing.scene, r, ink);
         placed(&mut drawing.scene, actor, 1, r, name);
     }
 
     let mut y = top + tall + 6.0;
-    for m in &messages {
+    for (n, m) in messages.iter().enumerate() {
         let own = m.from == m.to;
+        let sender = theme.series(m.from);
         let style = Style {
-            stroke: Some((if m.dashed { theme.muted } else { theme.text }, 1.4)),
+            stroke: Some((sender, 1.8)),
             dashed: m.dashed,
             ..Default::default()
         };
@@ -302,6 +342,12 @@ pub(crate) fn sequence(el: &Element, theme: &Theme, findings: &mut Vec<Finding>)
             head(&mut drawing, (tip, line), dir, &solid);
             line
         };
+        step(
+            &mut drawing,
+            (x1, if own { line - 2.0 } else { line }),
+            n + 1,
+            sender,
+        );
         let span = Rect {
             x: x1.min(x2),
             y,

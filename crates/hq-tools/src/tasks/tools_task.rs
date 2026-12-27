@@ -726,7 +726,7 @@ impl HqTool for TaskUpdateTool {
                     );
                 }
                 let actor = hints.resolve(c, &settings, Some(&previous.id))?;
-                super::tools_lease::check_lease_lock(c, &settings, &scope_args, &previous, &actor.name)?;
+                super::tools_lease::check_lease_lock(c, &settings, &scope_args, &previous, &actor)?;
                 // With peer review on, an outside agent that worked a task does not finish it: a
                 // different principal does, with task_verify.
                 let mut peer_review = false;
