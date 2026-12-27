@@ -762,6 +762,10 @@ impl Lanes {
             Some("an ekyuma run cannot scroll to an element: ask without reference")
         } else if !ours && matches!(op.as_str(), "problems" | "usage") {
             Some("only an ekyuma run answers `problems` and `usage`: a chromium run has `log`")
+        } else if !ours && (clean.get("find").is_some() || clean.get("from").is_some()) {
+            Some("only an ekyuma run searches a page or reads it in parts: leave out find and from")
+        } else if !ours && clean.get("accept_dialogs").is_some() {
+            Some("only an ekyuma run answers yes to pop-ups: leave out accept_dialogs")
         } else if !ours && op == "network" && clean["network"] == json!("lossy") {
             Some("a lossy link needs the ekyuma engine")
         } else {
