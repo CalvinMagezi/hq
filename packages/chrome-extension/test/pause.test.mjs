@@ -127,6 +127,20 @@ test("a host expecting another version reloads the extension once", async () => 
   assert.equal(reloads.count, 1);
 });
 
+test("a profile the owner names is told to the host under that name", async () => {
+  const { sent, popup } = boot();
+  await settle();
+  const hellos = () => sent.filter((m) => m.type === "hello");
+  const made = hellos()[0].profile_label;
+  const state = await popup({ hq_popup: "rename", label: "  Work\n" });
+  assert.equal(state.profile_label, "Work");
+  await settle();
+  assert.equal(hellos().at(-1).profile_label, "Work");
+  assert.equal(hellos().at(-1).profile_id, hellos()[0].profile_id);
+  // Cleared, it goes back to the made-up name.
+  assert.equal((await popup({ hq_popup: "rename", label: "" })).profile_label, made);
+});
+
 test("the icon shows not connected when the host drops the port", async () => {
   const { ports, icons } = boot();
   await settle();

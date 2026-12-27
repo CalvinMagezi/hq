@@ -790,11 +790,12 @@ pub(crate) async fn start_driver_turn_if(
     if !still_wanted() {
         return DriverStart::Refused;
     }
-    // A thread a read-only ask owns never gets a full-power reply the owner did not type. When the
-    // lookup itself fails the answer is also no: a retry loop on a broken database helps nobody.
+    // A thread a read-only ask owns never gets a full-power reply the owner did not type. The
+    // owner's own chats are never such a thread, whoever asked into them. When the lookup itself
+    // fails the answer is also no: a retry loop on a broken database helps nobody.
     let read_only_ask = state
         .db
-        .with_conn(|c| hq_db::ask_requests::thread_has_ask(c, thread_id, None, Some("read_only")))
+        .with_conn(|c| hq_db::ask_requests::thread_is_read_only_asks(c, thread_id))
         .unwrap_or_else(|e| {
             tracing::warn!(thread_id, "could not check whether a read-only ask owns the chat, refusing the driver turn: {e}");
             true
