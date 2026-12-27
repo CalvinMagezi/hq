@@ -99,8 +99,8 @@ to the file's hash: if it changes, nothing is sent. Every call that acts is writ
 whom it reached and which files went (`sent_log`), and a card for a send that already went out in the last
 seven days says so ("Already done: ..."). That line is a warning, not a block: the owner decides.
 
-A save that names a file follows the same rule as any save, so an upload to the owner's own mail or drive
-runs without a card. What reaches another person still asks.
+A call that names a file always asks first, also a save that would otherwise run without a card, such as
+an upload to the owner's own mail or drive. A file from the vault leaves HQ only on a yes.
 
 The card says what happens in words ("HQ wants to send an email in Zoho") with the call's own facts under
 it, and the exact call under Details. An app connected from outside is held to the level the

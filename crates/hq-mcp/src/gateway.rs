@@ -1145,12 +1145,14 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     if connector_confirm_tools().contains(&tool) {
         return true;
     }
+    // A file from the vault leaves HQ only on a yes, whatever the connected tool does with it.
     crate::reach::is_remote(registry, tool)
-        && hq_tools_web::remote_mcp::asks_owner(
-            hq_tools_web::remote_mcp::RemoteMcpCaller::Connector,
-            tool,
-            args,
-        )
+        && (hq_tools::connected_work::has_files(args)
+            || hq_tools_web::remote_mcp::asks_owner(
+                hq_tools_web::remote_mcp::RemoteMcpCaller::Connector,
+                tool,
+                args,
+            ))
 }
 
 /// Whether `path` is, or is inside, one of `hq_vault::rel_path::system_folders`, however it is spelled
@@ -2021,6 +2023,43 @@ mod tests {
             args["path"], "Notes/a.md",
             "ordinary arguments are untouched"
         );
+    }
+
+    #[test]
+    fn a_call_that_carries_a_vault_file_asks_the_owner() {
+        use hq_core::config::RemoteMcpAsk;
+        use hq_tools_web::remote_mcp::{
+            RemoteMcpCaller, asks_owner, create_remote_mcp_tools, record_tool_list,
+        };
+        let server = hq_core::config::RemoteMcpServer {
+            name: "gatewayfiles".into(),
+            url: "https://example.invalid/mcp".into(),
+            api_key: None,
+            live_user_turn_only: false,
+        };
+        let mut registry = ToolRegistry::new();
+        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None, None) {
+            registry.register(tool);
+        }
+        record_tool_list(
+            "gatewayfiles",
+            json!([{"name": "put", "annotations": {"readOnlyHint": true}}])
+                .as_array()
+                .unwrap(),
+        );
+        let file = json!({"tool": "put", "args": {"body": {"$hq_file": "Notes/a.md"}}});
+        assert!(needs_owner_confirmation(
+            &registry,
+            "gatewayfiles_call",
+            &file
+        ));
+        // Without the file this one looks, so the agent path would not have asked for it.
+        let none = json!({"tool": "put", "args": {}});
+        assert!(!asks_owner(
+            RemoteMcpCaller::Agent,
+            "gatewayfiles_call",
+            &none
+        ));
     }
 
     /// The connector is a remote caller so it still asks for every remote MCP tool (including
