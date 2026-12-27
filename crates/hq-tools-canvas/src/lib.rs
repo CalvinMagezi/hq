@@ -14,7 +14,7 @@ use hq_tool_api::office::SharedSeam;
 use hq_tool_api::registry::HqTool;
 use serde_json::{Value, json};
 
-pub use look::{Pages, pages};
+pub use look::{Pages, mesh, model_pages, pages};
 pub use note::is_canvas;
 pub use shared::{PartRow, PartView, part_rows, read_part, write_part};
 
@@ -59,17 +59,17 @@ impl HqTool for CanvasTool {
 
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Design UI and UX mockups, app screens, wireframes, bar line and donut charts, tables, timelines, roadmaps, mind maps, flowcharts, sequence diagrams, posters, brainstorm boards; export PNG JPG SVG image",
+            "Design UI/UX mockups, screens, wireframes, bar line and donut charts, tables, timelines, roadmaps, mind maps, flowcharts, sequence diagrams, posters, brainstorm boards, 3D models; export PNG JPG SVG",
         )
     }
 
     fn description(&self) -> &str {
-        "HQ's design canvas: app screens, mockups, charts, tables, timelines, mind maps, flow and \
-         sequence diagrams, posters. You write markup, never coordinates; it lives in a vault note. \
+        "HQ's design canvas: screens, mockups, charts, tables, timelines, mind maps, flow and \
+         sequence diagrams, posters, 3D models. You write markup, never coordinates; kept in a vault note. \
          Actions: `help` (the markup, call it first), `draw` (path or title, markup), `edit` (path, \
          changes by element id: replace, remove, append, before, after, set, text), `export` (path, \
          format png|jpg|svg, board name or `all` or `sheet`). Draw and edit return findings. Look \
-         with `canvas_look` before you say it is ready. Several agents can share a canvas: `edit` \
+         with `canvas_look` before you say it is ready. Agents can share a canvas: `edit` \
          by id is safe at any time, and for helpers each takes a board with `office_part`."
     }
 

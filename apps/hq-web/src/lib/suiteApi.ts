@@ -182,12 +182,17 @@ export interface NotePagesInfo {
   pages: number
   shown: number
   warnings: string[]
+  /** The pages, counted from 1, that hold a 3D model. */
+  models?: number[]
 }
 
 export const fetchNotePages = (path: string) => hqJson<NotePagesInfo>(`/api/suite/pages?path=${encodeURIComponent(path)}`)
 
 /** The address of one page's picture, counted from 1. */
 export const notePageUrl = (path: string, n: number) => `/api/suite/page?path=${encodeURIComponent(path)}&n=${n}`
+
+/** The triangles of the 3D model on one page. */
+export const modelMeshUrl = (path: string, n: number) => `/api/suite/mesh?path=${encodeURIComponent(path)}&n=${n}`
 
 /** The `suite_kind` a note's front matter names, or null. Cheap: it reads the front matter only. */
 export function suiteKindOf(text: string): string | null {

@@ -66,6 +66,8 @@ kinds! {
     Sequence => "sequence",
     Actor => "actor",
     Message => "message",
+    Model => "model",
+    Part => "part",
 }
 
 impl Kind {

@@ -60,6 +60,11 @@ fn own_attributes(kind: Kind) -> &'static [&'static str] {
         Sequence => &["name", "title"],
         Actor => &["label"],
         Message => &["from", "to", "label", "dashed"],
+        Model => &["name", "views", "units"],
+        Part => &[
+            "shape", "w", "h", "d", "dia", "top", "wall", "tube", "points", "side", "align",
+            "inset", "gap", "offset", "turn", "mirror", "repeat", "ring", "axis", "color",
+        ],
         Stack | Circle | Divider | Spacer | Tabbar => &[],
     }
 }
@@ -68,7 +73,10 @@ fn own_attributes(kind: Kind) -> &'static [&'static str] {
 fn allowed_children(kind: Kind) -> Option<&'static [Kind]> {
     use Kind::*;
     match kind {
-        Canvas => Some(&[Board, Mindmap, Flow, Chart, Table, Timeline, Sequence]),
+        Canvas => Some(&[
+            Board, Mindmap, Flow, Chart, Table, Timeline, Sequence, Model,
+        ]),
+        Model | Part => Some(&[Part]),
         Chart => Some(&[Series]),
         Table => Some(&[Tr]),
         Timeline => Some(&[Event]),
@@ -286,23 +294,36 @@ impl Builder {
             let typed = takes_words(kind) || matches!(kind, Kind::Input | Kind::Nav | Kind::Stat);
             let size_preset = kind == Kind::Board && matches!(name, "size");
             let known = own_attributes(kind).contains(&name)
-                || (kind != Kind::Canvas && COMMON.contains(&name))
+                || (!matches!(kind, Kind::Canvas | Kind::Model | Kind::Part)
+                    && COMMON.contains(&name))
+                || (matches!(kind, Kind::Model | Kind::Part) && name == "id")
                 || (typed && TYPE.contains(&name))
                 || size_preset
                 || (kind == Kind::Circle && name == "size")
                 || (matches!(kind, Kind::Icon | Kind::Avatar) && name == "size")
                 || (kind == Kind::Button && name == "size");
             if !known {
+                let shared: &[&str] = match kind {
+                    Kind::Model | Kind::Part => &["id"],
+                    _ => COMMON,
+                };
+                // Never offer the word that was just refused, which TYPE holds for elements without text.
                 let all = own_attributes(kind)
                     .iter()
-                    .chain(COMMON)
+                    .chain(shared)
                     .chain(TYPE)
-                    .copied();
+                    .copied()
+                    .filter(|known| *known != name);
                 let hint = match suggest(name, all) {
                     Some(s) => format!(" Did you mean `{s}`?"),
                     None if !own_attributes(kind).is_empty() => {
+                        let also = if matches!(kind, Kind::Model | Kind::Part) {
+                            "id"
+                        } else {
+                            "the common ones"
+                        };
                         format!(
-                            " <{tag}> takes {} and the common ones.",
+                            " <{tag}> takes {} and {also}.",
                             own_attributes(kind).join(", ")
                         )
                     }
@@ -409,6 +430,28 @@ impl Builder {
     }
 }
 
+/// A model whose parts cannot be built is refused here, with the line, like any other mistake.
+/// The triangles of all models are counted together, so a canvas cannot use up a phone.
+fn check_models(el: &Element, total: &mut usize) -> Result<(), CanvasError> {
+    if el.kind == Kind::Model {
+        let solid = crate::solid::build(el)?;
+        *total += solid
+            .pieces
+            .iter()
+            .map(|p| p.triangles.len())
+            .sum::<usize>();
+        if *total > crate::solid::MAX_TRIANGLES {
+            return Err(CanvasError::Limit(
+                "the 3D models are too detailed together; split them into two notes".into(),
+            ));
+        }
+        return Ok(());
+    }
+    el.children
+        .iter()
+        .try_for_each(|child| check_models(child, total))
+}
+
 /// Elements that only make sense inside one parent.
 fn only_inside(child: &Element, parent: Kind) -> Result<(), CanvasError> {
     let needs = match child.kind {
@@ -420,6 +463,7 @@ fn only_inside(child: &Element, parent: Kind) -> Result<(), CanvasError> {
         Kind::Event => Some(Kind::Timeline),
         Kind::Actor | Kind::Message => Some(Kind::Sequence),
         Kind::Board | Kind::Canvas => Some(Kind::Canvas),
+        Kind::Part if parent != Kind::Model && parent != Kind::Part => Some(Kind::Model),
         _ => None,
     };
     match needs {
@@ -497,7 +541,8 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
         | Kind::Chart
         | Kind::Table
         | Kind::Timeline
-        | Kind::Sequence => Element {
+        | Kind::Sequence
+        | Kind::Model => Element {
             kind: Kind::Canvas,
             id: String::new(),
             named: false,
@@ -511,8 +556,8 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
             return Err(err(
                 built.line,
                 format!(
-                    "a canvas starts with <canvas>, <board> or a diagram such as <flow> or \
-                     <chart>, not <{}>",
+                    "a canvas starts with <canvas>, <board>, <model> or a diagram such as \
+                     <flow> or <chart>, not <{}>",
                     other.name()
                 ),
             ));
@@ -525,6 +570,7 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
         ));
     }
     b.number(&mut root);
+    check_models(&root, &mut 0)?;
     Ok(Canvas { root })
 }
 

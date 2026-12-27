@@ -80,6 +80,23 @@ pub struct Pages {
     pub findings: Vec<String>,
 }
 
+/// The pages (counted from 1) of the canvas note `rel` that hold a 3D model.
+pub fn model_pages(vault: &Path, rel: &str) -> Result<Vec<usize>> {
+    let laid = lay(vault, rel)?;
+    let boards = laid.boards.iter().enumerate();
+    Ok(boards
+        .filter(|(_, b)| b.has_model())
+        .map(|(i, _)| i + 1)
+        .collect())
+}
+
+/// The triangles of the model on page `n` (see `hq_canvas::Board::mesh`), if it holds one.
+pub fn mesh(vault: &Path, rel: &str, n: usize) -> Result<Option<Vec<u8>>> {
+    let laid = lay(vault, rel)?;
+    let board = n.checked_sub(1).and_then(|i| laid.boards.get(i));
+    Ok(board.and_then(Board::mesh))
+}
+
 /// Up to `max` boards of the canvas note `rel`, drawn for the apps to show. The caller has
 /// already decided the path may be read.
 pub fn pages(vault: &Path, rel: &str, max: usize) -> Result<Pages> {
