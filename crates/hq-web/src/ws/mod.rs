@@ -69,7 +69,7 @@ use thread::{open_thread, thread_history, with_quote};
 
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
 pub(crate) use stream::{
-    report_after_restart as report_streams_after_restart, sweep as sweep_streams,
+    at_work, report_after_restart as report_streams_after_restart, sweep as sweep_streams,
 };
 #[cfg(test)]
 pub(crate) use talk::with_talk;

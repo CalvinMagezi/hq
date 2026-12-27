@@ -6,6 +6,7 @@ internal val ROUTE_LINKS: List<Pair<String, String>> = listOf(
     "hq://chat" to "/chat",
     "hq://chat/x-1" to "/chat/x-1",
     "hq://chat?compose=1" to "/chat?compose=1",
+    "hq://work" to "/work",
     "hq://topics" to "/topics",
     "hq://topics/x-1" to "/topics/x-1",
     "hq://notes" to "/notes",

@@ -1158,6 +1158,36 @@
     <string name="stream_from">From the job: %1$s</string>
     <string name="stream_head">A job beside the chat</string>
     <string name="stream_composer">Add to this job</string>
+    <string name="place_work">Work</string>
+    <plurals name="work_running">
+        <item quantity="one">%1$s running</item>
+        <item quantity="other">%1$s running</item>
+    </plurals>
+    <string name="work_nothing_running">Nothing running</string>
+    <plurals name="work_topics_new">
+        <item quantity="one">%1$s new answer</item>
+        <item quantity="other">%1$s new answers</item>
+    </plurals>
+    <plurals name="nav_work_running">
+        <item quantity="one">Work, %1$s running</item>
+        <item quantity="other">Work, %1$s running</item>
+    </plurals>
+    <string name="work_none_title">Nothing is running</string>
+    <string name="work_none_body">While HQ is busy, send another message in Chat and it starts a job of its own. You follow it here.</string>
+    <string name="work_working">Working</string>
+    <string name="work_on_helper">Waiting for a helper</string>
+    <string name="work_waiting">Waiting for you</string>
+    <string name="work_your_job">Your job</string>
+    <string name="work_helper_on">%1$s on %2$s</string>
+    <string name="work_helper_unnamed">%1$s helper</string>
+    <string name="work_who_since">%1$s, %2$s</string>
+    <string name="work_answer_inbox">Answer in Inbox</string>
+    <string name="work_topics_sub">Past talk, filed by HQ</string>
+    <string name="work_failed">HQ could not be asked what is running. Trying again.</string>
+    <string name="work_pick">Pick a job to see what it is doing.</string>
+    <string name="work_back">Back to Work</string>
+    <string name="work_now">Now</string>
+    <string name="work_answer_comes">The answer comes back to Chat.</string>
     <string name="chat_hq_reads_what_you">HQ reads what you add before it answers.</string>
     <string name="chat_add_to_this_chat">Add to this chat</string>
     <string name="chat_could_not_export">Couldn\'t export</string>
@@ -6042,10 +6072,6 @@
     <string name="topic_list_said_working">Looking through what was said</string>
     <string name="topic_list_said_failed">Couldn\'t look through what was said.</string>
     <string name="topic_list_said_partial">No message has all of those words. These have some of them.</string>
-    <plurals name="topic_list_tab_unread">
-        <item quantity="one">Topics, %1$s has a new answer</item>
-        <item quantity="other">Topics, %1$s have new answers</item>
-    </plurals>
     <string name="topic_card_in">In the topic %1$s</string>
     <string name="topic_notice_in">%1$s in %2$s</string>
     <string name="topic_list_pick">Pick a topic to read where it stands and carry on.</string>
@@ -6053,7 +6079,6 @@
     <string name="topic_list_failed">HQ did not answer, so your topics are not shown.</string>
     <string name="topic_list_working">HQ is working on</string>
     <string name="topic_list_new">New</string>
-    <string name="topic_list_tab_working">Topics, HQ is working on one</string>
     <string name="topic_list_open_settings">Open Settings</string>
     <string name="topic_chat_lead">Write below to carry on. HQ answers here, and the main chat stays free.</string>
     <string name="topic_chat_lead_new">Nothing said here yet. Write below to start. HQ answers here, and the main chat stays free.</string>

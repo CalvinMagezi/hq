@@ -310,6 +310,7 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/threads/{thread_id}/messages",
             get(threads_api::get_thread_messages_handler),
         )
+        .route("/api/work", get(work_api::list_handler))
         .route(
             "/api/topics/config",
             get(topics_api::config_handler).put(topics_api::set_config_handler),

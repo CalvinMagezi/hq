@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
@@ -81,6 +82,9 @@ import example.hq.spike.ui.theme.Motion
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
 
+/** Set while a running job opened from Work is on screen: its steps are shown in place of the reply being written. */
+val LocalJobNow = compositionLocalOf<(@Composable () -> Unit)?> { null }
+
 /** The Chat v2 board of the design: chat name row, the conversation or the empty start, and the composer. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -118,7 +122,7 @@ fun ChatScreen(
                 BackHandler(enabled = state.pressed == null && state.used == null && !state.addOpen && state.picker == null && state.page == null && state.note == null && !state.sessions.open && state.export == null, onBack = actions.onBackToMain)
                 StreamBar(job, actions.onBackToMain)
             } else if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.fillMaxWidth())
-            // A topic's own chat is on the Topics tab: its bar names it and leads back to the list.
+            // A topic's own chat is on the Topics screen: its bar names it and leads back to the list.
             val topicChat = state.topics.chat
             if (topicChat != null && state.topics.page == null) {
                 BackHandler(enabled = state.pressed == null && state.used == null && !state.addOpen && state.picker == null && state.page == null && state.note == null && !state.sessions.open && state.export == null, onBack = actions.onBackToMain)
@@ -354,6 +358,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
     // new, and [state] is new for every key typed: capturing it rebuilt every row on screen per letter.
     val failed = state.failed
     val live = state.live
+    val jobNow = LocalJobNow.current
     val helpers = state.sessions.sessions
     val foldingBusy = state.topics.away?.busy == true
     val topicIntro = state.topics.chat?.takeIf { !state.hasOlder }
@@ -372,7 +377,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
             // Messages waiting on the phone sit below a reply that is still being written: they go after it.
             items(waitingFirst, key = { it.id }, contentType = { Speaker.User }) { m -> PickableMessage(m.id, TopicPicks.pickable(m), foldPick, actions.topicEdits.onToggle) { MessageItem(m, ctx, actions, blocks) } }
             if (failed && live == null) item(key = "failed", contentType = "failed") { FailedCard(actions.onRetry) }
-            live?.let { item(key = "live", contentType = "live") { LiveReplyBubble(it, blocks) } }
+            if (jobNow != null) item(key = "job-now", contentType = "job-now") { jobNow() }
+            else live?.let { item(key = "live", contentType = "live") { LiveReplyBubble(it, blocks) } }
             if (starters.isNotEmpty()) item(key = "topic-starters", contentType = "topic-starters") { TopicStarterRow(starters, actions.onSay) }
             if (stillOpen.isNotEmpty()) item(key = "topic-open", contentType = "topic-open") { OpenWorkBeside(stillOpen, actions.onSay) }
             // A row is reused for a row of its own kind, so scrolling back through a long chat does not rebuild a reply as a day label.

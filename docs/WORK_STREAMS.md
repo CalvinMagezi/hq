@@ -2,7 +2,7 @@
 audience: owner
 order: 17
 summary: "Give HQ the next job while it is still on the last one: the job card, its own chat, and the answer."
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # Work streams
@@ -26,6 +26,17 @@ or changing what it is doing.
 
 There is no chat list and no switcher. The one long chat stays the place things are asked and
 answered.
+
+## Following what is running
+
+**Work**, on the bottom bar and the web sidebar, lists what is running now: the jobs beside the chat
+and the helpers at work, each with what it is doing and for how long. A job opens on its steps so
+far, with its box to add to it. A job that waits for an answer says so and leads to the Inbox,
+where it is answered. A finished job leaves the list: its answer is in the chat. Topics are one row
+under the list, filed by HQ as before.
+
+The list is `GET /api/work` (`hq-web/src/work_api.rs`). A helper is listed while it is working or
+blocked and was seen in the last ten minutes (`hq_db::running_work`).
 
 ## How it works
 
