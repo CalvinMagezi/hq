@@ -203,6 +203,27 @@ export function suiteKindOf(text: string): string | null {
 }
 
 /** Notes the pages view is offered for: the ones the suite made or opened as a deck, document or sheet. */
+const CANVAS_BLOCK = /^[ \t]*(```+|~~~+)[ \t]*canvas\b[^\n]*\n([\s\S]*?)^[ \t]*\1[`~]*[ \t]*\r?$\n?/gm
+
+/** The note without its canvas blocks, for a view that draws them as pictures. */
+export const withoutCanvasSource = (text: string): string => text.replace(CANVAS_BLOCK, '')
+
+/** The note with each canvas block replaced by the words on it, for a line or two of preview. */
+export const canvasSourceAsWords = (text: string): string => text.replace(CANVAS_BLOCK, (_all, _fence, markup: string) => `${canvasWords(markup)}\n`)
+
+/** What a reader would see of canvas markup: the text between tags and the names, labels and values written on them. */
+export function canvasWords(markup: string): string {
+  return markup
+    .replace(/<[^<>]*>?/g, (tag) => {
+      const said = [...tag.matchAll(/\s(?:name|title|label|value)="([^"]*)"/g)].map((m) => m[1])
+      return `\n${said.join(' ')}\n`
+    })
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join('\n')
+}
+
 export function hasPages(kind: string | null): boolean {
   return kind === 'doc' || kind === 'slides' || kind === 'sheet' || kind === 'dashboard' || kind === 'canvas'
 }

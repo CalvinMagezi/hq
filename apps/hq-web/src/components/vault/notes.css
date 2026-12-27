@@ -94,6 +94,13 @@
 .an-pages{display:flex;flex-direction:column;gap:8px;margin:0 16px 8px;align-items:flex-start}
 .an-pages-list{display:flex;flex-direction:column;gap:16px;width:100%;max-width:960px}
 .an-page{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:var(--radius-md);background:#fff}
+.an-boards>.a-skel{width:100%;max-width:360px;height:240px}
+.an-boards .an-pages-list{flex-direction:row;flex-wrap:wrap;align-items:flex-start;max-width:none}
+.an-boards .an-pages-list>*{max-width:100%}
+.an-boards .an-pages-list>.a-skel{width:min(280px,100%);height:360px}
+.an-boards .an-page{width:auto;max-width:100%}
+@media (min-width:768px){.an-boards .an-page{max-height:min(75dvh,720px)}}
+.an-boards .an-model-page{flex:1 0 100%}
 .an-model{display:block;width:100%;max-width:480px;aspect-ratio:1;touch-action:none;cursor:grab;outline-offset:2px}
 
 /* Vault navigation: the location bar, the folder tree and the shell around them (VaultNav.tsx). */
