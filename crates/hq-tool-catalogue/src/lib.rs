@@ -19,9 +19,11 @@ mod explain;
 mod groups;
 mod keeper;
 mod services;
+mod watch_apps;
 
 pub use chat::run_origin;
 pub use services::{ChatTurn, FileState, SecretIntake, Surface, ToolServices};
+pub use watch_apps::watch_apps;
 
 use hq_tool_api::registry::HqTool;
 

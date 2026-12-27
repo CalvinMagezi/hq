@@ -25,6 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
+import example.hq.spike.data.Watched
 import example.hq.spike.data.WorkItem
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.NotAnsweringLine
@@ -62,7 +66,7 @@ import kotlinx.coroutines.delay
  * answer not yet looked at.
  */
 @Composable
-fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, onTopics: () -> Unit, newAnswers: Int = 0, onRetry: () -> Unit = {}) {
+fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, onTopics: () -> Unit, newAnswers: Int = 0, onRetry: () -> Unit = {}, onStop: (Watched) -> Unit = {}) {
     val context = LocalContext.current
     val w = remember(context) { Words.of(context) }
     // The rows say how long each thing has run, which moves on while the list itself stays the same.
@@ -73,7 +77,7 @@ fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, 
         if (state.failed) NotAnsweringLine(stringResource(R.string.work_failed), onRetry)
         if (!state.loaded) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { if (!state.failed) SkeletonCards() }
-        } else if (state.items.isEmpty()) {
+        } else if (state.items.isEmpty() && state.watched.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.work_none_title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
                 Text(stringResource(R.string.work_none_body), Modifier.padding(top = 8.dp), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center)
@@ -81,6 +85,13 @@ fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, 
         } else {
             LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.items, key = { (if (it.job) "job:" else "helper:") + it.id }) { item -> WorkRow(w, item, now, onOpen, onAnswer) }
+                if (state.watched.isNotEmpty()) item(key = "watching") {
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        Text(stringResource(R.string.work_watching), style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
+                        if (state.stopFailed) Text(stringResource(R.string.work_watch_stop_failed), style = HqType.Caption, color = Mts.Amber)
+                    }
+                }
+                items(state.watched, key = { "watched:${it.source}:${it.id}" }) { item -> WatchedRow(item, onStop) }
             }
         }
         TopicsDoor(newAnswers, onTopics)
@@ -115,6 +126,53 @@ private fun WorkRow(w: Words, item: WorkItem, now: LocalDateTime, onOpen: (WorkI
     }
 }
 
+/** One watch or routine: what it waits for, how often it looks, and the way to end it (two taps, so a stray one does not). */
+@Composable
+private fun WatchedRow(item: Watched, onStop: (Watched) -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    var sure by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(sure) { if (sure) { delay(SURE_FOR_MS); sure = false } }
+    Column(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape)
+            .padding(start = 16.dp, end = 8.dp, top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(item.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val about = when {
+            item.about.isEmpty() -> ""
+            item.source == "watch" -> stringResource(R.string.work_watch_until_found, item.about)
+            item.source == "routine" -> stringResource(R.string.work_watch_runs, item.about)
+            else -> item.about
+        }
+        if (about.isNotEmpty()) Text(about, style = HqType.BodySm, color = Mts.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (item.problem.isNotEmpty()) Text(item.problem, style = HqType.Caption, color = Mts.Amber, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        val whenever = listOfNotNull(
+            when {
+                item.everyMinutes >= 120 -> stringResource(R.string.work_watch_every_hour, ((item.everyMinutes + 30) / 60).toString())
+                item.everyMinutes > 0 -> stringResource(R.string.work_watch_every_min, item.everyMinutes.toString())
+                else -> null
+            },
+            if (item.last.isEmpty()) null else stringResource(if (item.pauses) R.string.work_watch_ran else R.string.work_watch_found, item.last),
+            if (item.until.isEmpty()) null else stringResource(R.string.work_watch_ends, item.until),
+        ).joinToString(" · ")
+        if (whenever.isNotEmpty()) Text(whenever, style = HqType.Caption, color = Mts.InkMuted)
+        val label = stringResource(
+            when {
+                sure && item.pauses -> R.string.work_watch_pause_sure
+                sure -> R.string.work_watch_stop_sure
+                item.pauses -> R.string.work_watch_pause
+                else -> R.string.work_watch_stop
+            },
+        )
+        Box(
+            Modifier.align(Alignment.End).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button) { if (sure) { sure = false; onStop(item) } else sure = true }.padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = HqType.BodySmBold, color = Mts.BrandBlue) }
+    }
+}
+
+private const val SURE_FOR_MS = 4_000L
 private const val AGE_EVERY_MS = 30_000L
 
 private fun utcNow(): LocalDateTime = LocalDateTime.now(ZoneOffset.UTC)

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use hq_core::watch::{PageRead, WatchWeb};
+use hq_core::watch::{PageRead, WatchApps, WatchWeb};
 use hq_db::watches::{self, Watch};
 
 use super::*;
@@ -48,7 +48,23 @@ impl WatchWeb for FakeWeb {
     }
 }
 
+/// A connected app that answers what the test put there.
+#[derive(Default)]
+struct FakeApps {
+    answer: Mutex<Value>,
+}
+
+impl WatchApps for FakeApps {
+    fn read(&self, server: &str, _: &str, _: &Value) -> Result<Value, String> {
+        match server {
+            "hq_zoho" => Ok(self.answer.lock().unwrap().clone()),
+            _ => Err(format!("no connected app is called `{server}`")),
+        }
+    }
+}
+
 struct Fixture {
+    apps: Arc<FakeApps>,
     db: Arc<Database>,
     vault: tempfile::TempDir,
     web: Arc<FakeWeb>,
@@ -60,7 +76,9 @@ fn fixture() -> Fixture {
     let db = Arc::new(Database::open_memory().unwrap());
     let vault = tempfile::tempdir().unwrap();
     let web = Arc::new(FakeWeb::default());
+    let apps = Arc::new(FakeApps::default());
     let senses = Arc::new(Senses {
+        apps: apps.clone(),
         web: web.clone(),
         vault: vault.path().to_path_buf(),
         resolve: Arc::new(|_| bail!("no computer is paired")),
@@ -71,6 +89,7 @@ fn fixture() -> Fixture {
         chat: None,
     };
     Fixture {
+        apps,
         db,
         vault,
         web,
@@ -386,6 +405,7 @@ async fn new_mail_fires_once_for_what_was_not_there_before() {
     let db = Arc::new(Database::open_memory().unwrap());
     let binary = path.clone();
     let senses = Arc::new(Senses {
+        apps: Arc::new(FakeApps::default()),
         web: Arc::new(FakeWeb::default()),
         vault: dir.path().to_path_buf(),
         resolve: Arc::new(move |_| Ok(Arc::new(ScriptedHost::new(binary.clone())) as _)),
@@ -421,6 +441,7 @@ async fn a_passwords_watch_speaks_once_of_a_file_that_newly_holds_one() {
     };
     let db = Arc::new(Database::open_memory().unwrap());
     let senses = Arc::new(Senses {
+        apps: Arc::new(FakeApps::default()),
         web: Arc::new(FakeWeb::default()),
         vault: dir.path().to_path_buf(),
         resolve: Arc::new(move |_| {
@@ -481,4 +502,108 @@ async fn a_passwords_watch_speaks_once_of_a_file_that_newly_holds_one() {
         .with_conn(|c| Ok(c.query_row("SELECT title || body FROM value_items", [], |r| r.get(0))?))
         .unwrap();
     assert!(said.contains("2 files with a new password"), "{said}");
+}
+
+/// A Zoho-shaped answer from a server that runs other tools.
+fn inbox(ids: &[&str]) -> Value {
+    let items: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({ "messageId": id, "subject": "Invoice", "folderId": "9" }))
+        .collect();
+    json!({ "status": "success", "headers": { "x": [{ "id": "changes" }] },
+            "data": { "status": { "code": 200 }, "data": items } })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_mail_in_a_connected_app_fires_once_and_says_no_mail_text() {
+    let f = fixture();
+    *f.apps.answer.lock().unwrap() = inbox(&["1", "2"]);
+    let made = f
+        .tool
+        .execute(json!({
+            "action": "create", "kind": "connected", "server": "hq_zoho",
+            "tool": "ZohoMCP_executeTool",
+            "input": "{\"body\": {\"tool_name\": \"ZohoMail_listEmails\"}}",
+            "title": "Zoho inbox", "repeat": true,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        made["waiting_for"],
+        "something new appears in Zoho (list emails)"
+    );
+    assert_eq!(made["checks_every_minutes"], 10);
+    let now = chrono::Utc::now().timestamp();
+
+    assert_eq!(sweep(&f.db, &f.senses, now + 700).unwrap().fired, 0);
+    *f.apps.answer.lock().unwrap() = inbox(&["3", "1", "2"]);
+    assert_eq!(sweep(&f.db, &f.senses, now + 1400).unwrap().fired, 1);
+    assert_eq!(sweep(&f.db, &f.senses, now + 2100).unwrap().fired, 0);
+
+    let w = watches::open(&f.db).unwrap().remove(0);
+    assert_eq!(w.fired_count, 1);
+    assert!(!w.state.contains("Invoice"), "only ids are kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connected_call_that_lists_nothing_or_is_refused_is_not_watched() {
+    let f = fixture();
+    for (answer, why) in [
+        (json!({ "text": "ok" }), "no list of items"),
+        (
+            json!({ "status": "failure", "data": { "message": "bad account" } }),
+            "refused the call",
+        ),
+    ] {
+        *f.apps.answer.lock().unwrap() = answer;
+        let err = f
+            .tool
+            .execute(json!({
+                "action": "create", "kind": "connected", "server": "hq_zoho",
+                "tool": "ZohoMail_listEmails",
+            }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains(why), "{err}");
+    }
+    assert!(watches::open(&f.db).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_running_list_holds_watches_and_routines_and_stops_each() {
+    let f = fixture();
+    f.web
+        .set("https://example.com/terms", "Term dates to follow");
+    f.tool
+        .execute(json!({ "action": "create", "kind": "page", "url": "https://example.com/terms" }))
+        .await
+        .unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let rule = crate::routines::schedule::Schedule::Every { minutes: 60 };
+    hq_db::routines::create(
+        &f.db,
+        &hq_db::routines::NewRoutine {
+            title: "Check the post",
+            prompt: "Say if anything came",
+            schedule: &rule.to_json(),
+            tz: "UTC",
+            notes_path: None,
+            expires_at: None,
+        },
+        now,
+    )
+    .unwrap();
+
+    let all = running::running(&f.db, now).unwrap();
+    let sources: Vec<_> = all.iter().map(|r| r.source).collect();
+    assert_eq!(sources, [running::WATCH, running::ROUTINE]);
+    assert_eq!(all[1].about, "every hour");
+    let listed = f.tool.execute(json!({ "action": "list" })).await.unwrap();
+    assert_eq!(listed["also_running"][0]["title"], "Check the post");
+
+    assert!(!running::stop(&f.db, running::WATCH, &all[1].id, now).unwrap());
+    for r in &all {
+        assert!(running::stop(&f.db, r.source, &r.id, now).unwrap());
+    }
+    assert!(running::running(&f.db, now).unwrap().is_empty());
 }

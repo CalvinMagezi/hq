@@ -56,3 +56,49 @@ data class WorkItem(
 }
 
 suspend fun HqClient.work(): List<WorkItem> = send(authed("/api/work").build()) { WorkItem.list(it) }
+
+/**
+ * One thing HQ is watching or running by itself (`GET /api/watching`): a watch, pull request checks, a routine or the
+ * timed watch of a Telegram or Discord chat.
+ */
+data class Watched(
+    /** `watch`, `pull_requests`, `routine` or `chat_watch`: which stop it takes. */
+    val source: String,
+    val id: String,
+    val title: String,
+    /** What it waits for, or when it runs. */
+    val about: String = "",
+    val everyMinutes: Int = 0,
+    val last: String = "",
+    val until: String = "",
+    /** Why it cannot be checked, or what it needs from the owner. */
+    val problem: String = "",
+) {
+    /** A routine is paused, so the chat can bring it back. */
+    val pauses get() = source == "routine"
+
+    companion object {
+        private val SOURCES = setOf("watch", "pull_requests", "routine", "chat_watch")
+
+        fun list(text: String): List<Watched> {
+            val items = JSONObject(text).getJSONArray("items")
+            return (0 until items.length()).mapNotNull { i ->
+                val o = items.getJSONObject(i)
+                val source = o.optString("source")
+                val id = o.optString("id")
+                if (id.isEmpty() || source !in SOURCES) return@mapNotNull null
+                Watched(
+                    source = source, id = id, title = o.optString("title"), about = o.optString("about"),
+                    everyMinutes = o.optInt("every_minutes"), last = o.optStringOrNull("last").orEmpty(),
+                    until = o.optStringOrNull("until").orEmpty(), problem = o.optStringOrNull("problem").orEmpty(),
+                )
+            }
+        }
+    }
+}
+
+suspend fun HqClient.watching(): List<Watched> = send(authed("/api/watching").build()) { Watched.list(it) }
+
+suspend fun HqClient.stopWatched(item: Watched) {
+    send(authed("/api/watching/${item.source}/${java.net.URLEncoder.encode(item.id, "UTF-8")}/stop").post(HqClient.EMPTY_JSON).build()) { }
+}
