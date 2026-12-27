@@ -381,13 +381,7 @@ fn my_names(args: &Value) -> Result<Vec<String>> {
         bail!("actor is required: pass the name you claim tasks under");
     }
     let lease = lease_actor(args, &named)?;
-    let mut names = vec![lease.clone()];
-    for prefix in ["pr_", "mcp:connector/", "mcp:tasks/"] {
-        if let Some(short) = lease.strip_prefix(prefix) {
-            names.push(short.to_string());
-        }
-    }
-    Ok(names)
+    Ok(t::name_forms(&lease))
 }
 
 fn text_list(args: &Value, key: &str) -> Vec<String> {

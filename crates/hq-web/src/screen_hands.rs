@@ -41,8 +41,10 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
     }
     matches!(
         parts[..],
-        // Cards and questions.
-        ["api", "notifications", "approve-low-risk"]
+        // Takes a task from the agent holding it.
+        ["api", "tasks", _, "free"]
+            // Cards and questions.
+            | ["api", "notifications", "approve-low-risk"]
             | ["api", "notifications", _, "action" | "answer"]
             | ["api", "asks", _, "answer"]
             | ["api", "topics", "cards", _]

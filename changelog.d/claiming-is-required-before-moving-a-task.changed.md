@@ -1,0 +1,1 @@
+An agent now has to claim a task before it can change the task's status: a call without the claim is refused and says how to claim. You are never asked. To go back to a warning, set `tasks.require_lease` to `warn` and restart.

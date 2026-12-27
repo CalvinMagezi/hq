@@ -2814,6 +2814,7 @@ export const en = {
   act_holder_last: "last checked in {ago}",
   act_holder_quiet_until: "quiet until {time}",
   act_holder_gone_quiet: "gone quiet",
+  act_free_task: "Free this task",
   act_session_unknown: "{id}: not a helper HQ knows",
   github_title: "GitHub",
   github_what_it_does: "HQ changes your repository on a branch, GitHub tests it, and you review and merge. Nothing runs on your own devices, a preview needs the repository to deploy previews, and HQ cannot change workflow files.",
