@@ -1,3 +1,4 @@
+import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, X } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -15,7 +16,7 @@ import { WaitingButtons } from '~/components/notifications/WaitingButtons'
 import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
 import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
-import { approvalsForThread, foldOthers, liveAndStubs, mustReadFirst, otherChatApprovals, runsSomething, splitSaid } from '~/lib/chatApprovals'
+import { approvalsForThread, liveAndStubs, mustReadFirst, runsSomething, splitSaid } from '~/lib/chatApprovals'
 import { executeNotificationAction, fetchNotificationsClient, type NotificationItem, type ThreadRefresh } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
@@ -30,8 +31,6 @@ import {
   type SandboxGrantProfile,
 } from '~/lib/sandboxGrantsApi'
 import { toastAlert } from '~/lib/toast'
-import { paneShowsRequests } from '~/lib/workPane'
-import { useWorkPane, usePane } from '~/store/workPaneStore'
 import { useHQStore } from '~/store/hqStore'
 import { useLiveRunning } from '~/store/threadStore'
 import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'
@@ -93,8 +92,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     queryKey: key,
     queryFn: async () => {
       const res = await fetchNotificationsClient({ state: 'all', limit: 100 })
-      // The same answer carries the counts, so the Needs you pill drops as soon as a card is answered here.
-      useHQStore.getState().setNotificationCounts(res.unread_count, res.pending_approvals_count, res.unread_updates_count)
+      // The same answer carries the counts, so the Inbox badge drops as soon as a card is answered here.
+      useHQStore.getState().setNotificationCounts(res.unread_count, res.pending_approvals_count, res.unread_updates_count, res.away_count)
       return res.notifications
     },
     enabled: !!threadId,
@@ -150,14 +149,10 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   for (const i of items) if (i.state === 'pending') seenPending.current.add(i.id)
   // An answer given here counts at once: the card is no longer live while the list catches up, so it cannot be tapped twice.
   const pending = items.filter((i) => i.state === 'pending' && !outcomes[i.id])
-  const otherPending = otherChatApprovals(list.data ?? []).filter((i) => !outcomes[i.id])
-  // One live Allow once per screen: while the pane shows Needs you the thread keeps only stubs, and otherwise only the oldest request is live.
-  const pane = usePane(threadId)
-  const paneOpen = paneShowsRequests(pane)
-  const { live, stubs: waitingStubs } = liveAndStubs(pending, paneOpen)
-  const others = foldOthers(otherPending, paneOpen, live.length > 0)
-  const showNeeds = () => threadId && useWorkPane.getState().showTab(threadId, 'needs')
-  const hasSandboxGrant = pending.some(isSandboxGrantNotification) || otherPending.some(isSandboxGrantNotification)
+  // One live Allow once per screen: the oldest request of this chat is live and the rest are one line each.
+  const { live, stubs: waitingStubs } = liveAndStubs(pending)
+  const navigate = useNavigate()
+  const hasSandboxGrant = pending.some(isSandboxGrantNotification)
   const grants = useQuery({
     queryKey: SANDBOX_GRANTS_QUERY_KEY,
     queryFn: () => listSandboxGrants(),
@@ -245,7 +240,6 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   if (
     !threadId ||
     (pending.length === 0 &&
-      otherPending.length === 0 &&
       resolved.length === 0 &&
       threadSecrets.length === 0 &&
       secretReceipts.length === 0 &&
@@ -310,36 +304,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
           />
         ))}
         {waitingStubs.map((item) => (
-          <Stub key={item.id} title={item.title} line={t('chat_stub_waiting')} onOpen={showNeeds} />
+          <Stub key={item.id} title={item.title} line={t('chat_stub_waiting')} onOpen={() => void navigate({ to: '/inbox/$id', params: { id: item.id } })} />
         ))}
-        {others.live && (
-          <>
-            <p className="text-xs a-muted px-1 pt-1" data-testid="chat-other-approvals-header">
-              {t('chat_approval_other_header')}
-            </p>
-            <ApprovalEntry
-              key={others.live.id}
-              item={others.live}
-              threadId={threadId}
-              canReview={false}
-              grants={grants.data?.grants}
-              starters={starters.data?.starters}
-              busy={busy === others.live.id}
-              error={errors[others.live.id] ?? null}
-              onAnswer={(a, opts) => others.live && void answer(others.live, a, opts)}
-              onDialogAnswered={onDialogAnswered}
-              onAskAnswered={onAskAnswered}
-              onReviewed={() => void client.invalidateQueries({ queryKey: key })}
-            />
-          </>
-        )}
-        {others.behind.length > 0 && (
-          <Stub
-            title={others.behind.length === 1 ? others.behind[0].title : t('approval_banner_more', { n: others.behind.length })}
-            line={t('chat_approval_other_header')}
-            onOpen={showNeeds}
-          />
-        )}
         {pending.length === 0 && waiting && answered === 0 && (
           <section className="a-card" aria-label={t('chat_approval_head')}>
             <p className="text-xs font-semibold">{t('chat_approval_head')}</p>
@@ -379,7 +345,6 @@ function Stub({ title, line, onOpen }: { title: string; line: string; onOpen: ()
 interface EntryProps {
   item: NotificationItem
   threadId: string
-  /** False for a card from no chat: this chat's replies are not what it read, so "I checked this" would clear the wrong thing. */
   canReview?: boolean
   grants?: SandboxGrant[]
   starters?: SandboxGrantProfile[]

@@ -47,7 +47,6 @@ import example.hq.spike.ui.inbox.InboxCard
 import example.hq.spike.ui.inbox.AllowedPage
 import example.hq.spike.ui.inbox.ChatNeeds
 import example.hq.spike.ui.inbox.needsOfChat
-import example.hq.spike.ui.inbox.otherNeedsOfChat
 import example.hq.spike.ui.inbox.resolvedOfChat
 import example.hq.spike.ui.inbox.InboxDetails
 import example.hq.spike.ui.inbox.InboxScreen
@@ -661,14 +660,12 @@ class ShellActivity : ComponentActivity() {
             // ponytail: a refresh slower than RESOLVED_SHOW_MS shows the card again until it lands; the server's 409 covers a second tap.
             val answeredIds = chatResolved.map { it.card.id }.toSet()
             val chatNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId, watchedSessions).filter { it.id !in answeredIds }
-            val otherNeeds = otherNeedsOfChat(inboxState.shownNeeds).filter { it.id !in answeredIds }
-            val hasChatNeeds = chatNeeds.isNotEmpty() || otherNeeds.isNotEmpty() ||
+            val hasChatNeeds = chatNeeds.isNotEmpty() ||
                 example.hq.spike.ui.secrets.secretsOfChat(inboxState.secrets, chatState.threadId).isNotEmpty() ||
                 example.hq.spike.ui.secrets.receiptsOfChat(inboxState.secretReceipts, chatState.threadId).isNotEmpty()
             // The one chat screen: the main chat on the Chat tab, a topic's own chat on the Topics tab.
             val chatPlace: @androidx.compose.runtime.Composable () -> Unit = {
-                ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved, otherCards = otherNeeds, threadId = chatState.threadId, through = chatState.newestRenderedId, streaming = chatState.running, onMarkReviewed = inbox::markThreadReviewed, onRefreshThread = chat::reloadOpen) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq,
-                    away = { example.hq.spike.ui.inbox.AwayCard(inboxState, inbox.actions, onSeeAll = { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Updates); requested = Place.Inbox }) },
+                ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved, threadId = chatState.threadId, through = chatState.newestRenderedId, streaming = chatState.running, onMarkReviewed = inbox::markThreadReviewed, onRefreshThread = chat::reloadOpen) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq,
                     onMarkReviewed = inbox::markThreadReviewed,
                     onRefreshThread = chat::reloadOpen)
             }
@@ -720,7 +717,7 @@ class ShellActivity : ComponentActivity() {
                             onNotNow = settings.actions.onUpdateNotNow,
                         )
                     },
-                    startAt = start, needs = if (badge > 0) badge else inboxState.badge,
+                    startAt = start, needs = if (badge > 0) badge else inboxState.badge, awayDot = inboxState.away.isNotEmpty(),
                     usage = usageLine,
                     // A tap on the usage line opens the sheet; with nothing read yet there is no sheet, so it goes to the page the line names.
                     onUsage = { target -> if (usageDetail != null) usageOpen = true else if (target == ChipTarget.Spending) openSpending() else openAiService() },
@@ -757,15 +754,14 @@ class ShellActivity : ComponentActivity() {
                     trayCovered = trayCovered,
                     overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState) { trayAt = null }; if (skipPermissionsUi.sheetOpen) example.hq.spike.ui.skippermissions.SkipPermissionsSheet(skipPermissionsUi, onTurnOn = skipPermissions::turnOn, onTurnOff = skipPermissions::turnOff, onClose = skipPermissions::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, entry = webEntry.takeIf { page == WebPage.Screen }, onClose = { web = null; webEntry = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
-                    // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
-                    if (place != Place.Inbox) currentPlace = place
-                    if (place != Place.Inbox) lastPlace = place
+                    currentPlace = place
+                    lastPlace = place
                     // A link, an alert or a message sent from a topic's page can open a topic's chat while the Chat tab is lit. The view model is asked, as the drawn state may be one frame old.
                     if (place == Place.Chat) LaunchedEffect(chatState.topics.chat?.id) { if (chat.state.value.topics.chat != null) requested = Place.Topics }
                     val chatShown = inChat(place)
                     // Which chat it is, so an answer in a topic counts as seen only when that topic is the one on screen.
                     val shownChat = if (!chatShown) null else chatState.threadId.takeIf { chatState.topics.chat != null } ?: example.hq.spike.update.AppVisibility.MAIN_CHAT
-                    if (place != Place.Inbox) LaunchedEffect(shownChat) { example.hq.spike.update.AppVisibility.shownChat = shownChat; if (chatShown) example.hq.spike.ui.chat.clearReplyNotice(this@ShellActivity) }
+                    LaunchedEffect(shownChat) { example.hq.spike.update.AppVisibility.shownChat = shownChat; if (chatShown) example.hq.spike.ui.chat.clearReplyNotice(this@ShellActivity) }
                     when (place) {
                         Place.Chat -> chatPlace()
                         // The list keeps its place and what was typed while a topic's chat is open, so Back returns to the same row.
@@ -777,7 +773,7 @@ class ShellActivity : ComponentActivity() {
                             )
                         }
                         Place.Notes -> NotesPlace(notesState)
-                        Place.Inbox -> InboxPlace(inboxState, chatState, tasksState)
+                        Place.Inbox -> InboxPlace(inboxState)
                         Place.Tasks -> TasksPlace(tasksState)
                         Place.Helpers -> HelpersScreen(helpersState, helpers.actions)
                     }
@@ -891,11 +887,9 @@ class ShellActivity : ComponentActivity() {
     }
 
     @androidx.compose.runtime.Composable
-    private fun InboxPlace(inboxState: InboxUi, chatState: ChatUiState, tasksState: TasksUi) {
+    private fun InboxPlace(inboxState: InboxUi) {
         val go = LocalGoTo.current
-        // The Tasks and Helpers panes open a task or show state in place; the doors lead to the whole screens, which stay as they were.
-        val doors = example.hq.spike.ui.inbox.WorkDoors(onTasks = { go(Place.Tasks) }, onHelpers = { go(Place.Helpers) })
-        // The sheet opens on Needs each time, not on the tab it was left on.
+        // The Inbox opens on its first screen each time, not on the history it was left in.
         example.hq.spike.ui.inbox.NeedsTabOnClose { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Needs) }
         InboxScreen(
             inboxState, inbox.actions, onTakeLook = { card -> openFromInbox(card, go) },
@@ -904,8 +898,6 @@ class ShellActivity : ComponentActivity() {
                 settings.actions.onOpen()
                 example.hq.spike.ui.settings.SettingsRoutes.stack("access")?.forEach(settings.actions.onPage)
             },
-            tasksPane = { example.hq.spike.ui.inbox.TasksPane(tasksState, tasks.actions.onOpen, doors, tasks.actions.onRefresh) },
-            helpersPane = { example.hq.spike.ui.inbox.HelpersPane(chatState.sessions, chat.actions, doors) },
         )
     }
 

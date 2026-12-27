@@ -3,7 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import { idbStateStorage } from '~/lib/offlineCache'
 
 import { compareTasksByActivity } from '~/components/tasks/hierarchy'
-import { isFleetHandled } from '~/lib/notificationsApi'
+import { isUnseenResult } from '~/lib/inboxSections'
 
 /** A list nothing has filled yet. The saved copy fills only these, so a list HQ already sent is told apart by reference. */
 const NOT_LOADED: never[] = []
@@ -31,7 +31,9 @@ interface HQState {
   pendingApprovalsCount: number
   /** Updates not read yet: what the Activity tab counts. */
   unreadUpdatesCount: number
-  setNotificationCounts: (unread: number, pending: number, unreadUpdates?: number) => void
+  /** Results not seen yet under While you were away: the dot on the Inbox, never a number. */
+  awayCount: number
+  setNotificationCounts: (unread: number, pending: number, unreadUpdates?: number, away?: number) => void
   /** HQ has sent the counts since the page opened. Not persisted. */
   countsLoaded: boolean
   /** Coding agents waiting on the person; drives the Workbench nav badge. Not persisted. */
@@ -87,6 +89,7 @@ export function mergeSaved(persistedState: unknown, current: HQState): HQState {
       : {
           unreadNotificationsCount: saved.unreadNotificationsCount ?? current.unreadNotificationsCount,
           pendingApprovalsCount: saved.pendingApprovalsCount ?? current.pendingApprovalsCount,
+          awayCount: saved.awayCount ?? current.awayCount,
         }),
   }
 }
@@ -112,15 +115,17 @@ export const useHQStore = create<HQState>()(
       unreadNotificationsCount: 0,
       pendingApprovalsCount: 0,
       unreadUpdatesCount: 0,
+      awayCount: 0,
       countsLoaded: false,
       // An older HQ sends no unread-updates count: then the waiting items less the requests are the nearest answer.
-      setNotificationCounts: (unreadNotificationsCount, pendingApprovalsCount, unreadUpdates) =>
-        set({
+      setNotificationCounts: (unreadNotificationsCount, pendingApprovalsCount, unreadUpdates, away) =>
+        set((s) => ({
+          awayCount: away ?? s.awayCount,
           countsLoaded: true,
           unreadNotificationsCount,
           pendingApprovalsCount,
           unreadUpdatesCount: unreadUpdates ?? Math.max(0, unreadNotificationsCount - pendingApprovalsCount),
-        }),
+        })),
       needsYouCount: 0,
       topicsWorking: false,
       topicsUnread: 0,
@@ -133,13 +138,16 @@ export const useHQStore = create<HQState>()(
         set((s) => {
           const next = s.notifications.map((n) => (n.id === id ? { ...n, state } : n))
           const unread = next.filter((n) => n.state === 'pending').length
-          const pending = next.filter(
-            (n) => n.state === 'pending' && n.kind === 'action_needed' && !n.silenced && !isFleetHandled(n)
-          ).length
-          return { notifications: next, unreadNotificationsCount: unread, pendingApprovalsCount: pending }
+          const pending = next.filter((n) => n.state === 'pending' && n.section === 'needs').length
+          const gone = state !== 'pending' && s.notifications.some((n) => n.id === id && isUnseenResult(n))
+          return { notifications: next, unreadNotificationsCount: unread, pendingApprovalsCount: pending, awayCount: Math.max(0, s.awayCount - (gone ? 1 : 0)) }
         }),
 
-      markNotificationRead: (id) => set((s) => ({ notifications: s.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)) })),
+      markNotificationRead: (id) =>
+        set((s) => ({
+          notifications: s.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+          awayCount: Math.max(0, s.awayCount - (s.notifications.some((n) => n.id === id && isUnseenResult(n)) ? 1 : 0)),
+        })),
 
       systemNotice: null,
       setSystemNotice: (systemNotice) => set({ systemNotice }),
@@ -174,5 +182,6 @@ export const useHQStore = create<HQState>()(
       notifications: s.notifications,
       unreadNotificationsCount: s.unreadNotificationsCount,
       pendingApprovalsCount: s.pendingApprovalsCount,
+      awayCount: s.awayCount,
     }),
   }))

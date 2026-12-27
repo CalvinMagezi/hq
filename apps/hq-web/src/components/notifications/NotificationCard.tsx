@@ -8,7 +8,7 @@ import { Link } from '@tanstack/react-router'
 import { mustReadFirst, runsSomething } from '~/lib/chatApprovals'
 import { answerErrorLine, cardKind, helperIdOf, lapsed, serverHqLine, type CardKind } from '~/lib/inboxCard'
 import { ClipboardCheck, LifeBuoy, ShieldAlert, Sparkles, TriangleAlert } from 'lucide-react'
-import type { NotificationItem } from '~/lib/notificationsApi'
+import type { NotificationActionOpts, NotificationItem } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
   SANDBOX_STARTERS_QUERY_KEY,
@@ -23,6 +23,7 @@ import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
 import { OwnAnswer, hasOwnAnswer } from './OwnAnswer'
 import { useQuery } from '@tanstack/react-query'
+import { ReminderActions } from '~/components/reminders/ReminderActions'
 import { listDevices, signOutDevice } from '~/lib/deviceSignIn'
 import { toastAlert } from '~/lib/toast'
 import { noticeWords } from '~/lib/noticeWords'
@@ -30,7 +31,7 @@ import { noticeWords } from '~/lib/noticeWords'
 interface Props {
   notification: NotificationItem
   selected?: boolean
-  onAction(id: string, action: string, opts?: { starter?: string }): Promise<void>
+  onAction(id: string, action: string, opts?: NotificationActionOpts): Promise<void>
   onAnswered: (id: string, choice: 'approve' | 'decline') => void
   loadingAction: string | null
 }
@@ -54,7 +55,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
   const kind = cardKind(notification)
   const ranOut = lapsed(notification)
   const sandboxGrant = isSandboxGrantNotification(notification)
-  const act = async (id: string, action: string, opts?: { starter?: string }) => {
+  const act = async (id: string, action: string, opts?: NotificationActionOpts) => {
     setFailure(null)
     setRefused(false)
     const isAllow = action === 'approve' || action === 'allow_task' || action === 'allow_repo' || action === 'allow_login_repo' || action === 'allow_starter'
@@ -159,6 +160,9 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
           onAllow={() => void act(notification.id, 'approve')}
         />
       )
+    } else if (notification.actions.includes('snooze') && isPending) {
+      // A reminder that rang: Done, or ring again later.
+      answer = <ReminderActions title={notification.title} busy={loadingAction !== null} onAct={(action, until) => void act(notification.id, action, until ? { until } : undefined)} />
     } else {
       answer = (
         <div className="a-card-actions">
@@ -178,7 +182,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
         </span>
         <span className="hq-who">
           <b>
-            <Link to="/inbox/$id" params={{ id: notification.id }} aria-label={t('inbox_open_title', { title: notification.title })}>
+            <Link to="/inbox/$id" params={{ id: notification.id }} search={true} aria-label={t('inbox_open_title', { title: notification.title })}>
               {signInId ? t('new_signin_title') : notification.title}
             </Link>
           </b>

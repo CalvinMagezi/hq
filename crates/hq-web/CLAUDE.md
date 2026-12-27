@@ -18,8 +18,10 @@ Notes for working under `crates/hq-web/`, moved out of the root `CLAUDE.md` so a
 
 ## Rules
 
-- **Three places.** A person has Notes, Chat and Inbox. Where Chat exists the bar shows Notes and
-  Chat, and Inbox opens from the chat (`placesFor`, `Place.bar`); Lite's bar is Notes and Inbox.
+- **Three places.** A person has Notes, Chat and Inbox, and each is on the bar (Topics is on it too
+  where topics exist; `placesFor`, `Place.bar`); Lite's bar is Notes and Inbox. The Inbox shows only
+  what is stopped on the owner and a few lines of what happened; the chat carries no away card and
+  no Needs-you pill.
   Tasks and Helpers are where HQ and its agents work: they keep their pages and addresses and
   open from an Inbox item, a chat card, search or Settings, never from the bar
   (`BAR_PLACES` in `apps/hq-web/src/lib/routes.ts`, `Place.bar` in the Android shell). Do not

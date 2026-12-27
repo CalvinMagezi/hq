@@ -61,6 +61,8 @@ data class InboxCard(
     val deviceLabel: String? = null,
     /** Its topic is silenced: it waits in the list without counting on the badge. */
     val silenced: Boolean = false,
+    /** HQ's word on where the Inbox shows it: see [InboxSections]. */
+    val section: String? = null,
     /** From HQ's `source_group`: `you`, `helpers` or `system`. Null from an HQ that does not say, which keeps the list as it was. */
     val group: String? = null,
     /** HQ's word that only the owner can decide it. Null when HQ does not say. */
@@ -181,6 +183,7 @@ object InboxWords {
             openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
             chat = item.chat, topic = item.chatTopic, hasChat = item.hasChat, notice = item.notice, ask = item.ask,
             blocks = item.waiting?.blocks ?: (c.kind in OLDER_BLOCKING),
+            section = item.section,
         )
     }
 

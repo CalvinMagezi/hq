@@ -39,7 +39,7 @@ function SettingsNotHere() {
 }
 
 
-const PANE_WORD = { auto: 'chat_set_pane_auto', card: 'chat_set_pane_card', never: 'chat_set_pane_never' } as const
+const PANE_WORD = { card: 'chat_set_pane_card', never: 'chat_set_pane_never' } as const
 
 function backupRowWords(status: BackupStatus | null): string {
   if (!status) return t('backup_not_reported')

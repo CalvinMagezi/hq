@@ -1,3 +1,4 @@
+import { useHQStore } from '~/store/hqStore'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ShieldQuestion } from 'lucide-react'
@@ -29,7 +30,12 @@ export function NeedsTray({ pathname }: { pathname: string }) {
   const hidden = trayHiddenOn(pathname)
   const list = useQuery({
     queryKey: QUERY_KEY,
-    queryFn: async () => (await fetchNotificationsClient({ state: 'pending', limit: LIST_LIMIT })).notifications,
+    queryFn: async () => {
+      const res = await fetchNotificationsClient({ state: 'pending', limit: LIST_LIMIT })
+      // The same answer carries the counts, so the Inbox badge is right on a page opened cold.
+      useHQStore.getState().setNotificationCounts(res.unread_count, res.pending_approvals_count, res.unread_updates_count, res.away_count)
+      return res.notifications
+    },
     refetchInterval: POLL_MS,
     enabled: !hidden,
     retry: false,

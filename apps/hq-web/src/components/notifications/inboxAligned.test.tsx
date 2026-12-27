@@ -58,7 +58,6 @@ const base: InboxViewProps = {
   tab: 'pending',
   onTab: () => undefined,
   items: [],
-  needsCount: 0,
   updatesCount: 0,
   query: '',
   onQuery: () => undefined,
@@ -88,16 +87,24 @@ const view = (over: Partial<InboxViewProps>) => inRouter(() => createElement(Inb
 
 // web-matches-phone B5: the Inbox on the design's panes, cards and rows (AlignedInbox, AlignedInbox2).
 describe('the Inbox panes', () => {
-  test('a list and a detail pane, with the three tabs: a number on Needs you, a quiet dot on Updates', async () => {
-    const html = await view({ items: [approval], needsCount: 1, updatesCount: 4 })
+  test('the first screen is one column with no tabs, search or counts, and the history behind it', async () => {
+    const html = await view({ items: [approval], updatesCount: 4, checkedAt: new Date() })
+    expect(html).toContain('a-panes hq-panes no-list')
+    expect(html).not.toContain('class="a-tabs"')
+    expect(html).not.toContain('class="a-search"')
+    expect(html).not.toContain('<em')
+    expect(html).toContain(t('inbox_history_link'))
+  })
+
+  test('Updates and Done are a list and a detail pane, with a quiet dot on Updates and a way back', async () => {
+    const html = await view({ tab: 'all', items: [hqUpdate], updatesCount: 4 })
     expect(html).toContain('class="a-panes hq-panes"')
     expect(html).toContain('a-pane a-pane-list')
     expect(html).toContain('a-pane a-pane-detail')
     expect(html).toContain('class="a-tabs"')
-    expect(html).toContain('<em class="need">1</em>')
-    expect(html).not.toContain('<em>4</em>')
+    expect(html).not.toContain('<em class="need">')
     expect(html).toContain('aria-label="Unread updates"')
-    expect(html).toContain('aria-label="Where HQ and its helpers work"')
+    expect(html).toContain(`aria-label="${t('inbox_back')}"`)
     expect(html).toContain('class="a-search"')
   })
 
@@ -136,7 +143,7 @@ describe('the Inbox panes', () => {
 
 describe('Needs you cards', () => {
   test('an approval is an .a-card.needs with the quote, then Decline before the answer', async () => {
-    const html = await view({ items: [approval], needsCount: 1 })
+    const html = await view({ items: [approval] })
     expect(html).toContain('class="a-card needs"')
     expect(html).toContain('class="a-av a-warn-t"')
     expect(html).toContain('class="a-quote"')
@@ -208,16 +215,44 @@ describe('Updates and Done', () => {
   })
 })
 
-describe('caught up', () => {
-  test('is an .a-empty with the catalogue words and the time it was checked', async () => {
+describe('nothing needs you', () => {
+  test('is a calm screen with the catalogue words once HQ has answered', async () => {
     const html = await view({ checkedAt: new Date(2026, 10, 5, 14, 32) })
-    expect(html).toContain('class="a-empty"')
-    expect(html).toContain(t('inbox_you_re_all_caught').replace("'", '&#x27;'))
-    expect(html).toContain('Nothing is waiting on you. Checked at')
+    expect(html).toContain('data-testid="inbox-quiet"')
+    expect(html).toContain(t('inbox_nothing_needs_title'))
+    // Only a browser that rings promises to ring, and that is not known until it has been asked.
+    expect(html).not.toContain(t('inbox_nothing_needs_body'))
   })
 
   test('says nothing before HQ has answered once', async () => {
-    expect((await view({ checkedAt: null })).split('a-pane-detail')[0]).not.toContain('a-empty')
+    expect(await view({ checkedAt: null })).not.toContain('a-empty')
+  })
+
+  test('is not claimed when the last look at HQ failed', async () => {
+    expect(await view({ checkedAt: new Date(), loadFailed: true })).not.toContain('inbox-quiet')
+  })
+})
+
+describe('while you were away', () => {
+  const news = (i: number) => item({ id: `w${i}`, kind: 'value_item', title: `Result ${i}`, description: `Line ${i}`, actions: ['dismiss'], section: 'away' })
+
+  test('shows five lines at most, with no count and nothing to clear', async () => {
+    const html = await view({ checkedAt: new Date(), away: [1, 2, 3, 4, 5, 6, 7].map(news) })
+    expect(html.match(/data-testid="away-line"/g)).toHaveLength(5)
+    expect(html).toContain(t('away_card_title'))
+    expect(html).toContain('Result 5')
+    expect(html).not.toContain('Result 6')
+    expect(html).not.toContain(t('inbox_clear'))
+  })
+
+  test('a file or a page gets an Open, a plain result none', async () => {
+    const file = item({ id: 'f', kind: 'value_item', title: 'Sheet ready', metadata: { artifact_path: 'Exports/week.xlsx' } })
+    expect(await view({ away: [file] })).toContain(`>${t('inbox_open_line')}<`)
+    expect(await view({ away: [news(1)] })).not.toContain(`>${t('inbox_open_line')}<`)
+  })
+
+  test('is left out when there is nothing to say', async () => {
+    expect(await view({ items: [approval] })).not.toContain(t('away_card_title'))
   })
 })
 
@@ -295,29 +330,21 @@ describe('keeping the inbox: read, Done, silence', () => {
   })
 })
 
-describe('the Inbox on a wide screen', () => {
+describe('what folds away', () => {
   const dialog = { session_id: 's', seq: 1, kind: 'q', question: null, command: null, options: [], approve: null, answered: false }
   const helperAsk = item({ id: 'h1', owner_only: false, source_group: 'helpers', metadata: { dialog } })
-  test('requests a helper own session answers fold into one closed row under the owner own', async () => {
-    const html = await view({ items: [approval, helperAsk], needsCount: 1 })
-    expect(html).toContain('From helpers · 1')
-    expect(html).toContain(t('inbox_helpers_fold_line'))
+  test('two cards show whole and the rest fold into one line', async () => {
+    const more = ['b', 'c', 'd'].map((id) => ({ ...approval, id, title: `Ask ${id}` }))
+    const html = await view({ items: [approval, ...more] })
+    expect(html.match(/class="a-card needs"/g)).toHaveLength(2)
+    expect(html).toContain('2 more waiting for you')
+  })
+  test('requests that never ask for attention are one closed row under Updates', async () => {
+    const html = await view({ tab: 'all', alsoWaiting: [helperAsk] })
+    expect(html).toContain(t('inbox_also_waiting'))
     expect(html).toContain('aria-expanded="false"')
-    // The folded request is not drawn as a card until the row is opened.
-    expect(html.match(/hq-inbox-list/g)).toHaveLength(1)
-    expect(html).not.toContain('Helper wants')
-  })
-  test('a helper block only the owner can decide stays with the owner own, not in the row', async () => {
-    const mustAnswer = item({ id: 'h2', owner_only: true, source_group: 'you', metadata: { dialog } })
-    const html = await view({ items: [mustAnswer, helperAsk], needsCount: 1, checkedAt: new Date() })
-    expect(html).toContain('From helpers · 1')
-    expect(html).not.toContain('From helpers · 2')
-    expect(html).not.toContain('all caught up')
-  })
-  test('with only helper requests waiting, Needs you says the owner is caught up', async () => {
-    const html = await view({ items: [helperAsk], needsCount: 0, checkedAt: new Date() })
-    expect(html).toContain('all caught up')
-    expect(html).toContain('From helpers · 1')
+    expect(html).not.toContain('class="a-card needs"')
+    expect(await view({ items: [approval], alsoWaiting: [helperAsk] })).not.toContain(t('inbox_also_waiting'))
   })
   test('three helper updates in a day are one digest row', async () => {
     const helperUpdate = (id: string) => item({ id, kind: 'value_item', actions: ['dismiss'], title: `Helper ${id}`, metadata: { extra: { source_task: 'session-supervisor' } } })
@@ -329,8 +356,8 @@ describe('the Inbox on a wide screen', () => {
     const html = await view({ tab: 'all', items: [hqUpdate], later: [taskUpdate], updatesCount: 1 })
     expect(html).toContain('Waiting for later · 1')
   })
-  test('the doors to Tasks and Helpers are in the list pane, not on the bar', async () => {
-    const html = await view({})
+  test('the doors to Tasks and Helpers are in the history, not on the bar', async () => {
+    const html = await view({ tab: 'all' })
     expect(html).toContain('href="/tasks"')
     expect(html).toContain('href="/helpers"')
   })
@@ -342,15 +369,14 @@ describe('the Inbox on a wide screen', () => {
 })
 
 describe('the catch-up card', () => {
-  test('waits inside the closed helpers row, never above the owner own requests', async () => {
+  test('waits inside the closed Also waiting row, never on the first screen', async () => {
     const helperAsk = item({ id: 'h1', owner_only: false, source_group: 'helpers' })
-    const html = await view({ items: [approval, helperAsk], needsCount: 1, pile: { waiting: 8, old: 5, rest: 3 }, onClearOld: () => undefined })
-    expect(html).toContain('From helpers · 1')
+    const html = await view({ tab: 'all', alsoWaiting: [helperAsk], pile: { waiting: 8, old: 5, rest: 3 }, onClearOld: () => undefined })
+    expect(html).toContain(t('inbox_also_waiting'))
     expect(html).not.toContain('Clear old')
-    expect(html).not.toContain('Show the 3 that need you')
+    expect(await view({ items: [approval], pile: { waiting: 8, old: 5, rest: 3 } })).not.toContain('Clear old')
   })
-  test('is not drawn without a pile, and Done lists what was cleared with Restore', async () => {
-    expect(await view({ items: [approval] })).not.toContain('Clear old')
+  test('Done lists what was cleared with Restore', async () => {
     const gone = item({ id: 'g', state: 'dismissed', metadata: { dialog: { session_id: 's', seq: 1, kind: 'q', question: null, command: null, options: [], approve: null, answered: false } } })
     const html = await view({ tab: 'resolved', cleared: [gone] })
     expect(html).toContain('No longer waiting · 1')

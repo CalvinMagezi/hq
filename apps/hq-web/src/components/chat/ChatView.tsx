@@ -32,16 +32,12 @@ import { ShelfSheet } from './ShelfSheet'
 import { useSkipPermissions } from '~/lib/useSkipPermissions'
 import { SkipPermissionsButton, SkipPermissionsSheet } from './SkipPermissions'
 import { WalkAwayStrip, useWalkAway } from './WalkAway'
-import { NeedsYouPill } from './NeedsYouPill'
-import { AwayCard } from './AwayCard'
 import { countRunningHelpers, resolveChatHelpers } from '~/lib/subagentHelpers'
 import { useThreadHelperRuns } from '~/store/helperRunsStore'
-import { paneShowsRequests } from '~/lib/workPane'
 import { useQuery } from '@tanstack/react-query'
 import { fetchSettings } from '~/lib/settingsApi'
 import { FOCUS_DELAY_MS, type Editing } from './chatViewTypes'
 import { caretToEndOfKeptDraft } from './caret'
-import { useAwayCard } from './useAwayCard'
 import { sessionWorkInfo } from '~/lib/workRows'
 import { TopicsUiContext } from './TopicsContext'
 import { FoldBar } from './FoldPicker'
@@ -104,7 +100,9 @@ export function ChatView({ active, threadId, openTopic }: Props) {
 
   // The search sheet: the only way back to anything said before.
   const [findOpen, setFindOpen] = useState(false)
-  const { pane, panes, waitingRequests } = useChatPane(active, activeThreadId, () => setFindOpen(true))
+  const { pane, panes } = useChatPane(active, activeThreadId, () => setFindOpen(true))
+  // Anything stopped on the owner: a message sent meanwhile answers it by default.
+  const waitingRequests = useHQStore((s) => s.pendingApprovalsCount)
   const topBarSlot = useTopBarSlot()
   // Which AI answers, read from the same settings the Settings page and its picker show, so the three never disagree.
   const modelName = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false, select: (s) => s.model.active }).data
@@ -160,7 +158,6 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   // Topics: the main chat drawn as cards and messages, when the owner has them on and the server speaks the contract.
   const topics = useTopicsChat(active, activeThreadId, !!activeThreadId && activeThreadId === mainThreadId, messages)
   useOpenTopicFromRoute(topics.on, openTopic?.id, openTopic?.at, topics.open)
-  const { card: awayCard, clear: clearAway, foldsUndone } = useAwayCard(topics.list?.feed.items)
 
   // While the main chat replies, a send starts its own job unless the owner says it is for this one. A
   // reply that is asking for something gets the answer by default.
@@ -277,7 +274,6 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   )
   const narrowHeaderActions = (
     <>
-      {activeThreadId && waitingRequests > 0 && <NeedsYouPill count={waitingRequests} open={paneShowsRequests(pane)} onOpen={() => panes().showTab(activeThreadId, 'needs')} />}
       {skipButton}
       <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
         <Search className="a-ic sm" aria-hidden="true" />
@@ -323,7 +319,6 @@ export function ChatView({ active, threadId, openTopic }: Props) {
             {modelName}
           </Link>
         )}
-        {activeThreadId && waitingRequests > 0 && <NeedsYouPill count={waitingRequests} open={paneShowsRequests(pane)} onOpen={() => panes().showTab(activeThreadId, 'needs')} />}
         {skipButton}
         <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
           <Search className="a-ic sm" aria-hidden="true" />
@@ -367,17 +362,6 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         <p className="a-body-sm a-muted" role="status" data-testid="chat-private-note">
           {t('chat_private_note')}
         </p>
-      )}
-      {awayCard && (
-        <AwayCard
-          view={awayCard}
-          onSeeAll={() => activeThreadId && panes().showTab(activeThreadId, 'activity')}
-          onClear={clearAway}
-          onFoldsUndone={() => {
-            foldsUndone()
-            void topics.refresh()
-          }}
-        />
       )}
       <DrivingStrip sessions={watched.sessions} onOpen={() => activeThreadId && panes().showTab(activeThreadId, 'helpers')} />
 

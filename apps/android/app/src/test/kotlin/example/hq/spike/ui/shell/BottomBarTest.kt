@@ -27,61 +27,65 @@ class BottomBarTest {
         assertEquals("9+", Counts.navBadge(160))
     }
 
-    @Test fun chatShowsNinePlusFromTen() {
-        rule.setContent { HqTheme { BottomBar(Place.Notes, chatCount = 12) {} } }
+    @Test fun inboxShowsNinePlusFromTen() {
+        rule.setContent { HqTheme { BottomBar(Place.Notes, needs = 12) {} } }
         rule.onNodeWithText("9+", useUnmergedTree = true).assertIsDisplayed()
     }
 
-    @Test fun theBarIsVaultChatAndTopics() {
-        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0) {} } }
-        rule.onNodeWithText("Vault").assertIsDisplayed()
-        rule.onNodeWithText("Chat").assertIsDisplayed()
-        rule.onNodeWithText("Topics").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasText("Inbox")).fetchSemanticsNodes().size)
+    @Test fun theBarIsVaultChatTopicsAndInbox() {
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0) {} } }
+        for (name in listOf("Vault", "Chat", "Topics", "Inbox")) rule.onNodeWithText(name).assertIsDisplayed()
     }
 
     @Test fun aTapOnAPlaceSelectsIt() {
         var picked: Place? = null
-        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0) { picked = it } } }
-        rule.onNodeWithText("Vault").performClick()
-        assertEquals(Place.Notes, picked)
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0) { picked = it } } }
+        rule.onNodeWithText("Inbox").performClick()
+        assertEquals(Place.Inbox, picked)
     }
 
-    @Test fun chatSaysHowManyNeedYouToTalkBackWhenTheCountShows() {
-        rule.setContent { HqTheme { BottomBar(Place.Notes, chatCount = 2) {} } }
-        rule.onNodeWithContentDescription("Chat, 2 need you").assertIsDisplayed()
+    @Test fun theInboxSaysHowManyNeedYouToTalkBack() {
+        rule.setContent { HqTheme { BottomBar(Place.Notes, needs = 2) {} } }
+        rule.onNodeWithContentDescription("Inbox, 2 need you").assertIsDisplayed()
     }
 
-    @Test fun noCountMeansNoChatBadge() {
-        rule.setContent { HqTheme { BottomBar(Place.Notes, chatCount = 0) {} } }
-        assertEquals(0, rule.onAllNodesWithTagCount("chat-count"))
+    @Test fun noCountMeansNoBadgeAndADotSaysSomethingHappened() {
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0, awayDot = true) {} } }
+        assertEquals(0, rule.onAllNodesWithTagCount("inbox-count"))
+        rule.onNodeWithTag("away-dot", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun aNumberTakesTheDotsPlace() {
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 1, awayDot = true) {} } }
+        rule.onNodeWithTag("inbox-count", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithTagCount("away-dot"))
     }
 
     @Test fun notesDotShowsWithoutANumber() {
-        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0, notesDot = true) {} } }
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0, notesDot = true) {} } }
         rule.onNodeWithTag("notes-dot", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test fun theTopicsTabSaysWhenHqIsWorkingOnOne() {
-        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0, topicsDot = true) {} } }
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0, topicsDot = true) {} } }
         rule.onNodeWithTag("topics-dot", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithContentDescription("Topics, HQ is working on one").assertIsDisplayed()
     }
 
     @Test fun theTopicsTabCountsNewAnswersInPlaceOfTheDot() {
-        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0, topicsDot = true, topicsUnread = 2) {} } }
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0, topicsDot = true, topicsUnread = 2) {} } }
         rule.onNodeWithTag("topics-count", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithTagCount("topics-dot"))
         rule.onNodeWithContentDescription("Topics, 2 have new answers").assertIsDisplayed()
     }
 
     @Test fun noDotUnlessAsked() {
-        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0) {} } }
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0) {} } }
         assertEquals(0, rule.onAllNodesWithTagCount("notes-dot"))
     }
 
     @Test fun theNotesDotHasWordsForTalkBack() {
-        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0, notesDot = true) {} } }
+        rule.setContent { HqTheme { BottomBar(Place.Chat, needs = 0, notesDot = true) {} } }
         rule.onNodeWithContentDescription("New in your Vault", useUnmergedTree = true).assertIsDisplayed()
     }
 
