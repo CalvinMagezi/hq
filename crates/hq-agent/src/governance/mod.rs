@@ -426,6 +426,10 @@ impl ToolGuardian {
         tools: Vec<Box<dyn AgentTool>>,
         live: LiveUserTurn,
     ) -> GovernedRegistry {
+        let offered = |name: &str| tools.iter().any(|t| t.name() == name);
+        if offered("web_search") && !offered("web_fetch") {
+            self.taint.close_pages();
+        }
         let mut registry = ToolRegistry::new();
         for tool in tools {
             if !live.is_live() && tool.requires_live_user_turn() {
