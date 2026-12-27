@@ -270,6 +270,10 @@ impl HqTool for PhoneHotspotTool {
     fn description(&self) -> &str {
         "A paired phone's hotspot, for keeping the computers at home online. action: status (on or off, battery, data used, whether it also switches by itself when home Wi-Fi goes), on, off. on and off ask the owner. device names the phone; omit it when only one lets HQ. Owner's own chat only."
     }
+    // The phone's prompt names every tool it has not loaded, on a byte budget: keep this short.
+    fn search_hint(&self) -> Option<&str> {
+        Some("hotspot on off")
+    }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
