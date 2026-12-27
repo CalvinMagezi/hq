@@ -17,6 +17,9 @@ const GAP: f32 = 12.0;
 const RADIUS: f32 = 10.0;
 /// Pixels drawn per unit of the board, so the picture stays sharp on a phone.
 const PIXELS_PER_UNIT: u32 = 2;
+/// Two views side by side come out under half size on a phone, so the words start large.
+const NAME_SIZE: f32 = 17.0;
+const OVERALL_SIZE: f32 = 18.0;
 
 const VIEWS: [(&str, &str, View); 4] = [
     ("angled", "Angled", View::ANGLED),
@@ -141,7 +144,7 @@ pub(crate) fn model(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) ->
             w: CELL_W,
             h: CELL_H,
         };
-        let title = label(name, 13.0, 600, (0.0, 0.0), CELL_W);
+        let title = label(name, NAME_SIZE, 600, (0.0, 0.0), CELL_W);
         let at = Rect {
             x,
             y: y + (NAME_H - title.h) / 2.0,
@@ -176,7 +179,7 @@ pub(crate) fn model(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) ->
     let units = el.attr("units").unwrap_or("mm");
     let overall = format!("{w} wide, {h} high, {d} deep ({units})");
     bottom += GAP;
-    bottom += words(&mut drawing, &overall, 15.0, theme.text, bottom);
+    bottom += words(&mut drawing, &overall, OVERALL_SIZE, theme.text, bottom);
     drawing.h = bottom;
     drawing
 }

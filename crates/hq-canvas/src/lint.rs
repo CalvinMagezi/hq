@@ -89,7 +89,7 @@ pub(crate) fn page(
                 *r
             }
             Shape::Icon(r, ..) => *r,
-            Shape::Image { rect, .. } => *rect,
+            Shape::Image { rect, .. } | Shape::Solid { rect, .. } => *rect,
             Shape::Text {
                 x,
                 y,
