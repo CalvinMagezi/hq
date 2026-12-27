@@ -139,7 +139,7 @@ async fn every_example_in_the_reference_draws_cleanly() {
         .step_by(2)
         .map(|b| b.trim_start_matches('\n'))
         .collect();
-    assert_eq!(examples.len(), 3);
+    assert_eq!(examples.len(), 4);
     for (i, markup) in examples.iter().enumerate() {
         let out = canvas
             .execute(json!({"action": "draw", "title": format!("e{i}"), "markup": markup}))

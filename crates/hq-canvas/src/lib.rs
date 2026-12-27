@@ -22,6 +22,7 @@ mod paint;
 mod parse;
 mod parts;
 mod render;
+mod solid;
 mod theme;
 mod widgets;
 

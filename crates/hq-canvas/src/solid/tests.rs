@@ -1,0 +1,166 @@
+use super::*;
+use crate::{NoAssets, RenderOptions, layout, outline, parse, render};
+
+fn solid(markup: &str) -> Solid {
+    let canvas = parse(markup).unwrap();
+    build(&canvas.root.children[0]).unwrap()
+}
+
+fn bounds_of(solid: &Solid, id: &str) -> Vec<Bounds> {
+    solid
+        .pieces
+        .iter()
+        .filter(|p| p.id == id)
+        .map(|p| Bounds::of(&p.triangles))
+        .collect()
+}
+
+const TABLE: &str = r#"<model name="Table">
+  <part id="top" w="800" h="30" d="500">
+    <part id="leg" w="40" h="700" d="40" side="bottom" align="left front" inset="20" mirror="xz"/>
+  </part>
+</model>"#;
+
+#[test]
+fn a_table_gets_four_legs_under_its_corners() {
+    let table = solid(TABLE);
+    let legs = bounds_of(&table, "leg");
+    assert_eq!(legs.len(), 4);
+    let top = bounds_of(&table, "top")[0];
+    for leg in &legs {
+        assert!(
+            (leg.max[1] - top.min[1]).abs() < 0.01,
+            "{leg:?} under {top:?}"
+        );
+        assert!((leg.centre()[0].abs() - 360.0).abs() < 0.01, "{leg:?}");
+        assert!((leg.centre()[2].abs() - 210.0).abs() < 0.01, "{leg:?}");
+    }
+    assert!(floating(&table).is_empty());
+    assert_eq!(table.bounds.size().map(f32::round), [800.0, 730.0, 500.0]);
+}
+
+#[test]
+fn repeat_spaces_evenly_and_ring_goes_round() {
+    let shelves = solid(
+        r#"<model><part w="10" h="100" d="10">
+             <part id="s" w="50" h="10" d="10" side="center" repeat="3" axis="y"/>
+           </part></model>"#,
+    );
+    let mut heights: Vec<f32> = bounds_of(&shelves, "s").iter().map(|b| b.min[1]).collect();
+    heights.sort_by(f32::total_cmp);
+    // 70 of space in four equal gaps.
+    assert_eq!(heights, [17.5, 45.0, 72.5]);
+
+    let wheel = solid(
+        r#"<model><part shape="cylinder" dia="200" h="20">
+             <part id="p" w="20" h="50" d="20" align="right" inset="10" ring="4"/>
+           </part></model>"#,
+    );
+    let pegs: Vec<[f32; 3]> = bounds_of(&wheel, "p")
+        .iter()
+        .map(|b| b.centre().map(f32::round))
+        .collect();
+    assert_eq!(pegs.len(), 4);
+    assert!(pegs.contains(&[80.0, 45.0, 0.0]) && pegs.contains(&[-80.0, 45.0, 0.0]));
+    assert!(pegs.contains(&[0.0, 45.0, 80.0]) && pegs.contains(&[0.0, 45.0, -80.0]));
+}
+
+#[test]
+fn every_shape_builds_with_its_real_size() {
+    for (attrs, want) in [
+        (r#"w="10" h="20" d="30""#, [10.0, 20.0, 30.0]),
+        (r#"shape="cylinder" dia="40" h="10""#, [40.0, 10.0, 40.0]),
+        (r#"shape="cone" dia="40" h="10""#, [40.0, 10.0, 40.0]),
+        (
+            r#"shape="tube" dia="40" h="10" wall="2""#,
+            [40.0, 10.0, 40.0],
+        ),
+        (r#"shape="sphere" dia="40""#, [40.0, 40.0, 40.0]),
+        (r#"shape="torus" dia="40" tube="10""#, [40.0, 10.0, 40.0]),
+        (
+            r#"shape="lathe" points="0,0 20,0 20,10""#,
+            [40.0, 10.0, 40.0],
+        ),
+        (
+            r#"shape="extrude" points="0,0 30,0 30,10 10,10 10,40 0,40" d="5""#,
+            [30.0, 40.0, 5.0],
+        ),
+        (r#"w="10" h="20" d="30" turn="0 0 90""#, [20.0, 10.0, 30.0]),
+    ] {
+        let s = solid(&format!("<model><part {attrs}/></model>"));
+        assert_eq!(s.bounds.size().map(f32::round), want, "{attrs}");
+        assert!(s.bounds.min[1].abs() < 0.01, "{attrs} stands on the floor");
+    }
+}
+
+#[test]
+fn mistakes_name_the_line_and_the_fix() {
+    for (markup, says) in [
+        (r#"<model><part w="1" h="1"/></model>"#, "needs `d`"),
+        (r#"<model><part shape="egg"/></model>"#, "no shape `egg`"),
+        (r#"<model/>"#, "no <part>"),
+        (
+            r#"<model><part w="1" h="1" d="1"><part w="1" h="1" d="1" side="up"/></part></model>"#,
+            "`side` is",
+        ),
+        (
+            r#"<board><part w="1" h="1" d="1"/></board>"#,
+            "inside <model>",
+        ),
+        (
+            r#"<model><part w="1" h="1" d="1" pad="4"/></model>"#,
+            "no `pad`",
+        ),
+        (
+            r#"<model><part shape="extrude" points="0,0 10,10 10,0 0,10" d="1"/></model>"#,
+            "without crossing",
+        ),
+        (
+            r#"<model><part w="1" h="1" d="1"><part shape="sphere" dia="1" repeat="64" ring="64"/></part></model>"#,
+            "too detailed",
+        ),
+    ] {
+        let e = parse(markup).unwrap_err().to_string();
+        assert!(e.contains(says), "{markup}: {e}");
+    }
+}
+
+#[test]
+fn a_model_board_draws_four_views_and_lists_its_parts() {
+    let laid = layout(&parse(TABLE).unwrap(), &NoAssets).unwrap();
+    assert!(laid.findings.is_empty(), "{:?}", laid.findings);
+    let listed = outline(&laid);
+    assert!(
+        listed.contains("part leg") && listed.contains("part top"),
+        "{listed}"
+    );
+    let picture = render(&laid, None, &RenderOptions::default()).unwrap();
+    assert!(
+        picture.width >= 1400 && picture.height >= 1200,
+        "{}x{}",
+        picture.width,
+        picture.height
+    );
+    let pixels = image::load_from_memory(&picture.bytes).unwrap().to_rgba8();
+    // The part colour, lit, shows up: the model was really drawn.
+    let tinted = pixels
+        .pixels()
+        .filter(|p| p[2] > p[0].saturating_add(20) && p[2] < 200)
+        .count();
+    assert!(tinted > 10_000, "{tinted}");
+}
+
+#[test]
+fn a_part_left_in_the_air_is_reported() {
+    let laid = layout(
+        &parse(r#"<model><part id="a" w="10" h="10" d="10"><part id="b" w="10" h="10" d="10" gap="5"/></part></model>"#).unwrap(),
+        &NoAssets,
+    )
+    .unwrap();
+    let said: Vec<String> = laid.findings.iter().map(ToString::to_string).collect();
+    assert!(
+        said.iter()
+            .any(|f| f.starts_with("#b:") && f.contains("fall off")),
+        "{said:?}"
+    );
+}

@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use base64::Engine as _;
+
 use crate::Placed;
 use crate::theme::Rgba;
 
@@ -72,6 +74,14 @@ pub(crate) enum Shape {
         href: String,
         cover: bool,
         radius: f32,
+    },
+    /// A 3D model seen from one side, turned into pixels only when the board is drawn.
+    Solid {
+        rect: Rect,
+        solid: std::sync::Arc<crate::solid::Solid>,
+        view: crate::solid::View,
+        unit: f32,
+        density: u32,
     },
     /// Opens a group drawn with this much opacity.
     Fade(f32),
@@ -257,6 +267,28 @@ pub(crate) fn svg_body(scene: &Scene, prefix: &str) -> String {
                     h = n(r.h),
                     rx = n(radius.min(r.w / 2.0).min(r.h / 2.0)),
                 );
+            }
+            Shape::Solid {
+                rect: r,
+                solid,
+                view,
+                unit,
+                density,
+            } => {
+                let px = |v: f32| (v * *density as f32).round() as u32;
+                let drawn =
+                    crate::solid::png(solid, *view, px(r.w), px(r.h), unit * *density as f32);
+                if let Some(png) = drawn {
+                    let _ = write!(
+                        out,
+                        r#"<image x="{}" y="{}" width="{}" height="{}" href="data:image/png;base64,{}"/>"#,
+                        n(r.x),
+                        n(r.y),
+                        n(r.w),
+                        n(r.h),
+                        base64::engine::general_purpose::STANDARD.encode(png)
+                    );
+                }
             }
             Shape::Fade(opacity) => {
                 let _ = write!(out, r#"<g opacity="{}">"#, n(opacity.clamp(0.0, 1.0)));

@@ -57,6 +57,8 @@ kinds! {
     Flow => "flow",
     Step => "step",
     Link => "link",
+    Model => "model",
+    Part => "part",
 }
 
 /// One element of the markup.

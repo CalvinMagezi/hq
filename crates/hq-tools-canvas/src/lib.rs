@@ -59,12 +59,12 @@ impl HqTool for CanvasTool {
 
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Design UI and UX mockups, app screens, wireframes, mind maps, flowcharts, diagrams, posters, brainstorm boards; export PNG JPG SVG image",
+            "Design UI and UX mockups, app screens, wireframes, mind maps, flowcharts, diagrams, posters, brainstorm boards, 3D models; export PNG JPG SVG image",
         )
     }
 
     fn description(&self) -> &str {
-        "HQ's design canvas: app screens, mockups, mind maps, flowcharts, posters, brainstorms. You \
+        "HQ's design canvas: app screens, mockups, mind maps, flowcharts, posters, brainstorms, 3D models. You \
          write markup (boards, rows, parts, nodes), never coordinates; it lives in a vault note. \
          Actions: `help` (the markup, call it first), `draw` (path or title, markup), `edit` (path, \
          changes by element id: replace, remove, append, before, after, set, text), `export` (path, \

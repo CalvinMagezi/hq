@@ -51,6 +51,11 @@ fn own_attributes(kind: Kind) -> &'static [&'static str] {
         Node => &["text", "tone"],
         Step => &["shape", "tone", "label"],
         Link => &["from", "to", "label", "dashed"],
+        Model => &["name", "views", "units"],
+        Part => &[
+            "shape", "w", "h", "d", "dia", "top", "wall", "tube", "points", "side", "align",
+            "inset", "gap", "offset", "turn", "mirror", "repeat", "ring", "axis", "color",
+        ],
         Stack | Circle | Divider | Spacer | Tabbar => &[],
     }
 }
@@ -59,7 +64,8 @@ fn own_attributes(kind: Kind) -> &'static [&'static str] {
 fn allowed_children(kind: Kind) -> Option<&'static [Kind]> {
     use Kind::*;
     match kind {
-        Canvas => Some(&[Board, Mindmap, Flow]),
+        Canvas => Some(&[Board, Mindmap, Flow, Model]),
+        Model | Part => Some(&[Part]),
         Tabbar => Some(&[Tab]),
         Mindmap => Some(&[Node]),
         Node => Some(&[Node]),
@@ -259,16 +265,22 @@ impl Builder {
             let typed = takes_words(kind) || matches!(kind, Kind::Input | Kind::Nav | Kind::Stat);
             let size_preset = kind == Kind::Board && matches!(name, "size");
             let known = own_attributes(kind).contains(&name)
-                || (kind != Kind::Canvas && COMMON.contains(&name))
+                || (!matches!(kind, Kind::Canvas | Kind::Model | Kind::Part)
+                    && COMMON.contains(&name))
+                || (matches!(kind, Kind::Model | Kind::Part) && name == "id")
                 || (typed && TYPE.contains(&name))
                 || size_preset
                 || (kind == Kind::Circle && name == "size")
                 || (matches!(kind, Kind::Icon | Kind::Avatar) && name == "size")
                 || (kind == Kind::Button && name == "size");
             if !known {
+                let shared: &[&str] = match kind {
+                    Kind::Model | Kind::Part => &["id"],
+                    _ => COMMON,
+                };
                 let all = own_attributes(kind)
                     .iter()
-                    .chain(COMMON)
+                    .chain(shared)
                     .chain(TYPE)
                     .copied();
                 let hint = match suggest(name, all) {
@@ -376,6 +388,14 @@ impl Builder {
     }
 }
 
+/// A model whose parts cannot be built is refused here, with the line, like any other mistake.
+fn check_models(el: &Element) -> Result<(), CanvasError> {
+    if el.kind == Kind::Model {
+        return crate::solid::build(el).map(drop);
+    }
+    el.children.iter().try_for_each(check_models)
+}
+
 /// Elements that only make sense inside one parent.
 fn only_inside(child: &Element, parent: Kind) -> Result<(), CanvasError> {
     let needs = match child.kind {
@@ -383,6 +403,7 @@ fn only_inside(child: &Element, parent: Kind) -> Result<(), CanvasError> {
         Kind::Node => Some(Kind::Mindmap),
         Kind::Step | Kind::Link => Some(Kind::Flow),
         Kind::Board | Kind::Canvas => Some(Kind::Canvas),
+        Kind::Part if parent != Kind::Model && parent != Kind::Part => Some(Kind::Model),
         _ => None,
     };
     match needs {
@@ -454,7 +475,7 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
     let built = b.element(node, 0)?;
     let mut root = match built.kind {
         Kind::Canvas => built,
-        Kind::Board | Kind::Mindmap | Kind::Flow => Element {
+        Kind::Board | Kind::Mindmap | Kind::Flow | Kind::Model => Element {
             kind: Kind::Canvas,
             id: String::new(),
             named: false,
@@ -468,7 +489,7 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
             return Err(err(
                 built.line,
                 format!(
-                    "a canvas starts with <canvas>, <board>, <mindmap> or <flow>, not <{}>",
+                    "a canvas starts with <canvas>, <board>, <mindmap>, <flow> or <model>, not <{}>",
                     other.name()
                 ),
             ));
@@ -481,6 +502,7 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
         ));
     }
     b.number(&mut root);
+    check_models(&root)?;
     Ok(Canvas { root })
 }
 
