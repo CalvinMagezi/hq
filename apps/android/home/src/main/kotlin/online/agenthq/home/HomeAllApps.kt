@@ -83,6 +83,7 @@ internal fun AlphabeticalApps(
     reduceMotion: Boolean,
     launch: (LaunchableApp) -> Unit,
     search: (() -> Unit)? = null,
+    loading: Boolean = false,
 ) {
     val title = stringResource(R.string.all_apps)
     val list = rememberLazyListState()
@@ -110,6 +111,7 @@ internal fun AlphabeticalApps(
                 }
             }
             appRows(apps, launch)
+            if (loading) item { SearchHeading(stringResource(R.string.apps_loading)) }
         }
         if (rail) {
             LetterRail(sections, held, list, Modifier.align(Alignment.CenterEnd)) { held = it }
