@@ -61,7 +61,7 @@ pub async fn run_agent_worker_cycle(vault_path: &Path) -> anyhow::Result<usize> 
     if waiting.peek().is_none() {
         return Ok(0);
     }
-    let router = LlmRouter::from_env();
+    let router = LlmRouter::from_env_unattended();
     let mut processed = 0;
     for taken in waiting {
         let from = taken.message.from.clone();

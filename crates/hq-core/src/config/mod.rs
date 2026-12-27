@@ -8,6 +8,7 @@ mod backup;
 mod bridge;
 mod budgets;
 mod charters;
+mod chatgpt;
 mod collaboration;
 pub mod company;
 mod context_fold;
@@ -66,8 +67,9 @@ pub use agent_routing::RoutingConfig;
 pub use autonomy::AutonomyConfig;
 pub use backends::{
     BACKENDS_SCHEMA_VERSION, BackendEntry, BackendKind, BackendsConfig, BackgroundScope,
-    BackgroundWork, KEEP_LOADED, LENT_OFF_FILE, Meter, SHARED_MODEL_ENDPOINT, SHARED_MODEL_KEY_ENV,
-    SHARED_MODELS_FILE, SharedBackend, WireApi, lent_is_off, read_shared_backends, set_lent_off,
+    BackgroundWork, CHATGPT_API_BASE, KEEP_LOADED, LENT_OFF_FILE, Meter, SHARED_MODEL_ENDPOINT,
+    SHARED_MODEL_KEY_ENV, SHARED_MODELS_FILE, SharedBackend, WireApi, lent_is_off,
+    read_shared_backends, set_lent_off,
 };
 pub use backup::BackupConfig;
 pub use bridge::{
@@ -78,6 +80,9 @@ pub use bridge::{
 };
 pub use budgets::{Budget, BudgetAction, BudgetPeriod, BudgetScope, BudgetsConfig};
 pub use charters::{AllowanceConfig, ChartersConfig, PaceTo};
+pub use chatgpt::{
+    ChatgptConfig, SIGN_IN_FILES, chatgpt_active, holds_secrets_beside_config, is_sign_in_file_name,
+};
 pub use collaboration::*;
 pub use company::{
     CompanyConfig, CompanyIdentity, ConnectorBinding, ListenerDef, company_by_id, expand_home,
@@ -465,6 +470,10 @@ pub struct HqConfig {
     #[serde(default)]
     pub github_copilot: GitHubCopilotConfig,
 
+    /// The owner's ChatGPT plan ("Sign in with ChatGPT").
+    #[serde(default)]
+    pub chatgpt: ChatgptConfig,
+
     /// Governance configuration (autonomy thresholds + agent self-review).
     #[serde(default)]
     pub governance: GovernanceConfig,
@@ -695,6 +704,7 @@ impl Default for HqConfig {
             stack: StackConfig::default(),
             budget: BudgetConfig::default(),
             github_copilot: GitHubCopilotConfig::default(),
+            chatgpt: ChatgptConfig::default(),
             governance: GovernanceConfig::default(),
             remote_mcp: Vec::new(),
             self_tools: Vec::new(),

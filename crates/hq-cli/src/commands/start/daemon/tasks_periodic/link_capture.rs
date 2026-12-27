@@ -48,7 +48,7 @@ pub async fn run_link_capture(vault_path: &Path, db: &Database, config: &HqConfi
         return Ok(());
     }
     let vault = Arc::new(hq_vault::VaultClient::new(vault_path.to_path_buf())?);
-    let router = Arc::new(LlmRouter::from_env());
+    let router = Arc::new(LlmRouter::from_env_unattended());
     run_due(
         Arc::new(db.clone()),
         vault,

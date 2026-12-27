@@ -80,7 +80,7 @@ async fn reviewer_for(db: &Database, config: &HqConfig) -> Box<dyn Reviewer> {
         Box::new(HelperReviewer::start(Arc::new(db.clone()), config).await)
     } else if cfg.reviewer_enabled() {
         Box::new(LlmReviewer::new(
-            Arc::new(hq_llm::router::LlmRouter::from_env()),
+            Arc::new(hq_llm::router::LlmRouter::from_env_unattended()),
             cfg.reviewers(),
             timeout,
         ))

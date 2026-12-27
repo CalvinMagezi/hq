@@ -49,7 +49,13 @@ const OVERFLOW_PHRASES: &[&str] = &[
 ];
 
 /// Codes meaning the account ran out of what it paid for: waiting does not help.
-const OUT_OF_CREDIT_CODES: &[&str] = &["insufficient_quota", "quota_exceeded", "billing_error"];
+const OUT_OF_CREDIT_CODES: &[&str] = &[
+    "insufficient_quota",
+    "quota_exceeded",
+    "billing_error",
+    // The owner's ChatGPT plan, or the limit they set on HQ's share of it, is used up.
+    "subscription_sharing_usage_limit_exceeded",
+];
 
 /// The error's code and message, wherever the provider put them.
 struct Parsed {
@@ -100,8 +106,17 @@ fn status_of(parsed: &Parsed) -> u16 {
     let message = parsed.message.to_ascii_lowercase();
     if code.starts_with("rate_limit") || message.contains("rate limit") {
         429
-    } else if code.starts_with("overloaded") || message.contains("overloaded") {
+    } else if code.starts_with("overloaded")
+        || message.contains("overloaded")
+        // A ChatGPT plan whose usage cannot be read right now.
+        || matches!(
+            code,
+            "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable"
+        )
+    {
         529
+    } else if code == "subscription_sharing_user_not_eligible" {
+        403
     } else if matches!(
         code,
         "authentication_error" | "permission_error" | "invalid_api_key"
