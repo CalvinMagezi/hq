@@ -742,6 +742,10 @@ impl Walk {
 
 /// Notes one call on a walking lane, after the computer answered it.
 pub(super) fn record(computer: &str, lane: &str, action: &str, args: &Value, reply: &Value) {
+    // A look by somebody who does not have the wheel is not part of the walk.
+    if reply["watching"] == json!(true) {
+        return;
+    }
     if let Some(walk) = walks().get_mut(&key_of(computer, lane)) {
         walk.record(action, args, reply);
     }
@@ -757,6 +761,11 @@ fn whole_page(ask: Ask, lane: &str) -> Option<String> {
     )
     .ok()?;
     (reply["ok"] == json!(true)).then(|| reply["result"]["text"].as_str().map(str::to_string))?
+}
+
+/// Whether a walk is being walked on this lane.
+pub(super) fn walking_on(computer: &str, lane: &str) -> bool {
+    walks().contains_key(&key_of(computer, lane))
 }
 
 /// Judges the walk on a lane, saves the journey and says how it went: the outcome HQ found, and the
