@@ -3,6 +3,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_db::Database;
+use hq_db::sections::SectionIndex;
 use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::future::Future;
@@ -25,6 +26,8 @@ pub struct VaultSearchTool {
     /// The embedder and the model label its vectors are stored under. Without one, hybrid and
     /// semantic searches are keyword searches.
     query_embedder: Option<(QueryEmbedder, String)>,
+    /// Where keyword search answers from once it is built.
+    sections: Option<SectionIndex>,
 }
 
 impl VaultSearchTool {
@@ -32,7 +35,13 @@ impl VaultSearchTool {
         Self {
             db,
             query_embedder: None,
+            sections: None,
         }
+    }
+
+    pub fn with_sections(mut self, sections: SectionIndex) -> Self {
+        self.sections = Some(sections);
+        self
     }
 
     pub fn with_query_embedder(mut self, embedder: Option<(QueryEmbedder, String)>) -> Self {
@@ -166,14 +175,33 @@ impl HqTool for VaultSearchTool {
         let mode_owned = mode.to_string();
         let query_owned = query.clone();
         let sort_by_owned = sort_by.clone();
+        let index = self.sections.clone();
 
-        let (results, mtimes, has_more): (
-            Vec<hq_core::types::SearchResult>,
-            std::collections::HashMap<String, i64>,
-            bool,
-        ) = tokio::task::spawn_blocking(move || {
+        let (results, mtimes, has_more, sections) = tokio::task::spawn_blocking(move || {
             db.with_conn(|conn| {
+                let by_section = match (mode_owned.as_str(), &index) {
+                    ("hybrid" | "keyword", Some(index)) => section_search(
+                        index,
+                        conn,
+                        &query_owned,
+                        query_vector
+                            .as_ref()
+                            .filter(|_| mode_owned == "hybrid")
+                            .map(|(v, model)| (v.as_slice(), model.as_str())),
+                        fetch,
+                    )
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(error = %e, "vault_search: section index unreadable");
+                        None
+                    }),
+                    _ => None,
+                };
+                let (found_by_section, sections) = match by_section {
+                    Some((results, sections)) => (Some(results), Some(sections)),
+                    None => (None, None),
+                };
                 let mut results = match mode_owned.as_str() {
+                    _ if found_by_section.is_some() => found_by_section.unwrap_or_default(),
                     "recent" => hq_db::search::recent_notes(conn, fetch)?,
                     "keyword" => hq_db::search::keyword_search(conn, &query_owned, fetch)?,
                     _ => {
@@ -223,12 +251,21 @@ impl HqTool for VaultSearchTool {
                 results.drain(..offset.min(results.len()));
                 results.truncate(limit);
 
-                Ok((results, mtimes, has_more))
+                Ok((results, mtimes, has_more, sections))
             })
         })
         .await??;
 
         let recent = mode == "recent";
+        // Judged over the hits shown, so a filtered search does not borrow another's strength.
+        let strength = sections.as_ref().map(|by_path| {
+            let shown: Vec<_> = results
+                .iter()
+                .take(3)
+                .filter_map(|r| by_path.get(&r.note_path).cloned())
+                .collect();
+            hq_db::sections::strength(&shown)
+        });
         let now = chrono::Utc::now().timestamp();
         let result_values: Vec<Value> = results
             .into_iter()
@@ -256,6 +293,13 @@ impl HqTool for VaultSearchTool {
                         hit["tags"] = json!(tags);
                     }
                 }
+                // Where in the note to read, when a section of it matched.
+                if let Some(found) = sections.as_ref().and_then(|s| s.get(&r.note_path)) {
+                    if !found.heading.is_empty() {
+                        hit["section"] = json!(found.heading);
+                    }
+                    hit["lines"] = json!(format!("{}-{}", found.start_line, found.end_line));
+                }
                 if let Some(at) = mtimes
                     .get(&r.note_path)
                     .and_then(|secs| chrono::DateTime::from_timestamp(*secs, 0))
@@ -268,6 +312,9 @@ impl HqTool for VaultSearchTool {
             .collect();
 
         let mut found = json!({ "results": result_values, "count": result_values.len() });
+        if let Some(strength) = strength {
+            found["match"] = json!(strength.as_str());
+        }
         if recent {
             found["offset"] = json!(offset);
             found["has_more"] = json!(has_more);
@@ -281,6 +328,32 @@ impl HqTool for VaultSearchTool {
         }
         Ok(found)
     }
+}
+
+type Sections = std::collections::HashMap<String, hq_db::sections::Hit>;
+
+/// Notes found through their sections, with each note's section, or `None` while the index is
+/// not built.
+fn section_search(
+    index: &SectionIndex,
+    conn: &rusqlite::Connection,
+    query: &str,
+    meaning: Option<(&[f32], &str)>,
+    limit: usize,
+) -> Result<Option<(Vec<hq_core::types::SearchResult>, Sections)>> {
+    let Some(sections) = index.ready(conn)? else {
+        return Ok(None);
+    };
+    let hits = hq_db::sections::search(&sections, query, limit.saturating_mul(2))?;
+    let by_meaning = match meaning {
+        Some((vector, model)) => {
+            hq_db::search::semantic_search(conn, vector, model, limit.saturating_mul(2))?
+        }
+        None => Vec::new(),
+    };
+    let results = hq_db::sections::results(conn, query, &hits, by_meaning, limit)?;
+    let by_path = hits.into_iter().map(|h| (h.path.clone(), h)).collect();
+    Ok(Some((results, by_path)))
 }
 
 /// What a search hit can say about a note's age. A hit has no text to read, so only the name and

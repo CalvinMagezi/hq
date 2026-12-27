@@ -11,10 +11,12 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::note_index::meta::{parse_front_matter, yaml_str, yaml_str_list};
 
+mod results;
 pub mod split;
 #[cfg(test)]
 mod tests;
 
+pub use results::results;
 pub use split::{Kind, Section, split};
 
 /// Added to the main database's file name.
@@ -48,6 +50,7 @@ pub fn prepare(conn: &Connection) -> Result<()> {
         "DROP TABLE IF EXISTS notes;
          DROP TABLE IF EXISTS sections;
          DROP TABLE IF EXISTS sections_fts;
+         DROP TABLE IF EXISTS built;
          CREATE TABLE notes (path TEXT PRIMARY KEY, hash TEXT NOT NULL);
          CREATE TABLE sections (
              id INTEGER PRIMARY KEY,
@@ -58,6 +61,7 @@ pub fn prepare(conn: &Connection) -> Result<()> {
              kind TEXT NOT NULL
          );
          CREATE INDEX sections_path ON sections (path);
+         CREATE TABLE built (at INTEGER NOT NULL);
          CREATE VIRTUAL TABLE sections_fts USING fts5(
              title, heading, body, tokenize='porter unicode61'
          );",
@@ -161,6 +165,55 @@ pub fn sync(index: &Connection, main: &Connection, vault: &Path, limit: usize) -
     Ok(done)
 }
 
+/// Notes a search indexes on its way, about what a few saves leave behind. More is the daemon's
+/// work, since it runs only on a charger.
+pub const CATCH_UP: usize = 50;
+
+/// One vault's section index: where its file is and where the notes are.
+#[derive(Debug, Clone)]
+pub struct SectionIndex {
+    file: PathBuf,
+    vault: PathBuf,
+}
+
+impl SectionIndex {
+    /// The index of the vault at `vault`, beside its database.
+    pub fn of_vault(vault: &Path) -> Self {
+        Self {
+            file: path_beside(&vault.join("_data").join("vault.db")),
+            vault: vault.to_path_buf(),
+        }
+    }
+
+    fn built(index: &Connection) -> Result<bool> {
+        Ok(index.query_row("SELECT EXISTS (SELECT 1 FROM built)", [], |r| r.get(0))?)
+    }
+
+    /// Index up to `limit` changed notes, making the index when there is none.
+    pub fn build(&self, main: &Connection, limit: usize) -> Result<Synced> {
+        let index = open(&self.file)?;
+        let done = sync(&index, main, &self.vault, limit)?;
+        if done.left == 0 && !Self::built(&index)? {
+            index.execute("INSERT INTO built (at) VALUES (unixepoch())", [])?;
+        }
+        Ok(done)
+    }
+
+    /// The index to search, brought a little further up to date. `None` until a first build has
+    /// finished, so no search answers from part of the vault.
+    pub fn ready(&self, main: &Connection) -> Result<Option<Connection>> {
+        if !self.file.exists() {
+            return Ok(None);
+        }
+        let index = open(&self.file)?;
+        if !Self::built(&index)? {
+            return Ok(None);
+        }
+        sync(&index, main, &self.vault, CATCH_UP)?;
+        Ok(Some(index))
+    }
+}
+
 /// A note's best section for a query.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
@@ -168,6 +221,8 @@ pub struct Hit {
     pub heading: String,
     pub start_line: usize,
     pub end_line: usize,
+    /// The section's text, or the listed question that matched.
+    pub text: String,
     /// The share of the query's subject words the section, its heading and its title hold.
     pub words: f64,
 }
@@ -205,55 +260,97 @@ pub fn strength(hits: &[Hit]) -> Strength {
     }
 }
 
-/// Each note's best section for `query`, best first. Any word may match; a section with more of
-/// them, or with them in the title, heading or a listed question, ranks higher.
-pub fn search(index: &Connection, query: &str, limit: usize) -> Result<Vec<Hit>> {
-    let asked = crate::search::content_words(query);
-    let expression = crate::search::sanitize_fts_query_any(&asked);
-    if expression.is_empty() || limit == 0 {
-        return Ok(Vec::new());
-    }
+/// Each note's best row of one kind for an FTS expression, best first.
+fn ranked(
+    index: &Connection,
+    expression: &str,
+    query: &str,
+    kind: Kind,
+    limit: usize,
+) -> Result<Vec<Hit>> {
+    // No column weights: in tests they changed nothing.
     let mut stmt = index.prepare(
         "SELECT s.path, s.heading, s.start_line, s.end_line, f.title, f.body
            FROM sections_fts f JOIN sections s ON s.id = f.rowid
-          WHERE sections_fts MATCH ?1
-          ORDER BY bm25(sections_fts, 4.0, 2.0, 1.0)
-                   * (CASE s.kind WHEN 'answers' THEN 1.5 ELSE 1.0 END)
-          LIMIT ?2",
+          WHERE sections_fts MATCH ?1 AND s.kind = ?2
+          ORDER BY bm25(sections_fts), s.path, s.start_line
+          LIMIT ?3",
     )?;
     // Several sections of one note can crowd the top, so read more rows than notes wanted.
-    let rows = stmt.query_map(params![expression, i64::try_from(limit * 8)?], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, i64>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-        ))
-    })?;
+    let rows = stmt.query_map(
+        params![expression, kind.as_str(), i64::try_from(limit * 8)?],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        },
+    )?;
     let mut seen = std::collections::HashSet::new();
     let mut hits = Vec::new();
     for row in rows {
-        let (path, heading, start, end, title, body) = row?;
+        let (path, heading, start, end, title, text) = row?;
         if !seen.insert(path.clone()) {
             continue;
         }
-        let words = crate::chat_snippet::coverage(&format!("{title} {heading} {body}"), query);
+        let words = crate::chat_snippet::coverage(&format!("{title} {heading} {text}"), query);
         hits.push(Hit {
             path,
             heading,
             start_line: usize::try_from(start).unwrap_or(1),
             end_line: usize::try_from(end).unwrap_or(1),
+            text,
             words,
         });
         if hits.len() == limit {
             break;
         }
     }
-    // Records kept for their own sake come after everything else, as in note search.
-    hits.sort_by_key(|h| crate::search::is_background(&h.path));
     Ok(hits)
+}
+
+/// The usual reciprocal rank fusion constant, as note search uses.
+const RRF_K: f64 = 60.0;
+
+/// Each note's best section for `query`, best first. Any word may match. Sections and listed
+/// questions are ranked apart and merged by place; a note's section text is preferred to its
+/// question when both matched, since it is what the reader wants to see.
+pub fn search(index: &Connection, query: &str, limit: usize) -> Result<Vec<Hit>> {
+    let asked = crate::search::content_words(query);
+    let expression = crate::search::sanitize_fts_query_any(&asked);
+    if expression.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut merged: HashMap<String, (f64, Hit)> = HashMap::new();
+    for kind in [Kind::Body, Kind::Answers] {
+        for (place, hit) in ranked(index, &expression, query, kind, limit)?
+            .into_iter()
+            .enumerate()
+        {
+            let share = 1.0 / (RRF_K + place as f64 + 1.0);
+            merged
+                .entry(hit.path.clone())
+                .and_modify(|(score, held)| {
+                    *score += share;
+                    held.words = held.words.max(hit.words);
+                })
+                .or_insert((share, hit));
+        }
+    }
+    let mut scored: Vec<(f64, Hit)> = merged.into_values().collect();
+    // Records kept for their own sake come after everything else, as in note search.
+    scored.sort_by(|a, b| {
+        crate::search::is_background(&a.1.path)
+            .cmp(&crate::search::is_background(&b.1.path))
+            .then_with(|| b.0.total_cmp(&a.0))
+            .then_with(|| b.1.words.total_cmp(&a.1.words))
+            .then_with(|| a.1.path.cmp(&b.1.path))
+    });
+    Ok(scored.into_iter().take(limit).map(|(_, hit)| hit).collect())
 }
 
 /// The hash the index holds for a note, to tell a stale row from a current one.

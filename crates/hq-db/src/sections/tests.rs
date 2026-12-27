@@ -85,3 +85,31 @@ fn the_index_sits_beside_the_database_under_a_name_backups_skip() {
     let path = path_beside(Path::new("/v/_data/vault.db"));
     assert_eq!(path, Path::new("/v/_data/vault.db-sections"));
 }
+
+#[test]
+fn a_search_waits_for_the_first_build_and_then_follows_saves() {
+    let fx = Fixture::new();
+    fx.save("Notebooks/a.md", "heron\n");
+    let index = SectionIndex::of_vault(fx.dir.path());
+    std::fs::create_dir_all(fx.dir.path().join("_data")).unwrap();
+    let ready = |main: &crate::Database| main.with_conn(|c| index.ready(c)).unwrap();
+    assert!(ready(&fx.main).is_none(), "nothing built yet");
+    let part = fx.main.with_conn(|c| index.build(c, 0)).unwrap();
+    assert_eq!(part.left, 1);
+    assert!(
+        ready(&fx.main).is_none(),
+        "a part-built index is not searched"
+    );
+    fx.main.with_conn(|c| index.build(c, 10)).unwrap();
+
+    fx.save("Notebooks/b.md", "egret\n");
+    let conn = ready(&fx.main).unwrap();
+    assert_eq!(search(&conn, "egret", 5).unwrap().len(), 1);
+    let hits = search(&conn, "heron egret", 5).unwrap();
+    let found = fx
+        .main
+        .with_conn(|c| results(c, "heron egret", &hits, Vec::new(), 5))
+        .unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(found[0].relevance > found[1].relevance);
+}
