@@ -381,7 +381,7 @@ pub fn compared(conn: &Connection) -> Result<Compared> {
 }
 
 pub fn save_compared(conn: &Connection, now: &Compared) -> Result<()> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     tx.execute_batch("DELETE FROM similar_notes; DELETE FROM similar_pairs;")?;
     {
         let mut note = tx.prepare("INSERT INTO similar_notes (path, stamp) VALUES (?1, ?2)")?;
