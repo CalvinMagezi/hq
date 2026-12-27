@@ -110,6 +110,8 @@ ekyuma-fixtures = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.
 
 [target.'cfg(unix)'.dependencies]
 hq-gate = { workspace = true }
+# For `hq doctor`'s screen lines: the words about a permission are said in one place.
+hq-screen = { path = "../hq-screen" }
 hq-net = { workspace = true }
 hq-tunnel = { workspace = true, optional = true }
 hq-bridge = { workspace = true, optional = true }

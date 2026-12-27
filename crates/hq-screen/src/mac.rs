@@ -20,6 +20,7 @@ use objc2_core_graphics::{
     kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerName,
 };
 
+use crate::permissions::refused;
 use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax, private};
 
 const MAX_DISPLAYS: usize = 16;
@@ -348,12 +349,9 @@ impl Screen for Mac {
 
     fn capture(&mut self, display: &Display) -> Result<RgbImage, Fail> {
         if !CGPreflightScreenCaptureAccess() {
-            ask_for_screen_recording();
             return Err((
                 "screen_recording_permission",
-                "HQ is not allowed to see this screen yet. On the Mac: System Settings, Privacy \
-                 and Security, Screen Recording, then turn on hq and restart the HQ host."
-                    .into(),
+                refused(&self.missing(), "see"),
             ));
         }
         let broke = |e: String| ("capture_failed", format!("could not take the picture: {e}"));
@@ -393,12 +391,7 @@ impl Screen for Mac {
 
     fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
         if !CGPreflightPostEventAccess() {
-            return Err((
-                "accessibility_permission",
-                "HQ is not allowed to read this screen by name yet. On the Mac: System Settings, \
-                 Privacy and Security, Accessibility, then turn on hq and restart the HQ host."
-                    .into(),
-            ));
+            return Err(("accessibility_permission", refused(&self.missing(), "read")));
         }
         let (elements, handles) = mac_ax::read()?.into_iter().unzip();
         self.handles = handles;

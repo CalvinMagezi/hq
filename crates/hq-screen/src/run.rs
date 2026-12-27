@@ -7,7 +7,10 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::action::{self, Action, Button, Key, Modifier, Place};
-use crate::{Display, Element, Fail, Named, Screen, elements, live, ocr, picture, private, unlock};
+use crate::{
+    Display, Element, Fail, Named, Screen, elements, live, ocr, permissions, picture, private,
+    unlock,
+};
 
 /// Longest copied text sent to the owner.
 const MAX_COPIED_CHARS: usize = 20_000;
@@ -69,6 +72,10 @@ fn status(screen: &mut dyn Screen) -> Result<Value, Fail> {
         "can_copy": screen.can_copy(),
         "unlock": screen.lock().is_some_and(|lock| lock.is_set()),
     });
+    let program = permissions::this_program();
+    if let Some(fix) = permissions::permission_fix(&missing, program.as_deref()) {
+        out["fix"] = json!(fix);
+    }
     if asleep {
         out["note"] = json!("The display is asleep; looking wakes it.");
     } else if displays.is_empty() {
@@ -287,12 +294,11 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     if screen.platform() != "android" && actions.iter().any(phone_key) {
         return Err(("invalid", "that key is only on a phone".into()));
     }
-    if screen.missing().contains(&"accessibility") {
+    let missing = screen.missing();
+    if missing.contains(&"accessibility") {
         return Err((
             "accessibility_permission",
-            "HQ is not allowed to control this computer yet. On the Mac: System Settings, Privacy \
-             and Security, Accessibility, then turn on hq and restart the HQ host."
-                .into(),
+            permissions::refused(&missing, "control"),
         ));
     }
     screen.wake();

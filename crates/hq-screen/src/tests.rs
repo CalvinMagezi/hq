@@ -303,6 +303,9 @@ fn without_the_permission_nothing_is_pressed() {
     let status = run::call(&mut fake, "screen.status", &json!({})).unwrap();
     assert_eq!(status["can_look"], true);
     assert_eq!(status["can_act"], false);
+    let fix = status["fix"].as_str().unwrap();
+    assert!(fix.contains("under Accessibility"), "{fix}");
+    assert!(failed.1.contains("remove it with"), "{}", failed.1);
 }
 
 #[test]

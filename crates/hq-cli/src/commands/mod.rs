@@ -17,6 +17,8 @@ pub mod daemon;
 pub mod decide;
 pub mod decisions;
 pub mod doctor;
+#[cfg(unix)]
+pub mod doctor_screen;
 pub mod e2e_worker;
 pub mod edge;
 pub mod egress;
