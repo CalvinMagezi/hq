@@ -132,6 +132,16 @@ async function getProfileIdentity() {
   return { profile_id: profileId, profile_label: profileLabel };
 }
 
+const MAX_PROFILE_LABEL = 40;
+
+// The name the owner gives this profile, so Agent HQ can tell several apart. Empty goes back to
+// the made-up one.
+async function renameProfile(label) {
+  const clean = String(label ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  await chrome.storage.local.set({ profile_label: clean.slice(0, MAX_PROFILE_LABEL) });
+  if (nativePort) await sendHello();
+}
+
 async function isPaused() {
   const { paused = false } = await chrome.storage.local.get("paused");
   return paused;
@@ -1658,6 +1668,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   void (async () => {
     if (msg.hq_popup === "toggle") {
       await setPaused(!(await isPaused()));
+    } else if (msg.hq_popup === "rename") {
+      await renameProfile(msg.label);
     } else if (msg.hq_popup === "meet_start") {
       await meetStart();
     } else if (msg.hq_popup === "meet_stop") {

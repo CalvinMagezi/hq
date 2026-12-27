@@ -266,6 +266,25 @@ pub fn thread_is_ask_owned(conn: &Connection, thread_id: &str) -> Result<bool> {
     Ok(thread_has_ask(conn, thread_id, None, None)? && thread_is_mcp_only(conn, thread_id)?)
 }
 
+/// Whether this thread is a read-only question's own, so a reply HQ starts by itself must stay out
+/// of it: asked into read-only, not one of the owner's own chats, and holding nothing the owner
+/// typed. One question asked into the main chat does not make the main chat the asker's.
+pub fn thread_is_read_only_asks(conn: &Connection, thread_id: &str) -> Result<bool> {
+    if crate::chat::is_owner_thread(conn, thread_id)?
+        || !thread_has_ask(conn, thread_id, None, Some("read_only"))?
+    {
+        return Ok(false);
+    }
+    let owner_typed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE thread_id = ?1 AND role = 'user'
+            AND COALESCE(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.source.kind') END, '')
+                <> 'mcp')",
+        [thread_id],
+        |row| row.get(0),
+    )?;
+    Ok(!owner_typed)
+}
+
 /// Asks of this scope and mode still waiting for an answer.
 pub fn count_pending_mode(conn: &Connection, scope: &str, mode: &str) -> Result<i64> {
     conn.query_row(

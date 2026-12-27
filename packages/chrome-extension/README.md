@@ -8,7 +8,7 @@ Unpacked MV3 extension and Native Messaging bridge (`HQ-BROWSER-001` spike, `HQ-
 hq chrome install        # registers the native host and unpacks this extension to ~/.hq/chrome-extension/
 ```
 
-Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the folder it printed. Keep `hq host serve` running. The toolbar popup shows the connection and has **Pause**: while paused the extension is disconnected and refuses every host command until resumed.
+Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the folder it printed. Keep `hq host serve` running. Chrome only takes an unpacked extension from you, once in each profile, so repeat that in every profile you want HQ to reach (`hq chrome profiles` lists which still lack it). All of them stay connected at once. The toolbar popup lets you name the profile (the name HQ calls it by), shows the connection and has **Pause**: while paused the extension is disconnected and refuses every host command until resumed.
 
 ## Command protocol
 

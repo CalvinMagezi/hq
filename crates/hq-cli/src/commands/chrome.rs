@@ -1,4 +1,5 @@
 //! `hq chrome install`: register the Native Messaging host and unpack the extension.
+//! `hq chrome profiles`: which Chrome profiles have it.
 
 use anyhow::{Result, bail};
 use std::path::PathBuf;
@@ -6,12 +7,14 @@ use std::path::PathBuf;
 #[cfg(unix)]
 pub fn run(sub: &str, hosts_dir: Option<PathBuf>) -> Result<()> {
     use anyhow::Context;
-    if sub != "install" {
-        bail!("unknown subcommand '{sub}': use `hq chrome install`");
-    }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .context("HOME is not set")?;
+    match sub {
+        "install" => {}
+        "profiles" => return profiles(&home, &hq_core::config::HqConfig::hq_dir()),
+        _ => bail!("unknown subcommand '{sub}': use `hq chrome install` or `hq chrome profiles`"),
+    }
     let plan = hq_host::InstallPlan {
         hq_exe: std::env::current_exe().context("finding this hq binary")?,
         hosts_dir: hosts_dir.unwrap_or_else(|| hq_host::default_hosts_dir(&home)),
@@ -25,14 +28,57 @@ pub fn run(sub: &str, hosts_dir: Option<PathBuf>) -> Result<()> {
         report.extension_id
     );
     println!();
-    println!("Load the extension once:");
-    println!("  1. open chrome://extensions and turn on Developer mode");
-    println!(
-        "  2. Load unpacked, then pick {}",
-        report.extension_dir.display()
-    );
+    print_steps(&report.extension_dir);
     println!("Then keep `hq host serve` running; the extension connects by itself.");
     println!("Pause it any time from its toolbar popup.");
+    // Best effort: a Mac that has no Chrome yet, or will not let us look, still installed.
+    if profiles(&home, &plan.hq_dir).is_err() {
+        println!("Repeat those steps in each Chrome profile you want HQ to reach.");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn print_steps(extension_dir: &std::path::Path) {
+    println!("Chrome only takes this from you, once in each profile:");
+    println!("  1. open chrome://extensions and turn on Developer mode (leave it on)");
+    println!(
+        "  2. Load unpacked, then pick {} (on a Mac, Cmd+Shift+G lets you paste the path)",
+        extension_dir.display()
+    );
+}
+
+#[cfg(unix)]
+fn profiles(home: &std::path::Path, hq_dir: &std::path::Path) -> Result<()> {
+    use anyhow::Context;
+    use hq_host::ProfileExtension;
+    let data = hq_host::default_user_data_dir(home);
+    let id = hq_host::chrome_extension_id().context("reading the extension's id")?;
+    let found = hq_host::chrome_profiles(&data, &id).map_err(|e| {
+        let hint = if e.kind() == std::io::ErrorKind::PermissionDenied {
+            ". If macOS is refusing, allow the app that runs this under System Settings, Privacy & Security, Full Disk Access"
+        } else {
+            ""
+        };
+        anyhow::anyhow!("could not read Chrome's profiles in {}: {e}{hint}", data.display())
+    })?;
+    println!();
+    println!("Chrome profiles on this computer:");
+    for p in &found {
+        let state = match p.extension {
+            ProfileExtension::On => "has HQ's extension",
+            ProfileExtension::Off => "has it, switched off (turn it on in chrome://extensions)",
+            ProfileExtension::Missing => "not added",
+        };
+        println!("  {} ({}): {state}", p.name, p.dir);
+    }
+    if found
+        .iter()
+        .any(|p| p.extension == ProfileExtension::Missing)
+    {
+        println!();
+        print_steps(&hq_dir.join("chrome-extension"));
+    }
     Ok(())
 }
 
