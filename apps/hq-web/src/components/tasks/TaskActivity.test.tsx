@@ -218,3 +218,21 @@ test('a briefing with no contributors says no one is on record, and an empty ini
   const none = plain(renderToString(<InitiativeBriefingView view={initiative({ tasks_shown: 0 })} nowMs={NOW} />))
   expect(none).toContain('nothing to brief')
 })
+
+test('a holder that asked for quiet time shows until when, and then that it has gone quiet', () => {
+  const holder = {
+    lease_id: 'ws-1',
+    actor: 'run',
+    harness: '',
+    branch: '',
+    harness_session: null,
+    started_at: '2026-10-15 11:00:00',
+    last_heartbeat_at: '2026-10-15 11:50:00',
+    ended_at: null,
+    end_reason: null,
+    live: true,
+  }
+  const html = (quiet_until: string) => renderToString(<TaskActivityView view={{ ...base(), holders: [{ ...holder, quiet_until }] }} nowMs={NOW} />)
+  expect(html('2026-10-15 13:20:00')).toContain('quiet until')
+  expect(html('2026-10-15 11:55:00')).toContain('gone quiet')
+})

@@ -47,13 +47,13 @@ macro_rules! outside_actor_sql {
 }
 
 /// The cut-off a lease's last heartbeat is compared with: `?1` for an outside agent, `?2` for
-/// everyone else.
+/// everyone else, or earlier for a lease that asked for a longer quiet time.
 macro_rules! silent_since_sql {
     () => {
         concat!(
-            "datetime('now', CASE WHEN ",
+            "MIN(datetime('now', CASE WHEN ",
             outside_actor_sql!(),
-            " THEN ?1 ELSE ?2 END)"
+            " THEN ?1 ELSE ?2 END), datetime('now', '-' || COALESCE(quiet_secs, 0) || ' seconds'))"
         )
     };
 }
@@ -101,6 +101,22 @@ pub struct WorkSession {
     pub end_reason: Option<String>,
     /// Seconds from start to the end, or to the last sign of life while live.
     pub active_seconds: i64,
+    /// The quiet time this claim asked for, if it asked for one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet_secs: Option<i64>,
+    /// When a live lease with a quiet time becomes free if nothing more is heard.
+    #[serde(
+        serialize_with = "crate::wire_time::utc_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub quiet_until: Option<String>,
+}
+
+impl WorkSession {
+    /// How long this lease lives without a heartbeat, given the configured lease time.
+    pub fn ttl(&self, ttl_secs: i64) -> i64 {
+        lease_ttl_for(&self.actor, ttl_secs).max(self.quiet_secs.unwrap_or(0))
+    }
 }
 
 /// What a claimer says about itself. Self-declared: the lease is attribution
@@ -129,7 +145,8 @@ const LEASE_COLS: &str = "id, task_id, actor, harness, external_session_ref, hos
      harness_session_id, started_at, last_heartbeat_at, ended_at, end_reason, \
      CAST(strftime('%s', COALESCE(ended_at, CASE WHEN harness_session_id IS NULL \
          THEN last_heartbeat_at ELSE datetime('now') END)) AS INTEGER) \
-       - CAST(strftime('%s', started_at) AS INTEGER)";
+       - CAST(strftime('%s', started_at) AS INTEGER), quiet_secs, \
+     CASE WHEN ended_at IS NULL THEN datetime(last_heartbeat_at, '+' || quiet_secs || ' seconds') END";
 
 fn row_to_lease(r: &rusqlite::Row) -> rusqlite::Result<WorkSession> {
     Ok(WorkSession {
@@ -147,6 +164,8 @@ fn row_to_lease(r: &rusqlite::Row) -> rusqlite::Result<WorkSession> {
         ended_at: r.get(11)?,
         end_reason: r.get(12)?,
         active_seconds: r.get::<_, Option<i64>>(13)?.unwrap_or(0).max(0),
+        quiet_secs: r.get(14)?,
+        quiet_until: r.get(15)?,
     })
 }
 
@@ -421,8 +440,8 @@ fn resume_lease(conn: &Connection, old: &WorkSession, token: &str) -> Result<Wor
     )?;
     conn.execute(
         "INSERT INTO task_work_sessions \
-         (id, task_id, actor, harness, external_session_ref, host, cwd, branch, token_hash) \
-         SELECT ?1, task_id, actor, harness, external_session_ref, host, cwd, branch, ?2 \
+         (id, task_id, actor, harness, external_session_ref, host, cwd, branch, token_hash, quiet_secs) \
+         SELECT ?1, task_id, actor, harness, external_session_ref, host, cwd, branch, ?2, quiet_secs \
          FROM task_work_sessions WHERE id = ?3",
         params![id, hash_token(token), old.id],
     )?;
@@ -807,7 +826,7 @@ fn release_lease(
                 let silent: bool = conn.query_row(
                     "SELECT harness_session_id IS NULL AND last_heartbeat_at < datetime('now', ?2) \
                      FROM task_work_sessions WHERE id = ?1",
-                    params![lease.id, ttl_expr(lease_ttl_for(&lease.actor, ttl_secs))],
+                    params![lease.id, ttl_expr(lease.ttl(ttl_secs))],
                     |r| r.get(0),
                 )?;
                 let ended_at = if silent {
