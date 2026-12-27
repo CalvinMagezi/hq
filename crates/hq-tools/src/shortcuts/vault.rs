@@ -176,8 +176,10 @@ impl HqTool for VaultNoteShortcut {
         let relative_path = format!("Notebooks/{}/{}.md", folder, title);
         let vault_for_hints = self.vault_path.clone();
         let rel_for_hints = relative_path.clone();
+        let db = self.recorder.as_ref().map(|r| r.db());
         let filing = tokio::task::spawn_blocking(move || {
-            hq_vault::filing::hints_for_new_note(&vault_for_hints, &rel_for_hints)
+            let index = db.as_deref().map(|d| d as &dyn hq_vault::known::NoteIndex);
+            hq_vault::filing::hints_for_new_note(&vault_for_hints, &rel_for_hints, index)
         })
         .await
         .unwrap_or_default();

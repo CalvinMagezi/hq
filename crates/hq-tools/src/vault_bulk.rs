@@ -304,6 +304,7 @@ fn select(vault: &VaultClient, args: &Value) -> Result<Vec<String>> {
 /// The plan's items, and the notes left out of it with why.
 fn build_items(
     vault: &VaultClient,
+    index: &dyn hq_vault::known::NoteIndex,
     action: Action,
     change: &Change,
     fence: Fence,
@@ -398,7 +399,7 @@ fn build_items(
         path, to: Some(to), ..
     }) = items.first()
     {
-        vault.move_note(path, to, true)?;
+        vault.move_note_using(path, to, true, Some(index))?;
     }
     Ok((items, skipped))
 }
@@ -496,7 +497,14 @@ impl VaultBulkTool {
         if paths.len() > MAX_ITEMS {
             bail!("that is more than {MAX_ITEMS} notes; run it in parts");
         }
-        let (items, skipped) = build_items(&self.vault, action, &change, fence, &paths)?;
+        let (items, skipped) = build_items(
+            &self.vault,
+            self.db.as_ref(),
+            action,
+            &change,
+            fence,
+            &paths,
+        )?;
         if items.is_empty() {
             let why = skipped
                 .first()

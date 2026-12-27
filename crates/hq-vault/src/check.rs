@@ -5,6 +5,7 @@
 //! same for a note already on disk. Both resolve with [`crate::links`], so a link counts as
 //! broken here exactly when the health report and a move would count it.
 
+use crate::known::NoteIndex;
 use crate::links::{LinkRef, NoteInput, NoteSet, Resolution, aliases_of, extract, fold};
 use crate::walk::{Walked, walk};
 use anyhow::{Result, bail};
@@ -40,10 +41,26 @@ pub fn broken_links_in(
     vault: &Path,
     from: &str,
     content: &str,
+    index: Option<&dyn NoteIndex>,
 ) -> (Vec<BrokenLink>, Vec<AmbiguousLink>) {
     let links: Vec<LinkRef> = extract(content);
     if links.is_empty() {
         return (Vec::new(), Vec::new());
+    }
+    // Links that each reach one note by the index need nothing more. Any other is looked at
+    // again against the files, which also hold the attachments.
+    if let Some(notes) = index.and_then(|i| i.notes()) {
+        let inputs = notes.into_iter().map(|n| NoteInput {
+            path: n.path,
+            aliases: n.aliases,
+        });
+        let set = NoteSet::new(inputs, Vec::new());
+        if links
+            .iter()
+            .all(|l| matches!(set.resolve(from, l), Resolution::Unique(_)))
+        {
+            return (Vec::new(), Vec::new());
+        }
     }
     let walked = walk(vault, false);
     let mut set = note_set(&walked, false);
@@ -94,7 +111,7 @@ pub fn broken_links(vault: &Path, rel: &str) -> Result<(Vec<BrokenLink>, Vec<Amb
         bail!("no note at '{rel}'");
     }
     let content = std::fs::read_to_string(abs)?;
-    Ok(broken_links_in(vault, &rel, &content))
+    Ok(broken_links_in(vault, &rel, &content, None))
 }
 
 fn note_set(walked: &Walked, with_aliases: bool) -> NoteSet {
@@ -287,7 +304,7 @@ mod tests {
         ]);
         let text = "[[Plan#Goals]] [[Jo]] ![[pic.png]] [[#here]] [w](https://e.com) \
                     `[[Code]]` [[Twin]] [[Missing]]";
-        let (broken, ambiguous) = broken_links_in(v.path(), "Notebooks/New.md", text);
+        let (broken, ambiguous) = broken_links_in(v.path(), "Notebooks/New.md", text, None);
         assert_eq!(broken.len(), 1);
         assert_eq!(broken[0].link, "[[Missing]]");
         assert_eq!(ambiguous.len(), 1);
@@ -300,7 +317,7 @@ mod tests {
         let v = vault(&[("Exports/2026/dump.md", "x"), ("Archive/Old log.md", "x")]);
         let text =
             "[[dump]] [[Exports/2026/dump]] [[Old log#Top]] [a](/Archive/Old%20log.md) [[gone]]";
-        let (broken, _) = broken_links_in(v.path(), "Notebooks/New.md", text);
+        let (broken, _) = broken_links_in(v.path(), "Notebooks/New.md", text, None);
         assert_eq!(broken.len(), 1, "{broken:?}");
         assert_eq!(broken[0].link, "[[gone]]");
     }
@@ -315,6 +332,7 @@ mod tests {
             v.path(),
             "Notebooks/x.md",
             "[[Quarterly Reveiw]] [[Zzzzzzzz]]",
+            None,
         );
         assert_eq!(broken[0].did_you_mean.as_deref(), Some("Quarterly Review"));
         assert_eq!(broken[1].did_you_mean, None);
@@ -323,7 +341,7 @@ mod tests {
     #[test]
     fn two_equally_near_notes_give_no_suggestion() {
         let v = vault(&[("Notebooks/Plan A.md", ""), ("Notebooks/Plan B.md", "")]);
-        let (broken, _) = broken_links_in(v.path(), "Notebooks/x.md", "[[Plan C]]");
+        let (broken, _) = broken_links_in(v.path(), "Notebooks/x.md", "[[Plan C]]", None);
         assert_eq!(broken[0].did_you_mean, None);
     }
 
@@ -331,7 +349,7 @@ mod tests {
     fn a_note_with_no_links_costs_no_walk_and_reports_nothing() {
         let v = vault(&[("Notebooks/a.md", "")]);
         assert_eq!(
-            broken_links_in(v.path(), "Notebooks/a.md", "plain text"),
+            broken_links_in(v.path(), "Notebooks/a.md", "plain text", None),
             (vec![], vec![])
         );
     }

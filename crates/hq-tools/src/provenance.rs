@@ -414,6 +414,11 @@ impl Recorder {
         Self { db, vault_path }
     }
 
+    /// The database the writes are recorded in.
+    pub(crate) fn db(&self) -> Arc<Database> {
+        self.db.clone()
+    }
+
     /// A note was written by the tool call whose arguments are `args`.
     ///
     /// A tool call is never the owner's own hand, so a pinned note written by a caller HQ cannot

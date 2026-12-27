@@ -223,7 +223,7 @@ fn name_after_page(
     let Some(to) = free_name(vault, path, title) else {
         return unchanged;
     };
-    let report = match vault.move_note(path, &to, false) {
+    let report = match vault.move_note_using(path, &to, false, Some(db.as_ref())) {
         Ok(report) => report,
         Err(e) => {
             tracing::warn!(path, error = %e, "link capture: could not rename the note");
