@@ -419,6 +419,12 @@ pub(crate) enum Commands {
         cmd: commands::task::TaskCmd,
     },
 
+    /// Answer with your ChatGPT plan (Sign in with ChatGPT)
+    Chatgpt {
+        #[command(subcommand)]
+        cmd: commands::chatgpt::ChatgptCmd,
+    },
+
     /// Connect a GitHub Copilot seat (personal or organization)
     Copilot {
         /// Subcommand: signin (connect with a short code), signout, status, link (use the seat

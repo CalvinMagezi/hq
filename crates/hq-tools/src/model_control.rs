@@ -20,6 +20,7 @@ pub use link::{
     apply as apply_copilot_link, choose_model, commit as commit_copilot_link,
     prepare as prepare_copilot_link, store_and_commit as store_and_commit_copilot_link,
 };
+pub mod chatgpt;
 mod picker;
 pub use picker::{Catalog, Lent, PickerList, load_catalog, picker_list};
 

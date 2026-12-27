@@ -78,6 +78,7 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Env { .. }
         | Commands::Task { .. }
         | Commands::Verify { .. }
+        | Commands::Chatgpt { .. }
         | Commands::Copilot { .. }
         | Commands::Status
         | Commands::Stop { .. }
@@ -272,6 +273,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             action: Some(EnvAction::Set { provider, from_env }),
         } => commands::env::set(config, &provider, from_env.as_deref()).await,
         Commands::Task { cmd } => commands::task::run(config, cmd).await,
+        Commands::Chatgpt { cmd } => commands::chatgpt::run(config, cmd).await,
         Commands::Copilot {
             sub,
             model,

@@ -86,6 +86,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "github", "connect"]
             | ["api", "github", "repos", "confirm"]
             | ["api", "copilot", "signin"]
+            | ["api", "chatgpt", "signin" | "settings"]
+            | ["api", "chatgpt", "signin", "callback"]
             | ["api", "edge", "network"]
             | ["api", "suite", "sinks", "peer"]
             // Keys and the app lock.

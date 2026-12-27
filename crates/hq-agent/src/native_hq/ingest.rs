@@ -259,7 +259,7 @@ pub fn wire_post_turn_ingestion(
     let local = hq_core::config::HqConfig::load_cached()
         .is_ok_and(|c| c.daemon.memory_extraction == hq_core::config::MemoryExtraction::Local);
     let llm = (!local).then(|| {
-        let router = Arc::new(hq_llm::router::LlmRouter::from_env())
+        let router = Arc::new(hq_llm::router::LlmRouter::from_env_unattended())
             as Arc<dyn hq_llm::provider::LlmProvider>;
         hq_memory::MemoryLlm::with_provider(
             router,
