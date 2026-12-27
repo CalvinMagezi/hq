@@ -22,7 +22,8 @@
 .hq-phone-more[hidden]{display:none}
 /* While typing, or with the phone on its side, every line of height goes to the picture. */
 .hq-screen.is-touch:has(.hq-phone-type) .hq-screen-pick{display:none}
-@media (max-height:500px){
+/* A phone on its side. The width tells it from a phone held upright with the keyboard open, which is as short. */
+@media (max-height:500px) and (min-width:600px){
   .hq-screen.is-touch .hq-screen-pick{display:none}
   .hq-screen.is-touch{gap:4px;padding:4px}
   .hq-screen.is-touch .hq-phone-bar{flex-direction:row;flex-wrap:wrap;gap:4px}
