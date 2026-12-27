@@ -243,11 +243,13 @@ const ESCALATION_TITLE: &str = "A background task did not finish";
 const ESCALATION_BODY: &str =
     "A background task did not finish. Open the chat to see what is missing.";
 
+/// HQ's own failure is not a question for the owner: it is kept as a record, not raised in Needs
+/// you or pushed, and the morning message says when something is left undone.
 fn escalate(db: &Database, run: &RunRow, why: &str) {
     tracing::info!(run = %run.run_id, why, "subagent followup: escalating unfinished run");
     let mut item = ValueItem::new(
         FOLLOWUP_SOURCE,
-        ValueKind::ActionNeeded,
+        ValueKind::Fyi,
         ESCALATION_TITLE,
         ESCALATION_BODY,
     )

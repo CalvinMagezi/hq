@@ -214,7 +214,11 @@ async fn act(
             let loud = !matches!(why, Why::OwnerHere);
             let _ = state.db.with_conn(|c| {
                 if loud && ep.silent_rule != next.silent_rule {
-                    store::log(c, thread, f.now, store::KIND_SILENT, why.as_str())?;
+                    let detail = match why {
+                        Why::LiveWork => format!("{}: {}", why.as_str(), f.live.describe()),
+                        _ => why.as_str().to_string(),
+                    };
+                    store::log(c, thread, f.now, store::KIND_SILENT, &detail)?;
                 }
                 store::save(c, thread, &next, f.now)
             });

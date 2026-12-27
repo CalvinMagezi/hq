@@ -172,19 +172,37 @@ impl Sleep {
     }
 }
 
-/// Things that keep the pulse quiet because HQ or a helper is already on it.
+/// Things that keep the pulse quiet because HQ or a helper is already on it. Only this chat's own
+/// work counts: a helper that is working, not one left open and idle, and never an outside agent's
+/// claim on a task.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Live {
     pub chat_turn: bool,
     pub helpers: u32,
     pub subagents: u32,
     pub queued: u32,
-    pub leases: u32,
 }
 
 impl Live {
     pub fn any(&self) -> bool {
-        self.chat_turn || self.helpers + self.subagents + self.queued + self.leases > 0
+        self.chat_turn || self.helpers + self.subagents + self.queued > 0
+    }
+
+    /// What is live, in fixed words and counts, so the ledger can say what kept HQ quiet.
+    pub fn describe(&self) -> String {
+        let chat = self.chat_turn.then(|| "a reply being written".to_string());
+        let counted = [
+            (self.helpers, "working helpers"),
+            (self.subagents, "background tasks"),
+            (self.queued, "waiting to start"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"));
+        chat.into_iter()
+            .chain(counted)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
