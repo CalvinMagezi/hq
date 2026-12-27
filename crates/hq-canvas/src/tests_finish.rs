@@ -103,3 +103,60 @@ fn each_message_in_a_sequence_carries_its_number() {
     assert_eq!(written(board, "1").len(), 1);
     assert_eq!(written(board, "2").len(), 1);
 }
+
+/// The size words that read `want` come out at, once every group they are in has scaled them.
+fn shown_size(board: &Board, want: &str) -> f32 {
+    let mut scale = vec![1.0f32];
+    for shape in &board.scene.shapes {
+        let k = scale.last().copied().unwrap_or(1.0);
+        match shape {
+            Shape::Shift(_, _, by) => scale.push(k * by),
+            Shape::EndShift => {
+                scale.pop();
+            }
+            Shape::Text { text, size, .. } if text == want => return size * k,
+            _ => {}
+        }
+    }
+    panic!("`{want}` was not written");
+}
+
+#[test]
+fn a_sparse_slide_is_set_larger_and_a_full_one_is_left_as_written() {
+    let sparse = laid(r#"<board size="slide"><col pad="48"><text>Short</text></col></board>"#);
+    let board = &sparse.boards[0];
+    assert_eq!((board.w, board.h), (960.0, 540.0));
+    assert_eq!(shown_size(board, "Short"), 21.0);
+    let rows = "<text>One more line of the report</text>".repeat(20);
+    let full = laid(&format!(
+        r#"<board size="slide"><col pad="16" gap="4">{rows}</col></board>"#
+    ));
+    assert_eq!(
+        shown_size(&full.boards[0], "One more line of the report"),
+        14.0
+    );
+}
+
+#[test]
+fn bars_inside_a_wrapping_column_still_reach_the_edges_of_the_screen() {
+    let laid = laid(
+        r#"<board size="phone"><col>
+             <nav id="top" title="Farm"/><text>Today</text>
+             <tabbar id="tabs"><tab label="Home"/><tab label="Cows"/></tabbar>
+           </col></board>"#,
+    );
+    let board = &laid.boards[0];
+    let tabs = board.elements().iter().find(|e| e.id == "tabs").unwrap();
+    assert_eq!((tabs.x, tabs.w), (0.0, 390.0));
+    assert_eq!(tabs.y + tabs.h, board.h);
+}
+
+#[test]
+fn a_wrapping_row_on_a_board_with_no_size_wraps_at_a_width_a_phone_reads() {
+    let notes = "<note>Read the milk book from a photo</note>".repeat(6);
+    let laid = laid(&format!(
+        r#"<board size="auto"><col pad="24"><row wrap gap="16">{notes}</row></col></board>"#
+    ));
+    assert_eq!(laid.findings, [], "{:#?}", laid.findings);
+    assert_eq!(laid.boards[0].w, 640.0);
+}
