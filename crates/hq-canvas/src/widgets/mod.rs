@@ -664,10 +664,19 @@ impl Cx<'_> {
                     padding: pad2(16.0, 16.0),
                     ..col(8.0)
                 };
+                let mut inside = self.children(el, Axis::Col);
+                // A plot takes the height its card has to spare, at the same size of words.
+                for child in &mut inside {
+                    let plot = child.owner.as_ref().is_some_and(|o| o.kind == "chart");
+                    if plot && child.style.flex_grow == 0.0 {
+                        child.style.flex_grow = 1.0;
+                        child.spare_only = true;
+                    }
+                }
                 boxed(
                     style,
                     outlined(Some(theme.surface), theme.border, 14.0),
-                    self.children(el, Axis::Col),
+                    inside,
                 )
             }
             Kind::Grid => {
@@ -1031,8 +1040,9 @@ impl Cx<'_> {
                 }
                 let style = Style {
                     padding: pad2(14.0, 16.0),
-                    // Figures side by side fill the row between them.
+                    // Figures side by side fill the row between them, all as tall as the tallest.
                     flex_grow: if parent == Axis::Row { 1.0 } else { 0.0 },
+                    align_self: (parent == Axis::Row).then_some(AlignSelf::STRETCH),
                     ..col(4.0)
                 };
                 boxed(
