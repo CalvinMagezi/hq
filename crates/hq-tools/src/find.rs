@@ -372,7 +372,18 @@ fn notes(
             place,
             json!({"path": r.note_path, "text": line(&snippet, query)}),
         );
-        hit.words = chat_snippet::coverage(&format!("{} {snippet}", r.title), query);
+        // Judged on the whole note: a 30-word snippet made a note look like a worse answer than
+        // a task, which is scored on all it says.
+        let body: Option<String> = conn
+            .query_row(
+                "SELECT f.content FROM notes_fts_rows r JOIN notes_fts f ON f.rowid = r.fts_rowid
+                  WHERE r.path = ?1",
+                params![r.note_path],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let body = body.as_deref().unwrap_or(&snippet);
+        hit.words = chat_snippet::coverage(&format!("{} {body}", r.title), query);
         hit.title_words = chat_snippet::coverage(&r.title, query);
         hit.keys.push(format!("note:{}", r.note_path));
         if hq_db::search::is_background(&r.note_path) {
@@ -387,6 +398,9 @@ fn notes(
             .optional()?;
         if let Some(at) = mtime.and_then(|s| chrono::DateTime::from_timestamp(s, 0)) {
             hit.at(&at.format("%Y-%m-%d").to_string());
+            if let Some(mark) = crate::vault::freshness_mark(&r.note_path, &r.title, at) {
+                hit.body.insert("freshness".into(), mark);
+            }
         }
         hits.push(hit);
     }

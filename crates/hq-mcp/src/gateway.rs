@@ -52,6 +52,9 @@ pub fn spark_readonly_allowlist() -> &'static [&'static str] {
     traits::names(Trait::KeyRead)
 }
 
+/// The tool that writes note text into prose of its own.
+const PACKET_TOOL: &str = "context_packet";
+
 /// Polled every few seconds by a screen: its calls are not recorded, and its reply stays
 /// compact JSON, since a cut reply cannot be parsed.
 const PRESENCE_TOOL: &str = "hq_presence";
@@ -832,12 +835,20 @@ pub(crate) async fn handle_call_as(
     let ledger_args = ledger::digest(&call_args);
     let call_started = std::time::Instant::now();
     let mut door = egress::Door::new(&caller);
+    // A briefing renders note text into prose, which the door cannot cut apart afterwards, so
+    // the tool is told that someone outside is asking.
+    if args.tool == PACKET_TOOL
+        && let Some(obj) = call_args.as_object_mut()
+    {
+        obj.insert(hq_tools::vault::OUTSIDE_ARG.into(), json!(true));
+    }
+    let asked = call_args.clone();
     let call_result = match door.refuse(tool.is_read_only(), &call_args) {
         Some(why) => Err(anyhow::anyhow!(why)),
         None => hq_tool_api::registry::validate_and_execute(tool, call_args).await,
     }
     .map(|mut result| {
-        door.screen(tool.is_read_only(), &mut result);
+        door.screen(tool.is_read_only(), &asked, &mut result);
         result
     });
     let call_duration_ms = call_started.elapsed().as_millis() as i64;

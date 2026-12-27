@@ -106,6 +106,7 @@ impl HqTool for VaultSearchTool {
                 "mode": { "type": "string", "enum": ["hybrid", "keyword", "semantic", "recent"], "description": "Search mode (default: hybrid). \"recent\" lists the most recently-touched notes, no query needed.", "default": "hybrid" },
                 "sort_by": { "type": "string", "enum": ["relevance", "recency"], "description": "Result ordering (default: relevance)", "default": "relevance" },
                 "limit": { "type": "integer", "description": "Max results (default 20)", "default": 20 },
+                "offset": { "type": "integer", "description": "recent mode: next_offset of the last page" },
                 "notebook": { "type": "string", "description": "Optional notebook filter (e.g. Projects)" },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tag filters. `saved-item` finds what the owner saved from elsewhere: shared links and Keep notes" }
             },
@@ -137,6 +138,12 @@ impl HqTool for VaultSearchTool {
             .unwrap_or("relevance")
             .to_string();
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+        let offset = match mode {
+            "recent" => args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+            _ => 0,
+        };
+        // The rows up to the end of this page, and one more to know whether there is a next.
+        let wanted = offset.saturating_add(limit).saturating_add(1);
         let notebook_filter = args
             .get("notebook")
             .and_then(|v| v.as_str())
@@ -148,11 +155,11 @@ impl HqTool for VaultSearchTool {
 
         // Both filters run after the search, so they need a deeper pool to fill the limit.
         let fetch = if tag_filters.is_empty() && notebook_filter.is_none() {
-            limit * 2
+            wanted.saturating_mul(2)
         } else {
-            limit
+            wanted
                 .saturating_mul(TAG_FILTER_DEPTH)
-                .min(TAG_FILTER_MAX_FETCH)
+                .min(TAG_FILTER_MAX_FETCH.max(wanted))
         };
         let query_vector = self.query_vector(&query, mode).await;
         let db = self.db.clone();
@@ -160,9 +167,10 @@ impl HqTool for VaultSearchTool {
         let query_owned = query.clone();
         let sort_by_owned = sort_by.clone();
 
-        let (results, mtimes): (
+        let (results, mtimes, has_more): (
             Vec<hq_core::types::SearchResult>,
             std::collections::HashMap<String, i64>,
+            bool,
         ) = tokio::task::spawn_blocking(move || {
             db.with_conn(|conn| {
                 let mut results = match mode_owned.as_str() {
@@ -211,13 +219,16 @@ impl HqTool for VaultSearchTool {
                         std::cmp::Reverse(mtimes.get(&r.note_path).copied().unwrap_or(0))
                     });
                 }
+                let has_more = results.len() > offset.saturating_add(limit);
+                results.drain(..offset.min(results.len()));
                 results.truncate(limit);
 
-                Ok((results, mtimes))
+                Ok((results, mtimes, has_more))
             })
         })
         .await??;
 
+        let recent = mode == "recent";
         let now = chrono::Utc::now().timestamp();
         let result_values: Vec<Value> = results
             .into_iter()
@@ -225,56 +236,71 @@ impl HqTool for VaultSearchTool {
                 let last_touched = mtimes
                     .get(&r.note_path)
                     .map(|mtime| humanize_age(now, *mtime));
+                // A list of recent notes is read for what changed, and a page of forty must fit one
+                // reply, so it carries no preview and no score.
                 let mut hit = json!({
                     "path": r.note_path,
                     "title": r.title,
-                    "notebook": r.notebook,
-                    "relevance": (r.relevance * 100.0).round() / 100.0,
-                    "match_type": format!("{:?}", r.match_type),
                     "last_touched": last_touched,
                 });
-                // Left out when empty: a key with nothing in it costs tokens on every hit.
-                if !r.snippet.is_empty() {
-                    hit["snippet"] = json!(r.snippet);
-                }
-                let tags = few_tags(&r.tags);
-                if !tags.is_empty() {
-                    hit["tags"] = json!(tags);
-                }
-                // A hit has no text to read, so only what the name and the date say can be told
-                // here (a model's insight note, a dated snapshot, a long-untouched note); the
-                // full check runs when the note is read.
-                if let Some(secs) = mtimes.get(&r.note_path)
-                    && let Some(modified_at) = chrono::DateTime::from_timestamp(*secs, 0)
-                {
-                    let facts = hq_memory::note_freshness::NoteFacts {
-                        path: &r.note_path,
-                        title: &r.title,
-                        content: "",
-                        modified_at,
-                        status: None,
-                        superseded_by: None,
-                    };
-                    if let Some(marks) = hq_memory::note_freshness::assess(
-                        &facts,
-                        &[],
-                        chrono::Utc::now().date_naive(),
-                    ) && let Some(obj) = hit.as_object_mut()
-                    {
-                        obj.insert("freshness".into(), marks.to_json());
+                if !recent {
+                    hit["notebook"] = json!(r.notebook);
+                    hit["relevance"] = json!((r.relevance * 100.0).round() / 100.0);
+                    hit["match_type"] = json!(format!("{:?}", r.match_type));
+                    // Left out when empty: a key with nothing in it costs tokens on every hit.
+                    if !r.snippet.is_empty() {
+                        hit["snippet"] = json!(r.snippet);
                     }
+                    let tags = few_tags(&r.tags);
+                    if !tags.is_empty() {
+                        hit["tags"] = json!(tags);
+                    }
+                }
+                if let Some(at) = mtimes
+                    .get(&r.note_path)
+                    .and_then(|secs| chrono::DateTime::from_timestamp(*secs, 0))
+                    && let Some(mark) = freshness_mark(&r.note_path, &r.title, at)
+                {
+                    hit["freshness"] = mark;
                 }
                 hit
             })
             .collect();
 
         let mut found = json!({ "results": result_values, "count": result_values.len() });
+        if recent {
+            found["offset"] = json!(offset);
+            found["has_more"] = json!(has_more);
+            if has_more {
+                found["next_offset"] = json!(offset + result_values.len());
+            }
+        }
         if no_query {
             found["note"] =
                 json!("There was no `query`, so these are the most recently touched notes.");
         }
         Ok(found)
     }
+}
+
+/// What a search hit can say about a note's age. A hit has no text to read, so only the name and
+/// the date are judged (a model's insight note, a dated snapshot, a long-untouched note); the full
+/// check runs when the note is read.
+pub(crate) fn freshness_mark(
+    path: &str,
+    title: &str,
+    modified_at: chrono::DateTime<chrono::Utc>,
+) -> Option<Value> {
+    let facts = hq_memory::note_freshness::NoteFacts {
+        path,
+        title,
+        content: "",
+        modified_at,
+        status: None,
+        superseded_by: None,
+    };
+    hq_memory::note_freshness::assess(&facts, &[], chrono::Utc::now().date_naive())
+        .map(|marks| marks.to_json())
 }
 
 /// Most tags one search hit shows. Some notes carry twenty or more, mostly repeats, which cost

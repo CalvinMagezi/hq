@@ -199,3 +199,34 @@ async fn a_message_that_brought_in_outside_text_is_not_quoted() {
     assert_eq!(out["count"], 1, "{out}");
     assert!(!out.to_string().contains("send the money"), "{out}");
 }
+
+/// A note is judged on all it says. Judged on its snippet, one whose words sit far apart lost to
+/// a task that had fewer of them.
+#[tokio::test]
+async fn a_note_with_every_word_far_apart_still_comes_first() {
+    let (db, _) = seeded();
+    let filler = "other words about the yard. ".repeat(80);
+    db.with_conn(|c| {
+        hq_db::search::index_note(
+            c,
+            "Notebooks/Projects/Farm/Manual.md",
+            "Manual",
+            &format!("The impeller. {filler}The gasket. {filler}The torque."),
+            "",
+        )?;
+        tasks::create_task(
+            c,
+            "t2",
+            "i1",
+            &NewTask {
+                title: "Order an impeller",
+                ..Default::default()
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let result = find(&db, json!({"query": "impeller gasket torque"})).await;
+    assert_eq!(result["hits"][0]["kind"], "note", "{result}");
+}
