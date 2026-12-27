@@ -147,6 +147,7 @@ pub(super) fn until(wait: &Wait, probe: &mut dyn Probe) -> Result<Option<String>
     let mut last: Option<RgbImage> = None;
     let mut matched = 0;
     let mut unread = 0;
+    let mut answered = false;
     loop {
         if let Some(why) = probe.stopped() {
             return Ok(Some(why));
@@ -161,11 +162,14 @@ pub(super) fn until(wait: &Wait, probe: &mut dyn Probe) -> Result<Option<String>
                 let seen = match probe.names() {
                     Ok(list) => {
                         unread = 0;
+                        answered = true;
                         Some(shows(&list, name, role.as_deref()))
                     }
                     Err(why) => {
                         unread += 1;
-                        if unread >= MOST_UNREAD || spent + EVERY >= wait.limit {
+                        // A screen that never answered before the time is up is reported as
+                        // such; one that did is reported for what it did not show.
+                        if unread >= MOST_UNREAD || !answered && spent + EVERY >= wait.limit {
                             return Err(why)
                                 .context("cannot wait for words there, use `still: true`");
                         }
