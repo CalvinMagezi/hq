@@ -69,6 +69,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -133,6 +134,7 @@ private val BAR_HEIGHT = 8.dp
 private const val DISABLED_ALPHA = 0.5f
 internal const val SCRIM_ALPHA = 0.62f
 internal val VALUE_MAX = 180.dp
+private const val STACK_AT = 1.3f
 private val KEY_COLUMN = 120.dp
 
 internal fun icon(key: String): ImageVector = when (key) {
@@ -418,10 +420,18 @@ internal fun NavRow(row: HomeRow, first: Boolean, onClick: () -> Unit) {
 private fun Fact(row: FactRow, first: Boolean, onOpen: (SettingsPage) -> Unit = {}, modifier: Modifier = Modifier) {
     if (!first) Divider()
     val tap = row.opens?.let { page -> Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onOpen(page) } } ?: Modifier
+    // With large text a value beside its title leaves the title a column one word wide, so it goes underneath.
+    val stacked = LocalDensity.current.fontScale >= STACK_AT
+    val value: @Composable (Modifier) -> Unit = { m ->
+        if (row.value.isNotBlank()) Text(row.value, style = HqType.BodySm, color = if (row.good) Mts.BrandGreen else Mts.InkMuted, textAlign = if (stacked) TextAlign.Start else TextAlign.End, modifier = m)
+    }
     Column(Modifier.fillMaxWidth().then(modifier).then(tap).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(row.title, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
-            if (row.value.isNotBlank()) Text(row.value, style = HqType.BodySm, color = if (row.good) Mts.BrandGreen else Mts.InkMuted, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = VALUE_MAX))
+            Column(Modifier.weight(1f)) {
+                Text(row.title, style = HqType.BodyBold, color = Mts.Ink)
+                if (stacked) value(Modifier)
+            }
+            if (!stacked) value(Modifier.widthIn(max = VALUE_MAX))
             if (row.opens != null) Icon(HqIcons.ChevronRight, null, Modifier.size(20.dp), tint = Mts.InkMuted)
         }
         row.text?.let { Text(it, style = SmallText, color = Mts.InkMuted) }

@@ -31,6 +31,13 @@ class TablesTest {
         assertEquals(listOf(104.dp, 300.dp), filled(listOf(104.dp, 300.dp), 345.dp))
     }
 
+    @Test fun thePinnedColumnGrowsWithLargeTextButLeavesRoomForTheRest() {
+        assertEquals(104.dp, pinned(listOf(200.dp, 90.dp), 345.dp, 1f).first())
+        assertEquals(104.dp, pinned(listOf(200.dp, 90.dp), 345.dp, 0.85f).first())
+        assertEquals(135.2f, pinned(listOf(200.dp, 90.dp), 345.dp, 1.3f).first().value, 0.1f)
+        assertEquals(155.25f, pinned(listOf(200.dp, 90.dp), 345.dp, 2f).first().value, 0.1f)
+    }
+
     @Test fun aCopiedTableHoldsWordsNotMarks() {
         val table = Block.Table(listOf("PR", "State"), listOf(Align.Start, Align.Start), listOf(listOf("[PR 12](https://example.com/12)", "**merged**<br>today")))
         assertEquals("PR\tState\nPR 12\tmerged today", table.toTsv())

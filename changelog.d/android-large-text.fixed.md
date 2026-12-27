@@ -1,0 +1,1 @@
+**Phone app at large text and with the keyboard up.** The suggestions on an empty chat are no longer squeezed off the screen, tables in chat stop breaking short words in their first column, and Settings puts a value under its title when the two no longer fit side by side.
