@@ -1182,12 +1182,14 @@ fn attest_caller(args: &mut Value, caller_session: Option<&str>) {
     }
 }
 
-/// The caller's actor id is whatever the transport proved (a caller's own copy was already dropped
+/// Every call through here came over MCP, which is what `tasks` holds to the claim rules. The
+/// caller's actor id is whatever the transport proved (a caller's own copy was already dropped
 /// by `mark_scope`), and the session handle, client and trace id are what its `_meta` said.
 fn attest_actor(args: &mut Value, actor: Option<&str>, origin: Option<&hq_db::actors::Origin>) {
     let Some(obj) = args.as_object_mut() else {
         return;
     };
+    obj.insert(hq_db::actors::MCP_ARG.into(), json!(true));
     if let Some(id) = actor {
         obj.insert(hq_db::actors::ACTOR_ARG.into(), json!(id));
     }

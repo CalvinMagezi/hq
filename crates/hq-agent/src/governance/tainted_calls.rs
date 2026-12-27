@@ -408,6 +408,17 @@ pub fn fetch_site(tool: &str, args: &Value) -> Option<String> {
 /// [`MAX_COST_PER_TURN`], or [`MAX_COMPOSED_BYTES_PER_TURN`] on sites the owner named. A search query
 /// may be long up to [`MAX_QUERY_CHARS`].
 pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    // `web_search` with `read` opens pages, so it is held to what opening them would be.
+    let reads = match tool {
+        "web_search" => args.get("read").and_then(Value::as_u64).unwrap_or(0).min(4),
+        _ => 0,
+    };
+    if reads > 0 && taint.pages_closed() {
+        return Some(
+            "Not searched: this session may not open pages. Search again without `read`."
+                .to_string(),
+        );
+    }
     if !taint.is_tainted() {
         return None;
     }
@@ -430,11 +441,19 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
         hq_tools::my_tool::TOOL => hq_tools::my_tool::tainted_refusal(args),
         "web_search" => {
             let chars = args.get("query").and_then(Value::as_str)?.chars().count();
-            (chars > MAX_QUERY_CHARS).then(|| {
-                format!(
+            if chars > MAX_QUERY_CHARS {
+                return Some(format!(
                     "Not searched: a {chars}-character query is more than a search needs, and this chat has read outside text. Ask with fewer words."
-                )
-            })
+                ));
+            }
+            // Each page it opens counts as a fetch.
+            (0..reads)
+                .any(|_| taint.count_fetch() > MAX_TAINTED_FETCHES_PER_SESSION)
+                .then(|| {
+                    format!(
+                        "Not searched: {MAX_TAINTED_FETCHES_PER_SESSION} pages were already opened in this turn after the chat read outside text. Search again without `read`."
+                    )
+                })
         }
         _ => None,
     }
@@ -694,6 +713,22 @@ mod tests {
             assert_eq!(tainted_reason(tool, &args, &clean), None, "{tool}");
             assert_eq!(unasked_denial(tool, &args, &clean, true), None, "{tool}");
         }
+    }
+
+    #[test]
+    fn pages_a_search_reads_are_held_to_the_fetch_limit() {
+        let search = |read: u64| json!({"query": "phones", "read": read});
+        let taint = tainted();
+        for _ in 0..MAX_TAINTED_FETCHES_PER_SESSION / 3 {
+            assert_eq!(web_refusal("web_search", &search(3), &taint), None);
+        }
+        assert!(web_refusal("web_search", &search(1), &taint).is_some());
+        assert_eq!(web_refusal("web_search", &search(0), &taint), None);
+
+        let closed = TaintTracker::new();
+        closed.close_pages();
+        assert!(web_refusal("web_search", &search(1), &closed).is_some());
+        assert_eq!(web_refusal("web_search", &search(0), &closed), None);
     }
 
     #[test]

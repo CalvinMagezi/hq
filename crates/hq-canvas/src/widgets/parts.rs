@@ -2,7 +2,7 @@
 
 use taffy::prelude::*;
 
-use super::{Cx, boxed, col, filled, middle, outlined, pad2, px, row, sides, words};
+use super::{Cx, boxed, col, filled, middle, outlined, pad2, px, row, words};
 use crate::layout::Block;
 use crate::model::Element;
 use crate::paint::Style as Paint;
@@ -149,7 +149,7 @@ impl Cx<'_> {
             .one_line()
             .grows();
         if !el.flag("back") {
-            title.style.padding = sides(0.0, 0.0, 0.0, 16.0);
+            title.style.margin.left = LengthPercentageAuto::length(8.0);
         }
         parts.push(title);
         if let Some(action) = el.attr("action") {

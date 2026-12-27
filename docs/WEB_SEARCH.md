@@ -2,7 +2,7 @@
 audience: owner
 order: 150
 summary: "How HQ searches the web and reads pages, and what it sends out."
-updated: 2026-11-19
+updated: 2026-12-27
 ---
 
 # Web search and page reading
@@ -30,6 +30,21 @@ Filters (`freshness`, `language`, `country`, `include_domains`, `exclude_domains
 `page`) are applied where an engine supports them, and the result lists the filters it
 could not apply.
 
+With `read: 1` to `read: 4`, HQ also opens that many of the top results (10 seconds each, all at
+once) and returns the parts of each page that match the query. A page that refuses or times out is
+listed with its reason. The pages are read the way `web_fetch` reads them.
+
+## When engines refuse
+
+Searches to Google, DuckDuckGo, Brave and Mojeek, and calls to the Brave API, are spaced a second
+apart, so a burst of parallel searches does not look like an attack. An engine that refuses is left
+alone for a few minutes, or for as long as it says (`Retry-After` or Brave's rate headers, at most an
+hour). A failed search lists each source with its reason and when it is ready again.
+
+A phone on mobile data usually shares its address with many other people, so an engine can refuse it
+for what somebody else did. Pacing does not help with that. A Brave API key does, because Brave counts
+it against your account and not your address.
+
 ## What to expect from a server
 
 Search engines judge a request by the address it comes from. From a home connection all
@@ -46,7 +61,8 @@ Ways to make a server stronger, all optional:
   home connection). When the local engines come back empty or thin, the query is sent to
   that HQ's `web_search`. Only name an HQ you control, because it receives your queries.
   A forwarded call carries `peer_hop: true` so two HQs naming each other do not loop.
-- `brave_api_key`: the Brave Search API, tried last (paid, but reliable from anywhere).
+- `brave_api_key`: the Brave Search API, tried last (paid, but reliable from anywhere). Keep credit
+  on the account: when it runs out, the failed search says so.
 - `searxng_url`: a SearxNG instance, tried first. Not needed; `scripts/setup-searxng.sh`
   starts one in Docker if you want it.
 - `web_search_native: false`: turn the built-in engines off and use only the above.

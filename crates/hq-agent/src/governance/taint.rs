@@ -256,7 +256,10 @@ pub struct TaintTracker {
     fresh: Arc<AtomicBool>,
     driver_turn: Arc<AtomicBool>,
     resumed_by_answer: Arc<AtomicBool>,
+    hq_prompted: Arc<AtomicBool>,
     fetches: Arc<std::sync::atomic::AtomicUsize>,
+    /// A session offered `web_search` without `web_fetch` may not have search open pages for it.
+    pages_closed: Arc<AtomicBool>,
     composed: Arc<std::sync::atomic::AtomicUsize>,
     /// Spills this session wrote before any hard taint, and whether the chat was softly tainted
     /// then. Memory only, so no tool argument can add one; the files sit in the vault's `_data`,
@@ -572,6 +575,15 @@ impl TaintTracker {
         hosts.iter().any(|named| bare(named) == host)
     }
 
+    /// For a session that may search but not open pages.
+    pub fn close_pages(&self) {
+        self.pages_closed.store(true, Ordering::Relaxed);
+    }
+
+    pub fn pages_closed(&self) -> bool {
+        self.pages_closed.load(Ordering::Relaxed)
+    }
+
     /// Counts a `web_fetch` made after the session was tainted and returns how many there have
     /// been, so a run that picks among seen addresses cannot leak more than a few bits.
     pub fn count_fetch(&self) -> usize {
@@ -629,6 +641,18 @@ impl TaintTracker {
         self.is_unattended() || self.is_resumed_by_answer()
     }
 
+    /// Mark a turn whose prompt HQ wrote (a follow-up, a passed-on request, a wake). It changes
+    /// nothing about approvals: only [`Self::owner_started`] reads it.
+    pub fn set_hq_prompted(&self) {
+        self.hq_prompted.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the owner started this turn themselves. A turn they did not start claims a task
+    /// before working on it, like any agent. Shared with sub-agents.
+    pub fn owner_started(&self) -> bool {
+        !(self.is_not_typed() || self.is_driver_turn() || self.hq_prompted.load(Ordering::Relaxed))
+    }
+
     /// Mark the session as one the web session driver started to steer a helper its chat drives.
     /// Shared with sub-agents. It changes nothing by itself: only the one call in
     /// `tainted_calls::driver_send_allowed` reads it.
@@ -671,6 +695,22 @@ mod soft_tests {
         // A soft mark after a hard one changes nothing.
         t.mark(SOFT_SOURCE);
         assert_eq!(t.source().as_deref(), Some("web_fetch"));
+    }
+
+    #[test]
+    fn only_a_turn_the_owner_typed_counts_as_started_by_the_owner() {
+        assert!(TaintTracker::new().owner_started());
+        for mark in [
+            TaintTracker::set_hq_prompted,
+            TaintTracker::set_driver_turn,
+            TaintTracker::set_resumed_by_answer,
+        ] {
+            let t = TaintTracker::new();
+            mark(&t);
+            assert!(!t.owner_started());
+            // A sub-agent's handle is the same turn.
+            assert!(!t.clone().owner_started());
+        }
     }
 
     #[test]

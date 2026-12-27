@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { approvalsForThread, canAllowInline, foldOthers, needsOwnerAnswer, otherChatApprovals } from './chatApprovals'
+import { approvalsForThread, canAllowInline, needsOwnerAnswer } from './chatApprovals'
 import type { NotificationItem } from './notificationsApi'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { ChatBubble } from '~/components/chat/ChatBubble'
@@ -46,18 +46,6 @@ describe('chat approvals filtering and safety', () => {
     const matched = approvalsForThread([dialog, cmd, notice, otherThread], 'th-1')
     expect(matched.map((i) => i.id)).toEqual(['dlg', 'cmd'])
     expect(needsOwnerAnswer(notice)).toBe(false)
-  })
-
-  test('otherChatApprovals returns chat === null owner-answer items, oldest first', () => {
-    const items = [
-      mk('f1', { chat: null, created_at: '2026-12-13T10:01:00Z' }),
-      mk('f2', { chat: null, created_at: '2026-12-13T10:02:00Z' }),
-      mk('f3', { chat: null, created_at: '2026-12-13T10:03:00Z' }),
-      mk('f4', { chat: null, created_at: '2026-12-13T10:04:00Z' }),
-      mk('this-chat', { chat: 'th-1', created_at: '2026-12-13T10:00:00Z' }),
-      mk('dismiss-only', { chat: null, actions: ['dismiss'] }),
-    ]
-    expect(otherChatApprovals(items).map((i) => i.id)).toEqual(['f1', 'f2', 'f3', 'f4'])
   })
 
   test('safety: a card with no summary and no tainted info never shows an inline Allow before details are opened', () => {
@@ -134,17 +122,5 @@ describe('chat approvals filtering and safety', () => {
       }),
     )
     expect(olderTaintedHtml).not.toContain('data-testid="reviewed-safe-btn"')
-  })
-})
-
-describe('requests that belong to no chat', () => {
-  test('one is live and the rest are one line', () => {
-    expect(foldOthers(['a', 'b', 'c'], false, false)).toEqual({ live: 'a', behind: ['b', 'c'] })
-    expect(foldOthers(['a'], false, false)).toEqual({ live: 'a', behind: [] })
-  })
-  test("none is live beside this chat's own request, or while the pane shows them", () => {
-    expect(foldOthers(['a', 'b'], false, true)).toEqual({ live: null, behind: ['a', 'b'] })
-    expect(foldOthers(['a', 'b'], true, false)).toEqual({ live: null, behind: ['a', 'b'] })
-    expect(foldOthers([], false, false)).toEqual({ live: null, behind: [] })
   })
 })

@@ -1,23 +1,17 @@
 import { peekOnClick } from '~/lib/peek'
-import { type ReactNode, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { FileText, X } from 'lucide-react'
 import { t } from '~/strings'
-import { InboxView } from '~/components/notifications/InboxView'
-import { useInbox } from '~/lib/useInbox'
 import { isHtmlPath } from '~/lib/htmlDashboard'
 import { downloadVaultFile } from '~/lib/vaultApi'
 import { fetchTasksClient, type TaskItem } from '~/lib/tasksApi'
 import { helperStatusLabel, type ChatHelperRun, type ChatHelperStatus } from '~/lib/subagentHelpers'
-import { useHQStore } from '~/store/hqStore'
 import { useVaultNoteStore } from '~/store/vaultNoteStore'
-import type { InboxTab } from '~/lib/notificationsApi'
 import type { PaneState, PaneTab } from '~/lib/workPane'
 
-const TABS: { id: PaneTab; label: 'inbox_tab_needs' | 'chat_pane_activity' | 'chat_pane_tasks' | 'chat_pane_helpers' }[] = [
-  { id: 'needs', label: 'inbox_tab_needs' },
-  { id: 'activity', label: 'chat_pane_activity' },
+const TABS: { id: PaneTab; label: 'chat_pane_tasks' | 'chat_pane_helpers' }[] = [
   { id: 'tasks', label: 'chat_pane_tasks' },
   { id: 'helpers', label: 'chat_pane_helpers' },
 ]
@@ -32,10 +26,8 @@ interface Props {
   helpers: ReactNode
 }
 
-/** The pane beside a chat: what needs the person, what happened, the tasks in progress, and the helpers this chat watches. */
+/** The pane beside a chat: the tasks in progress and the helpers this chat watches. */
 export function WorkPane({ pane, onTab, onClose, chatHelpers = [], helpers }: Props) {
-  const needs = useHQStore((s) => s.pendingApprovalsCount)
-  const unread = useHQStore((s) => s.unreadUpdatesCount)
   return (
     <>
       <div className="a-pane-head hq-pane-head">
@@ -50,11 +42,7 @@ export function WorkPane({ pane, onTab, onClose, chatHelpers = [], helpers }: Pr
               aria-controls="hq-pane-panel"
               tabIndex={pane.tab === tab.id ? 0 : -1}
               className="hq-pane-tab"
-              onClick={(e) => {
-                onTab(tab.id)
-                // Four tabs do not always fit beside the close button; the one chosen is never left out of sight.
-                e.currentTarget.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
-              }}
+              onClick={() => onTab(tab.id)}
               onKeyDown={(e) => {
                 const at = TABS.findIndex((x) => x.id === pane.tab)
                 const next = e.key === 'ArrowRight' ? at + 1 : e.key === 'ArrowLeft' ? at - 1 : null
@@ -66,9 +54,6 @@ export function WorkPane({ pane, onTab, onClose, chatHelpers = [], helpers }: Pr
               }}
             >
               {t(tab.label)}
-              {/* Only Needs you carries a number; Activity has a quiet dot while something is unread, as the Inbox page does. */}
-              {tab.id === 'needs' && needs > 0 && <em className="a-count">{needs}</em>}
-              {tab.id === 'activity' && unread > 0 && <span className="a-dot hq-tab-dot" role="img" aria-label={t('inbox_updates_unread')} />}
             </button>
           ))}
         </div>
@@ -77,8 +62,6 @@ export function WorkPane({ pane, onTab, onClose, chatHelpers = [], helpers }: Pr
         </button>
       </div>
       <div id="hq-pane-panel" role="tabpanel" aria-labelledby={`hq-pane-tab-${pane.tab}`} className="hq-pane-body">
-        {pane.tab === 'needs' && <NeedsTab />}
-        {pane.tab === 'activity' && <ActivityTab />}
         {pane.tab === 'tasks' && <TasksTab />}
         {pane.tab === 'helpers' && (
           <>
@@ -89,19 +72,6 @@ export function WorkPane({ pane, onTab, onClose, chatHelpers = [], helpers }: Pr
       </div>
     </>
   )
-}
-
-/** The requests waiting for the person, each with its own answer. The thread shows a stub for each while this is open. */
-function NeedsTab() {
-  const { view } = useInbox({ tab: 'pending' })
-  return <InboxView {...view} embedded="needs" />
-}
-
-/** What happened while the person was away: Updates, and Done under the same switch. */
-function ActivityTab() {
-  const [tab, setTab] = useState<InboxTab>('all')
-  const { view } = useInbox({ tab, onTab: setTab })
-  return <InboxView {...view} embedded="activity" />
 }
 
 const STATUS_ORDER: Record<string, number> = { blocked: 0, ready_for_review: 1, in_progress: 2, to_do: 3 }

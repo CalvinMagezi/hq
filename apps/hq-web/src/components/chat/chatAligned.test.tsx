@@ -156,7 +156,7 @@ describe('the composer', () => {
 })
 
 describe('WorkPane tabs', () => {
-  async function renderPane(tab: 'needs' | 'activity' | 'tasks' | 'helpers') {
+  async function renderPane(tab: 'tasks' | 'helpers') {
     const view = createElement(
       QueryClientProvider,
       { client: new QueryClient() },
@@ -176,10 +176,10 @@ describe('WorkPane tabs', () => {
     return inRouter(view)
   }
 
-  test('the pane has four tabs, Needs you first, and no Result or Context tab', async () => {
+  test('the pane has Tasks and Helpers: what needs the owner is in the Inbox', async () => {
     const html = await renderPane('helpers')
     const tabs = [...html.matchAll(/role="tab"[^>]*>([^<]*)</g)].map((m) => m[1])
-    expect(tabs).toEqual(['Needs you', 'Activity', 'Tasks', 'Helpers'])
+    expect(tabs).toEqual(['Tasks', 'Helpers'])
     expect(html).not.toContain('Result')
     expect(html).not.toContain('Context')
   })
@@ -233,7 +233,7 @@ describe('WorkPane tabs', () => {
     expect(css).toContain('@media (hover:none),(pointer:coarse){.hq-msg-actions{display:none}}')
     // With a mouse the actions float over the bubble, so hidden buttons keep no empty row under each message.
     expect(css).toMatch(/@media \(hover:hover\) and \(pointer:fine\)\{\s*\.hq-msg\{position:relative\}\s*\.hq-msg-actions\{position:absolute/)
-    // Narrow non-embedded screens hide the duplicate chat pane head and portal panel/needs/lock into .a-top.
+    // Narrow non-embedded screens hide the duplicate chat pane head and portal panel and lock into .a-top.
     expect(css).toContain('html:not([data-embed="1"]) .hq-chat-head{display:none}')
     expect(css).toContain('.hq-top-chat-actions:not(:empty){display:inline-flex}')
     expect(view).toContain('hq-chat-head')

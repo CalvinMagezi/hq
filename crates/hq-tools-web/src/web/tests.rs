@@ -111,6 +111,8 @@ fn result(url: &str) -> SearchResult {
         published: Some("2026-09-01".into()),
         engines: vec!["google".into(), "bing".into()],
         flagged: false,
+        excerpt: None,
+        unread: None,
     }
 }
 
@@ -353,6 +355,7 @@ fn provider_param_mapping() {
         include_domains: vec!["bbc.co.uk".into(), "reuters.com".into()],
         exclude_domains: vec!["spam.com".into()],
         peer_hop: false,
+        read: 0,
     };
     let q = "(site:bbc.co.uk OR site:reuters.com) -site:spam.com";
     let sx = searxng_params("uk rates", &opts);
@@ -735,7 +738,7 @@ async fn overall_deadline_skips_the_fallback() {
     .to_string();
     assert!(err.contains("searxng: timed out"), "{err}");
     assert!(
-        err.contains("brave: skipped: overall search deadline reached"),
+        err.contains("brave api: skipped: overall search deadline reached"),
         "{err}"
     );
 }
@@ -792,7 +795,7 @@ async fn invalid_credentials_and_all_provider_failure() {
     .unwrap_err()
     .to_string();
     assert!(err.contains("searxng: HTTP 503"), "{err}");
-    assert!(err.contains("brave: invalid credentials"), "{err}");
+    assert!(err.contains("brave api: invalid credentials"), "{err}");
     assert!(!err.contains("bad"), "{err}");
 }
 
@@ -1094,4 +1097,115 @@ fn an_ordinary_page_is_read_as_an_article_and_a_shell_is_called_one() {
     );
     let page = read_page(&shell, "https://example.com/");
     assert!(page.shell && !page.cut);
+}
+
+fn headers(pairs: &[(&'static str, &str)]) -> reqwest::header::HeaderMap {
+    pairs
+        .iter()
+        .map(|(k, v)| {
+            (
+                reqwest::header::HeaderName::from_static(k),
+                v.parse().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_wait_a_server_asks_for_is_read_from_its_headers() {
+    let secs = |h: &[(&'static str, &str)]| asked_wait(&headers(h), 1_700_000_000);
+    // Brave: two windows, a second and a month. Only the one that ran out counts.
+    let brave = |remaining| {
+        secs(&[
+            ("x-ratelimit-remaining", remaining),
+            ("x-ratelimit-reset", "1, 1419704"),
+        ])
+    };
+    assert_eq!(brave("0, 900"), Some(Duration::from_secs(1)));
+    assert_eq!(brave("1, 0"), Some(ASKED_WAIT_CAP));
+    // GitHub names a time.
+    assert_eq!(
+        secs(&[
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "1700000090")
+        ]),
+        Some(Duration::from_secs(90))
+    );
+    assert_eq!(secs(&[("retry-after", "7")]), Some(Duration::from_secs(7)));
+    assert_eq!(secs(&[]), None);
+}
+
+#[tokio::test]
+async fn a_brave_limit_that_clears_in_a_moment_is_waited_out_and_asked_again() {
+    let br = fresh_server().await;
+    Mock::given(path("/res/v1/web/search"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+        .up_to_n_times(1)
+        .mount(&br)
+        .await;
+    mount(
+        &br,
+        "/res/v1/web/search",
+        ResponseTemplate::new(200).set_body_json(brave_body(&["https://a.example/"])),
+    )
+    .await;
+    let endpoint = brave_endpoint(&br);
+    let budgets = Budgets {
+        total: Duration::from_secs(8),
+        ..FAST
+    };
+    let got = search_chain(
+        "q",
+        &SearchOptions::default(),
+        None,
+        Some((&endpoint, "k")),
+        None,
+        &budgets,
+    )
+    .await
+    .unwrap();
+    assert_eq!(got.results.len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_search_says_why_when_to_come_back_and_what_to_do_instead() {
+    let br = fresh_server().await;
+    mount(
+        &br,
+        "/res/v1/web/search",
+        ResponseTemplate::new(429)
+            .insert_header("retry-after", "600")
+            .set_body_json(json!({ "error": { "code": "QUOTA_LIMITED" } })),
+    )
+    .await;
+    let endpoint = brave_endpoint(&br);
+    let ask = || async {
+        search_chain(
+            "q",
+            &SearchOptions::default(),
+            None,
+            Some((&endpoint, "k")),
+            None,
+            &FAST,
+        )
+        .await
+        .unwrap_err()
+        .to_string()
+    };
+    let first = ask().await;
+    assert!(first.contains("QUOTA_LIMITED"), "{first}");
+    assert!(first.contains("web_fetch"), "{first}");
+    let again = ask().await;
+    assert!(
+        again.contains("cooling down after recent failures (rate limited (HTTP 429, QUOTA_LIMITED)), ready in 10m"),
+        "{again}"
+    );
+}
+
+#[test]
+fn read_is_capped_and_must_be_a_number() {
+    let read = |v: Value| SearchOptions::from_args(&json!({ "read": v })).map(|o| o.read);
+    assert_eq!(read(json!(2)), Ok(2));
+    assert_eq!(read(json!(50)), Ok(crate::web::read::READ_CAP));
+    assert!(read(json!("two")).is_err());
 }

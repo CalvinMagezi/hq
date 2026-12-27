@@ -37,6 +37,7 @@ export function UpdateRow({ notification: n, selected, onClear, busy }: Props) {
       <Link
         to="/inbox/$id"
         params={{ id: n.id }}
+        search={true}
         className="a-msg-main"
         aria-current={selected ? 'true' : undefined}
         aria-label={t('inbox_open_title', { title: n.title })}

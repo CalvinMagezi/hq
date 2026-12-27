@@ -119,7 +119,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
             const unread = (msg.unread_count as number | undefined) ?? 0
             const pending = (msg.pending_approvals_count as number | undefined) ?? 0
             const updates = msg.unread_updates_count as number | undefined
-            useHQStore.getState().setNotificationCounts(unread, pending, updates)
+            useHQStore.getState().setNotificationCounts(unread, pending, updates, msg.away_count as number | undefined)
           }
 
           if (msg.type === 'notification:resolved') {

@@ -54,7 +54,7 @@ class InlineApprovalTest {
     @Test fun afterOutsideTextTheCardWarnsAndAnswers() {
         val card = InboxWords.card(tainted(loses = false))
         assertTrue(card.canAllow)
-        rule.setContent { HqTheme { ChatNeeds(listOf(card), InboxUi(loaded = true, needs = listOf(card)), InboxActions(), layerOpen = false) } }
+        rule.setContent { HqTheme { ChatNeeds(listOf(card), InboxUi(loaded = true, needs = listOf(card)), InboxActions()) } }
         rule.onNodeWithText("Allow once").assertIsDisplayed()
         rule.onNodeWithText("This chat has read outside text", substring = true).assertIsDisplayed()
     }
@@ -81,7 +81,7 @@ class InlineApprovalTest {
         var declined = 0
         var details = 0
         val actions = InboxActions(onAllow = { allowed++ }, onNotNow = { declined++ }, onDetails = { details++ })
-        rule.setContent { HqTheme { ChatNeeds(listOf(card), InboxUi(loaded = true, needs = listOf(card)), actions, layerOpen = false) } }
+        rule.setContent { HqTheme { ChatNeeds(listOf(card), InboxUi(loaded = true, needs = listOf(card)), actions) } }
         rule.onNodeWithText("\$ git push").assertIsDisplayed()
         rule.onNodeWithText("Allow once").performClick()
         rule.onNodeWithText("Decline").performClick()
@@ -133,7 +133,7 @@ class InlineApprovalTest {
         val resolved = listOf(Resolved(card, allowed = false))
         assertEquals(resolved, resolvedOfChat(resolved, "th-1"))
         assertTrue(resolvedOfChat(resolved, "th-2").isEmpty())
-        rule.setContent { HqTheme { ChatNeeds(emptyList(), InboxUi(loaded = true), InboxActions(), layerOpen = false, resolved = resolved) } }
+        rule.setContent { HqTheme { ChatNeeds(emptyList(), InboxUi(loaded = true), InboxActions(), resolved = resolved) } }
         rule.onNodeWithText("Declined").assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().size)
     }
@@ -146,18 +146,16 @@ class InlineApprovalTest {
         )
         val card = InboxWords.card(shortNoTaint)
         assertFalse(card.canAllow)
-        rule.setContent { HqTheme { ChatNeeds(emptyList(), InboxUi(loaded = true, needs = listOf(card)), InboxActions(), layerOpen = false, otherCards = listOf(card)) } }
-        rule.onNodeWithText("Not from this chat").assertIsDisplayed()
+        rule.setContent { HqTheme { ChatNeeds(listOf(card), InboxUi(loaded = true, needs = listOf(card)), InboxActions()) } }
         assertEquals(0, rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().size)
     }
 
-    @Test fun needsOfChatMatchesByServerChatAndOtherNeedsCapsAtThree() {
+    @Test fun needsOfChatMatchesByServerChatAndLeavesTheRestToTheInbox() {
         val dlg = InboxCard("d1", CardKind.HelperAsks, "Helper", "Run?", "", "", CardIcon.Sparkle, "hs-1", true, "Allow once", null, "", "pending", chat = "th-1", hasChat = true)
         val cmd = InboxCard("c1", CardKind.Approval, "Cmd", "b", "", "", CardIcon.Info, null, false, "Allow", null, "", "pending", chat = "th-1", hasChat = true)
         val others = (1..5).map { i -> InboxCard("o$i", CardKind.Approval, "Other $i", "b", "", "", CardIcon.Info, null, false, "Allow", null, "", "pending", chat = null, hasChat = true) }
         val all = listOf(dlg, cmd) + others
         assertEquals(listOf("d1", "c1"), needsOfChat(all, "th-1").map { it.id })
-        assertEquals(listOf("o1", "o2", "o3"), otherNeedsOfChat(all).map { it.id })
     }
 
     @Test fun taintedCardShowsReviewedSafeButton() {
@@ -169,7 +167,6 @@ class InlineApprovalTest {
                     listOf(card),
                     InboxUi(loaded = true, needs = listOf(card)),
                     InboxActions(),
-                    layerOpen = false,
                     threadId = "th-1",
                     through = "msg-9",
                     onMarkReviewed = { tid, through -> reviewed = tid to through },
@@ -189,7 +186,6 @@ class InlineApprovalTest {
                     listOf(card),
                     InboxUi(loaded = true, needs = listOf(card)),
                     InboxActions(),
-                    layerOpen = false,
                     threadId = "th-1",
                     through = "msg-9",
                     streaming = true,
@@ -209,7 +205,6 @@ class InlineApprovalTest {
                     listOf(card),
                     InboxUi(loaded = true, needs = listOf(card)),
                     InboxActions(),
-                    layerOpen = false,
                     threadId = "th-1",
                     through = "msg-old",
                     onMarkReviewed = { _, _ -> throw example.hq.spike.data.HqUnavailable("conflict", status = HqClient.HTTP_CONFLICT) },

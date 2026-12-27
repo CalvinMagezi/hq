@@ -60,7 +60,8 @@ async fn draw_look_edit_and_export_a_canvas() {
     assert_eq!(files[0]["note"], rel.as_str());
     let first = v.path().join(files[0]["path"].as_str().unwrap());
     let drawn = image::open(first).unwrap();
-    assert_eq!((drawn.width(), drawn.height()), (780, 1688));
+    // Drawn sharp enough to zoom into: the long side is at least 3000.
+    assert_eq!((drawn.width(), drawn.height()), (1386, 3000));
 
     for format in ["jpg", "svg"] {
         let made = canvas

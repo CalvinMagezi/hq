@@ -46,8 +46,8 @@ fn own_attributes(kind: Kind) -> &'static [&'static str] {
         Progress => &["value", "tone"],
         Stat => &["label", "value", "delta", "tone"],
         Note => &["tone"],
-        Mindmap => &["name", "direction"],
-        Flow => &["name", "direction"],
+        Mindmap => &["name", "direction", "layout"],
+        Flow => &["name", "direction", "layout"],
         Node => &["text", "tone"],
         Step => &["shape", "tone", "label"],
         Link => &["from", "to", "label", "dashed"],
@@ -305,7 +305,13 @@ impl Builder {
                     format!("<{tag}> has no `{name}` attribute.{hint}"),
                 ));
             }
-            attrs.push((name.to_string(), a.value().to_string()));
+            let value = match name {
+                // Words a person reads, where `\n` written out asks for a line break.
+                "text" | "label" | "title" | "subtitle" | "value" | "placeholder" | "trailing"
+                | "delta" | "alt" => line_breaks(a.value()),
+                _ => a.value().to_string(),
+            };
+            attrs.push((name.to_string(), value));
         }
 
         let mut text = String::new();
@@ -436,14 +442,14 @@ fn only_inside(child: &Element, parent: Kind) -> Result<(), CanvasError> {
     }
 }
 
-/// Text written over several lines of markup reads as one paragraph. `\n` written out in an
-/// attribute or text is a line break, which is how a model asks for one.
+/// Text written over several lines of markup reads as one paragraph, and may still ask for breaks.
 fn unwrap_lines(s: &str) -> String {
-    s.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace("\\n ", "\n")
-        .replace("\\n", "\n")
+    line_breaks(&s.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// `\n` written out in an attribute or in text is a line break, which is how a model asks for one.
+fn line_breaks(s: &str) -> String {
+    s.replace("\\n ", "\n").replace("\\n", "\n")
 }
 
 /// The markup as it is read: the forgiven form, inside a <canvas> when it had several top-level

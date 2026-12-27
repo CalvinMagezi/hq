@@ -136,52 +136,39 @@ fn a_connector_grant_is_an_agent_actor_without_a_session() {
 }
 
 /// A key HQ can name (an environment key, a paired device) is an agent actor with the session the
-/// client echoed, and takes its task from the one lease it holds. It used to be unknown.
+/// client echoed. It used to be unknown. Its name takes no task: many runs share one key.
 #[test]
-fn a_proved_actor_is_an_agent_with_its_session_and_its_one_leased_task() {
+fn a_proved_actor_is_an_agent_with_its_session_and_no_task_by_name() {
     use hq_db::actors::{ACTOR_ARG, SESSION_ARG};
     let fx = Fixture::new();
-    let args = json!({ ACTOR_ARG: "env:full", SESSION_ARG: "as_0123" });
-    let bare = resolve(&args, &fx.db);
-    assert_eq!(bare.actor_id.as_deref(), Some("env:full"));
-    assert_eq!(bare.source_kind, SourceKind::Agent);
-    assert_eq!(bare.session_id.as_deref(), Some("as_0123"));
-    assert_eq!(bare.task_id, None, "no lease, no task");
-
     fx.task("tk-1");
-    fx.task("tk-2");
-    fx.task("tk-3");
     fx.lease("tk-1", "env:full");
-    assert_eq!(resolve(&args, &fx.db).task_id.as_deref(), Some("tk-1"));
-    // Someone else's lease says nothing about this caller.
-    fx.lease("tk-2", "env:notes");
-    assert_eq!(resolve(&args, &fx.db).task_id.as_deref(), Some("tk-1"));
-    // Two live leases under one actor: no saying which, so nothing is guessed.
-    fx.lease("tk-3", "env:full");
-    assert_eq!(resolve(&args, &fx.db).task_id, None);
+    let args = json!({ ACTOR_ARG: "env:full", SESSION_ARG: "as_0123" });
+    let writer = resolve(&args, &fx.db);
+    assert_eq!(writer.actor_id.as_deref(), Some("env:full"));
+    assert_eq!(writer.source_kind, SourceKind::Agent);
+    assert_eq!(writer.session_id.as_deref(), Some("as_0123"));
+    assert_eq!(writer.task_id, None, "another run on this key holds it");
 }
 
-/// A connector or agent key under a lease names the task too, and a connector keeps the session
-/// handle its client echoed.
+/// Two channels on one connection share its name, so a note one saves is not tied to the task the
+/// other holds. The session handle the client echoed is still kept.
 #[test]
-fn a_connector_under_a_lease_takes_its_task() {
+fn a_connection_that_holds_a_task_does_not_tie_its_notes_to_it() {
     let fx = Fixture::new();
     fx.task("tk-1");
     fx.lease("tk-1", &connector_actor("Claude"));
     let mut args = json!({ CONNECTOR_ARG: "Claude" });
     args[hq_db::actors::SESSION_ARG] = json!("as_77");
     let writer = resolve(&args, &fx.db);
-    assert_eq!(writer.task_id.as_deref(), Some("tk-1"));
+    assert_eq!(writer.task_id, None);
     assert_eq!(writer.session_id.as_deref(), Some("as_77"));
-    // Another connection has no task of its own.
-    let other = resolve(&json!({ CONNECTOR_ARG: "Gemini" }), &fx.db);
-    assert_eq!(other.task_id, None);
 }
 
-/// A note an outside agent writes under its lease is recorded as its actor's and joins the task
-/// as a produced note.
+/// A note an outside agent writes is recorded as its actor's. It is not tied to the task that
+/// name holds: only a claim the write itself carries could say that.
 #[tokio::test]
-async fn an_outside_note_written_under_a_lease_is_linked_to_the_task() {
+async fn an_outside_note_is_not_tied_to_a_task_by_name() {
     use hq_tool_api::registry::HqTool;
     let fx = Fixture::new();
     fx.task("tk-1");
@@ -201,12 +188,9 @@ async fn an_outside_note_written_under_a_lease_is_linked_to_the_task() {
     assert_eq!(p.actor_id, "env:full");
     assert_eq!(p.source_kind, SourceKind::Agent);
     assert_eq!(p.session_id.as_deref(), Some("as_9"));
-    assert_eq!(p.task_id.as_deref(), Some("tk-1"));
+    assert_eq!(p.task_id, None);
     let links = fx.db.with_conn(|c| t::list_task_links(c, "tk-1")).unwrap();
-    assert!(
-        links.iter().any(|l| l.reference == "Notebooks/Inbox/y.md"),
-        "{links:?}"
-    );
+    assert!(links.is_empty(), "{links:?}");
 }
 
 #[test]

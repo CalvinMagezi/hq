@@ -256,10 +256,14 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
   another session took the task, or anything moved it, the call is refused and says which.
 - **Attribution is per task.** A lease names who is acting on any task, but an event is recorded
   under the lease (`work_session_id`) only on the lease's own task.
-- **`tasks.require_lease`** is `off` (default), `warn` or `enforce` and applies only to agents
-  calling `task_update` over MCP when they start a task. The web board never asks a person for a
-  lease. `warn` adds a warning to the reply, `enforce` refuses and says how to claim. Settings are
-  read when the tools are built, so a change applies on the next start.
+- **`tasks.require_lease`** is `off`, `warn` (default) or `enforce`. It covers every agent that
+  starts a task with `task_update` or `task_update_many`: any call over MCP (connector, agent key,
+  environment key), a launched helper, and HQ's own chat in a turn the owner did not start. It
+  never covers the owner: the web board, the CLI, a paired device's own screens and a turn the owner
+  typed. `warn` adds a warning to the reply, `enforce` refuses and says how to claim. The owner
+  changes it with `task_lifecycle_set` (an approval card), and it applies on the next start. A note
+  is tied to a task only through a helper's session or the leases a native chat was handed, never
+  because a connection name matches a lease holder.
 - **Reading.** `task_get` returns `held_by` and the 20 latest `work_sessions`;
   `GET /api/tasks/{id}/work-sessions` returns up to 50 for the web UI. Neither ever returns a
   token or its hash. A restricted audience's `task_get` has `work_sessions`, `held_by` and the

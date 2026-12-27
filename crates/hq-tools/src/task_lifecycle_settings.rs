@@ -1,7 +1,7 @@
 //! `task_lifecycle_set`: the owner switching on how HQ closes tasks, from the chat.
 //!
-//! It sets five keys and nothing else: `tasks.stale_pass`, `tasks.tidy.mode`, `tasks.verification.mode`,
-//! `tasks.verification.enforce_tiers` and `tasks.verification.local_pass`. `config_edit` cannot
+//! It sets six keys and nothing else: `tasks.require_lease`, `tasks.stale_pass`, `tasks.tidy.mode`,
+//! `tasks.verification.mode`, `tasks.verification.enforce_tiers` and `tasks.verification.local_pass`. `config_edit` cannot
 //! reach them (it sets only the keys in its own list), and sending the owner to a YAML file for a switch
 //! they asked HQ for is the wrong shape for a phone.
 //!
@@ -30,6 +30,7 @@ const SET_ACTION: &str = "set";
 
 const STALE_PASS_VALUES: &[&str] = &["off", "report", "apply"];
 const MODE_VALUES: &[&str] = &["off", "shadow", "enforce"];
+const LEASE_VALUES: &[&str] = &["off", "warn", "enforce"];
 
 /// Whether a call to this tool changes anything (so it needs the owner).
 pub fn changes_settings(action: &str) -> bool {
@@ -47,6 +48,14 @@ struct Change {
 
 fn requested_changes(args: &Value) -> Result<Vec<Change>> {
     let mut out = Vec::new();
+    if let Some(v) = args.get("require_lease") {
+        let s = one_of(v, LEASE_VALUES, "require_lease")?;
+        out.push(Change {
+            path: &["tasks", "require_lease"],
+            rendered: s.to_string(),
+            value: s.into(),
+        });
+    }
     if let Some(v) = args.get("stale_pass") {
         let s = one_of(v, STALE_PASS_VALUES, "stale_pass")?;
         out.push(Change {
@@ -109,7 +118,7 @@ fn requested_changes(args: &Value) -> Result<Vec<Change>> {
     }
     if out.is_empty() {
         bail!(
-            "set needs at least one of stale_pass, tidy, verification_mode, enforce_tiers, local_pass"
+            "set needs at least one of require_lease, stale_pass, tidy, verification_mode, enforce_tiers, local_pass"
         );
     }
     Ok(out)
@@ -322,6 +331,7 @@ pub fn edit_config_text(
 fn current_values(tasks: &TasksConfig) -> Value {
     let v = &tasks.verification;
     json!({
+        "require_lease": serde_json::to_value(tasks.require_lease).unwrap_or(Value::Null),
         "stale_pass": serde_json::to_value(tasks.stale_pass).unwrap_or(Value::Null),
         "tidy": serde_json::to_value(tasks.tidy.mode).unwrap_or(Value::Null),
         "verification_mode": serde_json::to_value(v.mode).unwrap_or(Value::Null),
@@ -357,10 +367,10 @@ impl HqTool for TaskLifecycleSetTool {
     }
 
     fn description(&self) -> &str {
-        "Turn task housekeeping on or off, or read it. Task housekeeping is HQ closing tasks on its \
-         own: the daily stale pass (off, report, apply) and completion verification (mode, tiers, \
-         the local pass for merged green code). Sets only those keys. A change waits for the \
-         owner's approval in chat; reading does not."
+        "Turn task housekeeping on or off, or read it: whether agents must claim a task before \
+         working on it (require_lease), HQ closing tasks on its own with the daily stale pass, and \
+         completion verification (mode, tiers, the local pass for merged green code). Sets only \
+         those keys. A change waits for the owner's approval in chat; reading does not."
     }
 
     fn search_hint(&self) -> Option<&str> {
@@ -373,6 +383,8 @@ impl HqTool for TaskLifecycleSetTool {
             "required": ["action"],
             "properties": {
                 "action": {"type": "string", "enum": ["get", "set"]},
+                "require_lease": {"type": "string", "enum": LEASE_VALUES,
+                    "description": "tasks.require_lease: warn or refuse an agent that works a task unclaimed (after a restart)"},
                 "stale_pass": {"type": "string", "enum": STALE_PASS_VALUES,
                     "description": "tasks.stale_pass: report only notes idle in-progress tasks, apply releases them"},
                 "tidy": {"type": "string", "enum": STALE_PASS_VALUES,
@@ -546,6 +558,18 @@ mod tests {
         ] {
             assert!(edit(before, all_four()).is_err(), "{before:?}");
         }
+    }
+
+    #[test]
+    fn the_claim_rule_is_one_of_the_keys() {
+        let out = edit("", json!({"require_lease": "enforce"})).unwrap();
+        assert_eq!(out, "tasks:\n  require_lease: enforce\n");
+        let tasks: TasksConfig = serde_yaml::from_value(
+            serde_yaml::from_str::<serde_yaml::Value>(&out).unwrap()["tasks"].clone(),
+        )
+        .unwrap();
+        assert_eq!(tasks.require_lease, hq_core::config::LeaseMode::Enforce);
+        assert!(requested_changes(&json!({"require_lease": "always"})).is_err());
     }
 
     #[test]

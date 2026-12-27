@@ -189,6 +189,8 @@ mod tests {
             published: None,
             engines: vec![],
             flagged: false,
+            excerpt: None,
+            unread: None,
         };
         sanitize_result(&mut r);
         assert_eq!(r.title, "Docs");
@@ -297,6 +299,8 @@ mod tests {
             published: None,
             engines: vec![],
             flagged: false,
+            excerpt: None,
+            unread: None,
         }
     }
 }

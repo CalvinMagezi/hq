@@ -90,10 +90,10 @@ describe('Lite (spec 02)', () => {
   test('Notes, Tasks and Inbox are left alone', () => {
     for (const p of ['/notes', '/notes/a/b', '/tasks', '/inbox']) expect(liteRedirect(p)).toBeNull()
   })
-  test('the rail has Notes, Chat and Topics, and Lite has the Inbox in place of both', () => {
+  test('the rail has Notes, Chat, Topics and Inbox, and Lite has Notes and Inbox', () => {
     expect(placesFor('lite').map((p) => p.id)).toEqual(['notes', 'inbox'])
-    expect(placesFor('full').map((p) => p.id)).toEqual(['notes', 'chat', 'topics'])
-    expect(placesFor('mobile').map((p) => p.id)).toEqual(['notes', 'chat', 'topics'])
+    expect(placesFor('full').map((p) => p.id)).toEqual(['notes', 'chat', 'topics', 'inbox'])
+    expect(placesFor('mobile').map((p) => p.id)).toEqual(['notes', 'chat', 'topics', 'inbox'])
     expect(placesFor(null).map((p) => p.id)).toEqual(['notes', 'inbox'])
   })
   test('toEdition only trusts known names', () => {

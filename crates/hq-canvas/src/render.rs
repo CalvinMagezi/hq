@@ -50,6 +50,9 @@ pub struct RenderOptions {
     pub scale: Option<f32>,
     /// A limit on the longest side in pixels, for a picture only a model looks at.
     pub max_side: Option<u32>,
+    /// The fewest pixels the longest side is drawn with when no scale is asked for, so a picture
+    /// a person zooms into stays sharp.
+    pub min_side: Option<u32>,
 }
 
 impl Default for RenderOptions {
@@ -58,6 +61,7 @@ impl Default for RenderOptions {
             format: Format::Png,
             scale: None,
             max_side: None,
+            min_side: None,
         }
     }
 }
@@ -201,7 +205,11 @@ pub(crate) fn render(
     let scale = opts
         .scale
         .filter(|s| s.is_finite() && *s > 0.0)
-        .unwrap_or(page.scale)
+        .unwrap_or_else(|| {
+            let long = page.w.max(page.h);
+            opts.min_side
+                .map_or(page.scale, |m| page.scale.max(m as f32 / long))
+        })
         .min(8.0)
         .min(side / page.w.max(page.h))
         .min((MAX_PIXELS / (page.w * page.h)).sqrt());

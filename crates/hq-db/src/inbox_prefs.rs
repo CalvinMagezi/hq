@@ -130,6 +130,22 @@ pub fn audience(source: &str, owner_only: bool, needs_answer: bool) -> Audience 
     }
 }
 
+/// Whether an update is a result worth a line under "While you were away". HQ's own upkeep,
+/// tips, digests and helper chatter are not: they stay in the Inbox's history.
+pub fn is_highlight(source: &str) -> bool {
+    const HOUSEKEEPING: [&str; 5] = [
+        "memory-consolidation",
+        "identity_digest",
+        "task_audit_digest",
+        "task_tidy_digest",
+        "task_queue_alert",
+    ];
+    !matches!(
+        Topic::of_source(source),
+        Topic::Tips | Topic::Upkeep | Topic::Helpers
+    ) && !HOUSEKEEPING.contains(&source)
+}
+
 /// Action-needed items that ask the owner to look, not to decide: approving one would mean
 /// nothing, so they offer only Dismiss. Matched on the dedup key's prefix.
 pub const NOTICE_KEYS: &[&str] = &[

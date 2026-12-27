@@ -70,11 +70,11 @@ impl GithubWriteTool {
         hq_core::contributor::configured_credit(repo)
     }
 
-    fn private_words(&self) -> Result<PrivateWords, String> {
+    fn private_words(&self, repo: &str) -> Result<PrivateWords, String> {
         #[cfg(test)]
-        return PrivateWords::new(&self.words, &[]);
+        return PrivateWords::new(&self.words, &[]).map(|w| w.for_repo(repo));
         #[cfg(not(test))]
-        PrivateWords::load()
+        PrivateWords::load().map(|w| w.for_repo(repo))
     }
 
     #[cfg(test)]
@@ -217,7 +217,7 @@ impl GithubWriteTool {
         }
         syntax_gate(&found).await?;
         let api = Api::new(&self.api_base, &request.repo, token)?;
-        refuse_private(&api, &request, &found, self.private_words()).await?;
+        refuse_private(&api, &request, &found, self.private_words(&request.repo)).await?;
         let pushed = publish(&api, &request, &base, &found, &records).await?;
         // Even when nothing new was pushed: an earlier call may have pushed and then failed to open it.
         let pr = match request.open_pr {
@@ -261,7 +261,7 @@ async fn refuse_private(
                 },
             };
             format!(
-                "{what} holds a word from the owner's private list (a person, a company, this machine)"
+                "{what} holds a word from the owner's private list (a person, a company, this machine) or the wording of one of their tasks"
             )
         }
     };

@@ -41,6 +41,25 @@ interrupted only when a decision is theirs.
   `hq://tasks`, `hq://helpers`). They open from an Inbox item, a chat card, search, a
   notification, and from Settings, "What HQ is working on".
 
+### Later: the Inbox came back to the bar
+
+Phase 1 took the Inbox off the bar where there is a Chat, and put a "Needs you" pill and a
+"While you were away" card on the chat instead. The card showed for any unread update, so it was
+nearly always there, and the chat filled with things that were not the conversation.
+
+Both are gone. The Inbox is the fourth place on the bar, after Vault (the notes), Chat and Topics, and it
+opens on two short lists:
+
+- **Needs you** holds only what is stopped until the owner answers, plus drafts to send. Two
+  cards show and the rest fold. The badge counts these and nothing else.
+- **While you were away** holds at most five result lines since the last visit. HQ's own upkeep
+  is left out, there is no "mark as read", and a line clears once it has been seen.
+
+Everything else is one tap further, under "Earlier and history" (Updates and Done). The server
+decides which list an item is in (`crates/hq-web/src/notifications_api/sections.rs`), so the web
+and the phone cannot disagree. A finished task waiting for review is not in either list, and no
+backlog is ever counted.
+
 ### Who is told when a helper stops at a prompt
 
 | The session | Before | Now |

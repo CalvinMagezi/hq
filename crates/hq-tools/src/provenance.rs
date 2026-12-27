@@ -18,6 +18,9 @@ use tracing::debug;
 
 use crate::harness_session::{caller_session, connector_actor, connector_label};
 
+/// Set to `true` when the owner did not start this turn (a helper wake, a watch, a routine, a
+/// follow-up, a resume after an answer). Such a turn is held to the claim rules like any agent.
+pub const NATIVE_UNPROMPTED_ARG: &str = "_hq_native_unprompted";
 /// Set by a native agent session, never by the model: the session the call belongs to.
 pub const NATIVE_SESSION_ARG: &str = "_hq_native_session";
 /// Set by a native agent session: the agent's name.
@@ -199,6 +202,7 @@ pub fn pass_on_attestation(outer: &Value, inner: &mut Value) {
                 hq_db::actors::SESSION_ARG,
                 hq_db::actors::CLIENT_ARG,
                 hq_db::actors::TRACE_ARG,
+                hq_db::actors::MCP_ARG,
             ]
             .contains(&key.as_str())
             || key == crate::harness_session::CALLER_SESSION_ARG;
@@ -238,29 +242,18 @@ pub fn leased_task(args: &Value, db: &Database) -> Option<String> {
     task_for_leases(db, &lease_ids(args))
 }
 
-/// The one task `actor` holds a live lease on, or `None` when it holds none or several. The actor
-/// is whatever the gateway proved, so the lease is the caller's own; with more than one there is
-/// no saying which a write belongs to, and nothing is guessed.
-fn leased_task_of_actor(db: &Database, actor: &str) -> Option<String> {
-    let actor = actor.to_string();
-    let tasks = db
-        .with_conn(move |conn| hq_db::tasks::live_task_ids_for_actor(conn, &actor))
-        .ok()?;
-    match tasks.as_slice() {
-        [only] => Some(only.clone()),
-        _ => None,
-    }
-}
-
 /// Work out who made the tool call whose arguments are `args`.
+///
+/// A write is tied to a task only through a lease that is certainly the writer's: a helper's own
+/// session or the leases a native session was handed. Never through a shared name: one connector or
+/// key can serve many runs, and the one that holds a task is not the one that wrote the note.
 pub fn resolve(args: &Value, db: &Database) -> Writer {
     // What the client said about its own run. Recorded, not trusted for authority.
     let agent_session = text_arg(args, hq_db::actors::SESSION_ARG).map(str::to_string);
     if let Some(label) = connector_label(args) {
-        let actor = connector_actor(label);
         return Writer {
-            task_id: leased_task_of_actor(db, &actor),
-            actor_id: Some(actor),
+            task_id: None,
+            actor_id: Some(connector_actor(label)),
             source_kind: SourceKind::Agent,
             session_id: agent_session,
         };
@@ -288,7 +281,7 @@ pub fn resolve(args: &Value, db: &Database) -> Writer {
     // launched session: it used to be written as unknown.
     if let Some(actor) = text_arg(args, hq_db::actors::ACTOR_ARG) {
         return Writer {
-            task_id: leased_task_of_actor(db, actor),
+            task_id: None,
             actor_id: Some(actor.to_string()),
             source_kind: SourceKind::Agent,
             session_id: agent_session,

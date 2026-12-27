@@ -7,7 +7,6 @@ import { TopicsSettings } from './TopicsSettings'
 import { useKeyWords } from '~/lib/keyWords'
 
 const PANE_TEXT: Record<PaneMode, { title: StringKey; line: StringKey }> = {
-  auto: { title: 'chat_set_pane_auto_title', line: 'chat_set_pane_auto_line' },
   card: { title: 'chat_set_pane_card_title', line: 'chat_set_pane_card_line' },
   never: { title: 'chat_set_pane_never_title', line: 'chat_set_pane_never_line' },
 }

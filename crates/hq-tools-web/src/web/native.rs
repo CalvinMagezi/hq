@@ -11,6 +11,7 @@ mod google;
 mod images_code;
 mod markup;
 mod mojeek;
+pub(super) mod pace;
 #[cfg(test)]
 mod tests;
 
@@ -302,8 +303,8 @@ fn join_or_start(
 /// Query every engine for the category in parallel and merge the answers. The
 /// flag says every engine that was asked answered. No caching here, so
 /// `hq doctor` can use it to test the engines for real.
-// ponytail: only Google is paced (see `google::pace`); the other engines rely on
-// the result cache and cooldowns to cap their request rate. Add jitter if one starts blocking.
+// The scraped engines are paced (see `pace`), so a burst of parallel searches from one agent is
+// spaced out instead of arriving at once and getting the address refused.
 pub(super) async fn search_pool(
     query: &str,
     opts: &SearchOptions,
@@ -433,11 +434,13 @@ async fn run_engine(
         };
     }
     let key = format!("{base}#native:{}", engine.name());
-    if engine.paced() && !with_health(&key, |h| h.is_cooling_down()).unwrap_or(false) {
+    if let Some(lane) = engine.pace_lane()
+        && !with_health(&key, |h| h.is_cooling_down()).unwrap_or(false)
+    {
         // Queueing behind other searches happens before the engine's own budget
         // starts, so a long queue is not mistaken for a failing engine.
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if tokio::time::timeout(remaining, google::pace())
+        if tokio::time::timeout(remaining, pace::wait(lane))
             .await
             .is_err()
         {
@@ -456,7 +459,7 @@ async fn run_engine(
     let backend = Backend {
         key: &key,
         label: engine.name(),
-        budget,
+        budget: engine.budget(budget),
         backoff: FailureClass::suspension,
     };
     let page = try_backend(
@@ -547,7 +550,7 @@ const STOPWORDS: &[&str] = &[
 /// Weight a result keeps when none of the query's terms appear in it.
 const MIN_RELEVANCE: f32 = 0.2;
 
-fn query_terms(query: &str) -> Vec<String> {
+pub(super) fn query_terms(query: &str) -> Vec<String> {
     let mut terms: Vec<String> = query
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())

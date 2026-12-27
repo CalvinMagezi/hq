@@ -45,7 +45,8 @@ fun BlockView(block: Block, actions: BlockActions) {
         is Block.Heading -> RichText(block.text, if (block.level <= BIG_HEADING_MAX_LEVEL) HqType.H2 else HqType.BodyBold, Mts.Ink, actions.onOpenNote, onOpenId = actions.onOpenId)
         is Block.Quote -> QuoteView { RichText(block.text, HqType.Body, Mts.InkMuted, actions.onOpenNote, onOpenId = actions.onOpenId) }
         is Block.Items -> ListView(block.items, actions.onOpenNote, actions.onOpenId)
-        is Block.Code -> CodeBlockView(block.lang, block.text, actions.onCopied)
+        // In a note, a canvas block is the drawing it makes. In a chat message it stays the text that was written.
+        is Block.Code -> LocalNotePath.current?.takeIf { block.lang == "canvas" }?.let { CanvasBoards(it) } ?: CodeBlockView(block.lang, block.text, actions.onCopied)
         is Block.ChartBlock -> ChartBlockView(block, actions)
         is Block.Table -> TableBlockView(block, actions.onOpenNote) { actions.onOpenTable(block) }
         is Block.Image -> VaultImageView(block.src)

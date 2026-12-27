@@ -13,10 +13,18 @@ pub(super) const BRAVE_RATE_LIMIT_BACKOFF_CAP: Duration = Duration::from_secs(30
 pub(super) const BRAVE_ERROR_BACKOFF_BASE: Duration = Duration::from_secs(15);
 pub(super) const BRAVE_ERROR_BACKOFF_CAP: Duration = Duration::from_secs(5 * 60);
 
+/// The longest a server's own "wait this long" is obeyed: a spent monthly quota asks for days, and
+/// the owner may have topped it up or moved network well before then.
+pub(super) const ASKED_WAIT_CAP: Duration = Duration::from_secs(60 * 60);
+/// A wait this short is sat out inside the search rather than reported.
+pub(super) const SHORT_WAIT: Duration = Duration::from_secs(2);
+
 #[derive(Default)]
 pub(super) struct BackendHealth {
     pub(super) unreachable_until: Option<Instant>,
     pub(super) consecutive_failures: u32,
+    /// Why it was last suspended, so a skip can say more than "cooling down".
+    pub(super) reason: String,
 }
 
 impl BackendHealth {
@@ -27,6 +35,31 @@ impl BackendHealth {
     fn record_success(&mut self) {
         self.consecutive_failures = 0;
         self.unreachable_until = None;
+        self.reason.clear();
+    }
+
+    /// The suspension still to run.
+    pub(super) fn time_left(&self) -> Option<Duration> {
+        let left = self
+            .unreachable_until?
+            .checked_duration_since(Instant::now())?;
+        (!left.is_zero()).then_some(left)
+    }
+
+    /// "cooling down after recent failures (rate limited (HTTP 429)), ready in 3m".
+    pub(super) fn skip_note(&self) -> String {
+        let mut note = "cooling down after recent failures".to_string();
+        if !self.reason.is_empty() {
+            note.push_str(&format!(" ({})", self.reason));
+        }
+        if let Some(left) = self.time_left() {
+            let secs = left.as_secs().max(1);
+            match secs {
+                0..60 => note.push_str(&format!(", ready in {secs}s")),
+                _ => note.push_str(&format!(", ready in {}m", secs.div_ceil(60))),
+            }
+        }
+        note
     }
 
     /// Backoff of `base` for the first failure, doubling per consecutive one, capped at `cap`.
@@ -44,10 +77,11 @@ pub(super) static HEALTH: std::sync::LazyLock<Mutex<HashMap<String, BackendHealt
         // A restart right after a block must not walk straight back into it.
         let resumed = super::state::load_health()
             .into_iter()
-            .map(|(key, failures, left)| {
+            .map(|(key, failures, left, reason)| {
                 let health = BackendHealth {
                     unreachable_until: Some(Instant::now() + left),
                     consecutive_failures: failures,
+                    reason,
                 };
                 (key, health)
             })
@@ -98,6 +132,8 @@ impl FailureClass {
 pub(super) struct ProviderError {
     pub(super) reason: String,
     pub(super) class: FailureClass,
+    /// How long the server itself said to wait, which beats any guess of ours.
+    pub(super) retry_after: Option<Duration>,
 }
 
 impl ProviderError {
@@ -109,6 +145,7 @@ impl ProviderError {
         Self {
             reason: reason.into(),
             class,
+            retry_after: None,
         }
     }
 }
@@ -169,9 +206,19 @@ pub(super) async fn read_body(resp: reqwest::Response) -> Result<String, Provide
             .get("x-ratelimit-remaining")
             .is_some_and(|v| v == "0");
     if status.as_u16() == 429 || (status.as_u16() == 403 && quota_exhausted) {
-        return Err(ProviderError::of(
+        let retry_after = asked_wait(resp.headers(), chrono::Utc::now().timestamp());
+        let code = error_code(&resp.text().await.unwrap_or_default());
+        let mut error = ProviderError::of(
             FailureClass::RateLimited,
-            format!("rate limited (HTTP {})", status.as_u16()),
+            format!("rate limited (HTTP {}{code})", status.as_u16()),
+        );
+        error.retry_after = retry_after;
+        return Err(error);
+    }
+    if status.as_u16() == 402 {
+        return Err(ProviderError::of(
+            FailureClass::AccessDenied,
+            "out of credit (HTTP 402)",
         ));
     }
     // Stack Exchange reports throttling as a 400 with an error name in the body.
@@ -209,11 +256,48 @@ pub(super) async fn read_body(resp: reqwest::Response) -> Result<String, Provide
         ));
     }
     if !status.is_success() {
-        return Err(ProviderError::new(format!("HTTP {status}")));
+        let code = error_code(&resp.text().await.unwrap_or_default());
+        return Err(ProviderError::new(format!("HTTP {status}{code}")));
     }
     resp.text()
         .await
         .map_err(|e| ProviderError::new(format!("failed reading body: {}", e.without_url())))
+}
+
+/// A header such as `1, 15000`: one number for each of the server's rate windows.
+fn numbers(headers: &reqwest::header::HeaderMap, name: &str) -> Vec<u64> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').filter_map(|n| n.trim().parse().ok()).collect())
+        .unwrap_or_default()
+}
+
+/// How long the server says to wait. The reset of the window that ran out wins (Brave counts
+/// seconds, GitHub names a time), then `Retry-After`. `None` when it does not say.
+pub(super) fn asked_wait(headers: &reqwest::header::HeaderMap, now: i64) -> Option<Duration> {
+    let spent = numbers(headers, "x-ratelimit-remaining")
+        .into_iter()
+        .zip(numbers(headers, "x-ratelimit-reset"))
+        .filter(|(remaining, _)| *remaining == 0)
+        .map(|(_, reset)| match reset {
+            // Past any real window: it is a Unix time.
+            r if r > 1_000_000_000 => r.saturating_sub(now.max(0) as u64),
+            r => r,
+        })
+        .max();
+    let secs = spent.or_else(|| numbers(headers, "retry-after").first().copied())?;
+    Some(Duration::from_secs(secs).clamp(Duration::from_secs(1), ASKED_WAIT_CAP))
+}
+
+/// `, QUOTA_LIMITED` when an error body names its own code, else nothing.
+fn error_code(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["error"]["code"].as_str().map(str::to_string))
+        .filter(|c| c.len() <= 40 && c.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .map(|c| format!(", {c}"))
+        .unwrap_or_default()
 }
 
 const CHALLENGE_BODY_MARKERS: &[&str] = &[
@@ -315,6 +399,8 @@ pub(super) fn parse_searxng_results(json: &Value, page: u32) -> Result<Page, Str
                 published: non_empty_str(&r["publishedDate"]),
                 engines,
                 flagged: false,
+                excerpt: None,
+                unread: None,
                 url,
             }
         })
@@ -413,6 +499,8 @@ pub(super) fn parse_brave_results(json: &Value, opts: &SearchOptions) -> Result<
                 published: non_empty_str(&r["page_age"]).or_else(|| non_empty_str(&r["age"])),
                 engines: Vec::new(),
                 flagged: false,
+                excerpt: None,
+                unread: None,
                 url,
             }
         })
@@ -467,8 +555,10 @@ where
             outcome: sanitize_note(&outcome),
         })
     };
-    if with_health(backend.key, |h| h.is_cooling_down()).unwrap_or(false) {
-        note("skipped: cooling down after recent failures".into());
+    let cooling =
+        with_health(backend.key, |h| h.is_cooling_down().then(|| h.skip_note())).flatten();
+    if let Some(why) = cooling {
+        note(format!("skipped: {why}"));
         return None;
     }
     let remaining = deadline.saturating_duration_since(Instant::now());
@@ -483,7 +573,7 @@ where
         Ok(Ok(json)) => match parse(&json) {
             Ok(page) => {
                 with_health(backend.key, BackendHealth::record_success);
-                super::state::save_health(backend.key, 0, None);
+                super::state::save_health(backend.key, 0, None, "");
                 note(format!("ok, {} results", page.results.len()));
                 return Some(page);
             }
@@ -491,15 +581,17 @@ where
         },
     };
     let (base, cap) = (backend.backoff)(failure.class);
+    let reason = sanitize_note(&failure.reason);
     let suspension = with_health(backend.key, |h| {
         h.record_failure(base, cap);
-        let left = h
-            .unreachable_until
-            .map(|t| t.saturating_duration_since(Instant::now()));
-        (h.consecutive_failures, left)
+        if let Some(asked) = failure.retry_after {
+            h.unreachable_until = Some(Instant::now() + asked);
+        }
+        h.reason = reason.clone();
+        (h.consecutive_failures, h.time_left())
     });
     if let Some((failures, left)) = suspension {
-        super::state::save_health(backend.key, failures, left);
+        super::state::save_health(backend.key, failures, left, &reason);
     }
     debug!(backend = backend.label, reason = %failure.reason, "web search backend failed");
     note(failure.reason);

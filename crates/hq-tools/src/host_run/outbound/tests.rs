@@ -945,6 +945,25 @@ fn the_projects_own_hook_is_replaced_by_its_check_and_not_by_a_question() {
 }
 
 #[test]
+fn a_push_with_the_wording_of_a_task_asks_only_where_that_wording_is_private() {
+    let repo = Repo {
+        patch: "abc\nfix\n+\"North beds flood after rain\"\n".into(),
+        ..Repo::clean()
+    };
+    let push = |kept_out_of: &str| {
+        let tasks = format!("# repo: {kept_out_of}\nGARDEN-004\tnorth beds flood after rain\n");
+        let limits = Limits {
+            words: PrivateWords::new("", &[]).unwrap().with_task_words(&tasks),
+            public_repo: "acme/widgets".into(),
+            ..Limits::default()
+        };
+        asks(&decide(&mut |a| repo.answer(a), "origin", "hq/x", &limits))
+    };
+    assert!(push("acme/widgets"));
+    assert!(!push("acme/garden"));
+}
+
+#[test]
 fn every_read_turns_the_commit_graph_off() {
     assert!(
         read_argv(&["log"])

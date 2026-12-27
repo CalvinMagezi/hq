@@ -75,6 +75,24 @@ pub(crate) fn is_outside_agent(args: &Value) -> bool {
         })
 }
 
+/// Whether the caller has to claim a task before working on it (`tasks.require_lease`): every
+/// launched helper, every call over MCP (a key, a grant, a connector) and HQ's own chat in a turn
+/// the owner did not start. Never the owner: the web and the CLI do not come this way, a paired
+/// device's own screens are proved as the owner's, and so is a turn the owner typed.
+/// Wider than [`is_outside_agent`], which privacy rules use and which stays as it is.
+pub(crate) fn must_claim(args: &Value) -> bool {
+    if crate::harness_session::caller_session(args).is_some() || is_outside_agent(args) {
+        return true;
+    }
+    let flag = |key: &str| args.get(key).and_then(Value::as_bool) == Some(true);
+    if flag(crate::provenance::NATIVE_UNPROMPTED_ARG) {
+        return true;
+    }
+    flag(hq_db::actors::MCP_ARG)
+        && proved_actor(args).and_then(|id| hq_db::actors::kind_of(&id))
+            != Some(hq_db::actors::Kind::OwnerDevice)
+}
+
 /// For an outside agent HQ can name: its proved actor id and the short name tasks are assigned
 /// to it by (`pr_codex` is `codex`). `None` for the owner, helpers and any caller with no proved
 /// actor, which still name their own queue.

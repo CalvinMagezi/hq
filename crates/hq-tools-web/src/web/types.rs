@@ -2,7 +2,7 @@ use super::*;
 
 /// A single search result. Fields past `snippet` are provider metadata and
 /// are absent when the provider didn't supply them.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SearchResult {
     pub title: String,
     pub url: String,
@@ -25,6 +25,12 @@ pub struct SearchResult {
     /// result as untrusted data; it is kept so the agent can see what was said.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flagged: bool,
+    /// The parts of the page that match, when the search was asked to `read` it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
+    /// Why a page that was to be read was not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<String>,
 }
 
 /// One backend's part in a search: answered, failed (and why), or skipped.
@@ -91,6 +97,8 @@ pub struct SearchOptions {
     pub exclude_domains: Vec<String>,
     /// This call came from another HQ's peer search, so it must not be forwarded again.
     pub peer_hop: bool,
+    /// How many of the top results to open and quote, at most [`read::READ_CAP`].
+    pub read: usize,
 }
 
 impl Default for SearchOptions {
@@ -105,6 +113,7 @@ impl Default for SearchOptions {
             include_domains: Vec::new(),
             exclude_domains: Vec::new(),
             peer_hop: false,
+            read: 0,
         }
     }
 }
@@ -123,6 +132,10 @@ impl SearchOptions {
         if let Some(v) = args.get("max_results").filter(|v| !v.is_null()) {
             let n = v.as_u64().ok_or("max_results must be a positive integer")?;
             opts.max_results = (n as usize).clamp(1, MAX_RESULTS_CAP);
+        }
+        if let Some(v) = args.get("read").filter(|v| !v.is_null()) {
+            let n = v.as_u64().ok_or("read must be a whole number of pages")?;
+            opts.read = (n as usize).min(super::read::READ_CAP);
         }
         if let Some(v) = args.get("page").filter(|v| !v.is_null()) {
             let n = v
