@@ -714,13 +714,17 @@ fn part<'a>(
     // What it is put against, which `on` chooses over where it is written.
     let against = on.as_ref().map(|(name, found)| (*name, found)).or(parent);
     let host = against.map(|(_, bounds)| bounds);
-    // It goes down with what it is put against, or else stands on the floor itself.
-    let stands = against
-        .and_then(|(name, _)| standing.get(name).copied())
-        .or_else(|| {
-            let floored = aligned(el).any(|word| word == "floor");
-            floored.then(|| (el.span.start, el.attr("side") == Some("bottom")))
-        });
+    // It goes down with what it is put against, or stands on the floor itself. Beside something,
+    // its own word comes first, since that does not hold it up.
+    let hosts = against.and_then(|(name, _)| standing.get(name).copied());
+    let side = el.attr("side").unwrap_or("top");
+    let floored = aligned(el).any(|word| word == "floor");
+    let own_floor = floored.then(|| (el.span.start, side == "bottom"));
+    let stands = if matches!(side, "left" | "right" | "front" | "back") {
+        own_floor.or(hosts)
+    } else {
+        hosts.or(own_floor)
+    };
     if let Some(stands) = stands {
         standing.insert(el.id.as_str(), stands);
     }

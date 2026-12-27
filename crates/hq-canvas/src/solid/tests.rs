@@ -850,3 +850,15 @@ fn a_narrow_door_in_a_very_long_wall_still_cuts() {
     let step = r#"<model><part shape="extrude" points="0,0 50000,0 50000.5,0.5 100000,0.5 100000,100 0,100" d="10" holes="20000,50,100,40"/></model>"#;
     assert_eq!(solid(step).bounds.size()[1], 100.0);
 }
+
+#[test]
+fn what_stands_beside_a_stood_part_finds_the_floor_itself() {
+    let s = solid(
+        r#"<model><part id="sofa" w="900" h="400" d="500">
+             <part id="table" w="800" h="30" d="600" side="right" gap="50" align="floor"/>
+             <part id="lamp" w="40" h="300" d="40" on="table" side="right" gap="50" align="floor"/>
+           </part></model>"#,
+    );
+    assert!((low(&s, "table") - low(&s, "sofa")).abs() < 0.01);
+    assert!((low(&s, "lamp") - low(&s, "sofa")).abs() < 0.01);
+}
