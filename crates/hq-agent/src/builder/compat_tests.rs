@@ -55,9 +55,6 @@ pub(super) const PLANNING_AND_READ_TOOLS: &[&str] = &[
     "task_comment_add",
     "remind_create",
     "remind_list",
-    "watch_create",
-    "watch_list",
-    "watch_cancel",
     "web_fetch",
     "web_search",
     "read_file",
@@ -326,7 +323,6 @@ const SELF_MANAGEMENT_IN_CHAT: &[&str] = &[
     "task_lifecycle_set",
     "skill_manage",
     "slash_command_manage",
-    "watch_create",
     "host_add",
     "host_update",
     "helper_setup",
@@ -509,6 +505,10 @@ async fn every_listed_tool_name() -> std::collections::BTreeSet<String> {
     for tools in [build_tools(&mcp), build_tools(&chat)] {
         names.extend(tools.iter().map(|t| t.name().to_string()));
     }
+    // Some tools need a chat to answer in, so only a relay chat lists them.
+    chat.chat.as_mut().unwrap().identity =
+        Some(hq_core::identity::RequestIdentity::from_telegram(1));
+    names.extend(build_tools(&chat).iter().map(|t| t.name().to_string()));
     names
 }
 
