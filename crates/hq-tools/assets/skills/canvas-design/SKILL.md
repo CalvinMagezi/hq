@@ -29,7 +29,7 @@ A sheet or a document is still the place for numbers the owner will keep and add
 ## The steps
 
 1. `canvas` with `action: help`. Read the markup once; do not guess element names.
-2. `canvas` with `action: draw`, a `title` and the `markup`. Use real words and numbers in the owner's currency and places, never lorem ipsum. One board per screen or page.
+2. `canvas` with `action: draw`, a `title` and the `markup`. Use real words and numbers in the owner's currency and places, never lorem ipsum. One board per screen or page. If the screens are for a product with a brand kit (`help` lists `brands`), put `brand="name"` on `<canvas>` and leave colours and radius to it.
 3. `canvas_look` on the note. Look at the pictures, not only the findings: crowding, weak hierarchy, a button that does not stand out, a mind map with one huge branch.
 4. `canvas` with `action: edit` to fix by element id (`read` shows an element's markup). Do not redraw a board to change one thing. To try another take on a screen, `copy` it and change the copy, so both can be compared. Look again.
 5. `canvas` with `action: export` when the owner wants a file (`png` to share, `jpg` for small size, `svg` for design tools). The files show in the chat.
@@ -40,7 +40,7 @@ Two rounds of look and fix are usually enough. Stop when the findings are empty 
 
 Worth it from about four boards that each need real thought. For less, draw it yourself.
 
-1. `canvas` with `action: draw`: set `theme` and `accent` on `<canvas>`, and give one empty, named `<board>` per screen.
+1. `canvas` with `action: draw`: set `theme` and `accent` (or `brand`) on `<canvas>`, and give one empty, named `<board>` per screen.
 2. `office_part` with `action: plan`, the note and a short `style` (who it is for, tone, what every screen shares).
 3. Start one helper per board, with the returned `helper_brief` at the start of its prompt. Say in the prompt what its screen must do.
 4. `office_part` with `action: status` to see who holds what. When all are done, `canvas_look` and fix what does not match between boards.

@@ -197,6 +197,7 @@ mod tests {
             reference_docx: Some("/vault/Branding/ref.docx".into()),
             reference_pptx: None,
             voice_notes: String::new(),
+            canvas: Default::default(),
         };
         let args = pandoc_args(
             Path::new("/tmp/in/input.json"),

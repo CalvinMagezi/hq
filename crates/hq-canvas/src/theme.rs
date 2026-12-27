@@ -75,6 +75,10 @@ pub(crate) struct Theme {
     pub danger: Rgba,
     pub info: Rgba,
     pub dark: bool,
+    /// The brand the board is drawn in, with its corner radius and further colours.
+    pub brand: Option<String>,
+    pub radius: Option<f32>,
+    others: Vec<Rgba>,
 }
 
 pub(crate) const DEFAULT_ACCENT: Rgba = Rgba::rgb(0x2557d6);
@@ -107,6 +111,38 @@ impl Theme {
             accent,
             on_accent,
             dark,
+            brand: None,
+            radius: None,
+            others: Vec::new(),
+        }
+    }
+
+    /// Puts a brand's page colours, radius and further colours on the theme. Its accent is given
+    /// to [`Theme::new`]. Page colours made for a light brand are not put on a dark board.
+    pub(crate) fn wear(&mut self, name: &str, brand: &crate::Brand) {
+        let hex = |c: &Option<String>| c.as_deref().and_then(|c| parse_hex(c.trim()));
+        self.brand = Some(name.to_string());
+        self.radius = brand.radius.filter(|r| r.is_finite() && *r >= 0.0);
+        self.others = std::iter::once(self.accent)
+            .chain(brand.others.iter().filter_map(|c| parse_hex(c.trim())))
+            .collect();
+        if brand.dark != self.dark {
+            return;
+        }
+        let (bg, text) = (hex(&brand.bg), hex(&brand.text));
+        if let Some(bg) = bg {
+            self.bg = bg;
+        }
+        if let Some(text) = text {
+            self.text = text;
+        }
+        if bg.is_some() || text.is_some() {
+            // The quieter colours are mixed from the two, so they sit with them.
+            let mix = |part: f32| self.text.alpha(part).over(self.bg);
+            (self.muted, self.border, self.surface) = (mix(0.68), mix(0.13), mix(0.04));
+        }
+        if let Some(surface) = hex(&brand.surface) {
+            self.surface = surface;
         }
     }
 
@@ -157,7 +193,11 @@ impl Theme {
     pub(crate) fn series(&self, i: usize) -> Rgba {
         const LIGHT: [u32; 6] = [0x2557d6, 0x0f766e, 0xb45309, 0x9333ea, 0xbe123c, 0x15803d];
         const DARK: [u32; 6] = [0x7aa2ff, 0x4fd1c5, 0xf2b84b, 0xc99bff, 0xff8fa3, 0x6ee7a0];
-        Rgba::rgb(if self.dark { DARK } else { LIGHT }[i % 6])
+        // A brand's own colours come first.
+        if let Some(c) = self.others.get(i) {
+            return *c;
+        }
+        Rgba::rgb(if self.dark { DARK } else { LIGHT }[(i - self.others.len()) % 6])
     }
 
     /// Background and ink of a sticky note.

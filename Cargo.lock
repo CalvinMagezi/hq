@@ -5780,6 +5780,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "hq-canvas",
+ "hq-convert",
  "hq-db",
  "hq-tool-api",
  "hq-vault",

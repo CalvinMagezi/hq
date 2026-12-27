@@ -18,7 +18,7 @@ const MAX_EXPORTS: usize = 10;
 
 pub(crate) fn run(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> {
     match text(args, "action")? {
-        "help" => Ok(help()),
+        "help" => Ok(help(vault)),
         "draw" => draw(vault, seam, args),
         "edit" => edit(vault, seam, args),
         "read" => read(vault, args),
@@ -27,9 +27,19 @@ pub(crate) fn run(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Resu
     }
 }
 
-fn help() -> Value {
+fn help(vault: &Path) -> Value {
     let icons: Vec<&str> = hq_canvas::icon_names().collect();
-    json!({ "reference": hq_canvas::REFERENCE, "icons": icons.join(" ") })
+    let mut out = json!({ "reference": hq_canvas::REFERENCE, "icons": icons.join(" ") });
+    // Only the brands whose kit reads: the others would be refused.
+    let brands: Vec<String> = hq_convert::brand::discover_brands(vault)
+        .into_iter()
+        .filter(|b| hq_convert::brand::load_brand_kit(vault, &b.slug).is_ok())
+        .map(|b| b.slug)
+        .collect();
+    if !brands.is_empty() {
+        out["brands"] = json!(brands.join(", "));
+    }
+    out
 }
 
 fn lay(vault: &Path, markup: &str) -> Result<Layout> {

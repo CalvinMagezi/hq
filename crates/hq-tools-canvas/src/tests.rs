@@ -184,6 +184,27 @@ async fn a_board_is_read_back_copied_and_changed() {
 }
 
 #[tokio::test]
+async fn a_brand_kit_in_the_vault_is_listed_and_worn() {
+    let v = tempfile::tempdir().unwrap();
+    let dir = v.path().join("Notebooks/Projects/Northwind/Branding");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("brand.yaml"),
+        "brand: northwind\nprimary_color: \"#7a1f5c\"\nfont: Inter\ncanvas:\n  radius: 2\n",
+    )
+    .unwrap();
+    let (canvas, _) = tools(v.path());
+    let help = canvas.execute(json!({"action": "help"})).await.unwrap();
+    assert_eq!(help["brands"], "northwind");
+    let out = canvas
+        .execute(json!({"action": "draw", "title": "brand",
+            "markup": "<board brand=\"northwind\"><button>Pay</button></board>"}))
+        .await
+        .unwrap();
+    assert_eq!(out["findings"], json!([]), "{out}");
+}
+
+#[tokio::test]
 async fn every_example_in_the_reference_draws_cleanly() {
     let v = tempfile::tempdir().unwrap();
     let (canvas, _) = tools(v.path());
