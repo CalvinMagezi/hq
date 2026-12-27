@@ -59,6 +59,8 @@ pub struct Report {
     pub unsandboxed: usize,
     /// Computers where helpers could start unsandboxed with no card, now asking again.
     pub trusted_hosts: usize,
+    /// Repositories HQ was testing by itself at night, now none: night testing is off.
+    pub night_tests: usize,
     /// Job cards that were in force, now over: no helper under one keeps a pre-approved push.
     pub job_cards: usize,
     /// Charters that were in force, now over: nothing they covered runs without a card.
@@ -107,6 +109,7 @@ impl Report {
             && self.runs_cancelled == 0
             && self.unsandboxed == 0
             && self.trusted_hosts == 0
+            && self.night_tests == 0
             && self.job_cards == 0
             && self.charters == 0
             && !self.skip_permissions
@@ -219,6 +222,9 @@ impl Report {
                 "stopped letting helpers start unsandboxed without a card on {}",
                 count(self.trusted_hosts, "computer")
             ));
+        }
+        if self.night_tests > 0 {
+            done.push("turned off night testing".to_string());
         }
         if self.agent_keys_paused > 0 {
             done.push(format!(
@@ -408,6 +414,11 @@ pub fn run(db: &Database) -> Report {
     // A trusted computer is a standing yes to unsandboxed helpers: emptied, to be set again by hand.
     step(&mut report, "the trusted computers", |r| {
         r.trusted_hosts = hq_tools::config_edit::forget_trusted_hosts()?;
+        Ok(())
+    });
+    // Night testing is a standing yes to helpers HQ starts by itself: off before any is stopped.
+    step(&mut report, "night testing", |r| {
+        r.night_tests = hq_tools::config_edit::forget_night_tests()?;
         Ok(())
     });
     // An outside agent's key is a standing permission to call HQ: paused until resumed by hand.

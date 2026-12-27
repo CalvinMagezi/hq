@@ -282,12 +282,16 @@ ALTER TABLE task_events DROP COLUMN work_session_id;
 
 ## Time on a task (TSV2 WS3)
 
-Three sources, kept apart because they answer different questions. Anything unknown is `null`,
+Sources kept apart because they answer different questions. Anything unknown is `null`,
 never a guess.
 
 - **Leased time** is the union of the task's work lease intervals, so two sessions working at
   once count once. An external lease counts up to its last heartbeat; a spawned session's open
   lease counts up to now.
+- **Reported time** is an agent's own figure (`worked_minutes` on `task_update`, at most a day) for
+  work no lease measured. It is stored as a work session with harness `self-reported`, shown as
+  `reported_seconds`, and never added to leased time. An MCP agent that hands over a task nothing
+  timed is asked for it in the reply.
 - **Status time** is read from the event log: seconds in each of to_do, in_progress, blocked and
   ready_for_review since creation (time in complete is not time spent). It is `null` for a task
   with any event from before the full log (migration 080), because the gaps cannot be filled
@@ -300,8 +304,10 @@ never a guess.
 
 Read it with `task_get` (`time`), `GET /api/tasks/{id}/time`, `task_time_report` (MCP),
 `GET /api/task-time-report?days=` and `hq task time [days]`: leased hours, completed tasks, mean
-cycle time and actual over estimate per initiative, and leased hours per agent. A completed task
-with no recorded start is counted in `unknown_tasks`. Only the part of each lease inside the
+work per task, mean wait for review, mean cycle time (first start to done, waiting included) and
+actual over estimate per initiative, and leased hours per agent. `coverage` says how many completed
+tasks were measured, only reported, or not timed at all. A completed task with no recorded start is
+counted in `unknown_tasks`. Only the part of each lease inside the
 window counts, per initiative and per agent (two sessions of one agent at once are one agent's
 time). Reading time closes leases that went silent first, so `live` and the totals never include a
 session that is gone. A malformed `estimate_minutes` (a string, 30.5) is an error over MCP, never
