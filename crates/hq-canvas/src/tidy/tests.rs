@@ -1,4 +1,4 @@
-use crate::{Edit, NoAssets, apply, apply_noted, layout, parse, tidy};
+use crate::{Edit, NoAssets, Place, apply, apply_noted, layout, parse, tidy};
 
 /// The markup a draft turns into, and what was left out of it.
 fn read(markup: &str) -> (String, Vec<String>) {
@@ -136,7 +136,7 @@ fn rewriting_twice_changes_nothing() {
 #[test]
 fn edits_take_the_same_habits_and_report_what_they_drop() {
     let src = "<board id=\"home\"><col id=\"list\" pad=\"8\"/></board>";
-    let (out, left) = apply_noted(
+    let done = apply_noted(
         src,
         &[
             Edit::Append {
@@ -150,6 +150,7 @@ fn edits_take_the_same_habits_and_report_what_they_drop() {
         ],
     )
     .unwrap();
+    let (out, left) = (done.markup, done.left_out);
     assert!(
         out.contains("<col><text style=\"heading\">New</text></col>"),
         "{out}"
@@ -188,4 +189,99 @@ fn a_diagram_with_its_joins_left_unsaid_still_joins() {
         let laid = layout(&parse(draft).unwrap(), &NoAssets).unwrap();
         assert!(laid.findings.is_empty(), "{draft}: {:?}", laid.findings);
     }
+}
+
+fn copy(id: &str) -> Edit {
+    Edit::Copy {
+        id: id.into(),
+        place: None,
+    }
+}
+
+#[test]
+fn a_copied_board_is_a_variant_with_its_own_ids_and_links() {
+    let src = "<board id=\"home\" name=\"Home\"><flow><step id=\"a\">A</step><step id=\"b\">B</step><link from=\"a\" to=\"b\"/></flow></board>";
+    let done = apply_noted(
+        src,
+        &[
+            copy("home"),
+            Edit::Set {
+                id: "home-2".into(),
+                attrs: vec![("theme".into(), Some("dark".into()))],
+            },
+            copy("home-2"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        done.copied,
+        [
+            ("home".to_string(), "home-2".to_string()),
+            ("home-2".to_string(), "home-3".to_string())
+        ]
+    );
+    let out = &done.markup;
+    assert!(out.contains("name=\"Home 2\""), "{out}");
+    assert!(out.contains("from=\"a-2\" to=\"b-2\""), "{out}");
+    let laid = layout(&parse(out).unwrap(), &NoAssets).unwrap();
+    assert_eq!(laid.boards.len(), 3);
+    assert!(laid.findings.is_empty(), "{:?}", laid.findings);
+}
+
+#[test]
+fn elements_move_both_ways_and_into_an_empty_one() {
+    let src = "<board><text id=\"one\">1</text><col id=\"box\"/><text id=\"two\">2</text></board>";
+    let order = |edits: &[Edit]| {
+        let out = apply(src, edits).unwrap();
+        let canvas = parse(&out).unwrap();
+        let mut all = Vec::new();
+        canvas.root.walk(&mut all);
+        let ids: Vec<_> = all
+            .iter()
+            .filter(|e| e.named)
+            .map(|e| e.id.clone())
+            .collect();
+        ids.join(" ").replace("board1 ", "")
+    };
+    let to = |id: &str, place: Place| Edit::Move {
+        id: id.into(),
+        place,
+    };
+    assert_eq!(
+        order(&[to("two", Place::Before("one".into()))]),
+        "two one box"
+    );
+    assert_eq!(
+        order(&[to("one", Place::After("two".into()))]),
+        "box two one"
+    );
+    assert_eq!(
+        order(&[to("one", Place::Into("box".into()))]),
+        "box one two"
+    );
+    assert_eq!(
+        order(&[to("two", Place::Into("box".into()))]),
+        "one box two"
+    );
+    let e = apply(src, &[to("box", Place::Into("box".into()))]).unwrap_err();
+    assert!(e.to_string().contains("inside itself"), "{e}");
+    let beside = apply(
+        src,
+        &[Edit::Copy {
+            id: "one".into(),
+            place: Some(Place::Into("box".into())),
+        }],
+    )
+    .unwrap();
+    assert!(beside.contains("id=\"one-2\""), "{beside}");
+}
+
+#[test]
+fn one_element_can_be_read_back() {
+    let src = "<board><col><text>Hi</text></col></board>";
+    assert_eq!(
+        crate::markup_of(src, Some("col1")).unwrap(),
+        "<col id=\"col1\"><text id=\"text1\">Hi</text></col>"
+    );
+    assert!(crate::markup_of(src, Some("nope")).is_err());
 }

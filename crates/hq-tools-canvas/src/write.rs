@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use hq_canvas::{Edit, Format, Layout, RenderOptions};
+use hq_canvas::{Edit, Format, Layout, Place, RenderOptions};
 use hq_tool_api::office::SharedSeam;
 use serde_json::{Value, json};
 
@@ -21,8 +21,9 @@ pub(crate) fn run(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Resu
         "help" => Ok(help()),
         "draw" => draw(vault, seam, args),
         "edit" => edit(vault, seam, args),
+        "read" => read(vault, args),
         "export" => export(vault, args),
-        other => bail!("there is no action `{other}`; use help, draw, edit or export"),
+        other => bail!("there is no action `{other}`; use help, draw, read, edit or export"),
     }
 }
 
@@ -177,6 +178,42 @@ fn draw(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
     Ok(report(vault, &rel, &laid, tidied.left_out))
 }
 
+/// The most markup one `read` answers with.
+const MAX_READ: usize = 24_000;
+
+fn read(vault: &Path, args: &Value) -> Result<Value> {
+    let rel = note::note_path(vault, text(args, "path")?)?;
+    let note_text = std::fs::read_to_string(vault.join(&rel))
+        .with_context(|| format!("note not found in the vault: {rel}"))?;
+    let id = args
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|i| !i.is_empty());
+    let markup = hq_canvas::markup_of(note::markup(&note_text, &rel)?, id)?;
+    if markup.len() > MAX_READ {
+        let boards: Vec<String> = hq_canvas::parts(&markup)?
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        bail!(
+            "that is {} KB of markup; read one element with `id` (at the top: {})",
+            markup.len() / 1024,
+            boards.join(", ")
+        );
+    }
+    Ok(json!({ "path": rel, "hash": shared::note_hash(vault, &rel), "markup": markup }))
+}
+
+/// Where `into`, `before` or `after` sends a copy or a move.
+fn place(value: &Value) -> Option<Place> {
+    let id = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_string);
+    id("into")
+        .map(Place::Into)
+        .or_else(|| id("before").map(Place::Before))
+        .or_else(|| id("after").map(Place::After))
+}
+
 fn change(value: &Value) -> Result<Edit> {
     let id = text(value, "id")?.to_string();
     let markup = || text(value, "markup").map(str::to_string);
@@ -224,8 +261,17 @@ fn change(value: &Value) -> Result<Edit> {
                 .context("text needs `text`")?
                 .to_string(),
         },
+        "copy" => Edit::Copy {
+            id,
+            place: place(value),
+        },
+        "move" => Edit::Move {
+            id,
+            place: place(value).context("move needs `into`, `before` or `after`: an id")?,
+        },
         other => bail!(
-            "there is no op `{other}`; use replace, remove, append, before, after, set or text"
+            "there is no op `{other}`; use replace, remove, append, before, after, set, text, \
+             copy or move"
         ),
     })
 }
@@ -242,19 +288,29 @@ fn edit(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
         .collect::<Result<Vec<_>>>()?;
     let mut laid = None;
     let mut left_out = Vec::new();
+    let mut copied = Vec::new();
     locked(seam, &rel, args, &mut || {
         let before = std::fs::read_to_string(vault.join(&rel))
             .with_context(|| format!("note not found in the vault: {rel}"))?;
         unchanged(vault, &rel, args, false)?;
-        let (markup, dropped) = hq_canvas::apply_noted(note::markup(&before, &rel)?, &changes)?;
-        left_out = dropped;
-        let markup = hq_canvas::pin(&markup)?;
+        let done = hq_canvas::apply_noted(note::markup(&before, &rel)?, &changes)?;
+        left_out = done.left_out;
+        copied = done.copied;
+        let markup = hq_canvas::pin(&done.markup)?;
         laid = Some(lay(vault, &markup)?);
         save(vault, &rel, &note::with_markup(&before, &markup))
     })?;
     told(&rel);
     let laid = laid.context("the edit produced no result")?;
-    Ok(report(vault, &rel, &laid, left_out))
+    let mut out = report(vault, &rel, &laid, left_out);
+    if !copied.is_empty() {
+        out["copied"] = copied
+            .into_iter()
+            .map(|(from, to)| (from, json!(to)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    Ok(out)
 }
 
 /// The boards an export asks for: `None` is the whole canvas in one picture.
