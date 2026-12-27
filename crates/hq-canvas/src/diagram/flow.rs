@@ -160,8 +160,26 @@ fn draw(el: &Element, theme: &Theme, findings: &mut Vec<Finding>, across: bool) 
         .map(|(i, s)| (s.el.id.as_str(), i))
         .collect();
     let mut edges = Vec::new();
+    // Steps written with no links at all are read in the order they are written.
+    if !el.children.iter().any(|c| c.kind == Kind::Link) {
+        edges.extend((1..steps.len()).map(|to| Edge {
+            from: to - 1,
+            to,
+            text: String::new(),
+            dashed: false,
+            back: false,
+        }));
+    }
     for link in el.children.iter().filter(|c| c.kind == Kind::Link) {
-        let end = |name: &str| link.attr(name).and_then(|id| by_id.get(id).copied());
+        // A step is named by its id, or else by its words.
+        let end = |name: &str| {
+            let want = link.attr(name)?;
+            by_id.get(want).copied().or_else(|| {
+                steps
+                    .iter()
+                    .position(|s| s.el.words("label").eq_ignore_ascii_case(want))
+            })
+        };
         match (end("from"), end("to")) {
             (Some(from), Some(to)) if from != to => edges.push(Edge {
                 from,

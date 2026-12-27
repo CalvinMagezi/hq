@@ -68,8 +68,9 @@ impl HqTool for CanvasTool {
          sequence diagrams, posters, 3D models. You write markup, never coordinates; kept in a vault note. \
          Actions: `help` (the markup, call it first), `draw` (path or title, markup), `edit` (path, \
          changes by element id: replace, remove, append, before, after, set, text), `export` (path, \
-         format png|jpg|svg, board name or `all` or `sheet`). Draw and edit return findings. Look \
-         with `canvas_look` before you say it is ready. Agents can share a canvas: `edit` \
+         format png|jpg|svg, board name or `all` or `sheet`). HTML habits are read as the nearest \
+         part. Draw and edit return findings, and `left_out` for what was not drawn. Look with \
+         `canvas_look` before you say it is ready. Agents can share a canvas: `edit` \
          by id is safe at any time, and for helpers each takes a board with `office_part`."
     }
 

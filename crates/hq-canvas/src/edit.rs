@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use crate::model::{Canvas, Element};
-use crate::parse::{normalize, parse};
+use crate::parse::{normalize, parse, tidy};
 use crate::{CanvasError, Layout};
 
 /// One change.
@@ -161,6 +161,8 @@ fn apply_one(source: &mut String, edit: &Edit) -> Result<(), CanvasError> {
             let (open_end, closed) = start_tag(source, &el.span);
             let mut all = el.attrs.clone();
             for (key, value) in attrs {
+                // `padding` sets `pad`, rather than sit beside it.
+                let key = &crate::tidy::attribute_name(el.kind, key).to_string();
                 if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || key.is_empty() {
                     return Err(CanvasError::NotFound(format!(
                         "`{key}` is not an attribute name"
@@ -185,6 +187,12 @@ fn apply_one(source: &mut String, edit: &Edit) -> Result<(), CanvasError> {
 /// Applies `edits` in order to `source` and returns the new markup, which is checked: nothing is
 /// returned unless all of it reads.
 pub fn apply(source: &str, edits: &[Edit]) -> Result<String, CanvasError> {
+    Ok(apply_noted(source, edits)?.0)
+}
+
+/// [`apply`], with what the new markup held that has no place on a canvas.
+pub fn apply_noted(source: &str, edits: &[Edit]) -> Result<(String, Vec<String>), CanvasError> {
+    let mut left_out = Vec::new();
     let mut text = normalize(source)?;
     let canvas = parse(&text)?;
     // Name every unnamed element an edit points at before changing anything, so that removing
@@ -206,12 +214,18 @@ pub fn apply(source: &str, edits: &[Edit]) -> Result<String, CanvasError> {
     }
     for (i, edit) in edits.iter().enumerate() {
         apply_one(&mut text, edit)
-            .and_then(|()| parse(&text).map(|_| ()))
+            .and_then(|()| {
+                // Back to canvas markup before the next change cuts into it.
+                let tidied = tidy(&text)?;
+                text = tidied.markup;
+                left_out.extend(tidied.left_out);
+                parse(&text).map(|_| ())
+            })
             .map_err(|e| {
                 CanvasError::NotFound(format!("change {} of {}: {e}", i + 1, edits.len()))
             })?;
     }
-    normalize(&text)
+    Ok((normalize(&text)?, left_out))
 }
 
 /// Every element with its id, size and first words, indented by depth, for a model to read.
