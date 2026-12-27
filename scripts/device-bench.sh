@@ -194,6 +194,11 @@ failed_tests() { # log
     sed -E 's/^.*\] +(\([ 0-9\/]+\) +)?//' | sort -u
 }
 
+remove_short_tmp() {
+  [ -n "${SHORT_TMP:-}" ] && rm -rf "$SHORT_TMP"
+  SHORT_TMP=""
+}
+
 run_mac() {
   report ""
   report "## Mac test suite"
@@ -208,13 +213,18 @@ run_mac() {
 
   # Tests get an empty home, so none can read or change the real one.
   mkdir -p "$BENCH/test-home"
+  # Tests make unix sockets under the temporary folder, and macOS takes 103 bytes of path at most. The
+  # usual one, or one a sandbox hands out, can be too deep: most tests then fail for that alone.
+  if ! SHORT_TMP="$(mktemp -d /tmp/hqb.XXXXXX)"; then report "Not run: cannot make a folder under /tmp."; return 3; fi
+  SHORT_TMP="$(cd "$SHORT_TMP" && pwd -P)"
   local start mins code
   start="$(date +%s)"
-  (cd "$SRC" && HOME="$BENCH/test-home" HQ_REQUIRE_BUILT_APP=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  (cd "$SRC" && HOME="$BENCH/test-home" TMPDIR="$SHORT_TMP" HQ_REQUIRE_BUILT_APP=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
     nice -n 5 cargo nextest run --workspace --locked --profile ci --no-fail-fast --build-jobs "$JOBS" --color never) \
     >"$OUT/mac-tests.log" 2>&1
   code=$?
   mins=$((($(date +%s) - start) / 60))
+  remove_short_tmp
 
   local summary previous="$BENCH/mac-failures.txt"
   summary="$(grep -E '^ *Summary +\[' "$OUT/mac-tests.log" | tail -1 | sed -E 's/^ *//')"
@@ -315,6 +325,7 @@ leave_phone_as_found() {
 # shellcheck disable=SC2329 # run by the trap in main
 cleanup() {
   leave_phone_as_found
+  remove_short_tmp
   rm -rf "$BENCH/lock"
 }
 

@@ -351,7 +351,7 @@ fn a_yes_covers_the_same_run_for_the_day_and_no_other() {
     for same in [
         but("title", json!("two")),
         but("allow", json!(["https://a.example/", "https://b.example"])),
-        but("engine", json!("chromium")),
+        but("engine", json!("ekyuma")),
     ] {
         assert!(!changes_computer(&same), "{same}");
     }
@@ -360,8 +360,8 @@ fn a_yes_covers_the_same_run_for_the_day_and_no_other() {
         but("allow", json!(["https://a.example"])),
         but("profiles", json!(["demo", "admin"])),
         but("host", json!("mini")),
-        but("engine", json!("ekyuma")),
-        but("services", json!(false)),
+        but("engine", json!("chromium")),
+        but("scripts", json!(false)),
     ] {
         assert!(changes_computer(&other), "{other}");
     }
@@ -373,14 +373,34 @@ fn a_yes_covers_the_same_run_for_the_day_and_no_other() {
 }
 
 #[test]
-fn a_login_means_a_real_browser_and_the_card_says_what_pages_may_load() {
-    assert_eq!(engine_of(&start()), "chromium");
-    assert!(
-        describe(&start())
-            .unwrap()
-            .contains("other public addresses")
-    );
-    let mut strict = start();
+fn a_login_runs_on_our_engine_and_a_phone_screen_on_a_real_browser() {
+    assert_eq!(engine_of(&start()), "ekyuma");
+    assert!(scripts_on(&start()) && !services_on(&start()));
+    assert!(describe(&start()).unwrap().contains("inside the engine"));
+    let with = |key: &str, value: Value| {
+        let mut args = start();
+        args[key] = value;
+        args
+    };
+    // A walk or a poor connection that signs in is a saved-login test too.
+    for args in [
+        with("network", json!("3g")),
+        with("goal", json!("find the inbox")),
+    ] {
+        assert_eq!(engine_of(&args), "ekyuma", "{args}");
+    }
+    assert!(!scripts_on(&with("scripts", json!(false))));
+    for args in [
+        with("device", json!("phone")),
+        with("phone", json!("pixel")),
+        with("services", json!(true)),
+        with("engine", json!("chromium")),
+    ] {
+        assert_eq!(engine_of(&args), "chromium", "{args}");
+    }
+    let real = with("engine", json!("chromium"));
+    assert!(describe(&real).unwrap().contains("other public addresses"));
+    let mut strict = real;
     strict["services"] = json!(false);
     assert!(
         describe(&strict)
@@ -613,8 +633,8 @@ fn a_run_is_recorded_or_played_only_by_our_own_engine_and_the_card_says_so() {
         }
         args
     };
-    // A login means Chromium, until the run is to be recorded.
-    assert_eq!(engine_of(&start(json!({}))), "chromium");
+    // A login runs on our engine, and so does a recording of it.
+    assert_eq!(engine_of(&start(json!({}))), "ekyuma");
     let record = start(json!({"record": true}));
     assert_eq!(engine_of(&record), "ekyuma");
     let card = describe(&record).unwrap();

@@ -33,6 +33,7 @@ impl AgentTool for Echo {
 
 struct Chat {
     _dir: tempfile::TempDir,
+    _elsewhere: hq_tools::host_run::NoWorkFolders,
     root: String,
     other: String,
     db: Arc<hq_db::Database>,
@@ -53,6 +54,7 @@ impl Chat {
             root: root.to_string_lossy().into_owned(),
             other: other.to_string_lossy().into_owned(),
             _dir: dir,
+            _elsewhere: hq_tools::host_run::NoWorkFolders::hold(),
             db: Arc::new(hq_db::Database::open_memory().unwrap()),
         }
     }

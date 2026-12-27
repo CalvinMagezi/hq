@@ -152,7 +152,6 @@ async fn a_session_that_is_over_is_opened_again() {
             id: Some(HeaderValue::from_static("gone")),
         },
         headers: HashMap::new(),
-        names: Vec::new(),
     };
     known().insert(w.key(), Arc::new(old));
     // Anything with another session, or none, is a 404 here, which is what the standard asks.
@@ -279,7 +278,6 @@ async fn a_sign_in_that_is_missing_or_too_small_is_told_apart() {
         Arc::new(Known {
             era: Era::Now,
             headers: HashMap::new(),
-            names: Vec::new(),
         }),
     );
     match w.call("t", &json!({})).await.unwrap_err() {

@@ -8,6 +8,7 @@
 #   & ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Edition lite -Yes
 #
 # Options: -Edition auto|full|lite  -Yes  -DryRun  -InstallDir <path>  -AddToPath  -Version <tag>
+# Screen control of this PC for an HQ that runs in WSL2: -Screen [-Distro <name>]
 # Through `| iex` there are no options; set HQ_EDITION, HQ_YES=1, HQ_DRYRUN=1, HQ_INSTALL_DIR,
 # HQ_ADD_TO_PATH=1 or HQ_VERSION first instead.
 #
@@ -418,6 +419,64 @@ function Get-HqFile {
 
 # ─── HQ Lite ────────────────────────────────────────────────────────────────────────────────────
 
+# Downloads the newest signed Windows build into `Work`, checks its signature and checksum and
+# unpacks it. Returns @{ Root = <folder>; Asset = <release asset> }, or $null when there is none
+# to get (and says why). Throws when a download is not what was signed.
+function Get-HqLiteBuild {
+    param([string]$Tag, [string]$Work)
+
+    Initialize-HqNetwork
+    try {
+        $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$script:HqRepo/releases?per_page=30" -UseBasicParsing -Headers @{ 'User-Agent' = 'hq-install.ps1' }
+    } catch {
+        $why = if ("$($_.Exception.Message)" -match '403|rate limit') { 'GitHub limits anonymous requests per address (many computers behind one office connection can hit it); try again later.' } else { 'If a company proxy or filter blocks github.com, ask your IT team to allow it.' }
+        Write-Warning "Could not get the release list from GitHub: $($_.Exception.Message)"
+        Write-HqNote $why
+        Write-HqNote 'If a company proxy or filter blocks github.com, ask your IT team to allow it, or download the zip on another computer and unzip it here.'
+        return $null
+    }
+    $asset = Select-HqLiteAsset -Releases $releases -Tag $Tag
+    if (-not $asset) {
+        Write-Warning 'No published HQ Lite build was found for Windows yet.'
+        Write-HqNote "Build it yourself or watch https://github.com/$script:HqRepo/releases. Meanwhile you can use an HQ that runs elsewhere from VS Code with no program installed: see $script:HqDocs"
+        return $null
+    }
+    Write-HqNote "Found $($asset.ZipName) in $($asset.Tag)."
+
+    $zip = Join-Path $Work $asset.ZipName
+    Get-HqFile -Url $asset.ZipUrl -To $zip
+    # The signature comes first: the checksum is trusted only if HQ's release key signed it.
+    $sumPath = Join-Path $Work ($asset.ZipName + '.sha256')
+    $sigPath = Join-Path $Work ($asset.ZipName + '.sha256.minisig')
+    Get-HqFile -Url $asset.SumUrl -To $sumPath
+    Get-HqFile -Url $asset.SigUrl -To $sigPath
+    $want = Get-HqVerifiedHash -SumPath $sumPath -SigPath $sigPath -ZipName $asset.ZipName
+    Write-HqNote 'Signature OK: signed with the HQ release key.'
+    $have = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+    if ($have -ne $want) { throw "the download does not match its checksum (expected $want, got $have)" }
+    Write-HqNote 'Checksum matches. The build is signed by HQ, not by a Windows code-signing certificate (Authenticode), so Smart App Control or AppLocker rules that need one can still refuse it.'
+
+    $stage = Join-Path $Work 'x'
+    # Refuse a zip whose entries climb out of the folder (older Expand-Archive does not
+    # normalise `..` or absolute names).
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $za = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($e in $za.Entries) {
+            if ($e.FullName -match '(^|[\\/])\.\.([\\/]|$)' -or [IO.Path]::IsPathRooted($e.FullName)) { throw "the zip holds an unsafe path: $($e.FullName)" }
+        }
+    } finally { $za.Dispose() }
+    Expand-Archive -Path $zip -DestinationPath $stage -Force
+    # The zip holds the files at its top level; accept one wrapper folder as well.
+    $root = Get-Item $stage
+    if (-not (Test-Path (Join-Path $stage 'hq.exe'))) {
+        $inner = Get-ChildItem $stage | Where-Object { $_.PSIsContainer } | Select-Object -First 1
+        if ($inner) { $root = $inner }
+    }
+    if (-not (Test-Path (Join-Path $root.FullName 'hq.exe'))) { throw 'the zip does not contain hq.exe' }
+    return @{ Root = $root; Asset = $asset }
+}
+
 function Install-HqLite {
     param([string]$Dir, [string]$Tag, [bool]$DryRun, [bool]$AddToPath)
 
@@ -428,58 +487,13 @@ function Install-HqLite {
         return $true
     }
 
-    Initialize-HqNetwork
-    try {
-        $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$script:HqRepo/releases?per_page=30" -UseBasicParsing -Headers @{ 'User-Agent' = 'hq-install.ps1' }
-    } catch {
-        $why = if ("$($_.Exception.Message)" -match '403|rate limit') { 'GitHub limits anonymous requests per address (many computers behind one office connection can hit it); try again later.' } else { 'If a company proxy or filter blocks github.com, ask your IT team to allow it.' }
-        Write-Warning "Could not get the release list from GitHub: $($_.Exception.Message)"
-        Write-HqNote $why
-        Write-HqNote 'If a company proxy or filter blocks github.com, ask your IT team to allow it, or download the zip on another computer and unzip it here.'
-        return $false
-    }
-    $asset = Select-HqLiteAsset -Releases $releases -Tag $Tag
-    if (-not $asset) {
-        Write-Warning 'No published HQ Lite build was found for Windows yet.'
-        Write-HqNote "Build it yourself or watch https://github.com/$script:HqRepo/releases. Meanwhile you can use an HQ that runs elsewhere from VS Code with no program installed: see $script:HqDocs"
-        return $false
-    }
-    Write-HqNote "Found $($asset.ZipName) in $($asset.Tag)."
-
     $work = Join-Path ([IO.Path]::GetTempPath()) ("hq-lite-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force $work | Out-Null
     try {
-        $zip = Join-Path $work $asset.ZipName
-        Get-HqFile -Url $asset.ZipUrl -To $zip
-        # The signature comes first: the checksum is trusted only if HQ's release key signed it.
-        $sumPath = Join-Path $work ($asset.ZipName + '.sha256')
-        $sigPath = Join-Path $work ($asset.ZipName + '.sha256.minisig')
-        Get-HqFile -Url $asset.SumUrl -To $sumPath
-        Get-HqFile -Url $asset.SigUrl -To $sigPath
-        $want = Get-HqVerifiedHash -SumPath $sumPath -SigPath $sigPath -ZipName $asset.ZipName
-        Write-HqNote 'Signature OK: signed with the HQ release key.'
-        $have = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
-        if ($have -ne $want) { throw "the download does not match its checksum (expected $want, got $have)" }
-        Write-HqNote 'Checksum matches. The build is signed by HQ, not by a Windows code-signing certificate (Authenticode), so Smart App Control or AppLocker rules that need one can still refuse it.'
-
-        $stage = Join-Path $work 'x'
-        # Refuse a zip whose entries climb out of the folder (older Expand-Archive does not
-        # normalise `..` or absolute names).
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $za = [IO.Compression.ZipFile]::OpenRead($zip)
-        try {
-            foreach ($e in $za.Entries) {
-                if ($e.FullName -match '(^|[\\/])\.\.([\\/]|$)' -or [IO.Path]::IsPathRooted($e.FullName)) { throw "the zip holds an unsafe path: $($e.FullName)" }
-            }
-        } finally { $za.Dispose() }
-        Expand-Archive -Path $zip -DestinationPath $stage -Force
-        # The zip holds the files at its top level; accept one wrapper folder as well.
-        $root = Get-Item $stage
-        if (-not (Test-Path (Join-Path $stage 'hq.exe'))) {
-            $inner = Get-ChildItem $stage | Where-Object { $_.PSIsContainer } | Select-Object -First 1
-            if ($inner) { $root = $inner }
-        }
-        if (-not (Test-Path (Join-Path $root.FullName 'hq.exe'))) { throw 'the zip does not contain hq.exe' }
+        $got = @(Get-HqLiteBuild -Tag $Tag -Work $work)[-1]
+        if (-not $got) { return $false }
+        $root = $got.Root
+        $asset = $got.Asset
 
         New-Item -ItemType Directory -Force $Dir | Out-Null
         $exe = Join-Path $Dir 'hq.exe'
@@ -629,6 +643,44 @@ function Install-HqFull {
     return $true
 }
 
+# ─── Screen control of a PC whose HQ runs in WSL2 ───────────────────────────────────────────────
+
+# HQ in WSL2 cannot see the Windows desktop. `hq-screen.exe`, a small program in the signed-in
+# person's session, does the looking and clicking for it. It comes in the same signed zip as
+# HQ Lite, and sets itself up (no administrator rights).
+function Install-HqScreen {
+    param([string]$Tag, [string]$Distro, [bool]$DryRun)
+
+    Write-HqStep 'Letting your HQ in WSL2 see and control this Windows screen'
+    if ($DryRun) {
+        Write-HqNote '(dry run) would download the newest signed build, then run hq-screen.exe install, which copies it to your user profile and starts it at each sign-in.'
+        return $true
+    }
+    $work = Join-Path ([IO.Path]::GetTempPath()) ("hq-screen-" + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force $work | Out-Null
+    try {
+        $got = @(Get-HqLiteBuild -Tag $Tag -Work $work)[-1]
+        if (-not $got) { return $false }
+        $exe = Join-Path $got.Root.FullName 'hq-screen.exe'
+        if (-not (Test-Path $exe)) {
+            Write-Warning "$($got.Asset.ZipName) has no hq-screen.exe. It is in builds made after this feature; try again after the next HQ release."
+            return $false
+        }
+        $passed = @('install')
+        if ($Distro) { $passed += @('--distro', $Distro) }
+        # Wait for this program only: -Wait would also wait for the copy it leaves running.
+        $p = Start-Process -FilePath $exe -ArgumentList $passed -PassThru -NoNewWindow
+        $null = $p.Handle   # without this, Windows PowerShell 5.1 loses the exit code
+        $p.WaitForExit()
+        return ($p.ExitCode -eq 0)
+    } catch {
+        Write-Warning "Screen control was not set up: $($_.Exception.Message)"
+        return $false
+    } finally {
+        Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # ─── Entry point ────────────────────────────────────────────────────────────────────────────────
 
 function Install-Hq {
@@ -639,6 +691,8 @@ function Install-Hq {
     $dir = if ($env:HQ_INSTALL_DIR) { $env:HQ_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'hq-lite' }
     $addToPath = ($env:HQ_ADD_TO_PATH -eq '1')
     $tag = $env:HQ_VERSION
+    $screen = $false
+    $distro = ''
     for ($i = 0; $i -lt $Arguments.Count; $i++) {
         switch -Regex ($Arguments[$i]) {
             '^-Edition$'    { $i++; $edition = $Arguments[$i] }
@@ -647,6 +701,8 @@ function Install-Hq {
             '^-InstallDir$' { $i++; $dir = $Arguments[$i] }
             '^-AddToPath$'  { $addToPath = $true }
             '^-Version$'    { $i++; $tag = $Arguments[$i] }
+            '^-Screen$'     { $screen = $true }
+            '^-Distro$'     { $i++; $distro = $Arguments[$i] }
             default         { throw "unknown option $($Arguments[$i])" }
         }
     }
@@ -655,6 +711,12 @@ function Install-Hq {
     if ("$($ExecutionContext.SessionState.LanguageMode)" -ne 'FullLanguage') {
         Write-Warning 'PowerShell is in a restricted language mode on this computer, so this installer cannot run here.'
         Write-HqNote "Follow the manual steps instead: $script:HqDocs"
+        return
+    }
+
+    if ($screen) {
+        $res = @(Install-HqScreen -Tag $tag -Distro $distro -DryRun $dryRun)
+        if (-not ($res[-1] -eq $true)) { $global:LASTEXITCODE = 1 }
         return
     }
 
