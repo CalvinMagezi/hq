@@ -153,6 +153,9 @@ or later in Settings, Lockbox (`POST /api/lockbox/permissions`). `crates/hq-lock
 | Act | also sends, shares and deletes, with a card for that exact call each time |
 
 - **A level the owner set wins.** With none set, the table above applies: the first use asks.
+- **A level can end**: after an hour, today or 7 days (`for_secs`, a minute to 31 days; not for Off). A
+  lasting level below it holds again afterwards. A lasting level that goes as far or further is dropped,
+  so "Look for an hour" means the hour. A yes on a card gives a lasting permission, as the card says.
 - **A connection that may only use notes and tasks can be given one tool on top** (`hq_mcp::reach`). It gets
   that tool and nothing else, and its other limits stay as they were.
 - **A call past the level** is refused with words that say how the owner can raise it. A save files one card,
