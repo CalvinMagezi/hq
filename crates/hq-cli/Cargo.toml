@@ -109,6 +109,7 @@ iroh = "=1.4.1"
 ekyuma-fixtures = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.15" }
 
 [target.'cfg(unix)'.dependencies]
+hq-apkpatch = { workspace = true }
 hq-gate = { workspace = true }
 # For `hq doctor`'s screen lines: the words about a permission are said in one place.
 hq-screen = { path = "../hq-screen" }

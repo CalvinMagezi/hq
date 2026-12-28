@@ -546,6 +546,8 @@ jobs:
         run: bash scripts/release/fallback-test.sh
       - name: A release re-attaches the Android apps that did not change (fake apksigner)
         run: bash scripts/release/android-reuse-test.sh
+      - name: Small phone updates are added only to the APKs they were made for
+        run: bash scripts/release/android-patches-test.sh
       - name: Android signing keeps the key to itself (fake apksigner)
         run: bash scripts/release/android-sign-test.sh
       - name: Android stable seq floor (fake gh)

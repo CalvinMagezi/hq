@@ -1,0 +1,13 @@
+[package]
+name = "hq-apkpatch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rebuilds a new Android APK from the installed one and a small patch"
+
+[dependencies]
+anyhow = { workspace = true }
+miniz_oxide = "0.8"
+qbsdiff = "1.4"
+sha2 = { workspace = true }
+

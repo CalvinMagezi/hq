@@ -64,6 +64,7 @@ NOT_IN_GATE = {
 RELEASE_WORKFLOWS = {
     "release.yml", "release-mac.yml", "windows-lite.yml", "desktop-release.yml", "docker.yml", "publish-npm.yml",
     "pages.yml", "promote.yml",
+    "android-patches.yml",
 }
 # Workflows release.yml calls and that also run on their own, with the `if:` that keeps a cache step
 # out of the release.

@@ -3,6 +3,7 @@ package example.hq.spike.update
 import example.hq.spike.download.DlState
 import example.hq.spike.download.Downloads
 import example.hq.spike.download.Item
+import example.hq.spike.download.Rebuilt
 import example.hq.spike.measure.DataPurpose
 import example.hq.spike.R
 import android.app.PendingIntent
@@ -48,6 +49,7 @@ object Updater {
     private const val BUFFER_BYTES = 64 * 1024
     private const val REQUEST_CODE = 7001
     private const val KEY_SEQ = "highest_seq"
+    private const val KEY_PATCH_FAILED = "patch_failed_code"
     private const val KEY_BUCKET = "bucket"
     private const val KEY_OFFERED = "offered_code"
     private const val KEY_SAVE_COPY = "switch_save_copy"
@@ -186,6 +188,7 @@ object Updater {
         val m = current ?: return
         when (s) {
             is DlState.Done -> afterDownload(context, m)
+            DlState.Mismatch -> if (Downloads.get(ITEM_ID)?.item?.makes != null) scheduler.execute { wholeInstead(context, m) }
             DlState.Ready, is DlState.Cancelled, is DlState.NoSpace -> {
                 autoDownload = false
                 if (flow.value is UpdateState.Downloading) { prefs(context).edit().remove(KEY_PENDING).apply(); set(context, UpdateState.Available(m)) }
@@ -273,7 +276,27 @@ object Updater {
         p.edit().putLong(KEY_N_CODE, m.versionCode).putLong(KEY_N_FIRST, if (first > 0) first else now).putLong(KEY_N_LAST, now).apply()
     }
 
-    internal fun itemOf(m: ChannelManifest) = Item(ITEM_ID, "AgentHQ ${m.version}", m.url, m.size, m.sha256, DataPurpose.AppUpdates, m.size, APK_NAME)
+    /** The patch from the installed build when the manifest names one and none has failed for this version, else the whole APK. */
+    internal fun itemOf(m: ChannelManifest): Item {
+        val patch = app?.let { c ->
+            if (prefs(c).getLong(KEY_PATCH_FAILED, 0) == m.versionCode) null else UpdateLogic.patchFor(m.patches, installedCode(c), m.size)
+        }
+        val name = "AgentHQ ${m.version}"
+        if (patch == null) return Item(ITEM_ID, name, m.url, m.size, m.sha256, DataPurpose.AppUpdates, m.size, APK_NAME)
+        val makes = Rebuilt(app!!.packageName, APK_NAME, m.size, m.sha256)
+        return Item(ITEM_ID, name, patch.url, patch.size, patch.sha256, DataPurpose.AppUpdates, m.size * 2, "$APK_NAME.patch", makes = makes)
+    }
+
+    /** What getting [m] costs, for the screens and notices that say it. */
+    fun downloadSize(m: ChannelManifest): Long = itemOf(m).size
+
+    /** A patch that did not come out right: the whole APK is fetched instead, asked for as the patch was. */
+    private fun wholeInstead(context: Context, m: ChannelManifest) {
+        prefs(context).edit().putLong(KEY_PATCH_FAILED, m.versionCode).apply()
+        val download = Downloads.engine(context, itemOf(m))
+        set(context, UpdateState.Downloading)
+        if (autoDownload) download.requestByItself() else download.request()
+    }
 
     /**
      * The owner chose Download and install. The file comes over the download engine (which may ask about mobile data); when it is

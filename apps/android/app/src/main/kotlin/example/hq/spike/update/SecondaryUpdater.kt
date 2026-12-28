@@ -13,6 +13,7 @@ import example.hq.spike.R
 import example.hq.spike.download.DlState
 import example.hq.spike.download.Downloads
 import example.hq.spike.download.Item
+import example.hq.spike.download.Rebuilt
 import example.hq.spike.measure.DataPurpose
 import java.io.File
 import java.io.IOException
@@ -170,7 +171,7 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
             else -> return
         }
         val app = context.applicationContext
-        val item = Item(itemId, app.getString(label), entry.url, entry.size, entry.sha256, DataPurpose.AppUpdates, entry.size, pkg.apkName)
+        val item = itemOf(app, entry)
         val working = SecondaryState.Working(entry, item)
         if (!flow.compareAndSet(current, working)) return
         auto = byItself
@@ -204,6 +205,17 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         }
     }
 
+    private val patchFailedKey = "${pkg.manifestKey}_patch_failed"
+
+    /** As [Updater.itemOf]: a patch from the installed package where there is one, else the whole APK. */
+    private fun itemOf(app: Context, entry: SecondaryEntry): Item {
+        val patch = if (prefs(app).getLong(patchFailedKey, 0) == entry.versionCode) null else UpdateLogic.patchFor(entry.patches, installedCode(app), entry.size)
+        val name = app.getString(label)
+        if (patch == null) return Item(itemId, name, entry.url, entry.size, entry.sha256, DataPurpose.AppUpdates, entry.size, pkg.apkName)
+        val makes = Rebuilt(pkg.packageName, pkg.apkName, entry.size, entry.sha256)
+        return Item(itemId, name, patch.url, patch.size, patch.sha256, DataPurpose.AppUpdates, entry.size * 2, "${pkg.apkName}.patch", makes = makes)
+    }
+
     private val label: Int get() = when (pkg) {
         SecondaryPackage.Home -> R.string.home_upd_title
         SecondaryPackage.Keys -> R.string.keys_upd_title
@@ -219,7 +231,12 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
             is DlState.Cancelled -> settle(working.entry)
             // One that started by itself goes back to the offer, to be tried again within the hour; the owner's keeps its Try again.
             is DlState.ServerFailing -> if (auto) settle(working.entry) else Unit
-            is DlState.Mismatch -> settle(working.entry, ProblemKind.NotVerified)
+            // A patch that did not come out right is followed by the whole APK; a whole APK that did not is a fault.
+            is DlState.Mismatch -> if (item.makes == null) settle(working.entry, ProblemKind.NotVerified) else scheduler.execute {
+                prefs(app).edit().putLong(patchFailedKey, working.entry.versionCode).apply()
+                settle(working.entry)
+                start(app, auto)
+            }
             else -> Unit
         }
     }
