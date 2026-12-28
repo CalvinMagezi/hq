@@ -1,5 +1,5 @@
-// Tells HQ whether this device is showing a chat, and which, so a reply that lands while the owner reads
-// it on one device does not buzz another (crates/hq-web/src/reply_notice.rs, docs/WEB_PUSH.md).
+// Tells HQ whether the owner is watching a chat on this device, and which, so a reply that lands while they
+// read it here does not buzz another device (crates/hq-web/src/reply_notice.rs, docs/WEB_PUSH.md).
 // A heartbeat while it is, one frame when it stops. HQ believes a device for 45 seconds, so a
 // closed lid or a killed tab stops counting on its own.
 
@@ -7,6 +7,34 @@ import { onShownChange } from './chatsShown'
 
 export const HEARTBEAT_MS = 20_000
 const WATCH_MS = 5_000
+
+/** A page not touched for this long is not being watched, however visible: a desktop left open on the chat
+ * must not keep a reply from reaching the owner's phone. */
+export const IDLE_MS = 3 * 60_000
+const USE_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'focus'] as const
+let usedAt = Date.now()
+
+/** Notes each time the person uses the page. Returns what stops it. */
+export function watchForUse(now: () => number = Date.now): () => void {
+  const used = () => {
+    usedAt = now()
+  }
+  const shown = () => {
+    if (document.visibilityState === 'visible') used()
+  }
+  used()
+  for (const e of USE_EVENTS) window.addEventListener(e, used, { capture: true, passive: true })
+  document.addEventListener('visibilitychange', shown)
+  return () => {
+    for (const e of USE_EVENTS) window.removeEventListener(e, used, { capture: true })
+    document.removeEventListener('visibilitychange', shown)
+  }
+}
+
+/** Whether the page has the person's attention: its window has focus and they used it lately. */
+export function atHand(now: number = Date.now()): boolean {
+  return document.hasFocus() && now - usedAt < IDLE_MS
+}
 
 /** One id per page load; never shown, never stored. */
 const CLIENT_ID = `web-${Math.random().toString(36).slice(2, 12)}`
