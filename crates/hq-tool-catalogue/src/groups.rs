@@ -68,6 +68,13 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("outside_screen", Surfaces::Mcp, outside_screen).db(),
     // Outside agents only: HQ's own chat runs commands with `host_run`.
     spec("work_pass", Surfaces::Mcp, work_pass).db(),
+    spec("desk_terminal", Surfaces::Chat, desk_terminal).db(),
+    spec(
+        "outside_desk_terminal",
+        Surfaces::Mcp,
+        outside_desk_terminal,
+    )
+    .db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("test_browser", Surfaces::Mcp, test_browser).db(),
     spec("app_test", Surfaces::Both, app_test).db(),
@@ -158,6 +165,18 @@ fn look_at_image(s: &ToolServices) -> Tools {
 /// and nothing outside the owner's own chat may drive their computer.
 fn computer_screen(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::computer_screen::ComputerScreenTool)]
+}
+
+fn desk_terminal(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::desk_terminal::DeskTerminalTool::chat(
+        s.db(),
+    ))]
+}
+
+fn outside_desk_terminal(s: &ToolServices) -> Tools {
+    vec![Box::new(
+        hq_tools::desk_terminal::DeskTerminalTool::outside(s.db()),
+    )]
 }
 
 fn work_pass(s: &ToolServices) -> Tools {
