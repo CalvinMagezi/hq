@@ -559,3 +559,74 @@ fn an_item_says_whether_it_holds_a_value_and_only_while_the_lockbox_is_open() {
         Err(LockboxError::Frozen)
     ));
 }
+
+fn line(at: i64, what: &str) -> Use {
+    Use {
+        at,
+        who: "chatgpt".into(),
+        item: "acme".into(),
+        what: what.into(),
+        ok: true,
+    }
+}
+
+#[test]
+fn a_caller_that_keeps_trying_is_written_once_and_only_so_often() {
+    let r = rig();
+    r.lockbox
+        .put(&new_key("acme"), &value(VALUE), false)
+        .unwrap();
+    let before = r.lockbox.uses(100).len();
+    for _ in 0..3 {
+        r.lockbox
+            .refused("acme", &agent(), "Send an email (you said no)")
+            .unwrap();
+    }
+    assert_eq!(r.lockbox.uses(100).len(), before + 1);
+    assert!(!r.lockbox.uses(1)[0].ok);
+    // Another thing each time still cannot push the older lines out.
+    for n in 0..200 {
+        r.lockbox
+            .refused("acme", &agent(), &format!("Delete {n}"))
+            .unwrap();
+    }
+    assert_eq!(r.lockbox.uses(1_000).len(), before + 20);
+    assert!(r.lockbox.refused("nobody", &agent(), "Look").is_err());
+}
+
+#[test]
+fn a_call_that_failed_and_a_look_made_over_and_over_are_one_line_each() {
+    // Newest first, as the record is read.
+    let uses = vec![
+        line(5_000, "Send an email to a@example.com: ended in an error"),
+        line(4_999, "Send an email to a@example.com, with your yes"),
+        line(4_000, "Search emails"),
+        line(3_990, "Search emails"),
+        line(3_980, "Search emails"),
+        line(100, "Search emails"),
+    ];
+    let shown: Vec<(i64, String)> = crate::folded(uses)
+        .into_iter()
+        .map(|u| (u.at, u.what))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                5_000,
+                "Send an email to a@example.com, with your yes: ended in an error".to_string()
+            ),
+            (4_000, "Search emails (3 times)".to_string()),
+            (100, "Search emails".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn an_error_is_not_pinned_on_another_call() {
+    let uses = vec![
+        line(5_000, "Send an email to a@example.com: ended in an error"),
+        line(4_999, "Send an email to a@example.com.au"),
+    ];
+    assert_eq!(crate::folded(uses.clone()), uses);
+}

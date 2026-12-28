@@ -184,6 +184,27 @@ pub fn may_not_attach(
 
 const READS_NOTES: &str = "vault_read";
 
+/// What a call to one of the owner's tools is in the Lockbox's record, in the words the tool itself
+/// writes when it runs.
+fn record_words(tool: &str, args: &Value) -> String {
+    let words = match tool {
+        hq_tools::google::TOOL => hq_tools::google::record_words(args),
+        hq_tools::lockbox::CALL_TOOL => hq_tools::lockbox::record_words(args),
+        _ => hq_tool_api::connected::record(tool, args),
+    };
+    words.unwrap_or_else(|| tool.to_string())
+}
+
+/// Writes in the Lockbox's record that the owner said no to the card for this call. Nothing for a call
+/// that uses none of their sign-ins or keys.
+pub fn note_declined(db: &Database, actor: &str, tool: &str, args: &Value) {
+    let item =
+        remote_mcp::item_of(tool).or_else(|| levels::wants(tool, args).map(|(item, _)| item));
+    if let Some(item) = item {
+        levels::note_declined(db, actor, &item, &record_words(tool, args));
+    }
+}
+
 /// Why a call that would wait for the owner is refused without asking them: it goes further than the level
 /// they set for this caller.
 pub fn too_far(db: &Database, actor: &str, tool: &str, args: &Value) -> Option<String> {
@@ -192,6 +213,7 @@ pub fn too_far(db: &Database, actor: &str, tool: &str, args: &Value) -> Option<S
         None => levels::wants(tool, args)?,
     };
     let why = levels::refusal(db, actor, &item, needs)?;
+    levels::note_too_far(db, actor, &item, &record_words(tool, args));
     Some(
         if remote_mcp::item_of(tool).is_some() && !remote_mcp::is_listed(tool) {
             format!(

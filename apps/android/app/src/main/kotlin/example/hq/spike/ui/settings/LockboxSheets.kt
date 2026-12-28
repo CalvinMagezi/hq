@@ -100,9 +100,15 @@ private fun Choice(level: LockboxAccess, on: Boolean, body: Int, enabled: Boolea
 @Composable
 private fun Uses(uses: List<LockboxUse>, now: Instant, title: (LockboxUse) -> String) {
     val w = rememberWords()
+    var all by remember { mutableStateOf(false) }
+    val more = uses.size - USES_SHOWN
     Head(stringResource(R.string.lockbox_last_used))
     if (uses.isEmpty()) Said(stringResource(R.string.lockbox_not_used))
-    else Lines(uses.take(USES_SHOWN), framed = true) { LockboxLine(title(it), LockboxFacts.useLine(w, it, now)) }
+    else Lines(if (all) uses else uses.take(USES_SHOWN), framed = true) { LockboxLine(title(it), LockboxFacts.useLine(w, it, now)) }
+    if (more > 0) {
+        val label = if (all) stringResource(R.string.lockbox_uses_fewer) else stringResource(R.string.lockbox_uses_more, more)
+        OutlineButton(label, Modifier.fillMaxWidth().testTag("lockbox-uses-more")) { all = !all }
+    }
 }
 
 /** One tool or key: who may use it, what used it, and turning it off or taking it out. [fresh]: its sign-in was finished a moment ago. */

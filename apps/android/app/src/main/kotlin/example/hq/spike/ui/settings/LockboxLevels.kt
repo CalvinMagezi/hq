@@ -40,8 +40,12 @@ internal object LockboxLevels {
     /** Permissions for somebody with no line of their own: a device, one kind of helper, an app that is gone. */
     fun others(box: LockboxState): List<LockboxPermission> = box.permissions.filter { p -> box.callers.none { it.who == p.who } && p.who.kind !in NOT_LISTED }
 
-    /** Where the sheet that connects a tool starts: apps the owner connected may look, the rest are off. For a plain key nothing is said. */
+    /**
+     * Where the sheet that connects a tool starts: apps the owner connected may look, the rest are off. For a plain key
+     * nothing is said. One the owner shut out of everything stays off.
+     */
     fun start(caller: LockboxCaller, key: Boolean): LockboxAccess? = when {
+        caller.shutOut -> LockboxAccess.Off
         key -> unsaid(caller)
         caller.kind == LockboxCaller.Kind.Connection -> LockboxAccess.Look
         else -> LockboxAccess.Off

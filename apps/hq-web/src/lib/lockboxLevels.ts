@@ -38,9 +38,15 @@ export const countFor = (box: Lockbox, caller: LockboxCaller, nowMs: number): nu
 export const others = (box: Lockbox): LockboxPermission[] =>
   box.permissions.filter((p) => !(box.callers ?? []).some((c) => same(c.who, p.who)))
 
-/** Where the sheet that connects a tool starts: apps the owner connected may look, the rest are off. For a plain key nothing is said, so they ask first. */
-export const startFor = (caller: LockboxCaller, key: boolean): Shown =>
-  key ? unsaid(caller) : caller.kind === 'connection' ? 'read' : 'off'
+/**
+ * Where the sheet that connects a tool starts: apps the owner connected may look, the rest are off. For a
+ * plain key nothing is said, so they ask first. One the owner shut out of everything stays off.
+ */
+export const startFor = (caller: LockboxCaller, key: boolean): Shown => {
+  if (caller.shut_out) return 'off'
+  if (key) return unsaid(caller)
+  return caller.kind === 'connection' ? 'read' : 'off'
+}
 
 /** What to send for the picks: one the owner left unsaid stays unsaid. */
 export const chosenFrom = (callers: LockboxCaller[], picks: Record<string, Shown>, key: boolean): Chosen[] =>
