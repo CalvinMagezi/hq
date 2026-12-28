@@ -33,6 +33,7 @@ use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
 pub mod answers;
+pub mod checkout;
 mod files;
 mod here;
 mod journey;
@@ -202,7 +203,7 @@ fn check_act(act: &Value) -> Option<String> {
 pub fn refusal(args: &Value) -> Option<String> {
     if crate::host_update::acting_for_another(args) {
         return Some(
-            "Only the owner's own chat can run a browser test, not a helper, a team or a connector."
+            "Only the owner's own chat can run a browser test with this tool. A helper, a team or a connector uses `test_browser`."
                 .into(),
         );
     }

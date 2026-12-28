@@ -428,12 +428,6 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/threads/{thread_id}/send-now",
             axum::routing::post(threads_api::send_now_thread_handler),
         )
-        // The owner's "I checked this, it is safe": marks the tainted replies in view as reviewed.
-        // No tool or MCP path reaches it (`tests/reviewed_stays_with_the_owner.rs`).
-        .route(
-            "/api/chat/threads/{thread_id}/reviewed",
-            post(chat_reviewed_api::reviewed_handler),
-        )
         // Owner only: cuts a pasted secret out of every stored copy (never takes the secret).
         .route(
             "/api/chat/messages/{id}/scrub-secret",
@@ -1122,6 +1116,10 @@ pub(crate) async fn not_found_json() -> axum::response::Response {
 /// each, and through a phone's link those add up to seconds.
 const IMMUTABLE_ASSET: &str = "public, max-age=31536000, immutable";
 
+/// The fonts keep their names from release to release and never change under them, so a browser
+/// holds one for a month without asking.
+const KEPT_FONT: &str = "public, max-age=2592000";
+
 /// The PWA shell and its service worker must revalidate on every load, or an
 /// installed app keeps running an old build after a deploy. Hashed `/assets/` files are the
 /// opposite: they are kept for good (a missing one is a 404 and is never kept).
@@ -1131,6 +1129,7 @@ pub(crate) async fn no_cache_shell(
 ) -> axum::response::Response {
     let is_sw = req.uri().path() == "/sw.js";
     let is_asset = req.uri().path().starts_with("/assets/");
+    let is_font = req.uri().path().starts_with("/fonts/");
     let mut res = next.run(req).await;
     if is_asset && res.status().is_success() {
         res.headers_mut().insert(
@@ -1139,11 +1138,20 @@ pub(crate) async fn no_cache_shell(
         );
         return res;
     }
-    let is_html = res
+    let kind = res
         .headers()
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/html"));
+        .unwrap_or_default();
+    // A font that is not there comes back as the shell, which must not be kept as one.
+    if is_font && kind.starts_with("font/") {
+        res.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static(KEPT_FONT),
+        );
+        return res;
+    }
+    let is_html = kind.starts_with("text/html");
     if is_sw || is_html {
         res.headers_mut().insert(
             axum::http::header::CACHE_CONTROL,

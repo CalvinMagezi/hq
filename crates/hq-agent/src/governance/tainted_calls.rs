@@ -42,6 +42,9 @@ fn driver_send_allowed(tool: &str, taint: &TaintTracker) -> bool {
 /// deleting or sending on the phone is not something the owner can undo from their notes, so a
 /// device tool of that risk class always asks.
 pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
+    if tool == "vault_bulk" && hq_tools::vault_bulk::asks_owner(args) {
+        return Some("would change who your notes are recorded as written by".into());
+    }
     // Installing software and opening sign-ins is never silent, in any mode but bypass: one yes
     // covers the whole batch, but it is always the owner's.
     if tool == hq_tools::helper_setup::TOOL {

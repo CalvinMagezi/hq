@@ -84,6 +84,18 @@ class DeviceFactsRulesTest {
         assertEquals(DeviceFactsRules.Traffic(6, 8), used.month)
     }
 
+    @Test fun updateDownloadsAreCountedApart() {
+        fun slice(start: Long, bytes: Long) = DeviceFactsRules.Bucket(start, start + 10, bytes)
+        val use = DeviceFactsRules.dataUse(
+            7, listOf(slice(200, 90)), emptyList(), dayStartMs = 150, weekStartMs = 0, monthStartMs = 0,
+            updates = listOf(slice(200, 60)) to emptyList(),
+        )
+        assertEquals(DeviceFactsRules.Traffic(60, 0), use.updates?.today)
+        assertEquals(DeviceFactsRules.Traffic(90, 0), use.today)
+        val out = DeviceFactsRules.report(DeviceFactsRules.Reading(1, null, null, null, null, use))
+        assertTrue(out, out.contains(""""updates":{"today":{"mobile_bytes":60,"wifi_bytes":0}"""))
+    }
+
     @Test fun dataUseIsReportedWithItsOwnTime() {
         val none = DeviceFactsRules.Traffic(0, 0)
         val use = DeviceFactsRules.DataUse(5, DeviceFactsRules.Traffic(3, 4), none, none)

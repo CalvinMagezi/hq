@@ -7,7 +7,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{Lane, plain};
+use super::plain;
 
 /// One piece of a held file, in base64 characters. A reply line may be 1 MiB.
 const PIECE: usize = 600 * 1024;
@@ -49,7 +49,7 @@ pub(super) fn cannot(op: &str, branched: bool, meta: &Map<String, Value>) -> Opt
 }
 
 /// Takes a file's bytes out of the worker's reply and holds them, leaving their size in characters.
-pub(super) fn hold(lane: &mut Lane, op: &str, mut reply: Value) -> Value {
+pub(super) fn hold(file: &mut Option<String>, op: &str, mut reply: Value) -> Value {
     let key = match op {
         "pdf" => "pdf",
         "download" => "data",
@@ -66,11 +66,11 @@ pub(super) fn hold(lane: &mut Lane, op: &str, mut reply: Value) -> Value {
         return reply;
     };
     if data.len() > MAX_HELD {
-        lane.held = None;
+        *file = None;
         return json!({ "id": reply["id"], "ok": false, "error": { "code": "too_large", "message": "this file is too large to send to HQ" } });
     }
     reply["result"]["held"] = json!(data.len());
-    lane.held = Some(data);
+    *file = Some(data);
     reply
 }
 

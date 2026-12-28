@@ -45,6 +45,8 @@ data class LockboxCaller(
     val max: LockboxAccess,
     /** Where the owner said nothing its first use asks them. Otherwise it does not know the item. */
     val asks: Boolean,
+    /** The owner set it to Off for everything there is, so a tool connected next starts Off for it too. */
+    val shutOut: Boolean = false,
 ) {
     enum class Kind { Connection, Key, Helpers }
 }
@@ -230,7 +232,7 @@ internal fun parseLockbox(text: String): LockboxState {
                 "helpers" -> LockboxCaller.Kind.Helpers
                 else -> LockboxCaller.Kind.Key
             }
-            LockboxCaller(who, c.optString("name", ""), kind, access(c, "max") ?: return@mapNotNull null, c.optBoolean("asks", false))
+            LockboxCaller(who, c.optString("name", ""), kind, access(c, "max") ?: return@mapNotNull null, c.optBoolean("asks", false), c.optBoolean("shut_out", false))
         },
     )
 }

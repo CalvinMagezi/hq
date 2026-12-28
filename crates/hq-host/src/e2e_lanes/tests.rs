@@ -175,7 +175,7 @@ fn profiles_are_read_from_the_owners_folder_and_must_be_private() {
 }
 
 #[test]
-fn at_most_eight_lanes_run_at_once() {
+fn only_so_many_lanes_run_at_once() {
     let (l, _d) = lanes_with(FAKE);
     for _ in 0..MAX_LANES {
         open(&l);
@@ -485,4 +485,111 @@ fn files_and_branches_are_refused_where_they_cannot_be() {
         .open(&json!({"target":"http://localhost:3000","engine":"chromium","keep_files":true}))
         .unwrap_err();
     assert_eq!(e.0, "unsupported");
+}
+
+/// `FAKE`, but a `wait` is answered only once the file `go` is there.
+fn slow_waits(go: &std::path::Path) -> String {
+    FAKE.replace(
+        "case \"$l\" in ",
+        &format!(
+            "case \"$l\" in *'\"op\":\"wait\"'*) while [ ! -e '{}' ]; do sleep 0.02; done; printf '{{\"id\":%s,\"ok\":true,\"result\":{{}}}}\\n' \"$id\";; ",
+            go.display()
+        ),
+    )
+}
+
+/// Waits until the lane is in the middle of a call.
+fn until_busy(l: &Lanes, id: &str) {
+    for _ in 0..500 {
+        if l.lock().get(id).is_some_and(|lane| lane.busy > 0) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the call never reached the lane");
+}
+
+fn wait_on(l: &Lanes, id: &str) -> Result<Value, Failure> {
+    l.call(&json!({"lane": id, "request": {"op": "wait", "ms": 1}}))
+}
+
+#[test]
+fn a_busy_lane_is_still_counted_listed_and_takes_its_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let (l, files) = lanes_with(&slow_waits(&go));
+    let slow = open(&l);
+    for _ in 1..MAX_LANES {
+        open(&l);
+    }
+    std::thread::scope(|s| {
+        let first = s.spawn(|| wait_on(&l, &slow));
+        until_busy(&l, &slow);
+        let full = l.open(&json!({"target":"http://localhost:3000"}));
+        assert_eq!(full.unwrap_err().0, "too_many_lanes");
+        let listed = l.list(&json!({}));
+        assert_eq!(listed["lanes"].as_array().unwrap().len(), MAX_LANES);
+        l.tidy();
+        assert_eq!(meta(&files, &slow)["state"], "running");
+        let second = s.spawn(|| l.call(&json!({"lane": slow, "request": {"op": "snapshot"}})));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!second.is_finished(), "it waits for the first");
+        std::fs::write(&go, "").unwrap();
+        assert_eq!(first.join().unwrap().unwrap()["ok"], true);
+        assert_eq!(second.join().unwrap().unwrap()["ok"], true);
+    });
+    assert_eq!(meta(&files, &slow)["steps_done"], 2);
+    l.stop_all();
+}
+
+#[test]
+fn stopping_a_lane_does_not_wait_for_its_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let (l, files) = lanes_with(&slow_waits(&dir.path().join("never")));
+    let id = open(&l);
+    std::thread::scope(|s| {
+        let stuck = s.spawn(|| wait_on(&l, &id));
+        until_busy(&l, &id);
+        let began = Instant::now();
+        let done = l.close(&json!({"lane": id, "outcome": "stopped"})).unwrap();
+        assert_eq!(done["state"], "stopped");
+        assert_eq!(stuck.join().unwrap().unwrap_err().0, "lane_gone");
+        assert!(began.elapsed() < Duration::from_secs(10));
+    });
+    assert_eq!(meta(&files, &id)["state"], "stopped");
+}
+
+#[test]
+fn a_lane_that_is_starting_has_its_place_and_can_be_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let script = format!(
+        "while [ ! -e '{}' ]; do sleep 0.02; done; {FAKE}",
+        go.display()
+    );
+    let (l, _files) = lanes_with(&script);
+    std::thread::scope(|s| {
+        let start = || l.open(&json!({"target":"http://localhost:3000", "holder":"helper:one"}));
+        let starts: Vec<_> = (0..MAX_PER_HOLDER).map(|_| s.spawn(start)).collect();
+        let listed = loop {
+            let listed = l.list(&json!({}))["lanes"].as_array().unwrap().clone();
+            if listed.len() == MAX_PER_HOLDER {
+                break listed;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(listed.iter().all(|lane| lane["state"] == "starting"));
+        assert_eq!(start().unwrap_err().0, "too_many_lanes");
+        let stopped = &listed[0]["id"];
+        l.close(&json!({"lane": stopped, "outcome": "stopped"}))
+            .unwrap();
+        std::fs::write(&go, "").unwrap();
+        let ends: Vec<_> = starts.into_iter().map(|t| t.join().unwrap()).collect();
+        let refused: Vec<_> = ends.iter().filter_map(|e| e.as_ref().err()).collect();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].0, "stopped");
+    });
+    let left = l.list(&json!({}))["lanes"].as_array().unwrap().len();
+    assert_eq!(left, MAX_PER_HOLDER - 1);
+    l.stop_all();
 }

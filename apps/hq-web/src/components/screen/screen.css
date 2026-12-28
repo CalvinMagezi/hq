@@ -1,6 +1,9 @@
 .hq-screen{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1;padding:8px 16px 12px}
 .hq-screen-pick{display:flex;flex-wrap:wrap;gap:8px}
 .hq-screen-note{margin:0;color:var(--ink-muted)}
+.hq-screen-states{display:flex;flex-direction:column;flex:none;gap:8px;margin:0;padding:0;list-style:none}
+.hq-screen-states p{margin:0}
+.hq-screen-states summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 /* The page never scrolls or zooms under a finger on the picture: the fingers drive the computer. */
 .hq-screen-stage{position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;flex:none;width:100%;align-self:center;min-height:200px;border:1px solid var(--line);border-radius:12px;background:var(--surface-100);outline:none}
 .hq-screen-stage:focus-visible{border-color:var(--action-border)}

@@ -190,14 +190,29 @@ What this means:
 - Tried on one Mac so far, with macOS 27.2: it was locked, and Unlock on the phone opened it. Try it on yours before you
   rely on it. If macOS refuses typing on its lock screen, Unlock says it did not work.
 
+## Locked, on battery, about to sleep
+
+The Screen page and HQ's list of computers say when a computer is locked (Mac only), when it runs on its battery, and when
+it is about to sleep. HQ reads this before anything is asked of you, so you know what you are saying yes to. A line that is
+missing means the computer could not tell, not that all is well. "About to sleep" is worked out from the Mac's sleep
+settings and how long it has sat idle, and is not shown while something is holding it awake.
+
+Each unlock made from afar is recorded on the computer that was unlocked, with the time and the device that asked, and the
+Screen page lists the latest ones. An unlock that is not listed was someone at the keyboard. The record is in
+`~/.hq/screen-unlocks.json` there and keeps the last 50.
+
 ## By name
 
 On a Mac, on an Android phone and on the phone HQ runs on, HQ can read what is on the screen as names (buttons, links, fields
 and words) and press or fill one by its name, such as **Authorize**. This needs no picture, so it is quicker and sends less to
-the model. A name has to match as a whole. When two things share it, HQ has to say which.
+the model. A name has to match as a whole, though not its case or its quote marks. A heading and a button that say the same
+mean the button; when two buttons share a name, HQ has to say which. A step by name waits up to a few seconds for something
+that is not there yet or is still greyed out. A read also says which app it came from, and when the front window is on
+another display.
 
-Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list only when
-asked, so the first read of a page may come back short.
+Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list of a page
+only when asked, so HQ reads an empty page once more. On a Mac, macOS sometimes will not say which app is in front; HQ
+then asks the app that owns the front window.
 
 A Linux computer cannot say what is a button or a field. With `tesseract-ocr` installed, HQ instead reads the lines of
 text off the picture, on that computer, and can wait for one or click one. It cannot fill a field by name there, and it

@@ -34,6 +34,8 @@ function Trouble({ error }: { error: string | null }) {
 
 /** What used it last, in the words HQ wrote down. */
 function Uses({ uses, title, nowMs }: { uses: LockboxUse[]; title: (u: LockboxUse) => string; nowMs: number }) {
+  const [all, setAll] = useState(false)
+  const more = uses.length - USES_SHOWN
   return (
     <section className="flex flex-col gap-2">
       <h3 className="a-grp lb-grp">{t('lockbox_last_used')}</h3>
@@ -41,7 +43,7 @@ function Uses({ uses, title, nowMs }: { uses: LockboxUse[]; title: (u: LockboxUs
         <p className="a-muted a-body-sm">{t('lockbox_not_used')}</p>
       ) : (
         <div className="a-set lb-framed">
-          {uses.slice(0, USES_SHOWN).map((u, n) => (
+          {uses.slice(0, all ? uses.length : USES_SHOWN).map((u, n) => (
             <div key={`${u.at}-${n}`} className="a-li">
               <div className="a-li-main">
                 <b>{title(u)}</b>
@@ -50,6 +52,11 @@ function Uses({ uses, title, nowMs }: { uses: LockboxUse[]; title: (u: LockboxUs
             </div>
           ))}
         </div>
+      )}
+      {more > 0 && (
+        <button type="button" className="a-btn quiet" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? t('lockbox_uses_fewer') : t('lockbox_uses_more', { n: more })}
+        </button>
       )}
     </section>
   )

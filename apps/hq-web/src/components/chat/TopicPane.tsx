@@ -25,7 +25,6 @@ import { ChatApprovals } from './ChatApprovals'
 import { ChatComposer } from './ChatComposer'
 import { LiveTurnView } from './LiveTurnView'
 import { newestSaved } from './useTopicsFeed'
-import { loadMessages } from '~/lib/threadApi'
 import type { useChatOutbox } from './useChatOutbox'
 import type { useSharedConnection } from '~/lib/connection'
 import { TopicOpenWork } from './TopicOpenWork'
@@ -251,12 +250,6 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
           threadId={chat.threadId}
           waiting={chat.waitingForOwner}
           onKeepGoing={() => void chat.submit(t('chat_keep_going'))}
-          reviewedThrough={newest || undefined}
-          streaming={chat.running}
-          onRefreshThread={async () => {
-            await loadMessages(chat.threadId as string)
-            await view.retry()
-          }}
         />
       )}
       {!picking.active && <TopicStarters items={starters} onSay={(text) => void chat.submit(text)} />}

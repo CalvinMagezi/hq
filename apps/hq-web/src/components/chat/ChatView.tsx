@@ -52,7 +52,6 @@ import { StreamPane } from './StreamPane'
 import { useStreamView } from '~/lib/streams'
 import { newestSaved } from './useTopicsFeed'
 import { useChatOpen } from './useChatOpen'
-import { loadMessages } from '~/lib/threadApi'
 import { useChatPane } from './useChatPane'
 import { useChatSend } from './useChatSend'
 import { useChatPicks } from './useChatPicks'
@@ -242,11 +241,6 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   }
   const activeThread = threads.find((t) => t.threadId === activeThreadId)
   const topicOpen = !!topics.opened
-  const renderedMessages = useMemo(
-    () => (topics.list ? lookupMessages(topics.list.feed.items, topics.list.tail) : messages),
-    [messages, topics.list],
-  )
-  const reviewedThrough = useMemo(() => newestSaved(renderedMessages), [renderedMessages])
 
   const title = activeThread?.title ?? t('chat_new_chat')
   // An earlier chat is open (from a search result or an alert): the main chat is one tap back, and it cannot be made Private from here.
@@ -408,12 +402,6 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         waiting={waitingForOwner}
         onKeepGoing={() => void handleSend(t('chat_keep_going'))}
         otherwise={slotFold ?? slotOffer ?? slotBrief}
-        reviewedThrough={reviewedThrough || undefined}
-        streaming={!!liveTurn}
-        onRefreshThread={activeThreadId ? async () => {
-          await loadMessages(activeThreadId)
-          if (topics.on) await topics.refresh()
-        } : undefined}
       />
 
       <OutboxGroup

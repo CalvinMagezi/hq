@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { ScreenPicture } from './screenApi'
-import { gapMs, lookSize, megabytes, paint, receivedBytes } from './screenLive'
+import { fromBase64, gapMs, lookSize, megabytes, paint, receivedBytes } from './screenLive'
 
 const answer = (more: Partial<ScreenPicture>): ScreenPicture => ({ display: 0, width: 640, height: 400, etag: 'l1', unchanged: false, live: true, ...more })
 
@@ -50,4 +50,8 @@ describe('the live view', () => {
     expect(await paint(el, answer({ patches: [{ x: 0, y: 0, jpeg_b64: 'y' }] }), decode)).toBe(false)
     expect(drawn).toEqual([])
   })
+})
+
+test('base64 is read back byte for byte', () => {
+  expect([...fromBase64(btoa(String.fromCharCode(0, 1, 127, 128, 255)))]).toEqual([0, 1, 127, 128, 255])
 })

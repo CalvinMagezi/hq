@@ -183,9 +183,21 @@ fn a_tester_cannot_say_where_a_password_goes() {
     for action in ["compare", "init"] {
         assert!(outside_refusal(&json!({"action": action, "lane": "a", "other": "b"})).is_some());
     }
-    // A real browser unless HQ's own is asked for, which then runs scripts whatever was said.
-    let out = settled(json!({"scripts": true, "max_chars": 40_000}));
-    assert_eq!(out, json!({"engine": "chromium", "max_chars": PAGE_CHARS}));
+    // HQ's own engine unless the run needs a real browser. Ours runs scripts whatever was said.
+    let out = settled(json!({"scripts": false, "max_chars": 40_000}));
+    assert_eq!(
+        out,
+        json!({"engine": "ekyuma", "scripts": true, "max_chars": PAGE_CHARS})
+    );
+    for real in [
+        json!({"device": "phone"}),
+        json!({"services": true}),
+        json!({"goal": "buy"}),
+        json!({"network": "3g"}),
+        json!({"engine": "chromium"}),
+    ] {
+        assert_eq!(settled(real.clone())["engine"], "chromium", "{real}");
+    }
     let ours = settled(json!({"engine": "ekyuma", "scripts": false}));
     assert_eq!(
         ours,
@@ -268,4 +280,30 @@ fn an_outside_tester_may_branch_a_run_but_keeps_no_files() {
     ] {
         assert!(outside_refusal(&bad).is_some(), "{bad}");
     }
+}
+
+#[tokio::test]
+async fn a_lanes_computer_is_remembered_until_it_ends() {
+    let (dir, tool) = tester();
+    let host = host(dir.path(), true);
+    // A tester of its own: what is remembered is shared by the whole process.
+    let _ = tool.run(host.clone(), start("lark")).await;
+    value_items::approve_by_id(&tool.db, &cards(&tool.db)[0].0).unwrap();
+    tool.run(host.clone(), start("lark")).await.unwrap();
+    let key = (actors::agent_key("lark"), "l1-1".to_string());
+    assert_eq!(lanes().get(&key).map(String::as_str), Some("macbook"));
+    let done = from("lark", json!({"action": "finish", "lane": "l1-1"}));
+    tool.run(host, done).await.unwrap();
+    assert!(lanes().get(&key).is_none());
+}
+
+#[tokio::test]
+async fn login_names_need_no_computer() {
+    let (_dir, tool) = tester();
+    let call = from("lark", json!({"action": "logins", "target": TARGET}));
+    let out = tool.execute(call).await.unwrap();
+    assert!(out["logins"].to_string().contains("staging"), "{out}");
+    assert!(!out.to_string().contains(PASSWORD));
+    let nameless = json!({"action": "logins", "target": TARGET});
+    assert!(tool.execute(nameless).await.is_err());
 }

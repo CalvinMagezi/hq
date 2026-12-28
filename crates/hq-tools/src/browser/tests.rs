@@ -282,6 +282,18 @@ fn the_profile_is_named_before_the_card_never_chosen_after() {
     assert_eq!(resolve_profile(&two, "p2").unwrap(), "p2");
     assert!(resolve_profile(&two, "").is_err(), "ambiguous with no name");
     assert!(resolve_profile(&two, "p9").is_err(), "unknown name");
+    let named = json!({"profiles": [
+        {"profile": "p1", "label": "Mine", "chrome_profile": "Work"},
+        {"profile": "p2", "label": "Person 1", "chrome_profile": "Person 1"},
+        {"profile": "p3", "label": "Person 1", "chrome_profile": "Person 1"},
+    ]});
+    for name in ["Mine", "mine", "Work"] {
+        assert_eq!(resolve_profile(&named, name).unwrap(), "p1", "{name}");
+    }
+    let twice = resolve_profile(&named, "person 1").unwrap_err().to_string();
+    assert!(twice.contains("p2") && twice.contains("p3"), "{twice}");
+    let none = resolve_profile(&named, "").unwrap_err().to_string();
+    assert!(none.contains("\"Mine\" (p1)"), "{none}");
     assert!(resolve_profile(&json!({"profiles": []}), "").is_err());
 }
 

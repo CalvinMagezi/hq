@@ -8,7 +8,7 @@ pub(super) const VALUE_ITEM_COLUMNS: &str = "SELECT v.id, v.source_task, v.kind,
      d.session_id, d.pending_seq, d.kind, d.question, d.command, d.options, d.approve_option, d.answered_at IS NOT NULL, \
      v.dedup_key, o.tool, o.args, v.read_at IS NOT NULL, v.owner_only, v.expired_reason, o.tainted, \
      c.project, c.destination, c.offered AND c.countable, c.shape, v.expires_at, o.taint_source, \
-     v.notice_line, v.notice_may_allow \
+     v.notice_line, v.notice_may_allow, v.held_call, v.run_outcome, v.run_detail, v.answer_note \
      FROM value_items v LEFT JOIN dialog_alerts d ON d.item_id = v.id \
      LEFT JOIN owner_approvals o ON o.item_id = v.id \
      LEFT JOIN approval_rule_candidates c ON c.item_id = v.id";

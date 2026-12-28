@@ -984,3 +984,17 @@ fn a_record_may_open_under_a_topic_heading_but_not_under_notes() {
     assert!(!is_record(NOTES));
     assert!(!is_record("a\nb\nc\nGoal as of this block: rent"));
 }
+
+#[test]
+fn a_reply_an_earlier_build_marked_reviewed_stays_clean() {
+    let db = Database::open_memory().unwrap();
+    let meta = serde_json::json!({ REPLY_TAINT_KEY: "web_fetch", REPLY_REVIEWED_KEY: "then" });
+    let t = db
+        .with_conn(|conn| {
+            let t = create_thread(conn, "t", "owner", "web")?.thread_id;
+            add_message_with_meta(conn, &t, "assistant", "it says...", Some(&meta))?;
+            Ok(t)
+        })
+        .unwrap();
+    assert_eq!(taint_of(&db, &t, &cfg(8)), None);
+}

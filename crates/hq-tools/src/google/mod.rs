@@ -29,6 +29,7 @@ use crate::lockbox::door::levels::Theirs;
 use crate::lockbox::door::{self, Door};
 use crate::owner_attestation;
 use care::Care;
+use hq_tool_api::connected;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 use sign_in::Signed;
@@ -127,6 +128,26 @@ impl Call {
             Care::Ask => Access::Act,
         }
     }
+
+    /// The line of the Lockbox's record: the method and, when it reaches somebody, who. No content.
+    fn in_record(&self) -> String {
+        let mut line = self.method.clone();
+        if care::reaches_people(self)
+            && let Some(body) = &self.body
+        {
+            let to = match reply::addressed(body) {
+                Some((lines, _)) => json!({ "to": lines }),
+                None => body.clone(),
+            };
+            line.push_str(&connected::to_whom(&to));
+        }
+        line
+    }
+}
+
+/// [`Call::in_record`] for a call that was refused before it ran.
+pub fn record_words(args: &Value) -> Option<String> {
+    Some(Call::parse(args).ok()?.in_record())
 }
 
 fn wants_help(args: &Value) -> bool {
@@ -164,6 +185,57 @@ pub fn deletes_for_good(args: &Value) -> bool {
 /// The headline of that card.
 pub fn title(args: &Value) -> &'static str {
     care::in_words(&arg_str(args, "method"))
+}
+
+/// A Gmail call that writes a message: whose account, the message as text, and every other thing
+/// the call says. `None` for any other call.
+pub struct Outgoing {
+    pub account: String,
+    pub draft: bool,
+    pub message: String,
+    pub other: Vec<(String, String)>,
+}
+
+pub fn outgoing(args: &Value) -> Option<Outgoing> {
+    let call = Call::parse(args).ok()?;
+    let draft = match call.method.as_str() {
+        "gmail.users.messages.send" | "gmail.users.drafts.send" => false,
+        "gmail.users.drafts.create" | "gmail.users.drafts.update" => true,
+        _ => return None,
+    };
+    let body = call.body.as_ref()?;
+    let message = reply::outgoing_message(body)?;
+    let shown = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
+    let mut other: Vec<(String, String)> = call
+        .params
+        .iter()
+        .filter(|(k, v)| !(k.as_str() == "userId" && v.as_str() == Some("me")))
+        .map(|(k, v)| (k.clone(), shown(v)))
+        .collect();
+    let inner = body.get("message").and_then(Value::as_object);
+    for (k, v) in body
+        .as_object()
+        .into_iter()
+        .flatten()
+        .chain(inner.into_iter().flatten())
+    {
+        if k != "raw" && k != "message" {
+            other.push((k.clone(), shown(v)));
+        }
+    }
+    if !call.file.is_empty() {
+        other.push(("file".into(), call.file.clone()));
+    }
+    let account = hq_lockbox::installed()
+        .ok()
+        .and_then(|b| pick(&b, &call.account).ok())
+        .map_or_else(|| "Google".to_string(), |m| m.label);
+    Some(Outgoing {
+        account,
+        draft,
+        message,
+        other,
+    })
 }
 
 /// What a call would do, for the approval card: the account, the method and everything it sends. A
@@ -496,11 +568,10 @@ impl GoogleTool {
         let theirs = Theirs::of(&self.door, lockbox, args)?;
         let item = pick_of(lockbox, &call.account, &theirs)?;
         let access = call.needs();
-        let open = || {
-            self.door
-                .open(lockbox, args, &item, access, &call.method, asked)
-        };
-        let mut signed = sign_in::pass(&open().await?).await?;
+        let what = call.in_record();
+        let open = || self.door.open(lockbox, args, &item, access, &what, asked);
+        let mut opened = open().await?;
+        let mut signed = sign_in::pass(&opened).await?;
         if !looks && !asked {
             stays_private(call, &signed, drive).await?;
         }
@@ -508,10 +579,12 @@ impl GoogleTool {
         if answer.status == StatusCode::UNAUTHORIZED {
             // Google ended the pass early. Nothing was done, so once more with a new one.
             sign_in::forget_pass(&item.name);
-            signed = sign_in::pass(&open().await?).await?;
+            opened = open().await?;
+            signed = sign_in::pass(&opened).await?;
             answer = send(&signed, &described.verb, &url, body).await?;
         }
         if !answer.status.is_success() {
+            lockbox.failed(&opened, &what)?;
             return Err(refusal(&answer));
         }
         if let Some(rel) = save_as {

@@ -2,7 +2,6 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { ArrowLeft, X } from 'lucide-react'
 import { t } from '~/strings'
 import { showTopicChat } from '~/lib/chatsShown'
-import { loadMessages } from '~/lib/threadApi'
 import type { useSharedConnection } from '~/lib/connection'
 import type { StreamMark } from '~/lib/streams'
 import { ChatApprovals } from './ChatApprovals'
@@ -10,7 +9,6 @@ import { ChatBubble } from './ChatBubble'
 import { ChatComposer } from './ChatComposer'
 import { LiveTurnView } from './LiveTurnView'
 import { quotedFor } from './MessageList'
-import { newestSaved } from './useTopicsFeed'
 import { useTopicChat, type WsSend } from './useTopicChat'
 import type { useChatOutbox } from './useChatOutbox'
 
@@ -80,7 +78,7 @@ export function StreamPane({ stream, connected, connState, send, outbox, onClose
             <ChatBubble
               quick={chat.quick?.messageId === m.messageId ? chat.quick.state : undefined}
               onQuickPick={chat.quick?.messageId === m.messageId ? chat.pickQuick : undefined}
-              message={{ id: m.messageId, role: m.role, content: m.content, timestamp: m.createdAt, toolSteps: m.toolSteps, stepCredits: m.stepCredits, attachments: m.attachments, stopped: m.stopped, driver: m.driver, offRecord: m.offRecord, notice: m.notice, changedNotes: m.changedNotes, settingsCards: m.settingsCards, recordedVia: m.recordedVia, spoken: m.spoken, taint: m.taint, threadId: m.threadId }}
+              message={{ id: m.messageId, role: m.role, content: m.content, timestamp: m.createdAt, toolSteps: m.toolSteps, stepCredits: m.stepCredits, attachments: m.attachments, stopped: m.stopped, driver: m.driver, offRecord: m.offRecord, notice: m.notice, changedNotes: m.changedNotes, settingsCards: m.settingsCards, recordedVia: m.recordedVia, spoken: m.spoken, threadId: m.threadId }}
               quoted={quotedFor(chat.messages, m.replyTo)}
             />
           </div>
@@ -103,9 +101,6 @@ export function StreamPane({ stream, connected, connState, send, outbox, onClose
         threadId={stream.threadId}
         waiting={chat.waitingForOwner}
         onKeepGoing={() => void chat.submit(t('chat_keep_going'))}
-        reviewedThrough={newestSaved(chat.messages) || undefined}
-        streaming={chat.running}
-        onRefreshThread={() => loadMessages(stream.threadId)}
       />
       <ChatComposer
         id="hq-stream-composer"
