@@ -206,10 +206,41 @@ pub fn is_outsider_source(source: &str) -> bool {
     source == TAINTED_FOLD_SOURCE || source == UNTRUSTED_QUESTION_SOURCE
 }
 
+/// Whether the outside text behind `source` is itself in the model's view, not just an earlier
+/// reply that had read it: a reply written now is written with that text in front of it.
+pub fn is_text_in_view_source(source: &str) -> bool {
+    is_outsider_source(source)
+        || source == OUTSIDE_MESSAGE_SOURCE
+        || source == UNREADABLE_TAINT_SOURCE
+}
+
 /// The meta key a web reply records its turn's taint under: the source that tainted the turn
 /// that wrote it, or `null` for a reply written by a clean turn. A reply without the key predates
 /// view-scoped taint (see [`view_taint`]).
 pub const REPLY_TAINT_KEY: &str = "taint";
+
+/// Set beside [`REPLY_TAINT_KEY`] on a reply whose turn read nothing from outside and only started
+/// with an earlier reply's mark. [`view_taint`] looks past such a reply, so the mark ends when the
+/// reply that did the reading leaves the view. Topic summaries, search and the classifier still
+/// treat it as tainted.
+pub const REPLY_CARRIED_KEY: &str = "taint_carried";
+
+/// Writes a reply's taint keys into its meta: `read` is what its own turn took in, `marked` the
+/// source the turn's tracker held, which may only have been carried in from an earlier reply.
+pub fn stamp_reply(
+    meta: &mut serde_json::Map<String, serde_json::Value>,
+    read: Option<&str>,
+    marked: Option<&str>,
+) {
+    let source = read.or(marked);
+    meta.insert(
+        REPLY_TAINT_KEY.into(),
+        source.map_or(serde_json::Value::Null, Into::into),
+    );
+    if read.is_none() && marked.is_some() {
+        meta.insert(REPLY_CARRIED_KEY.into(), true.into());
+    }
+}
 
 /// What taint a stored reply carries: `Tainted(source)` when the turn that wrote it had read
 /// untrusted content, `Clean` when it had not, and `Unstamped` for a reply saved before replies
@@ -277,6 +308,7 @@ pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Opti
     }
     let mut unstamped = false;
     let mut own: Option<String> = None;
+    let mut hard: Option<String> = None;
     let mut unanswered_outside = false;
     for m in &view.tail {
         if is_untrusted(m) {
@@ -284,6 +316,14 @@ pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Opti
         }
         if m.message.role != "assistant" {
             unanswered_outside |= outside_place(m.meta.as_ref()).is_some();
+            continue;
+        }
+        let carried = m
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get(REPLY_CARRIED_KEY))
+            .is_some_and(|v| v.as_bool() == Some(true));
+        if carried {
             continue;
         }
         unanswered_outside &= m.is_notice();
@@ -298,13 +338,18 @@ pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Opti
                     own = Some(source);
                 }
             }
-            ReplyTaint::Tainted(source) => return Some(source),
+            ReplyTaint::Tainted(source) => {
+                hard.get_or_insert(source);
+            }
             ReplyTaint::Unstamped => unstamped = true,
             ReplyTaint::Clean => {}
         }
     }
     if unanswered_outside {
         return Some(OUTSIDE_MESSAGE_SOURCE.to_string());
+    }
+    if hard.is_some() {
+        return hard;
     }
     if !unstamped {
         return own;

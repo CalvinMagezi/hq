@@ -1525,7 +1525,7 @@ mod taint_hook {
     #[test]
     fn a_turn_that_starts_tainted_reports_its_source_once() {
         let (hook, seen) = recorder();
-        let taint = start_taint(Some(hook), Some("an hq_ask question"), None);
+        let taint = start_taint(Some(hook), None, Some("an hq_ask question"), None);
         taint.mark("web_fetch");
         assert_eq!(
             *seen.lock().unwrap(),
@@ -1536,11 +1536,39 @@ mod taint_hook {
     #[test]
     fn a_clean_turn_reports_its_first_read_only() {
         let (hook, seen) = recorder();
-        let taint = start_taint(Some(hook), None, None);
+        let taint = start_taint(Some(hook), None, None, None);
         assert!(!taint.is_tainted() && seen.lock().unwrap().is_empty());
         taint.mark("vault_search");
         taint.mark("web_fetch");
         assert_eq!(*seen.lock().unwrap(), vec!["vault_search".to_string()]);
+    }
+
+    #[test]
+    fn a_turn_reports_what_it_read_but_not_the_mark_it_started_with() {
+        let (hook, seen) = recorder();
+        let taint = start_taint(None, Some(hook), None, Some("web_fetch"));
+        assert!(taint.is_tainted() && seen.lock().unwrap().is_empty());
+        // Already tainted by the same source: the turn's own read is still reported.
+        taint.mark("web_fetch");
+        taint.mark_quoted("task_get");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["web_fetch".to_string(), "task_get".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_turn_that_starts_with_outside_text_in_view_reports_it() {
+        for source in [
+            crate::fold::UNTRUSTED_QUESTION_SOURCE,
+            crate::fold::TAINTED_FOLD_SOURCE,
+            crate::fold::OUTSIDE_MESSAGE_SOURCE,
+            crate::fold::UNREADABLE_TAINT_SOURCE,
+        ] {
+            let (hook, seen) = recorder();
+            start_taint(None, Some(hook), None, Some(source));
+            assert_eq!(*seen.lock().unwrap(), vec![source.to_string()]);
+        }
     }
 
     #[test]
@@ -1554,7 +1582,7 @@ mod taint_hook {
                 Ok(t)
             })
             .unwrap();
-        let taint = start_taint(None, None, None);
+        let taint = start_taint(None, None, None, None);
         carry_seen_urls(&taint, Some(&db), &thread);
         // The old thread-wide mark is the history's to weigh (`fold::view_taint`), not the tracker's.
         assert!(!taint.is_tainted());

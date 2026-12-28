@@ -580,7 +580,7 @@ impl GovernedTool {
             self.taint.mark_with_provenance(source, provenance);
         }
         if self.shows_outside_task(&result) {
-            self.taint.mark_inherited(self.inner.name());
+            self.taint.mark_quoted(self.inner.name());
         }
         if result.is_ok() {
             self.denial_tracker.record_success(self.inner.name());

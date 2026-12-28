@@ -108,6 +108,8 @@ pub struct NativeHqHooks {
     /// Called once, with the source, when the turn is first tainted (see
     /// `SessionBuilder::on_taint`).
     pub on_taint: Option<crate::governance::TaintSink>,
+    /// Told each source this turn reads itself (`SessionBuilder::on_read`).
+    pub on_read: Option<crate::governance::TaintSink>,
     /// Nobody is there to approve a call: a watch firing, a turn the web driver or a follow-up
     /// started (see `SessionBuilder::unattended`).
     pub unattended: bool,
@@ -293,6 +295,9 @@ fn native_builder(
     }
     if let Some(hook) = &hooks.on_taint {
         base_builder = base_builder.on_taint(hook.clone());
+    }
+    if let Some(hook) = &hooks.on_read {
+        base_builder = base_builder.on_read(hook.clone());
     }
     if let Some(source) = &hooks.untrusted_input {
         base_builder = base_builder.untrusted_input(source.clone());
