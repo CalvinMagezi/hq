@@ -84,6 +84,9 @@ const ALLOWED: &[&str] = &[
     "secret.deliver",
     "desktop.look",
     "desktop.term",
+    // A new terminal of the owner's own in the desktop app (`crate::desk_term`): a shell, which this
+    // key can already start.
+    "desktop.term_open",
     "desktop.mod_list",
     "desktop.mod_put",
     "desktop.mod_set",
@@ -103,6 +106,8 @@ const ALLOWED: &[&str] = &[
     "screen.phone_act",
     "screen.phone_unlock",
     "screen.phone_pair",
+    "screen.phone_restore",
+    "screen.phone_keep_out",
     "e2e.open",
     "e2e.call",
     "e2e.close",
@@ -310,6 +315,9 @@ mod tests {
             "secret.deliver",
             "desktop.look",
             "desktop.term",
+            // A new terminal of the owner's own in the desktop app (`crate::desk_term`): a shell, which this
+            // key can already start.
+            "desktop.term_open",
             "desktop.mod_list",
             "desktop.mod_put",
             "desktop.mod_set",
@@ -329,6 +337,8 @@ mod tests {
             "screen.phone_act",
             "screen.phone_unlock",
             "screen.phone_pair",
+            "screen.phone_restore",
+            "screen.phone_keep_out",
             "e2e.open",
             "e2e.call",
             "e2e.close",

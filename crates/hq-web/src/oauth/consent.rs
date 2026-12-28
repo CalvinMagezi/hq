@@ -2,11 +2,14 @@
 //! behind the web token and the origin guard, and changes need `X-HQ-Client`.
 
 use crate::WsState;
+use crate::auth::WebCredential;
+use crate::secrets_api::require_owner;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hq_db::mcp_connector::{self as store, GrantScope};
+use hq_tools::lockbox::door::levels;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -146,6 +149,90 @@ pub(crate) async fn revoke_grant(
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ScopeBody {
+    scope: String,
+    /// The scope the owner's screen showed when they chose.
+    was: String,
+}
+
+/// The owner changes what a connection may do, without it connecting again. Owner-only, unlike
+/// taking it away: this can give more, so an API key or a HQ with no web sign-in cannot.
+pub(crate) async fn set_grant_scope(
+    State(state): State<Arc<WsState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    credential: Option<axum::Extension<WebCredential>>,
+    Json(body): Json<ScopeBody>,
+) -> Response {
+    if let Some(refused) = require_owner(&state, &headers, credential.as_ref().map(|e| &e.0)).await
+    {
+        return refused;
+    }
+    if state.connector.is_none() {
+        return connector_off();
+    }
+    let (Some(to), Some(was)) = (GrantScope::parse(&body.scope), GrantScope::parse(&body.was))
+    else {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "scope must be full, agent, notes, tasks or read_only",
+        );
+    };
+    let db = state.db.clone();
+    let done = tokio::task::spawn_blocking(move || change_scope(&db, &id, was, to)).await;
+    match done {
+        Ok(Ok(true)) => Json(json!({ "scope": to.as_str() })).into_response(),
+        Ok(Ok(false)) => refuse(
+            StatusCode::CONFLICT,
+            "this connection has ended or already changed; reload and choose again",
+        ),
+        Ok(Err(e)) => db_error(e),
+        Err(e) => db_error(e.into()),
+    }
+}
+
+/// Why a card went when the connection's access no longer reaches its tool.
+const ACCESS_CHANGED: &str = "you changed what this connection may do";
+
+/// Applies the change and tidies what it leaves behind. False when the grant is not live with
+/// scope `was`. The Lockbox levels come down first: a failure then leaves the connection with
+/// less, never with a tool its new scope should not have.
+fn change_scope(
+    db: &hq_db::Database,
+    id: &str,
+    was: GrantScope,
+    to: GrantScope,
+) -> anyhow::Result<bool> {
+    let now = super::now();
+    let live = db
+        .with_conn(|c| store::list_grants(c, false, now))?
+        .into_iter()
+        .any(|g| g.id == id && g.grant_scope == was.as_str());
+    if !live {
+        return Ok(false);
+    }
+    let actor = hq_db::actors::grant(id);
+    if let Ok(lockbox) = hq_lockbox::installed() {
+        let who = hq_tools::lockbox::door::caller(db, Some(&actor))?;
+        levels::lower_to(&lockbox, &who, to)?;
+    }
+    if !db.with_conn(|c| store::set_grant_scope(c, id, was, to))? {
+        return Ok(false);
+    }
+    tracing::warn!(grant = %id, from = was.as_str(), to = to.as_str(), "oauth: the owner changed what a connection may do");
+    // A card for a tool it can no longer call would ask the owner for a yes that runs nothing.
+    let allowed = crate::mcp_http::grant_allowlist(to);
+    let reach = hq_mcp::reach::Reach::of(db, &actor, allowed).with_own_requests();
+    let prefix = hq_db::connector_requests::key_prefix(id);
+    for card in hq_db::card_withdraw::open(db, &[prefix])? {
+        if !reach.has(allowed, &card.tool) {
+            hq_db::card_withdraw::withdraw_key(db, &card.dedup_key, ACCESS_CHANGED)?;
+        }
+    }
+    Ok(true)
+}
+
 /// A pending request as the consent page shows it.
 pub(crate) async fn request(
     State(state): State<Arc<WsState>>,
@@ -158,13 +245,15 @@ pub(crate) async fn request(
     let now = super::now();
     let binder = binder(&headers);
     let found = state.db.with_conn(|c| {
-        Ok((
-            store::get_request(c, &id, &binder, now)?,
-            store::armed_until(c, now)?,
-        ))
+        let req = store::get_request(c, &id, &binder, now)?;
+        let before = match &req {
+            Some(req) => store::last_scope_of_client(c, &req.client_id)?,
+            None => None,
+        };
+        Ok((req, store::armed_until(c, now)?, before))
     });
     match found {
-        Ok((Some(req), armed_until)) => Json(json!({
+        Ok((Some(req), armed_until, before)) => Json(json!({
             "client_name": req.client_name,
             "client_id": req.client_id,
             "redirect_host": host_of(&req.redirect_uri),
@@ -173,9 +262,10 @@ pub(crate) async fn request(
             "expires_at": req.expires_at,
             "armed_until": armed_until.filter(|a| *a == req.armed_until),
             "default_scope": state.connector_default_scope().as_str(),
+            "previous_scope": before.map(GrantScope::as_str),
         }))
         .into_response(),
-        Ok((None, _)) => refuse(StatusCode::NOT_FOUND, GONE),
+        Ok((None, _, _)) => refuse(StatusCode::NOT_FOUND, GONE),
         Err(e) => db_error(e),
     }
 }
@@ -212,7 +302,7 @@ pub(crate) async fn approve(
     let Some(scope) = GrantScope::parse(&body.scope) else {
         return refuse(
             StatusCode::BAD_REQUEST,
-            "scope must be full, notes, tasks or read_only",
+            "scope must be full, agent, notes, tasks or read_only",
         );
     };
     let now = super::now();

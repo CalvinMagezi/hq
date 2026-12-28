@@ -226,6 +226,11 @@ fn opening_on_a_yes_and_lending_a_pass_have_their_own_doors() {
             "hq-tools/src/lockbox/door/test_run.rs"
         ]
     );
+    // Narrowing gives nothing, but it does take away: only a change of a connection's access does it.
+    assert_eq!(
+        naming(".narrow_grants("),
+        ["hq-tools/src/lockbox/door/levels.rs"]
+    );
     assert_eq!(
         naming("looking_pass("),
         [

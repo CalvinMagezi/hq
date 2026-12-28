@@ -18,8 +18,38 @@ impl Computer {
         Self::start_in(&std::env::temp_dir())
     }
 
+    /// The host of the desktop app's own terminals: the owner's, with no sandbox asked for.
+    pub(crate) fn desktop() -> Self {
+        Self::build(&std::env::temp_dir(), false)
+    }
+
     /// The same, under `parent`: a sandbox test needs the host outside `/tmp`.
     pub(crate) fn start_in(parent: &Path) -> Self {
+        Self::build(parent, true)
+    }
+
+    /// Opens a plain `sh` with a prompt of its own in the pane `name`, as a tab of the desktop app
+    /// runs a shell.
+    pub(crate) fn shell(&self, name: &str, cwd: &Path) {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let argv = [
+            "env",
+            "-i",
+            "TERM=xterm",
+            &format!("PATH={path}"),
+            "PS1=ready> ",
+            "sh",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        // A tab the desktop app closed left the host: the name is free again.
+        let _ = self.real.remove(name);
+        self.real
+            .spawn(hq_host::SpawnSpec::new(name, argv, cwd))
+            .unwrap();
+    }
+
+    fn build(parent: &Path, require_sandbox: bool) -> Self {
         // Not the usual hidden `.tmp` name: a hidden folder has rules of its own.
         let dir = tempfile::Builder::new()
             .prefix("computer-")
@@ -27,7 +57,7 @@ impl Computer {
             .unwrap();
         let run = dir.path().join("run");
         let mut real = RealHost::new()
-            .with_require_sandbox(true)
+            .with_require_sandbox(require_sandbox)
             .with_state_dir(&run);
         // A strict sandbox on Linux reaches its proxy through `hq` itself, which a test binary
         // is not.

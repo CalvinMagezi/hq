@@ -45,6 +45,7 @@ pub mod copilot_credits;
 pub mod credential_move;
 pub mod deliver;
 pub mod desk_cap;
+pub mod desk_terminal;
 pub mod desktop_mod;
 pub mod device_actions;
 pub mod device_apps;

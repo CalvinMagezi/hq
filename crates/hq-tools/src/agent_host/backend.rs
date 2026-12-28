@@ -361,6 +361,31 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// `desktop.term_open`: a new terminal of the owner's own in the desktop app's Terminals on this
+    /// computer, for `desk_terminal`, once they said yes to it. `name` starts with
+    /// `hq_host::DESK_OPENED_PREFIX`. Returns the folder it starts in. With `check`, nothing opens:
+    /// it only says whether one could. Only the built-in host can.
+    fn desk_open(
+        &self,
+        _name: &str,
+        _cwd: Option<&str>,
+        _check: bool,
+    ) -> Result<String, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' has no desktop app terminals", self.name()),
+        })
+    }
+
+    /// Pastes `text` into a pane and presses Enter once, never a second time as `submit` may: in
+    /// the owner's own terminal a spare Enter can answer a question nobody saw.
+    fn paste_enter(&self, _target: &str, _text: &str) -> Result<(), AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot type into a terminal", self.name()),
+        })
+    }
+
     /// `host.credential_look`, `_take`, `_clean` or `_sweep`: a login or key in a file of the owner's, on its way
     /// to the Lockbox and out of the file (`credential_move`). Only the built-in host can, and only a build that
     /// knows them.
@@ -951,6 +976,17 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn terminal_open(&self, name: &str, cwd: Option<&str>) -> Result<String, AgentHostError> {
         (**self).terminal_open(name, cwd)
+    }
+    fn desk_open(
+        &self,
+        name: &str,
+        cwd: Option<&str>,
+        check: bool,
+    ) -> Result<String, AgentHostError> {
+        (**self).desk_open(name, cwd, check)
+    }
+    fn paste_enter(&self, target: &str, text: &str) -> Result<(), AgentHostError> {
+        (**self).paste_enter(target, text)
     }
     fn owner_file(
         &self,

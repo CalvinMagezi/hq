@@ -79,6 +79,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "oauth", "connector", "arm"]
             | ["api", "oauth", "clients"]
             | ["api", "oauth", "requests", _, "approve"]
+            | ["api", "oauth", "grants", _, "scope"]
             | ["api", "auth", "device-code"]
             | ["api", "auth", "devices", _, "keep"]
             | ["api", "chat-apps", _]
@@ -103,9 +104,10 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "suite", "confirm" | "offload"]
             // A click here is a click on another screen, without HQ's own card for that one.
             | ["api", "screen", _, "act"]
-            // What was copied there, opening a locked computer and adding a phone are the owner's
-            // alone.
-            | ["api", "screen", _, "clipboard" | "unlock" | "phone"]
+            // What was copied there, opening a locked computer, adding or restoring a phone and
+            // the apps HQ stays out of are the owner's alone.
+            | ["api", "screen", _, "clipboard" | "unlock" | "phone" | "keep-out"]
+            | ["api", "screen", _, "phone", "restore"]
     )
 }
 

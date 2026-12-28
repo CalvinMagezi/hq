@@ -121,6 +121,7 @@ host_undo = 15
 phone_adb = 15
 phone_hotspot = 15
 desktop_mod = 15
+desk_terminal = 16
 job_card = 15
 work_pass = 15
 charter = 15

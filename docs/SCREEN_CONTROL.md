@@ -80,7 +80,8 @@ add a phone: HQ and other agents cannot. They ask to use it with the same approv
 2. On the phone, turn on Developer options, then USB debugging.
 3. Plug it in, unlock it, and tap **Allow** on "Allow USB debugging" with "Always allow" ticked.
 
-On a phone, tap taps, hold is a long press, and there are keys for Back, Home, Recent apps and Wake.
+On a phone, tap taps, hold is a long press, and there are keys for Back, Home, Recent apps and Wake. HQ can also
+turn the screen off (`lock`).
 Typing takes plain English characters only. A banking app and some lock screens picture black.
 
 ## A phone that runs its own host
@@ -99,7 +100,8 @@ Once, with no cable:
 2. Do the four steps of **With no cable** above, picking this phone's own host under **Add a phone**.
 
 HQ sees the address is the host's own, so it also moves `adb` to port 5555, which stays until the phone restarts, with
-or without Wireless debugging. It then shows on the Screen page as "<model> on <that host>".
+or without Wireless debugging. It then shows on the Screen page as "<model> on <that host>", once: `adb`'s own second
+name for it (`emulator-5554`) is left out.
 
 With a cable instead: `mkdir -p ~/.hq/phone && echo 5555 > ~/.hq/phone/self` in the phone's Linux, then
 `adb tcpip 5555` on a computer the phone is plugged into, and tap **Allow** on the phone.
@@ -107,13 +109,17 @@ With a cable instead: `mkdir -p ~/.hq/phone && echo 5555 > ~/.hq/phone/self` in 
 While `adb` listens on a port, anyone on the same network can knock on it. The phone lets in only computers you allowed,
 so never tap Allow on a question you did not expect.
 
-- **A restart of the phone ends it.** Unlock the phone, start its host, turn Wireless debugging on and add it again by
-  its new address. No new code is needed.
+- **A restart of the phone ends it.** Unlock the phone, make sure its host is running, turn Wireless debugging on and
+  press **Restore phone** on the Screen page. The host finds the new port on the phone itself, so there is nothing to
+  type and no new code. Only you can press it.
 - **Screen lock.** To unlock it from the Screen page, or let HQ open it by itself, on the phone's Linux run `hq host phone-pin` and type its PIN
   (digits only). Ask HQ to unlock it, or let it: no card is shown, storing the PIN is your yes. The PIN is typed only
   while the phone says it is locked, twice at most if it is wrong, and is never sent to HQ or shown to the model. It is a
   file only that Linux user can read, so anything else running as that user can read it too. Outside agents and helpers
   cannot ask HQ to unlock. `hq host phone-pin forget` removes it. **Stop everything** does not.
+- **Lock.** A phone with its PIN stored has **Lock** beside **Unlock**. It turns the screen off, and the page stops
+  looking, since looking wakes the screen. The phone locks as its own settings say: keep "power button instantly locks"
+  on (Android's usual setting). A second Screens page left open on the same phone would wake it again.
 - **Android 12 and newer stop extra background programs**, which ends helpers part way. From that Linux, once:
   `adb -s 127.0.0.1:5555 shell device_config set_sync_disabled_for_tests persistent` and
   `adb -s 127.0.0.1:5555 shell device_config put activity_manager max_phantom_processes 2147483647`
@@ -125,6 +131,15 @@ so never tap Allow on a question you did not expect.
 - **Fewer cards.** You can [open that host to HQ](security/OPEN_COMPUTERS.md), so work on it from your chat stops
   asking. Read what that reaches first.
 - Not yet tried on a real phone.
+
+## Apps HQ stays out of
+
+HQ does not look at or touch an app whose package name has a word for money, passwords or sign-in codes in it, or is one
+of the banks, mobile money and money apps listed by name. No list covers them all. On a phone, open an app and choose
+**Keep HQ out of this app** (under the three dots on a phone) to add it. The list is `~/.hq/phone/keep_out` on the
+computer that reaches the phone, one package a line; only a person at that computer can take one off. It does not stop
+you, using the Screen page yourself, and it does not stop coding helpers that run `adb` on that computer. It does not
+apply to the phone HQ runs on through the HQ app.
 
 ## The phone HQ runs on, with no computer
 
@@ -165,7 +180,7 @@ In the phone app open **Settings, Computer screens**; on the web open `/screen`.
 - **Unlock** shows for a computer or phone that has its password or PIN stored (see Unlocking below).
 - **Fill** zooms the picture to the full height in one tap, and **Fit** takes it back. **Display** moves to the next
   screen of a computer with more than one.
-- The **three dots** hold copied text, Use less data and Check again.
+- The **three dots** hold copied text, Keep HQ out of this app, Use less data and Check again.
 - While HQ is using the screen, a bar above the picture says what it is doing and has **Stop**.
 
 **With a mouse and keyboard**, type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab,

@@ -262,6 +262,20 @@ pub(crate) async fn add_phone_handler(
     owners_alone(name, "screen.phone_pair", only(&body, PHONE_PARAMS)).await
 }
 
+/// `POST /api/screen/{host}/phone/restore`: join a phone that runs its own host again after it
+/// restarted, once Wireless debugging is on.
+pub(crate) async fn restore_phone_handler(AxumPath(name): AxumPath<String>) -> Response {
+    owners_alone(name, "screen.phone_restore", json!({})).await
+}
+
+/// `POST /api/screen/{host}/keep-out`: keep HQ out of the app now in front on that phone.
+pub(crate) async fn keep_out_handler(
+    AxumPath(name): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    owners_alone(name, "screen.phone_keep_out", only(&body, &["phone"])).await
+}
+
 /// `GET /api/screen/activity`: the screens HQ or an agent is using now, the latest first, for the
 /// owner to watch. The pages are told to ask again with `screen:change`.
 pub(crate) async fn activity_handler() -> Response {

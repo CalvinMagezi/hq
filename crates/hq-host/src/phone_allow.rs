@@ -370,6 +370,51 @@ pub const DENIED_WORDS: &[&str] = &[
     "dashlane",
     "authenticator",
     "proton.android.pass",
+    // Banks, mobile money and money apps whose package names say none of the words above.
+    "dfcu",
+    "absa",
+    "stanbic",
+    "stanchart",
+    "standardchartered",
+    "centenary",
+    "equity",
+    "kcb",
+    "pesa",
+    "airtel",
+    "mtn1app",
+    "wendi",
+    "nssf",
+    "chipper",
+    "eversend",
+    "squareup",
+    "cash",
+    "transferwise",
+    "revolut",
+    "remitly",
+    "sendwave",
+    "robinhood",
+    "binance",
+    "coinbase",
+    "kraken",
+    "bybit",
+    "kucoin",
+    "metamask",
+    "crypto",
+    "invest",
+    "loan",
+    "credit",
+    "oneauth",
+    "okta",
+    "authy",
+    "duosecurity",
+    "twofas",
+    "aegis",
+    "nordpass",
+    "enpass",
+    "roboform",
+    "callpod",
+    "samsungpass",
+    "securefolder",
     "launcher",
     "systemui",
     "keyguard",
@@ -401,6 +446,30 @@ pub fn drive_denied(package: &str) -> bool {
             .iter()
             .filter(|w| !WAY_THROUGH.contains(w))
             .any(|w| p.contains(w))
+}
+
+/// The apps the owner added to the deny list themselves, one package a line.
+const KEEP_OUT_FILE: &str = "keep_out";
+
+/// Whether the owner told HQ, on this computer, to stay out of `package`.
+pub fn owner_keeps_out(dir: &Path, package: &str) -> bool {
+    std::fs::read_to_string(dir.join(KEEP_OUT_FILE))
+        .is_ok_and(|list| list.lines().any(|l| l.trim().eq_ignore_ascii_case(package)))
+}
+
+/// Adds `package` to the owner's list. There is no remote way to take one off: that is done by
+/// editing the file on the computer.
+pub fn add_keep_out(dir: &Path, package: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if owner_keeps_out(dir, package) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(KEEP_OUT_FILE))?;
+    writeln!(file, "{package}")
 }
 
 /// Reads and checks one request the way the host will, without a phone: it parses as exactly one

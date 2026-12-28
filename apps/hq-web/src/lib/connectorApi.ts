@@ -12,6 +12,8 @@ export interface ConnectRequest {
   expires_at: number
   armed_until: number | null
   default_scope: GrantScope
+  /** What this app was last given. Absent from an older HQ. */
+  previous_scope?: GrantScope | null
 }
 
 export const SCOPE_CHOICES = [
@@ -28,6 +30,20 @@ export const approveConnectRequest = (id: string, scope: GrantScope, label: stri
   hqJson<{ redirect: string }>(`/api/oauth/requests/${encodeURIComponent(id)}/approve`, 'POST', { scope, label })
 export const denyConnectRequest = (id: string) =>
   hqJson<{ redirect: string }>(`/api/oauth/requests/${encodeURIComponent(id)}/deny`, 'POST')
+
+/** `was` is the level on screen: HQ changes nothing when it has moved since. */
+export const setGrantScope = (id: string, was: GrantScope, scope: GrantScope) =>
+  hqJson<{ scope: GrantScope }>(`/api/oauth/grants/${encodeURIComponent(id)}/scope`, 'POST', { was, scope })
+
+export interface ConnectorStatus {
+  enabled: boolean
+  url?: string
+  armed_until?: number | null
+}
+
+export const fetchConnectorStatus = () => hqJson<ConnectorStatus>('/api/oauth/connector')
+export const allowNewConnection = () => hqJson<{ armed_until: number }>('/api/oauth/connector/arm', 'POST')
+export const closeConnectionWindow = () => hqJson<{ armed_until: null }>('/api/oauth/connector/disarm', 'POST')
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1'])
 const CLAUDE_HOSTS = new Set(['claude.ai', 'claude.com'])
