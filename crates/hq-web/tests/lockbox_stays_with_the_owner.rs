@@ -253,6 +253,17 @@ fn opening_on_a_yes_and_lending_a_pass_have_their_own_doors() {
     );
 }
 
+/// Sent text is the one thing kept here that comes back out, and only to the owner's page.
+#[test]
+fn sent_text_is_read_only_by_the_owners_page() {
+    let reading: Vec<_> = users()
+        .into_iter()
+        .filter(|(_, t)| t.contains(".sent()"))
+        .map(|(p, _)| p)
+        .collect();
+    assert_eq!(reading, ["hq-web/src/sent_api.rs"]);
+}
+
 #[test]
 fn values_are_opened_only_where_they_are_put_on_a_request() {
     const SENDERS: &[&str] = &[

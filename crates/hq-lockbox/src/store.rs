@@ -96,7 +96,7 @@ impl Lockbox {
     }
 
     /// Held while something is read, changed and written back, across processes.
-    fn lock(&self) -> Result<std::fs::File> {
+    pub(crate) fn lock(&self) -> Result<std::fs::File> {
         self.hold(LOCK_FILE)
     }
 
@@ -149,7 +149,7 @@ impl Lockbox {
         self.dir.join(GRANTS_FILE).exists() || !self.names().is_empty()
     }
 
-    fn key(&self) -> Result<MasterKey> {
+    pub(crate) fn key(&self) -> Result<MasterKey> {
         self.key.load()?.ok_or_else(|| {
             LockboxError::NoKey(if self.holds_sealed() {
                 "it is missing, so what is in the Lockbox cannot be opened on this machine".into()
@@ -161,7 +161,7 @@ impl Lockbox {
 
     /// The key, made on first use. A key is never made while something sealed with another one is
     /// here: that would bury it.
-    fn key_or_new(&self) -> Result<MasterKey> {
+    pub(crate) fn key_or_new(&self) -> Result<MasterKey> {
         match self.key.load()? {
             Some(k) => Ok(k),
             None if self.holds_sealed() => self.key(),
@@ -570,6 +570,7 @@ impl Lockbox {
             &self.dir.join(FROZEN_FILE),
             self.now().to_string().as_bytes(),
         )?;
+        self.clear_sent()?;
         Ok(self.names().len())
     }
 
@@ -631,7 +632,7 @@ impl Lockbox {
         record::latest(&self.dir.join(USES_FILE), limit)
     }
 
-    fn note(&self, who: &Who, item: &str, what: &str, ok: bool) -> Result<()> {
+    pub(crate) fn note(&self, who: &Who, item: &str, what: &str, ok: bool) -> Result<()> {
         private_dir(&self.dir)?;
         record::add(
             &self.dir.join(USES_FILE),

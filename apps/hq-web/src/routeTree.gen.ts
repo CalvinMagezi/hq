@@ -18,6 +18,7 @@ import { Route as SigninRouteImport } from './routes/signin'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SessionsRouteImport } from './routes/sessions'
+import { Route as SendRouteImport } from './routes/send'
 import { Route as ScreenRouteImport } from './routes/screen'
 import { Route as RemindersRouteImport } from './routes/reminders'
 import { Route as NotificationsRouteImport } from './routes/notifications'
@@ -104,6 +105,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const SessionsRoute = SessionsRouteImport.update({
   id: '/sessions',
   path: '/sessions',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SendRoute = SendRouteImport.update({
+  id: '/send',
+  path: '/send',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ScreenRoute = ScreenRouteImport.update({
@@ -329,6 +335,7 @@ export interface FileRoutesByFullPath {
   '/notifications': typeof NotificationsRoute
   '/reminders': typeof RemindersRoute
   '/screen': typeof ScreenRoute
+  '/send': typeof SendRoute
   '/sessions': typeof SessionsRoute
   '/settings': typeof SettingsRouteWithChildren
   '/setup': typeof SetupRoute
@@ -381,6 +388,7 @@ export interface FileRoutesByTo {
   '/notifications': typeof NotificationsRoute
   '/reminders': typeof RemindersRoute
   '/screen': typeof ScreenRoute
+  '/send': typeof SendRoute
   '/sessions': typeof SessionsRoute
   '/setup': typeof SetupRoute
   '/signin': typeof SigninRoute
@@ -434,6 +442,7 @@ export interface FileRoutesById {
   '/notifications': typeof NotificationsRoute
   '/reminders': typeof RemindersRoute
   '/screen': typeof ScreenRoute
+  '/send': typeof SendRoute
   '/sessions': typeof SessionsRoute
   '/settings': typeof SettingsRouteWithChildren
   '/setup': typeof SetupRoute
@@ -489,6 +498,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/reminders'
     | '/screen'
+    | '/send'
     | '/sessions'
     | '/settings'
     | '/setup'
@@ -541,6 +551,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/reminders'
     | '/screen'
+    | '/send'
     | '/sessions'
     | '/setup'
     | '/signin'
@@ -593,6 +604,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/reminders'
     | '/screen'
+    | '/send'
     | '/sessions'
     | '/settings'
     | '/setup'
@@ -647,6 +659,7 @@ export interface RootRouteChildren {
   NotificationsRoute: typeof NotificationsRoute
   RemindersRoute: typeof RemindersRoute
   ScreenRoute: typeof ScreenRoute
+  SendRoute: typeof SendRoute
   SessionsRoute: typeof SessionsRoute
   SettingsRoute: typeof SettingsRouteWithChildren
   SetupRoute: typeof SetupRoute
@@ -721,6 +734,13 @@ declare module '@tanstack/react-router' {
       path: '/sessions'
       fullPath: '/sessions'
       preLoaderRoute: typeof SessionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/send': {
+      id: '/send'
+      path: '/send'
+      fullPath: '/send'
+      preLoaderRoute: typeof SendRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/screen': {
@@ -1162,6 +1182,7 @@ const rootRouteChildren: RootRouteChildren = {
   NotificationsRoute: NotificationsRoute,
   RemindersRoute: RemindersRoute,
   ScreenRoute: ScreenRoute,
+  SendRoute: SendRoute,
   SessionsRoute: SessionsRoute,
   SettingsRoute: SettingsRouteWithChildren,
   SetupRoute: SetupRoute,

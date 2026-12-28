@@ -228,7 +228,7 @@ fn unlocking(
 }
 
 /// The signed-in device as the owner named it.
-fn asked_from(state: &WsState, credential: Option<&WebCredential>) -> String {
+pub(crate) fn asked_from(state: &WsState, credential: Option<&WebCredential>) -> String {
     match credential {
         Some(WebCredential::Device(id)) => {
             hq_db::web_auth::list(&state.db, chrono::Utc::now().timestamp())

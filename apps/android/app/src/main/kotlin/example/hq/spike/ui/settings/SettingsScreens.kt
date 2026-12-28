@@ -161,6 +161,7 @@ internal fun icon(key: String): ImageVector = when (key) {
     MEMORY_ROW -> HqIcons.Notes
     LOCKBOX_ROW -> HqIcons.Vault
     SCREENS_ROW -> HqIcons.Monitor
+    SEND_ROW -> HqIcons.Send
     TOPICS_ROW -> HqIcons.Topic
     WORK_TASKS_ROW -> HqIcons.Tasks
     REMINDERS_ROW -> HqIcons.Clock
@@ -582,7 +583,13 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
     val focusManager = LocalFocusManager.current
     // The Screen page is the web app's, so its row opens that rather than a Settings page.
     val openWeb = LocalOpenWeb.current
-    val openRow = { key: String -> if (key == SCREENS_ROW) openWeb(WebPage.Screen) else actions.onPhoneRow(key) }
+    val openRow = { key: String ->
+        when (key) {
+            SCREENS_ROW -> openWeb(WebPage.Screen)
+            SEND_ROW -> openWeb(WebPage.Send)
+            else -> actions.onPhoneRow(key)
+        }
+    }
     Page {
         SettingsSearchField(ui.searchQuery, actions.onSearchQuery)
         if (ui.searchQuery.isNotBlank()) {

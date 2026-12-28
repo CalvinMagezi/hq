@@ -51,6 +51,9 @@ const val LOCKBOX_ROW = "lockbox"
 /** The Settings row that opens the Screen page. It is the web app's page, so it has no [SettingsPage]. */
 const val SCREENS_ROW = "screens"
 
+/** The Settings row that opens the Send page, the web app's too. */
+const val SEND_ROW = "send"
+
 /** The Settings row that opens Topics; its line is fixed, it needs nothing from HQ to be worded. */
 const val TOPICS_ROW = "topics"
 
@@ -271,6 +274,9 @@ object SettingsWords {
     /** The computers' and phones' screens, on Home: see one, unlock it and use it. */
     val SCREENS_SPEC = HomeRowSpec(null, SCREENS_ROW, R.string.web_screen)
 
+    /** Text sent from one device, to copy on this one. */
+    val SEND_SPEC = HomeRowSpec(null, SEND_ROW, R.string.web_send)
+
     /** The one row that holds the phone's permission pages: Notifications, Assistant, Calendar, Contacts, Finance and Capture. */
     val PRIVACY_SPEC = HomeRowSpec(SettingsPage.Privacy, PRIVACY_ROW, R.string.row_privacy)
 
@@ -281,10 +287,10 @@ object SettingsWords {
      * Every row Settings search can open, whether or not Home shows it. Home is short on purpose (see [ON_HOME_SPECS]); a page that left it is
      * still here, so the search that works with no model finds it and opens it with its parent under it.
      */
-    val HOME_SPECS: List<HomeRowSpec> = WORK_SPECS + AI_SPECS + CHATS_SPECS + PHONE_SPECS + SAFETY_SPECS + DATA_SPECS + PRIVACY_SPEC + SCREENS_SPEC
+    val HOME_SPECS: List<HomeRowSpec> = WORK_SPECS + AI_SPECS + CHATS_SPECS + PHONE_SPECS + SAFETY_SPECS + DATA_SPECS + PRIVACY_SPEC + SCREENS_SPEC + SEND_SPEC
 
     /** The rows Home itself shows, top to bottom: the board's short screen. The search field sits above them; the app lock is a line on Permissions and privacy, and the pairing buttons sit on the Devices page. */
-    val ON_HOME_SPECS: List<HomeRowSpec> = listOf(CHATS_SPECS[1], AI_SPECS[0], DATA_SPECS[1], SCREENS_SPEC, SAFETY_SPECS[3], PRIVACY_SPEC, PHONE_SPECS[0], SAFETY_SPECS[0], DATA_SPECS[0], DATA_SPECS[2])
+    val ON_HOME_SPECS: List<HomeRowSpec> = listOf(CHATS_SPECS[1], AI_SPECS[0], DATA_SPECS[1], SCREENS_SPEC, SEND_SPEC, SAFETY_SPECS[3], PRIVACY_SPEC, PHONE_SPECS[0], SAFETY_SPECS[0], DATA_SPECS[0], DATA_SPECS[2])
 
     fun phoneSpec(page: SettingsPage): HomeRowSpec = PHONE_SPECS.first { it.page == page }
 
@@ -348,6 +354,7 @@ object SettingsWords {
         HomeGroup(
             "", listOf(
                 row(w, SCREENS_SPEC, w.s(R.string.screen_row_text)),
+                row(w, SEND_SPEC, w.s(R.string.send_row_text)),
                 row(w, SAFETY_SPECS[3], w.s(R.string.settings_lockbox_home)),
             ),
         ),
@@ -419,7 +426,7 @@ object SettingsWords {
     private val LOCAL_PAGES = setOf(SettingsPage.About, SettingsPage.Update, SettingsPage.Technical, SettingsPage.Privacy, SettingsPage.Background, SettingsPage.Devices)
 
     /** Rows whose line is fixed words, so there is nothing to wait for. */
-    private val FIXED_ROWS = setOf(SCREENS_ROW, LOCKBOX_ROW)
+    private val FIXED_ROWS = setOf(SCREENS_ROW, SEND_ROW, LOCKBOX_ROW)
 
     /** Who GitHub is connected to, or the step that is left; default wording while HQ has not said. */
     fun githubStatus(w: Words, g: JSONObject?): String = when (g?.optString("standing")) {

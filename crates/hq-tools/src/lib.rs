@@ -114,6 +114,7 @@ pub mod scorecard;
 pub mod secret_intake;
 pub mod secret_paths;
 pub mod self_update;
+pub mod send_to_devices;
 pub mod send_to_topic;
 pub mod session_policy;
 pub mod session_search;

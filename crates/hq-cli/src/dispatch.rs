@@ -53,6 +53,7 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Chrome { .. }
         | Commands::Browser(_)
         | Commands::Lockbox(_)
+        | Commands::Send { .. }
         | Commands::Quota { .. }
         | Commands::SelfApply { .. }
         | Commands::E2eWorker { .. }
@@ -401,6 +402,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             command,
         }) => commands::lockbox_run::run(config, &account, &variable, &command).await,
         Commands::Lockbox(action) => commands::lockbox::run(action),
+        Commands::Send { words, secret } => commands::send::run(config, &words, secret).await,
         Commands::Chrome {
             sub,
             hosts_dir,

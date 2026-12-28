@@ -170,6 +170,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // notifications
     ("inbox_clear", &[]),
     ("notify_owner", &[EagerPhone]),
+    ("send_to_devices", &[KeyAgent, KeySession, OwnToolNoAsk]),
     // office
     ("canvas", &[KeyAgent, VaultWrite]),
     ("canvas_look", &[KeyAgent, UntrustedSource]),
