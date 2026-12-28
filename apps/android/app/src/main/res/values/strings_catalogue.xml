@@ -2704,6 +2704,8 @@
     <string name="step_code_saved">Saved changes to code</string>
     <string name="step_code_worked">Worked with code</string>
     <string name="step_google_used">Used your Google account</string>
+    <string name="step_github_looked">Looked at GitHub</string>
+    <string name="step_github_changed">Changed something on GitHub</string>
     <string name="step_owner_notified">Sent you a notice</string>
     <string name="step_watch_set">Set up a regular check</string>
     <string name="step_watch_stopped">Stopped a regular check</string>
@@ -2930,6 +2932,8 @@
     <string name="live_step_code_saved">Saving changes to code…</string>
     <string name="live_step_code_worked">Working with code…</string>
     <string name="live_step_google_used">Using your Google account…</string>
+    <string name="live_step_github_looked">Looking at GitHub…</string>
+    <string name="live_step_github_changed">Changing something on GitHub…</string>
     <string name="live_step_owner_notified">Sending you a notice…</string>
     <string name="live_step_watch_set">Setting up a regular check…</string>
     <string name="live_step_watch_stopped">Stopping a regular check…</string>

@@ -196,6 +196,17 @@ fn a_line_follows_the_action_and_names_the_computer() {
         said("drive_worked", &[])
     );
     assert_eq!(
+        line("github", json!({"path": "repos/o/r/pulls"})),
+        said("github_looked", &[])
+    );
+    assert_eq!(
+        line(
+            "github",
+            json!({"method": "POST", "path": "repos/o/r/issues"})
+        ),
+        said("github_changed", &[])
+    );
+    assert_eq!(
         line("hq_zoho_call", json!({})),
         said("app_used", &[("app", "Zoho")])
     );
