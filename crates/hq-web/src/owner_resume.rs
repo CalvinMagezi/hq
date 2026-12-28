@@ -322,6 +322,8 @@ where
     let prompt = prompt_for(&state.db, &mine);
     let meta = json!({
         "mode": RESUME_MODE,
+        // The owner's work carrying on after their answer: its outcome is news to them.
+        "tell": true,
         "approved": mine.iter().filter(|(_, v)| *v == Verdict::Approved).count(),
         "declined": mine.iter().filter(|(_, v)| *v == Verdict::Declined).count(),
         "allow_tools": allowed_tools(&state.db, &mine),
