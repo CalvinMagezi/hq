@@ -660,6 +660,14 @@ impl Lanes {
                 "keeping files needs the ekyuma engine".into(),
             ));
         }
+        let uploads = files::uploads(p).map_err(|why| ("bad_request", why.into()))?;
+        if !uploads.is_empty() && engine != "ekyuma" {
+            return Err((
+                "unsupported",
+                "uploading files needs the ekyuma engine".into(),
+            ));
+        }
+        let upload_names: Vec<&str> = uploads.iter().map(|(name, _)| name.as_str()).collect();
         let target = p.get("target").and_then(Value::as_str).unwrap_or("");
         let target = origin_of(target).ok_or((
             "bad_target",
@@ -791,6 +799,7 @@ impl Lanes {
         meta.insert("data_limit_kb".into(), json!(data_limit));
         meta.insert("data_kb".into(), Value::Null);
         meta.insert("keep_files".into(), json!(keep_files));
+        meta.insert("uploads".into(), json!(upload_names));
         let private = if tape.is_some() {
             Some("a recorded or replayed run is for the owner's own chat and is not shared")
         } else if kept_login {
@@ -833,6 +842,7 @@ impl Lanes {
             "services": engine == "chromium" && on("services"),
             "network": link.is_some(),
             "profiles": p.get("profiles").cloned().unwrap_or_else(|| json!([])),
+            "uploads": upload_names,
         });
         // Our own engine refuses a request with words it does not know.
         if engine == "chromium" {
@@ -852,6 +862,9 @@ impl Lanes {
             policy["downloads"] = files::download_policy();
         }
         let mut init = json!({ "op": "init", "policy": policy, "profiles": profiles });
+        if !uploads.is_empty() {
+            init["files"] = files::upload_specs(&uploads, &allow);
+        }
         if let Some(phone) = &lane.phone {
             init["phone"] = phone.for_worker();
         }
@@ -897,7 +910,7 @@ impl Lanes {
         }
         Ok(
             // `record` and `play` back, so HQ knows a host that took no notice of them.
-            json!({ "lane": id, "keep_files": keep_files, "engine": engine, "device": device, "network": network, "data_limit_kb": data_limit, "target": target, "holder": holder, "profiles": reply["result"]["profiles"], "record": matches!(tape, Some(Tape::Record)), "play": match &tape { Some(Tape::Play(from)) => Some(from), _ => None } }),
+            json!({ "lane": id, "keep_files": keep_files, "uploads": upload_names, "engine": engine, "device": device, "network": network, "data_limit_kb": data_limit, "target": target, "holder": holder, "profiles": reply["result"]["profiles"], "record": matches!(tape, Some(Tape::Record)), "play": match &tape { Some(Tape::Play(from)) => Some(from), _ => None } }),
         )
     }
 
@@ -994,6 +1007,8 @@ impl Lanes {
             Some("only an ekyuma run answers `problems` and `usage`: a chromium run has `log`")
         } else if !ours && (clean.get("find").is_some() || clean.get("from").is_some()) {
             Some("only an ekyuma run searches a page or reads it in parts: leave out find and from")
+        } else if !ours && clean["action"]["type"] == json!("attach") {
+            Some("only an ekyuma run uploads files: start one without engine chromium")
         } else if !ours && clean.get("accept_dialogs").is_some() {
             Some("only an ekyuma run answers yes to pop-ups: leave out accept_dialogs")
         } else if !ours && clean.get("force").is_some() {

@@ -8,5 +8,8 @@ use std::sync::Arc;
 
 pub async fn run_night_tests(db: &Database) -> Result<()> {
     let cfg = HqConfig::load_cached()?;
-    hq_tools::night_tests::pass(&Arc::new(db.clone()), &cfg).await
+    let db = Arc::new(db.clone());
+    // Testing on request (`app_test`): close a test whose testers all went away.
+    hq_tools::app_test::sweep(&db, &cfg.vault_path)?;
+    hq_tools::night_tests::pass(&db, &cfg).await
 }

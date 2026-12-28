@@ -13,7 +13,9 @@
 .hq-phone-bar .hq-screen-keys{scrollbar-width:none}
 .hq-phone-bar .hq-screen-keys>.a-btn{flex:none;min-width:44px;min-height:44px;justify-content:center}
 .hq-phone-tools{display:flex;gap:8px}
-.hq-phone-tools>.a-btn{min-height:44px;justify-content:center;gap:6px}
+.hq-phone-tools>.a-btn{min-height:44px;justify-content:center;gap:6px;padding-inline:8px}
+/* With Unlock and Display both there, five do not fit with their words: Keyboard, Fill and Unlock show as icons. */
+.hq-phone-tools:has(>:nth-child(5)) .hq-phone-word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .hq-phone-tools>.a-btn:not(:last-child){flex:1;min-width:0}
 .hq-phone-type{display:flex;gap:6px}
 .hq-phone-type input{flex:1;min-width:0;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-000);color:var(--ink);font-size:16px}

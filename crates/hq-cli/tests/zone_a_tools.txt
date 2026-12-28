@@ -24,6 +24,7 @@
 # task_bulk parks, unparks and restores with no card, as task_shelve, task_unshelve and task_restore do; applying an archive asks (needs_owner), with the whole list on the card, and an undo only reverses the caller's own batch.
 # initiative_merge is the owner's own tidy: it refuses every agent and helper, only counts unless told to apply, keeps every task and id, and undo takes it back.
 # canvas only writes a canvas note under the owner's own folders (never _ or . or instruction folders) and picture files under Exports/, and an edit keeps the text it replaces; canvas_look only saves the pictures it shows under Exports/Checks/. Nothing leaves the device.
+# app_test only keeps HQ's own list of areas and bugs for a test, writes one report note and one device-only item: it starts no helper and drives no browser, a tester's browser still asks as before, and a helper cannot end a whole test.
 # Add a line only after deciding the tool needs no approval.
 # pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
 # trace_export copies ledger rows the owner can already read with `trace` into a new file on the owner's own disk (`_data/ledger/exports/`, mode 0600). It sends nothing out, changes no existing file and reaches only the MCP door on the full key.
@@ -33,6 +34,7 @@
 # work_pass is offered to outside agents only and files its own owner card for one computer, one folder and a few hours; nothing runs without that yes, and it runs only in the strict helper sandbox (`hq_tools::work_pass`, docs/security/WORK_PASS.md).
 # approval_run and approval_withdraw act only on the caller's own requests: running goes back through the same gate with the yes the owner already gave, spent once, and never files a second card; withdrawing takes away a card that is still waiting (`hq_tools::own_approvals`).
 agent_delegate
+app_test
 approval_run
 approval_withdraw
 brand_assets_add

@@ -2,7 +2,7 @@
 audience: build
 order: 33
 summary: "Browser tests from chat: HQ, a helper or an outside agent tests one of your own web apps, signed in, and never sees a password."
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # Browser tests (`e2e` and `test_browser`)
@@ -86,6 +86,31 @@ Telling "nothing changed" needs the computer's host program to be as new as this
 one still walks, and leaves that one signal out. A canvas, a picture or a colour that changes without
 any change to names or states reads as nothing: check the `screenshot` before filing it.
 
+## Testing a whole app with several agents
+
+Ask in the main chat, for example "test this app thoroughly at http://localhost:3000". HQ makes one
+shared test (`app_test`): the app split into areas, and one list of what was found. It starts no
+tester and opens no browser by itself. HQ's chat starts coding helpers the usual way, and HQ gives
+you one sentence to paste into ChatGPT, Claude or any other agent connected to your HQ.
+
+Each tester calls `next` and does what it is told:
+
+- **Explore** one area with `test_browser` (HQ's own chat uses `e2e`), including what a careless or
+  unlucky person does, and file each fault with its steps.
+- **Repeat** a fault another tester filed, in a new browser. A lone tester repeats its own.
+- **Wait or stop** when nothing is left for it, since others may still file faults to try.
+
+HQ folds the same fault filed twice into one, and asks a tester before filing one that looks like
+another. When every area is over and every fault has had a second try, or nobody has called for two
+hours, HQ saves the report under `Notebooks/Projects/App tests/` and raises one item on your own
+devices. It separates faults a second tester repeated from those seen once. "Repeated" is a tester's
+word: HQ does not check the fault itself, and two agents on the same connection count as one tester.
+The report is text agents wrote from what pages showed, so HQ treats it as untrusted.
+
+Each tester's browser still asks you as it always does (the table under "Who can run one"): testers
+of one kind on one computer share a yes, and ChatGPT asks separately from your helpers. To end a
+test early, say "stop the app test".
+
 ## A phone screen, and pictures
 
 `start` takes `device: phone`: a small Android phone's size, touch, pixel ratio and user agent, from
@@ -134,6 +159,21 @@ run and every branch.
 - Both your own chat and `test_browser` can branch.
 - On a shared run, only the agent with the wheel can fork, act in a branch or close one. Watchers can
   look at a branch.
+
+## Uploading a test file
+
+`start` with `uploads` gives the run up to five small files, 64 KB in all, to put into the app's upload
+forms. Each has a plain `name` and either `text` or `base64`. A `.png` or `.pdf` name alone is a tiny
+sample picture or one page PDF. Then `act` with `{type: attach, reference, files: [names]}` puts them
+into a file box, and pressing the form's button sends them.
+
+- The tester writes the files. HQ reads none from a disk or the vault for this, so a run can send an
+  app only what its tester could have typed into it.
+- A file can go to the run's own addresses and nowhere else. The owner's card names the files, and a
+  yes to a run without them does not cover one with them.
+- Ekyuma only. An app that reads a file before sending it (a preview, a resize, an upload of the bare
+  file to a storage address) does not work yet.
+- Both your own chat and `test_browser` can upload.
 
 ## Keeping a download or a page
 

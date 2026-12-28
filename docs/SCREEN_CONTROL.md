@@ -95,7 +95,7 @@ While `adb` listens on a port, anyone on the same network can knock on it. The p
 so never tap Allow on a question you did not expect.
 
 - **A restart of the phone ends it.** Run `adb tcpip 5555` from the computer again, over the cable.
-- **Screen lock.** To let HQ open the phone by itself, on the phone's Linux run `hq host phone-pin` and type its PIN
+- **Screen lock.** To unlock it from the Screen page, or let HQ open it by itself, on the phone's Linux run `hq host phone-pin` and type its PIN
   (digits only). Ask HQ to unlock it, or let it: no card is shown, storing the PIN is your yes. The PIN is typed only
   while the phone says it is locked, twice at most if it is wrong, and is never sent to HQ or shown to the model. It is a
   file only that Linux user can read, so anything else running as that user can read it too. Outside agents and helpers
@@ -131,7 +131,7 @@ notice is the bigger one: it turns screen control off.
 
 ## From your phone or the web
 
-Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer.
+In the phone app open **Settings, Computer screens**; on the web open `/screen`. Then pick a computer or phone.
 
 | Do this | To |
 |---|---|
@@ -148,9 +148,10 @@ Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer
   read what you type. The send arrow types; Enter types and presses Enter.
 - **Cmd, Option, Ctrl and Shift** (Ctrl, Alt, Shift and Super off a Mac) stay held for the next click or key. Tap Cmd,
   then type `l`, to send Command L.
+- **Unlock** shows for a computer or phone that has its password or PIN stored (see Unlocking below).
 - **Fill** zooms the picture to the full height in one tap, and **Fit** takes it back. **Display** moves to the next
   screen of a computer with more than one.
-- The **three dots** hold Unlock, copied text, Use less data and Check again.
+- The **three dots** hold copied text, Use less data and Check again.
 - While HQ is using the screen, a bar above the picture says what it is doing and has **Stop**.
 
 **With a mouse and keyboard**, type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab,

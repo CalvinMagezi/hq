@@ -1177,3 +1177,49 @@ fn an_ekyuma_run_keeps_the_zone_it_was_given_and_refuses_a_blocked_control() {
     assert_eq!(done["ok"], true, "{done}");
     lanes.close(&json!({"lane": lane})).unwrap();
 }
+
+/// A test file given at `open`, put into a file box and sent, through the host and the real engine.
+#[test]
+fn an_ekyuma_run_uploads_a_test_file() {
+    let app = site(|request| {
+        if request.starts_with("POST /up") {
+            let got = request.contains("filename=\"totals.csv\"") && request.contains("a,b\n1,2\n");
+            return html(if got {
+                "<p>got the file</p>"
+            } else {
+                "<p>no file</p>"
+            });
+        }
+        html(
+            "<form method=post action=/up enctype=multipart/form-data><input type=file name=doc aria-label=\"Receipt\"><button>Send</button></form>",
+        )
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "uploads": [{"name": "totals.csv", "data": "YSxiCjEsMgo="}]}))
+        .unwrap();
+    assert_eq!(opened["uploads"], json!(["totals.csv"]));
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let text = text_of(&lanes, lane);
+    let chosen = call(
+        &lanes,
+        lane,
+        json!({"op": "act", "action": {"type": "attach", "reference": ref_on(&text, "\"Receipt\""), "files": ["totals.csv"]}}),
+    );
+    assert_eq!(chosen["ok"], json!(true), "{chosen}");
+    let button = ref_on(&text_of(&lanes, lane), "button \"Send\"");
+    call(
+        &lanes,
+        lane,
+        json!({"op": "act", "action": {"type": "click", "reference": button}}),
+    );
+    let after = text_of(&lanes, lane);
+    assert!(after.contains("got the file"), "{after}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
