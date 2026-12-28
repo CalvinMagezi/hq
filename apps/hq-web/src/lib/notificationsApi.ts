@@ -16,10 +16,48 @@ interface NotificationMetadata {
   dialog?: NotificationDialog
   /** The tool call the request would run, as the server recorded it. */
   approval?: ApprovalQuote
+  /** The same request laid out to be read, when HQ kept the call behind the card. */
+  request?: RequestView
+  /** What became of a connection's request once answered, in a sentence. */
+  outcome?: string
   /** Set on the item a new sign-in leaves: the device that signed in. */
   sign_in?: { device_id: string }
   /** A structured question HQ asks (`ask_owner`); such an item never carries `approval`. */
   ask?: AskMeta
+}
+
+export interface RequestMail {
+  kind: 'send' | 'reply' | 'forward' | 'draft'
+  from?: string
+  to: string[]
+  cc: string[]
+  bcc: string[]
+  subject?: string
+  /** The whole message as text. */
+  body: string
+  /** It was formatted (HTML) and `body` is its words. */
+  formatted: boolean
+  /** Files the call names that the mail service holds. */
+  attachments: string[]
+  original?: { id: string; from?: string; subject?: string }
+  quotes_original: boolean
+  adds_signature: boolean
+  send_at?: string
+  also: { label: string; value: string }[]
+}
+
+/** A request laid out to be read (`hq_tools::request_view`). */
+export interface RequestView {
+  does: string
+  /** The connection asking; absent for HQ itself. */
+  who?: string
+  mail?: RequestMail
+  rows?: { label: string; value: string }[]
+  /** Files HQ itself says go with it; one with a path can be opened. */
+  files?: { name: string; path?: string; bytes?: number }[]
+  notes?: string[]
+  /** The asking agent's own reason. */
+  why?: string
 }
 
 /** What a request would run, and whether allowing it loses something (a delete, an overwrite). */
@@ -210,6 +248,8 @@ export interface NotificationActionOpts {
   minutes?: number
   /** Snooze until this time, in epoch seconds. Wins over `minutes`. */
   until?: number
+  /** With a no to a connection's request: why, for it to read. */
+  note?: string
   /** Where the answer came from, when it is not HQ's own card: HQ checks the answer against what that place was offered. */
   from?: Exclude<ReachPlace, 'app'>
 }
@@ -219,7 +259,7 @@ export function executeNotificationAction(
   action: 'approve' | 'allow_task' | 'allow_repo' | 'allow_login_repo' | 'allow_starter' | 'reject' | 'dismiss' | 'done' | 'snooze' | string,
   opts?: NotificationActionOpts
 ): Promise<{ success: boolean; new_state: string; message: string }> {
-  const body = { action, ...(opts?.starter ? { starter: opts.starter } : {}), ...(opts?.minutes ? { minutes: opts.minutes } : {}), ...(opts?.until ? { until: opts.until } : {}), ...(opts?.from ? { from: opts.from } : {}) }
+  const body = { action, ...(opts?.starter ? { starter: opts.starter } : {}), ...(opts?.minutes ? { minutes: opts.minutes } : {}), ...(opts?.until ? { until: opts.until } : {}), ...(opts?.from ? { from: opts.from } : {}), ...(opts?.note ? { note: opts.note } : {}) }
   return hqJson(`/api/notifications/${encodeURIComponent(id)}/action`, 'POST', body)
 }
 
