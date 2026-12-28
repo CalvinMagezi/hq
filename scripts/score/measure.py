@@ -41,8 +41,7 @@ ABILITIES = {
 GATEWAYS = {"hq", "hq_call", "hq_write", "hq_read"}
 NUDGE = re.compile(
     r"^\s*(go ahead|go on|proceed|continue|keep going|approved|try again|please (try|finish)|"
-    r"(are|were) you (able|done)|did you|check(ing)? (in|on)|so what|where do we stand|"
-    r"seems you|so where)",
+    r"any (update|progress)|status\b|are you done)",
     re.I,
 )
 OFFER = re.compile(

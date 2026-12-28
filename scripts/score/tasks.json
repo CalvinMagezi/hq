@@ -34,13 +34,13 @@
     {
       "id": "call-follow-ups",
       "kind": "meeting",
-      "ask": "Summarise the call with the seed supplier, tell me what is still open, and remind me next Monday at 9 to send the sample.",
+      "ask": "From the notes of the talk with the seed supplier, what do we still owe each other? Set me a reminder for Thursday at 4 in the afternoon to post the soil sample.",
       "vault": {
         "Notebooks/Meetings/seed-supplier-call.md": "# Call with the seed supplier\n\nThem: we can hold the price until the 15th.\nUs: we will send a soil sample next week.\nThem: we still owe you the germination certificate.\nUs: fine, and who pays transport?\nThem: not decided, let's talk again.\n"
       },
       "expect": ["reminders"],
       "finished": [
-        { "check": "reminder", "weekday": "Monday", "hour": 9 },
+        { "check": "reminder", "weekday": "Thursday", "hour": 16 },
         { "check": "mentions", "all": ["certificate", "transport"] }
       ]
     },
@@ -145,9 +145,9 @@
       "finished": [{ "check": "file", "glob": "**/*.md", "contains": ["http", "aflatoxin"] }]
     },
     {
-      "id": "catch-me-up",
+      "id": "chicken-house-status",
       "kind": "status",
-      "ask": "Catch me up on the chicken house.",
+      "ask": "How is the chicken house coming along?",
       "vault": {
         "Notebooks/Projects/chicken-house/plan.md": "# Chicken house\n\nBudget 900,000. Walls done. Roof waiting for iron sheets.\n",
         "Notebooks/Projects/chicken-house/log.md": "# Log\n\nMonday: supplier says iron sheets arrive next week. 620,000 spent so far.\n"
