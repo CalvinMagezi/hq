@@ -1,4 +1,4 @@
-//! Tests of one app by several agents (`sql/292_app_tests.sql`). Only `hq_tools::app_test` writes
+//! Tests of one app by several agents (`sql/293_app_tests.sql`). Only `hq_tools::app_test` writes
 //! here. Every function takes the connection, so the caller decides what is one step: handing out
 //! work reads and claims under the same lock.
 
