@@ -83,6 +83,12 @@ class QuietInboxTest {
         assertEquals(listOf("u3"), folded[1].ids)
     }
 
+    @Test fun aMinuteIsMeasuredFromTheRowsFirstUpdate() {
+        fun update(id: String, second: Int) = InboxWords.card(item(id, 3, title = "Helper finished", body = "Done.", kind = "fyi").copy(createdAt = "2026-01-05T10:%02d:%02dZ".format(second / 60, second % 60)))
+        val folded = foldUpdates(listOf(update("a", 0), update("b", 50), update("c", 100), update("d", 110)))
+        assertEquals(listOf(listOf("a", "b"), listOf("c", "d")), folded.map { it.ids })
+    }
+
     @Test fun theFleetDigestIsOneUpdateRow() {
         val digestItem = item("dg", 5, title = "7 helpers finished today", body = "5 ready to check, 2 stopped\nclaude in hq-oss", source = "fleet-digest", kind = "fyi").copy(actions = emptyList())
         val digest = InboxWords.card(digestItem)
