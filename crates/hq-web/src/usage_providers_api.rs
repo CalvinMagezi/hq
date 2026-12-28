@@ -10,7 +10,7 @@ use axum::{Json, extract::State, response::IntoResponse};
 use chrono::{DateTime, Utc};
 use futures::future::join_all;
 use hq_core::config::{BackendEntry, BackendKind, HqConfig};
-use hq_db::usage_ledger::{LedgerWindows, ledger_windows};
+use hq_db::usage_ledger::{GroupBy, LedgerWindows, UsageRow, grouped_usage, ledger_windows};
 use hq_llm::backend_chain::{ConfigCredentials, resolve_credential};
 use hq_llm::provider::LlmError;
 use hq_llm::provider_usage::{
@@ -30,6 +30,9 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 const DEFAULT_OPENROUTER_BASE: &str = "https://openrouter.ai/api/v1";
 const DEFAULT_ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
 const DEFAULT_OPENCODE_GO_BASE: &str = "https://opencode.ai/inference/go/openai/v1";
+/// The span the per-model token totals cover, and the most models they name.
+const MODEL_TOTALS_SECS: i64 = 30 * 24 * 60 * 60;
+const MODEL_TOTALS_MAX: usize = 12;
 
 type Fetched = Result<ProviderReading, Failure>;
 
@@ -272,6 +275,38 @@ fn anthropic_api_entry(config: &HqConfig, env_key: Option<&str>) -> Option<Backe
     .ok()
 }
 
+/// What one model used. `input_tokens` includes what was served from the provider's cache.
+#[derive(Debug, Serialize, PartialEq)]
+struct ModelTotal {
+    model: String,
+    calls: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    cache_read_tokens: i64,
+}
+
+/// The models that used the most tokens, most first. Placeholder names (`<synthetic>`) and the
+/// on-device embedding model are not models the owner chose, so they are left out.
+fn model_totals(rows: Vec<UsageRow>) -> Vec<ModelTotal> {
+    let mut totals: Vec<ModelTotal> = rows
+        .into_iter()
+        .filter(|r| r.input_tokens + r.output_tokens > 0)
+        .filter(|r| !(r.key.is_empty() || r.key.starts_with('<') || r.key.starts_with("model2vec")))
+        .map(|r| ModelTotal {
+            model: r.key,
+            calls: r.calls,
+            input_tokens: r.input_tokens,
+            output_tokens: r.output_tokens,
+            cache_read_tokens: r.cache_read_tokens,
+        })
+        .collect();
+    totals.sort_by(|a, b| {
+        (b.input_tokens + b.output_tokens).cmp(&(a.input_tokens + a.output_tokens))
+    });
+    totals.truncate(MODEL_TOTALS_MAX);
+    totals
+}
+
 pub(crate) async fn usage_providers_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -298,7 +333,15 @@ pub(crate) async fn usage_providers_handler(
         pending.push(row_for(entry, &config, &creds, ledger, now));
     }
     let rows = join_all(pending).await;
-    Ok(Json(json!({ "generated_at": now, "backends": rows })))
+    let since = now.timestamp() - MODEL_TOTALS_SECS;
+    let models = state
+        .db
+        .with_conn(|conn| grouped_usage(conn, since, GroupBy::Model))
+        .map(model_totals)
+        .unwrap_or_default();
+    Ok(Json(
+        json!({ "generated_at": now, "backends": rows, "models": models }),
+    ))
 }
 
 #[cfg(test)]
@@ -317,6 +360,26 @@ mod tests {
             today,
             ..LedgerWindows::default()
         }
+    }
+
+    #[test]
+    fn model_totals_name_the_heaviest_first_and_skip_what_no_one_chose() {
+        let used = |key: &str, input, output| UsageRow {
+            key: key.into(),
+            calls: 1,
+            input_tokens: input,
+            output_tokens: output,
+            ..UsageRow::default()
+        };
+        let totals = model_totals(vec![
+            used("small-model", 10, 1),
+            used("big-model", 1_000, 50),
+            used("<synthetic>", 900, 9),
+            used("model2vec/embedder", 5_000, 0),
+            used("never-answered", 0, 0),
+        ]);
+        let names: Vec<&str> = totals.iter().map(|t| t.model.as_str()).collect();
+        assert_eq!(names, ["big-model", "small-model"]);
     }
 
     #[test]

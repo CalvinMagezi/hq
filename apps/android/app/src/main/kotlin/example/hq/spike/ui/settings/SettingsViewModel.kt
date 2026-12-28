@@ -754,8 +754,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(modelSheet = null, line = done) }
                 refreshNow()
             } catch (e: HqUnavailable) {
-                val failed = if (sheet.background) words().s(R.string.settings_background_failed) else words().s(R.string.settings_model_failed, name)
-                _state.update { it.copy(modelSheet = it.modelSheet?.copy(picking = null, error = if (e.status == 404) words().s(R.string.settings_model_old) else failed)) }
+                _state.update { it.copy(modelSheet = it.modelSheet?.copy(picking = null, error = ModelWords.failure(words(), sheet.background, name, e.status, e.serverMessage))) }
             }
         }
     }

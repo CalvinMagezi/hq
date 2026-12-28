@@ -44,6 +44,7 @@ object UsageWords {
     const val COPILOT = "GitHub Copilot"
     private const val THOUSAND = 1_000.0
     private const val MILLION = 1_000_000.0
+    private const val BILLION = 1_000_000_000.0
     private const val TRIM_ABOVE = 100.0
     private const val SMALL_USD = 10.0
     private const val CENT = 0.01
@@ -141,10 +142,11 @@ object UsageWords {
 
     // ---------------------------------------------------------------- numbers
 
-    /** 12940 as "12.9k", 950 as "950", 1250000 as "1.3M". */
+    /** 12940 as "12.9k", 950 as "950", 1250000 as "1.3M", 8400000000 as "8.4B". */
     fun compact(n: Double): String {
         val a = abs(n)
         return when {
+            a >= BILLION -> trim(n / BILLION) + "B"
             a >= MILLION -> trim(n / MILLION) + "M"
             a >= THOUSAND -> trim(n / THOUSAND) + "k"
             else -> n.roundToInt().toString()

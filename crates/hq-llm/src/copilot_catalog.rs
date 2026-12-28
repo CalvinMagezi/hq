@@ -8,6 +8,7 @@ use crate::copilot::{
     COPILOT_BASE_URL, COPILOT_INTEGRATION_ID, EDITOR_VERSION, cached_session_token,
     cached_session_token_at,
 };
+use crate::copilot_tiers::{API_VERSION_HEADER, COPILOT_API_VERSION, tiers_of};
 use crate::provider::LlmError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -17,6 +18,16 @@ pub struct ModelLimits {
     pub context_window: Option<u64>,
     pub max_prompt: Option<u64>,
     pub max_output: Option<u64>,
+    /// The prompt limit of the default context size, when the catalog lists sizes. `max_prompt`
+    /// then describes the long one.
+    #[serde(default)]
+    pub default_prompt: Option<u64>,
+    /// The prompt limit of the long context size, only when there is a larger one to choose.
+    #[serde(default)]
+    pub long_prompt: Option<u64>,
+    /// The long size is priced above the default one per input token.
+    #[serde(default)]
+    pub long_costs_more: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -47,7 +58,11 @@ fn text(v: &Value, key: &str) -> Option<String> {
 fn limits_of(entry: &Value) -> ModelLimits {
     let limits = entry.pointer("/capabilities/limits");
     let num = |k: &str| limits.and_then(|l| l.get(k)).and_then(Value::as_u64);
+    let tiers = tiers_of(entry);
     ModelLimits {
+        default_prompt: tiers.default,
+        long_prompt: tiers.long,
+        long_costs_more: tiers.long_costs_more,
         context_window: num("max_context_window_tokens"),
         max_prompt: num("max_prompt_tokens"),
         max_output: num("max_output_tokens"),
@@ -140,6 +155,7 @@ async fn fetch_with_session(
         .header("Authorization", format!("Bearer {}", session.jwt))
         .header("Editor-Version", EDITOR_VERSION)
         .header("Copilot-Integration-Id", COPILOT_INTEGRATION_ID)
+        .header(API_VERSION_HEADER, COPILOT_API_VERSION)
         .send()
         .await
         .map_err(|e| LlmError::Network(format!("Copilot /models request failed: {e}")))?;
