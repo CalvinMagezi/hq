@@ -142,12 +142,24 @@ object Updater {
         if (!sleep(FIRST_CHECK_MS)) return
         while (alive()) {
             if (UpdateLogic.due(prefs(context).getLong(KEY_LAST_CHECK, 0), System.currentTimeMillis())) check(context)
+            retryDownload(context)
             tryAuto(context)
             SecondaryPackage.entries.forEach {
                 try { SecondaryUpdater.forPackage(it).tryAuto(context) } catch (e: RuntimeException) { Log.w(TAG, "auto update stopped: ${e.javaClass.simpleName}") }
             }
             if (!sleep(WATCH_POLL_MS)) return
         }
+    }
+
+    /** An update fetched by itself that gave up on a bad connection is tried again, within the hour. */
+    private fun retryDownload(context: Context) {
+        val m = current ?: return
+        if (flow.value !is UpdateState.Downloading || !autoAllowed(context, m)) return
+        val download = Downloads.get(ITEM_ID)?.takeIf { it.state.value is DlState.ServerFailing } ?: return
+        val env = example.hq.spike.download.AndroidDownloadEnv(context)
+        if (!UpdateLogic.autoDownloadOk(env.net(), env.askAnyNetwork())) return
+        autoDownload = true
+        download.requestByItself()
     }
 
     private fun sleep(ms: Long): Boolean = try { Thread.sleep(ms); true } catch (_: InterruptedException) { false }
@@ -193,7 +205,8 @@ object Updater {
         val before = flow.value
         // An install that has gone quiet ends here, so the row's tap is never a dead end; otherwise the install is left to finish.
         if (before is UpdateState.Installing || before is UpdateState.NeedsConfirm) { recoverInstall(context); return }
-        if (before == UpdateState.Checking || before == UpdateState.Downloading) return
+        // A download that is fetching is left alone. One that stopped (paused, cut off, gave up) must not stop newer versions being seen.
+        if (before == UpdateState.Checking || (before == UpdateState.Downloading && Downloads.get(ITEM_ID)?.active == true)) return
         set(context, UpdateState.Checking)
         try {
             val verdict = fetchVerdict(context)
@@ -285,7 +298,8 @@ object Updater {
     private fun afterDownload(context: Context, m: ChannelManifest) {
         set(context, UpdateState.Downloaded(m))
         if (autoDownload) { autoDownload = false; scheduleAuto(context, 0); return }
-        if (!AppVisibility.visible && !forceStop) { UpdateNotices.downloaded(context, m); return }
+        // With the owner away it says so, and goes on by itself where automatic installs are on.
+        if (!AppVisibility.visible && !forceStop) { UpdateNotices.downloaded(context, m); scheduleAuto(context, 0); return }
         gateThenCommit(context, m)
     }
 
@@ -634,8 +648,8 @@ object Updater {
         val manifestFile = File(staging, UpdateLogic.CHANNEL_FILE)
         val sigFile = File(staging, UpdateLogic.CHANNEL_FILE + ".minisig")
         try {
-            manifestFile.writeBytes(getCapped(context, url))
-            sigFile.writeBytes(getCapped(context, "$url.minisig"))
+            manifestFile.writeBytes(UpdateLogic.retrying { getCapped(context, url) })
+            sigFile.writeBytes(UpdateLogic.retrying { getCapped(context, "$url.minisig") })
             when (checkSignature(context, manifestFile, sigFile)) {
                 true -> Unit
                 false -> throw UpdateException(R.string.upd_c_signature)

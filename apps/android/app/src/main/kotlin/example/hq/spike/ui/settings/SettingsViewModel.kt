@@ -979,7 +979,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun notifFacts(): NotifFacts {
         val nm = ctx().getSystemService(NotificationManager::class.java)
-        val channels = listOf(AlertPoster.NEEDS, AlertPoster.UPDATES, AlertPoster.APP_UPDATES, AlertPoster.DOWNLOADS, AlertPoster.HUB).mapNotNull { nm.getNotificationChannel(it) }
+        val channels = listOf(AlertPoster.NEEDS, AlertPoster.REPLIES, AlertPoster.UPDATES, AlertPoster.APP_UPDATES, AlertPoster.DOWNLOADS, AlertPoster.HUB).mapNotNull { nm.getNotificationChannel(it) }
             .map { ChannelFacts(it.id, it.name.toString(), it.importance, it.sound != null) }
         // Kept for as long as this screen lives, because the page lets the stored note go once it has been shown.
         val note = upgraderShown || AlertPoster.upgraderNote(ctx())

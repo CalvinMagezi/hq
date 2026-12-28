@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::MAX_FAN_IN;
 use super::registry;
+use crate::harness_session::WatchingChat;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::{arg_str, arg_str_list};
 
@@ -84,6 +85,7 @@ impl HqTool for HarnessSessionListTool {
 
 pub struct HarnessSessionStatusTool {
     pub(super) db: Arc<Database>,
+    pub(super) chat: Option<WatchingChat>,
 }
 
 #[async_trait]
@@ -120,12 +122,19 @@ impl HqTool for HarnessSessionStatusTool {
         // only for sessions it may drive.
         crate::harness_session::connector_may_drive(&db, &args, &id)?;
         let caller = crate::harness_session::caller_session(&args).map(str::to_string);
+        let chat = self.chat.clone();
         tokio::task::spawn_blocking(move || {
             // A launched agent may look at itself, its parent and its children.
             db.with_conn(|c| {
                 crate::session_policy::check_session_access(c, caller.as_deref(), &id)
             })?;
-            crate::harness_session::status(&db, &id)
+            let mut view = crate::harness_session::status(&db, &id)?;
+            if view["agent_status"] == "working"
+                && crate::harness_session::wakes_chat(&db, chat.as_ref(), &id)
+            {
+                view["next"] = json!(crate::harness_session::WILL_WAKE);
+            }
+            Ok(view)
         })
         .await?
     }
@@ -230,6 +239,7 @@ impl HqTool for HarnessSessionPendingTool {
 
 pub struct HarnessSessionWaitTool {
     pub(super) db: Arc<Database>,
+    pub(super) chat: Option<WatchingChat>,
 }
 
 #[async_trait]
@@ -238,7 +248,7 @@ impl HqTool for HarnessSessionWaitTool {
         "harness_session_wait"
     }
     fn description(&self) -> &str {
-        "Block until a harness session settles: idle or done (ready for input, usually finished a turn) or blocked (waiting on a dialog). Returns settled=false if the timeout passes first. Use after harness_session_send instead of polling logs. Pass `session_ids` (up to 10) instead of `session_id` to wait for several at once against one deadline: the reply has one report per session, each with its own turn result, and settled is true only when every one settled."
+        "Block until a harness session settles: idle or done (ready for input, usually finished a turn) or blocked (waiting on a dialog). Returns settled=false if the timeout passes first. Use after harness_session_send instead of polling logs. In a chat that drives the helper, do not wait: HQ wakes the chat when it finishes or gets stuck. Pass `session_ids` (up to 10) instead of `session_id` to wait for several at once against one deadline: the reply has one report per session, each with its own turn result, and settled is true only when every one settled."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -302,11 +312,18 @@ impl HqTool for HarnessSessionWaitTool {
             .await?;
         }
         crate::harness_session::connector_may_drive(&db, &args, &id)?;
+        let chat = self.chat.clone();
         tokio::task::spawn_blocking(move || {
             db.with_conn(|c| {
                 crate::session_policy::check_session_access(c, caller.as_deref(), &id)
             })?;
-            crate::harness_session::wait(&db, &id, &until, timeout)
+            let mut report = crate::harness_session::wait(&db, &id, &until, timeout)?;
+            if report["settled"] == false
+                && crate::harness_session::wakes_chat(&db, chat.as_ref(), &id)
+            {
+                report["note"] = json!(crate::harness_session::WILL_WAKE);
+            }
+            Ok(report)
         })
         .await?
     }
