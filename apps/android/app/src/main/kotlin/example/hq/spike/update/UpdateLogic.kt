@@ -379,6 +379,17 @@ object UpdateLogic {
         else -> null
     }
 
+    /** The waits between tries at fetching the small manifest, so one dropped connection is not a failed check. */
+    private val CHECK_RETRY_MS = longArrayOf(1_500, 4_000)
+
+    /** Runs [ask], again after a short wait when the connection failed. The last failure is the caller's. */
+    fun <T> retrying(sleep: (Long) -> Unit = Thread::sleep, ask: () -> T): T {
+        for (wait in CHECK_RETRY_MS) {
+            try { return ask() } catch (_: java.io.IOException) { sleep(wait) }
+        }
+        return ask()
+    }
+
     /** True when [CHECK_EVERY_MS] has passed since the last check, or the clock moved back past it. */
     fun due(lastCheckMs: Long, nowMs: Long): Boolean = lastCheckMs <= 0 || nowMs < lastCheckMs || nowMs - lastCheckMs >= CHECK_EVERY_MS
 
