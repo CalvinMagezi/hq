@@ -208,6 +208,25 @@ fn a_failing_or_timed_out_command_is_reported_as_not_ok() {
 }
 
 #[test]
+fn a_run_that_was_the_wrong_way_there_names_the_next_one() {
+    let (_d, host) = host_replying(
+        r#"{"program":"/usr/bin/adb","exit_code":1,"stdout":"","stderr":"adb: no devices/emulators found","duration_ms":10}"#,
+    );
+    let out = run(&host, &call(), false).unwrap();
+    assert!(
+        out["next"].as_str().unwrap().contains("device_state"),
+        "{out}"
+    );
+
+    // A run that worked names nothing, whatever it printed.
+    let (_d, host) = host_replying(
+        r#"{"program":"/bin/cat","exit_code":0,"stdout":"error: not a tty","stderr":"","duration_ms":10}"#,
+    );
+    let out = run(&host, &call(), false).unwrap();
+    assert!(out.get("next").is_none(), "{out}");
+}
+
+#[test]
 fn a_host_too_old_to_know_the_call_says_how_to_update_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scripted-host");
