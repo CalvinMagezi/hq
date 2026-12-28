@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod desk_terminals;
 mod private_link;
 mod reply;
 mod start_params;
@@ -1353,6 +1354,19 @@ impl HostBackend for NativeBackend {
     fn terminal_open(&self, name: &str, cwd: Option<&str>) -> Result<String, AgentHostError> {
         let v = self.call("host.terminal_open", json!({ "name": name, "cwd": cwd }))?;
         Ok(v["cwd"].as_str().unwrap_or_default().to_string())
+    }
+
+    fn paste_enter(&self, target: &str, text: &str) -> Result<(), AgentHostError> {
+        self.paste_then_enter(target, text)
+    }
+
+    fn desk_open(
+        &self,
+        name: &str,
+        cwd: Option<&str>,
+        check: bool,
+    ) -> Result<String, AgentHostError> {
+        self.open_desk_terminal(name, cwd, check)
     }
 
     fn credential(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {

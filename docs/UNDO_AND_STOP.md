@@ -42,6 +42,7 @@ terminal). One press, and HQ:
   helpers, every sandbox grant and every standing rule;
 - declines every request still waiting for your yes or no;
 - ends every approval to run a helper without its sandbox;
+- ends every agent's access to your desktop app terminals. The terminals stay open: they are yours;
 - closes every terminal it keeps open on a computer, and what was running in it. A computer that is off
   or out of reach keeps its terminal, but HQ can no longer type into it without asking you;
 - stops every running helper. Helpers keep their work and can be resumed;

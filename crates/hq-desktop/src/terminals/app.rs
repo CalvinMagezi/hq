@@ -10,6 +10,7 @@ use super::handover::{self, Gate, Moved};
 use super::layout::{Dir, Layout, LayoutError, Side};
 use super::notice_prefs::{self, Prefs};
 use super::notices::{Notices, Round};
+use super::opened;
 use super::own_host::{self, Ensured, OwnHostError};
 use super::presence_out::PresenceOut;
 use super::session::{SessionError, Sessions, ShellSpec, Sink};
@@ -361,6 +362,7 @@ impl App {
     /// A full look: asks the host and the process list what each pane runs. Takes a moment (the
     /// process list is the slow part), so the window asks for it on a timer, not on every click.
     pub fn view(&self) -> View {
+        self.adopt_opened();
         let (reachable, agents) = self.panes();
         *self.seen.lock().unwrap() = (reachable, agents.clone());
         self.write_presence(reachable, &agents);
@@ -368,6 +370,38 @@ impl App {
         self.refresh_branches();
         *self.seen_at.lock().unwrap() = Instant::now();
         self.compose(reachable, agents)
+    }
+
+    /// Gives a tab to each shell opened for an agent from elsewhere (`opened`). A note stays while
+    /// the host does not answer or the window is full, and goes once its shell is shown or gone.
+    fn adopt_opened(&self) {
+        let notes = opened::notes(&self.desktop_dir);
+        if notes.is_empty() {
+            return;
+        }
+        let status = self.sessions.status();
+        if !status.reachable {
+            return;
+        }
+        let mut layout = self.layout.lock().unwrap();
+        for note in notes {
+            let runs = status
+                .agents
+                .iter()
+                .any(|a| a.name == note.pane && a.need != crate::agents::Need::Exited);
+            if runs {
+                let mut next = layout.clone();
+                if next
+                    .adopt(&note.pane, note.folder, "Opened by an agent")
+                    .is_err()
+                    || store::save(&self.layout_path, &next).is_err()
+                {
+                    continue;
+                }
+                *layout = next;
+            }
+            let _ = std::fs::remove_file(&note.file);
+        }
     }
 
     /// What to tell the person about their agents now. Uses the window's own last look when it is

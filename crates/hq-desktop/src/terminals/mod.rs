@@ -16,6 +16,7 @@ pub mod links;
 pub mod menu;
 pub mod notice_prefs;
 pub mod notices;
+pub mod opened;
 pub mod own_host;
 pub mod presence_out;
 pub mod procs;

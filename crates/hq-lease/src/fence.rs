@@ -22,6 +22,7 @@ pub fn is_fenced_method(method: &str) -> bool {
             | "agent.answer"
             | "host.exec"
             | "host.terminal_open"
+            | "desktop.term_open"
             | "host.file_write"
             | "host.credential_clean"
             | "host.tool_run"

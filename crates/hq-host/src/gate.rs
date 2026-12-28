@@ -84,6 +84,9 @@ const ALLOWED: &[&str] = &[
     "secret.deliver",
     "desktop.look",
     "desktop.term",
+    // A new terminal of the owner's own in the desktop app (`crate::desk_term`): a shell, which this
+    // key can already start.
+    "desktop.term_open",
     "desktop.mod_list",
     "desktop.mod_put",
     "desktop.mod_set",
@@ -312,6 +315,9 @@ mod tests {
             "secret.deliver",
             "desktop.look",
             "desktop.term",
+            // A new terminal of the owner's own in the desktop app (`crate::desk_term`): a shell, which this
+            // key can already start.
+            "desktop.term_open",
             "desktop.mod_list",
             "desktop.mod_put",
             "desktop.mod_set",

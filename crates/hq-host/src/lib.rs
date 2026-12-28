@@ -18,7 +18,7 @@ pub mod space_events;
 mod spawn_params;
 mod turn_record;
 pub use file_facts::{FileFact, FileState, MAX_HASHED_BYTES, MAX_PATHS as MAX_FILE_FACT_PATHS};
-pub use names::{TERMINAL_PREFIX, check_folder_name, is_terminal_name};
+pub use names::{DESK_OPENED_PREFIX, TERMINAL_PREFIX, check_folder_name, is_terminal_name};
 pub use session_mcp::{
     OPENCODE_CONFIG_ENV, SESSION_FILE_ENV, SESSION_MCP_SERVER, SESSION_TOKEN_ENV, SESSION_URL_ENV,
     SessionMcp, codex_flags, endpoint_in, opencode_config, session_mcp, supports_session_mcp,
