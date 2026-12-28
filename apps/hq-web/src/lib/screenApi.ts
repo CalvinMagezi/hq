@@ -61,6 +61,7 @@ export type ScreenModifier = 'cmd' | 'ctrl' | 'alt' | 'shift'
 
 /** What the computer is asked to do. Places are fractions of the picture, 0 to 1. */
 export type ScreenAction =
+  | { type: 'move'; x: number; y: number }
   | { type: 'click'; x: number; y: number; button?: ScreenButton; first?: number; mods?: ScreenModifier[] }
   | { type: 'drag'; x: number; y: number; to_x: number; to_y: number; button?: ScreenButton }
   | { type: 'scroll'; x: number; y: number; dx: number; dy: number }

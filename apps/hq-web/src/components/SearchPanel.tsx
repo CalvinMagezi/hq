@@ -281,6 +281,9 @@ export function SearchPanel({ start, close, showMessage }: Props) {
         case 'go-inbox':
           void navigate({ to: '/inbox' })
           break
+        case 'go-screens':
+          void navigate({ to: '/screen' })
+          break
         case 'go-settings':
           void navigate({ to: '/settings' })
           break
