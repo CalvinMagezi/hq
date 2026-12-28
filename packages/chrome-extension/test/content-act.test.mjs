@@ -567,3 +567,50 @@ test("a button named like a payment is never pressed for a sign-in", () => {
   assert.ok(found.password);
   assert.equal(found.submit, undefined);
 });
+
+test("Enter sends a form only from a one-line field whose page left the key alone", () => {
+  const sends = (tag, prevented, key = "Enter") => {
+    let sent = 0;
+    const field = el(tag, tag === "input" ? { type: "text" } : {});
+    field.form = { requestSubmit: () => (sent += 1), querySelectorAll: () => [] };
+    field.dispatchEvent = (e) => {
+      field.events.push(e.type);
+      return !(prevented && e.type === "keydown");
+    };
+    const { ask } = page([field]);
+    ask("look");
+    const res = ask("act", { step: { kind: "press", ref: "e1", key } });
+    assert.equal(res.ok, true, res.message);
+    return sent;
+  };
+  assert.equal(sends("input", false), 1);
+  assert.equal(sends("input", true), 0, "the page sent it itself");
+  assert.equal(sends("textarea", false), 0, "a new line, not a send");
+  assert.equal(sends("input", false, "Shift+Enter"), 0);
+});
+
+test("a key can be held with others, never for the clipboard, and a send shortcut asks", () => {
+  const box = el("textarea");
+  const seen = [];
+  box.dispatchEvent = (e) => {
+    if (e.type === "keydown") seen.push([e.key, e.code, e.ctrlKey, e.metaKey, e.shiftKey]);
+    return true;
+  };
+  const { ask } = page([box]);
+  ask("look");
+  const press = (key, extra = {}) => ask("act", { step: { kind: "press", ref: "e1", key, ...extra } });
+  assert.equal(press("Meta+k").ok, true);
+  assert.equal(press("Control+Shift+P").ok, true);
+  assert.deepEqual(seen, [
+    ["k", "KeyK", false, true, false],
+    ["P", "KeyP", true, false, true],
+  ]);
+  for (const key of ["Control+v", "Meta+C", "cmd+x", "Shift+Insert"]) {
+    assert.equal(press(key).code, "blocked", key);
+  }
+  for (const key of ["Control+Enter", "Meta+Enter"]) {
+    assert.equal(press(key).code, "approval_required", key);
+    assert.equal(press(key, { sensitive: true }).ok, true, key);
+  }
+  assert.equal(seen.length, 4);
+});

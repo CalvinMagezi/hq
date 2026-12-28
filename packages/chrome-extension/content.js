@@ -504,11 +504,41 @@
     return true;
   }
 
-  function pressKey(target, key) {
-    const init = { key, bubbles: true, cancelable: true, composed: true };
-    target.dispatchEvent(new KeyboardEvent("keydown", init));
-    if (key.length === 1) target.dispatchEvent(new KeyboardEvent("keypress", init));
-    if (key === "Enter" && target.form?.requestSubmit) target.form.requestSubmit();
+  // "Control+K", "Meta+Enter", "Shift+Tab": the key, and what is held down with it.
+  const MODIFIERS = {
+    control: "ctrlKey", ctrl: "ctrlKey", meta: "metaKey", cmd: "metaKey", command: "metaKey",
+    alt: "altKey", option: "altKey", shift: "shiftKey",
+  };
+
+  function parseKey(text) {
+    const parts = String(text).split("+");
+    const held = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+    let at = 0;
+    while (at < parts.length - 1 && Object.hasOwn(MODIFIERS, parts[at].toLowerCase())) {
+      held[MODIFIERS[parts[at++].toLowerCase()]] = true;
+    }
+    return { key: parts.slice(at).join("+"), held };
+  }
+
+  // The clipboard is the owner's: it can hold a password copied a moment ago.
+  function usesClipboard({ key, held }) {
+    const command = held.ctrlKey || held.metaKey;
+    if (command && /^[cvx]$/i.test(key)) return true;
+    return key === "Insert" && (command || held.shiftKey);
+  }
+
+  function pressKey(target, combo) {
+    const { key, held } = parseKey(combo);
+    const code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : /^\d$/.test(key) ? `Digit${key}` : key;
+    const init = { key, code, ...held, bubbles: true, cancelable: true, composed: true };
+    const goesOn = target.dispatchEvent(new KeyboardEvent("keydown", init));
+    const plain = !Object.values(held).some(Boolean);
+    if (key.length === 1 && !held.ctrlKey && !held.metaKey) {
+      target.dispatchEvent(new KeyboardEvent("keypress", init));
+    }
+    // A browser sends a form on Enter only from a one-line field whose page did not take the key.
+    const takesLines = target.tagName === "TEXTAREA" || target.isContentEditable;
+    if (key === "Enter" && plain && goesOn !== false && !takesLines) target.form?.requestSubmit?.();
     target.dispatchEvent(new KeyboardEvent("keyup", init));
   }
 
@@ -651,9 +681,18 @@
       return fail("invalid_params", "a frame has the focus: give `press` the ref of a control inside it");
     }
     if (!el && !scroll) return fail("invalid_params", `${step.kind} needs a ref`);
-    const types = step.kind === "fill" || (keyboard && String(step.key || "").length === 1);
+    const combo = keyboard ? parseKey(step.key || "") : null;
+    if (combo && usesClipboard(combo)) {
+      return fail("blocked", "HQ does not copy or paste: use `fill` with the text");
+    }
+    const command = combo && (combo.held.ctrlKey || combo.held.metaKey);
+    const types = step.kind === "fill" || (keyboard && combo.key.length === 1 && !command);
     if (types && literalRefusal(el)) return fail("literal_refused", literalRefusal(el));
-    const risk = sensitiveReason(el) || (keyboard && step.key === "Enter" ? submitRisk(el) : null);
+    let risk = sensitiveReason(el);
+    if (!risk && combo?.key === "Enter") {
+      // In a chat or a mail box this sends, with no button to read the name of.
+      risk = command ? "a shortcut that sends what is written" : submitRisk(el);
+    }
     if (risk && step.sensitive !== true) {
       return fail("approval_required", `${risk} needs the owner's approval: repeat the step with sensitive: true`);
     }

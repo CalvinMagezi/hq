@@ -32,6 +32,10 @@ struct Fake {
     windows: Vec<crate::private::Window>,
     /// The table of words reading a picture of it gives, where it reads pictures.
     reads: Option<String>,
+    /// The app it says it read.
+    app: Option<&'static str>,
+    /// What the next reads find, before `elements` is there; an empty entry fails the read.
+    coming: Vec<Option<Vec<Element>>>,
 }
 
 /// A lock that says what it is told to, one answer per question; the last one stays.
@@ -130,7 +134,16 @@ impl Screen for Fake {
         if self.reads.is_some() {
             return Err(("unsupported", "no names here".into()));
         }
+        if !self.coming.is_empty() {
+            return self
+                .coming
+                .remove(0)
+                .ok_or(("screen_failed", "no app is in front".into()));
+        }
         Ok(self.elements.clone())
+    }
+    fn front_app(&self) -> Option<&str> {
+        self.app
     }
     fn read_picture(&mut self, _: &RgbImage) -> Option<Result<(String, u32), Fail>> {
         self.reads.clone().map(|tsv| Ok((tsv, 1)))
@@ -913,6 +926,142 @@ fn a_name_that_is_shared_missing_or_on_another_display_presses_nothing() {
     why(&mut fake, json!({"type": "press", "name": "Elsewhere"}));
     why(&mut fake, json!({"type": "press", "name": " "}));
     assert!(fake.log.is_empty(), "{:?}", fake.log);
+}
+
+#[test]
+fn a_shared_name_means_the_control_and_nth_counts_as_the_list_numbers_it() {
+    let mut fake = Fake {
+        elements: vec![
+            thing("text", "Save", 300, 100),
+            thing("text", "Save", 300, 150),
+            thing("button", "Save", 500, 300),
+            thing("button", "Save", 500, 400),
+            thing("text", "Sign in", 300, 500),
+            thing("button", "Sign in", 500, 500),
+        ],
+        native: true,
+        ..Fake::default()
+    };
+    act(
+        &mut fake,
+        json!([{"type": "press", "name": "Sign in"}, {"type": "press", "name": "Save", "role": "button", "nth": 2}]),
+    )
+    .unwrap();
+    assert_eq!(fake.log, ["press 5", "press 3"]);
+    // Both texts and buttons are numbered: without a role, a press means the buttons.
+    fake.log.clear();
+    act(
+        &mut fake,
+        json!([{"type": "press", "name": "Save", "nth": 2}]),
+    )
+    .unwrap();
+    assert_eq!(fake.log, ["press 3"]);
+    // Only the buttons are numbered.
+    fake.elements.remove(1);
+    fake.log.clear();
+    act(
+        &mut fake,
+        json!([{"type": "press", "name": "Save", "nth": 1}]),
+    )
+    .unwrap();
+    assert_eq!(fake.log, ["press 1"]);
+}
+
+#[test]
+fn a_name_is_matched_as_a_keyboard_types_it_but_still_whole() {
+    let mut fake = Fake {
+        elements: vec![
+            thing("button", "Don’t\u{200e} Allow", 500, 100),
+            thing("menu", "Open…", 500, 200),
+            thing("menu", "Open Recent", 500, 300),
+        ],
+        native: true,
+        ..Fake::default()
+    };
+    act(
+        &mut fake,
+        json!([{"type": "press", "name": "don't allow"}, {"type": "press", "name": "Open..."}]),
+    )
+    .unwrap();
+    assert_eq!(fake.log, ["press 0", "press 1"]);
+    // A short name ending in dots is a whole name, not the start of one.
+    fake.elements.remove(1);
+    fake.log.clear();
+    let why = act(&mut fake, json!([{"type": "press", "name": "Open…"}]))
+        .unwrap_err()
+        .1;
+    assert!(why.contains("nothing on the screen is called"), "{why}");
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+}
+
+#[test]
+fn a_miss_says_what_is_close_in_another_role_or_on_another_display() {
+    let mut fake = Fake {
+        elements: page(),
+        ..Fake::default()
+    };
+    let why = |fake: &mut Fake, step: Value| act(fake, json!([step])).unwrap_err().1;
+    let near = why(&mut fake, json!({"type": "press", "name": "Author"}));
+    assert!(near.contains("Close to it: \"Authorize\"."), "{near}");
+    let role = why(
+        &mut fake,
+        json!({"type": "press", "name": "Sign in", "role": "button"}),
+    );
+    assert!(role.contains("it is there as text"), "{role}");
+    let away = why(&mut fake, json!({"type": "press", "name": "Elsewhere"}));
+    assert!(away.contains("pass display 0"), "{away}");
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+}
+
+#[test]
+fn a_step_by_name_waits_a_moment_for_what_it_names() {
+    let button = thing("button", "Continue", 500, 300);
+    let grey = Element {
+        disabled: true,
+        ..button.clone()
+    };
+    // Not there, then unreadable for a moment, then greyed out, then ready.
+    let mut fake = Fake {
+        coming: vec![Some(Vec::new()), None, Some(vec![grey.clone()])],
+        elements: vec![button],
+        native: true,
+        ..Fake::default()
+    };
+    act(&mut fake, json!([{"type": "press", "name": "Continue"}])).unwrap();
+    assert_eq!(fake.log, ["press 0"]);
+    // What stays greyed out is still refused.
+    let mut fake = Fake {
+        elements: vec![grey],
+        native: true,
+        ..Fake::default()
+    };
+    let why = act(&mut fake, json!([{"type": "press", "name": "Continue"}]))
+        .unwrap_err()
+        .1;
+    assert!(why.contains("greyed out"), "{why}");
+}
+
+#[test]
+fn a_read_names_its_app_and_says_when_the_window_is_on_another_display() {
+    let mut fake = Fake {
+        elements: vec![
+            thing("menu", "Apple", 101, 0),
+            thing("button", "One", 0, 0),
+            thing("button", "Two", 0, 50),
+        ],
+        app: Some("Safari"),
+        ..Fake::default()
+    };
+    let out = run::call(&mut fake, "screen.ui", &json!({})).unwrap();
+    assert_eq!(out["app"], "Safari");
+    assert_eq!(out["elsewhere"], 0);
+    let there = run::call(&mut fake, "screen.ui", &json!({"display": 0})).unwrap();
+    assert!(there.get("elsewhere").is_none(), "{there}");
+    // A password app read by mistake is still kept from HQ.
+    fake.app = Some("1Password");
+    let why = run::call(&mut fake, "screen.ui", &json!({})).unwrap_err();
+    assert_eq!(why.0, "private_app");
+    assert!(run::call(&mut fake, "screen.ui", &json!({"owner": true})).is_ok());
 }
 
 #[test]

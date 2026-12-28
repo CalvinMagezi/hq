@@ -199,7 +199,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       {message.content && (
         isUser
           ? <p className="hq-msg-text"><Linked text={message.content} /></p>
-          : <MarkdownViewer content={message.content} bare onOpenFile={(path) => onOpenMade?.({ title: path.split('/').pop() ?? path, path })} />
+          : <MarkdownViewer content={message.content} bare live={live} onOpenFile={(path) => onOpenMade?.({ title: path.split('/').pop() ?? path, path })} />
       )}
       {!isUser && !live && steps.length > 0 && <ToolCallBlock steps={steps} credits={message.stepCredits} onOpenUsed={usedOpen} />}
       {!isUser && !live && deliverablesFirst(message.files ?? []).map((f) => (

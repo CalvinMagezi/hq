@@ -867,7 +867,7 @@ dependencies = [
 [[package]]
 name = "boa_ast"
 version = "0.22.0"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "bitflags 2.13.2",
  "boa_interner",
@@ -882,8 +882,7 @@ dependencies = [
 [[package]]
 name = "boa_engine"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d6aaf7fdc4299df68adb67e1a5440a51d34630a1f5271b9698fd74bc97b60d9"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -2530,8 +2529,8 @@ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
 
 [[package]]
 name = "ekyuma-act"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
@@ -2547,8 +2546,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-connect"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "ekyuma-net",
  "encoding_rs",
@@ -2561,8 +2560,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-core"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "serde",
  "serde_json",
@@ -2570,8 +2569,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-dom"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
@@ -2583,16 +2582,16 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-fixtures"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "ekyuma-connect",
 ]
 
 [[package]]
 name = "ekyuma-fork"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "nix 0.31.3",
  "rustix 1.1.6",
@@ -2600,8 +2599,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-net"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "ekyuma-core",
  "url",
@@ -2609,8 +2608,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-render"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2632,8 +2631,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-script"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "boa_engine",
  "ekyuma-dom",
@@ -2643,8 +2642,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-snapshot"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "ekyuma-core",
  "ekyuma-dom",
@@ -2654,8 +2653,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-tool"
-version = "0.1.13"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.13#7989a13ad4d3a3e884ac9cc4b10cb744ae9be720"
+version = "0.1.14"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
 dependencies = [
  "base64 0.22.1",
  "ekyuma-act",

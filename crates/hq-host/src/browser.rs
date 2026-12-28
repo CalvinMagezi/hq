@@ -91,7 +91,11 @@ fn start_at(socket: PathBuf, every: Duration) -> Result<(), ChromeBridgeError> {
 fn bind(socket: &Path) -> Result<(), ChromeBridgeError> {
     let mut slot = BRIDGE.lock().expect("bridge lock poisoned");
     if slot.is_none() && WANTED.load(Ordering::SeqCst) {
-        *slot = Some(Arc::new(ProbeServer::bind(socket.to_path_buf())?));
+        let server = ProbeServer::bind(socket.to_path_buf())?;
+        if let Some(home) = std::env::var_os("HOME") {
+            server.set_chrome_data(crate::chrome_profiles::chrome_data_dir(Path::new(&home)));
+        }
+        *slot = Some(Arc::new(server));
     }
     Ok(())
 }
@@ -430,9 +434,81 @@ fn session_fail(why: Refusal) -> Fail {
     }
 }
 
+/// The profile a call is for: the one it names, else the only one connected, else the one that
+/// has the tab it names (tab ids are unique within one Chrome).
 fn profile_of(server: &ProbeServer, params: &Value) -> Result<String, Fail> {
-    let named = params.get("profile").and_then(Value::as_str);
-    server.resolve_profile(named).map_err(|e| bridge_fail(&e))
+    let named = params
+        .get("profile")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty());
+    if named.is_none()
+        && let Some(tab) = params.get("tab_id").and_then(Value::as_i64)
+        && let Some(holder) = holder_of_tab(server, tab)
+    {
+        return Ok(holder);
+    }
+    server.resolve_profile(named).map_err(|e| match e {
+        ChromeBridgeError::ChromeNotRunning => not_connected(server),
+        other => bridge_fail(&other),
+    })
+}
+
+/// The one connected profile that has tab `tab`, when there are several to choose from.
+fn holder_of_tab(server: &ProbeServer, tab: i64) -> Option<String> {
+    let connected = server.profiles();
+    if connected.len() < 2 {
+        return None;
+    }
+    let mut holding = connected.into_iter().filter(|p| {
+        tabs_of(server, &p.profile_id).is_some_and(|r| {
+            r["tabs"]
+                .as_array()
+                .is_some_and(|tabs| tabs.iter().any(|t| t["id"].as_i64() == Some(tab)))
+        })
+    });
+    let found = holding.next()?;
+    holding.next().is_none().then_some(found.profile_id)
+}
+
+/// What a profile says its tabs are now.
+fn tabs_of(server: &ProbeServer, profile: &str) -> Option<Value> {
+    server
+        .send_command(Some(profile), "tabs", &json!({}), COUNT_TIMEOUT)
+        .ok()
+        .and_then(|reply| unwrap_reply(&reply).ok())
+}
+
+/// `tabs` with several profiles and none named: every profile's tabs, each marked with its own.
+/// One from each in turn, so a cut list still shows every profile.
+fn all_tabs(server: &ProbeServer) -> Value {
+    let mut lists = Vec::new();
+    let mut profiles = Vec::new();
+    let mut total = 0;
+    for p in server.profiles() {
+        let Some(reply) = tabs_of(server, &p.profile_id) else {
+            profiles.push(json!({ "profile": p.profile_id, "label": p.name(), "answered": false }));
+            continue;
+        };
+        let mut tabs = reply["tabs"].as_array().cloned().unwrap_or_default();
+        tabs.sort_by_key(|t| t["active"] != json!(true));
+        for tab in &mut tabs {
+            tab["profile"] = json!(p.name());
+            tab["profile_id"] = json!(p.profile_id);
+        }
+        let count = reply["tab_count"].as_u64().unwrap_or(tabs.len() as u64);
+        total += count;
+        profiles.push(json!({ "profile": p.profile_id, "label": p.name(), "tab_count": count }));
+        lists.push(tabs.into_iter());
+    }
+    let mut tabs = Vec::new();
+    loop {
+        let round: Vec<Value> = lists.iter_mut().filter_map(Iterator::next).collect();
+        if round.is_empty() {
+            break;
+        }
+        tabs.extend(round);
+    }
+    json!({ "tabs": tabs, "tab_count": total, "profiles": profiles })
 }
 
 /// The tab and the origin an act is for: the `browser` tool resolves them from the owner's tab
@@ -801,9 +877,16 @@ fn run(
         return act(server, op, params, open);
     }
     let sent = extension_params(op, params)?;
-    let profile = params.get("profile").and_then(Value::as_str);
+    let named = params
+        .get("profile")
+        .and_then(Value::as_str)
+        .is_some_and(|n| !n.is_empty());
+    if op == "tabs" && !named && server.profiles().len() > 1 {
+        return Ok(all_tabs(server));
+    }
+    let profile = profile_of(server, params)?;
     let reply = server
-        .send_command(profile, op, &sent, timeout_for(op))
+        .send_command(Some(&profile), op, &sent, timeout_for(op))
         .map_err(|e| match e {
             ChromeBridgeError::ChromeNotRunning => not_connected(server),
             other => bridge_fail(&other),
@@ -961,7 +1044,9 @@ fn dispatch(
                 .map(|p| {
                     json!({
                         "profile": p.profile_id,
-                        "label": p.profile_label,
+                        "label": p.name(),
+                        "chrome_profile": p.chrome_name,
+                        "chrome_dir": p.chrome_dir,
                         "tab_count": live_tab_count(server, p),
                         "extension_version": p.version,
                         "last_seen_ms": p.last_seen_ms,

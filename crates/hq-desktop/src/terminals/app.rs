@@ -754,7 +754,13 @@ fn apply(layout: &mut Layout, action: Action, home: &Path) -> Result<Vec<String>
     Ok(match action {
         Action::NewSpace { folder } => {
             let folder = resolve_folder(&folder, home)?;
-            layout.new_space(folder, None, None)?;
+            // A folder that already is a floor is shown, not opened a second time: two floors of
+            // one folder read the same everywhere. More terminals in it are tabs and splits.
+            let open = layout.spaces.iter().find(|s| s.folder == folder);
+            match open.map(|s| s.id.clone()) {
+                Some(space) => layout.show_space(&space)?,
+                None => drop(layout.new_space(folder, None, None)?),
+            }
             vec![]
         }
         Action::NewTab {
@@ -1012,6 +1018,23 @@ mod tests {
         let closed = apply(&mut layout, Action::CloseTab { tab }, home.path()).unwrap();
         assert_eq!(closed, [pane]);
         assert_eq!(layout.spaces[0].tabs.len(), 1);
+    }
+
+    #[test]
+    fn a_folder_that_is_already_a_floor_is_shown_instead() {
+        let home = tempfile::tempdir().unwrap();
+        let (work, other) = (folder(home.path(), "work"), folder(home.path(), "other"));
+        let mut layout = Layout::default();
+        let open = |layout: &mut Layout, typed: String| {
+            apply(layout, Action::NewSpace { folder: typed }, home.path()).unwrap();
+        };
+        open(&mut layout, work.display().to_string());
+        open(&mut layout, other.display().to_string());
+        let first = layout.spaces[0].id.clone();
+        // Typed another way, it is still the same folder.
+        open(&mut layout, "~/work/".to_string());
+        assert_eq!(layout.spaces.len(), 2);
+        assert_eq!(layout.active.as_deref(), Some(first.as_str()));
     }
 
     #[test]
