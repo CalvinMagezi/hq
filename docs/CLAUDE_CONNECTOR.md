@@ -223,7 +223,7 @@ connection has three tools for its own requests, and no other connection's:
 
 | Tool | Does |
 |---|---|
-| `approval_status` | Says where each request stands: waiting, approved and not yet run, done, failed, declined, lapsed, withdrawn or set aside. Looking never raises a new card. |
+| `approval_status` | Says where each request stands: waiting, approved and not yet run, done, failed, declined, lapsed, withdrawn or set aside. Looking never raises a new card. With `wait_seconds` (up to 120) it holds until you answer, so you need not tell the app that you did. |
 | `approval_run` | Runs an approved call by its id, so nothing has to be typed again. It goes through the same checks as the call sent again: your yes is for that exact tool and those exact arguments, and is used once. |
 | `approval_withdraw` | Takes back a request that still waits. It cannot answer one or undo your answer. Cards taken back in the last ten minutes still count toward the limit of five waiting, so asking and withdrawing in a loop cannot keep buzzing you. |
 

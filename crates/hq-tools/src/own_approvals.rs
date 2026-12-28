@@ -8,6 +8,7 @@
 //! gate as a call sent again.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
@@ -27,6 +28,10 @@ pub const TOOLS: [&str; 3] = [STATUS_TOOL, WITHDRAW_TOOL, RUN_TOOL];
 const LIST_LIMIT: usize = 15;
 /// Characters of the arguments a list shows; one request by id shows all of them.
 const PREVIEW_CHARS: usize = 160;
+/// The longest a look may hold for an answer.
+const MAX_WAIT_SECS: u64 = 120;
+/// How often a held look reads the request again.
+const ANSWER_POLL: Duration = Duration::from_millis(500);
 const GRANT_ACTOR_PREFIX: &str = "grant:";
 const NOT_A_CONNECTION: &str = "Only a connected app has approval requests of its own, and this \
                                 call did not come from one.";
@@ -64,7 +69,8 @@ fn grant_of(args: &Value) -> Result<&str> {
 pub fn next_step(state: State, id: &str) -> String {
     match state {
         State::Waiting => format!(
-            "Nothing has run. Do not send the call again; look here later. To take it back: \
+            "Nothing has run. Do not send the call again. To wait for the answer, call \
+             {STATUS_TOOL} with id {id} and wait_seconds up to {MAX_WAIT_SECS}. To take it back: \
              {WITHDRAW_TOOL} with id {id}."
         ),
         State::Approved => format!(
@@ -147,6 +153,42 @@ impl ApprovalStatusTool {
     pub fn new(db: Arc<Database>) -> Self {
         Self { db }
     }
+
+    /// How many of the connection's requests still wait, or whether the one named does.
+    fn waiting(&self, grant: &str, id: Option<&str>) -> Result<usize> {
+        Ok(match id {
+            Some(id) => usize::from(
+                requests::get(&self.db, grant, id)?.is_some_and(|r| r.state == State::Waiting),
+            ),
+            None => requests::list(&self.db, grant, LIST_LIMIT)?
+                .iter()
+                .filter(|r| r.state == State::Waiting)
+                .count(),
+        })
+    }
+
+    /// Returns when the owner has answered one of what waits, or `wait` has passed. It only reads.
+    /// Not at all while they are away: nothing will be answered until they are back.
+    async fn hold(&self, grant: &str, id: Option<&str>, wait: Duration) -> Result<()> {
+        if wait.is_zero() || away_line(&self.db).is_some() {
+            return Ok(());
+        }
+        let until = tokio::time::Instant::now() + wait;
+        let before = self.waiting(grant, id)?;
+        while before > 0
+            && tokio::time::Instant::now() < until
+            && self.waiting(grant, id)? >= before
+        {
+            tokio::time::sleep(ANSWER_POLL).await;
+        }
+        Ok(())
+    }
+}
+
+/// How long a look holds for an answer.
+fn wait_of(args: &Value) -> Duration {
+    let asked = args["wait_seconds"].as_u64().unwrap_or(0);
+    Duration::from_secs(asked.min(MAX_WAIT_SECS))
 }
 
 impl ApprovalWithdrawTool {
@@ -165,14 +207,15 @@ impl HqTool for ApprovalStatusTool {
         "Your own calls that needed the owner's approval: whether each is still waiting, approved \
          and ready to run, done, failed, declined (with their reason if they gave one) or lapsed. \
          Look here instead of sending the call again. Pass id for one request with its full \
-         arguments."
+         arguments, and wait_seconds to hold until they answer it, so they need not tell you."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "id": {"type": "string", "description": "One request, by the id HQ gave."}
+                "id": {"type": "string", "description": "One request, by the id HQ gave."},
+                "wait_seconds": {"type": "integer", "description": "Hold this long for an answer, at most 120: to the request with that id, or without an id to any that waits. 0 or left out looks and returns at once."}
             }
         })
     }
@@ -191,7 +234,9 @@ impl HqTool for ApprovalStatusTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         let grant = grant_of(&args)?;
-        if let Some(id) = args["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        let id = args["id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        self.hold(grant, id, wait_of(&args)).await?;
+        if let Some(id) = id {
             let Some(request) = requests::get(&self.db, grant, id)? else {
                 bail!("No request of yours has that id.");
             };
