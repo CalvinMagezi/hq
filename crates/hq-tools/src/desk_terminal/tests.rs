@@ -12,6 +12,9 @@ struct World {
     db: Database,
     computer: Computer,
     opened: RefCell<Vec<String>>,
+    seen: Seen,
+    /// Programs the shells of this computer find before any other.
+    bin: tempfile::TempDir,
 }
 
 impl World {
@@ -22,6 +25,8 @@ impl World {
             db: Database::open_memory().unwrap(),
             computer,
             opened: RefCell::new(Vec::new()),
+            seen: Seen::default(),
+            bin: tempfile::tempdir().unwrap(),
         }
     }
 
@@ -39,15 +44,21 @@ impl World {
             if check {
                 return Ok(String::new());
             }
-            self.computer.shell(pane, self.computer.path());
+            self.computer
+                .shell_finding(pane, self.computer.path(), self.bin.path());
             self.opened.borrow_mut().push(pane.to_string());
             let info = self.computer.host().agent(pane)?.expect("just opened");
             Ok(info.cwd)
         };
         let computers = || Ok(vec!["laptop".to_string(), "server".to_string()]);
+        let has = |_: &str, program: &str| Some(program != "copilot");
+        let files_in = self.computer.path().display().to_string();
         let reach = Reach {
             desk: &desk,
+            machine: &desk,
             open: &open,
+            has: &has,
+            files_in: &files_in,
             computers: &computers,
         };
         Call {
@@ -56,6 +67,7 @@ impl World {
             name: "Claude".to_string(),
             reach: &reach,
             now: NOW,
+            seen: &self.seen,
         }
         .run(&args)
     }
@@ -246,7 +258,11 @@ fn list_shows_what_is_allowed_and_bad_calls_file_no_card() {
     let list = w.call(CLAUDE, json!({ "action": "list" })).unwrap();
     assert_eq!(list["terminals"][0]["pane"], "t1", "{list}");
     assert_eq!(list["terminals"][0]["allowed"], false);
-    assert_eq!(list["did_not_answer"][0], "server");
+    assert_eq!(list["did_not_answer"][0]["host"], "server");
+    assert_eq!(
+        list["did_not_answer"][0]["why"], "server does not answer",
+        "{list}"
+    );
 
     for bad in [
         on("take", "t9"),
@@ -270,4 +286,181 @@ fn helpers_and_unnamed_callers_are_refused_and_chat_needs_no_actor() {
     let chat = DeskTerminalTool::chat(db);
     assert_eq!(chat.caller(&json!({})).unwrap().0, "owner-chat");
     assert!(chat.requires_live_user_turn());
+}
+
+impl World {
+    /// A stand-in for a coding tool: it reads the task it is given and writes the answer file.
+    fn tool(&self, name: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = r#"#!/bin/sh
+for a; do last="$a"; done
+task=$(printf '%s' "$last" | sed 's/^Read the file \(.*\) and do the task in it\.$/\1/')
+answer=$(printf '%s' "$task" | sed 's/desk-task-/desk-answer-/')
+{ printf 'answer to: '; head -n 1 "$task"; } > "$answer"
+"#;
+        let path = self.bin.path().join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+fn task(tool: &str, task: &str) -> Value {
+    json!({
+        "action": "delegate", "host": "laptop", "tool": tool, "task": task,
+        "reason": "Fix the build.",
+    })
+}
+
+fn result_of(out: &Value) -> Value {
+    json!({
+        "action": "result", "host": "laptop", "pane": out["pane"], "task_id": out["task_id"],
+        "wait_secs": 20,
+    })
+}
+
+#[test]
+fn one_yes_hands_a_task_over_and_brings_the_answer_back() {
+    let w = World::new();
+    w.tool("claude");
+    let brief = "Count the tests.\n\nIt's the whole workspace; say `how many`.";
+    let asked = w.call(CLAUDE, task("claude", brief)).unwrap();
+    assert_eq!(asked["status"], "waiting_for_owner");
+    let (_, body) = w.card();
+    for said in [
+        "claude",
+        "Count the tests.",
+        "say `how many`",
+        "Fix the build.",
+        "permission prompts off",
+        "will not be asked again",
+    ] {
+        assert!(body.contains(said), "{said} is not on the card: {body}");
+    }
+    assert!(w.opened.borrow().is_empty());
+
+    w.yes();
+    let out = w.call(CLAUDE, task("claude", brief)).unwrap();
+    assert_eq!(out["status"], "started");
+    assert_eq!(w.opened.borrow().len(), 1);
+    let done = w.call(CLAUDE, result_of(&out)).unwrap();
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["answer"], "answer to: Count the tests.\n");
+
+    // The same terminal takes the next task with no card.
+    let mut next = task("claude", "Now lint it.");
+    next["pane"] = out["pane"].clone();
+    let again = w.call(CLAUDE, next).unwrap();
+    assert_eq!(again["status"], "started");
+    assert_ne!(again["task_id"], out["task_id"]);
+    let done = w.call(CLAUDE, result_of(&again)).unwrap();
+    assert_eq!(done["answer"], "answer to: Now lint it.\n");
+    assert_eq!(w.cards(), 1);
+
+    // Another agent gets neither the answer nor the terminal, and Stop everything ends it.
+    assert!(w.call(OTHER, result_of(&again)).is_err());
+    end_all(&w.db).unwrap();
+    assert!(w.call(CLAUDE, result_of(&again)).is_err());
+}
+
+#[test]
+fn a_task_that_cannot_run_asks_nobody() {
+    let w = World::new();
+    let absent = w.call(CLAUDE, task("copilot", "Do it.")).unwrap_err();
+    assert!(absent.to_string().contains("not installed"), "{absent}");
+    assert!(w.call(CLAUDE, task("bash", "Do it.")).is_err());
+    let secret = "Use the key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEF."; // gitleaks:allow
+    let refused = w.call(CLAUDE, task("claude", secret)).unwrap_err();
+    assert!(refused.to_string().contains("token"), "{refused}");
+    let mut odd = task("claude", "Do it.");
+    odd["model"] = json!("x; rm -rf ~");
+    assert!(w.call(CLAUDE, odd).is_err());
+    assert_eq!(w.cards(), 0);
+    assert!(w.opened.borrow().is_empty());
+}
+
+#[test]
+fn a_task_with_no_answer_yet_shows_the_screen() {
+    let w = World::new();
+    w.call(CLAUDE, on("take", "t1")).unwrap();
+    w.yes();
+    w.call(CLAUDE, on("take", "t1")).unwrap();
+    let out = w
+        .call(
+            CLAUDE,
+            json!({
+                "action": "result", "host": "laptop", "pane": "t1",
+                "task_id": "0123456789ab", "wait_secs": 0,
+            }),
+        )
+        .unwrap();
+    assert_eq!(out["status"], "working", "{out}");
+    assert!(out["screen"].as_str().unwrap().contains("ready>"), "{out}");
+}
+
+#[test]
+fn read_since_gives_only_what_changed() {
+    let w = World::new();
+    w.call(CLAUDE, on("take", "t1")).unwrap();
+    w.yes();
+    w.call(CLAUDE, on("take", "t1")).unwrap();
+    w.call(CLAUDE, typed("t1", "echo first-$((40+1))")).unwrap();
+    let first = w.call(CLAUDE, on("read", "t1")).unwrap();
+    assert!(first["output"].as_str().unwrap().contains("first-41"));
+
+    let mut again = on("read", "t1");
+    again["since"] = first["next"].clone();
+    let nothing = w.call(CLAUDE, again.clone()).unwrap();
+    assert_eq!(nothing["output"], "", "{nothing}");
+
+    w.computer
+        .host()
+        .paste_enter("t1", "echo later-$((40+2))")
+        .unwrap();
+    again["wait_secs"] = json!(10);
+    again["since"] = nothing["next"].clone();
+    std::thread::sleep(Duration::from_millis(500));
+    let news = w.call(CLAUDE, again).unwrap();
+    let out = news["output"].as_str().unwrap();
+    assert!(
+        out.contains("later-42") && !out.contains("first-41"),
+        "{out}"
+    );
+}
+
+#[test]
+fn only_calls_that_change_nothing_only_look() {
+    for action in ["list", "read", "result"] {
+        assert!(only_looks(&json!({ "action": action })), "{action}");
+    }
+    for action in ["take", "start", "delegate", "type", "keys", "release", ""] {
+        assert!(!only_looks(&json!({ "action": action })), "{action}");
+    }
+}
+
+#[test]
+fn stop_interrupts_the_terminals_opened_for_agents_and_no_others() {
+    let w = World::new();
+    w.tool("claude");
+    w.call(CLAUDE, task("claude", "Wait.")).unwrap();
+    w.yes();
+    let out = w.call(CLAUDE, task("claude", "Wait.")).unwrap();
+    let pane = out["pane"].as_str().unwrap().to_string();
+    w.call(CLAUDE, on("take", "t1")).unwrap();
+    w.yes();
+    w.call(CLAUDE, on("take", "t1")).unwrap();
+
+    let granted = desk_grants::granted(&w.db).unwrap();
+    assert_eq!(granted.len(), 2, "{granted:?}");
+    let asked = RefCell::new(Vec::new());
+    let desk = |name: &str| -> Result<Host> {
+        asked.borrow_mut().push(name.to_string());
+        Ok(w.computer.host())
+    };
+    assert!(interrupt_on(&granted, &desk).is_empty());
+    // Only the opened one is touched.
+    assert_eq!(asked.borrow().len(), 1, "{pane}");
+
+    let away = |_: &str| -> Result<Host> { bail!("asleep") };
+    let failed = interrupt_on(&granted, &away);
+    assert!(failed[0].contains("may still be running"), "{failed:?}");
 }

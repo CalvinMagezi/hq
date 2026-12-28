@@ -469,6 +469,13 @@ pub fn run(db: &Database) -> Report {
         Ok(())
     });
 
+    // While the grants still say which terminals HQ opened.
+    step(&mut report, "the tasks in desktop terminals", |r| {
+        r.failed
+            .extend(hq_tools::desk_terminal::interrupt_opened(db)?);
+        Ok(())
+    });
+
     step(&mut report, "the access to desktop terminals", |r| {
         r.desk_terminals = hq_tools::desk_terminal::end_all(db)?;
         Ok(())

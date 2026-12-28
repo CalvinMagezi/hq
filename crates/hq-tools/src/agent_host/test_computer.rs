@@ -31,7 +31,13 @@ impl Computer {
     /// Opens a plain `sh` with a prompt of its own in the pane `name`, as a tab of the desktop app
     /// runs a shell.
     pub(crate) fn shell(&self, name: &str, cwd: &Path) {
+        self.shell_finding(name, cwd, Path::new("/nonexistent"));
+    }
+
+    /// The same, with the programs in `first` found before any other.
+    pub(crate) fn shell_finding(&self, name: &str, cwd: &Path, first: &Path) {
         let path = std::env::var("PATH").unwrap_or_default();
+        let path = format!("{}:{path}", first.display());
         let argv = [
             "env",
             "-i",

@@ -127,6 +127,7 @@ const KEY_TOOLS: [&str; 2] = [hq_tools::lockbox::TOOL, hq_tools::lockbox::CALL_T
 pub fn only_looks(registry: &ToolRegistry, tool: &str, args: &Value) -> bool {
     match tool {
         hq_tools::google::TOOL => hq_tools::google::only_looks(args),
+        hq_tools::desk_terminal::TOOL => hq_tools::desk_terminal::only_looks(args),
         hq_tools::lockbox::TOOL => true,
         hq_tools::lockbox::CALL_TOOL => !hq_tools::lockbox::changes_something(args),
         _ => is_remote(registry, tool) && levels::is_look(remote_mcp::needs(tool, args)),
