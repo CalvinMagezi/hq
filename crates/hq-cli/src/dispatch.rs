@@ -401,7 +401,11 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             command,
         }) => commands::lockbox_run::run(config, &account, &variable, &command).await,
         Commands::Lockbox(action) => commands::lockbox::run(action),
-        Commands::Chrome { sub, hosts_dir } => commands::chrome::run(&sub, hosts_dir),
+        Commands::Chrome {
+            sub,
+            hosts_dir,
+            json,
+        } => commands::chrome::run(&sub, hosts_dir, json),
         Commands::Service { sub, target } => commands::service::run(config, &sub, &target).await,
         Commands::Uninstall { target } if target == "lite" => {
             commands::lite::uninstall_lite(config)
