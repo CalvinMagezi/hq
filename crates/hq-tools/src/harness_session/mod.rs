@@ -50,6 +50,7 @@ mod lead_brief;
 pub mod merge;
 pub mod metered;
 pub mod mission;
+pub mod named_outputs;
 pub mod narrow;
 pub mod network_drop;
 mod origin;
