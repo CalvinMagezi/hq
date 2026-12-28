@@ -40,7 +40,8 @@ const drawn = new Map<string, string>()
 const DRAWN_MAX_CHARS = 2_000_000
 let drawnChars = 0
 
-function renderHtml(markdown: string, chipIds = false): string {
+/** `keep` is false for a reply still being written: each of its states is drawn once, and keeping them pushed out the saved ones. */
+function renderHtml(markdown: string, chipIds = false, keep = true): string {
     const key = `${chipIds ? 1 : 0}${markdown}`
     const kept = drawn.get(key)
     if (kept !== undefined) {
@@ -52,7 +53,7 @@ function renderHtml(markdown: string, chipIds = false): string {
     const html = drawHtml(markdown, chipIds)
     // Code still waiting for its colours is drawn again once they can be had.
     const size = key.length + html.length
-    if (!html.includes(PENDING_COLOUR) && size < DRAWN_MAX_CHARS / 4) {
+    if (keep && !html.includes(PENDING_COLOUR) && size < DRAWN_MAX_CHARS / 4) {
         drawn.set(key, html)
         drawnChars += size
         for (const [oldKey, oldHtml] of drawn) {
@@ -73,10 +74,10 @@ function drawHtml(markdown: string, chipIds: boolean): string {
 }
 
 /** A chat reply's first paint. An empty bubble would collapse the chat and throw the reader's place away. */
-function firstHtml(content: string, bare: boolean | undefined): string {
+function firstHtml(content: string, bare: boolean | undefined, live: boolean | undefined): string {
     if (!bare || !markedReady) return ''
     try {
-        return renderHtml(content || '', true)
+        return renderHtml(content || '', true, !live)
     } catch {
         return ''
     }
@@ -162,9 +163,9 @@ export function tableText(table: HTMLTableElement): string {
 /** Resolves once chat replies render on their first paint: now, since nothing is waited for. */
 export const markdownReady = () => Promise.resolve()
 
-/** `bare` drops the frontmatter panel and selection toolbar, for chat bubbles. */
-export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: { content: string; activePath?: string; zoom?: number; bare?: boolean; onOpenFile?: (path: string) => void }) {
-    const [html, setHtml] = useState(() => firstHtml(content, bare))
+/** `bare` drops the frontmatter panel and selection toolbar, for chat bubbles; a live one is a reply still being written. */
+export function MarkdownViewer({ content, activePath, zoom, bare, live, onOpenFile }: { content: string; activePath?: string; zoom?: number; bare?: boolean; live?: boolean; onOpenFile?: (path: string) => void }) {
+    const [html, setHtml] = useState(() => firstHtml(content, bare, live))
     // The same object while the html is the same: React 19 sets innerHTML again for a new `{ __html }`
     // object even when the text is equal, which redrew every message in the chat on each keystroke.
     const inner = useMemo(() => ({ __html: html }), [html])
@@ -204,12 +205,12 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
             }
             setFrontmatter(fm)
 
-            const result = renderHtml(md, !!bare)
+            const result = renderHtml(md, !!bare, !live)
             if (active) setHtml(result)
             // A code block drawn plain while the highlighter loaded is drawn again once it has.
             if (result.includes(PENDING_COLOUR)) {
                 await loadHighlighter()
-                if (active) setHtml(renderHtml(md, !!bare))
+                if (active) setHtml(renderHtml(md, !!bare, !live))
             }
         }
 
@@ -218,7 +219,7 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
             if (active) setHtml(`<div style="white-space: pre-wrap">${escapeHtml(content || '')}</div>`)
         })
         return () => { active = false }
-    }, [content, bare])
+    }, [content, bare, live])
 
     // A link to a file HQ says it made may name one that was never written: flag it before it is clicked.
     useEffect(() => {

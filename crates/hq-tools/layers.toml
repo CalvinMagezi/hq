@@ -137,6 +137,7 @@ vault_bulk = 18
 # 19: downstream of the tangle
 advisor = 19
 approval_note = 19
+own_approvals = 19
 run_steps = 18
 briefs = 19
 calendar = 19

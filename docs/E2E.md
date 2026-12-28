@@ -128,6 +128,9 @@ it says to update rather than testing under good conditions.
   not counted again.
 - On an `ekyuma` run, `usage` says what the run cost (data, requests, reuses, the heaviest addresses)
   and `problems` says what broke: console errors, uncaught errors, and requests that failed.
+- On an `ekyuma` run, `look` takes `find` (only the lines holding some text) and `from` (read on where a
+  long reply was cut). A `confirm` or `prompt` is answered no, unless that `act` passes
+  `accept_dialogs`; the reply lists what was shown in `dialogs`.
 - A connection that fails during `sign_in` answers `connection_failed`, and the login is not counted
   as refused.
 - `device: weak_phone` is a 360 by 800 screen with the processor slowed six times.

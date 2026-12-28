@@ -136,10 +136,7 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         };
         let image = match whole {
             Some(shot) => decoded(&shot?)?,
-            None => {
-                let captured = capture(screen, &display, owner, &before)?;
-                picture::shrink(&captured, max_width).unwrap_or(captured)
-            }
+            None => picture::shrink_again(capture(screen, &display, owner, &before)?, max_width),
         };
         let mut out = live::answer(image, quality, since)?;
         out["display"] = json!(display.index);

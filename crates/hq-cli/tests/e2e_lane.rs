@@ -1041,3 +1041,41 @@ fn a_recorded_run_plays_again_without_asking_the_site() {
         assert!(lanes.open(&bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn an_ekyuma_run_answers_a_pop_up_only_when_told_to_and_searches_a_page() {
+    let app = site(|_| {
+        let rows: String = (0..60).map(|n| format!("<li>sack {n}</li>")).collect();
+        html(&format!(
+            "<button onclick=\"document.querySelector('p').textContent = confirm('Empty the store?') ? 'emptied' : 'kept'\">Empty</button><p>full</p><ul>{rows}</ul>"
+        ))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "scripts": true}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    for (accept, answered, left) in [(false, "no", "kept"), (true, "yes", "emptied")] {
+        let button = ref_on(&text_of(&lanes, lane), "button \"Empty\"");
+        let mut press = json!({"op": "act", "action": {"type": "click", "reference": button}});
+        if accept {
+            press["accept_dialogs"] = json!(true);
+        }
+        let done = call(&lanes, lane, press);
+        assert_eq!(done["result"]["dialogs"][0]["answered"], answered, "{done}");
+        assert!(text_of(&lanes, lane).contains(left));
+    }
+    let found = call(&lanes, lane, json!({"op": "snapshot", "find": "sack 41"}));
+    let text = found["result"]["text"].as_str().unwrap();
+    assert!(
+        text.contains("sack 41") && !text.contains("sack 12"),
+        "{found}"
+    );
+    lanes.close(&json!({"lane": lane})).unwrap();
+}

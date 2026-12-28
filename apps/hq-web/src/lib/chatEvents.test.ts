@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from 'bun:test'
 import { useHelperRunsStore } from '~/store/helperRunsStore'
 import { useThreadStore } from '~/store/threadStore'
-import { flushPendingDeltas, handleChatEvent } from './chatEvents'
+import { flushDelayMs, flushPendingDeltas, handleChatEvent } from './chatEvents'
 
 const live = (tid: string) => useThreadStore.getState().live[tid]
 
@@ -243,4 +243,11 @@ test('malformed advisor frames never throw', () => {
     handleChatEvent({ type: 'advisor_end', thread_id: 't', call_id: 5, points: 'x' })
   }).not.toThrow()
   expect(live('t').advisorsPending).toEqual([])
+})
+
+test('a long reply is written less often than a short one', () => {
+  expect(flushDelayMs(0)).toBe(60)
+  expect(flushDelayMs(4_000)).toBe(60)
+  expect(flushDelayMs(12_000)).toBe(120)
+  expect(flushDelayMs(500_000)).toBe(300)
 })
