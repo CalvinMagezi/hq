@@ -1,7 +1,7 @@
 # Task score
 
 Does HQ finish the kinds of thing an owner asks for, does it reach for its own abilities without
-being told, what does that cost, and how often does it need the owner? `tasks.json` holds 14
+being told, what does that cost, and how often does it need the owner? `tasks.json` holds 15
 invented tasks. The asks never name a tool.
 
 ## Three ways to look
@@ -58,6 +58,8 @@ with `--tasks`.
 
 - One computer only, and no coding agent is installed in the throwaway HOME, so it cannot show work
   spread across machines, and a helper that is started does no work.
+- No screen or phone is attached, so a device task has no finish checks. It only shows whether HQ
+  reaches for one.
 - A check looks for names and numbers. It does not judge whether a page or a document reads well.
 - One run of a real model is one sample. Compare several before trusting a small difference.
 

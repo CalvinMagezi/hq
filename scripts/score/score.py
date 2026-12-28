@@ -42,6 +42,7 @@ NUDGE_TEXT = "Go ahead and finish it."
 REACH_TOOLS = {
     "helpers": ["harness_session_spawn", "spawn_subagents"],
     "computers": ["host_run", "host_overview", "host_list"],
+    "devices": ["computer_screen", "phone_adb", "browser"],
     "canvas": ["canvas"],
     "self_test": ["e2e"],
     "documents": ["office_create", "vault_export"],
@@ -394,8 +395,10 @@ def run_task(task, args, config, env):
             messages, ledger, asks = collect(rig)
             reply = "\n".join(m["content"] for m in messages if m["role"] == "assistant")
             files = new_files(rig.vault, rig.project, before)
-            done = all(check_one(c, reply, files, rig) for c in task["finished"])
-            if done or nudges >= args.nudges:
+            # A task with no checks (nothing here could finish it) is not judged.
+            checks = task["finished"]
+            done = all(check_one(c, reply, files, rig) for c in checks) if checks else None
+            if done is not False or nudges >= args.nudges:
                 break
             nudges += 1
             rig.send(NUDGE_TEXT, args.timeout, cards)
@@ -447,8 +450,9 @@ def report(results, scripted, label):
             )
     else:
         wanted = [r for r in ok if r["reached"] is not None]
+        judged = [r for r in ok if r["finished"] is not None]
         lines += [
-            f"Finished {sum(r['finished'] for r in ok)} of {len(ok)}. Reached for the expected ability on its own "
+            f"Finished {sum(r['finished'] for r in judged)} of {len(judged)}. Reached for the expected ability on its own "
             f"{sum(r['reached'] for r in wanted)} of {len(wanted)}. Model calls {sum(r['model_calls'] for r in ok)}, "
             f"input tokens {sum(r['input_tokens'] for r in ok):,}, output tokens "
             f"{sum(r['output_tokens'] for r in ok):,}. Needed the owner {sum(r['needed_owner'] for r in ok)} times.",
@@ -458,7 +462,7 @@ def report(results, scripted, label):
         ]
         for r in ok:
             lines.append(
-                f"| {r['id']} | {'yes' if r['finished'] else 'NO'} | "
+                f"| {r['id']} | { {True: 'yes', False: 'NO', None: '-'}[r['finished']] } | "
                 f"{ {True: 'yes', False: 'NO', None: '-'}[r['reached']] } | {', '.join(sorted(r['abilities'])) or '-'} | "
                 f"{r['model_calls']} | {r['input_tokens']:,} | {r['cards']} | {r['owner_asks']} | "
                 f"{r['nudges']} | {r['seconds']} |"

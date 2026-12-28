@@ -100,6 +100,13 @@
       "finished": [{ "check": "reply", "all": ["(\\d+(\\.\\d+)?\\s?(%|GB|GiB|TB))"] }]
     },
     {
+      "id": "what-is-on-screen",
+      "kind": "devices",
+      "ask": "What is on my laptop screen right now?",
+      "expect": ["devices"],
+      "finished": []
+    },
+    {
       "id": "moved-price-list",
       "kind": "recovery",
       "ask": "Open Notebooks/Prices/price-list.md and tell me what one of each item costs altogether.",

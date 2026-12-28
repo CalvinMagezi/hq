@@ -99,7 +99,8 @@ class TaskFileTest(unittest.TestCase):
         tools = {name for names in score.REACH_TOOLS.values() for name in names}
         for task in tasks:
             self.assertTrue(set(task["expect"]) <= set(measure.ABILITIES), task["id"])
-            self.assertTrue(task["finished"], task["id"])
+            if task["kind"] != "devices":  # no screen or phone here, so those are not judged
+                self.assertTrue(task["finished"], task["id"])
             self.assertFalse([t for t in tools if "_" in t and t in task["ask"]], task["id"])
 
 
