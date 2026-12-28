@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { chatsShown, showTopicChat } from './chatsShown'
-import { HEARTBEAT_MS, presenceFrame, startPresence } from './presence'
+import { atHand, HEARTBEAT_MS, IDLE_MS, presenceFrame, startPresence, watchForUse } from './presence'
 
 const listeners: Record<string, () => void> = {}
 const realDoc = (globalThis as { document?: unknown }).document
@@ -74,4 +74,30 @@ test('opening a topic says so at once, and closing it too', () => {
 test('the frame names the device and what is on screen', () => {
   expect(presenceFrame(['main'], 'web-x')).toEqual({ type: 'presence', client: 'web-x', looking: true, chats: ['main'] })
   expect(presenceFrame(null, 'web-x')).toEqual({ type: 'presence', client: 'web-x', looking: false })
+})
+
+test('a page left alone or behind another window is not the owner watching', () => {
+  const uses: Record<string, () => void> = {}
+  let focused = true
+  ;(globalThis as { document?: unknown }).document = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    hasFocus: () => focused,
+  }
+  ;(globalThis as { window?: unknown }).window = {
+    addEventListener: (type: string, fn: () => void) => { uses[type] = fn },
+    removeEventListener: (type: string) => { delete uses[type] },
+  }
+  let clock = 1_000
+  const stop = watchForUse(() => clock)
+  expect(atHand(clock)).toBe(true)
+  clock += IDLE_MS
+  expect(atHand(clock)).toBe(false)
+  uses['keydown']()
+  expect(atHand(clock)).toBe(true)
+  focused = false
+  expect(atHand(clock)).toBe(false)
+  stop()
+  expect(Object.keys(uses)).toHaveLength(0)
+  delete (globalThis as { window?: unknown }).window
 })
