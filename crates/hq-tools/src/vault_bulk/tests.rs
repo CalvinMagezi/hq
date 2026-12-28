@@ -325,3 +325,70 @@ async fn a_writer_the_tagger_lost_comes_back_only_where_a_version_proves_it() {
     f.undo(&preview).await.unwrap();
     assert_eq!(writer("Notebooks/tagged.md", tagged), None);
 }
+
+#[tokio::test]
+async fn annotate_adds_only_what_a_note_lacks_and_undo_takes_it_back() {
+    let f = fixture();
+    let plain = "# Pump\n\nIt runs off the panel.\n";
+    let kept = "---\nsummary: already said\n---\n# Shed\n\nStatus: built (2026-01-02)\n";
+    f.write("Notebooks/pump.md", plain);
+    f.write("Notebooks/shed.md", kept);
+
+    let wanted = f
+        .run(json!({ "step": "preview", "action": "annotate" }))
+        .await
+        .unwrap();
+    assert_eq!(wanted["count"], 2, "{wanted}");
+
+    f.write(
+        "Notebooks/drafts.md",
+        "```yaml\n- path: Notebooks/pump.md\n  summary: How the pump is powered\n  answers:\n    - What powers the pump?\n  status: running (2026-01-03)\n- path: Notebooks/shed.md\n  summary: new words\n  status: gone (2026-01-03)\n- path: Notebooks/none.md\n  summary: nothing\n```\n",
+    );
+    let preview = f
+        .run(json!({ "step": "preview", "action": "annotate", "from": ["Notebooks/drafts.md"] }))
+        .await
+        .unwrap();
+    assert_eq!(preview["count"], 1, "{preview}");
+    assert_eq!(preview["skipped"].as_array().unwrap().len(), 2, "{preview}");
+    assert_eq!(f.read("Notebooks/pump.md"), plain);
+
+    assert!(f.apply(&preview, json!({})).await.is_err());
+    let applied = f
+        .apply(&preview, json!({ "action": "annotate" }))
+        .await
+        .unwrap();
+    assert_eq!(applied["changed"], 1, "{applied}");
+    let now = f.read("Notebooks/pump.md");
+    assert!(now.contains("summary: How the pump is powered"), "{now}");
+    assert!(now.contains("What powers the pump?"), "{now}");
+    assert!(
+        now.ends_with("---\n\n# Pump\n\nStatus: running (2026-01-03)\n\nIt runs off the panel.\n"),
+        "{now}"
+    );
+    assert_eq!(f.read("Notebooks/shed.md"), kept);
+
+    f.undo(&preview).await.unwrap();
+    assert_eq!(f.read("Notebooks/pump.md"), plain);
+}
+
+#[tokio::test]
+async fn annotate_keeps_every_byte_of_the_front_matter_it_adds_to() {
+    let f = fixture();
+    let before = "---\n# keep me\ntags: [a, b]\ntitle:  \"Pump\"\n---\nbody without a heading";
+    f.write("Notebooks/pump.md", before);
+    f.write(
+        "Notebooks/drafts.md",
+        "```yaml\n- path: Notebooks/pump.md\n  summary: 'Power: the panel'\n```\n",
+    );
+    let preview = f
+        .run(json!({ "step": "preview", "action": "annotate", "from": ["Notebooks/drafts.md"] }))
+        .await
+        .unwrap();
+    f.apply(&preview, json!({ "action": "annotate" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.read("Notebooks/pump.md"),
+        before.replace("\n---\nbody", "\nsummary: 'Power: the panel'\n---\nbody")
+    );
+}
