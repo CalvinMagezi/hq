@@ -23,6 +23,25 @@ pub(crate) fn card_line(browser: &str) -> String {
     )
 }
 
+/// A run somebody else started that the caller asks to get into.
+pub(crate) struct Joining {
+    pub lane: String,
+    /// Who started it, as HQ named them.
+    pub owner: String,
+    /// `watch`, `drive` or `take_over`.
+    pub role: &'static str,
+}
+
+impl Joining {
+    fn may(&self) -> &'static str {
+        match self.role {
+            "watch" => "watch it and change nothing",
+            "drive" => "watch it, and press and type when handed the turn",
+            _ => "take it over",
+        }
+    }
+}
+
 /// What a run may do: all the owner sees on the card, and all the yes covers.
 pub(crate) struct Run {
     /// Where it runs, in words: the computer, and the phone when it is on one.
@@ -37,6 +56,8 @@ pub(crate) struct Run {
     /// HQ's own engine runs it, and not Chromium.
     pub ours: bool,
     pub logins: Vec<Meta>,
+    /// Set when the run is already going and the caller asks to get into it.
+    pub join: Option<Joining>,
 }
 
 impl Run {
@@ -66,12 +87,19 @@ impl Run {
         if self.ours {
             key.push("ekyuma".to_string());
         }
+        // A yes to start a test is not a yes to get into somebody's run of it, nor the other way.
+        if let Some(j) = &self.join {
+            key.push(format!("join {} {}", j.lane, j.role));
+        }
         key.join(&KEY_SEP.to_string())
     }
 
     fn title(&self, who: &Who) -> String {
         let site = self.addresses.first().map_or("a web app", String::as_str);
         let site = site.split_once("://").map_or(site, |(_, s)| s);
+        if let Some(j) = &self.join {
+            return format!("Let {who} join {}'s test of {site}?", j.owner);
+        }
         match self.labels().as_str() {
             "" => format!("Let {who} test {site}?"),
             labels => format!("Let {who} test {site}, signed in with {labels}?"),
@@ -98,6 +126,18 @@ impl Run {
         } else {
             ""
         };
+        if let Some(j) = &self.join {
+            return PlainLine {
+                text: opening(&format!(
+                    "{who} asks to join {}'s running test of {} on {}, {login}, to {}.",
+                    j.owner,
+                    hosts(&self.addresses),
+                    self.computer,
+                    j.may()
+                )),
+                may_allow: true,
+            };
+        }
         PlainLine {
             text: opening(&format!(
                 "{who} asks to test {} in a test browser on {}, {login}. Not your Chrome.{services} \
@@ -110,6 +150,21 @@ impl Run {
     }
 
     fn words(&self, who: &Who) -> String {
+        if let Some(j) = &self.join {
+            let signed_in = match self.labels().as_str() {
+                "" => String::new(),
+                labels => format!(
+                    " It is signed in, or may sign in, with {labels}: {who} sees what that account shows, never the password."
+                ),
+            };
+            return format!(
+                "{} is testing a web app on {}, on {}, and invited {who} into the same browser, to {}. {who} will see the pages and what has happened in the run so far.{signed_in} Your yes covers this one run, and Stop everything ends it. If you did not ask for this, dismiss it.",
+                j.owner,
+                self.addresses.join(", "),
+                self.computer,
+                j.may()
+            );
+        }
         let login = match self.labels().as_str() {
             "" => "It has no saved login, so it cannot sign in.".to_string(),
             labels => format!(
