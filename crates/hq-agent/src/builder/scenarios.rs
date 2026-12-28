@@ -408,6 +408,12 @@ async fn every_scripted_scenario_holds() {
     );
 }
 
+/// The phone chat keeps plans, so a big ask there gets the "plan it first" note.
+#[tokio::test]
+async fn the_phone_chat_plans_bigger_asks() {
+    assert!(phone().await.plan_notes);
+}
+
 #[test]
 fn the_table_has_all_six_groups_with_enough_in_each() {
     for group in GROUPS {

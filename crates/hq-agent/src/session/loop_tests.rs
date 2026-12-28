@@ -2579,6 +2579,49 @@ async fn turn_context_goes_just_before_the_message_once_and_the_exchange_stays_c
     );
 }
 
+/// The turn notes the model was sent for one prompt, from a session set up by `set`.
+async fn notes_for(ask: &str, set: impl FnOnce(&mut AgentSession)) -> String {
+    let provider = Arc::new(MockProvider::new(
+        vec![BufferedReply::Complete("ok".to_string())],
+        vec![],
+    ));
+    let mut agent = session(provider.clone(), vec![]);
+    agent.set_system_prompt("stable prompt".into());
+    set(&mut agent);
+    agent.prompt(ask).await.unwrap();
+    assert_eq!(agent.system_prompt.as_deref(), Some("stable prompt"));
+    let requests = provider.requests.lock().unwrap();
+    notes_in(&requests).join("\n")
+}
+
+#[tokio::test]
+async fn a_big_ask_the_owner_typed_gets_the_plan_note_and_nothing_else_does() {
+    const BIG: &str = "Research which seed supplier would suit the allotment";
+    const MARK: &str = "settle your own plan";
+    let on = |a: &mut AgentSession| a.set_plan_notes(true);
+
+    assert!(notes_for(BIG, on).await.contains(MARK));
+    assert!(
+        !notes_for("Turn the volume down please", on)
+            .await
+            .contains(MARK)
+    );
+    assert!(
+        !notes_for(BIG, |_| {}).await.contains(MARK),
+        "does not plan"
+    );
+
+    // HQ wrote this one (a wake or a follow-up): there is nobody's ask to plan.
+    let written_by_hq = notes_for(BIG, |a| {
+        a.set_plan_notes(true);
+        let taint = crate::governance::TaintTracker::new();
+        taint.set_hq_prompted();
+        a.set_taint(taint);
+    })
+    .await;
+    assert!(!written_by_hq.contains(MARK));
+}
+
 /// A recall that answers from a script and remembers what it was asked.
 struct ScriptedRecall {
     answer: Option<&'static str>,

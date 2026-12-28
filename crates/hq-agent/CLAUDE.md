@@ -45,6 +45,10 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   prompt or the tool list (the cached prefix). Keep it that way; a hint that depended on what the
   person had used would break `docs/security/ADOPTION_DATA.md`. Shown and followed hints are
   counted in `hq_db::tool_routing`.
+- **Plan note**: `crates/hq-agent/src/plan_note.rs` adds a few lines to the same per-turn note when
+  the owner typed an ask with more than one step (decided from the message alone). A quick ask gets
+  nothing. It names only tools the session has, never asks for an approval and never goes in the
+  system prompt. Only the owner's own planning sessions get it, never a sub-agent or an HQ-started turn.
 - **Tool pictures.** A tool on `hq_tool_api::pictures::TOOLS` (today `look_at_image`, `office_check`, `host_file`, `canvas_look`, `office_part` and `computer_screen`) returns files
   under `_hq_pictures`; `HqToolAdapter` turns them into `ToolResultContent::image`, the session stashes
   them by call id (`session/tool_pictures.rs`) and `process_tool_results` puts them on the `Tool`
