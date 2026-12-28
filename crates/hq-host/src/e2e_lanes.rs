@@ -53,6 +53,11 @@ pub const MAX_LANES: usize = if cfg!(target_os = "android") { 8 } else { 24 };
 const MAX_CHROMIUM: usize = 8;
 /// A lane nobody has talked to for this long is stopped.
 const IDLE_SECS: u64 = 15 * 60;
+/// How long after its start an Ekyuma run may still load pages, and how many requests it may make.
+/// The engine's own limits are a minute and 200, for one page fetched by a script: a tester that
+/// reads and thinks between steps spends a minute before it has seen two pages.
+const EKYUMA_RUN_MILLIS: u64 = 60 * 60 * 1000;
+const EKYUMA_RUN_REQUESTS: u32 = 2_000;
 /// One reply must arrive within this long, or the lane is killed.
 const REPLY_WAIT: Duration = Duration::from_secs(60);
 const HELLO_WAIT: Duration = Duration::from_secs(10);
@@ -842,6 +847,10 @@ impl Lanes {
             policy["network"] = json!(link);
         } else if let Some(link) = link {
             policy["network"] = json!(link);
+        }
+        if engine == "ekyuma" {
+            policy["max_millis"] = json!(EKYUMA_RUN_MILLIS);
+            policy["max_requests"] = json!(EKYUMA_RUN_REQUESTS);
         }
         if keep_files {
             policy["downloads"] = files::download_policy();

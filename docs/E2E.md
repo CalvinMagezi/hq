@@ -384,7 +384,7 @@ is the engine's to-do list.
 
 - 24 lanes at once on a computer and 8 on a phone, at most 8 of them Chromium, and 3 for one helper
   or connected agent. A lane busy with a step still counts and is listed. A second call to it waits
-  its turn. A lane idle for 15 minutes is stopped; one reply may take 60 s.
+  its turn. A lane idle for 15 minutes is stopped; one reply may take 60 s. An Ekyuma run may load pages for an hour after it starts and make 2,000 requests.
 - What a lane of HQ's engine holds (4-processor Linux, release build, all lanes working at once):
   about 3 MB each on a plain page, 14 MB on a page that draws a 600-row table with scripts. 50 of
   the second kind held 680 MB together. A page that takes memory or never finishes costs its own

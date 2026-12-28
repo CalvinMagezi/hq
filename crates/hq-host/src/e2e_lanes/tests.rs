@@ -63,6 +63,23 @@ fn a_lane_opens_runs_steps_and_ends_with_a_file_the_desktop_can_read() {
 }
 
 #[test]
+fn an_ekyuma_run_is_given_longer_than_the_engines_own_minute() {
+    let said = tempfile::NamedTempFile::new().unwrap();
+    let path = said.path().display();
+    let script = FAKE.replace(
+        "case \"$l\" in",
+        &format!("echo \"$l\" >> '{path}'; case \"$l\" in"),
+    );
+    let (l, _d) = lanes_with(&script);
+    open(&l);
+    let sent = std::fs::read_to_string(said.path()).unwrap();
+    let init: Value = serde_json::from_str(sent.lines().next().unwrap()).unwrap();
+    assert_eq!(init["op"], "init");
+    assert_eq!(init["policy"]["max_millis"], EKYUMA_RUN_MILLIS);
+    assert_eq!(init["policy"]["max_requests"], EKYUMA_RUN_REQUESTS);
+}
+
+#[test]
 fn only_the_known_ops_pass_and_init_is_not_one() {
     let (l, _d) = lanes_with(FAKE);
     let id = open(&l);
