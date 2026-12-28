@@ -58,6 +58,7 @@ pub mod owns_claim;
 pub mod pictures;
 pub mod placement;
 pub mod placement_apply;
+mod placement_folder;
 pub mod policy;
 pub mod pr_checks;
 pub mod pre_pr_review;
