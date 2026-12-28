@@ -151,9 +151,9 @@ test it before relying on it.
 
 ## Connect
 
-1. In HQ, open Settings, then Claude connector, and choose **Allow a new connection** (or run
+1. In HQ, open Activity, then **Who can get in**, and choose **Allow a new connection** (or run
    `hq connector arm`). The window stays open for ten minutes and admits one connection.
-2. In Claude, open Settings, then Connectors, add a custom connector with the URL Settings shows,
+2. In Claude, open Settings, then Connectors, add a custom connector with the URL HQ shows,
    and press Connect. Claude detects the sign-in method on its own; leave its defaults.
 3. Your browser opens HQ's consent page. Check that the request arrived when you pressed Connect,
    pick what Claude may do, name the connection, and press Allow (Decline refuses it).
@@ -251,8 +251,8 @@ If a client breaks on 2026-07-28, set `mcp_connector.older_protocol_only: true` 
 
 ## Manage connections
 
-- Settings, Claude connector: the connector URL, the window, connected clients (disconnect one),
-  **Disconnect all**, and recent calls.
+- Activity, **Who can get in** (web, Mac app and phone): every connected app and what it may do,
+  **Change access**, **Disconnect**, and **Allow a new connection**.
 - `hq connector status | arm [--minutes N] | disarm | grants [--all] | revoke <id> | off | log`,
   and `hq connector client add | list | remove` for apps other than Claude (next section).
 - `off` and **Disconnect all** revoke every connection, cancel approvals in flight and close the
@@ -268,6 +268,22 @@ Refresh tokens are signed with a key kept on the connection's own record, which 
 That is what lets a phone that takes over HQ from a recent copy accept a refresh token its predecessor
 issued after the copy, so a move does not make Claude ask to connect again. A connection made, or revoked,
 in the last 15 minutes before an unplanned move is the exception.
+
+### Changing what a connection may do
+
+In Activity, **Who can get in**, choose **Change access** on the app, pick a level and **Save**. The
+app keeps its tokens and does not connect again: its next call is judged by the new level. An app
+that keeps a list of tools from before may need a new chat to see the ones it gained.
+
+- Only the signed-in owner can do this (`POST /api/oauth/grants/{id}/scope`). An API key, the
+  connection's own token and an HQ with no web sign-in are refused, and HQ's own screen control may
+  not press it.
+- The request names the level the screen showed. If it moved since, nothing changes.
+- Lowering a level also lowers the Lockbox levels that connection had above it (all of them for
+  Tasks only), and takes back approval cards for tools it can no longer call. Raising it later does
+  not bring the Lockbox levels back.
+- It does not stop helpers the app already started, or commands already running. Use **Stop
+  everything** for that.
 
 ## Gemini, ChatGPT and other apps
 
