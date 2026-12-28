@@ -59,6 +59,7 @@ fn item_of(state: &WsState, id: &str) -> NotificationItem {
 
 async fn answer(state: &Arc<WsState>, id: &str, action: &str, from: Option<&str>) -> u16 {
     let body = NotificationActionRequest {
+        note: None,
         action: action.into(),
         starter: None,
         minutes: None,

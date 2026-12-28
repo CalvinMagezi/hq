@@ -241,6 +241,12 @@ pub fn create_gateway_tools_for(
         },
         "required": ["tool"]
     });
+    // Only a call that can wait for the owner takes a reason.
+    let mut write_schema = call_schema.clone();
+    write_schema["properties"]["why"] = json!({
+        "type": "string",
+        "description": "If the owner may have to approve this: why you are asking, in one sentence. They see it as your words."
+    });
 
     use rmcp::model::ToolAnnotations;
     let mut tools = vec![
@@ -277,7 +283,7 @@ pub fn create_gateway_tools_for(
             Tool::new(
                 WRITE_TOOL,
                 "Run any Agent-HQ tool you may use, including ones that create, change or send things. Use hq_read for tools that only read. Find tools and their parameters with hq_discover.",
-                rmcp::model::object(call_schema.clone()),
+                rmcp::model::object(write_schema.clone()),
             )
             .annotate(
                 ToolAnnotations::new()
@@ -291,7 +297,7 @@ pub fn create_gateway_tools_for(
     tools.push(Tool::new(
         CALL_TOOL,
         "Call any Agent-HQ tool by name with arguments (the same as hq_write, for older clients). Use hq_discover first to find available tools and their parameter schemas.",
-        rmcp::model::object(call_schema),
+        rmcp::model::object(write_schema),
     ));
     tools
 }

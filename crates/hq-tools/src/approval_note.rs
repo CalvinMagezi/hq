@@ -34,6 +34,27 @@ pub fn before_closing(text: &str) -> Option<&str> {
         .map(|(before, _)| before)
 }
 
+/// The words before the arguments on a connection's card. The card's readers find them by this.
+pub const ARGS_LEAD: &str = "with exactly these arguments:\n\n";
+
+/// The arguments, as text, from a connection's card body.
+pub fn args_in_body(body: &str) -> Option<&str> {
+    let after = body.split_once(ARGS_LEAD)?.1;
+    Some(after.split_once("\n\n").map_or(after, |(args, _)| args))
+}
+
+/// Longest reason a connection's card shows, in characters.
+pub const MAX_REASON_CHARS: usize = 300;
+
+/// The card line for why a connection says it is asking: one line, quoted and marked as its words,
+/// so it cannot pass for something HQ found. `None` when it gave none.
+pub fn reason_line(label: &str, why: &str) -> Option<String> {
+    let why = without_closing(&hq_db::card_withdraw::plain_line(why, MAX_REASON_CHARS));
+    let why = why.trim().replace('"', "'");
+    (!why.is_empty())
+        .then(|| format!("{label}'s reason, in its own words (HQ has not checked it): \"{why}\""))
+}
+
 /// What `tool` called with `args` would do, when its arguments alone do not say.
 pub fn for_call(tool: &str, args: &Value) -> Option<String> {
     match tool {
