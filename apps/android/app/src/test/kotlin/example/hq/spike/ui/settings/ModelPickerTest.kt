@@ -47,6 +47,13 @@ class ModelPickerTest {
         assertNull(beta.context)
     }
 
+    @Test fun aRefusedPickSaysWhy() {
+        val w = testWords()
+        assertEquals("HQ could not switch to Beta 2. Nothing changed. HQ said: no seat", ModelWords.failure(w, false, "Beta 2", 400, "no seat"))
+        assertEquals("HQ could not switch to Beta 2. Nothing changed.", ModelWords.failure(w, false, "Beta 2", 500, "no seat"))
+        assertEquals("HQ could not switch to Beta 2. Nothing changed.", ModelWords.failure(w, false, "Beta 2", 400, null))
+    }
+
     @Test fun theOneMillionVariantsCarryTheirFlag() {
         val list = ModelList.parse(answer)
         assertFalse(list.models[0].million)

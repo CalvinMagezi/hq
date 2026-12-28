@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Sheet } from '~/components/ui/Sheet'
 import { Bar, CopilotCard, ProviderCard } from '~/components/settings/UsageLimits'
-import { budgetsQuery, pct, providersQuery, usd, type BudgetStatus } from '~/lib/usageApi'
+import { budgetsQuery, pct, providersQuery, usd, type BudgetStatus, type ModelTotal } from '~/lib/usageApi'
+import { compactNumber } from '~/lib/chart'
 import { fetchSettings } from '~/lib/settingsApi'
 import { spanWords, standingWords } from '~/lib/spendLimits'
 import { t } from '~/strings'
@@ -23,6 +24,28 @@ function Limit({ b }: { b: BudgetStatus }) {
       </div>
       <Bar value={b.pct} calm={calm} />
       <p className={`a-body-sm ${calm ? 'a-muted' : 'a-warn-t'}`}>{standingWords(b, spanWords(hours))}</p>
+    </div>
+  )
+}
+
+/** The tokens each model used, the heaviest first. */
+function ModelTokens({ models }: { models: ModelTotal[] }) {
+  return (
+    <div className="flex flex-col gap-2" data-testid="usage-models">
+      <b className="a-body-sm">{t('usage_models_title')}</b>
+      {models.map((m) => (
+        <div key={m.model} className="flex flex-col">
+          <span className="a-body-sm">{m.model}</span>
+          <span className="a-cap a-muted">
+            {t('usage_models_row', {
+              input: compactNumber(m.input_tokens),
+              cached: `${m.input_tokens > 0 ? Math.min(100, Math.round((m.cache_read_tokens / m.input_tokens) * 100)) : 0}%`,
+              output: compactNumber(m.output_tokens),
+            })}
+          </span>
+        </div>
+      ))}
+      <p className="a-cap a-muted">{t('usage_sheet_record')}</p>
     </div>
   )
 }
@@ -49,6 +72,7 @@ export function UsageSheet({ onClose }: { onClose: () => void }) {
         {budgets.data?.budgets.map((b) => <Limit key={b.name} b={b} />)}
         <CopilotCard />
         {providers.data?.backends.map((p) => <ProviderCard key={p.backend} p={p} />)}
+        {!!providers.data?.models?.length && <ModelTokens models={providers.data.models} />}
         <Link to="/settings/spending" className="a-link" onClick={onClose}>
           {t('row_spending')}
         </Link>

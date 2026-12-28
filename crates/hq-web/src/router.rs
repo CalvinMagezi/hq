@@ -828,6 +828,10 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/screen/{host}/unlock",
             post(screen_api::unlock_handler),
         )
+        .route(
+            "/api/screen/{host}/phone",
+            post(screen_api::add_phone_handler),
+        )
         .route("/api/workbench/hosts", get(workbench_api::hosts_handler))
         .route(
             "/api/workbench/lockdown",

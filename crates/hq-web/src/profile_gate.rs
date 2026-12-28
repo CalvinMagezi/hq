@@ -173,6 +173,7 @@ mod tests {
             (Method::POST, "/api/screen/h/act"),
             (Method::POST, "/api/screen/h/clipboard"),
             (Method::POST, "/api/screen/h/unlock"),
+            (Method::POST, "/api/screen/h/phone"),
             (Method::POST, "/api/workbench/hosts/h/dirs"),
             (Method::POST, "/api/workbench/lockdown"),
             (Method::POST, "/api/desks/ask"),

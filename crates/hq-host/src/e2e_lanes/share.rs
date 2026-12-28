@@ -30,7 +30,7 @@ pub(super) const OPS: [&str; 6] = ["share", "invite", "join", "pass", "leave", "
 fn reads(op: &str) -> bool {
     matches!(
         op,
-        "snapshot" | "diff" | "screenshot" | "log" | "problems" | "usage"
+        "snapshot" | "diff" | "screenshot" | "log" | "problems" | "usage" | "audit"
     )
 }
 

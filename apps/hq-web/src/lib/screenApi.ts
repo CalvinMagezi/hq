@@ -44,6 +44,8 @@ export interface ScreenComputer {
   /** The latest first. */
   unlocks?: ScreenUnlockRecord[]
   phones?: ScreenPhone[]
+  /** `adb` is there, so a phone can be added to it with no cable. */
+  adb?: boolean
 }
 
 export interface ScreenPicture {
@@ -90,6 +92,10 @@ export const lookAtScreen = (host: string, ask: LookAsk) =>
 export const copiedOnScreen = (host: string) => hqJson<{ text: string; cut: boolean }>(`${at(host)}/clipboard`, 'POST', {})
 
 export const unlockScreen = (host: string, phone?: string) => hqJson<{ was_locked: boolean }>(`${at(host)}/unlock`, 'POST', { phone })
+
+/** What the phone's Wireless debugging screen shows. A phone paired before needs only the address. */
+export const addPhone = (host: string, ask: { address: string; pair_port: string; code: string }) =>
+  hqJson<{ serial: string; this_phone: boolean }>(`${at(host)}/phone`, 'POST', ask)
 
 /** A screen HQ or an agent is using now (screen_api.rs, hq_tools::computer_screen::Watched). */
 export interface WatchedScreen {

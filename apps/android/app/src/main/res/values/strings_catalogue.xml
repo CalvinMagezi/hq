@@ -745,6 +745,7 @@
     <string name="settings_model_old">This HQ is older than the app and cannot switch models yet. Update HQ, then open this again.</string>
     <string name="settings_model_switched">HQ now uses %1$s</string>
     <string name="settings_model_failed">HQ could not switch to %1$s. Nothing changed.</string>
+    <string name="settings_model_failed_why">HQ could not switch to %1$s. Nothing changed. HQ said: %2$s</string>
     <string name="settings_background_row">Choose the AI for background work</string>
     <string name="settings_background_note">A cheaper model for tidying long chats and for work nobody is watching. Your own chats keep using the main AI.</string>
     <string name="settings_background_sheet_title">Background AI</string>
@@ -1252,6 +1253,8 @@
     <string name="usage_sheet_reset_utc">Limits reset at midnight UTC, which is %1$s in %2$s.</string>
     <string name="usage_sheet_reset_utc_only">Limits reset at midnight UTC.</string>
     <string name="usage_sheet_service">Change the AI service</string>
+    <string name="usage_models_title">Tokens by model, last 30 days</string>
+    <string name="usage_models_row">%1$s in, %2$s of it from cache, %3$s out</string>
     <string name="note_ask_summarize">Summarize</string>
     <string name="note_ask_what_next">What next\?</string>
     <string name="note_ask_draft_reply">Draft a reply</string>
@@ -7328,6 +7331,17 @@
     <string name="screen_unlocking">Unlocking</string>
     <string name="screen_unlocked">Unlocked.</string>
     <string name="screen_not_locked">It was not locked.</string>
+    <string name="screen_add_phone">Add a phone</string>
+    <string name="screen_add_phone_help">No cable is needed. On an Android 11 or newer phone, open Developer options and turn on USB debugging, Wireless debugging and Disable adb authorization timeout.</string>
+    <string name="screen_add_phone_help_code">Then, in Wireless debugging, tap Pair device with pairing code and type what the phone shows. A phone this computer has paired with before needs only the address.</string>
+    <string name="screen_add_phone_computer">Computer to add the phone to</string>
+    <string name="screen_add_phone_address">IP address and port on the Wireless debugging screen</string>
+    <string name="screen_add_phone_pair_port">Pairing port from the box with the code</string>
+    <string name="screen_add_phone_code">Six-digit pairing code</string>
+    <string name="screen_add_phone_go">Add phone</string>
+    <string name="screen_add_phone_busy">Adding the phone</string>
+    <string name="screen_add_phone_done">Added. The phone is now in the list of screens.</string>
+    <string name="screen_add_phone_done_self">Added. It stays joined until the phone restarts.</string>
     <string name="screen_get_copied">Get copied text</string>
     <string name="screen_copied_none">No text is copied there.</string>
     <string name="screen_copied_label">Copied on %1$s</string>

@@ -1223,3 +1223,100 @@ fn an_ekyuma_run_uploads_a_test_file() {
     assert!(after.contains("got the file"), "{after}");
     lanes.close(&json!({"lane": lane})).unwrap();
 }
+
+/// Ekyuma's own checks of a page, through the host and the real engine: accessibility faults, other
+/// widths, load time, and a check saved from a run and played back.
+#[test]
+fn an_ekyuma_run_audits_measures_and_replays_a_check() {
+    let app = site(|request| {
+        if request.starts_with("GET /done") {
+            return html("<title>Done</title><p>saved</p>");
+        }
+        html(
+            "<html lang=en><title>Start</title><img src=/x.png><a href=/done>Save</a><p>ready</p></html>",
+        )
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        // With a limit on the lane, as the host program starts one.
+        [
+            env!("CARGO_BIN_EXE_hq"),
+            "e2e-worker",
+            "--max-cpu-secs",
+            "900",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    let opened = lanes.open(&json!({"target": app})).unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+
+    let audit = call(&lanes, lane, json!({"op": "audit"}));
+    assert_eq!(audit["ok"], json!(true), "{audit}");
+    assert!(
+        !audit["result"]["findings"].as_array().unwrap().is_empty(),
+        "{audit}"
+    );
+
+    let looked = call(&lanes, lane, json!({"op": "layout", "widths": [390, 1280]}));
+    assert_eq!(looked["ok"], json!(true), "{looked}");
+    let after = call(&lanes, lane, json!({"op": "layout_diff"}));
+    assert_eq!(after["result"]["verdict"], "same", "{after}");
+
+    let first = call(&lanes, lane, json!({"op": "speed"}));
+    assert_eq!(first["ok"], json!(true), "{first}");
+    assert!(first["result"].get("baseline").is_none(), "{first}");
+    let second = call(&lanes, lane, json!({"op": "speed"}));
+    assert_eq!(second["ok"], json!(true), "{second}");
+
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let link = ref_on(&text_of(&lanes, lane), "link \"Save\"");
+    call(
+        &lanes,
+        lane,
+        json!({"op": "act", "action": {"type": "click", "reference": link}}),
+    );
+    let saved = call(
+        &lanes,
+        lane,
+        json!({"op": "save_check", "name": "save it", "expect": [{"expect_text": "saved"}]}),
+    );
+    assert_eq!(saved["ok"], json!(true), "{saved}");
+    let file = saved["result"]["check"].to_string();
+
+    let ran = call(&lanes, lane, json!({"op": "check", "file": file}));
+    assert_eq!(ran["ok"], json!(true), "{ran}");
+    assert_eq!(ran["result"]["ok"], json!(true), "{ran}");
+
+    let wrong = json!({
+        "base": app,
+        "steps": [{"open": "/"}, {"expect_text": "not there", "timeout_ms": 500}],
+    });
+    let ran = call(
+        &lanes,
+        lane,
+        json!({"op": "check", "file": wrong.to_string()}),
+    );
+    assert_eq!(ran["result"]["ok"], json!(false), "{ran}");
+    assert!(ran["result"]["failure"]["why"].is_string(), "{ran}");
+
+    // Somewhere the run's card never named, and a file the engine cannot read.
+    let away = json!({"base": "https://elsewhere.example.com", "steps": [{"open": "/"}]});
+    let refused = call(
+        &lanes,
+        lane,
+        json!({"op": "check", "file": away.to_string()}),
+    );
+    assert_eq!(refused["error"]["code"], "bad_check", "{refused}");
+    let odd = json!({"base": app, "steps": [{"dance": true}]});
+    let odd = call(
+        &lanes,
+        lane,
+        json!({"op": "check", "file": odd.to_string()}),
+    );
+    assert_eq!(odd["error"]["code"], "check_failed", "{odd}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
