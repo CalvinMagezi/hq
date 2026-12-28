@@ -287,19 +287,7 @@ fn ceiling(scope: GrantScope) -> Option<(Access, bool)> {
 /// access is narrowed: a level left above it would keep opening that item's tools. Lines that shut
 /// it out stay. Returns how many lines changed.
 pub fn lower_to(lockbox: &Lockbox, who: &Who, scope: GrantScope) -> hq_lockbox::Result<usize> {
-    let max = ceiling(scope).map(|(max, _)| max);
-    let mut changed = 0;
-    for g in lockbox.grants()? {
-        if g.who != *who || g.access == Access::Off || max.is_some_and(|max| g.access <= max) {
-            continue;
-        }
-        match max {
-            Some(max) => lockbox.allow(g.who, &g.item, max, g.until)?,
-            None => drop(lockbox.disallow(&g.who, &g.item)?),
-        }
-        changed += 1;
-    }
-    Ok(changed)
+    lockbox.narrow_grants(who, ceiling(scope).map(|(max, _)| max))
 }
 
 /// Everybody the owner can set a level for: the apps connected to HQ now, the agents with a key, and all
