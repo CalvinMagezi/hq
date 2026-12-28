@@ -62,6 +62,7 @@ import example.hq.spike.ui.pairing.PairingActivity
 import example.hq.spike.ui.shell.ConfirmCopy
 import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.Popup
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
@@ -344,15 +345,11 @@ private fun StopDialog(card: HelperCard, open: HelperOpen, actions: HelpersActio
 
 @Composable
 private fun RenameDialog(text: String, actions: HelpersActions) {
-    BackHandler { actions.onRename(null) }
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)).clickable(onClick = { actions.onRename(null) }))
-        Column(Modifier.padding(start = 24.dp, top = 220.dp, end = 24.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Mts.Surface200).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.helpers_rename_this_helper), style = HqType.H2, color = Mts.Ink)
-            val shape = RoundedCornerShape(12.dp)
-            BasicTextField(text, { actions.onRename(it) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), singleLine = true, keyboardOptions = HqKeyboard.Sentences)
-            PrimaryButton(stringResource(R.string.quick_note_save), Modifier.fillMaxWidth(), enabled = text.isNotBlank(), onClick = actions.onSaveRename)
-        }
+    Popup(onBack = { actions.onRename(null) }, onOutside = { actions.onRename(null) }) {
+        Text(stringResource(R.string.helpers_rename_this_helper), style = HqType.H2, color = Mts.Ink)
+        val shape = RoundedCornerShape(12.dp)
+        BasicTextField(text, { actions.onRename(it) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), singleLine = true, keyboardOptions = HqKeyboard.Sentences)
+        PrimaryButton(stringResource(R.string.quick_note_save), Modifier.fillMaxWidth(), enabled = text.isNotBlank(), onClick = actions.onSaveRename)
     }
 }
 

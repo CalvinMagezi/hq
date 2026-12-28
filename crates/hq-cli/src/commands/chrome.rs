@@ -1,11 +1,15 @@
 //! `hq chrome install`: register the Native Messaging host and unpack the extension.
 //! `hq chrome profiles`: which Chrome profiles have it.
+//! `hq chrome status`: which of them are connected right now, by name.
 
 use anyhow::{Result, bail};
 use std::path::PathBuf;
 
 #[cfg(unix)]
-pub fn run(sub: &str, hosts_dir: Option<PathBuf>) -> Result<()> {
+mod status;
+
+#[cfg(unix)]
+pub fn run(sub: &str, hosts_dir: Option<PathBuf>, json: bool) -> Result<()> {
     use anyhow::Context;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -13,7 +17,16 @@ pub fn run(sub: &str, hosts_dir: Option<PathBuf>) -> Result<()> {
     match sub {
         "install" => {}
         "profiles" => return profiles(&home, &hq_core::config::HqConfig::hq_dir()),
-        _ => bail!("unknown subcommand '{sub}': use `hq chrome install` or `hq chrome profiles`"),
+        "status" => {
+            let hosts_dir = hosts_dir.unwrap_or_else(|| hq_host::default_hosts_dir(&home));
+            return status::run(
+                &home,
+                &hq_core::config::HqConfig::hq_dir(),
+                &hosts_dir,
+                json,
+            );
+        }
+        _ => bail!("unknown subcommand '{sub}': use `hq chrome install`, `profiles` or `status`"),
     }
     let plan = hq_host::InstallPlan {
         hq_exe: std::env::current_exe().context("finding this hq binary")?,
@@ -52,7 +65,7 @@ fn print_steps(extension_dir: &std::path::Path) {
 fn profiles(home: &std::path::Path, hq_dir: &std::path::Path) -> Result<()> {
     use anyhow::Context;
     use hq_host::ProfileExtension;
-    let data = hq_host::default_user_data_dir(home);
+    let data = hq_host::chrome_data_dir(home);
     let id = hq_host::chrome_extension_id().context("reading the extension's id")?;
     let found = hq_host::chrome_profiles(&data, &id).map_err(|e| {
         let hint = if e.kind() == std::io::ErrorKind::PermissionDenied {
@@ -83,6 +96,6 @@ fn profiles(home: &std::path::Path, hq_dir: &std::path::Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-pub fn run(_sub: &str, _hosts_dir: Option<PathBuf>) -> Result<()> {
+pub fn run(_sub: &str, _hosts_dir: Option<PathBuf>, _json: bool) -> Result<()> {
     bail!("hq chrome is only supported on Unix platforms")
 }

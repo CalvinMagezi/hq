@@ -127,8 +127,13 @@ android {
         buildConfig = true
     }
 
-    // Keep every file of the web build; the default pattern drops names that start with "." or "_".
-    androidResources { ignoreAssetsPattern = "!.svn:!.git" }
+    androidResources {
+        // Keep every file of the web build; the default pattern drops names that start with "." or "_".
+        ignoreAssetsPattern = "!.svn:!.git"
+        // HQ speaks English (apps/strings/en.yaml). The libraries carry their words in some 80 languages, about 3 MB
+        // that is stored unpacked in every APK. A new language is added here when its strings are.
+        localeFilters += "en"
+    }
 
     lint {
         // android.jar 36 holds APIs newer than minSdk 26. This check stops a call to one of them from

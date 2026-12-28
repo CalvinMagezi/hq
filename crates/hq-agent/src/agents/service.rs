@@ -75,6 +75,8 @@ pub struct AgentService {
     egress_gate: Option<Arc<hq_tools::egress_gate::Gate>>,
     /// See [`LookupTools`]. `None` = explorers look at files only.
     lookup_tools: Option<LookupTools>,
+    /// A confined child may look at its folder's pages in a sealed browser (`web_check`).
+    page_checks: bool,
 }
 
 /// Makes HQ's own reading tools (vault, tasks, GitHub) for an explorer child.
@@ -183,6 +185,7 @@ impl AgentService {
             taint: crate::governance::TaintTracker::new(),
             egress_gate: None,
             lookup_tools: None,
+            page_checks: false,
         }
     }
 
@@ -213,6 +216,12 @@ impl AgentService {
             self.allowed_paths = vec![root];
             self.confined = true;
         }
+        self
+    }
+
+    /// Let a confined child open the pages in its folder in a browser with no network.
+    pub fn with_page_checks(mut self) -> Self {
+        self.page_checks = true;
         self
     }
 
@@ -901,6 +910,17 @@ impl AgentService {
                 &self.vault_path,
                 self.db.as_ref(),
             )));
+        }
+
+        // Only a confined child has one folder whose pages this is about.
+        if self.page_checks
+            && confined
+            && let Some(folder) = allowed_paths.first()
+            && let Some(check) = hq_tools::e2e::checkout::WebCheckTool::here(folder.to_path_buf())
+        {
+            tools.push(Box::new(crate::builder::HqToolAdapter {
+                inner: Box::new(check),
+            }));
         }
 
         // Recursion-guarded decomposition tool. A child at `depth + 1` may spawn
