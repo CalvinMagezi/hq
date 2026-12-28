@@ -274,6 +274,26 @@ impl WatchingChat {
     }
 }
 
+/// Said under a look at a working helper that this chat drives. Each further look in the same
+/// reply sends the whole chat to the model again, and the answer arrives without one.
+pub const WILL_WAKE: &str = "HQ wakes this chat when this helper finishes a turn or gets stuck. \
+    Do not check on it again in this reply: say what is running and end your reply.";
+
+/// Whether `chat` drives `session_id`, so its next event wakes the chat without being asked for.
+pub fn wakes_chat(db: &Database, chat: Option<&WatchingChat>, session_id: &str) -> bool {
+    let Some(chat) = chat else {
+        return false;
+    };
+    db.with_conn(|c| registry::get(c, session_id))
+        .ok()
+        .flatten()
+        .is_some_and(|row| {
+            row.drive
+                && row.status == registry::STATUS_RUNNING
+                && row.owner_thread.as_deref() == Some(chat.thread.as_str())
+        })
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct NewWatch<'a> {
     pub thread: &'a str,
