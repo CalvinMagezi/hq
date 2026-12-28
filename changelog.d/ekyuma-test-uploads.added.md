@@ -1,0 +1,1 @@
+A browser test can now try an app's upload forms. The tester writes small test files into `start` (or asks for a sample picture or PDF), the approval card names them, and `act` with `attach` puts them into a file box. Nothing is taken from your computer or vault.

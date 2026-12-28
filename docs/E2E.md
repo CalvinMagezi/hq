@@ -135,6 +135,21 @@ run and every branch.
 - On a shared run, only the agent with the wheel can fork, act in a branch or close one. Watchers can
   look at a branch.
 
+## Uploading a test file
+
+`start` with `uploads` gives the run up to five small files, 64 KB in all, to put into the app's upload
+forms. Each has a plain `name` and either `text` or `base64`. A `.png` or `.pdf` name alone is a tiny
+sample picture or one page PDF. Then `act` with `{type: attach, reference, files: [names]}` puts them
+into a file box, and pressing the form's button sends them.
+
+- The tester writes the files. HQ reads none from a disk or the vault for this, so a run can send an
+  app only what its tester could have typed into it.
+- A file can go to the run's own addresses and nowhere else. The owner's card names the files, and a
+  yes to a run without them does not cover one with them.
+- Ekyuma only. An app that reads a file before sending it (a preview, a resize, an upload of the bare
+  file to a storage address) does not work yet.
+- Both your own chat and `test_browser` can upload.
+
 ## Keeping a download or a page
 
 `start` with `keep_files: true` lets a run keep what the app hands it. The card says so, and a yes to a
