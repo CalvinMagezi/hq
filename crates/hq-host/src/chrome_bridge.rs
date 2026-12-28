@@ -198,6 +198,42 @@ pub struct ProfileSnapshot {
     pub version: Option<String>,
     pub tabs: Vec<Value>,
     pub last_seen_ms: u64,
+    /// The Chrome profile folder it is in (`Default`, `Profile 1`), when that could be told.
+    pub chrome_dir: Option<String>,
+    /// The name Chrome shows for that profile.
+    pub chrome_name: Option<String>,
+}
+
+impl ProfileSnapshot {
+    /// What HQ calls this profile: the name the owner gave it in the extension's popup, else
+    /// Chrome's own, else the made-up one.
+    pub fn name(&self) -> &str {
+        let made_up = self
+            .profile_id
+            .get(..8)
+            .is_some_and(|head| self.profile_label.strip_prefix("profile-") == Some(head));
+        match &self.chrome_name {
+            Some(chrome) if made_up => chrome,
+            _ => &self.profile_label,
+        }
+    }
+
+    fn answers_to(&self, wanted: &str) -> bool {
+        let wanted = wanted.to_lowercase();
+        [Some(self.name()), self.chrome_name.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|n| n.to_lowercase() == wanted)
+    }
+}
+
+/// `"Work" (id), "Personal" (id)`: the connected profiles, for an error to choose from.
+fn choices(profiles: &[ProfileSnapshot]) -> String {
+    profiles
+        .iter()
+        .map(|p| format!("\"{}\" ({})", p.name(), p.profile_id))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(unix)]
@@ -213,7 +249,7 @@ mod unix_impl {
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::sync::{Arc, Mutex, OnceLock, mpsc};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -236,7 +272,23 @@ mod unix_impl {
         version: Option<String>,
         tabs: Vec<Value>,
         last_seen_ms: u64,
+        /// The Chrome profile folder and name it is in.
+        chrome: Option<(String, String)>,
         writer: Arc<Mutex<UnixStream>>,
+    }
+
+    /// Where Chrome keeps its profiles, once the host said so.
+    type ChromeData = Arc<OnceLock<PathBuf>>;
+
+    /// The folders on this computer a connection works with.
+    struct Folders {
+        meet: PathBuf,
+        chrome: ChromeData,
+    }
+
+    fn chrome_profile(data: &ChromeData, profile_id: &str) -> Option<(String, String)> {
+        let extension = crate::chrome_install::extension_id().ok()?;
+        crate::chrome_profiles::chrome_profile_of(data.get()?, &extension, profile_id)
     }
 
     /// A request waiting for a reply: only the profile it was sent to may answer it.
@@ -339,6 +391,7 @@ mod unix_impl {
         conns: Arc<Mutex<Vec<Conn>>>,
         /// Set when the last extension to leave said the owner paused it.
         paused: Arc<AtomicBool>,
+        chrome_data: ChromeData,
         next_req_id: AtomicU64,
         accept_thread: Option<JoinHandle<()>>,
         /// Closed at the end, which wakes the thread that waits for callers.
@@ -359,6 +412,8 @@ mod unix_impl {
             let next_conn_id = Arc::new(AtomicU64::new(1));
             let paused = Arc::new(AtomicBool::new(false));
             let paused_bg = Arc::clone(&paused);
+            let chrome_data: ChromeData = Arc::default();
+            let chrome_data_bg = Arc::clone(&chrome_data);
             let meet_dir = crate::meet_journal::dir_for(&socket_path);
 
             let stop_bg = Arc::clone(&stop);
@@ -379,9 +434,12 @@ mod unix_impl {
                             let pend = Arc::clone(&pending_bg);
                             let s = Arc::clone(&stop_bg);
                             let paused = Arc::clone(&paused_bg);
-                            let meet = meet_dir.clone();
+                            let folders = Folders {
+                                meet: meet_dir.clone(),
+                                chrome: Arc::clone(&chrome_data_bg),
+                            };
                             let handle = thread::spawn(move || {
-                                handle_connection(conn_id, stream, p, pend, s, paused, meet)
+                                handle_connection(conn_id, stream, p, pend, s, paused, folders)
                             });
                             let mut guard = conns_bg.lock().expect("conns lock poisoned");
                             guard.retain(|c| !c.handle.is_finished());
@@ -411,6 +469,7 @@ mod unix_impl {
                 pending,
                 conns,
                 paused,
+                chrome_data,
                 next_req_id: AtomicU64::new(1),
                 accept_thread: Some(accept_thread),
                 wake,
@@ -422,8 +481,41 @@ mod unix_impl {
             &self.socket_path
         }
 
+        /// Says where Chrome keeps its profiles, so each connection can be named after the one
+        /// it is in. Set once.
+        pub fn set_chrome_data(&self, dir: PathBuf) {
+            let _ = self.chrome_data.set(dir);
+        }
+
+        /// Looks again for the profiles not placed yet: one that had not written its storage
+        /// when it said hello.
+        fn place_profiles(&self) {
+            let unplaced: Vec<String> = self
+                .profiles
+                .lock()
+                .expect("profiles lock poisoned")
+                .iter()
+                .filter(|(_, e)| e.chrome.is_none())
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in unplaced {
+                let Some(found) = chrome_profile(&self.chrome_data, &id) else {
+                    continue;
+                };
+                if let Some(entry) = self
+                    .profiles
+                    .lock()
+                    .expect("profiles lock poisoned")
+                    .get_mut(&id)
+                {
+                    entry.chrome = Some(found);
+                }
+            }
+        }
+
         /// Returns a sorted snapshot of all currently connected profiles.
         pub fn profiles(&self) -> Vec<ProfileSnapshot> {
+            self.place_profiles();
             let guard = self.profiles.lock().expect("profiles lock poisoned");
             let mut out: Vec<ProfileSnapshot> = guard
                 .iter()
@@ -434,6 +526,8 @@ mod unix_impl {
                     version: entry.version.clone(),
                     tabs: entry.tabs.clone(),
                     last_seen_ms: entry.last_seen_ms,
+                    chrome_dir: entry.chrome.as_ref().map(|(dir, _)| dir.clone()),
+                    chrome_name: entry.chrome.as_ref().map(|(_, name)| name.clone()),
                 })
                 .collect();
             out.sort_by(|a, b| a.profile_id.cmp(&b.profile_id));
@@ -477,29 +571,30 @@ mod unix_impl {
             self.send_and_wait(profile_id, &req_id, &payload, timeout)
         }
 
-        /// Resolves which connected profile a command is for: the named one, else the only one.
+        /// Resolves which connected profile a command is for: the one named by id or by name,
+        /// else the only one.
         pub fn resolve_profile(&self, named: Option<&str>) -> Result<String, ChromeBridgeError> {
-            let guard = self.profiles.lock().expect("profiles lock poisoned");
-            if let Some(id) = named.filter(|s| !s.is_empty()) {
-                return if guard.contains_key(id) {
-                    Ok(id.to_string())
-                } else if guard.is_empty() {
-                    Err(ChromeBridgeError::ChromeNotRunning)
-                } else {
-                    Err(ChromeBridgeError::ProfileNotFound(id.to_string()))
-                };
+            let connected = self.profiles();
+            if connected.is_empty() {
+                return Err(ChromeBridgeError::ChromeNotRunning);
             }
-            let mut ids: Vec<&String> = guard.keys().collect();
-            ids.sort();
-            match ids.as_slice() {
-                [] => Err(ChromeBridgeError::ChromeNotRunning),
-                [only] => Ok((*only).clone()),
-                many => Err(ChromeBridgeError::ProfileRequired(
-                    many.iter()
-                        .map(|s| s.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )),
+            let Some(named) = named.filter(|s| !s.is_empty()) else {
+                return match connected.as_slice() {
+                    [only] => Ok(only.profile_id.clone()),
+                    many => Err(ChromeBridgeError::ProfileRequired(choices(many))),
+                };
+            };
+            if connected.iter().any(|p| p.profile_id == named) {
+                return Ok(named.to_string());
+            }
+            let matching: Vec<ProfileSnapshot> = connected
+                .into_iter()
+                .filter(|p| p.answers_to(named))
+                .collect();
+            match matching.as_slice() {
+                [] => Err(ChromeBridgeError::ProfileNotFound(named.to_string())),
+                [only] => Ok(only.profile_id.clone()),
+                many => Err(ChromeBridgeError::ProfileRequired(choices(many))),
             }
         }
 
@@ -667,7 +762,7 @@ mod unix_impl {
         pending: PendingMap,
         stop: Arc<AtomicBool>,
         paused: Arc<AtomicBool>,
-        meet_dir: PathBuf,
+        folders: Folders,
     ) {
         let Ok(writer_stream) = reader.try_clone() else {
             return;
@@ -726,6 +821,8 @@ mod unix_impl {
                         .and_then(Value::as_str)
                         .map(ToString::to_string);
                     paused.store(false, Ordering::Relaxed);
+                    let chrome = chrome_profile(&folders.chrome, &profile_id);
+                    let chrome_name = chrome.as_ref().map(|(_, name)| name.clone());
 
                     {
                         let mut guard = profiles.lock().expect("profiles lock poisoned");
@@ -746,6 +843,7 @@ mod unix_impl {
                                 version,
                                 tabs,
                                 last_seen_ms: now_ms(),
+                                chrome,
                                 writer: Arc::clone(&writer),
                             },
                         );
@@ -759,6 +857,7 @@ mod unix_impl {
                             "profile_id": profile_id,
                             "ok": true,
                             "expected_version": crate::chrome_install::embedded_version(),
+                            "chrome_profile": chrome_name,
                         }),
                     );
                 }
@@ -792,7 +891,7 @@ mod unix_impl {
                 // Captions of a meeting the owner is taking notes of. Acknowledged only once
                 // written, so the extension keeps what did not land.
                 "meet_lines" if registered_profile.is_some() => {
-                    match crate::meet_journal::append(&meet_dir, &msg, SystemTime::now()) {
+                    match crate::meet_journal::append(&folders.meet, &msg, SystemTime::now()) {
                         Ok(()) => {
                             let _ = write_reply(
                                 &writer,

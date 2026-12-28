@@ -10,6 +10,8 @@ compiled for `aarch64-apple-darwin` and has never run.
 
 What is owed:
 
+- On a Mac: the fallback for "which app is in front" (the owner of the front window), the second read of a page a browser
+  had not built yet, and that `AXPress` on a button that opens a dialog presses once. Added 2026-12-27.
 - On a Mac: what Safari and Chrome list on a sign-in page, whether `AXPress` presses web buttons,
   whether filling a web field (click, select all, type) is taken by the page, and how long a read of
   a busy window takes. Whether a pointer left by HQ reads back within 4 points.

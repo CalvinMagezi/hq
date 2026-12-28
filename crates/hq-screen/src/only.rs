@@ -285,6 +285,12 @@ impl Only {
         }
     }
 
+    /// Refuses a click at `at` that would land elsewhere: a window can open over the app while a
+    /// step waits for what it names.
+    pub(crate) fn reaches(&self, screen: &mut dyn Screen, at: (i32, i32)) -> Result<(), Fail> {
+        self.under(&screen.windows()?, at)
+    }
+
     /// Whether what is typed would go to this app.
     fn in_front(&self, windows: &[Window]) -> Result<(), Fail> {
         let prompt = windows

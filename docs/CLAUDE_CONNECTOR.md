@@ -184,8 +184,8 @@ On top of the scope:
   the exact call to your chat (and the web inbox) with Approve and Dismiss. One approval runs that
   call once, with exactly those arguments. A client that takes MCP tasks gets a task back at once
   and fetches the result itself after you approve, so you do not have to tell it. Any other client
-  waits 40 seconds and is then told to call again after you approve. A request, and a dismissal,
-  lasts a day.
+  waits 40 seconds and is then told it has not run (see "What the app is told while it waits"). A
+  request, and a dismissal, lasts a day.
 - **Notes and tasks need no approval.** Claude can create, edit, move and trash notes, and
   create and update tasks (tags, assignees and all), without asking you. A deleted note goes to
   `_trash/` and stays there for 30 days. The exception is the vault's system folders: `skills/`,
@@ -215,6 +215,23 @@ impossible. And whatever HQ's tools return becomes part of your Claude conversat
 Anthropic stores under its own terms. If your vault holds things that must not leave it, choose
 Tasks or Read only, or do not connect. The three named profiles, what each tool list holds and
 how to move an existing connection to a narrower one are in `docs/security/CONNECTOR_PROFILES.md`.
+
+## What the app is told while it waits
+
+A call that waits answers that it has not run, with a request id and when the request lapses. A
+connection has three tools for its own requests, and no other connection's:
+
+| Tool | Does |
+|---|---|
+| `approval_status` | Says where each request stands: waiting, approved and not yet run, done, failed, declined, lapsed, withdrawn or set aside. Looking never raises a new card. |
+| `approval_run` | Runs an approved call by its id, so nothing has to be typed again. It goes through the same checks as the call sent again: your yes is for that exact tool and those exact arguments, and is used once. |
+| `approval_withdraw` | Takes back a request that still waits. It cannot answer one or undo your answer. Cards taken back in the last ten minutes still count toward the limit of five waiting, so asking and withdrawing in a loop cannot keep buzzing you. |
+
+The app can say why it is asking (`why` beside the tool and arguments). The card shows it on its own
+line as the app's words, which HQ has not checked. It is not part of what you approve.
+
+When you say no, `POST /api/notifications/{id}/action` takes an optional `note` with `reject`, and
+the app is given your words.
 
 ## Protocol versions and tasks
 

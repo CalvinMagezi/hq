@@ -128,6 +128,9 @@ it says to update rather than testing under good conditions.
   not counted again.
 - On an `ekyuma` run, `usage` says what the run cost (data, requests, reuses, the heaviest addresses)
   and `problems` says what broke: console errors, uncaught errors, and requests that failed.
+- On an `ekyuma` run, `look` takes `find` (only the lines holding some text) and `from` (read on where a
+  long reply was cut). A `confirm` or `prompt` is answered no, unless that `act` passes
+  `accept_dialogs`; the reply lists what was shown in `dialogs`.
 - A connection that fails during `sign_in` answers `connection_failed`, and the login is not counted
   as refused.
 - `device: weak_phone` is a 360 by 800 screen with the processor slowed six times.
@@ -285,7 +288,13 @@ is the engine's to-do list.
 
 ## Limits worth knowing
 
-- Eight lanes at once per computer; a lane idle for 15 minutes is stopped; one reply may take 60 s.
+- 24 lanes at once on a computer and 8 on a phone, at most 8 of them Chromium, and 3 for one helper
+  or connected agent. A lane busy with a step still counts and is listed. A second call to it waits
+  its turn. A lane idle for 15 minutes is stopped; one reply may take 60 s.
+- What a lane of HQ's engine holds (4-processor Linux, release build, all lanes working at once):
+  about 3 MB each on a plain page, 14 MB on a page that draws a 600-row table with scripts. 50 of
+  the second kind held 680 MB together. A page that takes memory or never finishes costs its own
+  lane only. Phone and Mac figures are not measured yet.
 - Three at once for a helper or an outside agent.
 - `e2e` is your own chat's: a helper, a team or a connector cannot start or drive its runs.
 - A locked-down host opens no lane.

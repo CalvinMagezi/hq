@@ -54,8 +54,15 @@ export function keepSaver(on: boolean): void {
   }
 }
 
-const bitmap = (jpeg_b64: string) =>
-  createImageBitmap(new Blob([Uint8Array.from(atob(jpeg_b64), (c) => c.charCodeAt(0))], { type: 'image/jpeg' }))
+/** The bytes of a base64 string. A plain loop: `Uint8Array.from` with a mapping took twenty times as long on a whole screen. */
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  const raw = atob(text)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+  return bytes
+}
+
+const bitmap = (jpeg_b64: string) => createImageBitmap(new Blob([fromBase64(jpeg_b64)], { type: 'image/jpeg' }))
 
 /**
  * Paints an answer onto the canvas. False when its parts cannot go on what is there, so the whole picture has to be asked

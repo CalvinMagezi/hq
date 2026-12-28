@@ -131,7 +131,7 @@ pub(crate) fn paint(
     }
 }
 
-fn kept_out(app: &str) -> Fail {
+pub(crate) fn kept_out(app: &str) -> Fail {
     (
         "private_app",
         format!(

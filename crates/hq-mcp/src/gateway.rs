@@ -241,6 +241,12 @@ pub fn create_gateway_tools_for(
         },
         "required": ["tool"]
     });
+    // Only a call that can wait for the owner takes a reason.
+    let mut write_schema = call_schema.clone();
+    write_schema["properties"]["why"] = json!({
+        "type": "string",
+        "description": "If the owner may have to approve this: why you are asking, in one sentence. They see it as your words."
+    });
 
     use rmcp::model::ToolAnnotations;
     let mut tools = vec![
@@ -277,7 +283,7 @@ pub fn create_gateway_tools_for(
             Tool::new(
                 WRITE_TOOL,
                 "Run any Agent-HQ tool you may use, including ones that create, change or send things. Use hq_read for tools that only read. Find tools and their parameters with hq_discover.",
-                rmcp::model::object(call_schema.clone()),
+                rmcp::model::object(write_schema.clone()),
             )
             .annotate(
                 ToolAnnotations::new()
@@ -291,7 +297,7 @@ pub fn create_gateway_tools_for(
     tools.push(Tool::new(
         CALL_TOOL,
         "Call any Agent-HQ tool by name with arguments (the same as hq_write, for older clients). Use hq_discover first to find available tools and their parameter schemas.",
-        rmcp::model::object(call_schema),
+        rmcp::model::object(write_schema),
     ));
     tools
 }
@@ -1073,6 +1079,12 @@ fn touches_owner_only_folder(tool: &str, args: &Value) -> bool {
 /// for looking and saving instead, see `remote_mcp::call_asks_owner`), and `hq_ask` in full mode hands the question to HQ's own
 /// agent with every tool, so both count.
 pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Value) -> bool {
+    // An old name is judged as the tool it runs, here too: a step in a batch arrives as it was sent.
+    if let Some(alias) = hq_tool_api::aliases::alias_for(tool) {
+        let mut args = args.clone();
+        hq_tool_api::aliases::apply_preset(alias, &mut args);
+        return needs_owner_confirmation(registry, alias.new, &args);
+    }
     // A batch waits when any step in it would; the card then shows every step.
     if tool == hq_tools::run_steps::TOOL {
         return hq_tools::run_steps::parse(args).is_ok_and(|steps| {
@@ -2081,6 +2093,22 @@ mod tests {
             needs_owner_confirmation(&registry, "office_file", &json!({})),
             "no action asks"
         );
+    }
+
+    #[test]
+    fn an_old_tool_name_asks_exactly_when_its_new_one_does() {
+        let registry = ToolRegistry::new();
+        let none = json!({});
+        for alias in hq_tool_api::aliases::ALIASES {
+            let mut args = none.clone();
+            hq_tool_api::aliases::apply_preset(alias, &mut args);
+            assert_eq!(
+                needs_owner_confirmation(&registry, alias.old, &none),
+                needs_owner_confirmation(&registry, alias.new, &args),
+                "{}",
+                alias.old
+            );
+        }
     }
 
     #[test]

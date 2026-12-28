@@ -1,7 +1,7 @@
 //! The methods, over whichever [`Screen`] this computer has.
 
 use std::sync::atomic::AtomicU32;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{Value, json};
@@ -19,6 +19,12 @@ const WAKE_TRIES: u32 = 8;
 const WAKE_WAIT_MS: u64 = 500;
 /// Steps a drag takes between where it starts and ends, so an app sees it move.
 const DRAG_STEPS: i32 = 12;
+/// How long a name that is not there yet, or is still greyed out, is waited for before a step by
+/// name gives up: the click just before it often opens or enables what it names. A host's call
+/// has well under a minute in all.
+const APPEARS: Duration = Duration::from_millis(2500);
+const APPEARS_TRIES: u32 = 6;
+const APPEARS_PAUSE_MS: u64 = 400;
 
 pub(crate) fn call(screen: &mut dyn Screen, method: &str, params: &Value) -> Result<Value, Fail> {
     match method {
@@ -180,10 +186,7 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         };
         let image = match whole {
             Some(shot) => decoded(&shot?)?,
-            None => {
-                let captured = capture(screen, &display, owner, &before)?;
-                picture::shrink(&captured, max_width).unwrap_or(captured)
-            }
+            None => picture::shrink_again(capture(screen, &display, owner, &before)?, max_width),
         };
         let mut out = live::answer(image, quality, since)?;
         out["display"] = json!(display.index);
@@ -253,7 +256,7 @@ fn ui(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         private::may_type(&screen.windows()?)?;
     }
     let (all, from_picture) = named(screen, &display, owners(params))?;
-    Ok(listed(params, &display, &display, all, from_picture))
+    listed(screen, params, &display, &display, all, from_picture)
 }
 
 /// What one app shows by name.
@@ -262,19 +265,20 @@ fn app_ui(screen: &mut dyn Screen, params: &Value, only: &Only) -> Result<Value,
     screen.may(None)?;
     let view = only.view(screen, params)?;
     let (all, from_picture) = only.named(screen, &view)?;
-    let mut out = listed(params, &view.area, &view.whole, all, from_picture);
+    let mut out = listed(screen, params, &view.area, &view.whole, all, from_picture)?;
     out["app"] = json!(only.name());
     Ok(out)
 }
 
 /// The list a caller gets, cut to what is under a place when one is asked about.
 fn listed(
+    screen: &mut dyn Screen,
     params: &Value,
     display: &Display,
     whole: &Display,
     mut all: Vec<Element>,
     from_picture: bool,
-) -> Value {
+) -> Result<Value, Fail> {
     // Only what is under a place, when one is asked about: what a click there would press.
     let place = params.get("at").and_then(|at| {
         let part = |k: &str| at.get(k).and_then(Value::as_f64);
@@ -293,13 +297,21 @@ fn listed(
     }
     let (rows, more) = elements::list(&all, display);
     let mut out = json!({ "display": display.index, "elements": rows, "more": more });
+    if let Some(app) = screen.front_app() {
+        out["app"] = json!(app);
+    }
+    if place.is_none()
+        && let Some(other) = elements::mostly_on(&all, whole, &screen.displays()?)
+    {
+        out["elsewhere"] = json!(other);
+    }
     if place.is_some() {
         out["at"] = json!(true);
     }
     if from_picture {
         out["from_picture"] = json!(true);
     }
-    out
+    Ok(out)
 }
 
 /// What is on the display by name, and whether it was read off a picture of it: the words, where
@@ -310,7 +322,17 @@ fn named(
     owner: bool,
 ) -> Result<(Vec<Element>, bool), Fail> {
     let cannot = match screen.elements(display) {
-        Ok(all) => return Ok((all, false)),
+        Ok(all) => {
+            // The window list already kept HQ out of a password app in front. The app that was
+            // read is checked too, in case the two disagree.
+            if let Some(app) = screen.front_app()
+                && !owner
+                && private::is_private(app)
+            {
+                return Err(private::kept_out(app));
+            }
+            return Ok((all, false));
+        }
         Err(fail) if fail.0 == "unsupported" => fail,
         Err(fail) => return Err(fail),
     };
@@ -544,17 +566,20 @@ fn perform(
             Ok(None)
         }
         Action::Press { what } => {
-            let (index, element, from_picture) = locate(screen, display, what, owner, view)?;
+            let (index, element, from_picture) = locate(screen, display, what, false, owner, view)?;
             if !from_picture && screen.press(index, &element)? {
                 return Ok(None);
             }
             let at = element.middle();
+            if let Some((only, _)) = view {
+                only.reaches(screen, at)?;
+            }
             screen.pointer(at, None)?;
             click(screen, at, Button::Left, 1, held)?;
             Ok(Some(at))
         }
         Action::Fill { what, text } => {
-            let (index, element, from_picture) = locate(screen, display, what, owner, view)?;
+            let (index, element, from_picture) = locate(screen, display, what, true, owner, view)?;
             // Words off a picture are not fields: typing over one would replace who knows what.
             if from_picture {
                 return Err((
@@ -569,6 +594,9 @@ fn perform(
             }
             // No way to set it: into the field, everything selected, and typed over.
             let at = element.middle();
+            if let Some((only, _)) = view {
+                only.reaches(screen, at)?;
+            }
             screen.pointer(at, None)?;
             click(screen, at, Button::Left, 1, held)?;
             let all = if screen.platform() == "macos" {
@@ -588,19 +616,58 @@ fn perform(
     }
 }
 
+/// The element a step means, waiting a moment for one that is on its way.
 fn locate(
     screen: &mut dyn Screen,
     display: &Display,
     what: &Named,
+    filling: bool,
     owner: bool,
     view: Option<&(&Only, View)>,
 ) -> Result<(usize, Element, bool), Fail> {
-    let (mut all, from_picture) = match view {
-        Some((only, view)) => only.named(screen, view)?,
-        None => named(screen, display, owner)?,
-    };
-    let at = elements::find(&all, display, what)?;
-    Ok((at, all.swap_remove(at), from_picture))
+    let started = Instant::now();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let last = tries >= APPEARS_TRIES || started.elapsed() >= APPEARS;
+        let found = match view {
+            Some((only, view)) => only.named(screen, view),
+            None => named(screen, display, owner),
+        };
+        match found {
+            Ok((mut all, from_picture))
+                if last || elements::ready(&all, display, what, filling) =>
+            {
+                return match elements::find(&all, display, what, filling) {
+                    Ok(at) => Ok((at, all.swap_remove(at), from_picture)),
+                    Err((code, message)) => {
+                        let displays = screen.displays()?;
+                        let other = elements::elsewhere(&all, display, &displays, &what.name);
+                        Err(match other {
+                            Some(n) => (
+                                code,
+                                format!("{message} It is on display {n}: pass display {n}."),
+                            ),
+                            None => (code, message),
+                        })
+                    }
+                };
+            }
+            Ok(_) => {}
+            // Between two windows, or too busy to answer: once more.
+            Err(fail) if fail.0 == "screen_failed" && !last => {}
+            Err(fail) => return Err(fail),
+        }
+        screen.pause(APPEARS_PAUSE_MS);
+        // The person may have taken over, or a password window come up, while HQ waited.
+        if !owner {
+            if let (Some(watch), Some(at)) = (screen.watch(), screen.pointer_at()) {
+                let mut watch = watch.lock().unwrap_or_else(|e| e.into_inner());
+                watch.check(at, Instant::now())?;
+            }
+            private::may_type(&screen.windows()?)?;
+        }
+    }
 }
 
 fn click(

@@ -308,6 +308,10 @@ async fn handle_mcp(
     } else {
         Reach::default()
     };
+    let reach = match grant {
+        Some(_) => reach.with_own_requests(),
+        None => reach,
+    };
 
     let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("");
     tracing::debug!(method = %method, "mcp_http: handling json-rpc method");

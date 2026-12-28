@@ -41,7 +41,8 @@ mod chrome_install;
 mod chrome_profiles;
 #[cfg(unix)]
 pub use chrome_profiles::{
-    ChromeProfile, ProfileExtension, chrome_profiles, default_user_data_dir,
+    ChromeProfile, ProfileExtension, chrome_data_dir, chrome_profile_of, chrome_profiles,
+    default_user_data_dir,
 };
 #[cfg(unix)]
 mod meet_journal;
