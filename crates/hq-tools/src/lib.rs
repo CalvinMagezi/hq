@@ -105,6 +105,7 @@ pub mod prose_lint;
 pub mod provenance;
 pub mod read_runs;
 pub mod reminders;
+pub mod request_view;
 pub mod roles;
 pub mod routines;
 pub mod run_steps;

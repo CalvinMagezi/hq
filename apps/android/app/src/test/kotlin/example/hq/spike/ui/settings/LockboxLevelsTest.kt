@@ -45,6 +45,12 @@ class LockboxLevelsTest {
         assertEquals(listOf(LockboxChosen(notes.who, LockboxAccess.Off)), LockboxLevels.chosen(box.callers, emptyMap(), key = true))
     }
 
+    @Test fun oneTheOwnerStoppedStartsOffOnTheNextToolOrKey() {
+        val stopped = claude.copy(shutOut = true)
+        assertEquals(listOf(LockboxChosen(claude.who, LockboxAccess.Off)), LockboxLevels.chosen(listOf(stopped), emptyMap(), key = false))
+        assertEquals(listOf(LockboxChosen(claude.who, LockboxAccess.Off)), LockboxLevels.chosen(listOf(stopped), emptyMap(), key = true))
+    }
+
     @Test fun aSignInIsDoneWhenTheRightOneIsThere() {
         val new = wiki.copy(name = "tasks", updatedAt = 20)
         // HQ renewing another one meanwhile is not the owner's sign-in.

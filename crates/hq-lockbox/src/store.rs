@@ -21,6 +21,12 @@ const USES_FILE: &str = "uses.jsonl";
 const FROZEN_FILE: &str = "shut";
 const LOCK_FILE: &str = "lock";
 const RENEW_FILE: &str = "renew.lock";
+/// How much of what one caller is refused is written down.
+const REFUSAL_WINDOW_SECS: i64 = 10 * 60;
+const REFUSALS_PER_WINDOW: usize = 20;
+const REFUSAL_LOOK_BACK: usize = 200;
+/// What a record line of a call that did not go through ends with.
+pub const FAILED: &str = ": ended in an error";
 
 static INSTALLED: OnceLock<Arc<Lockbox>> = OnceLock::new();
 
@@ -45,6 +51,8 @@ pub struct Lockbox {
 pub struct Opened {
     pub meta: Meta,
     pub secret: Secret,
+    /// Who it was opened for, so what became of the call can be written down under the same name.
+    pub who: Who,
 }
 
 /// What [`Lockbox::import`] did, in numbers.
@@ -457,7 +465,11 @@ impl Lockbox {
                 item: name.into(),
             });
         }
-        Ok(Opened { meta, secret })
+        Ok(Opened {
+            meta,
+            secret,
+            who: who.clone(),
+        })
     }
 
     fn read_grants(&self, key: &MasterKey) -> Result<Vec<Grant>> {
@@ -569,6 +581,32 @@ impl Lockbox {
             };
         }
         self.key().err().map(|e| e.to_string())
+    }
+
+    /// Writes down that something was not done for `who`, or did not go through. A caller that keeps
+    /// trying is written down once per thing and only so often, so it cannot push the older lines out
+    /// of the record. A name nobody has is not written.
+    pub fn refused(&self, name: &str, who: &Who, what: &str) -> Result<()> {
+        self.meta(name)?;
+        let since = self.now() - REFUSAL_WINDOW_SECS;
+        let who_word = who.to_string();
+        let recent: Vec<Use> = self
+            .uses(REFUSAL_LOOK_BACK)
+            .into_iter()
+            .filter(|u| !u.ok && u.at > since && u.who == who_word)
+            .collect();
+        if recent.len() >= REFUSALS_PER_WINDOW
+            || recent.iter().any(|u| u.item == name && u.what == what)
+        {
+            return Ok(());
+        }
+        self.note(who, name, what, false)
+    }
+
+    /// Writes down that a call HQ made with an item came back with an error, or not at all.
+    pub fn failed(&self, opened: &Opened, what: &str) -> Result<()> {
+        let what = format!("{what}{FAILED}");
+        self.note(&opened.who, &opened.meta.name, &what, true)
     }
 
     /// The newest uses, newest first.

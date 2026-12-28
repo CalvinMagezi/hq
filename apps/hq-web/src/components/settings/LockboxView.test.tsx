@@ -167,6 +167,12 @@ describe('levels', () => {
     expect(levelsFor(helpers, true)).toEqual(['off', 'read'])
   })
 
+  test('one the owner stopped starts off on the next tool or key', () => {
+    const stopped = { ...claude, shut_out: true }
+    expect(chosenFrom([stopped, chatgpt], {}, false).map((c) => c.access)).toEqual(['off', 'read'])
+    expect(chosenFrom([stopped], {}, true)).toEqual([{ who: claude.who, access: 'off' }])
+  })
+
   test('a finished sign-in is the new one, or the one being renewed, and not another that renewed itself', () => {
     const notion = signIn('notion', 'Notion', 'mcp.example.com')
     const linear = signIn('linear', 'Linear', 'mcp.example.org')

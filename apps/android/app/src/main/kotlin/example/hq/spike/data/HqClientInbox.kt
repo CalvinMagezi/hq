@@ -54,6 +54,8 @@ internal fun inboxItem(n: JSONObject): HqClient.InboxItem {
         reach = ReachFacts.parse(n.optJSONObject("reach")),
         waiting = WaitingFacts.parse(n.optJSONObject("waiting")),
         section = n.optStringOrNull("section"),
+        request = requestView(meta),
+        outcome = meta?.optStringOrNull("outcome"),
     )
 }
 
@@ -67,7 +69,7 @@ suspend fun HqClient.markRead(id: String) { postJson("/api/notifications/${java.
 suspend fun HqClient.clearDone() { postJson("/api/notifications/clear-done") }
 
 /** Records the owner's answer: approve, allow_task, allow_repo, allow_starter, reject or dismiss. */
-suspend fun HqClient.answerNotification(id: String, action: String, starter: String? = null, minutes: Long? = null, until: Long? = null, from: String? = null) {
+suspend fun HqClient.answerNotification(id: String, action: String, starter: String? = null, minutes: Long? = null, until: Long? = null, from: String? = null, note: String? = null) {
     val body = JSONObject().put("action", action)
     // Where the answer came from, so HQ checks it against what that place was offered. Sent only for an item HQ judged.
     if (!from.isNullOrBlank()) body.put("from", from)
@@ -75,6 +77,8 @@ suspend fun HqClient.answerNotification(id: String, action: String, starter: Str
     // A reminder's Snooze: when it rings again. `until` (epoch seconds) wins over `minutes`.
     if (minutes != null) body.put("minutes", minutes)
     if (until != null) body.put("until", until)
+    // With a no to a connection's request: why, for it to read.
+    if (!note.isNullOrBlank()) body.put("note", note)
     send(authed("/api/notifications/${java.net.URLEncoder.encode(id, "UTF-8")}/action").post(json(body)).build()) { }
 }
 

@@ -147,6 +147,10 @@ class InboxActions(
     val onAllowPattern: (InboxCard) -> Unit = {},
     val onAllowRule: (InboxCard) -> Unit = {},
     val onNotNow: (InboxCard) -> Unit = {},
+    /** A no to a connection's request that says why. */
+    val onDeclineWith: (InboxCard, String) -> Unit = { _, _ -> },
+    /** Opens a vault file a request would send. */
+    val onOpenRequestFile: (InboxCard, String, String) -> Unit = { _, _, _ -> },
     val onSandboxGrantAnswer: (InboxCard, SandboxGrantAnswer) -> Unit = { _, _ -> },
     val onDetails: (InboxCard?) -> Unit = {},
     val onClear: (InboxCard) -> Unit = {},
@@ -207,6 +211,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = InboxActions(
         onRefresh = { viewModelScope.launch { refresh() } }, onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onAllowRule = { answer(it, allow = true, action = InboxWords.ALLOW_RULE_ACTION) }, onNotNow = { answer(it, allow = false) },
+        onDeclineWith = { card, note -> answer(card, allow = false, note = note) }, onOpenRequestFile = { card, path, name -> openPath(card, path, name) },
         onSandboxGrantAnswer = ::answerSandboxGrant,
         onDetails = { c -> _state.update { it.copy(details = c) } }, onClear = { clear(listOf(it)) },
         onClearAll = { clear(_state.value.shownUpdates) }, onUndo = ::undo, onDismissLine = { queue.latest()?.let { queue.expire(it) }; _state.update { it.copy(line = null) } },
@@ -396,8 +401,10 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Fetches the item's file to the app's cache with the owner's own sign-in and hands it to the app that opens that kind of file. */
     private fun openFile(card: InboxCard) {
-        val path = card.file ?: return
-        val name = card.fileName ?: return
+        openPath(card, card.file ?: return, card.fileName ?: return)
+    }
+
+    private fun openPath(card: InboxCard, path: String, name: String) {
         viewModelScope.launch {
             val app = getApplication<Application>()
             val failed = { _state.update { it.copy(line = InboxLine(app.getString(R.string.chat_file_link_missing))) } }
@@ -410,7 +417,8 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                     android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
                         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
-                actions.onRead(card)
+                // Opening what a request would send is not reading the request.
+                if (path == card.file) actions.onRead(card)
             } catch (e: HqUnavailable) {
                 failed()
             } catch (e: android.content.ActivityNotFoundException) {
@@ -536,7 +544,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun answer(card: InboxCard, allow: Boolean, action: String? = null) = submitAnswer(card, leavesAtOnce = true) {
+    private fun answer(card: InboxCard, allow: Boolean, action: String? = null, note: String? = null) = submitAnswer(card, leavesAtOnce = true) {
         if (card.dialog != null) {
             // The server answers the dialog it read, and refuses one that moved on (409, handled by submitAnswer).
             client.answerDialog(card.id, if (allow) "approve" else "decline")
@@ -545,7 +553,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             // A helper is answered in its own terminal first, and only if its screen still shows the dialog this card quoted.
             if (card.kind == CardKind.HelperAsks && card.sessionId != null && !answerHelper(card, if (allow) "enter" else "esc")) return@submitAnswer
-            client.answerNotification(card.id, action ?: InboxWords.actionFor(card.kind, allow))
+            client.answerNotification(card.id, action ?: InboxWords.actionFor(card.kind, allow), note = note)
         }
         val spoken = allow && card.kind == CardKind.Approval && card.quote != null && card.threadId != null
         // The card leaves now, not after the refresh below has read the lists again: that read is several requests one after another.

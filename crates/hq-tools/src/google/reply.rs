@@ -79,9 +79,20 @@ fn message_text(raw: &str) -> Option<String> {
     }
 }
 
+/// The message a call sends or drafts, as text, with plain line ends.
+pub(super) fn outgoing_message(body: &Value) -> Option<String> {
+    Some(message_text(raw_of(body)?)?.replace("\r\n", "\n"))
+}
+
 /// The message a call sends or drafts, as the owner should read it on a card: who gets it first,
 /// so that no long header can push a name out of sight.
 pub fn outgoing_mail(body: &Value) -> Option<String> {
+    let (to, text) = addressed(body)?;
+    Some(format!("Goes to\n{}\n\n{text}", to.join("\n")))
+}
+
+/// The message a call carries: its lines that say who gets it, and the whole of it as text.
+pub(super) fn addressed(body: &Value) -> Option<(Vec<String>, String)> {
     let text = message_text(raw_of(body)?)?.replace("\r\n", "\n");
     let head = text.split("\n\n").next().unwrap_or_default();
     let mut to: Vec<String> = Vec::new();
@@ -105,7 +116,7 @@ pub fn outgoing_mail(body: &Value) -> Option<String> {
             to.push(line.trim().to_string());
         }
     }
-    Some(format!("Goes to\n{}\n\n{text}", to.join("\n")))
+    Some((to, text))
 }
 
 /// Puts a message written as plain text into the form Gmail takes. A model writes the message; it
