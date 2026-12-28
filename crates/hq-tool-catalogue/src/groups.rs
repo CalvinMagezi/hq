@@ -54,6 +54,8 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("host", Surfaces::Both, host).db(),
     spec("night", Surfaces::Chat, night).db(),
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
+    // A connected app's own requests for the owner's yes.
+    spec("own_approvals", Surfaces::Mcp, own_approvals).db(),
     // Outside agents only: HQ's own chat has its own `run_steps` (`hq-agent`).
     spec("run_steps", Surfaces::Mcp, run_steps),
     spec("trace", Surfaces::Mcp, trace).db(),
@@ -317,6 +319,15 @@ fn approvals_census(s: &ToolServices) -> Tools {
     vec![Box::new(
         hq_tools::approvals_census::ApprovalsCensusTool::new(s.db()),
     )]
+}
+
+fn own_approvals(s: &ToolServices) -> Tools {
+    use hq_tools::own_approvals as own;
+    vec![
+        Box::new(own::ApprovalStatusTool::new(s.db())),
+        Box::new(own::ApprovalWithdrawTool::new(s.db())),
+        Box::new(own::ApprovalRunTool),
+    ]
 }
 
 /// What agents did, from the append-only ledger: over MCP, on the owner's full key.

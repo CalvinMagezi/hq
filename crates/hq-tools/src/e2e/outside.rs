@@ -202,6 +202,9 @@ impl HqTool for TestBrowserTool {
                     }
                 },
                 "max_chars": { "type": "integer", "description": "look, changes: page size, at most 9000 (the default)." },
+                "find": { "type": "string", "description": "look, ekyuma: only lines holding this text." },
+                "from": { "type": "integer", "description": "look, ekyuma: lines to pass over, to read on." },
+                "accept_dialogs": { "type": "boolean", "description": "act, ekyuma: say yes to this press's confirm or prompt." },
                 "since": { "type": "integer", "description": "log: first entry to return." },
                 "ms": { "type": "integer", "description": "wait: 100 to 20000 (default 1000)." },
                 "outcome": { "type": "string", "enum": ["passed", "failed", "stopped"] },

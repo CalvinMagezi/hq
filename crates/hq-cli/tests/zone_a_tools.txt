@@ -31,7 +31,10 @@
 # trail_marks keeps one-line warnings between agents about a repository in HQ's own database: capped per author and per place, fading by itself, refused when it looks like a secret, never sent anywhere, and shown to a reader as a claim.
 # computer_screen files its own owner card: an outside agent needs a yes for each screen (30 minutes) and another for a step that pays, sends or deletes, and the chat's tool asks the same way (`hq_tools::computer_screen`). A zone would ask twice.
 # work_pass is offered to outside agents only and files its own owner card for one computer, one folder and a few hours; nothing runs without that yes, and it runs only in the strict helper sandbox (`hq_tools::work_pass`, docs/security/WORK_PASS.md).
+# approval_run and approval_withdraw act only on the caller's own requests: running goes back through the same gate with the yes the owner already gave, spent once, and never files a second card; withdrawing takes away a card that is still waiting (`hq_tools::own_approvals`).
 agent_delegate
+approval_run
+approval_withdraw
 brand_assets_add
 canvas
 canvas_look

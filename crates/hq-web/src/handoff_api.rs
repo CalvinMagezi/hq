@@ -285,6 +285,7 @@ mod tests {
 
     async fn act(state: &Arc<WsState>, id: &str, action: &str) -> u16 {
         let body = NotificationActionRequest {
+            note: None,
             action: action.into(),
             starter: None,
             minutes: None,

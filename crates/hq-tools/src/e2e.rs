@@ -559,15 +559,31 @@ fn request_for(action: &str, args: &Value) -> Value {
         .map(|n| n.clamp(500, 40_000));
     match action {
         "open" => json!({ "op": "open", "url": word(args, "url") }),
-        "look" => match max {
-            Some(n) => json!({ "op": "snapshot", "max_chars": n }),
-            None => json!({ "op": "snapshot" }),
-        },
+        "look" => {
+            let mut request = json!({ "op": "snapshot" });
+            if let Some(n) = max {
+                request["max_chars"] = json!(n);
+            }
+            if let Some(n) = args.get("from").and_then(Value::as_u64).filter(|n| *n > 0) {
+                request["from"] = json!(n);
+            }
+            let find = word(args, "find");
+            if !find.is_empty() {
+                request["find"] = json!(find);
+            }
+            request
+        }
         "changes" => match max {
             Some(n) => json!({ "op": "diff", "max_chars": n }),
             None => json!({ "op": "diff" }),
         },
-        "act" => json!({ "op": "act", "action": args["act"] }),
+        "act" => {
+            let mut request = json!({ "op": "act", "action": args["act"] });
+            if args.get("accept_dialogs").and_then(Value::as_bool) == Some(true) {
+                request["accept_dialogs"] = json!(true);
+            }
+            request
+        }
         "sign_in" => {
             let mut request = json!({ "op": "sign_in" });
             for (from, to) in [("login", "profile"), ("url", "url")] {
@@ -1089,6 +1105,9 @@ impl HqTool for E2eTool {
                     }
                 },
                 "max_chars": { "type": "integer", "description": "look, changes: at most this many characters of the page (500 to 40000)." },
+                "find": { "type": "string", "description": "look, ekyuma: only the lines holding this text, with what surrounds them." },
+                "from": { "type": "integer", "description": "look, ekyuma: lines to pass over, to read on where the last reply was cut." },
+                "accept_dialogs": { "type": "boolean", "description": "act, ekyuma: answer yes to a confirm or prompt this press brings up (no otherwise). The reply lists them in `dialogs`." },
                 "since": { "type": "integer", "description": "log: first entry to return." },
                 "ms": { "type": "integer", "description": "wait: how long to let the page run and listen, in milliseconds (100 to 20000, default 1000)." },
                 "outcome": { "type": "string", "enum": ["passed", "failed", "stopped"], "description": "finish: how the run ended." },
