@@ -200,15 +200,16 @@ object Updater {
             prefs(context).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
             settle(context, verdict, before)
         } catch (e: UpdateException) {
-            Log.w(TAG, "check refused: ${e.message}")
-            set(context, if (quiet) before else failedCheck(before))
+            Log.w(TAG, "check refused: ${context.resources.getResourceEntryName(e.words)} ${e.arg.orEmpty()}")
+            set(context, if (quiet) before else failedCheck(before, context.getString(e.words, *listOfNotNull(e.arg).toTypedArray())))
         } catch (e: IOException) {
             Log.w(TAG, "check failed: ${e.javaClass.simpleName}")
-            set(context, if (quiet) before else failedCheck(before))
+            set(context, if (quiet) before else failedCheck(before, UpdateLogic.checkCause(context, e)))
         }
     }
 
-    private fun failedCheck(before: UpdateState): UpdateState = if (manifestOf(before) != null) before else UpdateState.Problem(ProblemKind.CheckFailed)
+    private fun failedCheck(before: UpdateState, reason: String): UpdateState =
+        if (manifestOf(before) != null) before else UpdateState.Problem(ProblemKind.CheckFailed, reason = reason)
 
     private fun settle(context: Context, verdict: UpdateVerdict?, before: UpdateState) {
         when (verdict) {
@@ -635,8 +636,12 @@ object Updater {
         try {
             manifestFile.writeBytes(getCapped(context, url))
             sigFile.writeBytes(getCapped(context, "$url.minisig"))
-            if (!signatureHolds(context, manifestFile, sigFile)) throw UpdateException("The update information is not signed by the AgentHQ release key. Nothing was installed.")
-            val manifest = UpdateLogic.parse(manifestFile.readText()) ?: throw UpdateException("The update information is not in a form this version understands.")
+            when (checkSignature(context, manifestFile, sigFile)) {
+                true -> Unit
+                false -> throw UpdateException(R.string.upd_c_signature)
+                null -> throw UpdateException(R.string.upd_c_no_check)
+            }
+            val manifest = UpdateLogic.parse(manifestFile.readText()) ?: throw UpdateException(R.string.upd_c_form)
             return acceptManifest(context, selectedChannel, manifest, manifestFile, sigFile)
         } finally {
             staging.deleteRecursively()
@@ -681,15 +686,18 @@ object Updater {
 
     private fun getCapped(context: Context, url: String): ByteArray {
         http.newCall(Request.Builder().url(url).build()).execute().use { response ->
-            if (!response.isSuccessful) throw UpdateException("The update server answered ${response.code}.")
+            if (!response.isSuccessful) throw UpdateException(R.string.upd_c_server, response.code.toString())
             val source = response.body.source()
-            if (source.request(UpdateLogic.MANIFEST_MAX_BYTES + 1)) throw UpdateException("The update information is too large.")
+            if (source.request(UpdateLogic.MANIFEST_MAX_BYTES + 1)) throw UpdateException(R.string.upd_c_large)
             return source.readByteArray().also { example.hq.spike.measure.Counters.get(context).addBytes(DataPurpose.AppUpdates, example.hq.spike.measure.Counters.metered(context), it.size.toLong()) }
         }
     }
 
     /** True only when `hq update verify-file` exits 0; any other result, including a missing binary, is a refusal. */
-    private fun signatureHolds(context: Context, manifest: File, sig: File): Boolean = try {
+    private fun signatureHolds(context: Context, manifest: File, sig: File): Boolean = checkSignature(context, manifest, sig) == true
+
+    /** True for a good signature, false for a refused one, null when the check itself did not run to its end. */
+    private fun checkSignature(context: Context, manifest: File, sig: File): Boolean? = try {
         val lib = File(context.applicationInfo.nativeLibraryDir, "libhq.so")
         val pb = ProcessBuilder(lib.path, "update", "verify-file", manifest.path, sig.path).redirectErrorStream(true)
         // Nothing from the app's environment: the check reads two files and the key compiled into the binary.
@@ -704,13 +712,13 @@ object Updater {
         child.outputStream.close()
         if (!child.waitFor(VERIFY_WAIT_SECONDS, TimeUnit.SECONDS)) {
             child.destroyForcibly()
-            false
+            null
         } else {
             child.exitValue() == 0
         }
     } catch (e: IOException) {
         Log.w(TAG, "verify-file could not run: ${e.javaClass.simpleName}")
-        false
+        null
     }
 
     /** [beforeCommit] gets the session id and runs just before Android is handed the file, so the saved state is ready when its answer arrives. */
@@ -823,5 +831,6 @@ object Updater {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private class UpdateException(message: String) : Exception(message)
+    /** A check refused for a reason the owner is shown: the catalogue sentence [words], with [arg] in its one blank. */
+    private class UpdateException(val words: Int, val arg: String? = null) : Exception()
 }

@@ -117,4 +117,18 @@ class InstallStateWordsTest {
         assertTrue("0.9.1-main.7" in confirm)
         assertTrue("try again" in lost.lowercase())
     }
+
+    @Test fun aFailedCheckSaysWhyInsteadOfBlamingTheInternet() {
+        val why = mapOf(
+            java.net.UnknownHostException() to "find github.com",
+            java.net.ConnectException() to "could not connect",
+            java.net.SocketTimeoutException() to "too long",
+            javax.net.ssl.SSLHandshakeException("x") to "secure connection",
+            java.io.IOException() to "IOException",
+        )
+        why.forEach { (error, words) -> assertTrue(words in UpdateLogic.checkCause(context, error)) }
+        val line = UpdateLogic.wordsFor(context, UpdateState.Problem(ProblemKind.CheckFailed, reason = context.getString(example.hq.spike.R.string.upd_c_server, "429")))
+        assertTrue("error 429" in line)
+        assertFalse("download server" in line)
+    }
 }

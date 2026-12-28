@@ -522,6 +522,16 @@ object UpdateLogic {
         }
     }
 
+    /** Why the update information did not arrive, in words the owner can act on. */
+    fun checkCause(context: android.content.Context, e: java.io.IOException): String = when (e) {
+        is java.net.UnknownHostException -> context.getString(example.hq.spike.R.string.upd_c_no_address)
+        is java.net.ConnectException, is java.net.NoRouteToHostException -> context.getString(example.hq.spike.R.string.upd_c_no_connect)
+        // OkHttp's own timeouts are an InterruptedIOException; a socket's is a subclass of it.
+        is java.io.InterruptedIOException -> context.getString(example.hq.spike.R.string.upd_c_slow)
+        is javax.net.ssl.SSLException -> context.getString(example.hq.spike.R.string.upd_c_secure)
+        else -> context.getString(example.hq.spike.R.string.upd_c_dropped, e.javaClass.simpleName)
+    }
+
     /** The owner stopping an install needs no explaining; every other refusal shows what Android said. */
     private fun withReason(context: android.content.Context, state: UpdateState.Problem, line: String): String =
         state.reason?.takeIf { state.kind != ProblemKind.Stopped }?.let { line + " " + context.getString(example.hq.spike.R.string.upd_l_reason, it) } ?: line
