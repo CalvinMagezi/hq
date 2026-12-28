@@ -1071,7 +1071,11 @@ impl HqTool for ComputerScreenTool {
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some("control my computer screen click type mouse keyboard remote desktop sign in window")
+        Some(
+            "See, tap and type on a computer or phone screen: apps, dialogs, sign-ins. \
+             screenshot click press button open app window permission allow mouse keyboard \
+             laptop mac phone note android remote desktop control",
+        )
     }
 
     fn parameters(&self) -> Value {

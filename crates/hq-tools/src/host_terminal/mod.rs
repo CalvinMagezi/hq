@@ -420,7 +420,8 @@ impl HqTool for HostTerminalTool {
 
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Work in an open terminal on your laptop: ssh to another computer, adb shell on a phone, a serial log",
+            "Work in an open terminal on your laptop: ssh to another computer, adb shell on a phone, a serial log. \
+             serial monitor board esp32 arduino boot interactive prompt",
         )
     }
 
