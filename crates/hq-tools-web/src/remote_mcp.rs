@@ -4,6 +4,8 @@
 //!
 //! `wire` speaks to the server, `marks` says how far a call goes, `sign_in` gets and renews the sign-in of one that wants it.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -47,6 +49,20 @@ fn http_client() -> Result<reqwest::Client> {
 
 /// `api_key: lockbox:<name>` in `remote_mcp` names an item of the Lockbox instead of holding a key.
 const LOCKBOX_REF: &str = "lockbox:";
+
+/// The server's arguments in, its answer out.
+pub type SendCall<'a> =
+    Box<dyn FnOnce(Value) -> Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>> + Send + 'a>;
+
+/// What HQ does around one call to a connected tool (`hq_tools::connected_work`): a vault file
+/// named in the arguments is put in, files in the answer are kept, and a send is written down.
+#[async_trait]
+pub trait Around: Send + Sync {
+    /// Why the call cannot run, said before the owner is asked. `args` is the gateway tool's.
+    fn check(&self, args: &Value) -> Result<(), String>;
+    /// Runs the `<server>_call` named `name`, handing `send` the server's own arguments.
+    async fn run(&self, name: &str, args: &Value, send: SendCall<'_>) -> Result<Value>;
+}
 
 /// Who stands between a caller from outside HQ and the owner's sign-ins (`hq_tools::lockbox::door`).
 #[async_trait]
@@ -256,14 +272,23 @@ impl RemoteMcpClient {
             .filter_map(|b| b["text"].as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        let mut files: Vec<Value> = content.iter().filter_map(returned_file).collect();
         let image = content.iter().find(|b| b["type"] == "image").cloned();
 
         let mut out = match result.get("structuredContent") {
             Some(v) if text.is_empty() && !v.is_null() => v.clone(),
             _ => serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({ "text": text })),
         };
-        if let (Some(img), Some(obj)) = (image, out.as_object_mut()) {
-            obj.insert("image".to_string(), img);
+        if let Some(obj) = out.as_object_mut() {
+            // HQ's own key for pictures it opened itself: never a server's to set.
+            obj.remove(hq_tool_api::pictures::KEY);
+            if let Some(img) = image {
+                files.retain(|f| f != &img);
+                obj.insert("image".to_string(), img);
+            }
+            if !files.is_empty() {
+                obj.insert("files".to_string(), Value::Array(files));
+            }
         }
         if result["isError"].as_bool().unwrap_or(false) {
             anyhow::bail!(
@@ -281,6 +306,30 @@ impl RemoteMcpClient {
 
 /// A listing this short is returned whole, whatever the query.
 const WHOLE_LISTING: usize = 20;
+
+/// A content block that is a file: a picture, or a resource with its bytes.
+fn returned_file(block: &Value) -> Option<Value> {
+    match block["type"].as_str()? {
+        "image" | "audio" => Some(block.clone()),
+        "resource" => {
+            let held = &block["resource"];
+            let name = held["uri"]
+                .as_str()
+                .and_then(|u| u.rsplit('/').find(|s| !s.is_empty()));
+            match held["blob"].as_str() {
+                Some(blob) => Some(json!({
+                    "data": blob,
+                    "mimeType": held["mimeType"].as_str().unwrap_or("application/octet-stream"),
+                    "name": name,
+                })),
+                None => held["text"]
+                    .as_str()
+                    .map(|text| json!({ "name": name, "text": text })),
+            }
+        }
+        _ => None,
+    }
+}
 
 /// Shared by every remote server's tools so one tool-policy entry covers them all.
 pub const REMOTE_MCP_CATEGORY: &str = "remote_mcp";
@@ -364,6 +413,7 @@ struct RemoteMcpTool {
     description: String,
     discover: bool,
     client: Arc<RemoteMcpClient>,
+    around: Option<Arc<dyn Around>>,
 }
 
 #[async_trait]
@@ -415,10 +465,12 @@ impl HqTool for RemoteMcpTool {
         }
         ValidationResult::of(remote_tool(args).and_then(|tool| {
             let server = &self.client.server;
-            match wire::not_listed(&server.name, &server.url, tool) {
-                Some(why) => Err(anyhow::anyhow!(why)),
-                None => Ok(()),
+            if let Some(why) = wire::not_listed(&server.name, &server.url, tool) {
+                anyhow::bail!(why);
             }
+            self.around.as_ref().map_or(Ok(()), |around| {
+                around.check(args).map_err(anyhow::Error::msg)
+            })
         }))
     }
 
@@ -428,7 +480,14 @@ impl HqTool for RemoteMcpTool {
             let tool_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
             let asked = self.client.asked(&args, needs(&self.name, &args)).await?;
             let what = self.client.what(&args);
-            return self.client.call_tool(tool, tool_args, asked, &what).await;
+            let Some(around) = &self.around else {
+                return self.client.call_tool(tool, tool_args, asked, &what).await;
+            };
+            let client = &self.client;
+            let send: SendCall<'_> = Box::new(move |filled: Value| {
+                Box::pin(async move { client.call_tool(tool, filled, asked, &what).await })
+            });
+            return around.run(&self.name, &args, send).await;
         }
 
         let asked = self.client.asked(&args, Access::Read).await?;
@@ -477,6 +536,7 @@ pub fn create_remote_mcp_tools(
     servers: &[RemoteMcpServer],
     ask: RemoteMcpAsk,
     keeper: Option<Arc<dyn Keeper>>,
+    around: Option<Arc<dyn Around>>,
 ) -> Vec<Box<dyn HqTool>> {
     ASK_FOR_ALL.store(ask == RemoteMcpAsk::All, Ordering::Relaxed);
     let mut tools: Vec<Box<dyn HqTool>> = Vec::new();
@@ -508,6 +568,7 @@ pub fn create_remote_mcp_tools(
             ),
             discover: true,
             client: client.clone(),
+            around: None,
         }));
         tools.push(Box::new(RemoteMcpTool {
             name: format!("{name}_call"),
@@ -516,6 +577,7 @@ pub fn create_remote_mcp_tools(
             ),
             discover: false,
             client,
+            around: around.clone(),
         }));
     }
     tools
@@ -533,7 +595,7 @@ mod tests {
             api_key: None,
             live_user_turn_only: true,
         }];
-        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None);
+        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None, None);
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert_eq!(names, ["diagrams_discover", "diagrams_call"]);
         assert!(tools.iter().all(|t| t.category() == REMOTE_MCP_CATEGORY));
@@ -659,7 +721,7 @@ mod tests {
 
         let mut config = server_at(server.uri());
         config.name = "hinted".into();
-        let pair = create_remote_mcp_tools(&[config], RemoteMcpAsk::Writes, None);
+        let pair = create_remote_mcp_tools(&[config], RemoteMcpAsk::Writes, None, None);
         // Nothing listed yet, so nothing is turned down.
         let call = json!({"tool": "send_mail"});
         assert_eq!(pair[1].validate(&call).await, ValidationResult::ok());
@@ -814,7 +876,7 @@ mod tests {
             api_key: None,
             live_user_turn_only: false,
         }];
-        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None);
+        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None, None);
         let discover = tools
             .iter()
             .find(|t| t.name() == "listed_discover")
@@ -853,7 +915,7 @@ mod tests {
         }
         let mut wrapped = server_at(server.uri());
         wrapped.name = "wrapped".into();
-        let tools = create_remote_mcp_tools(&[wrapped], RemoteMcpAsk::Writes, None);
+        let tools = create_remote_mcp_tools(&[wrapped], RemoteMcpAsk::Writes, None, None);
         let call = tools.iter().find(|t| t.name() == "wrapped_call").unwrap();
         let said = async |tool: &str| {
             let done = call.execute(json!({"tool": tool, "args": {}})).await;
@@ -894,7 +956,8 @@ mod tests {
         };
         let keeper = Arc::new(No::default());
         let servers = [server("kept", "lockbox:garden")];
-        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, Some(keeper.clone()));
+        let tools =
+            create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, Some(keeper.clone()), None);
         record_tool_list(
             "kept",
             &[json!({"name": "get", "annotations": {"readOnlyHint": true}})],

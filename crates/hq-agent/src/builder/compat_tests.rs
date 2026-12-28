@@ -444,6 +444,7 @@ fn named_elsewhere(name: &str) -> Option<&'static str> {
             Some("needs the suite feature")
         }
         "google_workspace" => Some("only the MCP server has it, and only with the gws feature"),
+        "sent_log" => Some("listed only where an app is connected"),
         _ => None,
     }
 }
