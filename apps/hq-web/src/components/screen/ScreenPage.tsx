@@ -1,9 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { LoadFailed } from '~/components/ui/LoadFailed'
 import { PaneHead, Panes } from '~/components/ui/Panes'
+import { readEmbedFlag } from '~/lib/embedHost'
 import { failWords } from '~/lib/failWords'
 import { actOnScreen, fetchScreens, type ScreenAction, type ScreenComputer, type ScreenModifier } from '~/lib/screenApi'
+import { PhoneBar } from '~/components/screen/PhoneBar'
+import { useElementSize } from '~/components/screen/useElementSize'
+import { useTouchLayout } from '~/components/screen/useTouchLayout'
+import { setWatchSlot } from '~/components/screen/watchSlot'
+import { withHeld } from '~/lib/screenKeys'
+import { clampView, fillZoom, FIT, fitSize, MAX_ZOOM, TOUCH_MAX_ZOOM, viewOn, type View } from '~/lib/screenView'
 import { keepSaver, megabytes, savedSaver } from '~/lib/screenLive'
 import { ScreenExtras } from '~/components/screen/ScreenExtras'
 import { ScreenStates } from '~/components/screen/ScreenStates'
@@ -14,21 +21,17 @@ import { t } from '~/strings'
 
 /** Most actions one call carries (hq-screen). */
 const BATCH = 32
-const MAX_ZOOM = 5
+/** A finger this far off the picture still means its edge: a menu bar is thin. */
+const EDGE_PX = 12
+const LAST_KEY = 'hq-screen-last'
 
-interface View {
-  zoom: number
-  x: number
-  y: number
-}
-
-const FIT: View = { zoom: 1, x: 0, y: 0 }
-
-/** Keeps the picture covering the stage: it cannot be pushed off to one side. */
-function clampView(view: View, width: number, height: number): View {
-  const zoom = Math.min(MAX_ZOOM, Math.max(1, view.zoom))
-  const within = (v: number, size: number) => Math.min(0, Math.max(size * (1 - zoom), v))
-  return { zoom, x: within(view.x, width), y: within(view.y, height) }
+/** The screen looked at last on this device, so turning the phone or coming back shows it again. */
+function lastScreen(): string | undefined {
+  try {
+    return window.localStorage.getItem(LAST_KEY) ?? undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** The name a person reads for a computer. `native` is the one HQ itself runs on. */
@@ -61,7 +64,16 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
   const screens = useQuery({ queryKey: ['screens'], queryFn: fetchScreens, staleTime: 10_000 })
   const all = screens.data?.computers ?? []
   const usable = screenTargets(all)
-  const chosen = usable.find((s) => s.id === computer) ?? usable[0]
+  const chosen = usable.find((s) => s.id === computer) ?? usable.find((s) => s.id === lastScreen()) ?? usable[0]
+  const touch = useTouchLayout()
+  useEffect(() => {
+    if (!chosen) return
+    try {
+      window.localStorage.setItem(LAST_KEY, chosen.id)
+    } catch {
+      // Private browsing: the first screen is shown next time.
+    }
+  }, [chosen?.id])
   // With one phone and nothing else, the button is still what says which screen this is.
   const picking = Boolean(chosen?.android) || usable.length > 1
   const problems = [
@@ -69,17 +81,35 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
     ...all.flatMap(phoneWords),
   ]
 
+  // A phone says what is wrong with the screen being shown above it, and keeps the rest under More.
+  const mine = new Set(touch && chosen ? all.filter((c) => c.host === chosen.host && !chosen.phone).flatMap(missingWords) : [])
+  const words = (list: string[]) =>
+    list.map((line) => (
+      <p key={line} className="hq-screen-note a-body-sm">
+        {line}
+      </p>
+    ))
+
+  // Likewise its lock and battery: above the picture for that computer, the rest under More.
+  const onIt = (c: ScreenComputer) => Boolean(chosen) && c.host === chosen!.host && !chosen!.phone
+  const above = all.filter(onIt).map((c) => ({ ...c, unlocks: undefined }))
+  const below = all.map((c) => (onIt(c) ? { ...c, locked: undefined, power: undefined, sleeps_in_secs: undefined } : c))
+
   return (
     <Panes
       detailLabel={t('screen_title')}
       detail={
         <>
-          <PaneHead title={t('screen_title')}>
-            <button type="button" className="a-btn quiet compact" onClick={() => void screens.refetch()}>
-              {t('screen_check_again')}
-            </button>
-          </PaneHead>
-          <div className="hq-screen">
+          {/* The phone app's own bar already says which page this is and has Reload. */}
+          {!(touch && readEmbedFlag()) && (
+            <PaneHead title={t('screen_title')}>
+              <button type="button" className="a-btn quiet compact" onClick={() => void screens.refetch()}>
+                {t('screen_check_again')}
+              </button>
+            </PaneHead>
+          )}
+          <div className={touch ? 'hq-screen is-touch' : 'hq-screen'}>
+            {touch && <div ref={setWatchSlot} className="hq-watch-slot" />}
             {screens.isPending && <p className="hq-screen-note a-body-sm">{t('screen_looking')}</p>}
             {screens.isError && <LoadFailed text={failWords(screens.error)} onRetry={() => void screens.refetch()} />}
             {screens.data && usable.length === 0 && <p className="a-body-sm">{t('screen_none')}</p>}
@@ -92,13 +122,26 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
                 ))}
               </div>
             )}
-            <ScreenStates computers={all} nameOf={nameOf} />
-            {chosen && <Remote key={chosen.id} target={chosen} onUnlocked={() => void screens.refetch()} />}
-            {problems.map((words) => (
-              <p key={words} className="hq-screen-note a-body-sm">
-                {words}
-              </p>
-            ))}
+            {touch ? words([...mine]) : null}
+            <ScreenStates computers={touch ? above : all} nameOf={nameOf} />
+            {chosen && (
+              <Remote
+                key={chosen.id}
+                target={chosen}
+                touch={touch}
+                onUnlocked={() => void screens.refetch()}
+                more={
+                  <>
+                    <ScreenStates computers={below} nameOf={nameOf} />
+                    {words(problems.filter((line) => !mine.has(line)))}
+                    <button type="button" className="a-btn compact quiet" onClick={() => void screens.refetch()}>
+                      {t('screen_check_again')}
+                    </button>
+                  </>
+                }
+              />
+            )}
+            {!(touch && chosen) && words(problems)}
           </div>
         </>
       }
@@ -107,21 +150,43 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
 }
 
 /** One screen: its picture, and what fingers, a mouse and keys do to it. */
-function Remote({ target, onUnlocked }: { target: ScreenTarget; onUnlocked: () => void }) {
+function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; touch: boolean; more: ReactNode; onUnlocked: () => void }) {
   const { host, phone, displays, canAct } = target
   const [display, setDisplay] = useState<number | undefined>(undefined)
   const [saver, setSaver] = useState(savedSaver)
   const [view, setView] = useState<View>(FIT)
   const [text, setText] = useState('')
+  const [held, setHeld] = useState<ScreenModifier[]>([])
+  /** What a click or key could not do. It stays until the next one works: the live picture must not wipe it. */
+  const [refused, setRefused] = useState<string | null>(null)
+  const [rings, setRings] = useState<{ id: number; left: number; top: number; right: boolean }[]>([])
+  const [holding, setHolding] = useState<{ left: number; top: number } | null>(null)
+  const ringId = useRef(0)
+  const outside = useRef(false)
+  /** Where the last click went on the picture: what the keyboard is about to type into. */
+  const spot = useRef<{ x: number; y: number } | null>(null)
+  const beforeTyping = useRef<View | null>(null)
+  const typing = useRef(false)
   const stage = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLCanvasElement>(null)
   const gestures = useRef(new Gestures())
   const queue = useRef<ScreenAction[]>([])
   const sending = useRef(false)
   const hold = useRef<number | undefined>(undefined)
-  const zoomed = view.zoom > 1.3
+  const [zoomed, setZoomed] = useState(false)
   // `shape` narrows a tall picture so its keys stay in reach.
-  const { seen, received, shape, failure, setFailure, poke } = useLiveScreen({ host, phone, display, zoomed, saver }, stage, image)
+  const { seen, received, shape, failure, poke } = useLiveScreen({ host, phone, display, zoomed, saver }, stage, image)
+  const room = useElementSize(stage)
+  // With fingers the picture is sized to fit all the room; otherwise the page's own width sizes it.
+  const base = fitSize(room, shape)
+  const most = touch ? TOUCH_MAX_ZOOM : MAX_ZOOM
+  const shown = touch ? clampView(view, room, base, most) : view
+  useEffect(() => setZoomed(shown.zoom > 1.3), [shown.zoom])
+  // The keyboard opening or the phone turning changes the room: what was being typed into stays in sight.
+  useLayoutEffect(() => {
+    if (!touch) return
+    setView((v) => (spot.current && typing.current && v.zoom > 1 ? viewOn(spot.current, v.zoom, room, base, most) : v))
+  }, [touch, room.width, room.height, base.width, base.height])
   const mod: ScreenModifier = target.platform === 'macos' ? 'cmd' : 'ctrl'
 
   const flush = async () => {
@@ -131,36 +196,56 @@ function Remote({ target, onUnlocked }: { target: ScreenTarget; onUnlocked: () =
       while (queue.current.length > 0) {
         const batch = queue.current.splice(0, BATCH)
         await actOnScreen(host, display, batch, phone)
+        setRefused(null)
         poke.current()
       }
     } catch (e) {
       // What was waiting was aimed at a screen that may not be there any more.
       queue.current = []
-      setFailure(failWords(e))
+      setRefused(failWords(e))
     } finally {
       sending.current = false
     }
   }
 
-  const send = (...actions: ScreenAction[]) => {
+  const send = (...wanted: ScreenAction[]) => {
     if (!canAct) return
+    const { actions, used } = withHeld(wanted, held)
+    if (used) setHeld([])
+    for (const action of actions) {
+      if (action.type !== 'click' && action.type !== 'drag') continue
+      spot.current = action.type === 'drag' ? { x: action.to_x, y: action.to_y } : { x: action.x, y: action.y }
+      if (touch) {
+        const at = onStage(spot.current)
+        const ring = { id: ++ringId.current, ...at, right: action.button === 'right' }
+        setRings((all) => [...all.slice(-4), ring])
+      }
+    }
     queue.current = actions.reduce(addAction, queue.current)
     void flush()
   }
 
+  /** Where a place on the picture (fractions of it) is on the stage. */
+  const onStage = (place: { x: number; y: number }) => ({ left: shown.x + place.x * base.width * shown.zoom, top: shown.y + place.y * base.height * shown.zoom })
+
   const apply = (found: Gesture[]) => {
     for (const g of found) {
-      if (g.kind === 'act') send(g.action)
-      else {
+      if (g.kind === 'act') {
+        // The empty part of a phone's stage is not the edge of the computer's screen.
+        if (!outside.current) send(g.action)
+      } else {
         const box = stage.current?.getBoundingClientRect()
         if (!box) continue
-        setView((v) => {
-          const zoom = Math.min(MAX_ZOOM, Math.max(1, v.zoom * g.scale))
+        beforeTyping.current = null
+        setView((was) => {
+          const space = { width: box.width, height: touch ? box.height : (image.current?.offsetHeight ?? box.height) }
+          const picture = touch ? fitSize(space, shape) : space
+          const v = clampView(was, space, picture, most)
+          const zoom = Math.min(most, Math.max(1, v.zoom * g.scale))
           const k = zoom / v.zoom
           const cx = g.x - box.left
           const cy = g.y - box.top
-          const height = image.current?.offsetHeight ?? box.height
-          return clampView({ zoom, x: cx - (cx - v.x) * k + g.dx, y: cy - (cy - v.y) * k + g.dy }, box.width, height)
+          return clampView({ zoom, x: cx - (cx - v.x) * k + g.dx, y: cy - (cy - v.y) * k + g.dy }, space, picture, most)
         })
       }
     }
@@ -176,22 +261,40 @@ function Remote({ target, onUnlocked }: { target: ScreenTarget; onUnlocked: () =
   })
   const box = () => image.current?.getBoundingClientRect()
 
-  const release = () => window.clearTimeout(hold.current)
+  const release = () => {
+    window.clearTimeout(hold.current)
+    setHolding(null)
+  }
+  const offPicture = (e: ReactPointerEvent) => {
+    const b = box()
+    if (!b) return false
+    const past = Math.max(b.left - e.clientX, e.clientX - b.right, b.top - e.clientY, e.clientY - b.bottom)
+    return past > EDGE_PX
+  }
   const onDown = (e: ReactPointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId)
-    stage.current?.focus({ preventScroll: true })
+    // A finger on the picture leaves the focus where it is, so the phone's keyboard stays open.
+    if (touch && e.pointerType !== 'mouse') e.preventDefault()
+    else stage.current?.focus({ preventScroll: true })
+    if (e.isPrimary) outside.current = offPicture(e)
     gestures.current.down(point(e))
     release()
-    // A buzz when a resting finger has become a hold.
+    // A buzz and a ring when a resting finger has become a hold.
     if (e.pointerType !== 'mouse') {
+      const at = { x: e.clientX, y: e.clientY }
       hold.current = window.setTimeout(() => {
-        if (gestures.current.resting()) navigator.vibrate?.(15)
+        const s = stage.current?.getBoundingClientRect()
+        if (!gestures.current.resting() || !s || outside.current) return
+        navigator.vibrate?.(15)
+        setHolding({ left: at.x - s.left, top: at.y - s.top })
       }, HOLD_MS)
     }
   }
   const onMove = (e: ReactPointerEvent) => {
     const b = box()
-    if (b) apply(gestures.current.move(point(e), b))
+    const found = b ? gestures.current.move(point(e), b) : []
+    if (found.length > 0) setHolding(null)
+    apply(found)
   }
   const onUp = (e: ReactPointerEvent) => {
     release()
@@ -253,9 +356,66 @@ function Remote({ target, onUnlocked }: { target: ScreenTarget; onUnlocked: () =
     { label: '→', action: { type: 'key', key: 'right' } },
   ]
 
+  const keyboard = (open: boolean) => {
+    typing.current = open
+    if (!open) {
+      if (beforeTyping.current) setView(beforeTyping.current)
+      beforeTyping.current = null
+    } else if (spot.current && shown.zoom < 2) {
+      // Close in on what was last tapped, so what is typed can be read.
+      beforeTyping.current = shown
+      setView(viewOn(spot.current, Math.max(2.5, fillZoom(room, base)), room, base, most))
+    }
+  }
+  const fill = () => setView(shown.zoom > 1.01 ? FIT : viewOn(spot.current ?? { x: 0.5, y: 0.5 }, fillZoom(room, base), room, base, most))
+
+  const onScreen = display === undefined ? displays.findIndex((d) => d.main) : displays.findIndex((d) => d.index === display)
+  const nextDisplay = () => {
+    const next = displays[(Math.max(0, onScreen) + 1) % displays.length]!
+    setDisplay(next.index)
+    setView(FIT)
+    spot.current = null
+  }
+
+  const modifiers: { label: string; mod: ScreenModifier }[] = target.android
+    ? []
+    : target.platform === 'macos'
+      ? [
+          { label: t('screen_key_cmd'), mod: 'cmd' },
+          { label: t('screen_key_option'), mod: 'alt' },
+          { label: t('screen_key_ctrl'), mod: 'ctrl' },
+          { label: t('screen_key_shift'), mod: 'shift' },
+        ]
+      : [
+          { label: t('screen_key_ctrl'), mod: 'ctrl' },
+          { label: t('screen_key_alt'), mod: 'alt' },
+          { label: t('screen_key_shift'), mod: 'shift' },
+          { label: t('screen_key_super'), mod: 'cmd' },
+        ]
+
+  const dataRow = (
+    <div className="hq-screen-data a-body-sm">
+      <label>
+        <input
+          type="checkbox"
+          checked={saver}
+          onChange={(e) => {
+            setSaver(e.target.checked)
+            keepSaver(e.target.checked)
+          }}
+        />
+        {t('screen_data_saver')}
+      </label>
+      {received > 0 && <span>{t('screen_data_used', { mb: megabytes(received) })}</span>}
+    </div>
+  )
+  const extras = canAct && !phone && (
+    <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} canUnlock={target.canUnlock} onUnlocked={() => { poke.current(); onUnlocked() }} />
+  )
+
   return (
     <>
-      {displays.length > 1 && (
+      {!touch && displays.length > 1 && (
         <div className="hq-screen-pick" role="group" aria-label={t('screen_displays')}>
           {displays.map((d) => {
             const on = display === undefined ? d.main : display === d.index
@@ -276,11 +436,15 @@ function Remote({ target, onUnlocked }: { target: ScreenTarget; onUnlocked: () =
           })}
         </div>
       )}
-      {failure && <p className="a-body-sm" role="alert">{failure}</p>}
+      {(refused ?? failure) && (
+        <p className="a-body-sm" role="alert">
+          {refused ?? failure}
+        </p>
+      )}
       <div
         ref={stage}
         className="hq-screen-stage"
-        style={shape < 1 ? { maxWidth: `calc(58dvh * ${shape})` } : undefined}
+        style={!touch && shape < 1 ? { maxWidth: `calc(58dvh * ${shape})` } : undefined}
         tabIndex={0}
         role="application"
         aria-label={t('screen_picture_label', { name: titleOf(target) })}
@@ -299,51 +463,71 @@ function Remote({ target, onUnlocked }: { target: ScreenTarget; onUnlocked: () =
           send(action)
         }}
       >
-        <canvas ref={image} className="hq-screen-picture" hidden={!seen} style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }} />
+        <canvas
+          ref={image}
+          className="hq-screen-picture"
+          hidden={!seen}
+          style={{ transform: `translate(${shown.x}px, ${shown.y}px) scale(${shown.zoom})`, ...(touch ? base : {}) }}
+        />
+        {rings.map((r) => (
+          <span key={r.id} className={r.right ? 'hq-screen-ring is-right' : 'hq-screen-ring'} style={{ left: r.left, top: r.top }} aria-hidden="true" onAnimationEnd={() => setRings((all) => all.filter((o) => o.id !== r.id))} />
+        ))}
+        {holding && <span className="hq-screen-ring is-held" style={holding} aria-hidden="true" />}
         {!seen && !failure && <p className="hq-screen-note a-body-sm">{t('screen_looking')}</p>}
       </div>
-      <div className="hq-screen-data a-body-sm">
-        <label>
-          <input
-            type="checkbox"
-            checked={saver}
-            onChange={(e) => {
-              setSaver(e.target.checked)
-              keepSaver(e.target.checked)
-            }}
-          />
-          {t('screen_data_saver')}
-        </label>
-        {received > 0 && <span>{t('screen_data_used', { mb: megabytes(received) })}</span>}
-      </div>
-      {canAct && !phone && <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} canUnlock={target.canUnlock} onUnlocked={() => { poke.current(); onUnlocked() }} />}
-      {canAct ? (
+      {touch ? (
         <>
-          <div className="hq-screen-keys">
-            {view.zoom > 1 && (
-              <button type="button" className="a-btn compact secondary" onClick={() => setView(FIT)}>
-                {t('screen_fit')}
-              </button>
-            )}
-            {keys.map((k) => (
-              <button key={k.label} type="button" className="a-btn compact tonal" onClick={() => send(k.action)}>
-                {k.label}
-              </button>
-            ))}
-          </div>
-          <form className="hq-screen-type" onSubmit={(e) => type(e, true)}>
-            <input value={text} onChange={(e) => setText(e.target.value)} aria-label={t('screen_type_label')} placeholder={t('screen_type_label')} autoComplete="off" autoCapitalize="off" spellCheck={false} />
-            <button type="button" className="a-btn compact secondary" disabled={!text} onClick={(e) => type(e, false)}>
-              {t('screen_type_send')}
-            </button>
-            <button type="submit" className="a-btn compact" disabled={!text}>
-              {t('screen_type_enter')}
-            </button>
-          </form>
-          <p className="hq-screen-note a-body-sm">{t(target.android ? 'screen_help_phone' : 'screen_help')}</p>
+          {!canAct && <p className="hq-screen-note a-body-sm">{t('screen_view_only')}</p>}
+          <PhoneBar
+            canAct={canAct}
+            keys={keys}
+            modifiers={modifiers}
+            held={held}
+            onHeld={setHeld}
+            send={send}
+            filled={shown.zoom > 1.01}
+            onFill={fill}
+            display={displays.length > 1 ? { n: (displays[Math.max(0, onScreen)]?.index ?? 0) + 1, onNext: nextDisplay } : undefined}
+            onKeyboard={keyboard}
+          >
+            {extras}
+            {dataRow}
+            {more}
+          </PhoneBar>
         </>
       ) : (
-        <p className="hq-screen-note a-body-sm">{t('screen_view_only')}</p>
+        <>
+          {dataRow}
+          {extras}
+          {canAct ? (
+            <>
+              <div className="hq-screen-keys">
+                {view.zoom > 1 && (
+                  <button type="button" className="a-btn compact secondary" onClick={() => setView(FIT)}>
+                    {t('screen_fit')}
+                  </button>
+                )}
+                {keys.map((k) => (
+                  <button key={k.label} type="button" className="a-btn compact tonal" onClick={() => send(k.action)}>
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+              <form className="hq-screen-type" onSubmit={(e) => type(e, true)}>
+                <input value={text} onChange={(e) => setText(e.target.value)} aria-label={t('screen_type_label')} placeholder={t('screen_type_label')} autoComplete="off" autoCapitalize="off" spellCheck={false} />
+                <button type="button" className="a-btn compact secondary" disabled={!text} onClick={(e) => type(e, false)}>
+                  {t('screen_type_send')}
+                </button>
+                <button type="submit" className="a-btn compact" disabled={!text}>
+                  {t('screen_type_enter')}
+                </button>
+              </form>
+              <p className="hq-screen-note a-body-sm">{t(target.android ? 'screen_help_phone' : 'screen_help')}</p>
+            </>
+          ) : (
+            <p className="hq-screen-note a-body-sm">{t('screen_view_only')}</p>
+          )}
+        </>
       )}
     </>
   )
