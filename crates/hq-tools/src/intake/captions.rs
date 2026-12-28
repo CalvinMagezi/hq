@@ -1,19 +1,22 @@
 //! Meetings the owner took notes of from Google Meet's captions. The computer they were taken on
 //! keeps each finished one until it is filed here: the transcript as its own note, then minutes
 //! drafted by one model call with no tools, filed by the router like any meeting's notes. Pressing
-//! "Take notes" is the owner's consent; nothing is recorded otherwise.
+//! "Take notes" is the owner's consent; nothing is recorded otherwise. The owner is told once when
+//! the notes are filed, or that there was nothing to file.
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use hq_core::intake::notes::{Action, MeetingNotes};
 use hq_core::intake::{Item, Plan, Source, finance, fingerprint, normalise_title};
+use hq_core::types::{MEET_NOTES_SOURCE, ValueItem, ValueKind};
 use hq_db::calendar::{self, Event};
 use hq_db::intake as rows;
 use serde_json::{Value, json};
 
 use super::meetings::{Origin, item, local_date};
 use super::router::{Landed, Report, Router, file_name};
+use crate::collection_tip::note_link;
 
 /// Outside the meetings folder, so a transcript is never taken for the meeting's note.
 pub const TRANSCRIPT_FOLDER: &str = "Notebooks/Meeting-Transcripts";
@@ -143,6 +146,16 @@ async fn one<C: Computer + ?Sized, M: Minutes + ?Sized>(
         .filter(|(_, text)| !text.is_empty())
         .collect();
     if lines.is_empty() {
+        let date = local_date(router.db(), meeting.started);
+        tell(
+            router,
+            meeting,
+            "Nothing was captured in your meeting",
+            format!(
+                "You pressed Take notes on {date}, but Meet showed no captions, so there is nothing to file."
+            ),
+            None,
+        );
         computer.call("browser.meet_done", session).await?;
         return Ok(Landed::Skipped("no captions".into()));
     }
@@ -212,8 +225,42 @@ async fn one<C: Computer + ?Sized, M: Minutes + ?Sized>(
         let item = item(&origin, &title, date, &notes, event.as_ref(), &names);
         router.land(&item, now)?
     };
+    let note = match &landed {
+        Landed::Filed { note, .. } => note.clone(),
+        Landed::Merged(path) => Some(path.clone()),
+        Landed::Duplicate | Landed::Skipped(_) => None,
+    };
+    let tasks = match &landed {
+        Landed::Filed { proposed, .. } if !proposed.is_empty() => {
+            format!(" Tasks proposed for you to check: {}.", proposed.len())
+        }
+        _ => String::new(),
+    };
+    tell(
+        router,
+        meeting,
+        "Your meeting notes are ready",
+        format!(
+            "Minutes and the transcript of the call you took notes of on {date} are in your vault.{tasks}"
+        ),
+        note.filter(|path| path.ends_with(".md"))
+            .map(|path| note_link(&path)),
+    );
     computer.call("browser.meet_done", session).await?;
     Ok(landed)
+}
+
+/// One inbox item per recording, which opens the minutes. Filing matters more than saying so, so
+/// a failure here is only logged.
+fn tell(router: &Router, meeting: &Meeting, title: &str, body: String, link: Option<String>) {
+    let mut item = ValueItem::new(MEET_NOTES_SOURCE, ValueKind::Fyi, title, body)
+        .with_dedup_key(format!("meet-notes-{}", meeting.session));
+    if let Some(link) = link {
+        item = item.with_link(link);
+    }
+    if let Err(e) = hq_db::value_items::emit(router.db(), &item) {
+        tracing::warn!(session = %meeting.session, "meeting notes filed, the owner not told: {e:#}");
+    }
 }
 
 fn unread(why: &str) -> MeetingNotes {
