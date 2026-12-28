@@ -780,3 +780,61 @@ fn a_run_on_our_engine_is_opened_in_the_owners_zone_and_never_the_models() {
         json!({"_hq_time_zone": "Africa/Kampala"})
     );
 }
+
+#[test]
+fn ekyumas_checks_of_a_page_become_lane_requests_and_taint() {
+    let ok = Script::new(json!({"id":1,"ok":true,"result":{}}));
+    let ask = |m: &str, p: Value| ok.ask(m, p);
+    let step = json!({"expect_text": "saved"});
+    let file = json!({"base": "http://localhost:3000", "steps": [{"open": "/"}]});
+    for (action, extra, request) in [
+        ("audit", json!({}), json!({"op": "audit"})),
+        (
+            "layout",
+            json!({"widths": [390]}),
+            json!({"op": "layout", "widths": [390]}),
+        ),
+        ("layout_diff", json!({}), json!({"op": "layout_diff"})),
+        (
+            "speed",
+            json!({"width": 800}),
+            json!({"op": "speed", "width": 800}),
+        ),
+        (
+            "save_check",
+            json!({"name": "save", "expect": [step]}),
+            json!({"op": "save_check", "name": "save", "expect": [step]}),
+        ),
+        (
+            "check",
+            json!({"check": file}),
+            json!({"op": "check", "file": file.to_string()}),
+        ),
+    ] {
+        let mut args = json!({"action": action, "lane": "l9-1"});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        assert!(refusal(&args).is_none(), "{action}: {:?}", refusal(&args));
+        assert!(output_taints(&args), "{action}");
+        assert!(!changes_computer(&args), "{action}");
+        act(&ask, "macbook", action, &args, Map::new(), None, None).unwrap();
+        let seen = ok.seen.lock().unwrap();
+        assert_eq!(seen.last().unwrap().1["request"], request, "{action}");
+    }
+    for bad in [
+        json!({"action": "layout", "widths": [1, 2, 3, 4]}),
+        json!({"action": "save_check", "name": "save"}),
+        json!({"action": "check"}),
+        json!({"action": "check", "check": "x".repeat(70_000)}),
+    ] {
+        assert!(refusal(&bad).is_some(), "{bad}");
+    }
+    // A host built before these says which ops it takes.
+    let old = |_: &str, _: Value| -> Result<Value> {
+        bail!("bad_request: a lane takes open, snapshot or close")
+    };
+    let args = json!({"action": "audit", "lane": "l9-1"});
+    let why = act(&old, "macbook", "audit", &args, Map::new(), None, None).unwrap_err();
+    assert!(why.to_string().contains("host_update"), "{why}");
+}

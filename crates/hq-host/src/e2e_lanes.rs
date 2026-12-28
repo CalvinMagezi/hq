@@ -34,6 +34,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+mod check;
 mod files;
 mod phone;
 mod setup;
@@ -174,6 +175,9 @@ struct Pipes {
     next_id: u64,
     /// The last file or PDF asked for, in base64, until HQ has read it in pieces.
     file: Option<String>,
+    /// What the last `speed` found, so that the next one says what changed. It stays here: it is
+    /// long, and only the engine reads it.
+    speed: Option<Value>,
 }
 
 impl Pipes {
@@ -571,6 +575,7 @@ impl Lanes {
             replies,
             next_id: 0,
             file: None,
+            speed: None,
         };
         Ok((
             Worker {
@@ -848,6 +853,7 @@ impl Lanes {
             "network": link.is_some(),
             "profiles": p.get("profiles").cloned().unwrap_or_else(|| json!([])),
             "uploads": upload_names,
+            "scripts": engine == "ekyuma" && on("scripts"),
         });
         // Our own engine refuses a request with words it does not know.
         if engine == "chromium" {
@@ -965,11 +971,17 @@ impl Lanes {
                 | "pdf"
                 | "download"
                 | "piece"
+                | "audit"
+                | "layout"
+                | "layout_diff"
+                | "speed"
+                | "save_check"
+                | "check"
         ) && !(op == "close" && branched)
         {
             return Err((
                 "bad_request",
-                "a lane takes open, snapshot, diff, act, sign_in, screenshot, wait, log, network, problems, usage, fork, pdf, download, or close for a branch"
+                "a lane takes open, snapshot, diff, act, sign_in, screenshot, wait, log, network, problems, usage, fork, pdf, download, audit, layout, layout_diff, speed, save_check, check, or close for a branch"
                     .into(),
             ));
         }
@@ -1014,6 +1026,13 @@ impl Lanes {
             Some("an ekyuma run cannot scroll to an element: ask without reference")
         } else if !ours && matches!(op.as_str(), "problems" | "usage") {
             Some("only an ekyuma run answers `problems` and `usage`: a chromium run has `log`")
+        } else if !ours
+            && matches!(
+                op.as_str(),
+                "audit" | "layout" | "layout_diff" | "speed" | "save_check" | "check"
+            )
+        {
+            Some("only an ekyuma run can do this: start one without engine chromium")
         } else if !ours && (clean.get("find").is_some() || clean.get("from").is_some()) {
             Some("only an ekyuma run searches a page or reads it in parts: leave out find and from")
         } else if !ours && clean["action"]["type"] == json!("attach") {
@@ -1063,10 +1082,24 @@ impl Lanes {
             Some(message) => {
                 Ok(json!({ "ok": false, "error": { "code": "unsupported", "message": message } }))
             }
-            None => pipes
-                .ask(&clean)
-                .map(fitted)
-                .map(|reply| files::hold(&mut pipes.file, &op, reply)),
+            None if op == "check" => Ok(self.check(&id, clean["file"].as_str())),
+            None => {
+                if op == "speed"
+                    && let Some(before) = &pipes.speed
+                {
+                    clean["baseline"] = before.clone();
+                }
+                pipes.ask(&clean).map(fitted).map(|mut reply| {
+                    if let Some(found) = reply["result"]
+                        .as_object_mut()
+                        .filter(|_| op == "speed")
+                        .and_then(|r| r.remove("baseline"))
+                    {
+                        pipes.speed = Some(found);
+                    }
+                    files::hold(&mut pipes.file, &op, reply)
+                })
+            }
         };
         let mut map = self.lock();
         match result {
@@ -1129,6 +1162,35 @@ impl Lanes {
                     self.ended(lane, "failed");
                 }
                 Err(e)
+            }
+        }
+    }
+
+    /// The `check` op: a check file run beside the lane, on what the lane may reach.
+    fn check(&self, id: &str, file: Option<&str>) -> Value {
+        let reach = self.lock().get(id).map(|lane| check::Reach {
+            addresses: lane.run["addresses"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a.as_str().map(str::to_string))
+                .collect(),
+            scripts: lane.run["scripts"] == json!(true),
+        });
+        let prepared = match (reach, file) {
+            (Some(reach), Some(file)) => check::prepared(file, &reach),
+            _ => Err("check needs `file`: the check file as text".into()),
+        };
+        match prepared {
+            Ok(text) => check::run(
+                &self.command,
+                &self.browser.join("checks"),
+                id,
+                &text,
+                || self.lock().contains_key(id),
+            ),
+            Err(message) => {
+                json!({ "ok": false, "error": { "code": "bad_check", "message": message } })
             }
         }
     }
