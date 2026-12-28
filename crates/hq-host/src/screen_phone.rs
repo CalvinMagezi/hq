@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use hq_screen::{Adb, AdbProgram, call_phone, phones};
 use serde_json::{Value, json};
 
-use crate::{phone_adb, phone_allow, screen_phone_unlock};
+use crate::{phone_adb, phone_allow, screen_phone_pair, screen_phone_unlock};
 
 type Fail = (&'static str, String);
 
@@ -63,6 +63,8 @@ pub(crate) fn add_to_status(status: &mut Value) {
             }
         }
         status["phones"] = json!(listed);
+        // A phone can be added here with no cable (`screen.phone_pair`).
+        status["adb"] = json!(true);
     }
 }
 
@@ -94,6 +96,10 @@ pub(crate) fn call(method: &str, params: &Value) -> Result<Value, Fail> {
     let adb = phone_adb::adb_program();
     if let Some(adb) = &adb {
         join_self(&AdbProgram(adb.clone()), &self_dir());
+    }
+    if method == "screen.phone_pair" {
+        let adb = AdbProgram(adb.ok_or_else(no_adb)?);
+        return screen_phone_pair::pair(&adb, params, &self_dir(), &std::thread::sleep);
     }
     if method == "screen.phone_unlock" {
         let serial = serial_of(params)?;

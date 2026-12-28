@@ -12,6 +12,7 @@ import { setWatchSlot } from '~/components/screen/watchSlot'
 import { withHeld } from '~/lib/screenKeys'
 import { clampView, fillZoom, FIT, fitSize, MAX_ZOOM, TOUCH_MAX_ZOOM, viewOn, type View } from '~/lib/screenView'
 import { keepSaver, megabytes, savedSaver } from '~/lib/screenLive'
+import { AddPhone } from '~/components/screen/AddPhone'
 import { ScreenExtras, useUnlock } from '~/components/screen/ScreenExtras'
 import { ScreenStates } from '~/components/screen/ScreenStates'
 import { useLiveScreen } from '~/components/screen/useLiveScreen'
@@ -146,11 +147,13 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
                     <button type="button" className="a-btn compact quiet" onClick={() => void screens.refetch()}>
                       {t('screen_check_again')}
                     </button>
+                    {touch && <AddPhone computers={all} nameOf={nameOf} onAdded={screens.refetch} />}
                   </>
                 }
               />
             )}
             {!(touch && chosen) && words(problems)}
+            {!(touch && chosen) && <AddPhone computers={all} nameOf={nameOf} onAdded={screens.refetch} />}
           </div>
         </>
       }
