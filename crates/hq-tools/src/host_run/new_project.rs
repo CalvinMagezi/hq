@@ -89,10 +89,17 @@ fn cloned(argv: &[&str], cwd: &str) -> Option<String> {
     let ["git", "clone", rest @ ..] = argv else {
         return None;
     };
-    let rest = match rest {
-        ["--depth", d, tail @ ..] if depth(d) => tail,
-        _ => rest,
-    };
+    let mut rest = rest;
+    loop {
+        rest = match rest {
+            ["--depth", d, tail @ ..] if depth(d) => tail,
+            [
+                "--no-checkout" | "--single-branch" | "--filter=blob:none",
+                tail @ ..,
+            ] => tail,
+            _ => break,
+        };
+    }
     let (url, name) = match rest {
         [url] => (
             url,

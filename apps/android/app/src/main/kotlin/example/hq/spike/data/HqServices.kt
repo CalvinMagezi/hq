@@ -156,7 +156,7 @@ class HqServices private constructor(private val app: Context) {
                 HubService.wakeAlerts()
             }
             if (ChangeFrames.movesInbox(frame)) _inboxMoved.update { it + 1 }
-            if (example.hq.spike.WorkWakeRules.helpersMoved(frame)) example.hq.spike.WorkWake.poke()
+            if (example.hq.spike.WorkWakeRules.helpersMoved(frame) || example.hq.spike.WorkWakeRules.turnMoved(frame)) example.hq.spike.WorkWake.poke()
         }
         // Edge sessions arrive as frames the coordinator already reads; a change in its map is the work-wake loop's cue.
         scope.launch { edgeProgress.sessions.collect { example.hq.spike.WorkWake.poke() } }

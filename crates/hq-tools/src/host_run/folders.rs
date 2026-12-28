@@ -42,7 +42,7 @@ pub fn only(args: &Value) -> bool {
 }
 
 /// Whether `word`, from `cwd`, names a plain folder below a home folder or in `/tmp`.
-fn own(word: &str, cwd: &str) -> bool {
+pub(super) fn own(word: &str, cwd: &str) -> bool {
     if word.is_empty() || word.starts_with(['-', '~']) || word.chars().any(char::is_control) {
         return false;
     }

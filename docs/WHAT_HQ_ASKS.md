@@ -41,6 +41,9 @@ HQ looks before it asks: when a computer is off or locked, or a program is missi
 Commands on your computers sort themselves by what they can do, not by whether HQ has seen them before:
 
 - **Looking** never asks: files, git history, GitHub, your calendar, what a computer is and what runs on it. Several looks in one line do not ask either.
+- **Work HQ carries on by itself** (after a helper finishes, on a watch or a routine) looks, builds and tests with no question, as when you type. A cloud account (`gws`, `az`, `kubectl`, `vercel`), a push and anything that cannot be undone still wait for you.
+- **A script that only looks** is never your question: when HQ cannot read one (a loop over pull requests, say) it is told to run the commands one by one.
+- **A copy of a GitHub project** (`git clone`) into a new folder among your own files does not ask.
 - **Making a folder, or removing an empty one,** does not ask, among your own files and in `/tmp`. Nothing that was there can be lost. Hidden folders and your Mac's `Library` still ask.
 - **Reading the web** does not ask: a search, a page, a shop, a link HQ found or an address it knows, whatever the chat read before. HQ asks only when it wrote the address itself and a part of it looks like a key, an email address, a code or a long number that no page showed, because opening it would give that to the site.
 - **Work in a project** does not ask in your work folders (`agent_host.host_run_unasked_in_work_folders`): git, tags, builds, tests, scripts, installs, and making or cloning a new project folder there. HQ takes a restore point before it deletes, moves or resets anything, and does not run it if it cannot.

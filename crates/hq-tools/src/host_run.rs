@@ -44,7 +44,6 @@ use hq_tool_api::registry::HqTool;
 use hq_tool_api::skip_permissions;
 use hq_tool_api::util::arg_str;
 
-mod background;
 mod class;
 mod cloud;
 pub mod everyday;
@@ -62,7 +61,6 @@ pub mod restore;
 pub mod rule;
 pub mod walk_away;
 mod work_folder;
-pub use background::background_look;
 pub use class::Kind as WorkspaceKind;
 pub use class::Setting as RunSetting;
 pub use probe::Kind as ProbeKind;
@@ -119,8 +117,7 @@ pub fn grantable_kind(args: &Value) -> Option<WorkspaceKind> {
 /// Whether the call changes the computer or reads beyond a fixed set of read-only shapes, so the
 /// owner must approve it. Only the shapes in [`probe`] (`which`, `--version`, `--help`, `ls`, `cat`
 /// and `head` inside the folder, `git status|log|diff`, `gh ... view|list|status`) do not.
-/// Governance asks for the ones that read files, history or GitHub in a chat that read outside
-/// text, and on a turn with nobody to ask runs only those [`background_look`] takes.
+/// Governance asks for some of them on a turn with nobody to ask (a cloud read).
 pub fn changes_computer(args: &Value) -> bool {
     shape(args).is_none()
 }
@@ -554,12 +551,18 @@ pub fn everyday_here(args: &Value) -> Option<everyday::Everyday> {
     everyday::everyday(args, runs_unasked_here(&walk_away::folder(args)))
 }
 
-/// The wall for a call that only makes a new folder inside one of the owner's work folders.
+/// The wall for a call that only adds a new folder: one inside a work folder, or a clone into any
+/// plain folder of the owner's. A clone stops by itself where something is already in its place,
+/// and runs with the network and the owner's git login, so `full_access` asks for nothing more.
 fn starts_a_project(args: &Value) -> Option<ExecWall> {
-    let new = new_project::of(args).filter(|_| !everyday::full_access(args))?;
+    let new = new_project::of(args)?;
+    let clone = new.wall == ExecWall::Logins;
+    if everyday::full_access(args) && !clone {
+        return None;
+    }
     new.folders
         .iter()
-        .all(|f| runs_unasked_here(f))
+        .all(|f| runs_unasked_here(f) || (clone && folders::own(f, "/")))
         .then_some(new.wall)
 }
 
