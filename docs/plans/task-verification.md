@@ -507,4 +507,4 @@ the gate over this plan's own tasks.
   the API). E1b is only as strong as that.
 - Whether a worker's model is knowable. A lease records harness, host and
   branch but not model, so `different_model` independence needs the optional
-  `model` field and the MCP `clientInfo` item in `TECHDEBT.md`.
+  `model` field and reading the MCP `clientInfo`.

@@ -32,7 +32,7 @@ const CORPUS: &str = include_str!("fixtures/recall/corpus.jsonl");
 const CASES: &str = include_str!("fixtures/recall/cases.jsonl");
 /// A small Swahili slice, kept apart so the English gates above never move with it. The memories
 /// and questions are fictional and short; they want a native speaker's review before any gate is
-/// set from them (`docs/techdebt/memory-recall-english-only.md`).
+/// set from them.
 const CORPUS_SW: &str = include_str!("fixtures/recall/corpus_sw.jsonl");
 const CASES_SW: &str = include_str!("fixtures/recall/cases_sw.jsonl");
 

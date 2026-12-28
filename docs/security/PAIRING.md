@@ -344,7 +344,7 @@ phone"). What that adds, and what it does not.
 ### Residual risks of the app
 
 - **A same-user process on the phone is the app.** Anything running as the app (a child it starts)
-  can read the key and the paired list. The phone is debuggable (`TECHDEBT.md`), so `adb run-as` does too.
+  can read the key and the paired list. On a debug build of the app, `adb run-as` can too.
 - **The relay default is n0's public relay**, as in section 10: development and testing only.
 - **The confirmation screen is only as good as the person reading it.** A convincing prompt to "pair"
   from a page the owner trusts is a social attack no screen can stop. The owner still has to type the

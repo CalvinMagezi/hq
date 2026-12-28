@@ -149,7 +149,7 @@ called finished, its task is not sent to review, the review pipeline and the cha
   API call failing, and for a live helper only an error printed after HQ's last retry line.
   A helper that already called `report_done` is never held.
 - **Events:** `net_hold`, `net_retry`, `net_released`, `net_parked`. Known limit: the probe runs on the
-  machine HQ runs on (`docs/techdebt/network-hold-probes-the-hub.md`).
+  machine HQ runs on.
 
 ### When a lane fails before it starts (`agent_host.failover`)
 
@@ -846,7 +846,7 @@ wins, and a role that only reads takes no `owns`. `team_template` lists the role
 shapes (research squad, build pair, feature team, editable as `Agents/templates/<name>.md`), returns
 a `plan.md` skeleton, and runs the formation gate on the parts a lead lists: fewer than two parts, a
 chain, writers whose paths meet, or low value all answer "one helper". Nothing starts a team from a
-template by itself. What is left: `docs/techdebt/team-roles-slice-one.md`.
+template by itself.
 
 ### Refusing working directories
 
@@ -1156,7 +1156,7 @@ A marked call also cannot use `harness_session_resume` or `config_edit`, and can
 (`harness_session_send`, `host_send`) only into its own session.
 
 **This depends on that client config, which HQ does not write, so containment fails open
-without it** (see `TECHDEBT.md`). HQ does not pass a per-pane `--mcp-config`. Without the marker
+without it**. HQ does not pass a per-pane `--mcp-config`. Without the marker
 these caps still hold, whatever the client says about itself: a watch past
 `agent_host.max_driven_sessions` does not drive; a session started from a chat that `hq_ask` created
 never starts driven, and is capped at `agent_host.max_ask_spawned_sessions`; sessions an MCP client

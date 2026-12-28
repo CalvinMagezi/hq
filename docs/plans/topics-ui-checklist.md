@@ -154,4 +154,3 @@ Everything above is built. What differs from a board, or has not run against the
 6. **Message deep links (T-LOC-1).** Only the From chip and a topic-search hit link to a message; notification, quote, star and Shelf have no message-level link on the web, so `GET /api/topics/locate` is in the client and unused.
 7. **Expanding a row keeps the reader's place (T-KEEP-1).** Held by the existing behaviour and checked in the R1 browser run; no new test.
 8. **Settings page times are read-only**, as the board says.
-9. All of the above except 1 are also in `docs/techdebt/topics-web-wire-gaps.md` where the server could close them.

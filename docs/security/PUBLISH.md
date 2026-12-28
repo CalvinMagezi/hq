@@ -145,7 +145,6 @@ approval. An approval lasts 30 days.
 
 There is no model review of the diff: the checks are mechanical, so a harmful change that is
 not a credential and not a protected path is reviewed by the people reviewing the pull request.
-Logged in `TECHDEBT.md`.
 
 ## Merging a green pull request (`harness_session_request_merge`)
 
