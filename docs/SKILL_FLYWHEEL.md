@@ -134,6 +134,25 @@ judges it as above: clean ones go live (audit run id `triage`, old text archived
 requests. It leaves alone, and reports, a proposal the live skill has moved past, one the review did
 not stage, and a new skill beyond the daily limit, which waits its turn. It never deletes a proposal.
 
+## Solution notes
+
+A skill is a procedure. A solution note is what was found out: a cause and its fix, a setup that
+works, a conclusion and its reasons. They live in `Notebooks/Solutions/`, or in
+`Notebooks/Projects/<Name>/Solutions/` when the work belongs to a project that has a folder
+(`hq_tools::solution_notes`).
+
+Two things write them. The post-session review, in the same model call as its skill changes, after
+a session with enough tool calls (not when the turn already wrote its own note, and not while
+`governance.skills_write_approval` is on). And a helper, which may give `solution` to
+`report_done`. One note per problem: a second solve adds to the first. At most three new notes a
+day, two additions to one note a day. Secrets are cut, text that tries to override instructions is
+refused, and each note is recorded as an agent's writing, never as the owner's words. The review
+posts one quiet FYI for each note it keeps.
+
+They are found again by the questions they answer: in chat by the vault lookup, and by a helper
+through up to three pointers in its first prompt (not for a helper started from outside text).
+To drop one, delete the note.
+
 ## Evidence reports and proposals
 
 `hq skills evidence [name] [--days N] [--json]` reads the invocation records (after settling the

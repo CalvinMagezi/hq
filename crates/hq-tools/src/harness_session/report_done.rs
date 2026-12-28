@@ -46,6 +46,8 @@ fn bounded(args: &Value, key: &str, chars: usize, most: usize) -> Vec<String> {
 pub(super) struct Told {
     pub report: DoneReport,
     pub not_saved: Vec<String>,
+    /// The problem and what worked, when the helper worked something out.
+    pub solution: Option<(String, String)>,
 }
 
 pub(super) fn told(args: &Value) -> Result<Told> {
@@ -63,7 +65,64 @@ pub(super) fn told(args: &Value) -> Result<Told> {
             unsure: bounded(args, "unsure", MAX_UNSURE_CHARS, MAX_UNSURE),
         },
         not_saved: strings(args, "not_saved"),
+        solution: solution(args),
     })
+}
+
+fn solution(args: &Value) -> Option<(String, String)> {
+    let part = |key: &str| {
+        let text = args.get("solution")?.get(key)?.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    };
+    Some((part("problem")?, part("what_worked")?))
+}
+
+/// Keeps what the helper worked out as a solution note, filed under the task's initiative when
+/// the vault has a project folder of that name. A failure is logged: the report stands.
+fn keep_solution(
+    db: &Database,
+    vault: &std::path::Path,
+    row: &HarnessSessionRow,
+    told: &Told,
+) -> Option<String> {
+    let (problem, what_worked) = told.solution.as_ref()?;
+    let task = row.mission_id.as_deref().and_then(|id| {
+        db.with_conn(|c| hq_db::tasks::get_task(c, id))
+            .ok()
+            .flatten()
+    });
+    let area = task.as_ref().and_then(|t| {
+        db.with_conn(|c| hq_db::tasks::get_initiative(c, &t.initiative_id))
+            .ok()
+            .flatten()
+            .map(|i| i.name)
+    });
+    let actor = format!("helper:{}", row.harness);
+    let saved = crate::solution_notes::save(
+        Some(db),
+        vault,
+        &crate::solution_notes::Solution {
+            title: problem.clone(),
+            summary: told.report.summary.clone(),
+            content: what_worked.clone(),
+            answers: vec![problem.clone()],
+            area,
+            path: None,
+        },
+        &crate::solution_notes::Writer {
+            actor: &actor,
+            session_id: Some(&row.id),
+            task_id: task.as_ref().map(|t| t.id.as_str()),
+            said_by: "a helper",
+        },
+    );
+    match saved {
+        Ok(saved) => saved.map(|s| s.path),
+        Err(e) => {
+            tracing::warn!(error = %e, session = %row.id, "solution note not written");
+            None
+        }
+    }
 }
 
 /// The note a done report leaves on the task: the helper's words, quoted, with the paths.
@@ -95,6 +154,8 @@ pub(super) fn unsure_line(report: &DoneReport) -> Option<String> {
 
 pub struct ReportDoneTool {
     pub(super) db: Arc<Database>,
+    /// Where solution notes go; the configured vault when `None`.
+    pub(super) vault: Option<std::path::PathBuf>,
 }
 
 #[async_trait]
@@ -130,6 +191,15 @@ impl HqTool for ReportDoneTool {
                     "items": { "type": "string" },
                     "description": "What you could not save, and why. Leave empty when everything is saved."
                 },
+                "solution": {
+                    "type": "object",
+                    "description": "Only if you worked out something that would otherwise have to be worked out again (a cause, a fix, a setup that works). HQ keeps it as a note for next time. No secrets.",
+                    "properties": {
+                        "problem": { "type": "string", "description": "The problem, in the words someone would have it in." },
+                        "what_worked": { "type": "string", "description": "The cause, what worked and what to watch for, in a few lines." }
+                    },
+                    "required": ["problem", "what_worked"]
+                },
                 "traps": {
                     "type": "array",
                     "items": { "type": "string" },
@@ -160,6 +230,11 @@ impl HqTool for ReportDoneTool {
         };
         let told = told(&args)?;
         let db = self.db.clone();
+        let vault = self.vault.clone().or_else(|| {
+            hq_core::config::HqConfig::load_cached()
+                .ok()
+                .map(|c| c.vault_path)
+        });
         tokio::task::spawn_blocking(move || -> Result<Value> {
             let row = super::control::get_row(&db, &session)?;
             // What it learned about the trail is kept whether it finished or got stuck.
@@ -191,6 +266,12 @@ impl HqTool for ReportDoneTool {
                 }
                 super::team_branch::Fold::NotApplicable => {}
             }
+            let solution_note = vault
+                .as_deref()
+                .and_then(|vault| keep_solution(&db, vault, &row, &told));
+            if let Some(path) = &solution_note {
+                note.push_str(&format!("\nHow it was solved is kept in `{path}`."));
+            }
             let link = db.with_conn(|c| {
                 let link = mission::record_with_note(c, &row, Event::ReportedDone, Some(&note))?;
                 store_done_report(c, &row.id, &told.report)?;
@@ -215,6 +296,9 @@ impl HqTool for ReportDoneTool {
                 "task": link.as_ref().map(|l| l.display_id.clone()),
                 "next": "HQ has your report and will close this session once it has read it. End your turn now with a one-line summary; do not start new work.",
             });
+            if let Some(path) = solution_note {
+                answer["solution_note"] = json!(path);
+            }
             if let Some(detail) = folded {
                 answer["integration"] = detail["integration"].clone();
             }
@@ -353,10 +437,13 @@ mod tests {
     async fn call(db: &Arc<Database>, args: Value) -> Value {
         let mut args = args;
         args[super::super::origin::CALLER_SESSION_ARG] = json!("hs-rd");
-        ReportDoneTool { db: db.clone() }
-            .execute(args)
-            .await
-            .unwrap()
+        ReportDoneTool {
+            db: db.clone(),
+            vault: None,
+        }
+        .execute(args)
+        .await
+        .unwrap()
     }
 
     #[tokio::test]
@@ -404,5 +491,37 @@ mod tests {
                 .is_none(),
             "nothing is recorded as a finished result"
         );
+    }
+
+    #[tokio::test]
+    async fn a_solution_the_helper_gives_is_kept_and_tied_to_the_task() {
+        let (db, task) = db_with_task_and_session();
+        let dir = tempfile::tempdir().unwrap();
+        let mut args = json!({
+            "summary": "The build passes again",
+            "solution": {
+                "problem": "Release build runs out of memory on the small runner",
+                "what_worked": "The linker ran one job per core. Setting one link job at a time keeps it under the limit."
+            }
+        });
+        args[super::super::origin::CALLER_SESSION_ARG] = json!("hs-rd");
+        let tool = ReportDoneTool {
+            db: db.clone(),
+            vault: Some(dir.path().to_path_buf()),
+        };
+        let out = tool.execute(args).await.unwrap();
+        let path = out["solution_note"].as_str().expect("kept").to_string();
+        let note = std::fs::read_to_string(dir.path().join(&path)).unwrap();
+        assert!(note.contains("Written by a helper (task "), "{note}");
+        let links = db
+            .with_conn(|c| hq_db::tasks::list_task_links(c, &task))
+            .unwrap();
+        assert!(links.iter().any(|l| l.reference == path), "{links:?}");
+        let hash = hq_db::search::content_hash(&note);
+        let by = db
+            .with_conn(|c| hq_db::provenance::current(c, &path, &hash))
+            .unwrap()
+            .expect("recorded as written by someone");
+        assert!(format!("{by:?}").contains("Agent"), "{by:?}");
     }
 }
