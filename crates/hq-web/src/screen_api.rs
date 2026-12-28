@@ -32,6 +32,7 @@ const LOOK_PARAMS: &[&str] = &[
     "wait_ms",
 ];
 const ACT_PARAMS: &[&str] = &["display", "actions"];
+const PHONE_PARAMS: &[&str] = &["address", "pair_port", "code"];
 
 /// What goes to the host for one look or act: the computer's own screen, or a phone plugged into
 /// it when the page names one. These routes are the owner's, which the host is told (a phone lets
@@ -250,6 +251,15 @@ async fn owners_alone(name: String, method: &'static str, mut params: Value) -> 
     let owner = !hq_tools::computer_screen::driving();
     params["owner"] = json!(owner);
     forward(name, method, params, owner).await
+}
+
+/// `POST /api/screen/{host}/phone`: join that computer to a phone over Wi-Fi, from what the
+/// phone's Wireless debugging screen shows.
+pub(crate) async fn add_phone_handler(
+    AxumPath(name): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    owners_alone(name, "screen.phone_pair", only(&body, PHONE_PARAMS)).await
 }
 
 /// `GET /api/screen/activity`: the screens HQ or an agent is using now, the latest first, for the

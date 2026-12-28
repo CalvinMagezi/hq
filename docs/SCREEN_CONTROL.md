@@ -1,8 +1,8 @@
 ---
 audience: owner
 order: 33
-summary: "See and control a computer's screen, or a phone plugged into one, yourself or through HQ."
-updated: 2026-12-27
+summary: "See and control a computer's or an Android phone's screen, yourself or through HQ."
+updated: 2026-12-28
 ---
 
 # Controlling screens
@@ -57,16 +57,28 @@ A computer needs a release with screen control before it shows up as able to do 
 
 ## Set up an Android phone, once
 
-A phone is reached through a computer that HQ is already connected to, over a cable or wireless
-debugging. Nothing is installed on the phone.
+A phone is reached through a computer that HQ is already connected to. That computer can be the phone itself (below).
+Nothing is installed on the phone. iPhones cannot be controlled this way.
+
+### With no cable (Android 11 or newer)
+
+The computer needs `adb` 30 or newer, and it and the phone must be on the same Wi-Fi or private network.
+
+1. On the phone, open Developer options and turn on **USB debugging**, **Wireless debugging** and
+   **Disable adb authorization timeout**.
+2. In HQ, open the Screen page and choose **Add a phone** (on a phone it is under the three dots).
+3. Type the **IP address & port** from the phone's Wireless debugging screen.
+4. On the phone tap **Pair device with pairing code**, and type the port and the six digits it shows.
+
+The phone then shows as "<model> on <computer>". A phone that computer has paired with before needs only the address.
+Both the port and Wireless debugging change when the phone restarts, so add it again by its new address. Only you can
+add a phone: HQ and other agents cannot. They ask to use it with the same approval card as for a computer.
+
+### With a cable
 
 1. On the computer, install `adb` (`brew install android-platform-tools` on a Mac).
 2. On the phone, turn on Developer options, then USB debugging.
 3. Plug it in, unlock it, and tap **Allow** on "Allow USB debugging" with "Always allow" ticked.
-
-It then shows on the Screen page as "<model> on <computer>". For no cable, pair it with Android's
-Wireless debugging and `adb connect`; that does not survive a reboot of the phone. iPhones cannot be
-controlled this way.
 
 On a phone, tap taps, hold is a long press, and there are keys for Back, Home, Recent apps and Wake.
 Typing takes plain English characters only. A banking app and some lock screens picture black.
@@ -81,20 +93,22 @@ Read this first. `adb` can do almost anything on the phone, and it goes to every
 only HQ: coding helpers there run without a sandbox, so they can see and use the whole phone, money apps included, with no
 card. Take money apps off such a phone, or do not do this.
 
-Once, with the phone plugged into a computer that already has `adb` allowed on it:
+Once, with no cable:
 
-1. In the phone's Linux, install `adb` (Ubuntu: `apt install adb`) and name the port:
-   `mkdir -p ~/.hq/phone && echo 5555 > ~/.hq/phone/self`.
-2. On the computer: `adb tcpip 5555`.
-3. Look at the phone and tap **Allow** on "Allow USB debugging", with "Always allow" ticked. The question comes the first
-   time the host looks for the phone.
+1. In the phone's Linux, install `adb` (Ubuntu 24.04 or newer: `apt install adb`).
+2. Do the four steps of **With no cable** above, picking this phone's own host under **Add a phone**.
 
-It then shows on the Screen page as "<model> on <that host>", with or without the cable, on Wi-Fi or mobile data.
+HQ sees the address is the host's own, so it also moves `adb` to port 5555, which stays until the phone restarts, with
+or without Wireless debugging. It then shows on the Screen page as "<model> on <that host>".
+
+With a cable instead: `mkdir -p ~/.hq/phone && echo 5555 > ~/.hq/phone/self` in the phone's Linux, then
+`adb tcpip 5555` on a computer the phone is plugged into, and tap **Allow** on the phone.
 
 While `adb` listens on a port, anyone on the same network can knock on it. The phone lets in only computers you allowed,
 so never tap Allow on a question you did not expect.
 
-- **A restart of the phone ends it.** Run `adb tcpip 5555` from the computer again, over the cable.
+- **A restart of the phone ends it.** Unlock the phone, start its host, turn Wireless debugging on and add it again by
+  its new address. No new code is needed.
 - **Screen lock.** To unlock it from the Screen page, or let HQ open it by itself, on the phone's Linux run `hq host phone-pin` and type its PIN
   (digits only). Ask HQ to unlock it, or let it: no card is shown, storing the PIN is your yes. The PIN is typed only
   while the phone says it is locked, twice at most if it is wrong, and is never sent to HQ or shown to the model. It is a
