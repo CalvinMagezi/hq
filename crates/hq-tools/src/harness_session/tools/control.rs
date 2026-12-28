@@ -75,13 +75,17 @@ impl HqTool for HarnessSessionSendTool {
             anyhow::bail!("`when: next_boundary` queues `text`; keys are pressed now");
         }
         tokio::task::spawn_blocking(move || {
-            if queued {
+            let mut report = if queued {
                 crate::harness_session::owner_note::queue(&db, &id, &text, who)
             } else if keys.is_empty() {
                 crate::harness_session::send(&db, &id, &text, chat.as_ref(), who)
             } else {
                 crate::harness_session::send_keys(&db, &id, &keys, chat.as_ref(), who)
+            }?;
+            if crate::harness_session::wakes_chat(&db, chat.as_ref(), &id) {
+                report["next"] = json!(crate::harness_session::WILL_WAKE);
             }
+            Ok(report)
         })
         .await?
     }
