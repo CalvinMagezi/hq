@@ -14,6 +14,7 @@ mod read_script;
 mod repeats;
 pub mod routing;
 mod run_steps;
+pub(crate) mod second_route;
 mod skills;
 mod steered_reply;
 mod stream;
@@ -328,6 +329,9 @@ pub struct AgentSession {
     /// text an outsider could have written. `None` (a session not built by `SessionBuilder`)
     /// counts as tainted.
     pub(super) taint: Option<crate::governance::TaintTracker>,
+    /// The owner's own chat: a reply that gives up is asked for another route once
+    /// (`second_route.rs`). Holds the computers that were up.
+    pub(super) second_route: Option<Vec<String>>,
     /// The folder rules the governed tools obey, so memory capture can skip what they cover.
     pub(super) egress_gate: Option<std::sync::Arc<hq_tools::egress_gate::Gate>>,
     /// Wall-clock start time; set when the session is created.
@@ -409,6 +413,7 @@ impl AgentSession {
             read_script: false,
             stable_tools: false,
             taint: None,
+            second_route: None,
             egress_gate: None,
             start_time: Instant::now(),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -455,6 +460,11 @@ impl AgentSession {
     /// Share the governed tools' taint tracker with the session's own hooks.
     pub fn set_taint(&mut self, taint: crate::governance::TaintTracker) {
         self.taint = Some(taint);
+    }
+
+    /// Turn on the second try for a reply that gives up. `computers` are those up now.
+    pub fn set_second_route(&mut self, computers: Vec<String>) {
+        self.second_route = Some(computers);
     }
 
     pub fn set_vault_path(&mut self, path: std::path::PathBuf) {
@@ -634,6 +644,7 @@ impl AgentSession {
                 m.role == hq_core::types::MessageRole::User
                     && !m.content.starts_with(hq_core::types::TURN_CONTEXT_HEADER)
                     && !hq_core::types::is_context_meter_message(m)
+                    && !m.content.starts_with("[HQ]")
             })
             .map(|m| m.content.clone())
     }

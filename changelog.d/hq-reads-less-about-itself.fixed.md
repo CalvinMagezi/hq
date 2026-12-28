@@ -1,0 +1,1 @@
+**Less stale text in every request.** The default identity note was rewritten and is a quarter of the size; an install that never edited it moves to the new one, and the old text is kept in the vault's history. `_system/IDENTITY.md` and `_system/CAPABILITIES.md` are no longer sent to the model with each message.

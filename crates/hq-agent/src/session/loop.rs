@@ -14,6 +14,7 @@ use hq_core::types::{
 };
 use hq_llm::provider::ChatRequest;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tracing::{debug, warn};
 
@@ -22,6 +23,7 @@ use super::catalog::catalog_section;
 use super::context::estimate_token_count;
 use super::credits::StepUsage;
 use super::repeats::RepeatWatch;
+use super::second_route::{Attempt, Holds, WAITS, watching};
 use super::steered_reply::SteeredReply;
 use super::stream::{TurnOutput, wait_for_cancel};
 use crate::backend::BackendError;
@@ -67,6 +69,11 @@ fn is_backend_drop(err: &anyhow::Error) -> bool {
         err.downcast_ref::<BackendError>(),
         Some(BackendError::Transient(_) | BackendError::Truncated(_))
     )
+}
+
+/// Whether a failed model call is likely to work if made again in a little while.
+fn worth_waiting(err: &anyhow::Error) -> bool {
+    is_backend_drop(err) && crate::failure_words::passes(&format!("{err:#}"))
 }
 
 /// Turns back the calls whose arguments are not a JSON object, instead of running them as if they
@@ -255,11 +262,17 @@ impl AgentSession {
     /// context compaction/overflow recovery and session-level limits.
     async fn run_turns(&mut self, stream: bool) -> Result<SessionResult> {
         let mut reply = SteeredReply::default();
-        let result = self.turn_loop(stream, &mut reply).await;
-        reply.whole(result)
+        let mut attempt = Attempt::default();
+        let result = self.turn_loop(stream, &mut reply, &mut attempt).await;
+        reply.whole(attempt.or_first_answer(result))
     }
 
-    async fn turn_loop(&mut self, stream: bool, reply: &mut SteeredReply) -> Result<SessionResult> {
+    async fn turn_loop(
+        &mut self,
+        stream: bool,
+        reply: &mut SteeredReply,
+        attempt: &mut Attempt,
+    ) -> Result<SessionResult> {
         let root_caps = self.backend.root_capabilities();
         let hq_managed_tools = root_caps.tools;
         // A streaming request only makes sense when the primary streams; a
@@ -382,6 +395,30 @@ impl AgentSession {
                 continue;
             }
 
+            // No signal or a busy service, after work was done: wait and ask again rather than
+            // end a long run there.
+            if turn > 0
+                && !out.produced_output
+                && attempt.waited < WAITS.len()
+                && let Some(err) = out.error.as_ref().filter(|e| worth_waiting(e))
+            {
+                let wait = WAITS[attempt.waited];
+                attempt.waited += 1;
+                warn!(error = %err, ?wait, "model call failed mid-run, asking again");
+                self.emit(SessionEvent::RetryAttempt {
+                    attempt: attempt.waited as u32,
+                    max_retries: WAITS.len() as u32,
+                    delay_ms: wait.as_millis() as u64,
+                    error: err.to_string(),
+                });
+                tokio::select! {
+                    biased;
+                    _ = wait_for_cancel(&self.cancel) => {}
+                    _ = tokio::time::sleep(wait) => {}
+                }
+                continue;
+            }
+
             let stream_error = match self
                 .handle_stream_error(&mut out, turn, &mut reactive_compacted_turn)
                 .await?
@@ -390,6 +427,9 @@ impl AgentSession {
                 StreamErrorStep::Proceed(stream_error) => stream_error,
             };
             let had_stream_error = stream_error.is_some();
+            if !had_stream_error {
+                attempt.waited = 0;
+            }
 
             let usage = self.account_turn_usage(&out);
             let credits_after = self.begin_credit_read(&out.active_backend);
@@ -430,6 +470,19 @@ impl AgentSession {
             // drive our tool loop (CLI), or the turn ended in a post-output error.
             let terminal = tool_calls.is_empty() || !hq_managed_tools || had_stream_error;
             if terminal {
+                if hq_managed_tools
+                    && !had_stream_error
+                    && let Some(computers) = self.second_route.as_deref()
+                    && let Some(note) = attempt.ask_again(&content, computers)
+                {
+                    reply.wrote(&content);
+                    self.push_user_note(note);
+                    self.emit(SessionEvent::TextDelta("\n\n".to_string()));
+                    turn += 1;
+                    self.emit(SessionEvent::TurnEnd { turn });
+                    self.emit_step_credits(turn, usage, credits_after).await;
+                    continue;
+                }
                 let result =
                     self.finish_terminal_turn(turn, &active_backend, content, stream_error);
                 self.emit_step_credits(turn, usage, credits_after).await;
@@ -437,11 +490,12 @@ impl AgentSession {
             }
 
             if let Some(cancelled) = self
-                .run_tool_calls(&tool_calls, unreadable, &mut repeats)
+                .run_tool_calls(&tool_calls, unreadable, &mut repeats, attempt.holds.clone())
                 .await
             {
                 return Ok(cancelled);
             }
+            attempt.ran(&tool_calls);
             if let Some(why) = repeats.stuck() {
                 warn!(why, "the run is stuck, stopping it");
                 return Ok(SessionResult::TimeLimitReached(stopped(&content, why)));
@@ -505,6 +559,7 @@ impl AgentSession {
         tool_calls: &[ToolCall],
         mut unreadable: HashMap<String, String>,
         repeats: &mut RepeatWatch,
+        holds: Arc<Holds>,
     ) -> Option<SessionResult> {
         let readable: Vec<ToolCall> = tool_calls
             .iter()
@@ -516,7 +571,7 @@ impl AgentSession {
             _ = wait_for_cancel(&self.cancel) => {
                 return Some(SessionResult::Cancelled(self.build_cancel_summary()));
             }
-            r = self.execute_tools_parallel(&readable) => r,
+            r = watching(holds, self.execute_tools_parallel(&readable)) => r,
         };
         let mut ran = ran.into_iter();
         let mut results: Vec<(String, Option<String>)> = tool_calls

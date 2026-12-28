@@ -6,11 +6,12 @@
 //! own error words, carries on as before). A computer that already holds a running helper keeps it:
 //! this only picks where a *new* start goes, never moves one.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 use chrono::Utc;
-use hq_core::config::HqConfig;
+use hq_core::config::{HqConfig, SandboxMode};
 use hq_core::machine_facts::MachineFacts;
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
@@ -18,8 +19,9 @@ use hq_db::machines;
 use serde_json::Value;
 
 use super::placement::{self, Candidate, Holds, LaneFit, Need, Seen, Verdict};
+use super::placement_folder::{self, Move};
 use super::weight::Work;
-use super::{Purpose, choose};
+use super::{Purpose, choose, unsandboxed};
 use crate::agent_host::{Host, HostBackend};
 
 /// What the start is, as far as placement cares.
@@ -129,32 +131,85 @@ pub fn candidates(
         .collect()
 }
 
+/// Starts placed whose session is not recorded yet, by computer. Several starts made at once
+/// would otherwise all see the same counts and land on one computer.
+static PENDING: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Mutex::default);
+
+fn pending() -> MutexGuard<'static, HashMap<String, i64>> {
+    PENDING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Held while a placed start runs, so the ones made beside it count it.
+pub struct Placing(String);
+
+impl Drop for Placing {
+    fn drop(&mut self) {
+        if let Some(n) = pending().get_mut(&self.0) {
+            *n -= 1;
+        }
+    }
+}
+
+/// What was decided, and how the start must change if it goes to another computer's copy of its
+/// folder.
+pub struct Decision {
+    pub verdict: Verdict,
+    pub moves: HashMap<String, Move>,
+    /// Set with a placement; drop it once the session is recorded.
+    pub placing: Option<Placing>,
+}
+
 /// The computer for this start, `None` when placement has nothing to decide (see the module
-/// notes), or a [`Verdict::Wait`] when no computer fits.
+/// notes), or a [`Verdict::Wait`] when no computer fits. `args` are the start's own arguments.
 pub fn decide(
     db: &Arc<Database>,
     cfg: &HqConfig,
     hosts: &[Host],
     ask: &Ask<'_>,
+    args: &Value,
     now: i64,
-) -> Option<Verdict> {
+) -> Option<Decision> {
     let conf = &cfg.agent_host.placement;
     if !conf.enabled || hosts.len() < 2 {
         return None;
     }
-    let cands = candidates(db, cfg, hosts, ask, now);
+    let mut cands = candidates(db, cfg, hosts, ask, now);
     // No computer can run the agent: the ordinary routing says so, and may hand the work to the
     // edge worker, so placement stays out of it.
     if cands.iter().all(|c| matches!(c.lane, LaneFit::Unusable(_))) {
         return None;
     }
-    let need = Need::new(conf.need_gib(), ask.work.weight, ask.cwd.is_some());
-    Some(placement::place(&cands, &need))
+    let mut need = Need::new(conf.need_gib(), ask.work.weight, ask.cwd.is_some());
+    need.sealed = cfg.agent_host.sandbox.mode == SandboxMode::Process;
+    let moves = match ask.cwd {
+        Some(cwd) => placement_folder::look(db, cfg, hosts, &mut cands, cwd, args, need.sealed),
+        None => HashMap::new(),
+    };
+    let mut waiting = pending();
+    for c in &mut cands {
+        c.live_helpers += waiting.get(&c.name).copied().unwrap_or(0);
+    }
+    let verdict = placement::place(&cands, &need);
+    let placing = match &verdict {
+        Verdict::Placed(p) => {
+            *waiting.entry(p.host.clone()).or_default() += 1;
+            Some(Placing(p.host.clone()))
+        }
+        Verdict::Wait(_) => None,
+    };
+    Some(Decision {
+        verdict,
+        moves,
+        placing,
+    })
 }
 
 /// The start's arguments with `host` filled in when it named none, and what was decided (for the
 /// reply). Fails with words `choose::is_lane_wait` recognises when no computer fits.
-pub async fn place_start(db: &Arc<Database>, mut args: Value) -> Result<(Value, Option<Value>)> {
+pub async fn place_start(
+    db: &Arc<Database>,
+    mut args: Value,
+) -> Result<(Value, Option<Value>, Option<Placing>)> {
     let named = |k: &str| {
         args.get(k)
             .and_then(Value::as_str)
@@ -164,12 +219,13 @@ pub async fn place_start(db: &Arc<Database>, mut args: Value) -> Result<(Value, 
         .get("harness")
         .and_then(Value::as_str)
         .is_some_and(|h| h.trim().eq_ignore_ascii_case(super::edge::HARNESS));
-    if named("host") || named("from_session") || edge {
-        return Ok((args, None));
+    // A start without its sandbox was approved for the computer it named, or the usual one.
+    if named("host") || named("from_session") || edge || unsandboxed::requested(&args) {
+        return Ok((args, None, None));
     }
     let db = db.clone();
     let probe = args.clone();
-    let verdict = crate::agent_host::blocking(move || -> Result<Option<Verdict>> {
+    let decision = crate::agent_host::blocking(move || -> Result<Option<Decision>> {
         let cfg = HqConfig::load_cached()?;
         if !cfg.agent_host.placement.enabled {
             return Ok(None);
@@ -187,15 +243,32 @@ pub async fn place_start(db: &Arc<Database>, mut args: Value) -> Result<(Value, 
             cwd,
             repo: text("repo"),
         };
-        Ok(decide(&db, &cfg, &hosts, &ask, Utc::now().timestamp()))
+        Ok(decide(
+            &db,
+            &cfg,
+            &hosts,
+            &ask,
+            &probe,
+            Utc::now().timestamp(),
+        ))
     })
     .await??;
-    match verdict {
-        None => Ok((args, None)),
-        Some(Verdict::Wait(reasons)) => anyhow::bail!(placement::wait_message(&reasons)),
-        Some(Verdict::Placed(placed)) => {
+    let Some(mut decision) = decision else {
+        return Ok((args, None, None));
+    };
+    match decision.verdict {
+        Verdict::Wait(reasons) => anyhow::bail!(placement::wait_message(&reasons)),
+        Verdict::Placed(placed) => {
             args["host"] = Value::String(placed.host.clone());
-            Ok((args, Some(placed.to_json())))
+            let mut said = placed.to_json();
+            if let Some(moved) = decision.moves.remove(&placed.host) {
+                said["folder"] = Value::String(moved.cwd.clone());
+                args["cwd"] = Value::String(moved.cwd);
+                if let Some(worktree) = moved.worktree {
+                    args["worktree"] = worktree;
+                }
+            }
+            Ok((args, Some(said), decision.placing))
         }
     }
 }

@@ -72,6 +72,10 @@ fn ask<'a>(work: &'a Work) -> Ask<'a> {
     }
 }
 
+fn plan(db: &Arc<Database>, cfg: &HqConfig, hosts: &[Host], ask: &Ask<'_>) -> Option<Verdict> {
+    decide(db, cfg, hosts, ask, &Value::Null, NOW).map(|d| d.verdict)
+}
+
 fn placed(v: Option<Verdict>) -> placement::Placed {
     match v {
         Some(Verdict::Placed(p)) => p,
@@ -84,12 +88,12 @@ fn one_computer_or_the_switch_off_leaves_the_start_alone() {
     let db = db();
     let work = Work::standard();
     let one = [host("pro")];
-    assert!(decide(&db, &cfg("pro"), &one, &ask(&work), NOW).is_none());
+    assert!(plan(&db, &cfg("pro"), &one, &ask(&work)).is_none());
 
     let two = [host("pro"), host("air")];
     let mut off = cfg("pro");
     off.agent_host.placement.enabled = false;
-    assert!(decide(&db, &off, &two, &ask(&work), NOW).is_none());
+    assert!(plan(&db, &off, &two, &ask(&work)).is_none());
 }
 
 #[test]
@@ -99,7 +103,7 @@ fn the_default_computer_is_kept_when_both_are_fine() {
     look(&db, "air", 80);
     let work = Work::standard();
     let two = [host("air"), host("pro")];
-    let p = placed(decide(&db, &cfg("pro"), &two, &ask(&work), NOW));
+    let p = placed(plan(&db, &cfg("pro"), &two, &ask(&work)));
     assert_eq!(p.host, "pro");
 }
 
@@ -110,7 +114,7 @@ fn a_default_computer_out_of_disk_hands_the_start_to_the_other() {
     look(&db, "air", 80);
     let work = Work::standard();
     let two = [host("pro"), host("air")];
-    let p = placed(decide(&db, &cfg("pro"), &two, &ask(&work), NOW));
+    let p = placed(plan(&db, &cfg("pro"), &two, &ask(&work)));
     assert_eq!(p.host, "air");
     assert!(p.passed_over[0].1.contains("2.0 GB of disk free"), "{p:?}");
 }
@@ -135,7 +139,7 @@ fn facts_an_hour_old_do_not_count() {
     look(&db, "air", 80);
     let work = Work::standard();
     let two = [host("pro"), host("air")];
-    let p = placed(decide(&db, &cfg("pro"), &two, &ask(&work), NOW));
+    let p = placed(plan(&db, &cfg("pro"), &two, &ask(&work)));
     assert_eq!(p.host, "pro", "{p:?}");
     assert!(p.passed_over.is_empty());
 }
@@ -157,20 +161,20 @@ fn a_repository_the_owner_keeps_on_one_computer_goes_there() {
         ..ask(&work)
     };
     // The remote cannot be asked whether the folder is there, but the owner said it is.
-    let p = placed(decide(&db, &c, &two, &a, NOW));
+    let p = placed(plan(&db, &c, &two, &a));
     assert_eq!(p.host, "air");
     // By owner/name too.
     let a = Ask {
         repo: Some("someone/kibiina"),
         ..ask(&work)
     };
-    assert_eq!(placed(decide(&db, &c, &two, &a, NOW)).host, "air");
+    assert_eq!(placed(plan(&db, &c, &two, &a)).host, "air");
     // Another repository is not moved.
     let a = Ask {
         cwd: Some("/work/other"),
         ..ask(&work)
     };
-    assert_eq!(placed(decide(&db, &c, &two, &a, NOW)).host, "pro");
+    assert_eq!(placed(plan(&db, &c, &two, &a)).host, "pro");
 }
 
 #[test]
@@ -185,7 +189,7 @@ fn a_start_in_a_folder_is_not_sent_to_a_computer_not_known_to_hold_it() {
         ..ask(&work)
     };
     // The roomy computer is not known to hold the folder and the default has no room: it waits.
-    match decide(&db, &cfg("pro"), &two, &a, NOW) {
+    match plan(&db, &cfg("pro"), &two, &a) {
         Some(Verdict::Wait(reasons)) => {
             assert!(
                 reasons
@@ -209,12 +213,12 @@ fn a_computer_with_no_usable_agent_is_passed_over_and_when_none_has_one_placemen
         ..ask(&work)
     };
     hq_db::helper_status::record(&db, "pro", "claude-code", false, None, None).unwrap();
-    let p = placed(decide(&db, &cfg("pro"), &two, &named, NOW));
+    let p = placed(plan(&db, &cfg("pro"), &two, &named));
     assert_eq!(p.host, "air");
     assert!(p.passed_over[0].1.contains("claude-code"), "{p:?}");
 
     hq_db::helper_status::record(&db, "air", "claude-code", false, None, None).unwrap();
-    assert!(decide(&db, &cfg("pro"), &two, &named, NOW).is_none());
+    assert!(plan(&db, &cfg("pro"), &two, &named).is_none());
 }
 
 #[test]
@@ -225,7 +229,7 @@ fn a_computer_that_did_not_answer_its_last_look_is_passed_over() {
     machines::note_silent(&db, "pro", "pro", NOW - 10).unwrap();
     let work = Work::standard();
     let two = [host("pro"), host("air")];
-    let p = placed(decide(&db, &cfg("pro"), &two, &ask(&work), NOW));
+    let p = placed(plan(&db, &cfg("pro"), &two, &ask(&work)));
     assert_eq!(p.host, "air");
     assert!(p.passed_over[0].1.contains("did not answer"));
 }
@@ -261,7 +265,7 @@ fn helpers_running_on_the_default_computer_spread_the_next_start() {
     }
     let work = Work::standard();
     let two = [host("pro"), host("air")];
-    let p = placed(decide(&db, &cfg("pro"), &two, &ask(&work), NOW));
+    let p = placed(plan(&db, &cfg("pro"), &two, &ask(&work)));
     assert_eq!(p.host, "air", "{p:?}");
 }
 
@@ -272,7 +276,7 @@ fn a_start_that_fits_nowhere_waits() {
     look(&db, "air", 2);
     let work = Work::standard();
     let two = [host("pro"), host("air")];
-    let Some(Verdict::Wait(reasons)) = decide(&db, &cfg("pro"), &two, &ask(&work), NOW) else {
+    let Some(Verdict::Wait(reasons)) = plan(&db, &cfg("pro"), &two, &ask(&work)) else {
         panic!("expected a wait");
     };
     assert!(crate::harness_session::choose::is_lane_wait(

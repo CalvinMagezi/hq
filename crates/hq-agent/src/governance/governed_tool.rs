@@ -528,6 +528,7 @@ impl GovernedTool {
             return Ok(text_result(why));
         }
         super::batch::mark_ran();
+        crate::session::second_route::got_past();
         self.close_answered_card(&args, self.narrows_helper_start(&args));
         let warning = self.track_read_before_write(&args);
         let taint_source = self.taint_source_of_run(&args);
@@ -589,6 +590,8 @@ impl GovernedTool {
             tool = self.inner.name(),
             error_code, "tool validation failed"
         );
+        // A badly made call, not a refusal.
+        crate::session::second_route::got_past();
         Some(text_result(format!(
             "Validation error (code {error_code}): {message}"
         )))
@@ -1217,6 +1220,7 @@ impl GovernedTool {
         if tool_name == hq_tools::browser::TOOL
             && let Err(why) = hq_tools::browser::pin_target(&mut args).await
         {
+            crate::session::second_route::got_past();
             return Ok(text_result(why.to_string()));
         }
 
@@ -1348,8 +1352,13 @@ impl AgentTool for GovernedTool {
             .to_string();
         let opens = (tool_name == hq_tools::browser::TOOL).then(|| args.clone());
         // A call inside one the switch let through is judged for itself.
-        let mut result =
-            hq_tool_api::skip_permissions::scoped(false, self.execute_governed(id, args)).await;
+        let asked = args.clone();
+        let mut result = crate::session::second_route::gated(
+            tool_name,
+            &asked,
+            hq_tool_api::skip_permissions::scoped(false, self.execute_governed(id, args)),
+        )
+        .await;
         if let Some(args) = opens {
             super::tainted_calls::count_browser_open(tool_name, &args, &self.taint);
         }

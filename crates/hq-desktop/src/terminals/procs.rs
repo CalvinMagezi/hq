@@ -11,21 +11,31 @@ use std::process::{Command, Stdio};
 pub struct Proc {
     pub pid: u32,
     pub ppid: u32,
+    /// In the terminal's foreground: what the shell is running now, not a helper it keeps.
+    pub foreground: bool,
     pub command: String,
 }
 
-/// `ps -A -o pid=,ppid=,command=`: one process per line, the command line last.
+/// `ps -A -o pid=,ppid=,stat=,command=`: one process per line, the command line last.
 pub fn parse_ps(out: &str) -> Vec<Proc> {
     out.lines()
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
             let pid = parts.next()?.parse().ok()?;
             let ppid = parts.next()?.parse().ok()?;
-            // The command is whatever follows the two numbers.
-            let (_, after_pid) = line.trim_start().split_once(char::is_whitespace)?;
-            let (_, command) = after_pid.trim_start().split_once(char::is_whitespace)?;
-            let command = command.trim().to_string();
-            Some(Proc { pid, ppid, command })
+            let foreground = parts.next()?.contains('+');
+            // The command is whatever follows the three columns.
+            let mut command = line.trim_start();
+            for _ in 0..3 {
+                command = command.split_once(char::is_whitespace)?.1.trim_start();
+            }
+            let command = command.trim_end().to_string();
+            Some(Proc {
+                pid,
+                ppid,
+                foreground,
+                command,
+            })
         })
         .collect()
 }
@@ -33,7 +43,7 @@ pub fn parse_ps(out: &str) -> Vec<Proc> {
 /// The running processes. Empty when `ps` cannot run, which shows no agents rather than an error.
 pub fn scan() -> Vec<Proc> {
     Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,command="])
+        .args(["-A", "-o", "pid=,ppid=,stat=,command="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -167,6 +177,42 @@ pub fn kinds(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, 
         .collect()
 }
 
+/// What each pane's shell is running now, by name: the first foreground process under it. Only the program's
+/// name, and a script's for an interpreter, never an argument, which may hold a secret.
+pub fn programs(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, String> {
+    roots
+        .iter()
+        .filter_map(|(pane, shell)| {
+            let child = procs
+                .iter()
+                .filter(|p| p.ppid == *shell && p.foreground)
+                .min_by_key(|p| p.pid)?;
+            Some((pane.clone(), program_name(&child.command)?))
+        })
+        .collect()
+}
+
+/// A name fit to show: letters, digits, `.`, `_` and `-`. A process may write anything over its own
+/// command line, so what is not a plain name is left out.
+fn plain_name(word: &str) -> Option<&str> {
+    let name = word.rsplit('/').next()?.trim_start_matches('-');
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    (!name.is_empty() && name.len() <= 40 && name.chars().all(plain)).then_some(name)
+}
+
+fn program_name(command: &str) -> Option<String> {
+    let mut words = command.split_whitespace();
+    let name = plain_name(words.next()?)?;
+    let script = match runs_scripts(name) {
+        true => words.find(|w| !w.starts_with('-')).and_then(plain_name),
+        false => None,
+    };
+    Some(match script {
+        Some(script) => format!("{name} {script}"),
+        None => name.to_string(),
+    })
+}
+
 /// The folder a process is in now, which is not where its pane started when the person has `cd`ed
 /// since. `/proc` where there is one, `lsof` on a Mac. None when neither can say.
 pub fn cwd_of(pid: u32) -> Option<std::path::PathBuf> {
@@ -190,8 +236,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_shell_says_the_program_it_runs_and_no_argument_of_it() {
+        let procs = parse_ps(
+            "  10 1 Ss /bin/zsh -l\n  9 10 S /opt/theme/statusd\n  11 10 S+ npm run dev --token=abc\n  20 1 Ss /bin/zsh -l\n  21 20 S+ /usr/bin/python3 -u /srv/app/manage.py runserver\n  30 1 Ss+ /bin/zsh -l\n  31 30 S /opt/theme/statusd\n  40 1 Ss /bin/zsh -l\n  41 40 S+ key=abc:def\n",
+        );
+        let roots: BTreeMap<String, u32> = [("a", 10), ("b", 20), ("c", 30), ("d", 40)]
+            .into_iter()
+            .map(|(p, pid)| (p.to_string(), pid))
+            .collect();
+        let got = programs(&procs, &roots);
+        assert_eq!(got.get("a").map(String::as_str), Some("npm"));
+        assert_eq!(got.get("b").map(String::as_str), Some("python3 manage.py"));
+        assert_eq!(got.get("c"), None);
+        assert_eq!(got.get("d"), None);
+    }
+
+    #[test]
     fn ps_lines_become_processes() {
-        let out = "    1     0 /sbin/launchd\n  412   1 /bin/zsh -l\n 5120 412 claude --dangerously-skip-permissions\n";
+        let out = "    1     0 Ss /sbin/launchd\n  412   1 S  /bin/zsh -l\n 5120 412 R+ claude --dangerously-skip-permissions\n";
         let procs = parse_ps(out);
         assert_eq!(procs.len(), 3);
         assert_eq!(
@@ -199,6 +261,7 @@ mod tests {
             Proc {
                 pid: 5120,
                 ppid: 412,
+                foreground: true,
                 command: "claude --dangerously-skip-permissions".into()
             }
         );
@@ -303,7 +366,7 @@ mod tests {
     #[test]
     fn an_agent_is_found_under_the_shell_that_started_it_and_only_there() {
         let procs = parse_ps(
-            "10 1 /bin/zsh -l\n11 10 node /x/launcher.js\n12 11 claude\n20 1 /bin/zsh -l\n21 20 vim a.txt\n30 1 claude\n",
+            "10 1 S+ /bin/zsh -l\n11 10 S+ node /x/launcher.js\n12 11 S+ claude\n20 1 S+ /bin/zsh -l\n21 20 S+ vim a.txt\n30 1 S+ claude\n",
         );
         let roots = BTreeMap::from([("t1".to_string(), 10), ("t2".to_string(), 20)]);
         let got = kinds(&procs, &roots);
@@ -313,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_shell_that_became_the_agent_counts() {
-        let procs = parse_ps("10 1 claude\n");
+        let procs = parse_ps("10 1 S+ claude\n");
         let roots = BTreeMap::from([("t1".to_string(), 10)]);
         assert_eq!(kinds(&procs, &roots).get("t1"), Some(&"claude"));
     }

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use super::*;
 use crate::agent_host::test_computer::Computer;
@@ -13,6 +14,10 @@ struct World {
     computer: Computer,
     opened: RefCell<Vec<String>>,
     seen: Seen,
+    /// What each computer's desktop app says of its floors.
+    floors: RefCell<HashMap<String, Value>>,
+    /// A second computer, whose pane names are the same.
+    air: Option<Computer>,
     /// Programs the shells of this computer find before any other.
     bin: tempfile::TempDir,
 }
@@ -26,16 +31,23 @@ impl World {
             computer,
             opened: RefCell::new(Vec::new()),
             seen: Seen::default(),
+            floors: RefCell::default(),
+            air: None,
             bin: tempfile::tempdir().unwrap(),
         }
     }
 
     fn pass(&self, who: &str, args: Value) -> Result<Pass> {
         let desk = |name: &str| -> Result<Host> {
-            if name != "laptop" {
-                bail!("{name} does not answer");
+            match (name, &self.air) {
+                ("laptop", _) => Ok(self.computer.host()),
+                ("air", Some(air)) => Ok(air.host()),
+                _ => bail!("{name} does not answer"),
             }
-            Ok(self.computer.host())
+        };
+        let look = |name: &str| {
+            let floors = self.floors.borrow();
+            floors.get(name).cloned().unwrap_or_default()
         };
         let open = |name: &str, pane: &str, _: Option<&str>, check: bool| -> Result<String> {
             if name != "laptop" {
@@ -50,13 +62,19 @@ impl World {
             let info = self.computer.host().agent(pane)?.expect("just opened");
             Ok(info.cwd)
         };
-        let computers = || Ok(vec!["laptop".to_string(), "server".to_string()]);
+        let computers = || {
+            let air = self.air.as_ref().map(|_| "air".to_string());
+            let mut all: Vec<String> = air.into_iter().collect();
+            all.extend(["laptop".to_string(), "server".to_string()]);
+            Ok(all)
+        };
         let has = |_: &str, program: &str| Some(program != "copilot");
         let files_in = self.computer.path().display().to_string();
         let reach = Reach {
             desk: &desk,
             machine: &desk,
             open: &open,
+            look: &look,
             has: &has,
             files_in: &files_in,
             computers: &computers,
@@ -274,6 +292,111 @@ fn list_shows_what_is_allowed_and_bad_calls_file_no_card() {
         assert!(w.call(CLAUDE, bad.clone()).is_err(), "{bad}");
     }
     assert_eq!(w.cards(), 0);
+}
+
+fn floor(name: &str, stale: bool, panes: Value) -> Value {
+    json!({ "name": name, "stale": stale, "panes": panes, "panes_left_out": 0 })
+}
+
+/// Two computers that both have a `t1`, and a shell on the laptop that is on no floor.
+fn two_computers() -> World {
+    let mut w = World::new();
+    let air = Computer::desktop();
+    air.shell("t1", air.path());
+    w.air = Some(air);
+    w.computer.shell("t4", w.computer.path());
+    let pane = |program: Value| json!([{ "pane": "t1", "tab": "b7", "agent": null, "state": "unknown", "for": "2m", "program": program }]);
+    let mut floors = w.floors.borrow_mut();
+    floors.insert(
+        "laptop".into(),
+        json!({ "spaces": [floor("billing", false, pane(json!("npm")))], "spaces_left_out": 0 }),
+    );
+    floors.insert(
+        "air".into(),
+        json!({ "spaces": [floor("notes", true, pane(Value::Null))], "spaces_left_out": 0 }),
+    );
+    drop(floors);
+    w
+}
+
+#[test]
+fn list_says_which_computer_and_floor_each_terminal_is_on() {
+    let w = two_computers();
+    let out = w.call(CLAUDE, json!({ "action": "list" })).unwrap();
+    let rows = out["terminals"].as_array().unwrap();
+    let ids: Vec<&str> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+    // The computer in use first, and the shell nobody sees after what is on screen.
+    assert_eq!(ids, ["laptop/t1", "laptop/t4", "air/t1"], "{out}");
+    assert_eq!(rows[0]["floor"], "billing", "{out}");
+    assert_eq!(rows[0]["tab"], 1, "{out}");
+    assert_eq!(rows[0]["running"], "npm", "{out}");
+    assert!(rows[0]["on_a_floor"].is_null(), "{out}");
+    assert_eq!(rows[1]["on_a_floor"], false, "{out}");
+    assert_eq!(rows[2]["floor"], "notes", "{out}");
+
+    let laptop = &out["computers"][0];
+    assert_eq!(laptop["host"], "laptop", "{out}");
+    assert_eq!(laptop["desktop_app"], "open", "{out}");
+    assert_eq!(laptop["floors"], 1, "{out}");
+    assert_eq!(laptop["running_another_program"], 1, "{out}");
+    assert_eq!(laptop["hidden_shells_on_no_floor"], 1, "{out}");
+    assert_eq!(laptop["plain_shells"], 0, "{out}");
+    let air = &out["computers"][1];
+    assert!(
+        air["desktop_app"].as_str().unwrap().starts_with("closed"),
+        "{out}"
+    );
+
+    let found = w
+        .call(CLAUDE, json!({ "action": "list", "find": "Billing NPM" }))
+        .unwrap();
+    assert_eq!(found["terminals"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["terminals"][0]["id"], "laptop/t1", "{found}");
+}
+
+#[test]
+fn a_terminal_is_never_taken_on_a_guess_at_its_computer() {
+    let w = two_computers();
+    let take = |extra: Value| {
+        let mut args = json!({ "action": "take", "reason": "Check the build." });
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        w.call(CLAUDE, args)
+    };
+    let both = take(json!({ "find": "t1" })).unwrap_err().to_string();
+    assert!(
+        both.contains("laptop/t1") && both.contains("air/t1"),
+        "{both}"
+    );
+    let torn = take(json!({ "host": "laptop", "pane": "air/t1" })).unwrap_err();
+    assert!(torn.to_string().contains("which you mean"), "{torn}");
+    let wrong = take(json!({ "host": "air", "pane": "t1", "find": "billing" })).unwrap_err();
+    assert!(wrong.to_string().contains("laptop/t1"), "{wrong}");
+    assert_eq!(w.cards(), 0);
+
+    let asked = take(json!({ "find": "billing" })).unwrap();
+    assert_eq!(asked["status"], "waiting_for_owner");
+    let (_, body) = w.card();
+    for said in ["on laptop", "Floor \"billing\", tab 1 (t1)", "Running: npm"] {
+        assert!(body.contains(said), "{said} is not on the card: {body}");
+    }
+    w.yes();
+    let taken = take(json!({ "find": "billing" })).unwrap();
+    assert_eq!(taken["id"], "laptop/t1", "{taken}");
+    assert_eq!(taken["floor"], "billing", "{taken}");
+    // The id alone says the computer.
+    let out = w
+        .call(
+            CLAUDE,
+            json!({ "action": "type", "pane": "laptop/t1", "text": "echo by-id" }),
+        )
+        .unwrap();
+    assert_eq!(out["host"], "laptop", "{out}");
+
+    take(json!({ "pane": "laptop/t4" })).unwrap();
+    let (_, body) = w.card();
+    assert!(body.contains("on no floor"), "{body}");
 }
 
 #[test]
