@@ -8,7 +8,7 @@ import { notesView } from "../popup.js";
 
 const context = { location: { pathname: "/abc-defg-hij" } };
 vm.runInNewContext(fs.readFileSync(new URL("../meet.js", import.meta.url), "utf8"), context);
-const { readBlocks, mergeText, createTranscript, closingWords } = context.__hqMeet;
+const { readBlocks, mergeText, createTranscript, closingWords, badgeState } = context.__hqMeet;
 
 // Just enough of an element for the reader: a tag, children, text and a tag-name querySelector.
 function h(tag, ...kids) {
@@ -90,6 +90,17 @@ test("the end of a call says where the notes go", () => {
   assert.match(closingWords(0), /no captions/);
 });
 
+test("the badge warns when nothing is being noted or saved", () => {
+  const ok = { count: 3, inCall: true, captions: true, unsaved: false };
+  assert.deepEqual([badgeState(ok).warn, badgeState(ok).text], [false, "Agent HQ is taking notes (3 lines)"]);
+  const off = badgeState({ ...ok, captions: false });
+  assert.equal(off.warn, true, "captions turned off mid-call are not silent");
+  assert.match(off.text, /nothing new is being noted.*press c/);
+  assert.match(badgeState({ ...ok, count: 0 }).text, /heard nothing yet/);
+  assert.match(badgeState({ ...ok, unsaved: true }).text, /not saving/);
+  assert.equal(badgeState({ ...ok, inCall: false, captions: false }).warn, false, "no call, no captions to miss");
+});
+
 test("the popup offers notes only on a call or while they run", () => {
   assert.equal(notesView({ here: false, recording: false, waiting: 0 }, false).show, false);
   assert.equal(notesView({ here: true, recording: false, waiting: 0 }, false).action, "meet_start");
@@ -166,4 +177,70 @@ test("notes do not start off a call or while paused", async () => {
   await settle();
   await popup(paused, "toggle");
   assert.equal((await popup(paused, "meet_start")).meet.recording, false);
+});
+
+const loaded = (w, code, tabId = 7) =>
+  new Promise((resolve) =>
+    w.listeners.popup({ hq_meet: "loaded", code }, { id: "ext", tab: { id: tabId } }, resolve),
+  );
+
+test("a reloaded call page goes on with its recording", async () => {
+  const w = boot({ tab: { url: CALL } });
+  await settle();
+  await popup(w, "meet_start");
+  const { session } = w.store.meet_active;
+  assert.equal((await loaded(w, "abc-defg-hij", 8)).session, undefined, "another tab");
+  assert.equal((await loaded(w, "abc-defg-hij")).session, session);
+  assert.equal(sentLines(w).some((m) => m.ended), false);
+});
+
+test("a recording left quiet too long is ended, not resumed", async () => {
+  const w = boot({ tab: { url: CALL } });
+  await settle();
+  await popup(w, "meet_start");
+  w.store.meet_active.heard -= 21 * 60 * 1000;
+  assert.equal((await loaded(w, "abc-defg-hij")).session, undefined);
+  assert.equal(w.store.meet_active, undefined);
+  assert.equal(sentLines(w).at(-1).ended, true);
+});
+
+test("leaving the call's address ends the meeting", async () => {
+  const w = boot({ tab: { url: CALL } });
+  await settle();
+  await popup(w, "meet_start");
+  w.listeners.updated(7, { url: CALL });
+  await settle();
+  assert.ok(w.store.meet_active, "the same call");
+  w.state.tab.url = "https://meet.google.com/landing";
+  w.listeners.updated(7, { url: w.state.tab.url });
+  await settle();
+  assert.equal(w.store.meet_active, undefined);
+  assert.equal(sentLines(w).at(-1).ended, true);
+});
+
+test("a recording left over from before a restart does not block the next one", async () => {
+  const w = boot({ tab: { url: CALL } });
+  await settle();
+  await popup(w, "meet_start");
+  const first = w.store.meet_active.session;
+  w.state.tab.url = "https://meet.google.com/xyz-abcd-efg";
+  await popup(w, "meet_start");
+  assert.notEqual(w.store.meet_active.session, first);
+  assert.equal(w.store.meet_active.code, "xyz-abcd-efg");
+  assert.ok(sentLines(w).some((m) => m.session === first && m.ended));
+});
+
+test("the extension does not reload itself in the middle of a meeting", async () => {
+  const w = boot({ tab: { url: CALL } });
+  await settle();
+  let reloads = 0;
+  w.chrome.runtime.reload = () => (reloads += 1);
+  await popup(w, "meet_start");
+  w.deliver({ type: "hello_ack", expected_version: "99.0.0" });
+  await settle();
+  assert.equal(reloads, 0);
+  await popup(w, "meet_stop");
+  w.deliver({ type: "hello_ack", expected_version: "99.0.0" });
+  await settle();
+  assert.equal(reloads, 1);
 });

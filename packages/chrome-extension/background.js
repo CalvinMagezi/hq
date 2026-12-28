@@ -279,6 +279,8 @@ async function reloadIfStale(expected) {
   if (!expected || expected === chrome.runtime.getManifest().version) return;
   const { reloaded_for } = await chrome.storage.local.get("reloaded_for");
   if (reloaded_for === expected) return;
+  // A reload would cut off a meeting's notes. The next connection asks again.
+  if (await meetActive()) return;
   await chrome.storage.local.set({ reloaded_for: expected });
   chrome.runtime.reload();
 }
@@ -1684,6 +1686,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     void meetLines(msg, sender).then(sendResponse);
     return true;
   }
+  if (msg?.hq_meet === "loaded" && sender.tab) {
+    void meetLoaded(msg, sender).then(sendResponse);
+    return true;
+  }
   // The popup is the only page of ours that asks; a content script has a tab.
   if (!msg?.hq_popup || sender.tab) {
     return false;
@@ -1707,6 +1713,7 @@ chrome.runtime.onInstalled.addListener(() => {
   void (async () => {
     await ensureKeepAliveAlarm();
     await connectNative();
+    await meetRevive();
   })();
 });
 
@@ -1714,6 +1721,7 @@ chrome.runtime.onStartup.addListener(() => {
   void (async () => {
     await ensureKeepAliveAlarm();
     await connectNative();
+    await meetSweep();
   })();
 });
 

@@ -62,6 +62,8 @@ The `browser` action `lend` (a card: `helper`, `origins`, `minutes` up to 480) l
 
 On a Google Meet call the popup shows "Take notes". `meet.js` turns captions on, reads them and shows
 a badge with a Stop button; `meet-bg.js` keeps each line until the host answers `meet_ack`.
+A reloaded page goes on with the same recording, and the extension does not update itself while one
+runs.
 
 - Extension to host: `{type:"meet_lines", session, batch, meeting:{code,title,started_at}, lines:[{id,who,text,at}], ended}`.
   A line keeps its `id` while Meet rewrites it.
@@ -70,7 +72,7 @@ a badge with a Stop button; `meet-bg.js` keeps each line until the host answers 
   (`crates/hq-tools/src/intake/captions.rs`).
 
 No audio is recorded and nobody else in the call is told. `meet.js` reads the page by label and shape,
-not by Meet's class names; if Meet changes, the badge says it sees no captions.
+not by Meet's class names; if Meet changes, the badge says captions are off or that it heard nothing.
 
 ## Slice 0 notes
 
