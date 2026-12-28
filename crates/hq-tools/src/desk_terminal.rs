@@ -394,10 +394,15 @@ impl Call<'_> {
             };
             let seen = self.seen_by_the_app(&computer);
             for info in panes.iter().filter(|i| !i.exited) {
-                let (running, status) = match seen.get(&info.pane_id) {
-                    Some((Some(agent), state)) => (agent.clone(), json!(state)),
-                    Some((None, _)) => ("shell".to_string(), Value::Null),
-                    None => (info.kind.clone(), json!(info.status)),
+                let shown = seen.get(&info.pane_id).cloned();
+                let state = match &shown {
+                    Some((_, state)) => json!(state),
+                    None => json!(info.status),
+                };
+                let (running, status) = match delegate::running(shown, &info.kind, info.status) {
+                    Some(tool) if tool.is_empty() => ("a coding tool".to_string(), state),
+                    Some(tool) => (tool, state),
+                    None => ("shell".to_string(), Value::Null),
                 };
                 rows.push(json!({
                     "host": computer,
