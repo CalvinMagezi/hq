@@ -18,7 +18,9 @@ pub enum ModelResolution {
 /// `model` string (e.g. `deepseek-v4-flash`), case-insensitively.
 pub fn resolve_model_arg(backends: &super::BackendsConfig, name: &str) -> ModelResolution {
     let needle = name.trim().to_lowercase();
-    for entry in &backends.backends {
+    // An entry that is switched on wins over a switched off one naming the same model.
+    let enabled = backends.backends.iter().filter(|e| e.enabled);
+    for entry in enabled.chain(backends.backends.iter().filter(|e| !e.enabled)) {
         let name_match = entry.name.to_lowercase() == needle;
         let model_match = entry
             .model

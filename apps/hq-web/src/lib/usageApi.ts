@@ -117,9 +117,20 @@ export interface ProviderRow {
   note: string | null
 }
 
+/** What one model used in the last 30 days. `input_tokens` includes what came from the cache. */
+export interface ModelTotal {
+  model: string
+  calls: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+}
+
 export interface ProvidersResponse {
   generated_at: string
   backends: ProviderRow[]
+  /** Absent on an HQ that predates the per-model totals. */
+  models?: ModelTotal[]
 }
 
 export const budgetsQuery = queryOptions({
