@@ -2,9 +2,13 @@
 //! extension's "Take notes" button, and files them (`hq_tools::intake::captions`). Pressing the
 //! button is the consent, so there is nothing to switch on. A computer that is asleep, or runs an
 //! older host, is simply asked again later.
+//!
+//! The pass runs on its own: asking each computer in turn and drafting a long meeting's minutes
+//! outlasts the daemon's task timeout, which would cut the pass off every time.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -18,10 +22,21 @@ use hq_tools::intake::Router;
 use hq_tools::intake::captions::{Computer, Minutes, pass};
 use hq_vault::VaultClient;
 use serde_json::Value;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
-const MAX_REPLY_TOKENS: u32 = 2_000;
+/// Room for a long meeting's minutes, and for a model that thinks before it answers.
+const MAX_REPLY_TOKENS: u32 = 8_000;
 const MODEL_TIMEOUT: Duration = Duration::from_secs(180);
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+struct Running;
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+}
 
 struct Remote(Host);
 
@@ -78,6 +93,25 @@ impl Minutes for Model<'_> {
 }
 
 pub async fn run_meet_captions(vault_path: &Path, db: &Database, config: &HqConfig) -> Result<()> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        debug!("meet-captions: the previous pass is still running");
+        return Ok(());
+    }
+    let guard = Running;
+    let vault_path: PathBuf = vault_path.to_path_buf();
+    let db = db.clone();
+    let config = config.clone();
+    tokio::spawn(async move {
+        let _guard = guard;
+        if let Err(e) = collect(&vault_path, &db, &config).await {
+            warn!("meet-captions: pass failed: {e:#}");
+        }
+    });
+    Ok(())
+}
+
+/// Each gate call and the model call have their own limits, so the pass needs none.
+async fn collect(vault_path: &Path, db: &Database, config: &HqConfig) -> Result<()> {
     let router = Router::new(
         Arc::new(db.clone()),
         Arc::new(VaultClient::new(vault_path.to_path_buf())?),

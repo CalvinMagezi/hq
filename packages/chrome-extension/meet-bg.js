@@ -6,6 +6,8 @@ const MEET_ACTIVE = "meet_active";
 const MEET_PENDING = "meet_pending";
 /** The most lines in one native message, well under Chrome's 1 MB limit. */
 const MEET_BATCH = 100;
+/** A reader quiet for longer than this is not resumed: HQ files a silent meeting after 30 minutes. */
+const MEET_RESUME_MS = 20 * 60 * 1000;
 
 const meetInFlight = new Map();
 let meetQueue = Promise.resolve();
@@ -21,6 +23,8 @@ async function meetActive() {
   return (await chrome.storage.local.get(MEET_ACTIVE))[MEET_ACTIVE] ?? null;
 }
 
+const meetCode = (url) => (MEET_CALL.test(url ?? "") ? new URL(url).pathname.slice(1, 13) : null);
+
 async function meetPending() {
   return (await chrome.storage.local.get(MEET_PENDING))[MEET_PENDING] ?? {};
 }
@@ -31,6 +35,7 @@ async function meetTab() {
 }
 
 async function meetPopupState() {
+  await meetSweep();
   const active = await meetActive();
   const pending = Object.values(await meetPending());
   return {
@@ -42,23 +47,63 @@ async function meetPopupState() {
 
 async function meetStart() {
   if (await isPaused()) return;
+  await meetSweep();
   const tab = await meetTab();
   if (!tab || (await meetActive())) return;
   const session = `m-${crypto.randomUUID()}`;
-  await chrome.storage.local.set({ [MEET_ACTIVE]: { session, tabId: tab.id } });
+  await chrome.storage.local.set({
+    [MEET_ACTIVE]: { session, tabId: tab.id, code: meetCode(tab.url), heard: Date.now() },
+  });
   const ask = () => chrome.tabs.sendMessage(tab.id, { hq_meet: "start", session }, { frameId: 0 });
   try {
     try {
       await ask();
     } catch {
       // The tab was open before the extension loaded: put the reader in it now.
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["meet.js"] });
+      await meetInject(tab.id);
       await ask();
     }
   } catch (err) {
     console.warn("[hq-bridge] meeting notes did not start:", err);
     await chrome.storage.local.remove(MEET_ACTIVE);
   }
+}
+
+const meetInject = (tabId) =>
+  chrome.scripting.executeScript({ target: { tabId }, files: ["meet.js"] });
+
+/** Ends a recording that has no reader to end it. */
+async function meetEnd(active) {
+  if ((await meetActive())?.session !== active.session) return;
+  await meetKeep(active.session, null, [], true);
+  await chrome.storage.local.remove(MEET_ACTIVE);
+  await meetFlush();
+}
+
+/** After Chrome restarts, or a tab goes elsewhere, a recording may have no call left to read. */
+async function meetSweep() {
+  const active = await meetActive();
+  if (!active) return;
+  const tab = await chrome.tabs.get(active.tabId).catch(() => null);
+  if (!tab || meetCode(tab.url) !== active.code) await meetEnd(active);
+}
+
+/** A reader has just been loaded in a tab. It goes on with the recording that tab was making. */
+async function meetLoaded(msg, sender) {
+  const active = await meetActive();
+  if (!active || sender.tab?.id !== active.tabId) return {};
+  if (msg.code !== active.code || Date.now() - active.heard > MEET_RESUME_MS) {
+    await meetEnd(active);
+    return {};
+  }
+  return { session: active.session };
+}
+
+/** Reloading the extension leaves the call's page with a dead reader: put a live one in. */
+async function meetRevive() {
+  await meetSweep();
+  const active = await meetActive();
+  if (active) await meetInject(active.tabId).catch(() => {});
 }
 
 async function meetStop() {
@@ -70,11 +115,7 @@ async function meetStop() {
     // The tab is gone or was reloaded.
   }
   // The reader's last message usually ended it; if there was no reader, end it here.
-  if ((await meetActive())?.session === active.session) {
-    await meetKeep(active.session, null, [], true);
-    await chrome.storage.local.remove(MEET_ACTIVE);
-    await meetFlush();
-  }
+  await meetEnd(active);
 }
 
 function meetKeep(session, meeting, lines, ended) {
@@ -98,6 +139,7 @@ async function meetLines(msg, sender) {
   }
   await meetKeep(msg.session, msg.meeting, msg.lines ?? [], msg.ended === true);
   if (msg.ended) await chrome.storage.local.remove(MEET_ACTIVE);
+  else await chrome.storage.local.set({ [MEET_ACTIVE]: { ...active, heard: Date.now() } });
   await meetFlush();
   return { ok: true };
 }
@@ -144,5 +186,13 @@ async function meetAck(msg) {
 chrome.tabs.onRemoved?.addListener((tabId) => {
   void (async () => {
     if ((await meetActive())?.tabId === tabId) await meetStop();
+  })();
+});
+
+chrome.tabs.onUpdated?.addListener((tabId, change) => {
+  if (!change.url) return;
+  void (async () => {
+    const active = await meetActive();
+    if (active?.tabId === tabId && meetCode(change.url) !== active.code) await meetStop();
   })();
 });

@@ -249,6 +249,22 @@ async fn a_finished_meeting_becomes_a_transcript_minutes_and_a_held_task() {
 }
 
 #[tokio::test]
+async fn minutes_go_beside_a_note_someone_else_wrote() {
+    let env = Env::new();
+    let theirs = "Notebooks/Meetings/2026-12-23 - Pilot sync.md";
+    std::fs::create_dir_all(env.dir.path().join("Notebooks/Meetings")).unwrap();
+    std::fs::write(env.dir.path().join(theirs), "Agenda for the pilot.\n").unwrap();
+    let mac = Mac::with(SESSION, "Pilot sync", TALK);
+
+    env.pass(&mac, &Model::answering(REPLY), NOW).await;
+
+    assert_eq!(env.read(theirs), "Agenda for the pilot.\n");
+    let minutes = env.read("Notebooks/Meetings/2026-12-23 - Pilot sync (minutes).md");
+    assert!(minutes.contains("One site first."));
+    assert!(minutes.contains("Other notes of this meeting: [[2026-12-23 - Pilot sync]]"));
+}
+
+#[tokio::test]
 async fn a_recording_with_no_captions_says_so_once() {
     let env = Env::new();
     let mac = Mac::with(SESSION, "Pilot sync", &[]);
