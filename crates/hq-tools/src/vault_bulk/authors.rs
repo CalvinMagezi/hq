@@ -156,6 +156,7 @@ impl VaultBulkTool {
                 hash: hq_db::search::content_hash(&raw),
                 path,
                 to: None,
+                add: None,
             });
         }
         if items.is_empty() {

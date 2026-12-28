@@ -479,6 +479,20 @@ pub struct Egress<'a> {
     pub withheld: bool,
 }
 
+/// Paths of the notes opened in the last 90 days, the most often opened first.
+pub fn most_opened_notes(conn: &Connection, limit: usize) -> Result<Vec<String>> {
+    let paths = conn
+        .prepare(
+            "SELECT subject_id FROM hq_ledger
+              WHERE subject_kind = 'note' AND kind = 'open' AND subject_id IS NOT NULL
+                AND at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-90 days')
+              GROUP BY subject_id ORDER BY COUNT(*) DESC, MAX(at) DESC LIMIT ?1",
+        )?
+        .query_map(params![limit as i64], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(paths)
+}
+
 /// Add one `sent` or `withheld` row.
 pub fn append_egress(conn: &Connection, row: &Egress<'_>) -> Result<i64> {
     append(

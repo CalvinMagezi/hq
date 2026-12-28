@@ -128,6 +128,17 @@ impl ChatTurn {
         })
     }
 
+    /// Notes what this reply's own turn read, so only such a reply keeps the chat careful.
+    pub(super) fn read_sink(&self) -> hq_agent::governance::TaintSink {
+        let record = self.record.clone();
+        Arc::new(move |source| {
+            record
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_read(source);
+        })
+    }
+
     /// report_progress notes stream into the reply bubble; web has no
     /// background_turns row, so there is nothing else to update.
     pub(super) fn progress_sink(&self) -> hq_agent::native_hq::ProgressSink {

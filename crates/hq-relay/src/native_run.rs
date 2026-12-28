@@ -377,7 +377,7 @@ pub(crate) fn fold_after_turn(
 pub(crate) struct Mirror {
     pub place: crate::thread_sync::ChatPlace,
     pub thread_sync: crate::thread_sync::ThreadSync,
-    /// The source that first tainted this turn, stamped on its reply in the main thread.
+    /// What tainted this turn and what it read itself, stamped on its reply in the main thread.
     pub taint: crate::main_chat::TurnTaint,
 }
 
@@ -403,6 +403,13 @@ impl Mirror {
         self.place
             .main
             .then(|| crate::main_chat::taint_sink(&self.taint))
+    }
+
+    /// The sink for what the turn reads itself, for the same turns as [`Self::taint_sink`].
+    pub(crate) fn read_sink(&self) -> Option<hq_agent::governance::TaintSink> {
+        self.place
+            .main
+            .then(|| crate::main_chat::read_sink(&self.taint))
     }
 }
 

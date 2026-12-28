@@ -210,6 +210,17 @@ pub fn source_gives_way(old: &str, new: &str) -> bool {
         || (is_own_computer_source(old) && !is_own_computer_source(new))
 }
 
+/// Keeps in `slot` the source that counts for most of those offered: a hard one over a soft one,
+/// anybody else's text over the owner's own computer, then the worse provenance.
+pub fn keep_worst_source(slot: &mut Option<String>, new: &str) {
+    if slot.as_deref().is_none_or(|old| {
+        source_gives_way(old, new)
+            || classify_source_provenance(new) > classify_source_provenance(old)
+    }) {
+        *slot = Some(new.to_string());
+    }
+}
+
 /// Tool category whose every member is an untrusted source.
 const UNTRUSTED_SOURCE_CATEGORY: &str = "remote_mcp";
 
@@ -245,6 +256,7 @@ pub type SeenHook = Box<dyn Fn(&[String]) + Send + Sync>;
 pub struct TaintTracker {
     state: Arc<Mutex<(Option<String>, TaintProvenance)>>,
     on_first_mark: Arc<Mutex<Option<MarkHook>>>,
+    on_read: Arc<Mutex<Option<MarkHook>>>,
     owner_hosts: Arc<Mutex<HashSet<String>>>,
     seen_urls: Arc<Mutex<super::seen_urls::SeenUrls>>,
     /// Words the web showed this turn and the owner typed, to weigh an address the model wrote.
@@ -303,19 +315,45 @@ impl TaintTracker {
         }
         self.fresh.store(true, Ordering::Relaxed);
         self.set_source(source, provenance);
+        self.note_read(source);
     }
 
     /// Start the turn tainted by what an earlier turn left in the model's view (its reply's
     /// stamp), not by anything this turn read. It counts for every rule exactly as [`Self::mark`]
-    /// does, and the reply this turn writes is stamped the same way, so the chat stays tainted for
-    /// as long as the view holds the mark. The one difference is [`Self::is_fresh`]: it stays false
-    /// until this turn reads something itself. A source nobody could read back counts as read now,
-    /// so a store that failed never loosens a rule.
+    /// does. Two things differ: [`Self::is_fresh`] stays false until this turn reads something
+    /// itself, and the mark is not reported to [`Self::on_read`], so this turn's reply does not
+    /// carry it on and it ends when the reply that did the reading leaves the view. Where the
+    /// outside text itself is still in view ([`crate::fold::is_text_in_view_source`]) the reply is
+    /// written with it, so that counts as read. A source nobody could read back counts as read
+    /// now, so a store that failed never loosens a rule.
     pub fn mark_inherited(&self, source: &str) {
         if source == hq_db::thread_taint::UNREADABLE_SOURCE {
             self.fresh.store(true, Ordering::Relaxed);
         }
         self.set_source(source, classify_source_provenance(source));
+        if crate::fold::is_text_in_view_source(source) {
+            self.note_read(source);
+        }
+    }
+
+    /// A tool's answer quoted a task written after outside text: this turn's reply may repeat it,
+    /// though the turn read nothing from outside, so [`Self::is_fresh`] is left as it was.
+    pub fn mark_quoted(&self, source: &str) {
+        self.set_source(source, classify_source_provenance(source));
+        self.note_read(source);
+    }
+
+    fn note_read(&self, source: &str) {
+        if let Some(hook) = &*self.on_read.lock().expect("TaintTracker lock poisoned") {
+            hook(source);
+        }
+    }
+
+    /// Run `hook` each time this turn takes in outside text itself, as opposed to starting with the
+    /// mark an earlier turn's reply left. A chat surface uses it to decide whether the reply this
+    /// turn writes keeps the chat careful.
+    pub fn on_read(&self, hook: MarkHook) {
+        *self.on_read.lock().expect("TaintTracker lock poisoned") = Some(hook);
     }
 
     /// Whether this turn itself read outside text (a tool result, or a prompt that carries it),

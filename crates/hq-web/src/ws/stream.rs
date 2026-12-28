@@ -27,6 +27,7 @@ const NOT_FINISHED: &str = "This job did not finish. Open it to see how far it g
 /// can be tapped under it, the files it made and the steps it took.
 const CARRIED: &[&str] = &[
     hq_agent::fold::REPLY_TAINT_KEY,
+    hq_agent::fold::REPLY_CARRIED_KEY,
     "quick_replies",
     "quick_kind",
     "files",
