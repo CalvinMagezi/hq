@@ -463,8 +463,7 @@ How it runs:
   before anything runs. A list with a call that must be asked alone is refused without asking the
   owner. Each call then runs as its own `hq_call` would, stopping at the first failure.
 
-Turns HQ starts with nobody in the chat do not batch yet
-(`docs/techdebt/batch-unattended-turns-ask-one-by-one.md`).
+Turns HQ starts with nobody in the chat do not batch yet.
 
 ## Approve all (low risk)
 

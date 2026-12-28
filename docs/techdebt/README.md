@@ -1,8 +1,15 @@
 # Tech debt, one file per item
 
-`TECHDEBT.md` is a 378 row table that nearly every pull request wanted to add a row to, so two
-pull requests collided on it almost every time. It is now frozen: its rows stay where they are.
+`TECHDEBT.md` is a table that nearly every pull request wanted to add a row to, so two pull
+requests collided on it almost every time. It is now frozen: rows are only fixed and removed.
 **A new item is a new file here**, `docs/techdebt/<slug>.md`.
+
+## What belongs here
+
+Something that can go wrong: a fault, a security or data-loss risk that was accepted, code that
+should be deleted or merged, or a check nobody has run yet. A design choice, a feature that was
+not built and a drawing that differs from the app are not debt. Write those beside the code or in
+the doc for that area, or nowhere. Delete an item in the change that fixes it.
 
 ## The file
 

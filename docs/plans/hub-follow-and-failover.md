@@ -186,8 +186,7 @@ Everything else is automatic. Four approvals, each once:
    a model provider or any service.
 
 "Move HQ to the Note" is a button on the Note ("Move HQ to this phone"). The chat tool
-(`hub_switch`) is not built: the backup words have to be typed on the Note either way
-(`docs/techdebt/hub-switch-from-chat-not-built.md`).
+(`hub_switch`) is not built: the backup words have to be typed on the Note either way.
 
 ## 6. Slices
 
@@ -225,7 +224,7 @@ tool, and re-pairing the computers (they are paired with the old hub, so after a
 new one only once paired with it). The lease loop was left out on purpose for two phones: it steps a
 leader down when it cannot reach two voters, which would stop a lone phone's helpers, against
 section 4. "Take over by itself" needs no words on a standby with a live copy; without one it needs them kept
-there (`docs/techdebt/takeover-words-not-kept.md`).
+there.
 
 Slices 3 and 4 alone deliver goal 1. Slices 5 to 8 deliver goals 2 and 3.
 

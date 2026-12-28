@@ -97,7 +97,7 @@ UTF-16 parts, repeated attributes, counts and references that would size an allo
 anything past the row (20,000), column (100) and cell (500,000) caps, a cell of more than 32,767
 characters, and more than 32 MiB of cell and formula text in all (checked before each copy, so one
 long shared string used by many cells cannot multiply). The row and column caps count position, so
-one stray far cell refuses the file (`docs/techdebt/exchange-reader-position-caps.md`). Errors and `Debug` output
+one stray far cell refuses the file. Errors and `Debug` output
 carry no names, cell text or amounts. The tests that exercise a size limit use small limits or
 values just over the limit.
 

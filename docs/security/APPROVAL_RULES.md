@@ -153,5 +153,5 @@ has no list yet.
 
 ## Left out
 
-`docs/techdebt/approval-rules-push-only.md`: only two families (a push and four local git kinds), no
+What it leaves out: only two families (a push and four local git kinds), no
 list in the web app, no sync between devices, project and destination share a repository for a push.
