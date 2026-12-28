@@ -18,6 +18,7 @@ use objc2_core_graphics::{
     CGRequestPostEventAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
     CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo, CGWindowListOption,
     kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerName,
+    kCGWindowOwnerPID,
 };
 
 use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax, private};
@@ -30,8 +31,9 @@ const AWAKE_SECS: u64 = 30;
 pub(crate) struct Mac {
     source: Option<CFRetained<CGEventSource>>,
     flags: CGEventFlags,
-    /// The elements of the last read, to press by.
+    /// The elements of the last read, to press by, and the app they were read from.
     handles: Vec<mac_ax::Handle>,
+    read_from: Option<String>,
 }
 
 /// Puts hq in the list in System Settings. Once per run, since a page that polls the status would
@@ -53,6 +55,7 @@ impl Mac {
             source: CGEventSource::new(CGEventSourceStateID::HIDSystemState),
             flags: CGEventFlags::empty(),
             handles: Vec::new(),
+            read_from: None,
         })
     }
 
@@ -157,6 +160,43 @@ fn window(entry: &CFDictionary<CFString, CFType>) -> Option<private::Window> {
         solid: number(layer) == Some(0.0) && number(alpha).is_some_and(|a| a >= 0.99),
         focused: false,
     })
+}
+
+/// The system's list of windows on the screen, front to back.
+fn window_list() -> Option<CFRetained<CFArray<CFDictionary<CFString, CFType>>>> {
+    let list = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    // SAFETY: the window list holds dictionaries with CFString keys and CF values.
+    Some(unsafe { CFRetained::cast_unchecked(list) })
+}
+
+/// The process that owns the front app window, for when the system will not say which app is in
+/// front. Small windows are left out: an ordinary layer also holds indicators and badges.
+fn front_window_owner() -> Option<i32> {
+    // SAFETY: a constant string of CoreGraphics, set before the process starts.
+    let pid = unsafe { kCGWindowOwnerPID };
+    let list = window_list()?;
+    (0..list.len())
+        .filter_map(|i| list.get(i))
+        .find_map(|entry| {
+            let shown = window(&entry)?;
+            if !shown.solid || shown.width < 100 || shown.height < 100 {
+                return None;
+            }
+            let number = entry.get(pid)?.downcast_ref::<CFNumber>()?.as_i64()?;
+            i32::try_from(number).ok()
+        })
+}
+
+fn no_accessibility_to_read() -> Fail {
+    (
+        "accessibility_permission",
+        "HQ is not allowed to read this screen by name yet. On the Mac: System Settings, \
+         Privacy and Security, Accessibility, then turn on hq and restart the HQ host."
+            .into(),
+    )
 }
 
 /// Virtual key codes of the US (ANSI) layout, for shortcuts such as Command V.
@@ -333,13 +373,7 @@ impl Screen for Mac {
 
     fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {
         // Front to back. Owner names need no permission beyond the one for pictures.
-        let list = CGWindowListCopyWindowInfo(
-            CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
-            kCGNullWindowID,
-        )
-        .ok_or_else(|| failed("list the windows"))?;
-        // SAFETY: the window list holds dictionaries with CFString keys and CF values.
-        let list: &CFArray<CFDictionary<CFString, CFType>> = unsafe { list.cast_unchecked() };
+        let list = window_list().ok_or_else(|| failed("list the windows"))?;
         Ok((0..list.len())
             .filter_map(|i| list.get(i))
             .filter_map(|entry| window(&entry))
@@ -391,16 +425,32 @@ impl Screen for Mac {
 
     fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
         if !CGPreflightPostEventAccess() {
-            return Err((
-                "accessibility_permission",
-                "HQ is not allowed to read this screen by name yet. On the Mac: System Settings, \
-                 Privacy and Security, Accessibility, then turn on hq and restart the HQ host."
-                    .into(),
-            ));
+            return Err(no_accessibility_to_read());
         }
-        let (elements, handles) = mac_ax::read()?.into_iter().unzip();
+        let read = mac_ax::read(front_window_owner()).map_err(|why| match why {
+            mac_ax::Unread::NotAllowed => no_accessibility_to_read(),
+            mac_ax::Unread::NoFrontApp(code) => {
+                use crate::unlock::Lock;
+                let why = match crate::mac_lock::MacLock.locked() {
+                    Some(true) => {
+                        "This Mac is locked, so nothing on it can be read by name.".to_string()
+                    }
+                    _ => format!(
+                        "macOS did not say which app is in front (accessibility error {code}): \
+                         look at the picture instead"
+                    ),
+                };
+                ("screen_failed", why)
+            }
+        })?;
+        let (elements, handles) = read.elements.into_iter().unzip();
         self.handles = handles;
+        self.read_from = read.app;
         Ok(elements)
+    }
+
+    fn front_app(&self) -> Option<&str> {
+        self.read_from.as_deref()
     }
 
     fn press(&mut self, index: usize, _: &Element) -> Result<bool, Fail> {
