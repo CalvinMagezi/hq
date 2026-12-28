@@ -24,6 +24,8 @@ pub(super) struct PromptInputs<'a> {
     pub(super) plans_in_hq: bool,
     /// See `reads_code`.
     pub(super) reads_code: bool,
+    /// Whether the session has the `canvas` tool.
+    pub(super) draws: bool,
 }
 
 impl SessionBuilder {
@@ -230,6 +232,9 @@ impl SessionBuilder {
             )
         {
             soul_with_user.push_str(WEB_CHART_GUIDANCE);
+            if inputs.draws {
+                soul_with_user.push_str(PICTURE_GUIDANCE);
+            }
             soul_with_user.push_str(QUICK_REPLY_GUIDANCE);
             soul_with_user.push_str(ASK_OWNER_GUIDANCE);
             soul_with_user.push_str(FINISH_GUIDANCE);
@@ -326,6 +331,12 @@ const WEB_CHART_GUIDANCE: &str = "\n\nThe web app draws charts. To chart data, p
 in the reply, whose body is one JSON object: {\"type\": \"line\"|\"bar\"|\"pie\"|\"donut\", \"title\": string, \
 \"labels\": [string], \"series\": [{\"name\": string, \"values\": [number]}]} with one value per label. \
 Use it instead of ASCII bars or Mermaid, and still state the key numbers in the text.";
+
+/// When to draw without being asked. Seen before this: HQ drew only when the owner named the
+/// canvas. The test is the reader's: a picture that says nothing the words do not is noise.
+pub(super) const PICTURE_GUIDANCE: &str = "\n\nDraw unasked when a picture is easier to follow than words (a process that \
+branches or changes hands, how parts connect, ideas around a topic, a screen to build): `canvas` `draw` (tool_search) \
+shows it in your reply. Mermaid and ASCII art show as plain text. Short answers stay text.";
 
 /// The apps turn one last line of a reply into tap buttons, so the owner types as little as possible.
 const QUICK_REPLY_GUIDANCE: &str = "\n\nThe owner would rather tap than type. End a reply with one last line \

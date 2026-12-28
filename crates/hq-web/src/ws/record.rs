@@ -528,6 +528,8 @@ impl TurnRecord {
     fn collect_files(&mut self, tool: &str, result: &str) {
         let Some(vault) = &self.vault else { return };
         for entry in hq_tools::deliver::files_from_tool_result(vault, tool, result) {
+            self.files
+                .retain(|f| !hq_tools::deliver::replaces(&entry, f));
             let seen = self.files.iter().any(|f| f["path"] == entry["path"]);
             if !seen && self.files.len() < hq_tools::deliver::MAX_FILES_PER_REPLY {
                 self.files.push(entry);
@@ -1214,6 +1216,32 @@ mod tests {
         assert_eq!(files.as_array().unwrap().len(), 1, "{files}");
         assert_eq!(files[0]["path"], "Exports/2026-11/a.xlsx");
         assert_eq!(files[0]["kind"], "sheet");
+    }
+
+    /// HQ draws a diagram, then fixes it: the reply shows the fixed one alone.
+    #[test]
+    fn a_redrawn_canvas_shows_once_in_the_reply() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(vault.path().join("Exports/2026-11")).unwrap();
+        std::fs::create_dir_all(vault.path().join("Notebooks/Design")).unwrap();
+        std::fs::write(vault.path().join("Notebooks/Design/Order.md"), b"x").unwrap();
+        for name in ["Order.png", "Order-2.png"] {
+            std::fs::write(vault.path().join("Exports/2026-11").join(name), b"x").unwrap();
+        }
+        let drawn = |name: &str| {
+            json!({"files": [{"path": format!("Exports/2026-11/{name}"),
+                "note": "Notebooks/Design/Order.md", "shows": true}]})
+            .to_string()
+        };
+
+        let mut rec = TurnRecord::default();
+        rec.set_vault(vault.path().to_path_buf());
+        rec.observe(&end_for("canvas", "1", &drawn("Order.png")));
+        rec.observe(&end_for("canvas", "2", &drawn("Order-2.png")));
+        let saved = rec.take(Some("Here is the order flow."), false).unwrap();
+        let files = saved.meta.unwrap()["files"].clone();
+        assert_eq!(files.as_array().unwrap().len(), 1, "{files}");
+        assert_eq!(files[0]["path"], "Exports/2026-11/Order-2.png");
     }
 
     /// The owner asks for a spreadsheet: the agent's two calls leave a note, an xlsx under
