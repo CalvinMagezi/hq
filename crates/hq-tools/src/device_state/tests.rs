@@ -2,7 +2,7 @@ use super::*;
 use crate::agent_host::scripted::ScriptedHost;
 use crate::machines::{Reading, record};
 use hq_core::machine_facts::{
-    DataUse, Disk, Memory, Network, NetworkKind, Power, SCHEMA, Thermal, Traffic,
+    DataUse, Disk, Memory, Network, NetworkKind, PeriodUse, Power, SCHEMA, Thermal, Traffic,
 };
 use serde_json::json;
 
@@ -50,6 +50,13 @@ fn facts() -> MachineFacts {
                 mobile_bytes: 3 << 20,
                 wifi_bytes: 1 << 19,
             },
+            updates: Some(PeriodUse {
+                today: Traffic {
+                    mobile_bytes: 2 << 20,
+                    wifi_bytes: 0,
+                },
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         hq: None,
@@ -120,6 +127,7 @@ fn a_machine_answers_each_group_with_its_age_and_where_it_came_from() {
     );
     assert_eq!(out["data"]["this_month"]["mobile_mb"], 0.0);
     assert_eq!(out["data"]["counts"], "hq_only");
+    assert_eq!(out["data"]["of_which_updates"]["today"]["mobile_mb"], 2.0);
     assert_eq!(out["uptime"]["uptime_secs"], 7200);
     assert_eq!(out["tools"]["installed"], json!(["claude", "git"]));
 }
