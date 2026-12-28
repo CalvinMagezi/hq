@@ -308,6 +308,9 @@
     <string name="channel_needs_name">Needs you</string>
     <string name="channel_needs_description">Questions that wait for your answer</string>
     <string name="channel_needs_line">Sound and pop-up</string>
+    <string name="channel_replies_name">HQ\'s replies</string>
+    <string name="channel_replies_description">When HQ answers and you aren\'t looking</string>
+    <string name="channel_replies_line">Sound and pop-up</string>
     <string name="channel_updates_name">Updates</string>
     <string name="channel_updates_description">What HQ finished or noticed</string>
     <string name="channel_updates_line">Silent</string>
