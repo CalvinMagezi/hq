@@ -2679,6 +2679,8 @@
     <string name="step_helpers_many">Asked %1$s helpers: %2$s</string>
     <string name="step_helper_started">Started a helper</string>
     <string name="step_helper_checked">Checked on a helper</string>
+    <string name="step_computer_fixed">Fixed something on a computer</string>
+    <string name="step_computer_cleaned">Freed space on a computer</string>
     <string name="step_command_ran">Ran a command</string>
     <string name="step_files_looked">Looked through files</string>
     <string name="step_files_changed">Changed files</string>
@@ -2738,6 +2740,8 @@
     <string name="live_step_helpers_many">Asking %1$s helpers: %2$s…</string>
     <string name="live_step_helper_started">Starting a helper…</string>
     <string name="live_step_helper_checked">Checking on a helper…</string>
+    <string name="live_step_computer_fixed">Fixing something on a computer…</string>
+    <string name="live_step_computer_cleaned">Freeing space on a computer…</string>
     <string name="live_step_command_ran">Running a command…</string>
     <string name="live_step_files_looked">Looking through files…</string>
     <string name="live_step_files_changed">Changing files…</string>

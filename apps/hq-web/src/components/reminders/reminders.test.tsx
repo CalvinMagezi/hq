@@ -5,6 +5,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { NotificationDetail } from '~/components/notifications/NotificationDetail'
 import type { NotificationItem } from '~/lib/notificationsApi'
+import { REMINDERS_KEY } from '~/lib/remindersApi'
 import { t } from '~/strings'
 import { RemindersPage } from './RemindersPage'
 
@@ -61,6 +62,20 @@ describe('a reminder in the Inbox', () => {
 })
 
 describe('the Reminders page', () => {
+  test('the reminder a link names is marked, and the others are not', async () => {
+    const client = new QueryClient()
+    const row = (id: string) => ({ id, title: id, note: '', status: 'active', due_epoch: Math.round(Date.now() / 1000) + 600, repeat: null, nudge: false, pings: 0, tainted: false })
+    client.setQueryData([...REMINDERS_KEY, 'upcoming'], { time_zone: 'UTC', reminders: [row('abc'), row('def')] })
+    const router = createRouter({
+      routeTree: createRootRoute({ component: RemindersPage, validateSearch: (s: Record<string, unknown>) => s }),
+      history: createMemoryHistory({ initialEntries: ['/?id=def'] }),
+    })
+    await router.load()
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(RouterProvider, { router })))
+    const marked = html.split('data-testid="reminder-row"').slice(1).map((part) => part.slice(0, part.indexOf('>')).includes('aria-current="true"'))
+    expect(marked).toEqual([false, true])
+  })
+
   test('it has a title, a New reminder button and the two tabs', async () => {
     const html = await inRouter(() => createElement(RemindersPage))
     expect(html).toContain(`>${t('reminders_title')}<`)
