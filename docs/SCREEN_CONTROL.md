@@ -201,6 +201,25 @@ Each unlock made from afar is recorded on the computer that was unlocked, with t
 Screen page lists the latest ones. An unlock that is not listed was someone at the keyboard. The record is in
 `~/.hq/screen-unlocks.json` there and keeps the last 50.
 
+## One app only
+
+HQ, or an agent, can ask for one app on a computer instead of the whole screen, such as just the browser. The approval
+card then names the app, and the yes opens that app and nothing else for its thirty minutes.
+
+- The picture is the app's front window, with its open menus and dialogs. Other apps, the desktop, the Dock or taskbar
+  and notifications are left out or black.
+- Reading by name lists only what that app shows.
+- A click has to land on the app and typing has to go to it. Shortcuts that switch app or open a launcher are refused.
+  HQ brings the app to the front when it has to. On a Mac it also opens the app if it has no window.
+- It hides other apps, not the app's own contents: a browser still shows its tab titles.
+- On a Mac the menu bar is outside it, so HQ uses keyboard shortcuts there.
+- Phones have no such limit yet.
+- While an agent holds only one app, a call that does not name the app is refused. HQ's own chat can still give the
+  app up and then look at the whole screen, which it may do without a card, as before.
+
+Tried on Linux. Not yet on a real Mac or Windows PC. A computer needs a release with this before it can do it; an older
+one refuses and shows nothing.
+
 ## By name
 
 On a Mac, on an Android phone and on the phone HQ runs on, HQ can read what is on the screen as names (buttons, links, fields

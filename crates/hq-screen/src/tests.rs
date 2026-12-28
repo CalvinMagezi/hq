@@ -32,6 +32,10 @@ struct Fake {
     windows: Vec<crate::private::Window>,
     /// The table of words reading a picture of it gives, where it reads pictures.
     reads: Option<String>,
+    /// Whether it can bring a window to the front.
+    raises: bool,
+    /// What an app says is in it when asked itself, as a Mac can.
+    own: Vec<Element>,
     /// The app it says it read.
     app: Option<&'static str>,
     /// What the next reads find, before `elements` is there; an empty entry fails the read.
@@ -130,6 +134,9 @@ impl Screen for Fake {
             Rgb([shade, (x % 256) as u8, 0])
         }))
     }
+    fn app_elements(&mut self, _: u32) -> Option<Result<Vec<Element>, Fail>> {
+        (!self.own.is_empty()).then(|| Ok(self.own.clone()))
+    }
     fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
         if self.reads.is_some() {
             return Err(("unsupported", "no names here".into()));
@@ -150,6 +157,17 @@ impl Screen for Fake {
     }
     fn windows(&mut self) -> Result<Vec<crate::private::Window>, Fail> {
         Ok(self.windows.clone())
+    }
+    fn bring(&mut self, app: &str, window: Option<&crate::private::Window>) -> Result<(), Fail> {
+        let at = window.and_then(|w| self.windows.iter().position(|o| o.id == w.id));
+        match (self.raises, at) {
+            (true, Some(at)) => {
+                let front = self.windows.remove(at);
+                self.windows.insert(0, front);
+                self.note(format!("bring {app}"))
+            }
+            _ => Err(("unsupported", "this screen cannot".into())),
+        }
     }
     fn press(&mut self, index: usize, _: &Element) -> Result<bool, Fail> {
         if self.native {
@@ -554,6 +572,10 @@ fn copy_on_x(text: &'static str) {
     started.recv().unwrap();
 }
 
+/// The tests that put windows on the X server take turns: there is one screen and one pointer.
+#[cfg(target_os = "linux")]
+static X_DESK: Mutex<()> = Mutex::new(());
+
 /// The whole road on a real X server: a terminal window is clicked, typed into and looked at.
 #[cfg(target_os = "linux")]
 #[test]
@@ -562,6 +584,7 @@ fn a_real_x_display_takes_a_click_and_typing() {
     use std::process::Command;
     use std::time::Duration;
 
+    let _desk = X_DESK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("hq-screen-live-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("typed.txt");
@@ -612,6 +635,98 @@ fn a_real_x_display_takes_a_click_and_typing() {
     again.unwrap();
     moved.unwrap();
     assert_eq!(stopped.unwrap_err().0, "taken_over");
+}
+
+/// One app on a real X server: two terminals on top of each other, and only one of them is
+/// pictured, read, brought forward and typed into.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs an X display, xterm and tesseract, with or without a window manager: xvfb-run -a -s -noreset cargo test -p hq-screen one_app_on -- --ignored"]
+fn one_app_on_a_real_x_display_shows_and_takes_only_itself() {
+    use std::process::Command;
+    use std::time::Duration;
+
+    let _desk = X_DESK.lock().unwrap_or_else(|e| e.into_inner());
+    // The other test ends with a person having taken the pointer, which this process remembers.
+    *crate::takeover::COMPUTER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Watch::new();
+    let dir = std::env::temp_dir().join(format!("hq-screen-app-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("typed.txt");
+    let terminal = |class: &str, geometry: &str, script: &str| {
+        Command::new("xterm")
+            .args([
+                "-class",
+                class,
+                "-geometry",
+                geometry,
+                "-fa",
+                "Mono",
+                "-fs",
+                "14",
+            ])
+            .args(["-bg", "white", "-fg", "black", "-e", "sh", "-c", script])
+            .arg(&out)
+            .spawn()
+            .expect("xterm")
+    };
+    let mut wanted = terminal("Wanted", "40x12+0+0", "echo MINE; cat > \"$0\"");
+    std::thread::sleep(Duration::from_secs(2));
+    // Opened after it, so in front of it, over its right and lower part.
+    let mut other = terminal("Other", "40x12+200+100", "echo SECRET; sleep 30");
+    std::thread::sleep(Duration::from_secs(2));
+
+    let app = json!({"app": "Wanted"});
+    let whole = crate::call("screen.look", &json!({})).unwrap();
+    let covered = crate::call("screen.app_look", &app);
+    let read_covered = crate::call("screen.app_ui", &app);
+    // Typing alone needs no place, so it goes ahead once the app is in front.
+    let typed_call = crate::call(
+        "screen.app_act",
+        &json!({"app": "Wanted", "actions": [
+            {"type": "type", "text": "only here\n"},
+        ]}),
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    let in_front = crate::call("screen.app_look", &app);
+    let missing = crate::call("screen.app_look", &json!({"app": "Nobody"}));
+    let _ = (wanted.kill(), other.kill());
+    let _ = (wanted.wait(), other.wait());
+    let typed = std::fs::read_to_string(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let dark = |shot: &Value| {
+        let picture = picture_of(shot);
+        let black = picture
+            .pixels()
+            .filter(|p| p.0.iter().all(|c| *c < 16))
+            .count();
+        black as f64 / f64::from(picture.width() * picture.height())
+    };
+    let covered = covered.unwrap();
+    let in_front = in_front.unwrap();
+    assert!(
+        covered["width"].as_u64() < whole["width"].as_u64(),
+        "{covered}"
+    );
+    assert!(
+        dark(&covered) > 0.2,
+        "the other terminal is black: {}",
+        dark(&covered)
+    );
+    assert!(
+        dark(&in_front) < 0.1,
+        "nothing is over it now: {}",
+        dark(&in_front)
+    );
+    let words = read_covered.unwrap()["elements"].to_string();
+    assert!(words.contains("MINE"), "{words}");
+    assert!(!words.contains("SECRET"), "{words}");
+    typed_call.unwrap();
+    assert_eq!(typed.unwrap(), "only here\n");
+    let why = missing.unwrap_err().1;
+    assert!(why.contains("Other"), "{why}");
 }
 
 /// An `adb` that writes down what it is asked and answers from a script.
@@ -1342,7 +1457,7 @@ fn vault() -> crate::private::Window {
         width: 600,
         height: 400,
         solid: true,
-        focused: false,
+        ..crate::private::Window::default()
     }
 }
 
@@ -1420,4 +1535,255 @@ fn a_screen_with_no_names_is_read_off_its_picture_but_not_filled() {
     let fill = json!({"actions": [{"type": "fill", "name": "Continue", "text": "x"}]});
     let why = run::call(&mut fake, "screen.act", &fill).unwrap_err();
     assert_eq!(why.0, "unsupported", "{why:?}");
+}
+
+fn app_window(
+    app: &str,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    id: u64,
+) -> crate::private::Window {
+    crate::private::Window {
+        app: app.into(),
+        x,
+        y,
+        width,
+        height,
+        solid: true,
+        covers: true,
+        id,
+        ..crate::private::Window::default()
+    }
+}
+
+/// On the main display (x 101, 2001 by 1001): a mail window over the right part of a browser.
+fn desktop() -> Fake {
+    Fake {
+        shade: 200,
+        windows: vec![
+            app_window("Mail", 701, 101, 600, 400, 1),
+            app_window("Web Browser", 201, 101, 800, 600, 2),
+            app_window("Terminal", 1301, 501, 400, 300, 3),
+        ],
+        ..Fake::default()
+    }
+}
+
+fn picture_of(out: &Value) -> RgbImage {
+    let jpeg = base64::engine::general_purpose::STANDARD
+        .decode(out["jpeg_b64"].as_str().unwrap())
+        .unwrap();
+    image::load_from_memory(&jpeg).unwrap().into_rgb8()
+}
+
+#[test]
+fn a_look_at_one_app_is_cut_to_it_and_shows_nothing_else() {
+    let mut fake = desktop();
+    let out = run::call(&mut fake, "screen.app_look", &json!({"app": "web browser"})).unwrap();
+    assert_eq!(
+        (out["width"].as_u64(), out["height"].as_u64()),
+        (Some(800), Some(600))
+    );
+    assert_eq!(out["app"], "web browser");
+    assert_eq!(out["display"], 1);
+    let picture = picture_of(&out);
+    // Its own left side shows, and where Mail is over it is black.
+    assert!(picture.get_pixel(100, 100).0[0] > 150);
+    assert!(picture.get_pixel(700, 100).0.iter().all(|c| *c < 20));
+    assert!(picture.get_pixel(700, 500).0[0] > 150);
+}
+
+#[test]
+fn an_app_that_is_not_there_says_which_are_and_bad_names_are_refused() {
+    let mut fake = desktop();
+    fake.windows
+        .push(app_window("1Password", 101, 0, 300, 300, 4));
+    let why = run::call(&mut fake, "screen.app_look", &json!({"app": "Editor"})).unwrap_err();
+    assert_eq!(why.0, "app_not_there");
+    assert!(why.1.contains("Mail, Terminal, Web Browser."), "{}", why.1);
+    for bad in ["", "  ", "-n", "/tmp/x.app", "..\\evil"] {
+        let why = run::call(&mut fake, "screen.app_look", &json!({"app": bad})).unwrap_err();
+        assert_eq!(why.0, "invalid", "{bad}");
+    }
+    let vault = run::call(&mut fake, "screen.app_look", &json!({"app": "1Password"}));
+    assert_eq!(vault.unwrap_err().0, "private_app");
+}
+
+#[test]
+fn a_dialog_brings_the_window_it_belongs_to_and_no_other() {
+    let mut fake = desktop();
+    fake.windows = vec![
+        app_window("Editor", 601, 301, 200, 150, 1),
+        app_window("Editor", 401, 101, 600, 500, 2),
+        app_window("Editor", 1401, 101, 600, 500, 3),
+    ];
+    let out = run::call(&mut fake, "screen.app_look", &json!({"app": "Editor"})).unwrap();
+    // The dialog and the window under it: the third one, off to the side, stays out.
+    assert_eq!(
+        (out["width"].as_u64(), out["height"].as_u64()),
+        (Some(600), Some(500))
+    );
+}
+
+#[test]
+fn a_click_has_to_land_on_the_app_and_typing_has_to_go_to_it() {
+    let click = |x: f64, y: f64| json!({"app": "Web Browser", "actions": [{"type": "click", "x": x, "y": y}]});
+    let act = |fake: &mut Fake, params: Value| run::call(fake, "screen.app_act", &params);
+
+    // In front, a click lands at the place as a fraction of the app's own picture.
+    let mut fake = desktop();
+    fake.windows.swap(0, 1);
+    act(&mut fake, click(0.5, 0.5)).unwrap();
+    assert!(
+        fake.log.iter().any(|l| l == "move 601,401"),
+        "{:?}",
+        fake.log
+    );
+
+    let typing = json!({"app": "Web Browser", "actions": [{"type": "type", "text": "hi"}]});
+    act(&mut fake, typing.clone()).unwrap();
+
+    // A shortcut to another app is refused, one within it is not.
+    for key in [
+        json!({"type": "key", "key": "tab", "mods": ["alt"]}),
+        json!({"type": "key", "key": "l", "mods": ["cmd"]}),
+    ] {
+        let why = act(&mut fake, json!({"app": "Web Browser", "actions": [key]})).unwrap_err();
+        assert_eq!(why.0, "only_app", "{}", why.1);
+    }
+    let tab =
+        json!({"app": "Web Browser", "actions": [{"type": "key", "key": "l", "mods": ["ctrl"]}]});
+    act(&mut fake, tab).unwrap();
+
+    // Behind another window, and this screen cannot bring it forward: nothing reaches it.
+    let mut behind = desktop();
+    let why = act(&mut behind, typing).unwrap_err();
+    assert_eq!(why.0, "unsupported", "{}", why.1);
+    assert!(behind.log.is_empty(), "{:?}", behind.log);
+}
+
+#[test]
+fn a_click_where_another_app_is_does_not_happen() {
+    let mut fake = desktop();
+    // The browser has the keyboard, with a small palette of another app floating over it.
+    fake.windows = vec![
+        crate::private::Window {
+            solid: false,
+            ..app_window("Palette", 201, 101, 90, 90, 9)
+        },
+        app_window("Web Browser", 201, 101, 800, 600, 2),
+    ];
+    let click = json!({"app": "Web Browser", "actions": [{"type": "click", "x": 0.02, "y": 0.02}]});
+    let why = run::call(&mut fake, "screen.app_act", &click).unwrap_err();
+    assert_eq!(why.0, "only_app");
+    assert!(why.1.contains("Palette"), "{}", why.1);
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+}
+
+#[test]
+fn names_outside_the_app_are_neither_listed_nor_pressed() {
+    let button = |name: &str, x: i32, y: i32| Element {
+        role: "button".into(),
+        name: name.into(),
+        x,
+        y,
+        width: 40,
+        height: 20,
+        ..Element::default()
+    };
+    let mut fake = desktop();
+    fake.windows.swap(0, 1);
+    fake.native = true;
+    fake.elements = vec![button("Delete mail", 1100, 300), button("Reload", 300, 200)];
+    let list = run::call(&mut fake, "screen.app_ui", &json!({"app": "Web Browser"})).unwrap();
+    let names: Vec<&str> = list["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["name"].as_str())
+        .collect();
+    assert_eq!(names, ["Reload"]);
+    let press =
+        |name: &str| json!({"app": "Web Browser", "actions": [{"type": "press", "name": name}]});
+    let why = run::call(&mut fake, "screen.app_act", &press("Delete mail")).unwrap_err();
+    assert_eq!(why.0, "invalid", "{}", why.1);
+    // The second of the screen's list is still the one pressed.
+    run::call(&mut fake, "screen.app_act", &press("Reload")).unwrap();
+    assert!(fake.log.iter().any(|l| l == "press 1"), "{:?}", fake.log);
+}
+
+#[test]
+fn a_named_button_under_another_window_is_not_clicked() {
+    let mut fake = desktop();
+    fake.windows = vec![
+        crate::private::Window {
+            solid: false,
+            ..app_window("Notice", 291, 191, 90, 90, 9)
+        },
+        app_window("Web Browser", 201, 101, 800, 600, 2),
+    ];
+    // The app names it, and it cannot be pressed by name, so it would be clicked where it is.
+    fake.own = vec![Element {
+        role: "button".into(),
+        name: "Reload".into(),
+        x: 300,
+        y: 200,
+        width: 40,
+        height: 20,
+        ..Element::default()
+    }];
+    let press = json!({"app": "Web Browser", "actions": [{"type": "press", "name": "Reload"}]});
+    let why = run::call(&mut fake, "screen.app_act", &press).unwrap_err();
+    assert_eq!(why.0, "only_app", "{}", why.1);
+    assert!(fake.log.is_empty(), "{:?}", fake.log);
+}
+
+#[test]
+fn a_button_in_a_small_app_window_is_still_found_under_a_place() {
+    let mut fake = Fake {
+        windows: vec![app_window("Editor", 201, 101, 300, 120, 1)],
+        elements: vec![Element {
+            role: "button".into(),
+            name: "Delete".into(),
+            x: 301,
+            y: 141,
+            width: 100,
+            height: 40,
+            ..Element::default()
+        }],
+        ..Fake::default()
+    };
+    let at = json!({"app": "Editor", "at": {"x": 0.5, "y": 0.5}});
+    let list = run::call(&mut fake, "screen.app_ui", &at).unwrap();
+    assert_eq!(list["elements"][0]["name"], "Delete", "{list}");
+}
+
+#[test]
+fn an_app_behind_others_is_brought_forward_and_clicked_only_once_it_was_seen() {
+    let act = |action: Value| json!({"app": "Web Browser", "actions": [action]});
+    let mut fake = desktop();
+    fake.raises = true;
+    // The covered part could not be seen, so a click waits for a new look.
+    let click = act(json!({"type": "click", "x": 0.9, "y": 0.1}));
+    let why = run::call(&mut fake, "screen.app_act", &click).unwrap_err();
+    assert!(why.1.contains("brought it to the front"), "{}", why.1);
+    assert_eq!(fake.log, ["bring Web Browser"]);
+    run::call(&mut fake, "screen.app_act", &click).unwrap();
+
+    // Typing needs no place, so it goes ahead at once.
+    let mut fake = desktop();
+    fake.raises = true;
+    let typing = act(json!({"type": "type", "text": "hi"}));
+    run::call(&mut fake, "screen.app_act", &typing).unwrap();
+    assert_eq!(fake.log[0], "bring Web Browser");
+}
+
+#[test]
+fn a_covered_app_with_the_keyboard_still_takes_typing_where_nothing_can_be_raised() {
+    let mut fake = desktop();
+    fake.windows[1].focused = true;
+    let typing = json!({"app": "Web Browser", "actions": [{"type": "type", "text": "hi"}]});
+    run::call(&mut fake, "screen.app_act", &typing).unwrap();
 }

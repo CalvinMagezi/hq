@@ -51,8 +51,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetCursorInfo, GetCursorPos, GetForegroundWindow, GetIconInfo, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, ICONINFO, IsIconic,
     IsWindowVisible, MONITORINFOF_PRIMARY, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetCursorPos, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WindowFromPoint,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetCursorPos, SetForegroundWindow, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WindowFromPoint,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -272,6 +272,10 @@ fn window(of: HWND, front: HWND) -> Option<private::Window> {
         height,
         solid: style & see_through == 0,
         focused: of == front,
+        // A window that lets clicks through is an overlay, often as big as the screen.
+        covers: style & WS_EX_TRANSPARENT.0 == 0,
+        id: of.0 as u64,
+        pid: process_of(of),
     })
 }
 
@@ -559,6 +563,21 @@ impl Screen for Win {
             rgb.extend_from_slice(&[px[2], px[1], px[0]]);
         }
         RgbImage::from_raw(display.width, display.height, rgb).ok_or_else(broke)
+    }
+
+    fn bring(&mut self, _: &str, window: Option<&private::Window>) -> Result<(), Fail> {
+        let Some(window) = window else {
+            return Err((
+                "unsupported",
+                "HQ cannot open an app on this computer".into(),
+            ));
+        };
+        let handle = HWND(window.id as usize as *mut core::ffi::c_void);
+        // SAFETY: a handle that has closed answers `false`.
+        match unsafe { SetForegroundWindow(handle) }.as_bool() {
+            true => Ok(()),
+            false => Err(failed("bring that app to the front")),
+        }
     }
 
     fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {

@@ -23,6 +23,8 @@ pub(super) struct Shown {
     /// The computer's tag for the picture, when it sends one.
     pub etag: Option<String>,
     display: Option<u64>,
+    /// The app the picture was limited to: another one is another picture.
+    app: String,
     picture: RgbImage,
     /// Where a click was last held back, so the same one is not held back twice: a video under it
     /// would never hold still.
@@ -59,6 +61,7 @@ pub(super) fn remember(who: &str, seat: &str, args: &Value, etag: Option<&str>, 
                 Shown {
                     etag: etag.map(str::to_string),
                     display: args.get("display").and_then(Value::as_u64),
+                    app: super::app::app_of(args),
                     picture,
                     warned,
                 },
@@ -86,7 +89,9 @@ pub(super) fn to_check(who: &str, seat: &str, args: &Value) -> Option<(Shown, (f
     let at = target_of(args["actions"].get(0)?)?;
     let mut shown = shown();
     let seen = shown.get_mut(&(who.to_string(), seat.to_string()))?;
-    if seen.display != args.get("display").and_then(Value::as_u64) {
+    if seen.display != args.get("display").and_then(Value::as_u64)
+        || seen.app != super::app::app_of(args)
+    {
         return None;
     }
     if seen.warned.take().is_some_and(|before| near(before, at)) {
