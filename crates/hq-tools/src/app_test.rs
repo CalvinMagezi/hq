@@ -759,7 +759,7 @@ impl HqTool for AppTestTool {
         false
     }
     fn search_hint(&self) -> Option<&str> {
-        Some("test this app thoroughly, find bugs, several agents explore and report")
+        Some("test my web app for bugs, several agents")
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
