@@ -4969,6 +4969,7 @@ dependencies = [
  "hq-panics",
  "hq-relay",
  "hq-sandbox",
+ "hq-screen",
  "hq-suite-adapter",
  "hq-tool-api",
  "hq-tool-catalogue",

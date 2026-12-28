@@ -148,6 +148,12 @@ pub fn sections() -> Vec<Section> {
                     action: Action::Go("/inbox"),
                 },
                 Item {
+                    id: "go-screens",
+                    label: "hub_menu_screens",
+                    accelerator: "Alt+CmdOrCtrl+4",
+                    action: Action::Go("/screen"),
+                },
+                Item {
                     id: "palette",
                     label: "hub_menu_palette",
                     accelerator: "CmdOrCtrl+K",
@@ -266,12 +272,13 @@ mod tests {
     }
 
     #[test]
-    fn the_three_places_take_option_command_1_2_and_3() {
+    fn the_places_take_option_command_and_a_number() {
         // Cmd 1 to 9 pick a terminal (`terminals::menu`), so the places sit one modifier over.
         let key = |id: &str| find(id).unwrap().accelerator;
         assert_eq!(key("go-vault"), "Alt+CmdOrCtrl+1");
         assert_eq!(key("go-chat"), "Alt+CmdOrCtrl+2");
         assert_eq!(key("go-inbox"), "Alt+CmdOrCtrl+3");
+        assert_eq!(key("go-screens"), "Alt+CmdOrCtrl+4");
     }
 
     #[test]

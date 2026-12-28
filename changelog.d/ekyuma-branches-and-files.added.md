@@ -1,0 +1,1 @@
+**Browser tests can branch, and keep a download or a page.** A tester can copy a run, signed in and half filled in, and try several paths side by side. A run you allow to keep files can save what an app exports, or a page as a PDF, to your vault. Ekyuma runs only; branching does not work on a Mac. Computers need their host program updated first.

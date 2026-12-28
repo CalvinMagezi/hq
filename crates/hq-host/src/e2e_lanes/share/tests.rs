@@ -69,6 +69,10 @@ fn a_watcher_reads_and_changes_nothing() {
         json!({"op":"wait","ms":100}),
         json!({"op":"network","network":"offline"}),
         json!({"op":"screenshot","reference":"e1-a"}),
+        json!({"op":"fork"}),
+        json!({"op":"pdf"}),
+        json!({"op":"piece","at":0}),
+        json!({"op":"close","branch":"b1"}),
     ] {
         let r = send(&l, &lane, TWO, request.clone()).unwrap();
         assert_eq!(r["error"]["code"], "not_your_turn", "{request}");

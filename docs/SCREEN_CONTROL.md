@@ -22,7 +22,8 @@ Security, turn on `hq` under **Screen Recording** and under **Accessibility**, t
 If `hq` is on in that list and the Screen page still says it is missing after a reload, the entry
 was probably made for an `hq` signed with an older certificate. macOS keeps showing it as on but
 refuses the new one. Select each `hq` entry and remove it with **−**, add the `hq` that the host
-runs (often `~/bin/hq`) with **+**, and run `hq host reload` again.
+runs (often `~/bin/hq`) with **+**, and run `hq host reload` again. `hq doctor` on that Mac reads macOS's privacy log
+and says so when this is what happened, if your user may read that log.
 
 **Linux.** The host needs an X11 session and must know where it is. If it runs as a user service
 and the Screen page says there is no screen, run
@@ -154,6 +155,28 @@ Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer
 
 **With a mouse and keyboard**, type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab,
 Escape, Backspace, copy, paste and the arrows.
+
+## From a computer
+
+In the Mac app, **Screens** is a row in the sidebar (Option Cmd 4). In a browser, search for **Go to Screens** (Cmd or
+Ctrl K), or open **Settings, Devices, Computer screens**.
+
+The whole screen of the other computer fits in your window. Click the picture, and your mouse and keyboard go to it until
+you click outside.
+
+| Do this | To |
+|---|---|
+| Click, double click, right click | the same there, with Cmd, Ctrl, Option or Shift held if you hold them |
+| Rest the pointer | move its pointer, so hover menus open |
+| Drag | drag (it moves when you let go) |
+| Scroll with the wheel or two fingers | scroll, sideways too |
+| Pinch the trackpad | zoom your view (nothing is sent); **Fit** goes back |
+| Type | type there. From a Mac to a Linux or Windows computer, Cmd is sent as Ctrl |
+| Cmd V | paste what was copied on that computer |
+| Cmd Shift V, or **Type my clipboard** | type what you copied on this one (up to 4,000 characters) |
+
+Your browser and your own system keep some keys, such as Cmd Tab and Cmd W, so there are buttons for them: **Switch app**,
+**Spotlight**, **Close window**, **Quit app** for a Mac.
 
 ## The live view, and data
 
@@ -291,6 +314,9 @@ good for 30 minutes on that computer. **Stop everything** ends it at once. HQ lo
 needs no card, and the picture goes to the model you are chatting with, like any other picture HQ
 looks at.
 
+Before a card, HQ asks the computer whether it could use your yes. A missing permission, both named at once, or a locked
+screen (on a computer whose build reports it) is said to you in chat, and no card is raised.
+
 Inside those 30 minutes HQ clicks and types as much as the task needs, with no card for each step, also when the chat has
 read a web page or a mail before. Such text could steer what HQ does there, so the card says so when it applies; watching
 the screen, moving the mouse or **Stop everything** are how you end it.
@@ -341,6 +367,10 @@ A claude.ai connection, an agent with its own key, or a helper HQ launched can a
 `computer_screen` name over HQ's `/mcp` address, give a `reason`, and you get a card that names the agent, the screen and
 that reason. Say yes and that one agent may see and use that one screen for 30 minutes from its next call. Nobody else
 rides on it, HQ's own chat included.
+
+The agent's call holds for your answer and carries on by itself, so you need not tell it you approved. It holds for 45
+seconds, or up to two minutes if the agent asks; after that it is told you have not answered and calls again. As for HQ's
+own chat, a computer that could not use your yes is turned down before you are asked.
 
 - **Looking asks too.** For another agent the card covers seeing as well as clicking, since a picture leaves with it.
 - **Paying, sending and deleting ask again**, for exactly those steps, once.

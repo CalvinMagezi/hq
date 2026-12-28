@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { LoadFailed } from '~/components/ui/LoadFailed'
 import { PaneHead, Panes } from '~/components/ui/Panes'
 import { readEmbedFlag } from '~/lib/embedHost'
@@ -15,6 +15,8 @@ import { keepSaver, megabytes, savedSaver } from '~/lib/screenLive'
 import { ScreenExtras } from '~/components/screen/ScreenExtras'
 import { ScreenStates } from '~/components/screen/ScreenStates'
 import { useLiveScreen } from '~/components/screen/useLiveScreen'
+import { useScreenDesk } from '~/components/screen/useScreenDesk'
+import { forComputer, heldKeys, shortcuts, typedClipboard } from '~/lib/screenDesk'
 import { screenTargets, THIS_PHONE, type ScreenTarget } from '~/lib/screenTargets'
 import { addAction, Gestures, HOLD_MS, keyAction, type Gesture, type Point } from '~/lib/screenGestures'
 import { t } from '~/strings'
@@ -24,6 +26,8 @@ const BATCH = 32
 /** A finger this far off the picture still means its edge: a menu bar is thin. */
 const EDGE_PX = 12
 const LAST_KEY = 'hq-screen-last'
+
+const typingOnMac = () => /Mac|iPhone|iPad/.test(navigator.platform)
 
 /** The screen looked at last on this device, so turning the phone or coming back shows it again. */
 function lastScreen(): string | undefined {
@@ -174,6 +178,8 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
   const sending = useRef(false)
   const hold = useRef<number | undefined>(undefined)
   const [zoomed, setZoomed] = useState(false)
+  /** The picture has this computer's keyboard. */
+  const [keysHere, setKeysHere] = useState(false)
   // `shape` narrows a tall picture so its keys stay in reach.
   const { seen, received, shape, failure, poke } = useLiveScreen({ host, phone, display, zoomed, saver }, stage, image)
   const room = useElementSize(stage)
@@ -258,6 +264,7 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
     time: e.timeStamp,
     mouse: e.pointerType === 'mouse',
     button: e.button,
+    mods: e.pointerType === 'mouse' ? heldKeys(e) : undefined,
   })
   const box = () => image.current?.getBoundingClientRect()
 
@@ -302,31 +309,30 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
     if (b) apply(gestures.current.up(point(e), b))
   }
 
-  // The wheel and the context menu need listeners that may stop the page's own answer.
-  useEffect(() => {
-    const el = stage.current
-    if (!el) return
-    let pending = 0
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault()
-      const b = image.current?.getBoundingClientRect()
-      if (!b) return
-      pending += e.deltaY
-      const dy = Math.trunc(pending / 40)
-      if (dy === 0) return
-      pending -= dy * 40
-      const x = Math.min(1, Math.max(0, (e.clientX - b.left) / b.width))
-      const y = Math.min(1, Math.max(0, (e.clientY - b.top) / b.height))
-      send({ type: 'scroll', x, y, dx: 0, dy })
-    }
-    const quiet = (e: Event) => e.preventDefault()
-    el.addEventListener('wheel', onWheel, { passive: false })
-    el.addEventListener('contextmenu', quiet)
-    return () => {
-      el.removeEventListener('wheel', onWheel)
-      el.removeEventListener('contextmenu', quiet)
-    }
+  const theirMac = target.platform === 'macos'
+  const fromKeys = (action: ScreenAction) => forComputer(action, typingOnMac(), theirMac)
+  useScreenDesk({
+    stage,
+    image,
+    send,
+    zoom: (scale, x, y) => apply([{ kind: 'view', scale, x, y, dx: 0, dy: 0 }]),
+    hovers: canAct && !target.android,
   })
+
+  const pasteMine = async () => {
+    setRefused(null)
+    let raw: string
+    try {
+      raw = await navigator.clipboard.readText()
+    } catch {
+      // No permission, or a page not served securely.
+      setRefused(t('screen_paste_blocked'))
+      return
+    }
+    const got = typedClipboard(raw)
+    if ('text' in got) send({ type: 'type', text: got.text })
+    else setRefused(t(got.problem === 'empty' ? 'screen_paste_empty' : 'screen_paste_long'))
+  }
 
   const type = (e: FormEvent, enter: boolean) => {
     e.preventDefault()
@@ -337,8 +343,8 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
 
   const phoneKeys = (['back', 'homescreen', 'recents', 'wake'] as const).map((key) => ({ label: t(`screen_key_${key}`), action: { type: 'key', key } as ScreenAction }))
   // A phone takes no Tab, Escape or Select all from a cable: it has its own four keys instead.
-  const keys: { label: string; action: ScreenAction }[] = [
-    ...(target.android ? phoneKeys : []),
+  // `plain` keys are on any real keyboard, so a computer with one is not shown them.
+  const plain: { label: string; action: ScreenAction }[] = [
     { label: t('screen_key_enter'), action: { type: 'key', key: 'return' } },
     ...(target.android
       ? []
@@ -354,6 +360,11 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
     { label: '↑', action: { type: 'key', key: 'up' } },
     { label: '↓', action: { type: 'key', key: 'down' } },
     { label: '→', action: { type: 'key', key: 'right' } },
+  ]
+  const keys: { label: string; action: ScreenAction; only?: 'hq-screen-on-keyboard' | 'hq-screen-desk' }[] = [
+    ...(target.android ? phoneKeys : []),
+    ...plain.map((k) => ({ ...k, only: 'hq-screen-on-keyboard' as const })),
+    ...shortcuts(target.platform).map((k) => ({ label: t(`screen_shortcut_${k.id}`), action: k.action, only: 'hq-screen-desk' as const })),
   ]
 
   const keyboard = (open: boolean) => {
@@ -441,10 +452,15 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
           {refused ?? failure}
         </p>
       )}
+      <div className="hq-screen-frame">
       <div
         ref={stage}
         className="hq-screen-stage"
-        style={!touch && shape < 1 ? { maxWidth: `calc(58dvh * ${shape})` } : undefined}
+        // Each layout's style sheet sizes the picture from its shape.
+        style={!touch && seen ? ({ '--screen-shape': shape } as CSSProperties) : undefined}
+        data-tall={(!touch && shape < 1) || undefined}
+        onFocus={() => setKeysHere(true)}
+        onBlur={() => setKeysHere(false)}
         tabIndex={0}
         role="application"
         aria-label={t('screen_picture_label', { name: titleOf(target) })}
@@ -456,11 +472,18 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
           gestures.current.cancel(e.pointerId)
         }}
         onKeyDown={(e) => {
+          // Cmd Shift V types what this device has copied; Cmd V alone pastes what the computer has.
+          if (canAct && e.metaKey && e.shiftKey && e.key.toLowerCase() === 'v') {
+            e.preventDefault()
+            e.stopPropagation()
+            void pasteMine()
+            return
+          }
           const action = keyAction(e)
           if (!action) return
           e.preventDefault()
           e.stopPropagation()
-          send(action)
+          send(fromKeys(action))
         }}
       >
         <canvas
@@ -475,12 +498,14 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
         {holding && <span className="hq-screen-ring is-held" style={holding} aria-hidden="true" />}
         {!seen && !failure && <p className="hq-screen-note a-body-sm">{t('screen_looking')}</p>}
       </div>
+      </div>
       {touch ? (
         <>
           {!canAct && <p className="hq-screen-note a-body-sm">{t('screen_view_only')}</p>}
           <PhoneBar
             canAct={canAct}
-            keys={keys}
+            // The keys a computer's own keyboard cannot send are for the wide layout.
+            keys={keys.filter((k) => k.only !== 'hq-screen-desk')}
             modifiers={modifiers}
             held={held}
             onHeld={setHeld}
@@ -497,32 +522,42 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
         </>
       ) : (
         <>
-          {dataRow}
-          {extras}
+          <div className="hq-screen-under">
+            {dataRow}
+            {extras}
+          </div>
           {canAct ? (
             <>
-              <div className="hq-screen-keys">
-                {view.zoom > 1 && (
-                  <button type="button" className="a-btn compact secondary" onClick={() => setView(FIT)}>
-                    {t('screen_fit')}
+              <div className="hq-screen-bar">
+                <div className="hq-screen-keys">
+                  {view.zoom > 1 && (
+                    <button type="button" className="a-btn compact secondary" onClick={() => setView(FIT)}>
+                      {t('screen_fit')}
+                    </button>
+                  )}
+                  {keys.map((k) => (
+                    <button key={k.label} type="button" className={`a-btn compact tonal ${k.only ?? ''}`} onClick={() => send(k.action)}>
+                      {k.label}
+                    </button>
+                  ))}
+                  <button type="button" className="a-btn compact tonal hq-screen-desk" onClick={() => void pasteMine()}>
+                    {t('screen_paste_mine')}
                   </button>
-                )}
-                {keys.map((k) => (
-                  <button key={k.label} type="button" className="a-btn compact tonal" onClick={() => send(k.action)}>
-                    {k.label}
+                </div>
+                <form className="hq-screen-type" onSubmit={(e) => type(e, true)}>
+                  <input value={text} onChange={(e) => setText(e.target.value)} aria-label={t('screen_type_label')} placeholder={t('screen_type_label')} autoComplete="off" autoCapitalize="off" spellCheck={false} />
+                  <button type="button" className="a-btn compact secondary" disabled={!text} onClick={(e) => type(e, false)}>
+                    {t('screen_type_send')}
                   </button>
-                ))}
+                  <button type="submit" className="a-btn compact" disabled={!text}>
+                    {t('screen_type_enter')}
+                  </button>
+                </form>
               </div>
-              <form className="hq-screen-type" onSubmit={(e) => type(e, true)}>
-                <input value={text} onChange={(e) => setText(e.target.value)} aria-label={t('screen_type_label')} placeholder={t('screen_type_label')} autoComplete="off" autoCapitalize="off" spellCheck={false} />
-                <button type="button" className="a-btn compact secondary" disabled={!text} onClick={(e) => type(e, false)}>
-                  {t('screen_type_send')}
-                </button>
-                <button type="submit" className="a-btn compact" disabled={!text}>
-                  {t('screen_type_enter')}
-                </button>
-              </form>
-              <p className="hq-screen-note a-body-sm">{t(target.android ? 'screen_help_phone' : 'screen_help')}</p>
+              <p className="hq-screen-note a-body-sm hq-screen-touch">{t(target.android ? 'screen_help_phone' : 'screen_help')}</p>
+              <p className="hq-screen-note a-body-sm hq-screen-desk" aria-live="polite">
+                {keysHere ? t('screen_desk_typing') : t('screen_desk_click')}
+              </p>
             </>
           ) : (
             <p className="hq-screen-note a-body-sm">{t('screen_view_only')}</p>

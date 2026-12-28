@@ -422,6 +422,71 @@ fn a_phone_is_found_by_its_id_for_one_lane_at_a_time_and_only_when_it_is_unlocke
     std::fs::remove_file(adb).unwrap();
 }
 
+/// A worker whose `pdf` answers with a file longer than one piece.
+const WITH_FILE: &str = r#"printf '{"hello":"ekyuma","protocol":1,"version":"t"}\n'; while IFS= read -r l; do id=${l#*\"id\":}; id=${id%%[,\}]*}; case "$l" in *'"op":"init"'*) printf '{"id":%s,"ok":true,"result":{"profiles":0}}\n' "$id";; *'"op":"pdf"'*) printf '{"id":%s,"ok":true,"result":{"pdf":"' "$id"; head -c 700000 /dev/zero | tr '\0' A; printf '","pages":1}}\n';; *'"op":"log"'*) printf '{"id":%s,"ok":true,"result":{"events":[]}}\n' "$id";; *) printf '{"id":%s,"ok":true,"result":{"seen":true}}\n' "$id";; esac; done"#;
+
+fn keeping(l: &Lanes, extra: Value) -> String {
+    let mut p = json!({"target":"http://localhost:3000","keep_files":true});
+    for (k, v) in extra.as_object().unwrap() {
+        p[k] = v.clone();
+    }
+    let opened = l.open(&p).unwrap();
+    assert_eq!(opened["keep_files"], true);
+    opened["lane"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_file_is_held_and_read_in_pieces() {
+    let (l, _d) = lanes_with(WITH_FILE);
+    let id = keeping(&l, json!({}));
+    let ask = |request: Value| l.call(&json!({"lane": id, "request": request})).unwrap();
+    let made = ask(json!({"op":"pdf"}));
+    assert_eq!(made["result"]["held"], 700_000);
+    assert!(made["result"].get("pdf").is_none(), "the bytes stay here");
+    let first = ask(json!({"op":"piece","at":0}));
+    let first = first["result"]["data"].as_str().unwrap().len();
+    let rest = ask(json!({"op":"piece","at":first}));
+    assert_eq!(
+        first + rest["result"]["data"].as_str().unwrap().len(),
+        700_000
+    );
+    assert_eq!(ask(json!({"op":"piece","at":700_000}))["ok"], false);
+}
+
+#[test]
+fn files_and_branches_are_refused_where_they_cannot_be() {
+    let (l, _d) = lanes_with(FAKE);
+    let plain = open(&l);
+    let why = |id: &str, request: Value| {
+        let r = l.call(&json!({"lane": id, "request": request})).unwrap();
+        assert_eq!(r["ok"], false, "{r}");
+        r["error"]["message"].as_str().unwrap().to_string()
+    };
+    assert!(why(&plain, json!({"op":"pdf"})).contains("keep_files"));
+    assert!(why(&plain, json!({"op":"download","file":1})).contains("keep_files"));
+    let limited = keeping(&l, json!({"data_limit_kb": 50}));
+    assert!(why(&limited, json!({"op":"fork"})).contains("data limit"));
+    // A branch can be closed, the run itself cannot be closed this way, and a name is a name.
+    for request in [
+        json!({"op":"close"}),
+        json!({"op":"close","branch":"b 1"}),
+        json!({"op":"look","branch":7}),
+    ] {
+        let e = l
+            .call(&json!({"lane": plain, "request": request}))
+            .unwrap_err();
+        assert_eq!(e.0, "bad_request", "{request}");
+    }
+    let closed = l
+        .call(&json!({"lane": plain, "request": {"op":"close","branch":"b1"}}))
+        .unwrap();
+    assert_eq!(closed["ok"], true);
+    let e = l
+        .open(&json!({"target":"http://localhost:3000","engine":"chromium","keep_files":true}))
+        .unwrap_err();
+    assert_eq!(e.0, "unsupported");
+}
+
 /// `FAKE`, but a `wait` is answered only once the file `go` is there.
 fn slow_waits(go: &std::path::Path) -> String {
     FAKE.replace(
