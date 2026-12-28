@@ -81,6 +81,17 @@ pub fn remove(db: &Database, who: &str, host: &str, target: &str) -> Result<bool
     })
 }
 
+/// Every terminal some agent was allowed, as computer and pane, once each.
+pub fn granted(db: &Database) -> Result<Vec<(String, String)>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT DISTINCT host, target FROM desk_grants WHERE granted_at IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
 /// Forgets every grant and request (Stop everything); how many grants there were.
 pub fn end_all(db: &Database) -> Result<usize> {
     db.with_conn(|c| {
