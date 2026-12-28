@@ -1,0 +1,1 @@
+When a reply in your chat would say something could not be done, HQ now tries another route once before it answers: another computer, your own sign-ins there, a screen, a helper or an earlier method. A refusal or a waiting approval is left as it is.
