@@ -269,6 +269,16 @@ pub(super) fn saved() -> Vec<Value> {
         .collect()
 }
 
+/// The saved walks of the app at `origin` that can be walked again with no model, by name.
+pub(super) fn replayable(saved: &[Value], origin: &str) -> Vec<String> {
+    saved
+        .iter()
+        .filter(|j| j["can_replay"] == true && j["target"] == origin)
+        .filter_map(|j| j["journey"].as_str().map(str::to_string))
+        .take(8)
+        .collect()
+}
+
 // ---------------------------------------------------------------------------------------------
 // Checking a call
 

@@ -236,6 +236,7 @@ fn the_helpers_own_words_are_quoted_and_labelled_and_a_report_done_is_not_a_chec
                 summary: "Wrote the critique".into(),
                 artifacts: vec!["Notebooks/X/Critique.md".into()],
                 unsure: vec!["Read only the first page of the long note".into()],
+                ..Default::default()
             },
         )
     })

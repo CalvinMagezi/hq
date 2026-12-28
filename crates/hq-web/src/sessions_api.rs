@@ -1142,6 +1142,7 @@ mod tests {
             summary: "Split the parser".into(),
             artifacts: vec!["Notebooks/parser.md".into()],
             unsure: vec!["Kept the old name".into()],
+            ..Default::default()
         };
         state
             .db

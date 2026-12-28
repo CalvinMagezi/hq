@@ -698,7 +698,8 @@ There is no new table: it is an ordinary checkpoint under the actor `hq-finish-r
   host never looks outside that folder. A host that is older or does not answer is reported as "could
   not look", not guessed.
 - **`report_done`.** If the helper called it, its summary and output paths are included, quoted and
-  marked "The helper said ... not checked by HQ".
+  marked "The helper said ... not checked by HQ". With it goes how the helper says it tried its change,
+  or that it did not (see "HQ tries what it changes" in `E2E.md`).
 - **Never the screen.** Pane text is untrusted and a checkpoint is read back as notes.
 - **Nothing buried.** The newest checkpoint someone else wrote (a lease holder, the verifier) is carried
   into the record's summary, next step and open questions, so being the latest never hides what they asked for.

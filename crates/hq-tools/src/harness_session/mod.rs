@@ -78,6 +78,7 @@ mod charter_publish;
 pub mod command_request;
 pub mod handover;
 pub mod job_card;
+mod proof;
 mod quota_gate;
 pub mod report_blocked;
 pub mod report_done;
