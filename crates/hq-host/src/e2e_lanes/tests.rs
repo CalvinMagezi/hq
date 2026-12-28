@@ -610,3 +610,24 @@ fn a_lane_that_is_starting_has_its_place_and_can_be_stopped() {
     assert_eq!(left, MAX_PER_HOLDER - 1);
     l.stop_all();
 }
+
+#[test]
+fn test_files_are_few_small_plainly_named_and_only_for_our_engine() {
+    let (l, _d) = lanes_with(FAKE);
+    let open_with = |uploads: Value, engine: &str| {
+        l.open(&json!({"target":"http://localhost:3000","engine":engine,"uploads":uploads}))
+    };
+    let one = json!([{"name":"a.csv","data":"YQ=="}]);
+    let opened = open_with(one.clone(), "ekyuma").unwrap();
+    assert_eq!(opened["uploads"], json!(["a.csv"]));
+    for bad in [
+        json!("a.csv"),
+        json!([{"name":"../a","data":"YQ=="}]),
+        json!([{"name":"a.csv"}]),
+        json!([{"name":"a","data":"YQ=="},{"name":"a","data":"YQ=="}]),
+        json!([{"name":"big","data":"A".repeat(90_000)}]),
+    ] {
+        assert_eq!(open_with(bad, "ekyuma").unwrap_err().0, "bad_request");
+    }
+    assert_eq!(open_with(one, "chromium").unwrap_err().0, "unsupported");
+}

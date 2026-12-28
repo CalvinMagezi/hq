@@ -119,6 +119,8 @@ object HqIcons {
     val Gauge = outline("gauge", "m12 14 4-4", "M3.34 19a10 10 0 1 1 17.32 0")
     val Mic = outline("mic", "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3")
     val MicOff = outline("mic_off", "M2 2l20 20", "M9 9v3a3 3 0 0 0 5.1 2.1", "M15 9.3V5a3 3 0 0 0-5.7-1.3", "M19 10v2a7 7 0 0 1-.1 1.2", "M5 10v2a7 7 0 0 0 12 5", "M12 19v3")
+    val Monitor = outline("monitor", "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M8 21h8", "M12 17v4")
+    val Vault = outline("vault", "M5 3h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M12 7a4 4 0 1 0 0 8a4 4 0 1 0 0-8z", "M12 9.5v3", "M6 19v2", "M18 19v2")
     val Lock = outline("lock", "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z", "M7 11V7a5 5 0 0 1 10 0v4")
     val Trash = outline("trash", "M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "M10 11v6", "M14 11v6")
     val Card = outline("card", "M5 6h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z", "M3 10h18", "M16 14.5h2")

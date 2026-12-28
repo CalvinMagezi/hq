@@ -56,6 +56,8 @@ pub(crate) struct Run {
     /// HQ's own engine runs it, and not Chromium.
     pub ours: bool,
     pub logins: Vec<Meta>,
+    /// Names of the test files it may put into the app's upload forms.
+    pub uploads: Vec<String>,
     /// Set when the run is already going and the caller asks to get into it.
     pub join: Option<Joining>,
 }
@@ -86,6 +88,9 @@ impl Run {
         // Said only for our engine, so a yes already given for Chromium still stands.
         if self.ours {
             key.push("ekyuma".to_string());
+        }
+        if !self.uploads.is_empty() {
+            key.push(format!("upload {}", self.uploads.join(",")));
         }
         // A yes to start a test is not a yes to get into somebody's run of it, nor the other way.
         if let Some(j) = &self.join {
@@ -151,6 +156,12 @@ impl Run {
 
     fn words(&self, who: &Who) -> String {
         if let Some(j) = &self.join {
+            let files = match self.uploads.join(", ") {
+                none if none.is_empty() => none,
+                names => {
+                    format!(" The run has test files that can be uploaded to the app: {names}.")
+                }
+            };
             let signed_in = match self.labels().as_str() {
                 "" => String::new(),
                 labels => format!(
@@ -158,7 +169,7 @@ impl Run {
                 ),
             };
             return format!(
-                "{} is testing a web app on {}, on {}, and invited {who} into the same browser, to {}. {who} will see the pages and what has happened in the run so far.{signed_in} Your yes covers this one run, and Stop everything ends it. If you did not ask for this, dismiss it.",
+                "{} is testing a web app on {}, on {}, and invited {who} into the same browser, to {}. {who} will see the pages and what has happened in the run so far.{signed_in}{files} Your yes covers this one run, and Stop everything ends it. If you did not ask for this, dismiss it.",
                 j.owner,
                 self.addresses.join(", "),
                 self.computer,
@@ -176,6 +187,12 @@ impl Run {
         } else {
             String::new()
         };
+        if !self.uploads.is_empty() {
+            services.push_str(&format!(
+                " It may put test files it wrote into the app's upload forms: {}. HQ takes none from your computer or vault.",
+                self.uploads.join(", ")
+            ));
+        }
         if self.network {
             services.push_str(" It tests a poor connection, and the app may keep a copy of itself in the browser until the test ends.");
         }

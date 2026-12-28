@@ -70,6 +70,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("work_pass", Surfaces::Mcp, work_pass).db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("test_browser", Surfaces::Mcp, test_browser).db(),
+    spec("app_test", Surfaces::Both, app_test).db(),
     spec("lockbox_request", Surfaces::Mcp, lockbox_request).db(),
     spec("lockbox_from_file", Surfaces::Both, lockbox_from_file).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
@@ -365,6 +366,14 @@ fn helper_browser(_: &ToolServices) -> Tools {
 /// A browser HQ runs for a test, for helpers and outside agents. HQ's own chat has `e2e`.
 fn test_browser(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::e2e::TestBrowserTool::new(s.db()))]
+}
+
+/// "Test this app": the shared list several testers of one app work from.
+fn app_test(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::app_test::AppTestTool::new(
+        s.db(),
+        s.vault_path.clone(),
+    ))]
 }
 
 /// A card for the owner to put a login or key in the Lockbox, for helpers and outside agents. HQ's

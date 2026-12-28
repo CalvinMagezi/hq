@@ -13,6 +13,8 @@ export interface ScreenPhone {
   serial: string
   model: string
   state: 'ready' | 'unauthorized' | 'offline'
+  /** A PIN is stored for it, so its lock screen can be opened from here. */
+  unlock?: boolean
 }
 
 /** An unlock made from afar: when (unix seconds), by which device, and of which phone if it was one. */
@@ -87,7 +89,7 @@ export const lookAtScreen = (host: string, ask: LookAsk) =>
 
 export const copiedOnScreen = (host: string) => hqJson<{ text: string; cut: boolean }>(`${at(host)}/clipboard`, 'POST', {})
 
-export const unlockScreen = (host: string) => hqJson<{ was_locked: boolean }>(`${at(host)}/unlock`, 'POST', {})
+export const unlockScreen = (host: string, phone?: string) => hqJson<{ was_locked: boolean }>(`${at(host)}/unlock`, 'POST', { phone })
 
 /** A screen HQ or an agent is using now (screen_api.rs, hq_tools::computer_screen::Watched). */
 export interface WatchedScreen {

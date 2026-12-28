@@ -2,7 +2,7 @@
 // keyboard itself, and the rest one tap away. The picture takes all the height this leaves.
 import { useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { CornerDownLeft, Ellipsis, Keyboard, Maximize2, Minimize2, SendHorizontal, X } from 'lucide-react'
+import { CornerDownLeft, Ellipsis, Keyboard, LockOpen, Maximize2, Minimize2, SendHorizontal, X } from 'lucide-react'
 import type { ScreenAction, ScreenModifier } from '~/lib/screenApi'
 import { typedOne } from '~/lib/screenKeys'
 import { t } from '~/strings'
@@ -28,6 +28,7 @@ export function PhoneBar({
   onFill,
   display,
   onKeyboard,
+  unlock,
   children,
 }: {
   canAct: boolean
@@ -42,6 +43,8 @@ export function PhoneBar({
   /** Which display is shown and the way to the next, where there is more than one. */
   display?: { n: number; onNext: () => void }
   onKeyboard: (open: boolean) => void
+  /** Opening the lock screen, where a password or PIN is stored for it. */
+  unlock?: { busy: boolean; onPress: () => void }
   /** What More shows. It stays in the page, so what it fetched is not lost when it is closed. */
   children: ReactNode
 }) {
@@ -144,6 +147,12 @@ export function PhoneBar({
             {filled ? <Minimize2 className="a-ic sm" aria-hidden="true" /> : <Maximize2 className="a-ic sm" aria-hidden="true" />}
             <span className="hq-phone-word">{t(filled ? 'screen_fit' : 'screen_fill')}</span>
           </button>
+          {unlock && (
+            <button type="button" className="a-btn compact secondary" disabled={unlock.busy} onClick={unlock.onPress}>
+              <LockOpen className="a-ic sm" aria-hidden="true" />
+              <span className="hq-phone-word">{t(unlock.busy ? 'screen_unlocking' : 'screen_unlock')}</span>
+            </button>
+          )}
           {display && (
             <button type="button" className="a-btn compact secondary" onClick={display.onNext}>
               {t('screen_display', { n: display.n })}

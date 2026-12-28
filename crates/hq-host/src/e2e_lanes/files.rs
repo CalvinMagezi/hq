@@ -17,6 +17,46 @@ const MAX_HELD: usize = 16 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_DOWNLOADS: u64 = 10;
 
+/// Test files a run may put into upload forms, and how much base64 they may be together (64 KiB).
+const MAX_UPLOADS: usize = 5;
+const MAX_UPLOAD_CHARS: usize = 87_400;
+
+/// The files `e2e.open` gave, each a name and its bytes in base64.
+pub(super) fn uploads(p: &Value) -> Result<Vec<(String, String)>, &'static str> {
+    const BAD: &str = "uploads is up to 5 files, each a plain name and base64 data, 64 KB in all";
+    let Some(given) = p.get("uploads").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let files = given
+        .as_array()
+        .filter(|f| f.len() <= MAX_UPLOADS)
+        .ok_or(BAD)?;
+    let mut total = 0;
+    let mut out: Vec<(String, String)> = Vec::new();
+    for file in files {
+        let name = file["name"]
+            .as_str()
+            .filter(|n| !n.starts_with(['.', ' ']) && plain(n, &['.', '-', '_', ' ']));
+        let (Some(name), Some(data)) = (name, file["data"].as_str()) else {
+            return Err(BAD);
+        };
+        total += data.len();
+        if total > MAX_UPLOAD_CHARS || out.iter().any(|(n, _)| n == name) {
+            return Err(BAD);
+        }
+        out.push((name.to_string(), data.to_string()));
+    }
+    Ok(out)
+}
+
+/// What the engine is given at init: each file may go to the run's own addresses and nowhere else.
+pub(super) fn upload_specs(uploads: &[(String, String)], origins: &[String]) -> Value {
+    uploads
+        .iter()
+        .map(|(name, data)| json!({ "name": name, "data": data, "origins": origins }))
+        .collect()
+}
+
 /// The engine's download limits for a run that keeps files.
 pub(super) fn download_policy() -> Value {
     json!({ "max_bytes": MAX_DOWNLOAD_BYTES, "max_files": MAX_DOWNLOADS })

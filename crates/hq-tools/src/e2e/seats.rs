@@ -156,6 +156,7 @@ fn run_of(facts: &Value, computer: &str, lane: &str) -> Result<test_run::Run> {
         network: run["network"] == json!(true),
         ours: run["engine"] == json!("ekyuma"),
         logins,
+        uploads: list_of(run, "uploads"),
         join: Some(test_run::Joining {
             lane: lane.to_string(),
             owner: facts["owner"]

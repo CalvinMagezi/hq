@@ -159,7 +159,8 @@ internal fun icon(key: String): ImageVector = when (key) {
     GITHUB_ROW -> HqIcons.Code
     SUGGESTS_ROW -> HqIcons.Spark
     MEMORY_ROW -> HqIcons.Notes
-    LOCKBOX_ROW -> HqIcons.Lock
+    LOCKBOX_ROW -> HqIcons.Vault
+    SCREENS_ROW -> HqIcons.Monitor
     TOPICS_ROW -> HqIcons.Topic
     WORK_TASKS_ROW -> HqIcons.Tasks
     REMINDERS_ROW -> HqIcons.Clock
@@ -579,6 +580,9 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
     val index = remember(w) { SettingsIndex.build(w) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    // The Screen page is the web app's, so its row opens that rather than a Settings page.
+    val openWeb = LocalOpenWeb.current
+    val openRow = { key: String -> if (key == SCREENS_ROW) openWeb(WebPage.Screen) else actions.onPhoneRow(key) }
     Page {
         SettingsSearchField(ui.searchQuery, actions.onSearchQuery)
         if (ui.searchQuery.isNotBlank()) {
@@ -603,7 +607,7 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
                             keyboard?.hide()
                             focusManager.clearFocus()
                             if (entry.page != null) { SettingsRoutes.PARENT[entry.page]?.let(actions.onPage); actions.onPageSection(entry.page, entry.sectionKey) }
-                            else actions.onPhoneRow(entry.rowKey)
+                            else openRow(entry.rowKey)
                         }
                     }
                 }
@@ -621,7 +625,7 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
             g.lead?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 4.dp)) }
             Box(Modifier.padding(top = if (gi == 0) 8.dp else 16.dp)) {
                 Group {
-                    g.rows.forEachIndexed { i, r -> NavRow(r, i == 0) { if (r.page != null) actions.onPage(r.page) else actions.onPhoneRow(r.key) } }
+                    g.rows.forEachIndexed { i, r -> NavRow(r, i == 0) { if (r.page != null) actions.onPage(r.page) else openRow(r.key) } }
                 }
             }
             g.note?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp)) }
@@ -674,7 +678,6 @@ private fun Safety(ui: SettingsUi, actions: SettingsActions) {
                 else Facts(rows, actions.onPage, scroller) { if (it.opens == SettingsPage.Origins) ScrollTarget.SafetyAllowedAddresses else null }
             }
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) AccessRow { actions.onPage(SettingsPage.Access) }
-            if (ui.safetyTab == SettingsWords.SafetyTab.Safety) LockboxRow { actions.onPage(SettingsPage.Lockbox) }
             val openWeb = LocalOpenWeb.current
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) ActivityRow { openWeb(WebPage.Activity) }
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) DoesByItselfRows(actions.onPage)
@@ -1033,8 +1036,6 @@ private fun Devices(ui: SettingsUi, actions: SettingsActions) {
     Page {
         // Pairing does not need the web app to be up, so its rows come before the check for it.
         PairRows()
-        val openWeb = LocalOpenWeb.current
-        ScreenRow { openWeb(WebPage.Screen) }
         AccountRows(ui, actions)
         serverRow(example.hq.spike.ui.shell.rememberWords(), androidx.compose.ui.platform.LocalContext.current)?.let { Box(Modifier.padding(top = 12.dp)) { Facts(listOf(FactRow(it.title, it.status))) } }
         val d = ui.snap.devices
