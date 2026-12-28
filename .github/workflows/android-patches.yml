@@ -54,11 +54,11 @@ jobs:
           mkdir -p patches target-manifest
           gh release download "$TAG" --dir target-manifest --pattern android-channel.json
           # The releases published before this one, newest first.
-          gh api "repos/$GH_REPO/releases?per_page=60" \
+          gh api "repos/$GH_REPO/releases?per_page=100" \
             --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == "android-channel.json")) | .tag_name] | .[]' |
             awk -v tag="$TAG" 'found; $0 == tag { found = 1 }' > tags
           bash scripts/release/android-patches.sh make --repo "$GH_REPO" --manifest target-manifest/android-channel.json \
-            --tags tags --out patches --tool target/release/hq-apkpatch --count 8
+            --tags tags --out patches --tool target/release/hq-apkpatch --count 10
           cp target-manifest/android-channel.json patches/target.json
           tree=$(cd patches && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)
           echo "tree_sha256=${tree%% *}" >> "$GITHUB_OUTPUT"

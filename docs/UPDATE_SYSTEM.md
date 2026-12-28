@@ -445,7 +445,8 @@ Android downloads only what changed when it can. Full APKs stay the fallback.
 
 - Before signing, the release recompresses the large `.so` and `.dex` entries of the app and engine
   APKs with a fixed deflate (`hq-apkpatch repack`), so a phone can reproduce them byte for byte.
-- After the release, `android-patches.yml` builds patches from earlier releases to the new one and
+- After the release, `android-patches.yml` builds patches to the new one from the versions 1, 2, 3,
+  4, 6, 8, 12, 16, 24 and 32 back (a phone further behind, or between, downloads the whole APK) and
   adds them, under a newer signed sequence number, to `android-channel.json` (`patches`).
 - The phone picks a patch whose `from` hash is its installed APK, rebuilds the new APK
   (`hq update apk-patch`) and checks size and SHA-256 against the signed manifest. A patch that
