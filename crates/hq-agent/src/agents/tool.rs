@@ -69,7 +69,7 @@ impl AgentTool for SpawnSubagentsTool {
          'graph' (children with `depends_on` scheduled in dependency order). Each \
          task has a role (general/explorer/planner/verifier/coder), optional \
          `backend` preference, `depends_on`, budget and timeout. Explorers also read HQ's \
-         vault, tasks and GitHub, so run several side by side to get to know handed work. \
+         vault, tasks, GitHub and the web, so run several side by side to research or to get to know handed work. \
          A verifier checks \
          claims by fetching sources, so put every URL it must check, and each \
          figure to compare, in its goal; it cannot see this conversation. Returns \
@@ -343,7 +343,7 @@ pub(super) fn task_schema() -> Value {
         "role": {
             "type": "string",
             "enum": ["general", "explorer", "planner", "verifier", "coder"],
-            "description": "Child role: coder=implementation, explorer=read-only search of files, vault, tasks and GitHub, planner=design, verifier=checks figures against fetched pages (put the URLs in its goal), general=default."
+            "description": "Child role: coder=implementation, explorer=read-only search of files, vault, tasks, GitHub and the web, planner=design, verifier=checks figures against fetched pages (put the URLs in its goal), general=default."
         },
         "agent_type": { "type": "string", "enum": ["general", "explorer", "planner", "verifier", "coder"], "description": "Alias for `role`." },
         "backend": { "type": "string", "description": "Backend/harness preference. 'hq' or omitted = in-process; any other name resolves against configured backends." },

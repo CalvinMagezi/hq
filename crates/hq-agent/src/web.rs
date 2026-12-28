@@ -105,7 +105,8 @@ impl AgentTool for WebSearchTool {
 
 /// Fetch a URL and extract clean text content, or keep a file. No API key required.
 pub struct WebFetchTool {
-    keeper: web::Keeper,
+    /// Where files are kept. `None` for a child that only looks.
+    keeper: Option<web::Keeper>,
 }
 
 impl WebFetchTool {
@@ -113,8 +114,14 @@ impl WebFetchTool {
     pub fn new(vault: &std::path::Path, db: Option<&std::sync::Arc<hq_db::Database>>) -> Self {
         let record = db.map(|db| hq_tools::provenance::import_recorder(db.clone(), vault.into()));
         Self {
-            keeper: web::Keeper::new(vault, record),
+            keeper: Some(web::Keeper::new(vault, record)),
         }
+    }
+
+    /// The same tool, keeping nothing.
+    pub fn without_saving(mut self) -> Self {
+        self.keeper = None;
+        self
     }
 }
 
@@ -136,12 +143,10 @@ impl AgentTool for WebFetchTool {
     fn description(&self) -> &str {
         concat!(
             "Fetch a URL as clean text: web pages with their links, API responses, and PDFs ",
-            "(OCR for scans where the host can). Output starts with the final URL, content type ",
-            "and method; text recovered from a client-rendered page is noted.\n\n",
-            "A picture is saved in the vault and its path returned. save: true keeps the file ",
-            "itself (PDF, Office, picture, zip, any type up to 50 MB) in the vault and shows the ",
-            "owner a card to open it. Audio, video and archives are only kept, never read.\n\n",
-            "Blocks file://, localhost and private addresses, including via redirects.",
+            "(OCR for scans where the host can).\n\n",
+            "A picture is saved in the vault. save: true keeps the file itself (any type up to ",
+            "50 MB) and shows the owner a card; audio, video and archives are never read.\n\n",
+            "Blocks localhost and private addresses, also after redirects.",
         )
     }
 
@@ -157,6 +162,10 @@ impl AgentTool for WebFetchTool {
                 "max_chars": {
                     "type": "integer",
                     "description": "Maximum characters to return (default 50000)"
+                },
+                "find": {
+                    "type": "string",
+                    "description": "For one detail in a long page or PDF"
                 },
                 "save": {
                     "type": "boolean",
@@ -181,21 +190,31 @@ impl AgentTool for WebFetchTool {
             .ok_or_else(|| anyhow::anyhow!("missing required parameter: url"))?;
 
         let save = args.get("save").and_then(Value::as_bool).unwrap_or(false);
-        let max_chars = args
+        let asked = args
             .get("max_chars")
             .and_then(|v| v.as_u64())
-            .map(|n| n as usize)
-            .unwrap_or(if save { SAVED_TEXT_CHARS } else { 50_000 });
+            .map(|n| n as usize);
+        let find = web::find_arg(&args);
+        // `find` looks through the whole page, then keeps what matched.
+        let max_chars = match find {
+            Some(_) => usize::MAX,
+            None => asked.unwrap_or(if save { SAVED_TEXT_CHARS } else { 50_000 }),
+        };
 
         debug!(url = %url, max_chars, save, "agent web_fetch");
 
-        let fetched = if save {
-            web::web_save(url, max_chars, &self.keeper).await
-        } else {
-            web::web_fetch(url, max_chars, Some(&self.keeper)).await
+        let fetched = match &self.keeper {
+            Some(keeper) if save => web::web_save(url, max_chars, keeper).await,
+            None if save => Err(anyhow::anyhow!("files cannot be saved from here")),
+            keeper => web::web_fetch(url, max_chars, keeper.as_ref()).await,
         };
         match fetched {
-            Ok(page) => Ok(text_result(page.to_text())),
+            Ok(mut page) => {
+                if let Some(find) = find {
+                    page.keep_matching(find, asked.unwrap_or(web::FIND_CHARS));
+                }
+                Ok(text_result(page.to_text()))
+            }
             Err(e) => Ok(text_result(format!("Fetch failed: {}", e))),
         }
     }
