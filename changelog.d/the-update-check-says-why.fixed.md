@@ -1,0 +1,1 @@
+**The phone's update check says why it failed.** Every failure used to read "Couldn't reach the download server. Check your internet", including an error from GitHub or a signature that did not match. The row now says which of these happened.
