@@ -33,5 +33,9 @@ class LiveWordsTest {
         assertEquals(R.string.chat_live_writing, LiveWords.idle(writing = true, done = 3))
         assertEquals(R.string.chat_live_reading, LiveWords.idle(writing = false, done = 0))
         assertEquals(R.string.chat_live_next_step, LiveWords.idle(writing = false, done = 2))
+        val ran = StepLine(R.string.step_program_on, listOf("git", "laptop"))
+        assertEquals(R.string.chat_live_after_computer, LiveWords.idle(writing = false, done = 2, last = ran))
+        val searched = StepLine(R.string.step_web_search)
+        assertEquals(R.string.chat_live_after_web, LiveWords.idle(writing = false, done = 1, last = searched))
     }
 }
