@@ -163,14 +163,82 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
     if rows.is_empty() {
         return None;
     }
-    Some((
-        Value::Array(
-            rows.into_iter()
-                .map(|(label, value)| serde_json::json!({ "label": label, "value": value }))
-                .collect(),
-        ),
-        complete,
-    ))
+    let mut rows = row_values(rows);
+    if let Some(plain) = command_words(tool, args) {
+        lead_with_words(tool, args, &plain, &mut rows);
+    }
+    Some((Value::Array(rows), complete))
+}
+
+fn row_values(rows: Vec<Row>) -> Vec<Value> {
+    rows.into_iter()
+        .map(|(label, value)| serde_json::json!({ "label": label, "value": value }))
+        .collect()
+}
+
+/// The label of the row that says in plain words what a command does.
+pub const WHAT_IT_DOES: &str = "What it does";
+/// A command of reads longer than this is shortened on the closed card; the card opens to all of it.
+const CLIP_COMMAND_CHARS: usize = 160;
+
+/// What the command of a call does, read from its words. `None` for a call that runs none.
+pub fn command_words(tool: &str, args: &Value) -> Option<hq_core::command_words::Plain> {
+    if tool == crate::host_run::TOOL {
+        let argv = args
+            .get("argv")?
+            .as_array()?
+            .iter()
+            .map(|w| w.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()?;
+        return (!argv.is_empty()).then(|| hq_core::command_words::describe(&argv));
+    }
+    (tool == "bash")
+        .then(|| args.get("command").and_then(Value::as_str))
+        .flatten()
+        .filter(|c| !c.trim().is_empty())
+        .map(hq_core::command_words::describe_line)
+}
+
+/// Puts what a command does above the command itself. `aid` marks a row that explains and adds no
+/// fact, so a place with little room may leave it out; `clip` marks a command that a closed card may
+/// shorten, which only a command that reads and nothing else ever is.
+fn lead_with_words(
+    tool: &str,
+    args: &Value,
+    plain: &hq_core::command_words::Plain,
+    rows: &mut Vec<Value>,
+) {
+    if tool == crate::host_run::TOOL {
+        // The computer and the folder in one row, so the words, the folder and the command all
+        // fit a closed card.
+        let host = rows
+            .iter()
+            .position(|r| r["label"] == "Computer")
+            .map(|at| rows.remove(at));
+        if let (Some(host), Some(folder)) = (host, rows.iter_mut().find(|r| r["label"] == "Folder"))
+        {
+            let host = host["value"].as_str().unwrap_or_default();
+            folder["label"] = Value::String(format!("Folder on {host}"));
+        }
+    }
+    let reads = plain.effect == hq_core::command_words::Effect::OnlyLooks;
+    for row in rows.iter_mut() {
+        let long = row["value"]
+            .as_str()
+            .is_some_and(|v| v.chars().count() > CLIP_COMMAND_CHARS);
+        if reads && row["label"] == "Command" && long && !crate::host_run::jobs::background(args) {
+            row["clip"] = Value::Bool(true);
+        }
+    }
+    rows.insert(
+        0,
+        serde_json::json!({
+            "label": WHAT_IT_DOES,
+            "value": plain.text(),
+            "prose": true,
+            "aid": true,
+        }),
+    );
 }
 
 /// One line per step of a `run_steps` call: the tool, then its facts as its own card would show
@@ -187,6 +255,8 @@ fn step_lines(args: &Value) -> Option<(Vec<Row>, bool)> {
                 Some((Value::Array(rows), whole)) => {
                     complete &= whole;
                     rows.iter()
+                        // The words about a command would push the command itself out of its line.
+                        .filter(|r| r["aid"] != true)
                         .map(|r| {
                             format!(
                                 "{}: {}",
@@ -209,14 +279,7 @@ fn step_lines(args: &Value) -> Option<(Vec<Row>, bool)> {
 
 fn steps_summary(args: &Value) -> Option<(Value, bool)> {
     let (rows, complete) = step_lines(args)?;
-    Some((
-        Value::Array(
-            rows.into_iter()
-                .map(|(label, value)| serde_json::json!({ "label": label, "value": value }))
-                .collect(),
-        ),
-        complete,
-    ))
+    Some((Value::Array(row_values(rows)), complete))
 }
 
 fn describe_steps(args: &Value) -> Option<String> {
@@ -396,9 +459,11 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
             return Some(format!("HQ wants to run {steps} steps"));
         }
         crate::host_run::TOOL => {
+            let does =
+                command_words(tool, args).map_or_else(|| "run a command".into(), |p| p.headline);
             return Some(match host() {
-                Some(h) => format!("HQ wants to run a command on {h}"),
-                None => "HQ wants to run a command on a computer".into(),
+                Some(h) => format!("HQ wants to {does} on {h}"),
+                None => format!("HQ wants to {does} on a computer"),
             });
         }
         crate::host_terminal::TOOL => {
@@ -437,7 +502,11 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
                 None => "HQ wants to put back files on a computer".into(),
             });
         }
-        "bash" => "run a command",
+        "bash" => {
+            let does =
+                command_words(tool, args).map_or_else(|| "run a command".into(), |p| p.headline);
+            return Some(format!("HQ wants to {does}"));
+        }
         "write_file" | "edit_file" | "file_edit_batch" | "rollback_file" => "change a file",
         "git_commit" => "save a commit",
         "git_pr" => "open a pull request",
@@ -819,7 +888,32 @@ mod generic_tests {
         )
         .unwrap();
         assert!(whole);
-        assert_eq!(v[0]["label"], "Computer");
+        assert_eq!(v[0]["label"], "What it does");
+        assert_eq!(v[1]["label"], "Folder on laptop");
+        assert_eq!(v[2]["value"], "$ ls");
+    }
+
+    #[test]
+    fn a_long_command_is_shortened_on_the_closed_card_only_when_it_only_reads() {
+        let clipped = |argv: Value| {
+            let args = json!({"host": "laptop", "cwd": "/w", "argv": argv});
+            summary("host_run", &args).unwrap()[2]["clip"] == true
+        };
+        let long = "a".repeat(200);
+        assert!(clipped(json!(["cat", long])));
+        assert!(!clipped(json!(["rm", long])));
+        assert!(!clipped(json!(["mystery", long])));
+        assert!(!clipped(json!(["cat", "short"])));
+    }
+
+    #[test]
+    fn a_batch_step_that_runs_a_command_keeps_the_command_in_its_line() {
+        let steps = json!({"steps": [
+            {"tool": "host_run", "args": {"host": "laptop", "cwd": "/w", "argv": ["rm", "x"]}},
+            {"tool": "vault_list", "args": {}},
+        ]});
+        let line = summary("run_steps", &steps).unwrap()[0]["value"].clone();
+        assert_eq!(line, "Folder on laptop: /w; Command: $ rm x");
     }
 }
 
@@ -902,7 +996,16 @@ mod tests {
         let t = |tool: &str, args: Value| title_for(tool, &args);
         assert_eq!(
             t("host_run", json!({ "host": "laptop", "argv": ["ls"] })).as_deref(),
-            Some("HQ wants to run a command on laptop")
+            Some("HQ wants to list files on laptop")
+        );
+        assert_eq!(
+            t("bash", json!({ "command": "rm -rf build" })).as_deref(),
+            Some("HQ wants to delete files")
+        );
+        // With no command to read, the general words.
+        assert_eq!(
+            t("bash", json!({})).as_deref(),
+            Some("HQ wants to run a command")
         );
         assert_eq!(
             t("pr_merge", json!({})).as_deref(),

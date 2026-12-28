@@ -147,17 +147,30 @@ fn saved_steps_get_words_once() {
 #[test]
 fn a_command_on_a_computer_is_not_a_helper() {
     let on_laptop = |argv: Value| line("host_run", json!({"host": "laptop", "argv": argv}));
-    assert_eq!(
-        on_laptop(json!(["git", "status"])),
-        said("program_on", &[("program", "git"), ("host", "laptop")])
-    );
+    let to = |action: &str| said("command_to_on", &[("action", action), ("host", "laptop")]);
     assert_eq!(
         on_laptop(json!(["/usr/bin/cargo", "test"])),
-        said("program_on", &[("program", "cargo"), ("host", "laptop")])
+        to("run the tests")
     );
-    // A shell line says nothing by its program's name, and an argument is never shown.
+    // A shell line is read into what it does, and an argument is never shown.
     assert_eq!(
-        on_laptop(json!(["sh", "-c", "cat secret.txt"])),
+        on_laptop(json!(["sh", "-c", "cat notes.txt"])),
+        to("read a file")
+    );
+    assert_eq!(
+        line("host_run", json!({"argv": ["cat", "notes.txt"]})),
+        said("command_to", &[("action", "read a file")])
+    );
+    // What cannot be read through gets no phrase.
+    assert_eq!(
+        on_laptop(json!(["frobnicate", "--all"])),
+        said(
+            "program_on",
+            &[("program", "frobnicate"), ("host", "laptop")]
+        )
+    );
+    assert_eq!(
+        on_laptop(json!(["sh", "-c", "eval \"$X\""])),
         said("command_on", &[("host", "laptop")])
     );
     assert_eq!(line("host_run", Value::Null), said("command_ran", &[]));

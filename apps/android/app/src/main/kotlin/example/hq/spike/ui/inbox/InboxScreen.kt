@@ -252,8 +252,10 @@ internal fun SummaryBox(rows: List<example.hq.spike.data.HqClient.SummaryRow>, l
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(row.label, style = SmallText, color = Mts.InkMuted)
                 // Sentences read as words; paths, commands and values keep a fixed-width face so nothing is misread.
-                val style = if (row.label in PROSE_ROWS) HqType.BodySm else HqType.BodySm.copy(fontFamily = FontFamily.Monospace)
-                Text(row.value, style = style, color = Mts.Ink)
+                val style = if (row.prose || row.label in PROSE_ROWS) HqType.BodySm else HqType.BodySm.copy(fontFamily = FontFamily.Monospace)
+                // [limit] is set on a closed card only; the details page shows every row whole.
+                val lines = if (row.clip && limit != Int.MAX_VALUE) CLIPPED_LINES else Int.MAX_VALUE
+                Text(row.value, style = style, color = Mts.Ink, maxLines = lines, overflow = TextOverflow.Ellipsis)
             }
         }
         if (rows.size > limit) Text(stringResource(R.string.approval_more_facts, rows.size - limit), style = SmallText, color = Mts.InkMuted)
@@ -272,6 +274,9 @@ internal fun ReadFirstNote(card: InboxCard) {
 
 /** A closed card shows this many facts; the rest are on the details page. */
 internal const val CARD_FACTS = 3
+
+/** The lines of a long command HQ said a closed card may shorten. */
+private const val CLIPPED_LINES = 4
 
 private val PROSE_ROWS = setOf("Helper", "Goal", "Mode", "Task")
 

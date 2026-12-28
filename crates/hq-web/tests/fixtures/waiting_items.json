@@ -231,6 +231,13 @@
         "site": null,
         "summary": [
           {
+            "aid": true,
+            "label": "What it does",
+            "prose": true,
+            "value": "Prints some text.\nIt only reads. Nothing is changed."
+          },
+          {
+            "clip": true,
             "label": "Command",
             "value": "echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word…"
           }

@@ -2717,6 +2717,8 @@
     <string name="step_computer_worked">Worked with a computer</string>
     <string name="step_command_on">Ran a command on %1$s</string>
     <string name="step_program_on">Ran %1$s on %2$s</string>
+    <string name="step_command_to">Ran a command to %1$s</string>
+    <string name="step_command_to_on">Ran a command to %1$s on %2$s</string>
     <string name="step_terminal_opened">Opened a terminal</string>
     <string name="step_terminal_opened_on">Opened a terminal on %1$s</string>
     <string name="step_terminal_typed">Typed in a terminal</string>
@@ -2943,6 +2945,8 @@
     <string name="live_step_computer_worked">Working with a computer…</string>
     <string name="live_step_command_on">Running a command on %1$s…</string>
     <string name="live_step_program_on">Running %1$s on %2$s…</string>
+    <string name="live_step_command_to">Running a command to %1$s…</string>
+    <string name="live_step_command_to_on">Running a command to %1$s on %2$s…</string>
     <string name="live_step_terminal_opened">Opening a terminal…</string>
     <string name="live_step_terminal_opened_on">Opening a terminal on %1$s…</string>
     <string name="live_step_terminal_typed">Typing in a terminal…</string>
