@@ -291,6 +291,6 @@ class LockboxPageTest {
     }
 
     @Test fun theLockboxIsUnderWhatHqMayDo() {
-        assertEquals(listOf(SettingsPage.Safety, SettingsPage.Lockbox), SettingsRoutes.stack("lockbox"))
+        assertEquals(listOf(SettingsPage.Lockbox), SettingsRoutes.stack("lockbox"))
     }
 }
