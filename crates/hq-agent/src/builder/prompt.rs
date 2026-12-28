@@ -197,6 +197,16 @@ impl SessionBuilder {
         .map(|note| note.trim().to_string())
     }
 
+    /// For the owner's own chat, the computers that were up, so a reply that gives up can be
+    /// asked for another route (`session/second_route.rs`). `None` for every other session.
+    pub(super) fn second_route_computers(
+        &self,
+        db: &Option<Arc<hq_db::Database>>,
+    ) -> Option<Vec<String>> {
+        let source = &self.identity.as_ref()?.source;
+        matches!(source, hq_core::identity::RequestSource::Web { .. }).then(|| connected_hosts(db))
+    }
+
     /// The soul text a session starts from: the soul file with the owner's user model, who and where
     /// HQ is, and the notes for this interface, budget and capabilities.
     fn compose_soul(&self, inputs: &PromptInputs<'_>) -> String {
