@@ -439,6 +439,19 @@ State lives in `/var/lib/hq-update`: `state.json`, `bin/hq.{1,2,3}`,
 `update.lock` (database snapshots are in `/opt/hq/data/update-snapshots`). The web tree keeps one previous copy next to the
 live one as `dist.prev`.
 
+## Small phone updates
+
+Android downloads only what changed when it can. Full APKs stay the fallback.
+
+- Before signing, the release recompresses the large `.so` and `.dex` entries of the app and engine
+  APKs with a fixed deflate (`hq-apkpatch repack`), so a phone can reproduce them byte for byte.
+- After the release, `android-patches.yml` builds patches from earlier releases to the new one and
+  adds them, under a newer signed sequence number, to `android-channel.json` (`patches`).
+- The phone picks a patch whose `from` hash is its installed APK, rebuilds the new APK
+  (`hq update apk-patch`) and checks size and SHA-256 against the signed manifest. A patch that
+  fails is not tried again for that version; the whole APK is downloaded instead.
+- A patch is not itself trusted. Only an APK matching the signed manifest is installed.
+
 ## Limits and known gaps
 
 - The binary swap is one atomic rename. The web swap is two renames (live to
