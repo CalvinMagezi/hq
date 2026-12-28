@@ -1,7 +1,7 @@
 ---
 audience: owner
 order: 85
-summary: "Watches: HQ waits for a web page, new mail in Zoho or another connected app, a computer, a note, a text or a password left in a file, and tells you, with no model call while it waits."
+summary: "Watches: HQ waits for a web page, new mail, a connected app, a computer, a note or a text, and tells you, with no model call while it waits."
 updated: 2026-12-27
 ---
 
