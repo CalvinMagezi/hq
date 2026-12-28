@@ -112,12 +112,21 @@ fn group_value(f: &MachineFacts, group: &str) -> Option<Value> {
             let used = |t: Traffic| {
                 json!({ "mobile_mb": mb(t.mobile_bytes), "wifi_mb": mb(t.wifi_bytes) })
             };
-            json!({
+            let mut out = json!({
                 "today": used(d.today),
                 "last_7_days": used(d.last_7_days),
                 "this_month": used(d.this_month),
                 "counts": "hq_only",
-            })
+            });
+            if let Some(u) = d.updates {
+                // Already inside the totals above: what HQ's own new versions cost.
+                out["of_which_updates"] = json!({
+                    "today": used(u.today),
+                    "last_7_days": used(u.last_7_days),
+                    "this_month": used(u.this_month),
+                });
+            }
+            out
         }),
         "uptime" => f.uptime_secs.map(|s| json!({ "uptime_secs": s })),
         "tools" => (!f.installed.is_empty()).then(|| {

@@ -3,10 +3,12 @@ import { useNavigate } from '@tanstack/react-router'
 import { useEdition } from '~/lib/edition'
 import { forgetSearch, readBack } from '~/lib/searchBack'
 import type { OpenDetail } from './SearchPanel'
+import type { MessageHit } from '~/lib/threadSearchApi'
 
 // The panel is the whole search UI and its dependencies; it is only needed once the person opens
 // Search, so it loads then, not with the page.
 const SearchPanel = lazy(() => import('./SearchPanel').then((m) => ({ default: m.SearchPanel })))
+const MessageWindowSheet = lazy(() => import('./chat/MessageWindowSheet').then((m) => ({ default: m.MessageWindowSheet })))
 
 /** The one Search: Ctrl or Cmd K, the top bar field and the Notes pill open it over whatever place you are in. */
 export function SearchOverlay() {
@@ -15,6 +17,8 @@ export function SearchOverlay() {
   const [open, setOpen] = useState(false)
   const [start, setStart] = useState<OpenDetail>({})
   const opener = useRef<Element | null>(null)
+  // A message found by Search, shown at its place over whatever page is open.
+  const [found, setFound] = useState<{ hit: MessageHit; back: OpenDetail } | null>(null)
 
   useEffect(() => {
     const show = (detail: OpenDetail) => {
@@ -71,10 +75,26 @@ export function SearchOverlay() {
     if (back instanceof HTMLElement) requestAnimationFrame(() => back.focus())
   }, [])
 
-  if (!open) return null
+  if (!open && !found) return null
   return (
     <Suspense fallback={null}>
-      <SearchPanel start={start} close={close} />
+      {open && <SearchPanel start={start} close={close} showMessage={(hit, back) => setFound({ hit, back })} />}
+      {found && (
+        <MessageWindowSheet
+          threadId={found.hit.threadId}
+          messageId={found.hit.messageId}
+          title={found.hit.threadTitle}
+          onClose={() => {
+            setStart(found.back)
+            setFound(null)
+            setOpen(true)
+          }}
+          onOpenChat={(id) => {
+            setFound(null)
+            void navigate({ to: '/chat/$id', params: { id } })
+          }}
+        />
+      )}
     </Suspense>
   )
 }

@@ -14,6 +14,7 @@ pub mod office;
 pub mod office_qa;
 pub mod pictures;
 pub mod registry;
+pub mod seen_mail;
 pub mod skip_permissions;
 pub mod tool_rank;
 pub mod traits;

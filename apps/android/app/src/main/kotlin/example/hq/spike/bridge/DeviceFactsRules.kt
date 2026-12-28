@@ -38,8 +38,11 @@ object DeviceFactsRules {
     /** Bytes this app moved, by the kind of link. */
     data class Traffic(val mobile: Long, val wifi: Long)
 
+    /** What downloading new versions of HQ cost, in the same periods as [DataUse]. Already counted in its totals. */
+    data class Updates(val today: Traffic, val week: Traffic, val month: Traffic)
+
     /** HQ's own traffic: today, the last seven days (today included) and this calendar month. */
-    data class DataUse(val atSecs: Long, val today: Traffic, val week: Traffic, val month: Traffic)
+    data class DataUse(val atSecs: Long, val today: Traffic, val week: Traffic, val month: Traffic, val updates: Updates? = null)
 
     /** One slice of Android's history of this app's traffic. */
     data class Bucket(val startMs: Long, val endMs: Long, val bytes: Long)
@@ -48,10 +51,17 @@ object DeviceFactsRules {
     const val DATA_EVERY_MS = 10 * 60_000L
 
     /** Puts each slice in the periods its middle falls in, since Android's slices do not start at midnight. */
-    fun dataUse(atSecs: Long, mobile: List<Bucket>, wifi: List<Bucket>, dayStartMs: Long, weekStartMs: Long, monthStartMs: Long): DataUse {
+    fun dataUse(
+        atSecs: Long, mobile: List<Bucket>, wifi: List<Bucket>, dayStartMs: Long, weekStartMs: Long, monthStartMs: Long,
+        updates: Pair<List<Bucket>, List<Bucket>>? = null,
+    ): DataUse {
         fun since(buckets: List<Bucket>, from: Long) = buckets.filter { it.startMs + (it.endMs - it.startMs) / 2 >= from }.sumOf { it.bytes }
         fun used(from: Long) = Traffic(since(mobile, from), since(wifi, from))
-        return DataUse(atSecs, used(dayStartMs), used(weekStartMs), used(monthStartMs))
+        val ofWhich = updates?.let { (m, w) ->
+            fun used(from: Long) = Traffic(since(m, from), since(w, from))
+            Updates(used(dayStartMs), used(weekStartMs), used(monthStartMs))
+        }
+        return DataUse(atSecs, used(dayStartMs), used(weekStartMs), used(monthStartMs), ofWhich)
     }
 
     /** One reading of the phone; a part that could not be read is null and does not appear in the report. */
@@ -144,7 +154,8 @@ object DeviceFactsRules {
         }
         r.data?.let { d ->
             fun used(t: Traffic) = "{\"mobile_bytes\":${t.mobile},\"wifi_bytes\":${t.wifi}}"
-            parts += "\"data_use\":{\"today\":${used(d.today)},\"last_7_days\":${used(d.week)},\"this_month\":${used(d.month)}}"
+            val updates = d.updates?.let { u -> ",\"updates\":{\"today\":${used(u.today)},\"last_7_days\":${used(u.week)},\"this_month\":${used(u.month)}}" }.orEmpty()
+            parts += "\"data_use\":{\"today\":${used(d.today)},\"last_7_days\":${used(d.week)},\"this_month\":${used(d.month)}$updates}"
             at += "\"data_use\":${d.atSecs}"
         }
         val body = (listOf("\"schema\":1", "\"platform\":\"android\"", "\"taken_at\":${r.atSecs}") + parts +

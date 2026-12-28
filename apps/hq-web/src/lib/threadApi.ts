@@ -96,7 +96,6 @@ interface ApiMessageMeta {
   fold_offer?: unknown
   topic_cards?: unknown
   topic_rollup?: unknown
-  taint?: string | null
 }
 
 type ApiSource = ApiSourceMeta | string
@@ -242,7 +241,6 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     foldOffer: toFoldOffer(m.meta?.fold_offer),
     topicCards: toTopicCards(m.meta?.topic_cards),
     reportsOn: toReportsOn(m.meta?.topic_rollup),
-    taint: typeof m.meta?.taint === 'string' && m.meta.taint.trim() !== '' ? m.meta.taint : undefined,
     stream: toStreamMark(m.meta?.stream),
   }
 }

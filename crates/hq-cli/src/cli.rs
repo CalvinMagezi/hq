@@ -679,12 +679,15 @@ pub(crate) enum Commands {
 
     /// Set up the Agent HQ Chrome extension
     Chrome {
-        /// Subcommand: install, profiles
+        /// Subcommand: install, profiles, status
         #[arg(default_value = "install")]
         sub: String,
         /// Chrome's NativeMessagingHosts folder (default: the per-user one for this system)
         #[arg(long)]
         hosts_dir: Option<std::path::PathBuf>,
+        /// status: print it as JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Run HQ in the background from sign-in (launchd or systemd)

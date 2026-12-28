@@ -14,10 +14,9 @@ import { DialogAnswer, openDialog } from '~/components/notifications/DialogAnswe
 import { AskAnswer, openAsk } from '~/components/notifications/AskAnswer'
 import { WaitingButtons } from '~/components/notifications/WaitingButtons'
 import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
-import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
 import { approvalsForThread, liveAndStubs, mustReadFirst, runsSomething, splitSaid } from '~/lib/chatApprovals'
-import { executeNotificationAction, fetchNotificationsClient, type NotificationItem, type ThreadRefresh } from '~/lib/notificationsApi'
+import { executeNotificationAction, fetchNotificationsClient, type NotificationItem } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
   SANDBOX_RULES_QUERY_KEY,
@@ -32,7 +31,6 @@ import {
 } from '~/lib/sandboxGrantsApi'
 import { toastAlert } from '~/lib/toast'
 import { useHQStore } from '~/store/hqStore'
-import { useLiveRunning } from '~/store/threadStore'
 import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'
 import { t, tn } from '~/strings'
 import { clockTime } from '~/lib/time'
@@ -73,20 +71,11 @@ interface Props {
   onKeepGoing: () => void
   /** What the slot holds when no approval wants it: an approval always wins the one slot above the box. */
   otherwise?: ReactNode
-  /** Id of the newest saved message actually rendered in this chat, sent as `through` on review. */
-  reviewedThrough?: string
-  /** True while a reply is streaming in this chat; hides ReviewedSafeButton while true. */
-  streaming?: boolean
-  /** Refreshes the chat messages when the server answers 409 on review. */
-  onRefreshThread?: ThreadRefresh
 }
 
 /** The owner approvals of this chat: the same items as the Inbox, so answering in either answers both. */
-export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing, otherwise, reviewedThrough, streaming = false, onRefreshThread }: Props) {
+export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing, otherwise }: Props) {
   const client = useQueryClient()
-  // Called first: after `streaming ||` the hook would be skipped during a reply and crash React.
-  const running = useLiveRunning(threadId)
-  const isStreaming = streaming || !!running
   const key = ['chat-approvals', threadId]
   const list = useQuery({
     queryKey: key,
@@ -297,10 +286,6 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
             onAnswer={(a, opts) => void answer(item, a, opts)}
             onDialogAnswered={onDialogAnswered}
             onAskAnswered={onAskAnswered}
-            reviewedThrough={reviewedThrough}
-            streaming={isStreaming}
-            onReviewed={() => void client.invalidateQueries({ queryKey: key })}
-            onRefreshThread={onRefreshThread}
           />
         ))}
         {waitingStubs.map((item) => (
@@ -353,13 +338,9 @@ interface EntryProps {
   onAnswer: (action: ApprovalAction, opts?: { starter?: string }) => void
   onDialogAnswered: (id: string, choice: 'approve' | 'decline') => void
   onAskAnswered?: () => void
-  reviewedThrough?: string
-  streaming?: boolean
-  onReviewed: () => void
-  onRefreshThread?: ThreadRefresh
 }
 
-function ApprovalEntry({ item, threadId, canReview = true, grants, starters, busy, error, onAnswer, onDialogAnswered, onAskAnswered, reviewedThrough, streaming = false, onReviewed, onRefreshThread }: EntryProps) {
+function ApprovalEntry({ item, threadId, canReview = true, grants, starters, busy, error, onAnswer, onDialogAnswered, onAskAnswered }: EntryProps) {
   const ask = openAsk(item)
   if (ask) {
     return (
@@ -455,6 +436,7 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
       )}
       <ApprovalCard
         title={item.title}
+        request={item.metadata.request}
         quoteTitle={t('approval_quote_chat')}
         summary={item.metadata.approval?.summary}
         message={item.waiting?.quote}
@@ -473,15 +455,6 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
         onAllow={() => onAnswer('approve')}
         alsoAllow={
           <>
-            {tainted === true && canReview && !streaming && reviewedThrough && (
-              <ReviewedSafeButton
-                threadId={threadId}
-                through={reviewedThrough}
-                streaming={streaming}
-                onReviewed={onReviewed}
-                onRefresh={onRefreshThread}
-              />
-            )}
             {site && (
               <button type="button" className="a-btn secondary" disabled={busy} onClick={() => onAnswer('approve_site')}>
                 {t('approval_allow_site', { site })}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { branchTip, agentsText, untilNextMinute, spaceNeed, shellQuote, listsKey, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import { branchTip, agentsText, untilNextMinute, spaceNeed, shellQuote, listsKey, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, showsBranch, tabLabel, wholePath, workingText } from './format'
 import type { GitInfo, PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -50,12 +50,13 @@ describe('the sidebar words', () => {
     const tab = { id: 'b1', root: { kind: 'pane' as const, id: 't1', folder: '/w' }, focus: 't1' }
     expect(tabLabel({ ...tab, name: 'Deploy' }, info({ title: 'x' }))).toBe('Deploy')
     expect(tabLabel(tab, info({ title: ' Fix the build ' }))).toBe('Fix the build')
-    expect(tabLabel(tab, info({ title: '' }))).toBe('zsh')
+    expect(tabLabel(tab, info({ title: '', agent: null }))).toBe('zsh')
+    expect(tabLabel(tab, info({ title: '' }))).toBe('Claude Code')
     expect(tabLabel(tab, undefined)).toBe('zsh')
     expect(tabLabel(tab, info({ title: '✳ Fix the build' }))).toBe('Fix the build')
     expect(tabLabel(tab, info({ title: '⠂ Fix the build' }))).toBe('Fix the build')
     expect(tabLabel(tab, info({ cwd: '/w/hq/docs' }), '/w/hq')).toBe('docs')
-    expect(tabLabel(tab, info({ cwd: '/w/hq' }), '/w/hq')).toBe('zsh')
+    expect(tabLabel(tab, info({ cwd: '/w/hq', agent: null }), '/w/hq')).toBe('zsh')
   })
 })
 
@@ -249,4 +250,15 @@ describe('agent counts in words', () => {
     expect(agentsText(1)).toBe('1 helper')
     expect(agentsText(3)).toBe('3 helpers')
   })
+})
+
+test('a floor keeps its branch line only when it has something to tell', () => {
+  const git = (over: Partial<GitInfo>): GitInfo => ({ branch: 'main', upstream: 'origin/main', ahead: 0, behind: 0, gone: false, ...over })
+  expect(showsBranch(undefined, false)).toBe(false)
+  expect(showsBranch(git({}), false)).toBe(false)
+  expect(showsBranch(git({ branch: 'master' }), false)).toBe(false)
+  expect(showsBranch(git({ branch: 'fix/login' }), false)).toBe(true)
+  expect(showsBranch(git({ behind: 3 }), false)).toBe(true)
+  expect(showsBranch(git({ gone: true }), false)).toBe(true)
+  expect(showsBranch(git({}), true)).toBe(true)
 })

@@ -6457,8 +6457,6 @@
         <item quantity="other">%1$s days ago</item>
     </plurals>
     <string name="chat_approval_other_header">Not from this chat</string>
-    <string name="chat_reviewed_safe">I checked this, it\'s safe</string>
-    <string name="chat_reviewed_changed">The chat changed, check again.</string>
     <string name="secret_request_title">Secret request</string>
     <string name="secret_request_target">Target: %1$s -&gt; %2$s</string>
     <string name="secret_request_optional">optional</string>
@@ -7080,7 +7078,7 @@
     <string name="term_tests_guess">Terminals and helpers that look like browser tests (a guess from words)</string>
     <string name="term_lanes_about">Each lane is a browser run on this computer. It appears when its runner starts and stays a day after it ends. A trace is a folder on this computer.</string>
     <string name="term_shows_today">What this place shows today</string>
-    <string name="term_shows_today_about">No browser lane is running, so the list above (if any) comes from this computer’s terminals and helpers: a run is listed when its title or what started it names Playwright, Cypress, Selenium, Puppeteer, e2e or Ekyuma. It is a guess from words, not a test result.</string>
+    <string name="term_shows_today_about">No browser lane is running, so only this computer’s terminals and helpers are looked at: a run is listed when its title or what started it names Playwright, Cypress, Selenium, Puppeteer, e2e or Ekyuma. It is a guess from words, not a test result.</string>
     <string name="term_will_show">What it will show</string>
     <string name="term_will_show_about">One row per browser lane, with its engine, target, step and how it ended, and the terminal or helper that drives it. A lane shows here as soon as its runner starts one.</string>
     <string name="term_ask_run_tests">Ask HQ to run them</string>
@@ -7414,4 +7412,30 @@
     <string name="talk_phone_fail_speaker">The phone\'s speaker didn\'t open. Try again.</string>
     <string name="talk_no_going">A talk is going on already.</string>
     <string name="talk_no_old_hq">Your HQ is from before talks. Update it, then try again.</string>
+    <string name="request_from">From</string>
+    <string name="request_to">To</string>
+    <string name="request_cc">Cc</string>
+    <string name="request_bcc">Bcc</string>
+    <string name="request_subject">Subject</string>
+    <string name="request_no_subject">No subject</string>
+    <string name="request_no_recipient">Nobody is named</string>
+    <string name="request_reply_to">In reply to</string>
+    <string name="request_forwarding">Forwarding</string>
+    <string name="request_original">“%1$s” from %2$s</string>
+    <string name="request_original_unseen">An email HQ has not seen, so it cannot say which</string>
+    <string name="request_to_sender">Whoever wrote the email it replies to</string>
+    <string name="request_quotes_original">The earlier email is sent below these words.</string>
+    <string name="request_signature">Your mail signature is added.</string>
+    <string name="request_send_at">Sends later</string>
+    <string name="request_attached">Attached</string>
+    <string name="request_attached_unseen">HQ cannot open these. The mail service holds them.</string>
+    <string name="request_open_file">Open %1$s</string>
+    <string name="request_formatted">Shown as plain words. The email keeps its layout when it is sent.</string>
+    <string name="request_empty">No message</string>
+    <string name="request_why">%1$s’s reason. HQ has not checked it.</string>
+    <string name="request_read_all">Read it all</string>
+    <string name="request_show_less">Show less</string>
+    <string name="request_decline_why">Decline and say why</string>
+    <string name="request_decline_note">What should %1$s know\?</string>
+    <string name="request_decline_send">Send my no</string>
 </resources>

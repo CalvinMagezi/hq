@@ -735,7 +735,9 @@ fn ask_owner(
     }
     let shown = serde_json::to_string_pretty(&call.args).unwrap_or_default();
     let stored_chars = stored.map_or(0, |s| s.chars().count());
-    if shown.chars().count() + stored_chars > hq_tools::approval_note::card_limit(&call.tool) {
+    if shown.chars().count() + stored_chars
+        > hq_tools::request_view::card_limit(&call.tool, &call.args)
+    {
         return Err(Stop {
             outcome: "refused",
             is_error: true,

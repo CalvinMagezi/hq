@@ -281,33 +281,15 @@ from the owner's own MCP servers (`hq_host::isolation`, antigravity today) is no
 inherited mark, since nothing is narrowed; on a turn that read outside text itself it still goes to a
 card that says what it can reach, never to a silent refusal.
 
-### "I checked this, it is safe"
+### Nothing clears a stamp by hand
 
-`POST /api/chat/threads/{thread_id}/reviewed` (`crates/hq-web/src/chat_reviewed_api.rs`, behind the
-web token like every owner route) marks the tainted replies currently in the thread's view as
-reviewed, so the next turn starts clean. The body names the newest message the owner's screen showed,
-`{"through": "<message_id>"}`; only replies up to it are marked, so a reply that landed after the owner
-looked stays tainted, and a `through` that is no longer in the view answers 409 and marks nothing. The
-request must carry `X-HQ-Client` (any value; the web app sends `web`), like answering an inbox item
-(`origin.rs`), and a Private chat needs a live unlock, like every other chat route (`app_lock_gate.rs`).
-Lite serves none of it. It answers `{"reviewed": <count>}`. It adds a
-`taint_reviewed` marker beside the reply's original `taint` stamp (`hq_db::chat::mark_reviewed`); only
-`hq_agent::fold::view_taint` honours it, so topic summaries and the topic classifier still treat the
-reply as tainted. A reply written by a later turn is stamped by that turn and taints again.
-
-What it clears: tainted assistant replies in the raw tail up to `through`, and unstamped ones while the
-old thread-wide mark is what taints them. What it does not clear, on purpose: a reply holding text the
-screen does not show (an HTML comment, an invisible or direction-changing character,
-`hq_agent::fold::hides_text`), a question from someone other than the owner (an MCP caller) still raw in
-the tail, and a tainted fold block. In those the owner cannot have read what the model reads, or there
-is no reply of HQ's for them to have checked, so the button leaves the turn tainted and the count only
-says how many replies it marked. No tool, MCP path or agent code names the writer, the marker's key or
-the route (`crates/hq-web/tests/reviewed_stays_with_the_owner.rs`). With a web token set, a caller needs the token as a Bearer header, which no tool, helper or `bash`
-environment is given. On an instance with no web token the route is as open on loopback as every other
-owner route, the inbox answer included: a helper in the strict sandbox cannot reach HQ's ports
-(`hq_core::grants::PROTECTED_LOCAL_PORTS`), but one in the `open` profile can, and the egress check
-lets a loopback `curl` through (`egress.rs`, `LOOPBACK_HOSTS`). That gap is older than this route and
-is the reason a no-token instance is for a machine nobody else uses.
+The "I checked this, it is safe" button and its route (`POST /api/chat/threads/{id}/reviewed`) are
+gone. A reply an earlier build marked (`taint_reviewed` beside its `taint` stamp) still counts as
+clean in `hq_agent::fold::view_taint` and `hq_tools::find`; topic summaries and the classifier still
+treat it as tainted. Nothing writes the marker now
+(`crates/hq-web/tests/reviewed_mark_is_never_written.rs`). Because a turn that only inherited the mark
+stamps its reply too, a chat that keeps going stays marked for as long as each new reply carries it
+(`docs/techdebt/chat-stays-marked-after-outside-text.md`).
 
 ### The topic index
 
