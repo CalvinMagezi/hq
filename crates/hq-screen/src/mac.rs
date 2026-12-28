@@ -17,8 +17,8 @@ use objc2_core_graphics::{
     CGPreflightScreenCaptureAccess, CGRectMakeWithDictionaryRepresentation,
     CGRequestPostEventAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
     CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo, CGWindowListOption,
-    kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerName,
-    kCGWindowOwnerPID,
+    kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowNumber,
+    kCGWindowOwnerName, kCGWindowOwnerPID,
 };
 
 use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax, private};
@@ -122,15 +122,54 @@ fn bounds(id: CGDirectDisplayID, index: usize, main: CGDirectDisplayID) -> Displ
     }
 }
 
+/// One JPEG from `screencapture`, of what `what` says.
+fn screencapture(what: &[&str]) -> Result<Vec<u8>, Fail> {
+    // Private to this user, and gone when this returns.
+    let dir = tempfile::tempdir().map_err(|e| no_picture(e.to_string()))?;
+    let file = dir.path().join("screen.jpg");
+    let mut child = Command::new("/usr/sbin/screencapture")
+        .args(["-x", "-t", "jpg"])
+        .args(what)
+        .arg(&file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| no_picture(e.to_string()))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| no_picture(e.to_string()))? {
+            Some(status) if status.success() => break,
+            Some(status) => return Err(no_picture(format!("screencapture ended with {status}"))),
+            None if started.elapsed() > CAPTURE_LIMIT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(no_picture("it took too long".into()));
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    std::fs::read(&file).map_err(|e| no_picture(e.to_string()))
+}
+
+fn no_picture(why: String) -> Fail {
+    (
+        "capture_failed",
+        format!("could not take the picture: {why}"),
+    )
+}
+
 /// One entry of the system's window list. Bounds are in the same points as the displays.
 fn window(entry: &CFDictionary<CFString, CFType>) -> Option<private::Window> {
     // SAFETY: these are constant strings of CoreGraphics, set before the process starts.
-    let (owner, bounds, layer, alpha) = unsafe {
+    let (owner, bounds, layer, alpha, id, pid) = unsafe {
         (
             kCGWindowOwnerName,
             kCGWindowBounds,
             kCGWindowLayer,
             kCGWindowAlpha,
+            kCGWindowNumber,
+            kCGWindowOwnerPID,
         )
     };
     let number = |key: &CFString| {
@@ -148,6 +187,7 @@ fn window(entry: &CFDictionary<CFString, CFType>) -> Option<private::Window> {
     if !read {
         return None;
     }
+    let solid = number(layer) == Some(0.0) && number(alpha).is_some_and(|a| a >= 0.99);
     Some(private::Window {
         app: entry
             .get(owner)
@@ -157,8 +197,13 @@ fn window(entry: &CFDictionary<CFString, CFType>) -> Option<private::Window> {
         y: rect.origin.y.floor() as i32,
         width: rect.size.width.ceil().max(0.0) as u32,
         height: rect.size.height.ceil().max(0.0) as u32,
-        solid: number(layer) == Some(0.0) && number(alpha).is_some_and(|a| a >= 0.99),
+        solid,
         focused: false,
+        // The Dock and the menu bar list windows far bigger than what they draw, so only
+        // ordinary windows count. A picture of one app is taken window by window anyway.
+        covers: solid,
+        id: number(id).map_or(0, |n| n as u64),
+        pid: number(pid).map_or(0, |n| n as u32),
     })
 }
 
@@ -390,37 +435,56 @@ impl Screen for Mac {
                     .into(),
             ));
         }
-        let broke = |e: String| ("capture_failed", format!("could not take the picture: {e}"));
-        // Private to this user, and gone when this returns.
-        let dir = tempfile::tempdir().map_err(|e| broke(e.to_string()))?;
-        let file = dir.path().join("screen.jpg");
         let area = format!(
             "{},{},{},{}",
             display.x, display.y, display.width, display.height
         );
-        let mut child = Command::new("/usr/sbin/screencapture")
-            .args(["-x", "-C", "-t", "jpg", "-R", &area])
-            .arg(&file)
+        let jpeg = screencapture(&["-C", "-R", &area])?;
+        crate::picture::read_capture(&jpeg).map_err(|e| no_picture(e.to_string()))
+    }
+
+    fn capture_window(&mut self, window: &private::Window) -> Option<Result<RgbImage, Fail>> {
+        // `-o` leaves out the shadow, so the picture is exactly the window's size.
+        // Not through the kept last picture: that one is for the screen itself.
+        Some(
+            screencapture(&["-o", "-l", &window.id.to_string()]).and_then(|jpeg| {
+                image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+                    .map(|picture| picture.into_rgb8())
+                    .map_err(|e| no_picture(e.to_string()))
+            }),
+        )
+    }
+
+    fn bring(&mut self, app: &str, window: Option<&private::Window>) -> Result<(), Fail> {
+        if let Some(window) = window {
+            return match mac_ax::bring(window.pid) {
+                true => Ok(()),
+                false => Err(failed("bring that app to the front")),
+            };
+        }
+        // The name is checked before it gets here (`only.rs`): it cannot be a path or a flag.
+        let opened = Command::new("/usr/bin/open")
+            .args(["-a", app])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| broke(e.to_string()))?;
-        let started = Instant::now();
-        loop {
-            match child.try_wait().map_err(|e| broke(e.to_string()))? {
-                Some(status) if status.success() => break,
-                Some(status) => return Err(broke(format!("screencapture ended with {status}"))),
-                None if started.elapsed() > CAPTURE_LIMIT => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(broke("it took too long".into()));
-                }
-                None => std::thread::sleep(Duration::from_millis(10)),
-            }
+            .status()
+            .is_ok_and(|s| s.success());
+        match opened {
+            true => Ok(()),
+            false => Err(failed("open that app")),
         }
-        let bytes = std::fs::read(&file).map_err(|e| broke(e.to_string()))?;
-        crate::picture::read_capture(&bytes).map_err(|e| broke(e.to_string()))
+    }
+
+    fn app_elements(&mut self, pid: u32) -> Option<Result<Vec<Element>, Fail>> {
+        if !CGPreflightPostEventAccess() {
+            return Some(Err(no_accessibility_to_read()));
+        }
+        Some(mac_ax::read_app(pid).map(|found| {
+            let (elements, handles) = found.into_iter().unzip();
+            self.handles = handles;
+            elements
+        }))
     }
 
     fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {

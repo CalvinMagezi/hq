@@ -23,6 +23,11 @@ caller without that card, or from a process where `driving()` cannot hold the ow
 - A call not marked `owner` stops when the pointer is not where HQ left it (`takeover.rs`). Only the web routes mark it.
 - `ocr.rs`, `tesseract.rs`: where a screen cannot list names (X11), `run.rs` reads them off its picture with `tesseract` on that computer,
   after the password windows are blacked out. Those are words, not controls: pressed by clicking, never filled.
+- `only.rs`: control limited to one app (`screen.app_look`, `screen.app_ui`, `screen.app_act`, with `app`). The picture
+  is that app's front window with its menus and dialogs, everything else black; places are fractions of it. On a Mac each
+  window is pictured by itself (`Screen::capture_window`), elsewhere the rest is blacked out. Whatever a new platform or
+  method adds must not let another app's pixels or names into these answers. Methods of their own, so an old host refuses.
+  Test: `xvfb-run -a -s -noreset cargo test -p hq-screen one_app_on -- --ignored` (xterm and tesseract).
 - `private.rs`: password and authenticator apps' windows are blacked out of pictures and closed to input for any call not
   marked `owner`. A desktop platform lists its windows front to back in `Screen::windows`.
 - Phones have their own methods (`screen.phone_look`, `screen.phone_ui`, `screen.phone_act`), so a host too old to know

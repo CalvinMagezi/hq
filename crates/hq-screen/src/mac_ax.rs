@@ -13,6 +13,7 @@ use objc2_core_foundation::{
     CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize,
 };
 
+use crate::Fail;
 use crate::elements::{self, Element, Tree};
 
 /// How long one app gets to answer one question.
@@ -242,12 +243,7 @@ pub(crate) fn read(window_owner: Option<i32>) -> Result<Read, Unread> {
     let manual = CFString::from_str("AXManualAccessibility");
     // SAFETY: a CFBoolean is a valid value; an app without the attribute just says no.
     unsafe { app.set_attribute_value(&manual, CFBoolean::new(true)) };
-    let started = Instant::now();
-    let (mut elements, unbuilt) = walk(&app);
-    if unbuilt && started.elapsed() < BUILT_BY {
-        std::thread::sleep(BUILD_WAIT);
-        elements = walk(&app).0;
-    }
+    let elements = built(&app, true);
     let name = text(&app, "AXTitle");
     Ok(Read {
         elements,
@@ -255,12 +251,68 @@ pub(crate) fn read(window_owner: Option<i32>) -> Result<Read, Unread> {
     })
 }
 
-fn walk(app: &AXUIElement) -> (Vec<(Element, Handle)>, bool) {
-    let mut roots: Vec<Handle> = element(app, "AXFocusedWindow").into_iter().collect();
-    if roots.is_empty() {
-        roots = elements_of(app, "AXWindows");
+/// That process's own window, for a read limited to one app. Not the menu bar: the Apple menu in
+/// it lists other apps and documents.
+pub(crate) fn read_app(pid: u32) -> Result<Vec<(Element, Handle)>, Fail> {
+    let app = app_of(pid).ok_or((
+        "screen_failed",
+        "macOS did not say what is in that app: look at the picture instead".to_string(),
+    ))?;
+    let manual = CFString::from_str("AXManualAccessibility");
+    // SAFETY: a CFBoolean is a valid value; an app without the attribute just says no.
+    unsafe { app.set_attribute_value(&manual, CFBoolean::new(true)) };
+    Ok(built(&app, false))
+}
+
+/// Brings that process's app to the front, its main window with it.
+pub(crate) fn bring(pid: u32) -> bool {
+    let Some(app) = app_of(pid) else {
+        return false;
+    };
+    let front = CFString::from_str("AXFrontmost");
+    // SAFETY: a CFBoolean is a valid value for this attribute.
+    let done = unsafe { app.set_attribute_value(&front, CFBoolean::new(true)) };
+    if let Some(window) = windows_of(&app).first() {
+        let raise = CFString::from_str("AXRaise");
+        // SAFETY: a window without the action answers with an error.
+        unsafe { window.perform_action(&raise) };
     }
-    roots.extend(element(app, "AXMenuBar"));
+    done == AXError::Success
+}
+
+fn app_of(pid: u32) -> Option<Handle> {
+    let pid = i32::try_from(pid).ok().filter(|p| *p > 0)?;
+    // SAFETY: takes a process number and answers with an element, also for one that has gone.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    unsafe { app.set_messaging_timeout(ANSWER_SECS) };
+    Some(app)
+}
+
+/// Its focused window, or all of them when none is.
+fn windows_of(app: &AXUIElement) -> Vec<Handle> {
+    let focused: Vec<Handle> = element(app, "AXFocusedWindow").into_iter().collect();
+    match focused.is_empty() {
+        true => elements_of(app, "AXWindows"),
+        false => focused,
+    }
+}
+
+/// What the app shows, asked once more where a web page in it had not been built yet.
+fn built(app: &AXUIElement, menu: bool) -> Vec<(Element, Handle)> {
+    let started = Instant::now();
+    let (elements, unbuilt) = walk(app, menu);
+    if unbuilt && started.elapsed() < BUILT_BY {
+        std::thread::sleep(BUILD_WAIT);
+        return walk(app, menu).0;
+    }
+    elements
+}
+
+fn walk(app: &AXUIElement, menu: bool) -> (Vec<(Element, Handle)>, bool) {
+    let mut roots = windows_of(app);
+    if menu {
+        roots.extend(element(app, "AXMenuBar"));
+    }
     let mut walk = Walk {
         started: Instant::now(),
         seen: 0,

@@ -223,3 +223,39 @@ async fn setting_a_level_takes_back_the_cards_it_settles() {
     assert!(!waits(&act) && waits(&other));
     assert!(shut_out(&text));
 }
+
+/// "For an hour" says when it ends and what is left then, and only an app's own line is shown.
+#[tokio::test]
+async fn a_level_can_be_given_with_an_end() {
+    let _turn = TURN.lock().await;
+    let r = rig();
+    let app = connected(&r, "grant-lv-10", "Quartet", "agent");
+    let (status, text) = call(&r.app, "POST", "/api/lockbox/items", key("lv-t", json!([]))).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let lines = |text: &str| {
+        let shown: Value = serde_json::from_str(text).unwrap();
+        let all = shown["permissions"].as_array().unwrap();
+        let ours = all
+            .iter()
+            .filter(|p| p["item"] == "lv-t" && p["who"] == app);
+        ours.cloned().collect::<Vec<_>>()
+    };
+
+    let off = json!({"who": app, "access": "off", "item": "lv-t", "for_secs": 3600});
+    let long = json!({"who": app, "access": "read", "item": "lv-t", "for_secs": 3_000_000});
+    for refused in [off, long] {
+        let (status, text) = set(&r, refused).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
+    }
+    set(&r, json!({"who": app, "access": "read", "item": "lv-t"})).await;
+    let act = json!({"who": app, "access": "act", "item": "lv-t", "for_secs": 3600});
+    let (status, text) = set(&r, act).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let now = lines(&text);
+    assert_eq!(now.len(), 1, "{text}");
+    assert_eq!(
+        (now[0]["access"].as_str(), now[0]["then"].as_str()),
+        (Some("act"), Some("read"))
+    );
+    assert!(now[0]["until"].as_i64().unwrap() > now[0]["at"].as_i64().unwrap() + 3_500);
+}

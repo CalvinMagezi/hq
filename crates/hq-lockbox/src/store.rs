@@ -506,11 +506,16 @@ impl Lockbox {
         Ok(grants)
     }
 
-    /// The owner lets `who` use an item. A new permission takes the place of the old one.
+    /// The owner lets `who` use an item. A new permission takes the place of the old one. One that
+    /// ends at `until` lies over a lasting one that goes less far, which holds again afterwards. A
+    /// lasting one that goes as far or further is dropped, so nothing keeps the level past its end.
     pub fn allow(&self, who: Who, item: &str, access: Access, until: Option<i64>) -> Result<()> {
         let _lock = self.lock()?;
         self.meta(item)?;
         let who = who.kept();
+        if access == Access::Off && until.is_some() {
+            return Err(LockboxError::Invalid("shutting out has no end time".into()));
+        }
         let grant = Grant {
             who: who.clone(),
             item: item.into(),
@@ -518,15 +523,27 @@ impl Lockbox {
             at: self.now(),
             until,
         };
+        let now = grant.at;
         self.edit_grants(&self.key()?, |g| {
-            g.retain(|g| !(g.who == grant.who && g.item == grant.item));
-            g.push(grant);
+            let same = |o: &Grant| o.who == grant.who && o.item == grant.item;
+            match grant.until {
+                // First in the list, since the first line that still holds is the one that counts.
+                Some(_) => {
+                    g.retain(|o| !same(o) || (o.until.is_none() && o.access < grant.access));
+                    g.insert(0, grant);
+                }
+                None => {
+                    g.retain(|o| !same(o));
+                    g.push(grant);
+                }
+            }
         })?;
         let said = match access {
             Access::Off => "shut out by the owner",
             _ => "allowed by the owner",
         };
-        self.note(&who, item, said, true)
+        let how_long = until.map_or(String::new(), |u| format!(" for {}", span(u - now)));
+        self.note(&who, item, &format!("{said}{how_long}"), true)
     }
 
     /// The owner takes it back. Returns whether there was one.
@@ -630,6 +647,17 @@ impl Lockbox {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+}
+
+/// A length of time as the record says it, rounded up.
+fn span(secs: i64) -> String {
+    let minutes = (secs.max(0) + 59) / 60;
+    match minutes {
+        ..60 => format!("{minutes} minutes"),
+        60 => "1 hour".into(),
+        61..2_880 => format!("{} hours", (minutes + 59) / 60),
+        _ => format!("{} days", (minutes + 1_439) / 1_440),
     }
 }
 

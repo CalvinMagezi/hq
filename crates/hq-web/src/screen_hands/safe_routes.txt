@@ -166,6 +166,7 @@ post /api/verification/sweeps/{id}/undo
 post /api/walk-away/stop
 post /api/watches/{id}/fired
 post /api/watches/{id}/stop
+post /api/watching/{source}/{id}/stop
 post /api/workbench/hosts/{host}/dirs
 post /api/workbench/lockdown
 post /api/ws-ticket

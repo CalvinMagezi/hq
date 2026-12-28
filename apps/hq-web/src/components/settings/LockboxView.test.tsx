@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type GooglePlace, type Lockbox, type LockboxCaller } from '~/lib/lockboxApi'
-import { chosenFrom, companyOf, finishedSince, levelOf, levelsFor, whoKey } from '~/lib/lockboxLevels'
+import { afterEnd, chosenFrom, companyOf, finishedSince, levelOf, levelsFor, secondsFor, whoKey } from '~/lib/lockboxLevels'
 import { GoogleFound } from './ConnectGoogle'
 import { LockboxSignIn } from './LockboxSignIn'
 import { LockboxView, type LockboxSheet, type LockboxTab } from './LockboxView'
@@ -165,6 +165,18 @@ describe('levels', () => {
     expect(chosenFrom(all, { [whoKey(claude.who)]: 'act' }, false)[0]).toEqual({ who: claude.who, access: 'act' })
     expect(chosenFrom(all, {}, true)).toEqual([{ who: chatgpt.who, access: 'off' }])
     expect(levelsFor(helpers, true)).toEqual(['off', 'read'])
+  })
+
+  test('a level with an end says what is left after it, and today ends at midnight', () => {
+    const lasting = box({ permissions: [{ who: claude.who, item: 'notes', access: 'read' }] })
+    expect(afterEnd(lasting, claude, 'notes', 'act', 0)).toBe('read')
+    expect(afterEnd(lasting, claude, 'notes', 'read', 0)).toBe('unset')
+    const ending = box({ permissions: [{ who: claude.who, item: 'notes', access: 'act', until: 100, then: 'off' }] })
+    expect(afterEnd(ending, claude, 'notes', 'read', 0)).toBe('off')
+    expect(secondsFor('always', 0)).toBeUndefined()
+    expect(secondsFor('hour', 0)).toBe(3600)
+    expect(secondsFor('today', Date.UTC(2026, 0, 1, 23, 0, 0), 'UTC')).toBe(3600)
+    expect(secondsFor('today', Date.UTC(2026, 0, 1, 23, 59, 59), 'UTC')).toBe(60)
   })
 
   test('one the owner stopped starts off on the next tool or key', () => {

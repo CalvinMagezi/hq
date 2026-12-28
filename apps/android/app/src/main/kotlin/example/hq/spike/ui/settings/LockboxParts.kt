@@ -101,9 +101,9 @@ internal fun lookOf(level: LockboxAccess?): LevelLook = when (level) {
 
 /** One agent's level for one tool, and the way to change it. */
 @Composable
-internal fun LevelChip(level: LockboxAccess?, who: String, tool: String, enabled: Boolean, onPress: () -> Unit) {
+internal fun LevelChip(level: LockboxAccess?, who: String, tool: String, enabled: Boolean, until: String? = null, onPress: () -> Unit) {
     val look = lookOf(level)
-    val word = stringResource(look.word)
+    val word = if (until == null) stringResource(look.word) else stringResource(R.string.lockbox_level_until, stringResource(look.word), until)
     val said = stringResource(R.string.lockbox_level_change_one, who, tool, word)
     val color = look.color()
     Row(
