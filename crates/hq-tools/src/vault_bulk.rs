@@ -42,6 +42,7 @@ enum Action {
     Tag,
     Frontmatter,
     Authors,
+    Annotate,
 }
 
 impl Action {
@@ -53,8 +54,9 @@ impl Action {
             "tag" => Ok(Self::Tag),
             "frontmatter" => Ok(Self::Frontmatter),
             "authors" => Ok(Self::Authors),
+            "annotate" => Ok(Self::Annotate),
             other => bail!(
-                "unknown action '{other}', expected trash, move, archive, restore, tag, frontmatter or authors"
+                "unknown action '{other}', expected trash, move, archive, restore, tag, frontmatter, authors or annotate"
             ),
         }
     }
@@ -67,6 +69,7 @@ impl Action {
             Self::Tag => "tag",
             Self::Frontmatter => "frontmatter",
             Self::Authors => "authors",
+            Self::Annotate => "annotate",
         }
     }
 }
@@ -93,6 +96,9 @@ struct Item {
     /// Where a move puts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     to: Option<String>,
+    /// What `annotate` adds to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    add: Option<annotate::Addition>,
 }
 
 /// What was done to one note, enough to take it back.
@@ -216,7 +222,7 @@ fn change_of(action: Action, args: &Value) -> Result<Change> {
                 bail!("pins go through vault_pin, one note at a time");
             }
         }
-        Action::Trash | Action::Restore | Action::Authors => {}
+        Action::Trash | Action::Restore | Action::Authors | Action::Annotate => {}
     }
     Ok(change)
 }
@@ -388,13 +394,14 @@ fn build_items(
                     }
                 }
             }
-            // `preview_authors` makes its own list.
-            Action::Restore | Action::Authors => {}
+            // `preview_authors` and `preview_annotate` make their own lists.
+            Action::Restore | Action::Authors | Action::Annotate => {}
         }
         items.push(Item {
             hash: note_hash(root, &path),
             path,
             to,
+            add: None,
         });
     }
     // Every note of a move goes to one folder, so asking about one tells whether the folder may
@@ -444,9 +451,11 @@ fn plan_hash(action: Action, actor: &str, change: &str, items: &[Item]) -> Strin
     hex[..HASH_CHARS].to_string()
 }
 
-/// Whether this call waits for the owner: changing who notes are recorded as written by.
+/// Whether this call waits for the owner: changing who notes are recorded as written by, or adding
+/// drafted lines to many notes.
 pub fn asks_owner(args: &Value) -> bool {
-    arg_str(args, "step").trim() == "apply" && arg_str(args, "action").trim() == "authors"
+    arg_str(args, "step").trim() == "apply"
+        && matches!(arg_str(args, "action").trim(), "authors" | "annotate")
 }
 
 pub struct VaultBulkTool {
@@ -490,6 +499,9 @@ impl VaultBulkTool {
         let action = Action::parse(arg_str(args, "action").trim())?;
         if action == Action::Authors {
             return self.preview_authors(args, actor);
+        }
+        if action == Action::Annotate {
+            return self.preview_annotate(args, actor);
         }
         let change = change_of(action, args)?;
         let fence = Fence::of(args);
@@ -652,6 +664,11 @@ impl VaultBulkTool {
             }
             Action::Restore => done.now = self.restore(&item.path)?,
             Action::Authors => done.before = Some(self.give_back(&item.path)?.to_string()),
+            Action::Annotate => {
+                let add = item.add.clone().unwrap_or_default();
+                done.before = Some(self.annotate_note(&item.path, &item.hash, &add, args)?);
+                done.after = note_hash(self.vault.vault_path(), &item.path);
+            }
             Action::Tag | Action::Frontmatter => {
                 done.before = Some(self.edit_note(&item.path, &item.hash, action, change, args)?);
                 // Nothing else in the batch touches this note, so its hash is final: a batch cut
@@ -760,8 +777,8 @@ impl VaultBulkTool {
                 asked.trim()
             );
         }
-        if action == Action::Authors && asked.trim() != "authors" {
-            bail!("pass action=authors, so the owner is asked first");
+        if matches!(action, Action::Authors | Action::Annotate) && asked.trim() != plan.action {
+            bail!("pass action={}, so the owner is asked first", plan.action);
         }
         let change: Change = serde_json::from_str(&plan.change)?;
         let items: Vec<Item> = serde_json::from_str(&plan.items)?;
@@ -831,7 +848,7 @@ impl VaultBulkTool {
                 let before = one.before.as_deref().unwrap_or_default();
                 self.take_back(&one.path, &one.after, before)?;
             }
-            Action::Tag | Action::Frontmatter => {
+            Action::Tag | Action::Frontmatter | Action::Annotate => {
                 let before = one
                     .before
                     .as_deref()
@@ -920,15 +937,18 @@ impl HqTool for VaultBulkTool {
          action. A note changed since the preview is skipped and reported; the rest run. step=undo \
          takes the whole batch back, for 30 days. Trashed notes stay in the trash, never deleted. \
          action=authors gives notes back the writer the old auto-tagger lost, where a kept version \
-         proves it; no text changes."
+         proves it; no text changes. action=annotate adds a summary, answers and a status line a note \
+         lacks, from ```yaml lists of {path, summary, answers, status} in the from= notes; with no \
+         from it names the notes to draft for."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
                 "step": { "type": "string", "enum": ["preview", "apply", "undo"] },
-                "action": { "type": "string", "enum": ["trash", "move", "archive", "restore", "tag", "frontmatter", "authors"], "description": "preview: what to do; apply: repeat it" },
+                "action": { "type": "string", "enum": ["trash", "move", "archive", "restore", "tag", "frontmatter", "authors", "annotate"], "description": "preview: what to do; apply: repeat it" },
                 "paths": { "type": "array", "items": { "type": "string" }, "description": "Note paths (restore: trash paths). Or use folder/tag instead" },
+                "from": { "type": "array", "items": { "type": "string" }, "description": "annotate: the draft notes" },
                 "folder": { "type": "string" },
                 "tag": { "type": "string", "description": "Notes carrying this tag" },
                 "quiet_days": { "type": "integer", "description": "With folder or tag: only notes unchanged this many days" },
@@ -983,6 +1003,7 @@ pub fn create_vault_bulk_tools(
         .collect()
 }
 
+mod annotate;
 mod authors;
 
 #[cfg(test)]

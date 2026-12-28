@@ -1,0 +1,1 @@
+**Summaries, answers and status lines for many notes at once.** `vault_bulk` with `action=annotate` reads drafts from notes you can check first, adds only what a note does not have, leaves every other byte alone, waits for your yes and can be undone.

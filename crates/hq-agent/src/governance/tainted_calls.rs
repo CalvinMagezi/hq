@@ -43,7 +43,9 @@ fn driver_send_allowed(tool: &str, taint: &TaintTracker) -> bool {
 /// device tool of that risk class always asks.
 pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     if tool == "vault_bulk" && hq_tools::vault_bulk::asks_owner(args) {
-        return Some("would change who your notes are recorded as written by".into());
+        return Some(
+            "would change many of your notes, or who they are recorded as written by".into(),
+        );
     }
     // Installing software and opening sign-ins is never silent, in any mode but bypass: one yes
     // covers the whole batch, but it is always the owner's.
