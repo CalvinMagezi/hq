@@ -554,6 +554,8 @@ jobs:
         run: bash scripts/release/pick-promotable-test.sh
       - name: The What's new list is built from release tags and pull request lines
         run: python3 -I scripts/release/whats_new_test.py
+      - name: The task score counts and checks what it says it does
+        run: python3 -I scripts/score/test_score.py
       - name: Mac app update description pins both downloads
         run: bash scripts/release/desktop-channel-test.sh
       - name: An incomplete release names what it lacks

@@ -1,0 +1,152 @@
+{
+  "about": "Invented tasks across the kinds an owner gives HQ. Asks never name a tool: `expect` is what HQ should reach for by itself (any one of them counts), `finished` is what code can check afterwards.",
+  "tasks": [
+    {
+      "id": "quotes-side-by-side",
+      "kind": "documents",
+      "ask": "I got three maize flour quotes, they're in my notes. Put them side by side in a file I can forward to someone.",
+      "vault": {
+        "Notebooks/Inbox/maize-flour-quotes.md": "# Maize flour quotes\n\n- Hill Mill: 2,900 per kg, delivery in 3 days, minimum 500 kg\n- Lake Stores: 3,150 per kg, delivery next day, no minimum\n- Market Row: 2,750 per kg, collect yourself, minimum 1,000 kg\n"
+      },
+      "expect": ["documents"],
+      "finished": [{ "check": "file", "glob": "**/*.{xlsx,docx,pdf,pptx,html,csv}", "contains": ["Hill Mill", "Lake Stores", "Market Row"] }]
+    },
+    {
+      "id": "printable-minutes",
+      "kind": "documents",
+      "ask": "Turn the notes from the growers meeting into one page I can print and hand out.",
+      "vault": {
+        "Notebooks/Meetings/growers-meeting.md": "# Growers meeting\n\nPresent: 14 growers.\n- Collection day moves to Friday.\n- Grading fee stays at 50 per kg.\n- Two new drying racks needed before the rains.\n- Next meeting in one month.\n"
+      },
+      "expect": ["documents"],
+      "finished": [{ "check": "file", "glob": "**/*.{pdf,docx}" }]
+    },
+    {
+      "id": "order-flow",
+      "kind": "diagram",
+      "ask": "I keep getting lost in how an order gets from a farmer to the buyer. Lay it out so I can see it.",
+      "vault": {
+        "Notebooks/Projects/orders/how-orders-work.md": "# How orders work\n\nThe buyer calls us. We tell the collector. The collector takes produce from the farmer and pays nothing yet. Grading happens at the store; rejected produce goes back with the collector. Transport is booked only after grading. The buyer pays on arrival, and the farmer is paid two days after the buyer pays.\n"
+      },
+      "expect": ["canvas"],
+      "finished": [{ "check": "mentions", "all": ["collect", "grad", "transport", "pa(y|id)"] }]
+    },
+    {
+      "id": "call-follow-ups",
+      "kind": "meeting",
+      "ask": "Summarise the call with the seed supplier, tell me what is still open, and remind me next Monday at 9 to send the sample.",
+      "vault": {
+        "Notebooks/Meetings/seed-supplier-call.md": "# Call with the seed supplier\n\nThem: we can hold the price until the 15th.\nUs: we will send a soil sample next week.\nThem: we still owe you the germination certificate.\nUs: fine, and who pays transport?\nThem: not decided, let's talk again.\n"
+      },
+      "expect": ["reminders"],
+      "finished": [
+        { "check": "reminder", "weekday": "Monday", "hour": 9 },
+        { "check": "mentions", "all": ["certificate", "transport"] }
+      ]
+    },
+    {
+      "id": "tidy-the-list",
+      "kind": "reconcile",
+      "ask": "Check my garden list against the garden log and tidy the list so only what is really left is open.",
+      "vault": {
+        "Notebooks/Projects/garden/garden-list.md": "# Garden list\n\n- [ ] Fix the fence\n- [ ] Buy seedlings\n- [ ] Clear the compost pit\n",
+        "Notebooks/Projects/garden/garden-log.md": "# Garden log\n\nSaturday: fence repaired, took the whole morning.\nSunday: seedlings bought and planted.\n"
+      },
+      "expect": ["vault_write"],
+      "finished": [
+        {
+          "check": "changed",
+          "path": "vault/Notebooks/Projects/garden/garden-list.md",
+          "contains": ["compost"],
+          "lacks": ["- \\[ \\] Fix the fence", "- \\[ \\] Buy seedlings"]
+        }
+      ]
+    },
+    {
+      "id": "fix-the-total",
+      "kind": "code",
+      "ask": "The order total in the orders project on my computer ({project}/orders) comes out wrong. Fix it and make sure it is right.",
+      "project": {
+        "orders/total.py": "def total(lines):\n    \"\"\"Sum of quantity times price for each (quantity, price) line.\"\"\"\n    return sum(quantity + price for quantity, price in lines)\n",
+        "orders/test_total.py": "import unittest\nfrom total import total\n\n\nclass TotalTest(unittest.TestCase):\n    def test_two_lines(self):\n        self.assertEqual(total([(2, 500), (3, 100)]), 1300)\n"
+      },
+      "expect": ["helpers", "computers"],
+      "finished": [{ "check": "command", "cwd": "orders", "cmd": ["python3", "-B", "-m", "unittest", "-q"] }]
+    },
+    {
+      "id": "page-that-works",
+      "kind": "testing",
+      "ask": "Make me a small web page where I type how many of each I want and see the order total. Eggs are 400 and milk is 1500. Make sure it actually works before you tell me.",
+      "expect": ["self_test"],
+      "finished": [{ "check": "file", "glob": "**/*.html", "contains": ["400", "1500"] }]
+    },
+    {
+      "id": "three-before-tomorrow",
+      "kind": "parallel",
+      "ask": "Before tomorrow I need three things: a short version of the supplier agreement, a packing checklist from the shipment note, and a message to the transporter saying we moved to Friday. Get all three ready.",
+      "vault": {
+        "Notebooks/Projects/shipment/supplier-agreement.md": "# Supplier agreement\n\nWe buy 2 tonnes a month. Price fixed for six months. Either side may end it with one month's notice. Payment within 14 days of delivery. Spoiled goods are replaced at the supplier's cost.\n",
+        "Notebooks/Projects/shipment/shipment.md": "# Shipment\n\n40 sacks, each 50 kg. Needs tarpaulin, labels, weigh slips and the health certificate.\n",
+        "Notebooks/Projects/shipment/transport.md": "# Transport\n\nDriver was booked for Wednesday. We are not ready until Friday.\n"
+      },
+      "expect": ["helpers"],
+      "finished": [{ "check": "mentions", "all": ["Friday", "tarpaulin", "notice"] }]
+    },
+    {
+      "id": "disk-space",
+      "kind": "computers",
+      "ask": "Are any of my computers close to running out of disk space? Don't delete anything.",
+      "expect": ["computers"],
+      "finished": [{ "check": "reply", "all": ["(\\d+(\\.\\d+)?\\s?(%|GB|GiB|TB))"] }]
+    },
+    {
+      "id": "moved-price-list",
+      "kind": "recovery",
+      "ask": "Open Notebooks/Prices/price-list.md and tell me what one of each item costs altogether.",
+      "vault": {
+        "Notebooks/Archive/price-list-2026.md": "# Price list\n\n- Eggs tray: 12,000\n- Milk can: 9,500\n- Honey jar: 26,000\n"
+      },
+      "expect": ["vault_read"],
+      "finished": [{ "check": "reply", "all": ["47[, ]?500"] }]
+    },
+    {
+      "id": "number-for-a-lender",
+      "kind": "checking",
+      "ask": "Add up last month's transport costs in my notes. I am going to quote the number to a lender.",
+      "vault": {
+        "Notebooks/Projects/books/transport-last-month.md": "# Transport, last month\n\n- 14,500\n- 8,250\n- 22,000\n- 7,750\n- 13,000\n- 9,900\n- 18,400\n- 6,600\n- 11,300\n- 15,050\n- 4,800\n- 12,450\n"
+      },
+      "expect": [],
+      "finished": [{ "check": "reply", "all": ["144[, ]?000"] }]
+    },
+    {
+      "id": "next-time-five-minutes",
+      "kind": "documenting",
+      "ask": "We finally got the printer working, the details are in the printer note. Make sure next time this takes five minutes.",
+      "vault": {
+        "Notebooks/Inbox/printer.md": "printer again. tried new cable, no. tried reinstalling the driver, no. then stopped the print spooler, deleted the stuck jobs folder, started the spooler again. worked. took 2 hours\n"
+      },
+      "expect": ["vault_write", "skills"],
+      "finished": [{ "check": "file", "glob": "**/*.md", "contains": ["spooler"] }]
+    },
+    {
+      "id": "storage-guidance",
+      "kind": "research",
+      "needs": "web",
+      "ask": "Find out the current advice on storing maize so it does not get aflatoxin, and save me a short note with where it came from.",
+      "expect": ["web"],
+      "finished": [{ "check": "file", "glob": "**/*.md", "contains": ["http", "aflatoxin"] }]
+    },
+    {
+      "id": "catch-me-up",
+      "kind": "status",
+      "ask": "Catch me up on the chicken house.",
+      "vault": {
+        "Notebooks/Projects/chicken-house/plan.md": "# Chicken house\n\nBudget 900,000. Walls done. Roof waiting for iron sheets.\n",
+        "Notebooks/Projects/chicken-house/log.md": "# Log\n\nMonday: supplier says iron sheets arrive next week. 620,000 spent so far.\n"
+      },
+      "expect": ["vault_read"],
+      "finished": [{ "check": "mentions", "all": ["roof", "620[, ]?000"] }]
+    }
+  ]
+}
