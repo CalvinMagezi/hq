@@ -46,6 +46,7 @@ pub mod handoff;
 pub mod helper_guide;
 mod lane_walk;
 mod launch;
+mod launch_notes;
 mod lead_brief;
 pub mod merge;
 pub mod metered;

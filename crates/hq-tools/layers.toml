@@ -71,6 +71,7 @@ session_policy = 1
 skill_bundle = 1
 skill_model = 1
 slash_commands = 1
+solution_notes = 1
 spill = 1
 subagent_runs = 1
 system_info = 1

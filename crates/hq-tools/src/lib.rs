@@ -129,6 +129,7 @@ pub mod skills;
 pub mod skip_permissions;
 pub mod skip_rules;
 pub mod slash_commands;
+pub mod solution_notes;
 pub mod spawned_marker;
 pub mod spill;
 pub mod system_info;
