@@ -47,6 +47,8 @@ internal val STEP_STRINGS: Map<String, StepRes> = mapOf(
     "helpers_many" to StepRes(R.string.step_helpers_many, R.string.live_step_helpers_many, listOf("n", "summary")),
     "helper_started" to StepRes(R.string.step_helper_started, R.string.live_step_helper_started, emptyList()),
     "helper_checked" to StepRes(R.string.step_helper_checked, R.string.live_step_helper_checked, emptyList()),
+    "computer_fixed" to StepRes(R.string.step_computer_fixed, R.string.live_step_computer_fixed, emptyList()),
+    "computer_cleaned" to StepRes(R.string.step_computer_cleaned, R.string.live_step_computer_cleaned, emptyList()),
     "command_ran" to StepRes(R.string.step_command_ran, R.string.live_step_command_ran, emptyList()),
     "files_looked" to StepRes(R.string.step_files_looked, R.string.live_step_files_looked, emptyList()),
     "files_changed" to StepRes(R.string.step_files_changed, R.string.live_step_files_changed, emptyList()),

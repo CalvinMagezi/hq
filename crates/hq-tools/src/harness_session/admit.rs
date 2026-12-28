@@ -164,11 +164,11 @@ impl Lane {
 /// How many sessions of `lane` are active now, team members included, counting both names of a
 /// lane as one.
 fn active_in_lane(db: &Database, lane: &str) -> Result<i64> {
-    let canon = crate::harness_alias::canonical_name(lane);
+    let canon = hq_core::harness_alias::canonical_name(lane);
     Ok(db
         .with_conn(registry::count_active_by_harness)?
         .iter()
-        .filter(|(name, _)| crate::harness_alias::canonical_name(name) == canon)
+        .filter(|(name, _)| hq_core::harness_alias::canonical_name(name) == canon)
         .map(|(_, n)| n)
         .sum())
 }
@@ -202,8 +202,8 @@ pub fn delegation_lane(
     let usable = |lane: &str| {
         lane == requested
             || allowed.iter().any(|a| {
-                crate::harness_alias::canonical_name(a)
-                    == crate::harness_alias::canonical_name(lane)
+                hq_core::harness_alias::canonical_name(a)
+                    == hq_core::harness_alias::canonical_name(lane)
             })
     };
     let mut passed: Vec<String> = Vec::new();

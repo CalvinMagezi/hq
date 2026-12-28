@@ -725,7 +725,12 @@ fn system_info(s: &ToolServices) -> Tools {
 }
 
 fn notify(s: &ToolServices) -> Tools {
-    hq_tools::notify::create_notify_tools(s.db(), s.vault_path.clone(), s.config)
+    let mut tools = hq_tools::notify::create_notify_tools(s.db(), s.vault_path.clone(), s.config);
+    tools.push(Box::new(hq_tools::send_to_devices::SendToDevicesTool::new(
+        s.db(),
+        lockbox_door(s),
+    )));
+    tools
 }
 
 fn wake(s: &ToolServices) -> Tools {

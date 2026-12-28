@@ -179,3 +179,6 @@ any /mcp/{*rest}
 post /oauth/revoke
 post /oauth/token
 any /ws/{*rest}
+post /api/sent
+delete /api/sent
+delete /api/sent/{id}

@@ -677,6 +677,15 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Lockbox(commands::lockbox::LockboxAction),
 
+    /// Send text to your other devices: `hq send "..."`, pipe it in, or bare to send what you copied
+    Send {
+        /// The text; else what is piped in, else this computer's clipboard
+        words: Vec<String>,
+        /// A password, key or code: covered on screen and removed after 10 minutes
+        #[arg(long)]
+        secret: bool,
+    },
+
     /// Set up the Agent HQ Chrome extension
     Chrome {
         /// Subcommand: install, profiles, status

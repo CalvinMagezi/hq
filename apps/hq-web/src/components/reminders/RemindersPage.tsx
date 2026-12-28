@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearch } from '@tanstack/react-router'
 import { Bell, Check, Plus, Repeat, X } from 'lucide-react'
 import { PaneHead, Panes } from '~/components/ui/Panes'
 import {
@@ -75,6 +76,8 @@ export function RemindersPage() {
   const [tab, setTab] = useState<Tab>('upcoming')
   const [adding, setAdding] = useState(false)
   const now = useNow()
+  // The reminder a ping's link names, so the list opens at it.
+  const linked = (useSearch({ strict: false }) as { id?: string }).id
   const list = useQuery({
     queryKey: [...REMINDERS_KEY, tab],
     queryFn: () => fetchReminders(tab === 'upcoming' ? 'active' : 'done'),
@@ -132,7 +135,7 @@ export function RemindersPage() {
                   <section key={group} aria-label={t(GROUP_LABEL[group])} className="flex flex-col gap-2">
                     <h3 className="a-label">{t(GROUP_LABEL[group])}</h3>
                     {rows.map((r) => (
-                      <ReminderRow key={r.id} reminder={r} zone={zone} now={now} onChanged={refresh} />
+                      <ReminderRow key={r.id} reminder={r} linked={r.id === linked} zone={zone} now={now} onChanged={refresh} />
                     ))}
                   </section>
                 ))}
@@ -161,7 +164,10 @@ function Tags({ r }: { r: Reminder }) {
   )
 }
 
-function ReminderRow({ reminder: r, zone, now, onChanged }: { reminder: Reminder; zone: string; now: number; onChanged: () => void }) {
+/** Brings a row into view once, when it first appears. */
+const reveal = (row: HTMLDivElement | null) => row?.scrollIntoView?.({ block: 'center' })
+
+function ReminderRow({ reminder: r, linked, zone, now, onChanged }: { reminder: Reminder; linked: boolean; zone: string; now: number; onChanged: () => void }) {
   const [failure, setFailure] = useState<string | null>(null)
   const run = useMutation({
     mutationFn: (job: Job) => job(),
@@ -173,7 +179,7 @@ function ReminderRow({ reminder: r, zone, now, onChanged }: { reminder: Reminder
   })
   const choices = timeChoices(now, zone)
   return (
-    <div className="a-card" data-testid="reminder-row">
+    <div className="a-card" data-testid="reminder-row" ref={linked ? reveal : undefined} aria-current={linked || undefined}>
       <b>{r.title}</b>
       <span className="a-muted">{dueLine(r.due_epoch * 1000, now, zone)}</span>
       <Tags r={r} />

@@ -115,6 +115,7 @@ pub mod restart;
 pub mod search;
 #[cfg(unix)]
 pub mod self_apply;
+pub mod send;
 pub mod space;
 pub mod storage_doctor;
 pub mod web;

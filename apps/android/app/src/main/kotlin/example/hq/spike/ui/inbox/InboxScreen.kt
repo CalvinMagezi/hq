@@ -1,5 +1,7 @@
 package example.hq.spike.ui.inbox
 
+import example.hq.spike.ui.webhost.LocalOpenWeb
+import example.hq.spike.ui.webhost.WebPage
 import example.hq.spike.ui.chat.blocks.LocalShowPicture
 import example.hq.spike.ui.chat.blocks.PictureSource
 import example.hq.spike.ui.chat.blocks.Pictures
@@ -537,6 +539,15 @@ private fun ReminderAnswerRow(card: InboxCard, sending: Boolean, offline: Boolea
     }
 }
 
+/** Text sent from another device: the way to the page that shows it and copies it. */
+@Composable
+private fun SentButton(card: InboxCard, actions: InboxActions) {
+    val openWeb = LocalOpenWeb.current
+    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = { actions.onRead(card); openWeb(WebPage.Send) }), contentAlignment = Alignment.CenterStart) {
+        Text(stringResource(R.string.send_see_copy), style = HqType.BodySmBold, color = Mts.BrandBlue)
+    }
+}
+
 /** What a tap on an item's file does. A picture opens full screen here and counts as read; any other file goes to the app that reads it. */
 @Composable
 internal fun openItemFile(card: InboxCard, actions: InboxActions): () -> Unit {
@@ -719,6 +730,7 @@ private fun UpdateRow(card: InboxCard, actions: InboxActions) {
                 Text(card.title, style = HqType.BodyBold, color = Mts.Ink)
                 if (card.body.isNotBlank()) Text(card.body, style = HqType.BodySm, color = Mts.InkMuted, maxLines = if (open) Int.MAX_VALUE else if (largeText) UPDATE_BODY_LINES + 1 else UPDATE_BODY_LINES, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!open && it.hasVisualOverflow) clipped = true })
                 card.fileName?.let { name -> FileButton(name, card, actions) }
+                if (card.sourceTask == InboxWords.SENT_SOURCE) SentButton(card, actions)
                 card.openLabel?.let { label ->
                     val word = label.ifBlank { stringResource(R.string.inbox_bring_back) }
                     val named = stringResource(R.string.inbox_bring_back_named, word, card.title)

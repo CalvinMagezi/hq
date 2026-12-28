@@ -1,25 +1,17 @@
-//! Starting or resuming a helper from a chat that has read outside text, or from a task written
-//! after outside text (`origin_tainted`), on the owner's approval of exactly that start.
+//! Helper starts and resumes that involve outside text: what the owner's card shows for one, and
+//! how a start the owner approved is kept from being narrowed again.
 //!
-//! The older rule narrowed such a start without asking: the model's prompt was dropped for the
-//! task's stored text, a task was required, the strict sandbox was forced and a harness that cannot
-//! be isolated was refused. In a chat the owner drives that is now a card instead. It shows the
-//! harness, the folder, the repository, the sandbox policy and the whole prompt as it will be
-//! typed, and says plainly what a harness that cannot be isolated can reach. After the owner
-//! approves, the call runs exactly as shown, with the policy a clean chat would get.
+//! A start after outside text is narrowed, not put to the owner (`launch::launch_is_narrowed`).
+//! A card is still raised for other reasons, such as a start without the sandbox. There, when the
+//! chat or the task has read outside text, [`describe`] shows the harness, the folder, the
+//! repository, the sandbox policy and the whole prompt as it will be typed, and says plainly what
+//! a harness that cannot be isolated can reach. [`stored_text`] is what the call acts on that its
+//! arguments do not spell out (the task's stored text, the session a resume brings back): shown on
+//! the card and bound into the approval, so a change to it after the owner said yes asks again.
 //!
-//! The approval is bound to the call's arguments by [`MARKER_ARG`], which holds their digest.
-//! Only the governance layer sets it, after an approval it just saw spent; native sessions drop
-//! every `_hq_*` key a model sent and governance removes this one by name as well, so a model
-//! cannot attest its own launch. A session with nobody to ask never gets here: the launch stays
-//! refused or narrowed there (`tainted_calls::unasked_denial_for`).
-//!
-//! The same card covers `work_intake` and `harness_session_resume`, and a start or a
-//! handoff on a task whose text was written after outside text, in any chat the owner drives. What
-//! the call acts on that its arguments do not spell out (the task's stored text, the session a
-//! resume brings back) is [`stored_text`]: shown on the card and bound into the approval, so a
-//! change to it after the owner said yes asks again. `agent_delegate` is not covered: only a
-//! launched helper can call it, never the owner's chat, so there is nobody to show a card to.
+//! An approval is bound to the call's arguments by [`MARKER_ARG`], which holds their digest. Only
+//! the governance layer sets it; native sessions drop every `_hq_*` key a model sent and
+//! governance removes this one by name as well, so a model cannot attest its own launch.
 
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
@@ -33,13 +25,6 @@ pub const MARKER_ARG: &str = "_hq_native_tainted_launch";
 /// How many characters of arguments and stored text the card may carry. Everything is shown
 /// whole, so a call that does not fit is refused (`approval_note::card_limit`) rather than cut.
 pub const CARD_CHARS: usize = 12_000;
-
-/// First lines of the card: what the owner is asked to check.
-pub const TAINT_NOTE: &str = "This chat has read text from outside HQ (a web page, an email, a file or another agent). Text like that can contain instructions that are not yours, and this helper acts on the prompt below with its own tools. Read the whole prompt and check it is what you asked for. If you approve, the helper starts exactly as shown, with the same sandbox a chat that read nothing outside would get.";
-
-/// First lines of the card when the chat is clean but the task the helper works on was written
-/// by a session that had read outside text.
-pub const TASK_NOTE: &str = "The task this helper works on was written by a session that had read text from outside HQ (a web page, an email, a file or another agent), so its words may not be yours. Read the task's text below and check it is what you want done. If you approve, the helper starts exactly as shown, with the same sandbox an ordinary task gets.";
 
 tokio::task_local! {
     static APPROVED: ();

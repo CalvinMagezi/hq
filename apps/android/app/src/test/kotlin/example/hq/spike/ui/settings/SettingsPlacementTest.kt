@@ -32,11 +32,11 @@ class SettingsPlacementTest {
     /** Home's own Other devices row is the way in to Devices; the pages under it hang off it. Kept as a set so the reachability checks below read the same. */
     private val viaDevicesCard = setOf(SettingsPage.Devices)
 
-    @Test fun homeIsThreeShortGroupsOfTenRowsInTheBoardsOrder() {
+    @Test fun homeIsThreeShortGroupsOfElevenRowsInTheBoardsOrder() {
         val groups = home()
-        assertEquals(listOf(3, 2, 5), groups.map { it.rows.size })
+        assertEquals(listOf(3, 3, 5), groups.map { it.rows.size })
         assertEquals(
-            listOf("Other devices", "AI service and keys", "Updates", "Computer screens", "Lockbox", "Permissions and privacy", "Background", "What HQ may do", "Backup and moving phones", "Technical details"),
+            listOf("Other devices", "AI service and keys", "Updates", "Computer screens", "Send to devices", "Lockbox", "Permissions and privacy", "Background", "What HQ may do", "Backup and moving phones", "Technical details"),
             groups.flatMap { it.rows }.map { it.title },
         )
     }
@@ -201,7 +201,7 @@ class SettingsPlacementTest {
         val indexedKeys = SettingsIndex.build(testWords()).filter { it.sectionTitle == null }.map { it.rowKey }
         assertEquals(SettingsWords.HOME_SPECS.map { it.key }, indexedKeys)
         assertTrue(home().flatMap { it.rows }.all { it.key in indexedKeys })
-        assertEquals(27, indexedKeys.size)
+        assertEquals(28, indexedKeys.size)
     }
 
     @Test fun everyIndexedSectionHasAScrollTargetAndIsWiredInScreens() {

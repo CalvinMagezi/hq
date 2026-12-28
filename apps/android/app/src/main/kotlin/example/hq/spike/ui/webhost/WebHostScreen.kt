@@ -123,7 +123,7 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
     }
     // A new WebView replaces one whose renderer died: the old one cannot be loaded again.
     var generation by remember { mutableIntStateOf(0) }
-    val web = remember(generation) {
+    val web = remember(generation, page) {
         WebView(context).apply {
             setBackgroundColor(android.graphics.Color.BLACK)
             settings.javaScriptEnabled = true
@@ -134,6 +134,8 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            // Only the Send page gets the clipboard: every frame in the WebView can call a bridge, and this page shows no frames.
+            if (page == WebPage.Send) addJavascriptInterface(PhoneClipboard(context.applicationContext), PhoneClipboard.NAME)
         }
     }
 

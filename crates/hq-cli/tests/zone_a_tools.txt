@@ -34,6 +34,7 @@
 # work_pass is offered to outside agents only and files its own owner card for one computer, one folder and a few hours; nothing runs without that yes, and it runs only in the strict helper sandbox (`hq_tools::work_pass`, docs/security/WORK_PASS.md).
 # desk_terminal files its own owner card, once per terminal and agent, before anything is read, typed or opened (the owner's choice, 2026-12-28); Stop everything takes every grant back (`hq_tools::desk_terminal`, docs/security/DESK_TERMINAL.md). A zone would ask on every call.
 # approval_run and approval_withdraw act only on the caller's own requests: running goes back through the same gate with the yes the owner already gave, spent once, and never files a second card; withdrawing takes away a card that is still waiting (`hq_tools::own_approvals`).
+# send_to_devices only puts text on the owner's Send page: the owner reads it there and presses Copy, nothing is read back, and each sender has at most ten waiting (`hq_tools::send_to_devices`).
 agent_delegate
 app_test
 approval_run
@@ -111,6 +112,7 @@ report_done
 report_review
 run_steps
 sandbox_request
+send_to_devices
 session_message_send
 space_create
 space_update

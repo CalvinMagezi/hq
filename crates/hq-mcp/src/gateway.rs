@@ -3377,6 +3377,9 @@ mod tests {
             // Reviewed: the shared list of one app test. It records what testers found and starts
             // nothing: the browser is `test_browser`, with its own card.
             "app_test",
+            // Reviewed: puts text on the owner's Send page for them to copy. It reads nothing back
+            // and nothing reaches a clipboard without the owner's press.
+            "send_to_devices",
             // Reviewed: reaches only the part a helper holds a lease on, in a note HQ opened.
             "office_part",
             // Reviewed: the owner's keys and sign-ins. One card per item before the first look, and
