@@ -127,5 +127,6 @@ async fn clear(
     .await
 }
 
-#[cfg(test)]
+// The sign-in rig these use is the Lockbox routes' own, which is unix only.
+#[cfg(all(test, unix))]
 mod tests;
