@@ -816,10 +816,19 @@ fn git_sub(sub: &str, rest: &[&str]) -> Vec<Act> {
         }
         "ls-remote" => history("Reads which branches the online copy has."),
         "branch" | "tag" => {
-            let kind = if sub == "tag" { "tag" } else { "branch" };
+            let (kind, delete, edit, create) = if sub == "tag" {
+                ("tag", "delete a tag", "change tags", "create a tag")
+            } else {
+                (
+                    "branch",
+                    "delete a branch",
+                    "change branches",
+                    "create a branch",
+                )
+            };
             if rest.iter().any(|w| matches!(*w, "-d" | "-D" | "--delete")) {
                 lose(
-                    "delete a branch",
+                    delete,
                     &format!("Deletes the {kind} {}.", or(named(0), "named")),
                 )
             } else if rest.iter().any(|w| {
@@ -828,15 +837,12 @@ fn git_sub(sub: &str, rest: &[&str]) -> Vec<Act> {
                     "-u" | "--unset-upstream" | "--edit-description" | "-c" | "-C" | "--copy"
                 ) || w.starts_with("--set-upstream")
             }) {
-                change(
-                    "change branches",
-                    format!("Changes the settings of a {kind}."),
-                )
+                change(edit, format!("Changes the settings of a {kind}."))
             } else if rest
                 .iter()
                 .any(|w| matches!(*w, "-m" | "-M" | "-f" | "--force"))
             {
-                change("change branches", format!("Renames or moves a {kind}."))
+                change(edit, format!("Renames or moves a {kind}."))
             } else if args.is_empty()
                 || rest.iter().any(|w| {
                     matches!(*w, "--list" | "-l" | "--show-current")
@@ -848,7 +854,7 @@ fn git_sub(sub: &str, rest: &[&str]) -> Vec<Act> {
                 history(&format!("Lists the project's {kind}es."))
             } else {
                 change(
-                    "create a branch",
+                    create,
                     format!("Creates the {kind} {}.", or(named(0), "named")),
                 )
             }

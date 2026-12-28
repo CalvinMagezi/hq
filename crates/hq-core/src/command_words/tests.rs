@@ -222,3 +222,11 @@ fn a_method_packed_among_other_flags_is_still_a_send() {
     let p = line("git status 2>&1; ls >/dev/null 2>&1");
     assert_eq!(p.effect, Effect::OnlyLooks, "{p:?}");
 }
+
+#[test]
+fn a_tag_is_not_called_a_branch() {
+    let head = |line: &str| super::describe_line(line).headline;
+    assert_eq!(head("git tag -d v1"), "delete a tag");
+    assert_eq!(head("git tag v2"), "create a tag");
+    assert_eq!(head("git branch -d old"), "delete a branch");
+}

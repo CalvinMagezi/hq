@@ -69,6 +69,8 @@ internal val STEP_STRINGS: Map<String, StepRes> = mapOf(
     "computer_worked" to StepRes(R.string.step_computer_worked, R.string.live_step_computer_worked, emptyList()),
     "command_on" to StepRes(R.string.step_command_on, R.string.live_step_command_on, listOf("host")),
     "program_on" to StepRes(R.string.step_program_on, R.string.live_step_program_on, listOf("program", "host")),
+    "command_to" to StepRes(R.string.step_command_to, R.string.live_step_command_to, listOf("action")),
+    "command_to_on" to StepRes(R.string.step_command_to_on, R.string.live_step_command_to_on, listOf("action", "host")),
     "terminal_opened" to StepRes(R.string.step_terminal_opened, R.string.live_step_terminal_opened, emptyList()),
     "terminal_opened_on" to StepRes(R.string.step_terminal_opened_on, R.string.live_step_terminal_opened_on, listOf("host")),
     "terminal_typed" to StepRes(R.string.step_terminal_typed, R.string.live_step_terminal_typed, emptyList()),
