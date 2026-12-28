@@ -35,6 +35,7 @@ use hq_tool_api::util::arg_str;
 
 mod app;
 mod outside;
+mod ready;
 mod rows;
 mod unmoved;
 mod wait;
@@ -1103,8 +1104,21 @@ impl HqTool for ComputerScreenTool {
         true
     }
 
+    // Asked before any card: a computer that could not use a yes is not put to the owner.
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
-        hq_core::types::ValidationResult::unless(refusal(args))
+        let mut why = refusal(args);
+        if why.is_none() && needs_owner_card(args) {
+            let args = args.clone();
+            why = blocking(move || {
+                Target::of(&host_of(&args))
+                    .and_then(|target| ready::before_asking(&target, &args))
+                    .err()
+                    .map(|e| format!("{e:#}"))
+            })
+            .await
+            .unwrap_or_default();
+        }
+        hq_core::types::ValidationResult::unless(why)
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {

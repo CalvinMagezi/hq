@@ -21,6 +21,8 @@ pub async fn run(config: &HqConfig) -> Result<()> {
     report_web_search(config).await;
     report_import_tools();
     report_code_signature();
+    #[cfg(unix)]
+    super::doctor_screen::doctor().await;
     report_state_rules();
     report_acp_agents(config);
     report_spend_ledger(config);

@@ -21,6 +21,7 @@ use objc2_core_graphics::{
     kCGWindowOwnerName, kCGWindowOwnerPID,
 };
 
+use crate::permissions::refused;
 use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax, private};
 
 const MAX_DISPLAYS: usize = 16;
@@ -235,13 +236,13 @@ fn front_window_owner() -> Option<i32> {
         })
 }
 
+/// Also when the preflight passes and the accessibility interface itself refuses.
 fn no_accessibility_to_read() -> Fail {
-    (
-        "accessibility_permission",
-        "HQ is not allowed to read this screen by name yet. On the Mac: System Settings, \
-         Privacy and Security, Accessibility, then turn on hq and restart the HQ host."
-            .into(),
-    )
+    let mut missing = vec!["accessibility"];
+    if !CGPreflightScreenCaptureAccess() {
+        missing.push("screen_recording");
+    }
+    ("accessibility_permission", refused(&missing, "read"))
 }
 
 /// Virtual key codes of the US (ANSI) layout, for shortcuts such as Command V.
@@ -427,12 +428,9 @@ impl Screen for Mac {
 
     fn capture(&mut self, display: &Display) -> Result<RgbImage, Fail> {
         if !CGPreflightScreenCaptureAccess() {
-            ask_for_screen_recording();
             return Err((
                 "screen_recording_permission",
-                "HQ is not allowed to see this screen yet. On the Mac: System Settings, Privacy \
-                 and Security, Screen Recording, then turn on hq and restart the HQ host."
-                    .into(),
+                refused(&self.missing(), "see"),
             ));
         }
         let area = format!(
