@@ -2690,6 +2690,7 @@
     <string name="step_chats_searched">Looked through earlier chats</string>
     <string name="step_earlier_result">Read back an earlier result</string>
     <string name="step_helper_asked">Asked a helper to work on it</string>
+    <string name="step_work_split">Split the work into jobs side by side</string>
     <string name="step_helper_one">Asked %1$s to work on it</string>
     <string name="step_helper_one_goal">Asked %1$s: %2$s</string>
     <string name="step_helpers_many">Asked %1$s helpers: %2$s</string>
@@ -2918,6 +2919,7 @@
     <string name="live_step_chats_searched">Looking through earlier chats…</string>
     <string name="live_step_earlier_result">Reading back an earlier result…</string>
     <string name="live_step_helper_asked">Asking a helper to work on it…</string>
+    <string name="live_step_work_split">Splitting the work into jobs side by side…</string>
     <string name="live_step_helper_one">Asking %1$s to work on it…</string>
     <string name="live_step_helper_one_goal">Asking %1$s: %2$s…</string>
     <string name="live_step_helpers_many">Asking %1$s helpers: %2$s…</string>

@@ -309,6 +309,10 @@ impl TurnRecord {
         self.off_record = off_record;
     }
 
+    pub(super) fn is_off_record(&self) -> bool {
+        self.off_record
+    }
+
     /// Marks the turn as one that read the owner's screen text.
     pub(super) fn set_screen_taint(&mut self, source: Option<String>) {
         self.screen_taint = source;
