@@ -388,6 +388,13 @@ agent is Off for everything, a tool or key connected next starts Off for it too.
 no key and no network. Only the owner opens it again. While it is shut nothing is used, and no single item
 goes in, not even one the owner had already said yes to.
 
+## Text sent between devices
+
+`sent/` in the Lockbox folder holds text the owner or an agent sent to the owner's devices
+(`docs/SEND_TO_DEVICES.md`). It borrows the sealing, the record and Stop everything, and nothing else:
+it is not an item, no permission opens it, and it is the one thing here that is meant to be read back,
+by the owner's own page only. Do not let an item's value into it.
+
 ## Rules for code that touches it
 
 - `Lockbox::open` is the only way to a value (`open_approved` for one call the owner has just approved, in

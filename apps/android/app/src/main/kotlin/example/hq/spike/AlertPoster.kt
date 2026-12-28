@@ -551,7 +551,7 @@ object AlertPoster {
     }
 
     internal fun linkFor(card: InboxCard): String =
-        card.chat?.takeIf { it.isNotBlank() }?.let { "hq://chat/$it" } ?: "hq://chat"
+        if (card.sourceTask == InboxWords.SENT_SOURCE) "hq://web/send" else card.chat?.takeIf { it.isNotBlank() }?.let { "hq://chat/$it" } ?: "hq://chat"
 
     /** The words a lock screen shows when the owner hides sensitive content; every notice carries them, whatever else it says. */
     internal fun publicVersion(c: Context, channel: String): Notification {

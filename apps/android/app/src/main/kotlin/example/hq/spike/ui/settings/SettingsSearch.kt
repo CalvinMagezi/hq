@@ -31,7 +31,10 @@ object SettingsIndex {
     )
 
     /** Other words a person looks for a row by. */
-    private val ROW_ALIASES: Map<String, List<String>> = mapOf(SCREENS_ROW to listOf("screens", "unlock", "remote", "control"))
+    private val ROW_ALIASES: Map<String, List<String>> = mapOf(
+        SCREENS_ROW to listOf("screens", "unlock", "remote", "control"),
+        SEND_ROW to listOf("clipboard", "copy", "paste"),
+    )
 
     val SECTIONS: List<SectionSpec> = listOf(
         SectionSpec(SettingsPage.Keys, "model", { it.s(R.string.settings_label_model) }),

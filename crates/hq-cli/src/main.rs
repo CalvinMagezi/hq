@@ -442,12 +442,20 @@ mod lite_rule_tests {
     use clap::Parser;
 
     fn rule(argv: &[&str]) -> &'static str {
-        let cli = Cli::try_parse_from(std::iter::once("hq").chain(argv.iter().copied())).unwrap();
-        match lite_rule(&cli.command.expect("a subcommand")) {
-            LiteRule::Open => "open",
-            LiteRule::NotInLite => "not-in-lite",
-            LiteRule::Checked => "checked",
-        }
+        let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+        // Building the whole command tree in a debug build can outgrow a test thread's 2 MB on
+        // Windows. The program itself is linked with 8 MB there (`.cargo/config.toml`).
+        let parse = move || {
+            let words = std::iter::once("hq".to_string()).chain(argv);
+            let cli = Cli::try_parse_from(words).unwrap();
+            match lite_rule(&cli.command.expect("a subcommand")) {
+                LiteRule::Open => "open",
+                LiteRule::NotInLite => "not-in-lite",
+                LiteRule::Checked => "checked",
+            }
+        };
+        let thread = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
+        thread.spawn(parse).unwrap().join().unwrap()
     }
 
     #[test]

@@ -338,7 +338,7 @@ pub fn run(db: &Database) -> Report {
 
     // The Lockbox first: one small file, and from here on no key of the owner's is used.
     step(&mut report, "the Lockbox", |r| {
-        r.lockbox_items = shut_lockbox()?;
+        r.lockbox_items = shut_lockbox(db)?;
         Ok(())
     });
     // Work inside HQ stops first, so nothing it does next races the steps below.
@@ -525,12 +525,14 @@ pub fn run(db: &Database) -> Report {
     report
 }
 
-/// Shuts the Lockbox. Returns how many items that shut in: none when it was shut already, is empty
+/// Shuts the Lockbox and removes sent text. Returns how many items that shut in: none when it was shut already, is empty
 /// or is not on this machine.
-fn shut_lockbox() -> anyhow::Result<usize> {
+fn shut_lockbox(db: &Database) -> anyhow::Result<usize> {
     let Ok(lockbox) = hq_lockbox::installed() else {
         return Ok(0);
     };
+    // Text waiting to be copied goes too, also from a Lockbox that holds nothing else.
+    hq_tools::send_to_devices::clear(db, &lockbox)?;
     if lockbox.is_frozen() || lockbox.list().is_empty() {
         return Ok(0);
     }

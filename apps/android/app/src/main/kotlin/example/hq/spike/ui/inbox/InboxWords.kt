@@ -174,6 +174,9 @@ object InboxWords {
 
     private const val DIGEST_SOURCE = "fleet-digest"
 
+    /** The source of the line that says text was sent from another device (`send_to_devices` in HQ). */
+    const val SENT_SOURCE = "sent_to_devices"
+
     /** The source of a reminder's ping (`REMINDER_SOURCE` in HQ): the owner set it for this time, so it is something to do, not news. */
     const val REMINDER_SOURCE = "reminder"
     private val RUN_TITLE = Regex("^HQ wants to run (\\S+)$")

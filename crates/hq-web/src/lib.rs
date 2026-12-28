@@ -99,6 +99,7 @@ mod screen_hands;
 mod secrets_api;
 mod security_headers;
 mod self_watch_api;
+mod sent_api;
 mod session_driver;
 mod session_folders_api;
 mod sessions_api;
