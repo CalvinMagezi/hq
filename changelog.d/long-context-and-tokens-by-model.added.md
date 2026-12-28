@@ -1,0 +1,1 @@
+**A long context choice for Copilot models, and tokens by model.** A model that Copilot offers in two sizes now has a second row for the long one, marked when it costs more. The usual size stays the default. The Usage sheet on the phone and web also lists the tokens each model used in the last 30 days.
