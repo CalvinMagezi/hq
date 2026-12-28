@@ -22,6 +22,7 @@
 //! request/response/SSE helpers so the wire protocol is implemented exactly
 //! once.
 
+use crate::copilot_tiers::{API_VERSION_HEADER, COPILOT_API_VERSION, say_long_context, tiers_of};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -121,8 +122,10 @@ const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
 /// What the live catalog says one model takes and gives.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ModelLimits {
-    /// `max_prompt_tokens`
+    /// The prompt limit of the default context size.
     prompt: u32,
+    /// The prompt limit of the long context size, when the model has one.
+    long: Option<u32>,
     /// `max_output_tokens`
     output: Option<u32>,
 }
@@ -143,7 +146,8 @@ fn context_cache() -> &'static ContextCache {
     CONTEXT_CACHE.get_or_init(|| RwLock::new(None))
 }
 
-/// `max_prompt_tokens` for `model` from Copilot's live `/models` catalog, or
+/// The prompt limit for `model` (its long context size when the owner chose it, else the default
+/// one) from Copilot's live `/models` catalog, or
 /// `None` if the model isn't listed there or the fetch/auth fails — callers
 /// fall back to their own static table in that case, same as Hermes's own
 /// `get_copilot_model_context` returning `None`.
@@ -151,7 +155,15 @@ fn context_cache() -> &'static ContextCache {
 /// A catalog that is out of date answers at once and is read again behind the turn, so only the
 /// first turn after HQ starts can wait for it, and not longer than [`CATALOG_WAIT`].
 pub async fn live_context_window(model: &str) -> Option<u32> {
-    window_from(model, context_cache(), CATALOG_WAIT, read_catalog()).await
+    let window = window_from(model, context_cache(), CATALOG_WAIT, read_catalog()).await?;
+    if !hq_core::config::long_context_on(&hq_core::config::long_context_path(), model) {
+        return Some(window);
+    }
+    let cache = context_cache().read().await;
+    let long = cache
+        .as_ref()
+        .and_then(|(_, limits)| limits.get(model)?.long);
+    Some(long.unwrap_or(window))
 }
 
 /// [`live_context_window`] over a given cache and the read that fills it.
@@ -226,6 +238,7 @@ async fn fetch_context_limits(session: &SessionToken) -> Option<HashMap<String, 
         .header("Authorization", format!("Bearer {}", session.jwt))
         .header("Editor-Version", EDITOR_VERSION)
         .header("Copilot-Integration-Id", COPILOT_INTEGRATION_ID)
+        .header(API_VERSION_HEADER, COPILOT_API_VERSION)
         .timeout(CATALOG_TIMEOUT)
         .send()
         .await
@@ -256,11 +269,24 @@ fn parse_context_limits(json: &serde_json::Value) -> HashMap<String, ModelLimits
                 .as_u64()
                 .map(|n| n as u32)
         };
-        let Some(prompt) = limit("max_prompt_tokens") else {
+        let tiers = tiers_of(item);
+        let Some(prompt) = tiers
+            .default
+            .map(|n| n as u32)
+            .or_else(|| limit("max_prompt_tokens"))
+        else {
             continue;
         };
         let output = limit("max_output_tokens");
-        out.insert(id.to_string(), ModelLimits { prompt, output });
+        let long = tiers.long.map(|n| n as u32);
+        out.insert(
+            id.to_string(),
+            ModelLimits {
+                prompt,
+                long,
+                output,
+            },
+        );
     }
     out
 }
@@ -361,12 +387,33 @@ mod context_catalog_tests {
     }
 
     #[test]
+    fn a_tiered_model_keeps_the_default_size_and_remembers_the_long_one() {
+        let limits = parse_context_limits(&serde_json::json!({"data": [{
+            "id": "alpha-1",
+            "capabilities": {"limits": {"max_prompt_tokens": 936_000, "max_output_tokens": 64_000}},
+            "billing": {"token_prices": {
+                "default": {"max_prompt_tokens": 168_000},
+                "long_context": {"max_prompt_tokens": 936_000}
+            }}
+        }]}));
+        assert_eq!(
+            limits.get("alpha-1"),
+            Some(&ModelLimits {
+                prompt: 168_000,
+                long: Some(936_000),
+                output: Some(64_000)
+            })
+        );
+    }
+
+    #[test]
     fn extracts_max_prompt_tokens_per_model_from_the_live_shape() {
         let limits = parse_context_limits(&live_catalog_fixture());
         assert_eq!(
             limits.get("gemini-3.8-flash"),
             Some(&ModelLimits {
                 prompt: 200_000,
+                long: None,
                 output: Some(65_536)
             })
         );
@@ -374,6 +421,7 @@ mod context_catalog_tests {
             limits.get("claude-haiku-4.5"),
             Some(&ModelLimits {
                 prompt: 176_000,
+                long: None,
                 output: Some(16_384)
             })
         );
@@ -904,6 +952,7 @@ impl CopilotProvider {
             )
             .json(body);
             b = say_pictures(b, pictures);
+            b = say_long_context(b, body["model"].as_str().unwrap_or_default());
             if streaming {
                 b = b.header("accept", "text/event-stream");
             }
@@ -991,6 +1040,7 @@ mod waiting_tests {
     fn catalog(age: Duration) -> ContextCache {
         let limits = ModelLimits {
             prompt: 200_000,
+            long: None,
             output: None,
         };
         RwLock::new(Some((

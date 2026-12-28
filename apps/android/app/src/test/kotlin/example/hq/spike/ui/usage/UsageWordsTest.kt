@@ -148,6 +148,7 @@ class UsageWordsTest {
         assertEquals("12.9k", UsageWords.compact(12_940.0))
         assertEquals("950", UsageWords.compact(950.0))
         assertEquals("1.3M", UsageWords.compact(1_250_000.0))
+        assertEquals("8.4B", UsageWords.compact(8_400_000_000.0))
         assertEquals("1.5k", UsageWords.compact(1500.0))
         assertEquals("$0.31", UsageWords.usd(0.31))
         assertEquals("$4.20", UsageWords.usd(4.2))

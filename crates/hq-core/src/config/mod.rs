@@ -12,6 +12,7 @@ mod chatgpt;
 mod collaboration;
 pub mod company;
 mod context_fold;
+mod copilot_long;
 mod copilot_usage;
 mod decisions;
 mod disk_reserve;
@@ -88,6 +89,9 @@ pub use company::{
     CompanyConfig, CompanyIdentity, ConnectorBinding, ListenerDef, company_by_id, expand_home,
 };
 pub use context_fold::ContextFoldConfig;
+pub use copilot_long::{
+    LONG_CONTEXT_FILE, long_context_on, long_context_path, read_long_context, set_long_context,
+};
 pub use copilot_usage::{CopilotUsageConfig, copilot_active, openrouter_key, openrouter_primary};
 pub use decisions::{
     DecisionMode, DecisionRoute, DecisionSite, DecisionsConfig, SITE_MEMORY_TURN, SITE_NOTIFY_GATE,

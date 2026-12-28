@@ -249,6 +249,17 @@ class UsageDetailTest {
         }
     }
 
+    @Test fun eachModelSaysWhatItReadAndWrote() {
+        val providers = JSONObject(
+            """{"backends":[],"models":[{"model":"big-model","calls":4,"input_tokens":8400000000,"output_tokens":27100000,"cache_read_tokens":6888000000},
+            {"model":"small-model","calls":1,"input_tokens":0,"output_tokens":950,"cache_read_tokens":0}]}""",
+        )
+        val d = detail(UsageSnapshot(settings = settings("opencode.ai", "big-model"), providers = providers))!!
+        assertEquals(listOf("big-model", "small-model"), d.models.map { it.model })
+        assertEquals("8.4B in, 82% of it from cache, 27.1M out", d.models[0].line)
+        assertEquals("0 in, 0% of it from cache, 950 out", d.models[1].line)
+    }
+
     @Test fun opencodeGoAllowanceWindowsRenderAllThreeAndTightestChip() {
         val provider = """{"balance":null,"spend":null,"limit_remaining":null,"windows":[
             {"name":"rolling","used_percent":12,"resets_at":"2026-10-14T11:00:00Z"},
