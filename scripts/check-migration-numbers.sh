@@ -1,5 +1,6 @@
 #!/bin/sh
-# Finds SQL migrations this branch added whose number another branch has since taken on the base.
+# Finds SQL migrations this branch added whose number another branch has since taken on the base,
+# and migrations already on the base that this branch edited or removed.
 #
 # Two branches that both pick the next number merge cleanly in git (different file names) and only
 # fail the `migration_numbers_are_unique_and_in_order` test after the second one lands. This looks
@@ -60,6 +61,20 @@ number_of() { basename "$1" | cut -c1-3; }
 # keeps its number).
 base_names=$(git ls-tree --name-only "$base" "$dir/" | sed 's|.*/||' | grep -E '^[0-9]{3}_.*\.sql$' || true)
 added=$(git diff --no-renames --name-only --diff-filter=A "$mb" HEAD -- "$dir" | sed 's|.*/||' | grep -E '^[0-9]{3}_.*\.sql$' || true)
+
+# A migration on the base has run on real databases and is never run again, so an edit to it
+# reaches nobody who upgrades. A removed one is allowed only when migrations.rs lists its old
+# name in RENAMED.
+list=$(dirname "$dir")/src/migrations.rs
+edited=0
+for name in $(git diff --no-renames --name-only --diff-filter=MD "$mb" HEAD -- "$dir" | sed 's|.*/||' | grep -E '^[0-9]{3}_.*\.sql$' || true); do
+    [ -f "$dir/$name" ] || ! grep -q "\"${name%.sql}\")" "$list" 2>/dev/null || continue
+    echo "check-migration-numbers: $name is already on $base and was changed or removed." >&2
+    echo "  Databases that ran it will not run it again. Put the change in a new file." >&2
+    edited=1
+done
+[ "$edited" -eq 0 ] || exit 1
+
 [ -n "$added" ] || { echo "check-migration-numbers: this branch adds no migration."; exit 0; }
 
 highest() { # highest number among the names on stdin
