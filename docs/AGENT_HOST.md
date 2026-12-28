@@ -1087,9 +1087,9 @@ Needs you (`host_disk`, `crates/hq-tools/src/machines/disk.rs`): how low it is, 
 given back, whether the plan needs a download, and the words to ask HQ. It leaves when the machine is
 back above target. Nothing is removed until the owner says so and approves the card.
 
-**Limits, said plainly.** Docker images and Android SDK caches are not on the list yet
-(`docs/techdebt/host-clean-docker-and-sdk.md`). Nothing stops helpers from starting on a full disk
-yet (the placement score, `docs/techdebt/host-clean-placement-not-built.md`). Sizes count blocks and
+**Limits, said plainly.** Docker images and Android SDK caches are not on the list yet.
+Nothing stops helpers from starting on a full disk
+yet (the placement score). Sizes count blocks and
 stop after a time budget, so a very large folder shows "at least". The first release with
 `host.clean_*` must be installed on the computer once (`host_update`): an older host answers
 `unknown_method` and the tool says so.
@@ -1114,7 +1114,7 @@ stop after a time budget, so a very large folder shows "at least". The first rel
 
 `hq machines fix [host]` shows the same look on the computer itself. The host must be on a build that has `host.ops_*` (`host_update`); an older one answers `unknown_method` and the tool says so.
 
-**Limits, said plainly.** Walk-away and charters do not lift these cards yet (`docs/techdebt/host-fix-always-asks.md`). The Mac commands have not been run on a real Mac (`docs/techdebt/host-fix-not-run-on-a-mac.md`). Moving files between machines is not built.
+**Limits, said plainly.** Walk-away and charters do not lift these cards yet. The Mac commands have not been run on a real Mac (`docs/techdebt/host-fix-not-run-on-a-mac.md`). Moving files between machines is not built.
 
 ### Restore points: the way back from a command
 

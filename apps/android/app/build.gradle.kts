@@ -98,7 +98,7 @@ android {
     buildTypes {
         debug {
             // Stays debuggable on purpose: `adb shell run-as` is how credentials and a restored vault are placed
-            // until the app has its own credential form (see TECHDEBT.md).
+            // until the app has its own credential form.
             if (keystore.isPresent) signingConfig = signingConfigs.getByName("hq")
         }
         release {

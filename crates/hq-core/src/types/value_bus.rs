@@ -122,6 +122,11 @@ pub const PR_WATCH_SOURCE: &str = "pr_watch";
 /// own words, never text from a page or a message.
 pub const WATCHER_SOURCE: &str = "watcher";
 
+/// Source of the word that a meeting the owner pressed "Take notes" on is filed, or had nothing to
+/// file. The owner asked for the notes, so it is pushed like a reminder; it names a date, never a
+/// title, a person or anything that was said.
+pub const MEET_NOTES_SOURCE: &str = "meet_notes";
+
 /// Source of the weekly adoption digest: how the person uses HQ.
 pub const ADOPTION_DIGEST_SOURCE: &str = "adoption_digest";
 
