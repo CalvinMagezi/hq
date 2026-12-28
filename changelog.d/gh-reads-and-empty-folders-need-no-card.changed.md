@@ -1,0 +1,1 @@
+**Fewer cards on your computers.** A `gh` read runs with no card from any folder, `/tmp` included, and so does making a folder or removing an empty one. A shell line that only asked because it also did one of those is now made as two calls.
