@@ -562,6 +562,36 @@ impl Lockbox {
         Ok(found)
     }
 
+    /// Brings every permission `who` has down to `max` at most, or takes them away when `max` is
+    /// `None`. Lines that shut them out stay. It can only narrow what they have, never give.
+    /// Returns how many lines changed.
+    pub fn narrow_grants(&self, who: &Who, max: Option<Access>) -> Result<usize> {
+        let _lock = self.lock()?;
+        let who = who.clone().kept();
+        let above =
+            |g: &Grant| g.who == who && g.access != Access::Off && max.is_none_or(|m| g.access > m);
+        let items: Vec<String> = self
+            .grants()?
+            .into_iter()
+            .filter(|g| above(g))
+            .map(|g| g.item)
+            .collect();
+        if items.is_empty() {
+            return Ok(0);
+        }
+        self.edit_grants(&self.key()?, |grants| match max {
+            Some(max) => grants
+                .iter_mut()
+                .filter(|g| above(g))
+                .for_each(|g| g.access = max),
+            None => grants.retain(|g| !above(g)),
+        })?;
+        for item in &items {
+            self.note(&who, item, "permission narrowed by the owner", true)?;
+        }
+        Ok(items.len())
+    }
+
     /// Shuts the Lockbox: nothing in it can be used until the owner opens it. Needs no key, so it
     /// works when the key does not. Returns how many items were shut in.
     pub fn freeze(&self) -> Result<usize> {

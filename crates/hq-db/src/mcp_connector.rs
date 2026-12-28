@@ -751,6 +751,36 @@ pub fn list_grants(conn: &Connection, include_ended: bool, _now: i64) -> Result<
     Ok(rows)
 }
 
+/// The owner changing what a live grant may do. Its tokens and id stay, so the app goes on without
+/// connecting again, and the next call is judged by the new scope. False when the grant has ended
+/// or no longer has `was`, the scope the owner was looking at.
+pub fn set_grant_scope(
+    conn: &Connection,
+    grant_id: &str,
+    was: GrantScope,
+    to: GrantScope,
+) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE mcp_oauth_grants SET grant_scope = ?3
+         WHERE id = ?1 AND grant_scope = ?2 AND revoked_at IS NULL",
+        params![grant_id, was.as_str(), to.as_str()],
+    )?;
+    Ok(changed == 1)
+}
+
+/// What this client was last given, a connection since ended included.
+pub fn last_scope_of_client(conn: &Connection, client_id: &str) -> Result<Option<GrantScope>> {
+    let last: Option<String> = conn
+        .query_row(
+            "SELECT grant_scope FROM mcp_oauth_grants WHERE client_id = ?1
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params![client_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(last.as_deref().and_then(GrantScope::parse))
+}
+
 /// How long the call log is kept.
 pub const AUDIT_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 
