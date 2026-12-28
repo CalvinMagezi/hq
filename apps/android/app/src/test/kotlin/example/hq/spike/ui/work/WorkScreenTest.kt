@@ -138,4 +138,11 @@ class WorkScreenTest {
         rule.onNodeWithText("Tap again to stop").performClick()
         assertEquals(listOf("w1"), stopped)
     }
+
+    @Test fun aFailedReadNeverSaysNothingIsRunning() {
+        show(WorkUi(loaded = true, failed = true))
+        rule.onNodeWithText("HQ could not be asked what is running", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Nothing is running").assertDoesNotExist()
+        rule.onNodeWithText("Topics").assertIsDisplayed()
+    }
 }

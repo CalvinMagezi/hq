@@ -755,7 +755,7 @@ class ShellActivity : ComponentActivity() {
                     onSearch = { openSearch(example.hq.spike.ui.search.SearchStart()) }, onOpenSearch = ::openSearch, onSettings = settings.actions.onOpen, updateDot = settingsState.updateDot,
                     subline = { place ->
                         when {
-                            place == Place.Work && !jobOpen && workState.loaded -> workState.items.size.let { n -> if (n == 0) getString(R.string.work_nothing_running) else resources.getQuantityString(R.plurals.work_running, n, n.toString()) }
+                            place == Place.Work && !jobOpen && workState.loaded && !(workState.failed && workState.items.isEmpty()) -> workState.items.size.let { n -> if (n == 0) getString(R.string.work_nothing_running) else resources.getQuantityString(R.plurals.work_running, n, n.toString()) }
                             place == Place.Tasks && tasksState.tab == TaskTab.All -> TaskFilterWords.bar(tasksState.scoped.count { TasksLogic.open(it) })
                             // The one chat has no name to show, so the bar says which AI is answering: the model Settings and the picker name.
                             inChat(place) && shown is Connection.Connected -> activeModel?.let { example.hq.spike.ui.usage.UsageWords.barModel(it) }
