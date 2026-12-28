@@ -8,6 +8,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.runtime.CompositionLocalProvider
+import example.hq.spike.ui.webhost.LocalOpenWeb
+import example.hq.spike.ui.webhost.WebPage
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.update.ChannelManifest
 import example.hq.spike.update.UpdateState
@@ -128,5 +131,17 @@ class UpdateAndDataPagesTest {
         listOf("AI service and keys", "Updates", "Permissions and privacy", "What HQ may do", "Backup and moving phones").forEach { assertTrue(it, rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty()) }
         assertTrue(rule.onAllNodesWithText("1 needs a look").fetchSemanticsNodes().isNotEmpty())
         listOf("Tasks", "Helpers", "Reminders", "Spending limits", "What HQ remembers", "Messaging apps").forEach { rule.onAllNodesWithText(it).assertCountEquals(0) }
+    }
+
+    @Test fun computerScreensAndTheLockboxOpenFromHome() {
+        val pages = mutableListOf<SettingsPage>()
+        val web = mutableListOf<WebPage>()
+        rule.setContent {
+            HqTheme { CompositionLocalProvider(LocalOpenWeb provides { web += it }) { SettingsHost(SettingsUi(open = true, loaded = true), SettingsActions(onPage = { pages += it })) } }
+        }
+        rule.onNodeWithText("Computer screens").performScrollTo().performClick()
+        rule.onNodeWithText("Lockbox").performScrollTo().performClick()
+        assertEquals(listOf(WebPage.Screen), web)
+        assertEquals(listOf(SettingsPage.Lockbox), pages)
     }
 }

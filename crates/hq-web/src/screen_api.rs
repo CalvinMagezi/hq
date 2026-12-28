@@ -186,15 +186,45 @@ pub(crate) async fn clipboard_handler(AxumPath(name): AxumPath<String>) -> Respo
     owners_alone(name, "screen.clipboard", json!({})).await
 }
 
-/// `POST /api/screen/{host}/unlock`: type the password stored on that computer into its lock screen.
-/// The computer records who asked, so its own unlocks can be told from someone at its keyboard.
+/// `POST /api/screen/{host}/unlock`: type the password stored on that computer into its lock screen,
+/// or with `phone` named, the PIN stored for that phone into the phone's. The computer records who
+/// asked, so its own unlocks can be told from someone at its keyboard.
 pub(crate) async fn unlock_handler(
     State(state): State<Arc<WsState>>,
     credential: Option<Extension<WebCredential>>,
     AxumPath(name): AxumPath<String>,
+    body: Option<Json<Value>>,
 ) -> Response {
     let from = asked_from(&state, credential.as_ref().map(|c| &c.0));
-    owners_alone(name, "screen.unlock", json!({ "from": from })).await
+    let driving = hq_tools::computer_screen::driving();
+    match unlocking(body.as_ref().map(|b| &b.0), &from, driving) {
+        Ok((method, params)) => forward(name, method, params, !driving).await,
+        Err(e) => e.into_response(),
+    }
+}
+
+/// What the host is asked in order to unlock. It is refused while HQ is at a screen, since it could
+/// be HQ pressing the button: a computer's host checks the mark itself, a phone's does not.
+fn unlocking(
+    body: Option<&Value>,
+    from: &str,
+    driving: bool,
+) -> Result<(&'static str, Value), ApiError> {
+    let phone = body
+        .and_then(|b| b.get("phone"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let mut params = json!({ "from": from, "owner": !driving });
+    if phone.is_empty() {
+        return Ok(("screen.unlock", params));
+    }
+    if driving {
+        return Err(ApiError::Conflict(
+            "only the owner can do that, not while HQ is using a screen".into(),
+        ));
+    }
+    params["phone"] = json!(phone);
+    Ok(("screen.phone_unlock", params))
 }
 
 /// The signed-in device as the owner named it.
@@ -300,6 +330,28 @@ mod tests {
         let (method, params) = route(&json!({"owner": true}), false, false);
         assert_eq!((method, params), ("screen.look", json!({"owner": true})));
         assert_eq!(route(&json!({}), false, true).1["owner"], json!(false));
+    }
+
+    #[test]
+    fn unlock_opens_the_named_phone_and_not_while_hq_drives() {
+        let (method, params) = unlocking(Some(&json!({})), "laptop", false).unwrap();
+        assert_eq!(
+            (method, params),
+            ("screen.unlock", json!({"from": "laptop", "owner": true}))
+        );
+        // The page cannot say who it is: only the phone's serial is taken from it.
+        let body = json!({"phone": "R58AB12", "from": "someone else", "owner": true});
+        let (method, params) = unlocking(Some(&body), "laptop", false).unwrap();
+        assert_eq!(method, "screen.phone_unlock");
+        assert_eq!(
+            params,
+            json!({"from": "laptop", "owner": true, "phone": "R58AB12"})
+        );
+        assert!(unlocking(Some(&body), "laptop", true).is_err());
+        assert_eq!(
+            unlocking(None, "laptop", true).unwrap().1["owner"],
+            json!(false)
+        );
     }
 
     #[test]

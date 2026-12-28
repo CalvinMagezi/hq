@@ -4384,6 +4384,7 @@ export const en = {
   screen_unlocked_by: "{name} was unlocked from {from}, {time}.",
   screen_unlocked_earlier: "Earlier unlocks of {name}",
   screen_unlock: "Unlock",
+  screen_unlock_setup_technical: "To unlock {name} from here, run hq host screen-password on it, once.",
   screen_unlocking: "Unlocking",
   screen_unlocked: "Unlocked.",
   screen_not_locked: "It was not locked.",

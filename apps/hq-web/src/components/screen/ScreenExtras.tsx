@@ -3,9 +3,30 @@ import { failWords } from '~/lib/failWords'
 import { copiedOnScreen, unlockScreen } from '~/lib/screenApi'
 import { t } from '~/strings'
 
-/** Opening a locked computer, and bringing what was copied there to this device. */
-export function ScreenExtras({ host, name, canCopy, canUnlock, onUnlocked }: { host: string; name: string; canCopy?: boolean; canUnlock?: boolean; onUnlocked: () => void }) {
-  const [unlocking, setUnlocking] = useState(false)
+/** Opening a locked computer or phone with what is stored on it, and how that went. */
+export function useUnlock(host: string, phone: string | undefined, onUnlocked: () => void) {
+  const [busy, setBusy] = useState(false)
+  const [words, setWords] = useState<string | null>(null)
+
+  const unlock = async () => {
+    setBusy(true)
+    setWords(null)
+    try {
+      const out = await unlockScreen(host, phone)
+      setWords(t(out.was_locked ? 'screen_unlocked' : 'screen_not_locked'))
+      onUnlocked()
+    } catch (e) {
+      setWords(failWords(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return { busy, words, unlock: () => void unlock() }
+}
+
+/** The unlock button where there is no phone bar to hold it, and bringing what was copied on a computer to this device. */
+export function ScreenExtras({ host, name, canCopy, unlock }: { host: string; name: string; canCopy?: boolean; unlock?: { busy: boolean; unlock: () => void } }) {
   const [words, setWords] = useState<string | null>(null)
   const [copied, setCopied] = useState<{ text: string; cut: boolean } | null>(null)
   const [kept, setKept] = useState(false)
@@ -15,21 +36,7 @@ export function ScreenExtras({ host, name, canCopy, canUnlock, onUnlocked }: { h
     setCopied(null)
   }, [host])
 
-  if (!canCopy && !canUnlock) return null
-
-  const unlock = async () => {
-    setUnlocking(true)
-    setWords(null)
-    try {
-      const out = await unlockScreen(host)
-      setWords(t(out.was_locked ? 'screen_unlocked' : 'screen_not_locked'))
-      onUnlocked()
-    } catch (e) {
-      setWords(failWords(e))
-    } finally {
-      setUnlocking(false)
-    }
-  }
+  if (!canCopy && !unlock) return null
 
   const fetchCopied = async () => {
     setWords(null)
@@ -50,9 +57,9 @@ export function ScreenExtras({ host, name, canCopy, canUnlock, onUnlocked }: { h
   return (
     <>
       <div className="hq-screen-extras">
-        {canUnlock && (
-          <button type="button" className="a-btn compact secondary" disabled={unlocking} onClick={() => void unlock()}>
-            {t(unlocking ? 'screen_unlocking' : 'screen_unlock')}
+        {unlock && (
+          <button type="button" className="a-btn compact secondary" disabled={unlock.busy} onClick={unlock.unlock}>
+            {t(unlock.busy ? 'screen_unlocking' : 'screen_unlock')}
           </button>
         )}
         {canCopy && (

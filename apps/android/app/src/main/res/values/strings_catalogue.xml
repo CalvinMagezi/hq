@@ -6485,6 +6485,7 @@
     <string name="secret_receipt_label">Secret delivery receipt</string>
     <string name="row_lockbox">Lockbox</string>
     <string name="sethint_lockbox">Your keys and sign-ins for online tools, and what used them</string>
+    <string name="settings_lockbox_home">Tools, logins and keys</string>
     <string name="lockbox_items">Keys</string>
     <string name="lockbox_only_to">Sent only to %1$s</string>
     <string name="lockbox_off">Off: nobody uses it</string>
@@ -7251,7 +7252,7 @@
     <string name="term_press_cmd_n">Press Cmd N to open a folder.</string>
     <string name="term_name">Name</string>
     <string name="screen_title">Screens</string>
-    <string name="screen_row_text">See a computer and click and type on it</string>
+    <string name="screen_row_text">See, unlock and control them</string>
     <string name="web_screen">Computer screens</string>
     <string name="web_line_screen">Web page · see and use a computer</string>
     <string name="screen_here">Where HQ runs</string>
@@ -7305,6 +7306,7 @@
     <string name="screen_unlocked_by">%1$s was unlocked from %2$s, %3$s.</string>
     <string name="screen_unlocked_earlier">Earlier unlocks of %1$s</string>
     <string name="screen_unlock">Unlock</string>
+    <string name="screen_unlock_setup_technical">To unlock %1$s from here, run hq host screen-password on it, once.</string>
     <string name="screen_unlocking">Unlocking</string>
     <string name="screen_unlocked">Unlocked.</string>
     <string name="screen_not_locked">It was not locked.</string>

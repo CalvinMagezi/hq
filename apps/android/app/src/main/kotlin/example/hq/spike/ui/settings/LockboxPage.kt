@@ -465,22 +465,3 @@ private fun Agents(s: SheetScope) {
     }
     if (!s.box.shut && s.box.items.isNotEmpty()) OutlineButton(stringResource(R.string.lockbox_shut_now), enabled = !s.busy, color = Mts.DangerText) { s.actions.onShut(true) }
 }
-
-/** The row on What HQ may do that opens the Lockbox. */
-@Composable
-internal fun LockboxRow(onOpen: () -> Unit) {
-    Column(Modifier.padding(top = 12.dp)) {
-        Group {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.row_lockbox), style = HqType.BodyBold, color = Mts.Ink)
-                    Text(stringResource(R.string.sethint_lockbox), style = Small, color = Mts.InkMuted)
-                }
-                Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
-            }
-        }
-    }
-}

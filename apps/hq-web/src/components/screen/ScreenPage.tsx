@@ -12,7 +12,7 @@ import { setWatchSlot } from '~/components/screen/watchSlot'
 import { withHeld } from '~/lib/screenKeys'
 import { clampView, fillZoom, FIT, fitSize, MAX_ZOOM, TOUCH_MAX_ZOOM, viewOn, type View } from '~/lib/screenView'
 import { keepSaver, megabytes, savedSaver } from '~/lib/screenLive'
-import { ScreenExtras } from '~/components/screen/ScreenExtras'
+import { ScreenExtras, useUnlock } from '~/components/screen/ScreenExtras'
 import { ScreenStates } from '~/components/screen/ScreenStates'
 import { useLiveScreen } from '~/components/screen/useLiveScreen'
 import { screenTargets, THIS_PHONE, type ScreenTarget } from '~/lib/screenTargets'
@@ -95,6 +95,10 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
   const above = all.filter(onIt).map((c) => ({ ...c, unlocks: undefined }))
   const below = all.map((c) => (onIt(c) ? { ...c, locked: undefined, power: undefined, sleeps_in_secs: undefined } : c))
 
+  // A locked Mac with no password stored has no Unlock button, so say how to get one.
+  const locked = all.find((c) => c.locked === true && onIt(c) && c.unlock !== true && c.platform === 'macos')
+  const setUpUnlock = locked && words([t('screen_unlock_setup_technical', { name: nameOf(locked.host) })])
+
   return (
     <Panes
       detailLabel={t('screen_title')}
@@ -124,6 +128,7 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
             )}
             {touch ? words([...mine]) : null}
             <ScreenStates computers={touch ? above : all} nameOf={nameOf} />
+            {setUpUnlock}
             {chosen && (
               <Remote
                 key={chosen.id}
@@ -409,8 +414,17 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
       {received > 0 && <span>{t('screen_data_used', { mb: megabytes(received) })}</span>}
     </div>
   )
+  const unlocking = useUnlock(host, phone, () => {
+    poke.current()
+    onUnlocked()
+  })
+  const canUnlock = canAct && target.canUnlock === true
+  // A phone's bar has its own Unlock button, so only a wide page puts one here.
   const extras = canAct && !phone && (
-    <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} canUnlock={target.canUnlock} onUnlocked={() => { poke.current(); onUnlocked() }} />
+    <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} unlock={!touch && canUnlock ? unlocking : undefined} />
+  )
+  const phoneUnlock = !touch && phone && canUnlock && (
+    <ScreenExtras host={host} name={titleOf(target)} unlock={unlocking} />
   )
 
   return (
@@ -435,6 +449,11 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
             )
           })}
         </div>
+      )}
+      {unlocking.words && (
+        <p className="hq-screen-note a-body-sm" role="status">
+          {unlocking.words}
+        </p>
       )}
       {(refused ?? failure) && (
         <p className="a-body-sm" role="alert">
@@ -489,6 +508,7 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
             onFill={fill}
             display={displays.length > 1 ? { n: (displays[Math.max(0, onScreen)]?.index ?? 0) + 1, onNext: nextDisplay } : undefined}
             onKeyboard={keyboard}
+            unlock={canUnlock ? { busy: unlocking.busy, onPress: unlocking.unlock } : undefined}
           >
             {extras}
             {dataRow}
@@ -499,6 +519,7 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
         <>
           {dataRow}
           {extras}
+          {phoneUnlock}
           {canAct ? (
             <>
               <div className="hq-screen-keys">

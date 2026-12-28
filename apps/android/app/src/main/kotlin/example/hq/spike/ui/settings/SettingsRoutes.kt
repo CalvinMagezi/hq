@@ -50,7 +50,6 @@ object SettingsRoutes {
         SettingsPage.Computers to SettingsPage.Devices,
         SettingsPage.Origins to SettingsPage.Safety,
         SettingsPage.Access to SettingsPage.Safety,
-        SettingsPage.Lockbox to SettingsPage.Safety,
         SettingsPage.Noticed to SettingsPage.Technical,
         SettingsPage.SetupApp to SettingsPage.Messaging,
         SettingsPage.PairApp to SettingsPage.Messaging,

@@ -18,7 +18,7 @@ export interface ScreenTarget {
   canAct: boolean
   /** What was copied there can be fetched. */
   canCopy?: boolean
-  /** A password is stored on it, so its lock screen can be opened from here. */
+  /** A password (a phone: its PIN) is stored, so its lock screen can be opened from here. */
   canUnlock?: boolean
 }
 
@@ -29,7 +29,7 @@ export function screenTargets(computers: ScreenComputer[]): ScreenTarget[] {
   const phones = computers.flatMap((c) =>
     (c.phones ?? [])
       .filter((p) => p.state === 'ready')
-      .map((p) => ({ id: `${c.host}/${p.serial}`, host: c.host, phone: p.serial, model: p.model, android: true, platform: 'android', displays: [], canAct: true })),
+      .map((p) => ({ id: `${c.host}/${p.serial}`, host: c.host, phone: p.serial, model: p.model, android: true, platform: 'android', displays: [], canAct: true, canUnlock: p.unlock === true })),
   )
   return [...own, ...phones]
 }
