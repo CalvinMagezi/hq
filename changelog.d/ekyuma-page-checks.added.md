@@ -1,0 +1,1 @@
+A browser test on Ekyuma can now list a page's accessibility faults, look for layout faults at other widths and after a change, say how fast a page loads, save what a run did as a test, and run that test again. Tests run this way have no saved logins. Update each computer's host program to get them.

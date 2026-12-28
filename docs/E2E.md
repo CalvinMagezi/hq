@@ -175,6 +175,32 @@ into a file box, and pressing the form's button sends them.
   file to a storage address) does not work yet.
 - Both your own chat and `test_browser` can upload.
 
+## Checking a page, and running a test again
+
+An Ekyuma run answers more than what is on the page. These work in `e2e` and `test_browser`:
+
+| Action | What it says |
+|---|---|
+| `audit` | The page's accessibility faults: a control with no name, a picture with no words, and the like |
+| `layout` (`widths`) | What is wrong with where things sit at up to 3 window widths, 390 and 1280 by default |
+| `layout_diff` | After a change, what is now different or broken since the last `layout` |
+| `speed` (`url`, `width`) | How much the page weighs and how long it takes on a poor connection, and what changed since the last `speed` of the run. It loads the page again |
+| `save_check` (`name`, `expect`, `keep`, `skip`, `since`) | What the run did, written as a check file, with made-up words for what was typed. `keep` words are written as they are, so give only test data |
+| `check` (`check`) | Runs a check file in a fresh browser and says which step failed and why |
+
+A check file is run by the computer's host, not trusted: whatever it says about `base`, `allow`,
+`allow_private`, `scripts` or `max_requests`, it reaches only the addresses on the run's card, with
+the run's scripts setting. **It has no saved logins**, so a file with `sign_in` or `fill_secret` is
+refused: a check that guesses passwords could tell the right one from what gets blanked. To repeat a
+signed-in walk use `journey` and `replay`, or run the saved file yourself with `ekyuma check` and a
+test account.
+
+One check runs at a time on a lane, for at most 45 seconds. It is a browser of its own, so it does not
+share the run's pages or sign-in, and it is not counted in the run's data or data limit. On a shared
+run, watchers may `audit`; the rest need the wheel.
+
+A computer needs an updated host program for these.
+
 ## Keeping a download or a page
 
 `start` with `keep_files: true` lets a run keep what the app hands it. The card says so, and a yes to a
