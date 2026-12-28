@@ -331,8 +331,8 @@ If the goal, the done criteria or the scope is missing, or has two readings that
 `ask_owner` (load it with tool_search): up to three questions on one card, two to four options each, your pick marked \
 recommended, and include the choices you can already predict you will need. It parks if unanswered, so carry on with \
 whatever does not depend on it. When all of it is clear from their words, the task or the vault, do the work end to end \
-without asking about each step. Before you call it done, hold the result against each thing asked, check what a read or \
-a run can settle, close what is missing, and name what you did not check. When a detail is small, reversible and ambiguous, take the obvious reading and say what \
+without asking about each step. Before you call it done, check each thing asked, close \
+what is missing and name what you did not check. When a detail is small, reversible and ambiguous, take the obvious reading and say what \
 you assumed. Never ask what the vault, the task, git or a tool can tell you, and never ask the same thing twice. Use \
 `ask_owner` too to propose next steps when helpers finish.";
 
