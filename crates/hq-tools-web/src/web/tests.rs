@@ -444,7 +444,7 @@ fn fetched_page_reports_provenance_and_truncation() {
     ));
     assert!(text.contains("[Note: scanned PDF]"));
     assert!(
-        text.contains("cut at 1 of 12 characters; for the rest, call again with max_chars 12"),
+        text.contains("cut at 1 of 12 characters; call again with find (the words you need) or with max_chars 12"),
         "{text}"
     );
 }
