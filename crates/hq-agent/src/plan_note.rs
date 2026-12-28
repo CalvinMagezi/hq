@@ -42,6 +42,12 @@ const OPEN_PHRASES: &[&str] = &[
     "close off",
     "across all",
     "on all my",
+    "brainstorm",
+    "what would it take",
+    "two things",
+    "three things",
+    "four things",
+    "a few things",
 ];
 
 /// Verbs that start a piece of work. One alone is a single step ("fix the typo"); two of them, or
@@ -51,6 +57,7 @@ const WORK_VERBS: &[&str] = &[
     "analyse",
     "analyze",
     "build",
+    "check",
     "clean",
     "collect",
     "compare",
@@ -71,6 +78,7 @@ const WORK_VERBS: &[&str] = &[
     "organize",
     "prepare",
     "publish",
+    "reconcile",
     "review",
     "send",
     "ship",
@@ -79,6 +87,7 @@ const WORK_VERBS: &[&str] = &[
     "test",
     "tidy",
     "update",
+    "verify",
     "write",
 ];
 
@@ -203,6 +212,8 @@ mod tests {
             "Fix the broken links across the whole allotment club site",
             "For Saturday:\n1. the header photo\n2. a contact page\n3. opening hours",
             "Could you help me plan the move to the new stall next month?",
+            "I need two things by Friday, the rota and a note for the landlord",
+            "Verify the member list and reconcile it with the fees paid",
         ] {
             assert!(is_big_ask(ask), "{ask}");
         }
