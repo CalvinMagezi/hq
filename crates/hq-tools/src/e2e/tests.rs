@@ -690,3 +690,80 @@ fn reading_in_parts_and_saying_yes_to_a_pop_up_are_passed_on_only_when_asked() {
     let yes = request_for("act", &json!({"act": press, "accept_dialogs": true}));
     assert_eq!(yes["accept_dialogs"], true);
 }
+
+#[test]
+fn keeping_files_is_on_the_card_and_only_our_own_engine_does_it() {
+    let mut args = start();
+    args["keep_files"] = json!(true);
+    assert!(refusal(&args).is_none());
+    assert_eq!(engine_of(&args), "ekyuma");
+    let card = describe(&args).unwrap();
+    assert!(card.contains("Exports/Downloads"), "{card}");
+    assert!(!describe(&start()).unwrap().contains("Exports/Downloads"));
+    for (key, value) in [("engine", "chromium"), ("device", "phone")] {
+        let mut other = args.clone();
+        other[key] = json!(value);
+        assert!(refusal(&other).is_some(), "{key}");
+    }
+    // A yes to the same run without files does not cover one that keeps them.
+    let mut plain = start();
+    plain["title"] = json!("keeping files");
+    plain["target"] = json!("http://localhost:4178");
+    let mut keeping = plain.clone();
+    keeping["keep_files"] = json!(true);
+    yes::remember(&plain, "macbook");
+    assert!(yes::covers(&plain));
+    assert!(!yes::covers(&keeping));
+}
+
+#[test]
+fn branches_and_files_need_their_words_and_wait_for_no_one() {
+    let lane = "l9-1";
+    for good in [
+        json!({"action":"fork","lane":lane}),
+        json!({"action":"fork","lane":lane,"count":8}),
+        json!({"action":"look","lane":lane,"branch":"b1"}),
+        json!({"action":"pdf","lane":lane}),
+        json!({"action":"download","lane":lane,"file":1}),
+        json!({"action":"finish","lane":lane,"branch":"b1"}),
+    ] {
+        assert!(refusal(&good).is_none(), "{good}");
+        assert!(!changes_computer(&good), "{good}");
+    }
+    for bad in [
+        json!({"action":"fork","lane":lane,"count":0}),
+        json!({"action":"fork","lane":lane,"count":9}),
+        json!({"action":"look","lane":lane,"branch":"b 1"}),
+        json!({"action":"download","lane":lane}),
+        json!({"action":"pdf"}),
+    ] {
+        assert!(refusal(&bad).is_some(), "{bad}");
+    }
+    for a in ["pdf", "download"] {
+        assert!(output_taints(&json!({ "action": a })), "{a}");
+    }
+}
+
+#[test]
+fn a_branch_is_named_on_each_request_and_finish_ends_only_it() {
+    let script =
+        Script::new(json!({"ok":true,"result":{},"downloads":[{"file":1,"name":"a.csv"}]}));
+    let ask = |m: &str, p: Value| script.ask(m, p);
+    let run = |action: &str, args: Value| {
+        act(&ask, "macbook", action, &args, Map::new(), None, None).unwrap()
+    };
+    run("fork", json!({"action":"fork","lane":"l9-1","count":2}));
+    let looked = run("look", json!({"action":"look","lane":"l9-1","branch":"b2"}));
+    assert_eq!(looked["downloads"][0]["name"], "a.csv");
+    let done = run(
+        "finish",
+        json!({"action":"finish","lane":"l9-1","branch":"b2"}),
+    );
+    assert_eq!(done["closed_branch"], "b2");
+    let seen = script.seen.lock().unwrap();
+    assert_eq!(seen[0].1["request"], json!({"op":"fork","count":2}));
+    assert_eq!(seen[1].1["request"], json!({"op":"snapshot","branch":"b2"}));
+    assert_eq!(seen[2].0, "e2e.call", "the run itself goes on");
+    assert_eq!(seen[2].1["request"], json!({"op":"close","branch":"b2"}));
+    assert_eq!(seen.len(), 3);
+}

@@ -121,6 +121,34 @@ fix how they are read. `list` shows the recordings kept.
 - Requests are matched by method and address, in order, not by what they send. A WebSocket is not
   recorded, so a played run of a live page stops at the point it would have listened.
 
+## Trying paths side by side
+
+`fork` copies a run as it stands, page, half-filled form and sign-in included, into one or more
+branches. Every later action takes `branch`, so a tester can try "pay now" and "cancel" from the same
+screen without starting again. `finish` with a `branch` ends only that branch; without one it ends the
+run and every branch.
+
+- Ekyuma only, on a computer or phone running Linux or Android. A Mac answers that it cannot.
+- A branch is the same visitor to the app: what one sends is really sent. Eight branches at a time.
+- Not with `data_limit_kb`, and not in a recording, which holds the run's own requests only.
+- Both your own chat and `test_browser` can branch.
+- On a shared run, only the agent with the wheel can fork, act in a branch or close one. Watchers can
+  look at a branch.
+
+## Keeping a download or a page
+
+`start` with `keep_files: true` lets a run keep what the app hands it. The card says so, and a yes to a
+run without it does not cover one with it. Then:
+
+- A reply lists `downloads` when the app hands over a file. `download` with that `file` number keeps it.
+- `pdf` keeps the page as a PDF, for a receipt or a confirmation. It is a picture of the page on A4
+  sheets, with no text to select, and saved logins are covered as in a screenshot.
+
+Both are saved in your vault under `Exports/Downloads/<month>` and shown as a card in chat. They are
+recorded as imported, so reading one counts as reading outside text. HQ picks the folder and the ending,
+and unpacks or runs nothing. A run keeps up to 5 MB of downloads in all. Only your own chat can do this,
+on Ekyuma.
+
 ## A bad connection and a weak phone
 
 For apps used where data is slow, costly or gone. The card says what a run will do. A host too old for

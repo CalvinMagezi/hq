@@ -269,6 +269,19 @@ async fn a_yes_to_a_test_on_a_phone_names_it_and_covers_no_other_place() {
     assert_eq!(sent(dir.path(), "e2e.open").len(), 1);
 }
 
+#[test]
+fn an_outside_tester_may_branch_a_run_but_keeps_no_files() {
+    assert!(outside_refusal(&json!({"action":"fork","lane":"l1-1","count":2})).is_none());
+    assert!(outside_refusal(&json!({"action":"look","lane":"l1-1","branch":"b1"})).is_none());
+    for bad in [
+        json!({"action":"pdf","lane":"l1-1"}),
+        json!({"action":"download","lane":"l1-1","file":1}),
+        json!({"action":"start","target":"http://localhost:3000","title":"t","profiles":[],"keep_files":true}),
+    ] {
+        assert!(outside_refusal(&bad).is_some(), "{bad}");
+    }
+}
+
 #[tokio::test]
 async fn a_lanes_computer_is_remembered_until_it_ends() {
     let (dir, tool) = tester();
@@ -279,6 +292,13 @@ async fn a_lanes_computer_is_remembered_until_it_ends() {
     tool.run(host.clone(), start("lark")).await.unwrap();
     let key = (actors::agent_key("lark"), "l1-1".to_string());
     assert_eq!(lanes().get(&key).map(String::as_str), Some("macbook"));
+    let branch = from(
+        "lark",
+        json!({"action": "finish", "lane": "l1-1", "branch": "b1"}),
+    );
+    let closed = tool.run(host.clone(), branch).await.unwrap();
+    assert_eq!(closed["closed_branch"], "b1", "{closed}");
+    assert!(lanes().get(&key).is_some(), "the run goes on");
     let done = from("lark", json!({"action": "finish", "lane": "l1-1"}));
     tool.run(host, done).await.unwrap();
     assert!(lanes().get(&key).is_none());
