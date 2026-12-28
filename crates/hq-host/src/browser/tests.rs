@@ -120,23 +120,76 @@ fn several_profiles_need_a_name() {
     let _a = fake_extension(
         s.socket_path(),
         "pa",
-        |_| json!({"ok": true, "result": {"who": "a"}}),
+        |_| json!({"ok": true, "result": {"who": "a", "tabs": [{"id": 1}]}}),
     );
     let _b = fake_extension(
         s.socket_path(),
         "pb",
-        |_| json!({"ok": true, "result": {"who": "b"}}),
+        |_| json!({"ok": true, "result": {"who": "b", "tabs": [{"id": 2}]}}),
     );
     wait_for_profiles(&s, 2);
-    let (code, msg) = answer(&s, "browser.tabs", &json!({})).unwrap_err();
+    let (code, msg) = answer(&s, "browser.look", &json!({})).unwrap_err();
     assert_eq!(code, "profile_required");
     assert!(msg.contains("pa") && msg.contains("pb"), "{msg}");
-    assert_eq!(
-        answer(&s, "browser.tabs", &json!({"profile":"pb"})).unwrap()["who"],
-        "b"
-    );
-    let (code, _) = answer(&s, "browser.tabs", &json!({"profile":"nope"})).unwrap_err();
+    let named = answer(&s, "browser.look", &json!({"profile": "pb"})).unwrap();
+    assert_eq!(named["who"], "b");
+    // A tab id says which profile is meant.
+    let by_tab = answer(&s, "browser.look", &json!({"tab_id": 2})).unwrap();
+    assert_eq!(by_tab["who"], "b");
+    // No profile has this one, so it is still a question.
+    let (code, _) = answer(&s, "browser.look", &json!({"tab_id": 9})).unwrap_err();
+    assert_eq!(code, "profile_required");
+    let (code, _) = answer(&s, "browser.look", &json!({"profile": "nope"})).unwrap_err();
     assert_eq!(code, "profile_not_found");
+    // Both are called "Work" here, so the name alone does not choose.
+    let (code, _) = answer(&s, "browser.look", &json!({"profile": "work"})).unwrap_err();
+    assert_eq!(code, "profile_required");
+
+    let all = answer(&s, "browser.tabs", &json!({})).unwrap();
+    let marked: Vec<_> = all["tabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["id"].as_i64().unwrap(), t["profile_id"].as_str().unwrap()))
+        .collect();
+    assert_eq!(marked, [(1, "pa"), (2, "pb")]);
+    assert_eq!(all["profiles"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_profile_is_called_what_chrome_calls_it_until_the_owner_names_it() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let data = dir.path().join("chrome");
+    let id = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
+    let storage = data
+        .join("Profile 2/Local Extension Settings")
+        .join(crate::chrome_install::extension_id().unwrap());
+    std::fs::create_dir_all(&storage).unwrap();
+    std::fs::write(storage.join("000003.log"), id).unwrap();
+    std::fs::write(
+        data.join("Local State"),
+        r#"{"profile":{"info_cache":{"Profile 2":{"name":"Research"}}}}"#,
+    )
+    .unwrap();
+    s.set_chrome_data(data);
+    let mut stream = UnixStream::connect(s.socket_path()).unwrap();
+    write_json_frame(
+        &mut stream,
+        &json!({"type": "hello", "profile_id": id, "profile_label": "profile-1b9d6bcd"}),
+    )
+    .unwrap();
+    let ack = read_json_frame(&mut stream).unwrap().unwrap();
+    assert_eq!(ack["chrome_profile"], "Research");
+    wait_for_profiles(&s, 1);
+    let profile = &s.profiles()[0];
+    assert_eq!(profile.name(), "Research");
+    assert_eq!(profile.chrome_dir.as_deref(), Some("Profile 2"));
+    assert_eq!(s.resolve_profile(Some("research")).unwrap(), id);
+    // A name from the popup wins, and Chrome's still finds it.
+    let mut renamed = profile.clone();
+    renamed.profile_label = "Mine".into();
+    assert_eq!(renamed.name(), "Mine");
 }
 
 #[test]

@@ -669,3 +669,24 @@ fn a_host_that_takes_no_notice_of_record_is_told_to_update() {
     assert!(err.to_string().contains("host_update"), "{err}");
     assert_eq!(*calls.lock().unwrap(), vec!["e2e.open", "e2e.close"]);
 }
+
+#[test]
+fn reading_in_parts_and_saying_yes_to_a_pop_up_are_passed_on_only_when_asked() {
+    let look = request_for(
+        "look",
+        &json!({"find": "sack", "from": 40, "max_chars": 900}),
+    );
+    assert_eq!(
+        look,
+        json!({"op": "snapshot", "find": "sack", "from": 40, "max_chars": 900})
+    );
+    assert_eq!(
+        request_for("look", &json!({"from": 0, "find": ""})),
+        json!({"op": "snapshot"})
+    );
+    let press = json!({"type": "click", "reference": "e1-000000"});
+    let plain = request_for("act", &json!({"act": press, "accept_dialogs": false}));
+    assert_eq!(plain, json!({"op": "act", "action": press}));
+    let yes = request_for("act", &json!({"act": press, "accept_dialogs": true}));
+    assert_eq!(yes["accept_dialogs"], true);
+}

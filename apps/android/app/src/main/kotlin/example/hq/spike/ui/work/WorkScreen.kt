@@ -73,6 +73,9 @@ fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, 
         if (state.failed) NotAnsweringLine(stringResource(R.string.work_failed), onRetry)
         if (!state.loaded) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { if (!state.failed) SkeletonCards() }
+        } else if (state.items.isEmpty() && state.failed) {
+            // The line above says HQ could not be asked; an old "nothing running" would say otherwise.
+            Box(Modifier.weight(1f).fillMaxWidth())
         } else if (state.items.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.work_none_title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })

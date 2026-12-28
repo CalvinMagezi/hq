@@ -18,6 +18,7 @@
 use hq_core::redact::looks_like_credential;
 use serde_json::Value;
 
+use hq_tool_api::connected;
 use hq_tool_api::util::arg_str;
 
 pub use crate::skip_rules::{ALWAYS_HELD, HELD_AFTER_OUTSIDE_TEXT, Step, Verdict, still_waits};
@@ -96,20 +97,24 @@ fn name_words(name: &str) -> Vec<String> {
     out
 }
 
-/// Whether the connected app's tool this call names has one of `words` in its name, and is not a
-/// plain read by its first word.
+/// Whether a tool this call to a connected app runs has one of `words` in its name, and does more
+/// than read or draft. A tool that runs another is judged by the one inside.
 fn app_tool(remote_mcp: bool, args: &Value, words: &[&str]) -> bool {
-    if !remote_mcp {
-        return false;
-    }
-    let name = name_words(&arg_str(args, "tool"));
-    let reads = name.iter().any(|w| {
-        matches!(
-            w.as_str(),
-            "get" | "list" | "search" | "read" | "find" | "fetch" | "describe" | "draft" | "count"
-        )
-    });
-    !reads && name.iter().any(|w| words.contains(&w.as_str()))
+    remote_mcp
+        && connected::tools_run(args).into_iter().any(|tool| {
+            !connected::reads_or_drafts_name(tool)
+                && name_words(tool).iter().any(|w| words.contains(&w.as_str()))
+        })
+}
+
+/// Whether a call to a connected app that does more than read carries a send switch or a send time,
+/// so a draft or a saved post goes out to people.
+fn app_sends(remote_mcp: bool, args: &Value) -> bool {
+    remote_mcp
+        && connected::sends_now(args)
+        && !connected::tools_run(args)
+            .into_iter()
+            .all(connected::only_reads_name)
 }
 
 const PAYS: &[&str] = &[
@@ -130,8 +135,25 @@ const PAYS: &[&str] = &[
     "subscribe",
 ];
 const REACHES_PEOPLE: &[&str] = &[
-    "send", "reply", "forward", "post", "comment", "invite", "share", "message", "tweet", "email",
-    "sms", "call", "respond", "notify",
+    "send",
+    "reply",
+    "forward",
+    "post",
+    "comment",
+    "invite",
+    "share",
+    "message",
+    "tweet",
+    "email",
+    "sms",
+    "call",
+    "respond",
+    "notify",
+    "sendsms",
+    "sendmail",
+    "sendmessage",
+    "sendemail",
+    "sendbulk",
 ];
 
 /// Whether a request sent with a key from the Lockbox changes something at one of `hosts`, or at an
@@ -184,6 +206,7 @@ fn spends(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
 
 fn messages(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
     app_tool(remote_mcp, args, REACHES_PEOPLE)
+        || app_sends(remote_mcp, args)
         || key_reaches(tool, args, CHAT_HOSTS, REACHES_PEOPLE)
         || tool == google::TOOL && google::reaches_people(args)
         || crate::device_actions::reaches_someone(tool)

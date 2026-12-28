@@ -128,6 +128,9 @@ it says to update rather than testing under good conditions.
   not counted again.
 - On an `ekyuma` run, `usage` says what the run cost (data, requests, reuses, the heaviest addresses)
   and `problems` says what broke: console errors, uncaught errors, and requests that failed.
+- On an `ekyuma` run, `look` takes `find` (only the lines holding some text) and `from` (read on where a
+  long reply was cut). A `confirm` or `prompt` is answered no, unless that `act` passes
+  `accept_dialogs`; the reply lists what was shown in `dialogs`.
 - A connection that fails during `sign_in` answers `connection_failed`, and the login is not counted
   as refused.
 - `device: weak_phone` is a 360 by 800 screen with the processor slowed six times.
@@ -176,12 +179,30 @@ A helper that has to wait for your answer is told when it comes, and carries on 
 sees and uses only the browsers it started. HQ's own chat sees them all and can stop them, and Stop
 everything ends every one.
 
-`test_browser` uses HQ's own light engine for a run with a login, as `e2e` does, and a real browser that
-starts empty for a run without one. The tester can ask for either with `engine`. On Ekyuma the page's
-scripts run, there is no phone screen and nothing loads from addresses off the card, and the card names
-the engine. A yes for one engine does not cover the other. Neither is your
+`test_browser` picks the engine as `e2e` does: HQ's own light engine, unless the run is as a phone, asks
+for `services: true`, or is a journey or a poor-connection test with no login, which use a real browser
+that starts empty. The tester can ask for either with `engine`. On Ekyuma the page's scripts run, there
+is no phone screen and nothing loads from addresses off the card, and the card names the engine. A yes
+for one engine does not cover the other. Neither is your
 own Chrome, which stays closed to helpers unless you lend them a site (`helper_browser`), and closed to
 outside agents.
+
+## From ChatGPT or Claude
+
+An agent that already reaches HQ through a connection needs nothing new installed or reconnected, as long
+as the connection was allowed as **Everything** or **Working helper**. Read only, Tasks only and Notes and
+tasks do not have `test_browser`: disconnect such a connection and connect it again with Working helper.
+
+Ask it, for example: "Using HQ's `test_browser`, test https://staging.example.com: open each page, try the
+forms, and tell me what is broken. Use Ekyuma."
+
+| It does this without asking you | It waits for your yes |
+|---|---|
+| Sees the names of saved logins and lists its own runs | Starting a test: the card names the agent, the computer, every address and every login |
+| Inside a run you allowed: opens, reads, pictures, clicks, fills, changes the connection, finishes | The same test on new addresses, with another login, on the other engine or on another computer |
+|  | The same test again the next day |
+
+It never types a password itself, never reaches your own Chrome, and cannot record runs.
 
 ## On a real Android phone
 
@@ -285,7 +306,13 @@ is the engine's to-do list.
 
 ## Limits worth knowing
 
-- Eight lanes at once per computer; a lane idle for 15 minutes is stopped; one reply may take 60 s.
+- 24 lanes at once on a computer and 8 on a phone, at most 8 of them Chromium, and 3 for one helper
+  or connected agent. A lane busy with a step still counts and is listed. A second call to it waits
+  its turn. A lane idle for 15 minutes is stopped; one reply may take 60 s.
+- What a lane of HQ's engine holds (4-processor Linux, release build, all lanes working at once):
+  about 3 MB each on a plain page, 14 MB on a page that draws a 600-row table with scripts. 50 of
+  the second kind held 680 MB together. A page that takes memory or never finishes costs its own
+  lane only. Phone and Mac figures are not measured yet.
 - Three at once for a helper or an outside agent.
 - `e2e` is your own chat's: a helper, a team or a connector cannot start or drive its runs.
 - A locked-down host opens no lane.

@@ -1,0 +1,1 @@
+**ChatGPT and Claude test on Ekyuma.** `test_browser` now uses HQ's own browser engine by default, as your own chat does. An outside agent no longer has to name the computer on every step after `start`, and can list saved login names with several computers connected.

@@ -115,4 +115,11 @@ class WorkScreenTest {
         rule.onNodeWithTag("skeleton", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(1, retried)
     }
+
+    @Test fun aFailedReadNeverSaysNothingIsRunning() {
+        show(WorkUi(loaded = true, failed = true))
+        rule.onNodeWithText("HQ could not be asked what is running", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Nothing is running").assertDoesNotExist()
+        rule.onNodeWithText("Topics").assertIsDisplayed()
+    }
 }

@@ -205,10 +205,14 @@ What this means:
 
 On a Mac, on an Android phone and on the phone HQ runs on, HQ can read what is on the screen as names (buttons, links, fields
 and words) and press or fill one by its name, such as **Authorize**. This needs no picture, so it is quicker and sends less to
-the model. A name has to match as a whole. When two things share it, HQ has to say which.
+the model. A name has to match as a whole, though not its case or its quote marks. A heading and a button that say the same
+mean the button; when two buttons share a name, HQ has to say which. A step by name waits up to a few seconds for something
+that is not there yet or is still greyed out. A read also says which app it came from, and when the front window is on
+another display.
 
-Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list only when
-asked, so the first read of a page may come back short.
+Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list of a page
+only when asked, so HQ reads an empty page once more. On a Mac, macOS sometimes will not say which app is in front; HQ
+then asks the app that owns the front window.
 
 A Linux computer cannot say what is a button or a field. With `tesseract-ocr` installed, HQ instead reads the lines of
 text off the picture, on that computer, and can wait for one or click one. It cannot fill a field by name there, and it
