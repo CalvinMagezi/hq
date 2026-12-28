@@ -1147,6 +1147,37 @@ fn an_ekyuma_run_branches_and_hands_over_files() {
     lanes.close(&json!({"lane": lane})).unwrap();
 }
 
+#[test]
+fn an_ekyuma_run_keeps_the_zone_it_was_given_and_refuses_a_blocked_control() {
+    let app = site(|_| {
+        html(
+            "<button style=\"pointer-events:none\" onclick=\"document.querySelector('p').textContent = 'sent'\">Send</button><p></p><script>document.querySelector('p').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone</script>",
+        )
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "scripts": true, "time_zone": "Africa/Kampala"}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let page = text_of(&lanes, lane);
+    assert!(page.contains("Africa/Kampala"), "{page}");
+    let button = ref_on(&page, "button \"Send\"");
+    let press = json!({"op": "act", "action": {"type": "click", "reference": button}});
+    let refused = call(&lanes, lane, press.clone());
+    assert_eq!(refused["error"]["code"], "blocked", "{refused}");
+    let mut anyway = press;
+    anyway["force"] = json!(true);
+    let done = call(&lanes, lane, anyway);
+    assert_eq!(done["ok"], true, "{done}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
 /// A test file given at `open`, put into a file box and sent, through the host and the real engine.
 #[test]
 fn an_ekyuma_run_uploads_a_test_file() {

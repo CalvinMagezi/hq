@@ -216,6 +216,8 @@ it says to update rather than testing under good conditions.
 - On an `ekyuma` run, `look` takes `find` (only the lines holding some text) and `from` (read on where a
   long reply was cut). A `confirm` or `prompt` is answered no, unless that `act` passes
   `accept_dialogs`; the reply lists what was shown in `dialogs`.
+- On an `ekyuma` run, pressing a hidden or covered control is refused as `blocked`, as in a real
+  browser. `force` on `act` presses it anyway. Page scripts run in the owner's time zone when one is set.
 - A connection that fails during `sign_in` answers `connection_failed`, and the login is not counted
   as refused.
 - `device: weak_phone` is a 360 by 800 screen with the processor slowed six times.

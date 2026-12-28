@@ -855,8 +855,13 @@ impl Lanes {
             policy["target"] = json!(target);
             policy["device"] = json!(device);
             policy["network"] = json!(link);
-        } else if let Some(link) = link {
-            policy["network"] = json!(link);
+        } else {
+            if let Some(link) = link {
+                policy["network"] = json!(link);
+            }
+            if let Some(zone) = p.get("time_zone").and_then(Value::as_str) {
+                policy["time_zone"] = json!(zone);
+            }
         }
         if engine == "ekyuma" {
             policy["max_millis"] = json!(EKYUMA_RUN_MILLIS);
@@ -1015,6 +1020,8 @@ impl Lanes {
             Some("only an ekyuma run uploads files: start one without engine chromium")
         } else if !ours && clean.get("accept_dialogs").is_some() {
             Some("only an ekyuma run answers yes to pop-ups: leave out accept_dialogs")
+        } else if !ours && clean.get("force").is_some() {
+            Some("only an ekyuma run takes force: leave it out")
         } else if !ours && op == "network" && clean["network"] == json!("lossy") {
             Some("a lossy link needs the ekyuma engine")
         } else {

@@ -867,7 +867,7 @@ dependencies = [
 [[package]]
 name = "boa_ast"
 version = "0.22.0"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "bitflags 2.13.2",
  "boa_interner",
@@ -882,7 +882,7 @@ dependencies = [
 [[package]]
 name = "boa_engine"
 version = "0.22.0"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -2103,7 +2103,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.10",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -2529,8 +2529,8 @@ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
 
 [[package]]
 name = "ekyuma-act"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
@@ -2546,8 +2546,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-connect"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "ekyuma-net",
  "encoding_rs",
@@ -2560,8 +2560,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-core"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "serde",
  "serde_json",
@@ -2569,29 +2569,30 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-dom"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "ekyuma-connect",
  "ekyuma-core",
  "ekyuma-net",
  "encoding_rs",
  "html5ever 0.40.1",
+ "regress",
  "url",
 ]
 
 [[package]]
 name = "ekyuma-fixtures"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "ekyuma-connect",
 ]
 
 [[package]]
 name = "ekyuma-fork"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "nix 0.31.3",
  "rustix 1.1.6",
@@ -2599,8 +2600,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-net"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "ekyuma-core",
  "url",
@@ -2608,8 +2609,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-render"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2623,6 +2624,7 @@ dependencies = [
  "parley",
  "pdf-substitute-fonts",
  "png",
+ "serde",
  "stylo",
  "stylo_static_prefs",
  "stylo_traits",
@@ -2631,19 +2633,21 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-script"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "boa_engine",
  "ekyuma-dom",
  "ekyuma-net",
+ "jiff 1.1.1",
+ "ring",
  "url",
 ]
 
 [[package]]
 name = "ekyuma-snapshot"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "ekyuma-core",
  "ekyuma-dom",
@@ -2653,8 +2657,8 @@ dependencies = [
 
 [[package]]
 name = "ekyuma-tool"
-version = "0.1.14"
-source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.14#a1ba01694d85b3d2571f32d7cb249e24d095b043"
+version = "0.1.15"
+source = "git+https://github.com/CalvinMagezi/ekyuma?tag=v0.1.15#2697f42d6d304afe8dc34a94b72d05a2bbc71287"
 dependencies = [
  "base64 0.22.1",
  "ekyuma-act",
@@ -2667,6 +2671,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stacker",
+ "url",
 ]
 
 [[package]]
@@ -3760,7 +3765,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
 dependencies = [
  "bstr",
- "hashbrown 0.17.1",
+ "hashbrown 0.16.1",
 ]
 
 [[package]]
@@ -7017,6 +7022,7 @@ checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core 1.1.1",
  "jiff-static 1.1.1",
+ "jiff-tzdb 1.0.0",
  "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
