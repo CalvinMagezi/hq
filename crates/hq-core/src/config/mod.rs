@@ -1217,7 +1217,11 @@ const PROVIDER_HOSTS: &[(&str, &str)] = &[
     ("kimi.com", "Kimi"),
 ];
 
-fn provider_label(entry: &BackendEntry) -> String {
+/// Whose service a backend is, as the owner knows it.
+pub fn provider_label(entry: &BackendEntry) -> String {
+    if entry.kind == BackendKind::ChatgptPlan {
+        return "ChatGPT".to_string();
+    }
     let endpoint = entry
         .endpoint
         .clone()

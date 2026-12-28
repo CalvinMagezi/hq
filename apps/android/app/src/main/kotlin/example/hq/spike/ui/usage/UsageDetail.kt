@@ -45,6 +45,8 @@ data class UsageDetail(
     val limit: DailyLimit?,
     val windows: List<WindowRow> = emptyList(),
     val models: List<ModelTokensRow> = emptyList(),
+    /** Where the owner reads what is left on a plan that tells apps nothing about it. */
+    val planUsageUrl: String? = null,
 )
 
 /** The words of the usage sheet and the More menu's spending line, built from a [UsageSnapshot] the way the usage line is. */
@@ -80,19 +82,35 @@ object UsageSheetWords {
         val plan = service?.provider == UsageWords.COPILOT && UsageWords.copilotChip(s.copilot) != null
         val left = if (plan) s.copilot.obj("quota").num("remaining")?.let(UsageWords::compact) else UsageWords.leftText(row.obj("provider"))
         val leftWords = left?.let { w.s(if (plan) R.string.usage_sheet_left_requests else R.string.usage_sheet_left) }
-        val (spent, fromRecord) = if (plan) emptyList<SpentFigure>() to false else spentFigures(w, row)
+        // The ChatGPT plan has no money and no balance to show: tokens HQ used, and why that is all.
+        val chatgpt = UsageWords.isPlan(row)
+        val (spent, fromRecord) = if (plan) {
+            emptyList<SpentFigure>() to false
+        } else if (chatgpt) {
+            listOf("today" to R.string.usage_sheet_today, "week" to R.string.usage_sheet_week)
+                .map { (key, label) -> SpentFigure(w.s(label), w.s(R.string.usage_sheet_tokens, UsageWords.compact(UsageWords.tokens(row, key)))) } to true
+        } else {
+            spentFigures(w, row)
+        }
         val windows = windowRows(w, row.obj("provider"), now, zone)
         return UsageDetail(
             provider = provider,
             model = model,
             left = left,
             leftWords = leftWords,
-            status = if (left == null && windows.isEmpty()) UsageWords.statusWords(w, status).takeIf { it.isNotBlank() } else null,
+            status = if (chatgpt && status == "empty") {
+                w.s(R.string.usage_line_limit, provider)
+            } else if (left == null && windows.isEmpty()) {
+                UsageWords.statusWords(w, status).takeIf { it.isNotBlank() }
+            } else {
+                null
+            },
             spent = spent,
-            spentNote = if (fromRecord && spent.isNotEmpty()) w.s(R.string.usage_sheet_record) else null,
+            spentNote = if (chatgpt) w.s(R.string.usage_sheet_plan_note) else if (fromRecord && spent.isNotEmpty()) w.s(R.string.usage_sheet_record) else null,
             local = false,
             localNote = null,
             limit = dailyLimit(w, s.budgets, chain.firstOrNull()?.backend, now, zone),
+            planUsageUrl = if (chatgpt) UsageWords.CHATGPT_USAGE_URL else null,
             windows = windows,
             models = modelRows(w, s.providers),
         )

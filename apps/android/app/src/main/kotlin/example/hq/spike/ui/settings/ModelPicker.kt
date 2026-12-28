@@ -9,18 +9,31 @@ import java.io.File
 /** One Copilot model HQ can use, as `/api/models` lists it. Nothing here is a fixed list: a new model appears when Copilot adds it. */
 data class PickModel(val id: String, val name: String, val vendor: String?, val context: Long?, val million: Boolean, val preview: Boolean, val active: Boolean, val background: Boolean = false)
 
-/** A configured AI service that is not in the Copilot list. [backend] is what HQ is told to switch to. */
-data class PickBackend(val backend: String, val model: String?, val host: String?, val active: Boolean, val background: Boolean = false)
+/** A configured AI service that is not in the Copilot list. [backend] is what HQ is told to switch to; [service] is whose it is, and [plan] marks the ChatGPT plan's own entry. */
+data class PickBackend(val backend: String, val model: String?, val host: String?, val active: Boolean, val background: Boolean = false, val service: String? = null, val plan: Boolean = false)
 
-data class ModelList(val activeModel: String, val models: List<PickModel>, val others: List<PickBackend>, val stale: Boolean) {
+/** One model of the owner's ChatGPT plan. */
+data class PlanPick(val model: String, val name: String, val active: Boolean) {
+    /** What the sheet hands back for this row, so it is not mistaken for a Copilot model of the same name. */
+    val pickId: String get() = PREFIX + model
+
+    companion object {
+        const val PREFIX = "chatgpt:"
+    }
+}
+
+data class ModelList(val activeModel: String, val models: List<PickModel>, val others: List<PickBackend>, val stale: Boolean, val plan: List<PlanPick> = emptyList()) {
     /** What the owner reads for [id], a model id or a service name. */
     fun nameOf(id: String): String =
-        models.firstOrNull { it.id == id }?.name ?: others.firstOrNull { it.backend == id }?.let { it.model ?: it.backend } ?: id
+        models.firstOrNull { it.id == id }?.name ?: plan.firstOrNull { it.pickId == id }?.name ?: others.firstOrNull { it.backend == id }?.let { it.model ?: it.backend } ?: id
 
     /** Copilot models grouped by their maker, makers in the order the list first names them. */
     fun byVendor(): List<Pair<String?, List<PickModel>>> = models.groupBy { it.vendor?.takeIf { v -> v.isNotBlank() } }.toList()
 
-    val isEmpty: Boolean get() = models.isEmpty() && others.isEmpty()
+    /** The other services as the main pick lists them: the plan's own entry is left out when its models are listed. */
+    val mainOthers: List<PickBackend> get() = if (plan.isEmpty()) others else others.filterNot { it.plan }
+
+    val isEmpty: Boolean get() = models.isEmpty() && others.isEmpty() && plan.isEmpty()
 
     companion object {
         fun parse(json: JSONObject): ModelList {
@@ -44,10 +57,25 @@ data class ModelList(val activeModel: String, val models: List<PickModel>, val o
                 (0 until a.length()).mapNotNull { i ->
                     val b = a.optJSONObject(i) ?: return@mapNotNull null
                     val name = b.optString("backend").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    PickBackend(name, b.optString("model").takeIf { it.isNotBlank() && it != "null" }, b.optString("host").takeIf { it.isNotBlank() && it != "null" }, b.optBoolean("active"), b.optBoolean("background"))
+                    PickBackend(
+                        name,
+                        b.optString("model").takeIf { it.isNotBlank() && it != "null" },
+                        b.optString("host").takeIf { it.isNotBlank() && it != "null" },
+                        b.optBoolean("active"),
+                        b.optBoolean("background"),
+                        b.optString("service").takeIf { it.isNotBlank() && it != "null" },
+                        b.optBoolean("plan"),
+                    )
                 }
             } ?: emptyList()
-            return ModelList(json.optString("active_model"), models, others, json.optBoolean("stale"))
+            val plan = json.optJSONArray("chatgpt")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    val m = a.optJSONObject(i) ?: return@mapNotNull null
+                    val id = m.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    PlanPick(id, m.optString("name").takeIf { it.isNotBlank() } ?: id, m.optBoolean("active"))
+                }
+            } ?: emptyList()
+            return ModelList(json.optString("active_model"), models, others, json.optBoolean("stale"), plan)
         }
     }
 }
@@ -74,8 +102,8 @@ object ModelWords {
         else -> w.s(R.string.settings_model_failed, name)
     }
 
-    /** The second line of another service's row: where it runs. */
-    fun detail(b: PickBackend): String = listOfNotNull(b.model, b.host).joinToString(" · ")
+    /** The second line of another service's row: whose it is, or where it runs when HQ does not say. */
+    fun detail(b: PickBackend): String = listOfNotNull(b.model, b.service ?: b.host).joinToString(" · ")
 }
 
 /** The last list HQ sent, kept on the phone so the sheet has something to show when HQ is out of reach. */

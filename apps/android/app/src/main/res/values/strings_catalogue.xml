@@ -743,6 +743,8 @@
     <string name="settings_model_row_note">Your pick is used for every chat and task, from your next message, until you change it.</string>
     <string name="settings_model_sheet_title">Choose the AI</string>
     <string name="settings_model_copilot_label">GitHub Copilot models</string>
+    <string name="settings_model_chatgpt_label">ChatGPT plan models</string>
+    <string name="settings_model_through">%1$s through %2$s</string>
     <string name="settings_model_other_label">Your other AI services</string>
     <string name="settings_model_context_k">%1$sK context</string>
     <string name="settings_model_context_m">1M context</string>
@@ -1288,6 +1290,11 @@
     <string name="access_see_all">See everything you allowed</string>
     <string name="usage_line_left">%1$s %2$s left</string>
     <string name="usage_line_today">%1$s %2$s today</string>
+    <string name="usage_line_plan">%1$s · %2$s tokens used today</string>
+    <string name="usage_chip_plan">%1$s %2$s used</string>
+    <string name="usage_sheet_tokens">%1$s tokens</string>
+    <string name="usage_sheet_plan_link">Open your usage in ChatGPT</string>
+    <string name="usage_sheet_plan_note">OpenAI does not tell apps how much of your ChatGPT plan is left. These are the tokens HQ used. ChatGPT\'s settings show the rest.</string>
     <string name="usage_line_left_day">%1$s %2$s left today</string>
     <string name="usage_line_left_week">%1$s %2$s left this week</string>
     <string name="usage_line_left_month">%1$s %2$s left this month</string>
