@@ -1,0 +1,42 @@
+/* A phone or tablet: the picture takes all the height there is, and the keys sit under it, above the keyboard. */
+.hq-screen.is-touch{overflow:hidden;gap:8px;padding:8px}
+.hq-screen.is-touch .hq-screen-pick{flex:none;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.hq-screen.is-touch .hq-screen-pick>.a-btn{flex:none}
+.hq-screen.is-touch .hq-screen-stage{flex:1 1 0;min-height:96px;max-width:none}
+.hq-screen.is-touch .hq-screen-picture{position:absolute;top:0;left:0}
+.hq-screen-ring{position:absolute;width:36px;height:36px;margin:-18px 0 0 -18px;border:2px solid var(--action-border);border-radius:50%;background:color-mix(in srgb,var(--action-border) 30%,transparent);pointer-events:none;animation:hq-screen-ring .6s ease-out forwards}
+.hq-screen-ring.is-right{border-style:dashed}
+.hq-screen-ring.is-held{animation:none;width:56px;height:56px;margin:-28px 0 0 -28px}
+@keyframes hq-screen-ring{from{opacity:1;transform:scale(.4)}to{opacity:0;transform:scale(1.4)}}
+@media (prefers-reduced-motion:reduce){.hq-screen-ring{animation-name:hq-screen-ring-still}@keyframes hq-screen-ring-still{from{opacity:1}to{opacity:0}}}
+.hq-phone-bar{display:flex;flex:none;flex-direction:column;gap:8px;min-width:0}
+.hq-phone-bar .hq-screen-keys{scrollbar-width:none}
+.hq-phone-bar .hq-screen-keys>.a-btn{flex:none;min-width:44px;min-height:44px;justify-content:center}
+.hq-phone-tools{display:flex;gap:8px}
+.hq-phone-tools>.a-btn{min-height:44px;justify-content:center;gap:6px}
+.hq-phone-tools>.a-btn:not(:last-child){flex:1;min-width:0}
+.hq-phone-type{display:flex;gap:6px}
+.hq-phone-type input{flex:1;min-width:0;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-000);color:var(--ink);font-size:16px}
+.hq-phone-type>.a-btn{flex:none;min-width:44px;min-height:44px;justify-content:center}
+.hq-phone-more{display:flex;flex-direction:column;gap:8px;max-height:40dvh;overflow-y:auto}
+.hq-phone-more[hidden]{display:none}
+/* While typing, or with the phone on its side, every line of height goes to the picture. */
+.hq-screen.is-touch:has(.hq-phone-type) .hq-screen-pick,.hq-screen.is-touch:has(.hq-phone-type)>.hq-screen-states{display:none}
+/* A phone on its side. The width tells it from a phone held upright with the keyboard open, which is as short. */
+@media (max-height:500px) and (min-width:600px){
+  .hq-screen.is-touch .hq-screen-pick,.hq-screen.is-touch>.hq-screen-states{display:none}
+  .hq-screen.is-touch{gap:4px;padding:4px}
+  .hq-screen.is-touch .hq-phone-bar{flex-direction:row;flex-wrap:wrap;gap:4px}
+  .hq-phone-bar>.hq-screen-note,.hq-phone-bar>.hq-phone-more{flex-basis:100%}
+  .hq-phone-bar>.hq-screen-keys,.hq-phone-bar>.hq-phone-type{flex:1 1 0;min-width:0}
+  .hq-phone-bar>.hq-phone-tools{flex:none}
+  .hq-phone-tools>.a-btn:not(:last-child){flex:none;min-width:44px}
+  .hq-phone-tools .hq-phone-word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+/* The card that watches HQ, in the page rather than over the picture. */
+.hq-watch-slot{flex:none}
+.hq-watch-slot:empty{display:none}
+.hq-watch-slot .hq-watch{position:static;width:auto;max-height:none;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:8px 12px;box-shadow:none}
+.hq-watch-slot .hq-watch>*{grid-column:1}
+.hq-watch-slot .hq-watch-buttons{grid-column:2;grid-row:1/span 3;align-items:center}
+.hq-watch-slot .hq-watch-before{display:none}

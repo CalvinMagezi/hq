@@ -50,6 +50,7 @@ import appCss from '../../app.css?url'
 import '~/components/tasks/leaf.css'
 // The Screen and Work pages' styles, here for the same reason.
 import '~/components/screen/screen.css'
+import '~/components/screen/screen.phone.css'
 import '~/components/work/work.css'
 import { t } from '~/strings'
 import { startDataCounter } from '~/lib/dataUsage'
