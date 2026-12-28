@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { approvalsForThread, canAllowInline, needsOwnerAnswer } from './chatApprovals'
 import type { NotificationItem } from './notificationsApi'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
-import { ChatBubble } from '~/components/chat/ChatBubble'
 import { t } from '~/strings'
 
 const mk = (id: string, over: Partial<NotificationItem> = {}): NotificationItem => ({
@@ -95,32 +94,5 @@ describe('chat approvals filtering and safety', () => {
     })
     expect(canAllowInline(bare)).toBe(false)
     expect(canAllowInline(explained)).toBe(true)
-  })
-
-  test('latest HQ reply with non-null taint shows the reviewed-safe button; clean reply does not', () => {
-    const taintedHtml = renderToStaticMarkup(
-      createElement(ChatBubble, {
-        message: { id: 'm1', role: 'assistant', content: 'Summary.', timestamp: 1, taint: 'web_fetch', threadId: 'th-1' },
-        showReviewedButton: true,
-      }),
-    )
-    expect(taintedHtml).toContain('data-testid="reviewed-safe-btn"')
-    expect(taintedHtml).toContain("I checked this, it&#x27;s safe")
-
-    const cleanHtml = renderToStaticMarkup(
-      createElement(ChatBubble, {
-        message: { id: 'm2', role: 'assistant', content: 'Clean.', timestamp: 2, threadId: 'th-1' },
-        showReviewedButton: true,
-      }),
-    )
-    expect(cleanHtml).not.toContain('data-testid="reviewed-safe-btn"')
-
-    const olderTaintedHtml = renderToStaticMarkup(
-      createElement(ChatBubble, {
-        message: { id: 'm3', role: 'assistant', content: 'Older.', timestamp: 3, taint: 'web_fetch', threadId: 'th-1' },
-        showReviewedButton: false,
-      }),
-    )
-    expect(olderTaintedHtml).not.toContain('data-testid="reviewed-safe-btn"')
   })
 })

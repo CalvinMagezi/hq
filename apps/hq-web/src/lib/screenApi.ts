@@ -15,6 +15,13 @@ export interface ScreenPhone {
   state: 'ready' | 'unauthorized' | 'offline'
 }
 
+/** An unlock made from afar: when (unix seconds), by which device, and of which phone if it was one. */
+export interface ScreenUnlockRecord {
+  at: number
+  from: string
+  phone?: string
+}
+
 export interface ScreenComputer {
   host: string
   reachable: boolean
@@ -27,6 +34,13 @@ export interface ScreenComputer {
   note?: string
   can_copy?: boolean
   unlock?: boolean
+  /** Left out where the computer cannot tell. */
+  locked?: boolean
+  power?: { on_charger?: boolean; battery_percent?: number }
+  /** How soon it sleeps by itself, when it can tell that it will. */
+  sleeps_in_secs?: number
+  /** The latest first. */
+  unlocks?: ScreenUnlockRecord[]
   phones?: ScreenPhone[]
 }
 

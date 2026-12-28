@@ -79,6 +79,11 @@ fn message_text(raw: &str) -> Option<String> {
     }
 }
 
+/// The message a call sends or drafts, as text, with plain line ends.
+pub(super) fn outgoing_message(body: &Value) -> Option<String> {
+    Some(message_text(raw_of(body)?)?.replace("\r\n", "\n"))
+}
+
 /// The message a call sends or drafts, as the owner should read it on a card: who gets it first,
 /// so that no long header can push a name out of sight.
 pub fn outgoing_mail(body: &Value) -> Option<String> {

@@ -1282,7 +1282,7 @@ async fn envelope_subscriber_receives_correlated_run_lifecycle() {
     )));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn read_only_tools_execute_concurrently_not_serialized_on_the_registry_lock() {
     // Two blocking read-only tools must run in parallel. If `execute_tool`
     // held the global registry mutex across the await, the second tool could
@@ -1316,7 +1316,8 @@ async fn read_only_tools_execute_concurrently_not_serialized_on_the_registry_loc
         },
     ];
 
-    let started = std::time::Instant::now();
+    // The paused clock moves only when every task is waiting, so a busy runner adds no time.
+    let started = tokio::time::Instant::now();
     let results = agent.execute_tools_parallel(&calls).await;
     let elapsed = started.elapsed();
 
@@ -1396,7 +1397,7 @@ async fn write_then_read_preserves_execution_order() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn contiguous_reads_parallelize_around_a_write_barrier() {
     // `[read_a, read_b, write, read_c]`: the two leading reads form a
     // contiguous group and run concurrently; the write is a barrier; and the
@@ -1458,7 +1459,8 @@ async fn contiguous_reads_parallelize_around_a_write_barrier() {
         },
     ];
 
-    let started = std::time::Instant::now();
+    // The paused clock moves only when every task is waiting, so a busy runner adds no time.
+    let started = tokio::time::Instant::now();
     let results = agent.execute_tools_parallel(&calls).await;
     let elapsed = started.elapsed();
 

@@ -166,6 +166,57 @@ pub fn title(args: &Value) -> &'static str {
     care::in_words(&arg_str(args, "method"))
 }
 
+/// A Gmail call that writes a message: whose account, the message as text, and every other thing
+/// the call says. `None` for any other call.
+pub struct Outgoing {
+    pub account: String,
+    pub draft: bool,
+    pub message: String,
+    pub other: Vec<(String, String)>,
+}
+
+pub fn outgoing(args: &Value) -> Option<Outgoing> {
+    let call = Call::parse(args).ok()?;
+    let draft = match call.method.as_str() {
+        "gmail.users.messages.send" | "gmail.users.drafts.send" => false,
+        "gmail.users.drafts.create" | "gmail.users.drafts.update" => true,
+        _ => return None,
+    };
+    let body = call.body.as_ref()?;
+    let message = reply::outgoing_message(body)?;
+    let shown = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
+    let mut other: Vec<(String, String)> = call
+        .params
+        .iter()
+        .filter(|(k, v)| !(k.as_str() == "userId" && v.as_str() == Some("me")))
+        .map(|(k, v)| (k.clone(), shown(v)))
+        .collect();
+    let inner = body.get("message").and_then(Value::as_object);
+    for (k, v) in body
+        .as_object()
+        .into_iter()
+        .flatten()
+        .chain(inner.into_iter().flatten())
+    {
+        if k != "raw" && k != "message" {
+            other.push((k.clone(), shown(v)));
+        }
+    }
+    if !call.file.is_empty() {
+        other.push(("file".into(), call.file.clone()));
+    }
+    let account = hq_lockbox::installed()
+        .ok()
+        .and_then(|b| pick(&b, &call.account).ok())
+        .map_or_else(|| "Google".to_string(), |m| m.label);
+    Some(Outgoing {
+        account,
+        draft,
+        message,
+        other,
+    })
+}
+
 /// What a call would do, for the approval card: the account, the method and everything it sends. A
 /// mail message is shown as text, not as the letters and digits it travels in.
 pub fn describe(args: &Value) -> Option<String> {

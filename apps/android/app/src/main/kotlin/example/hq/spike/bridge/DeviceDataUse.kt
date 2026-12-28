@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
+import example.hq.spike.download.AndroidDownloadEnv
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -30,7 +31,11 @@ object DeviceDataUse {
             val mobile = buckets(stats.queryDetailsForUid(ConnectivityManager.TYPE_MOBILE, null, from, nowMs, Process.myUid()))
             @Suppress("DEPRECATION")
             val wifi = buckets(stats.queryDetailsForUid(ConnectivityManager.TYPE_WIFI, null, from, nowMs, Process.myUid()))
-            DeviceFactsRules.dataUse(nowMs / 1000, mobile, wifi, dayStart, weekStart, monthStart)
+            // Kept apart by the tag the download puts on its connections (AndroidDownloadEnv).
+            fun tagged(type: Int) = buckets(stats.queryDetailsForUidTag(type, null, from, nowMs, Process.myUid(), AndroidDownloadEnv.UPDATES_TAG))
+            @Suppress("DEPRECATION")
+            val updates = runCatching { tagged(ConnectivityManager.TYPE_MOBILE) to tagged(ConnectivityManager.TYPE_WIFI) }.getOrNull()
+            DeviceFactsRules.dataUse(nowMs / 1000, mobile, wifi, dayStart, weekStart, monthStart, updates)
         }.getOrNull()
     }
 

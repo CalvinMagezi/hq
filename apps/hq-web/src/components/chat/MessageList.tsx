@@ -23,7 +23,6 @@ import { useTopicsUi } from './TopicsContext'
 import { ScrolledBack } from './ScrolledBack'
 import { NOT_PICKING } from './usePicking'
 import { pickable } from '~/lib/topicPick'
-import { newestSaved } from './useTopicsFeed'
 
 // Start fetching the previous page a little before the very top is reached.
 const LOAD_OLDER_MARGIN = '400px 0px 0px 0px'
@@ -146,9 +145,6 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
   )
 
   const last = messages[messages.length - 1]
-  // Latest HQ reply in the chat: if its meta.taint is non-null, it offers "I checked this, it's safe".
-  const lastAssistant = [...messages].reverse().find((x) => x.role === 'assistant')
-  const reviewedThrough = useMemo(() => newestSaved(lookup), [lookup])
   // Regenerating after a session update would replace that update, which is the drive log.
   // A saved question with no reply and nothing running: the reply failed, or was stopped before it wrote anything.
   const lastLocked = isMcpLocked(messages, messages.length - 1)
@@ -204,10 +200,8 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
                   quick: !!onQuickReply,
                   quickOther: !!onQuickOther,
                   fold: !!ui.fold && pickable(m),
-                  markReviewed: !liveTurn && saved && m === lastAssistant && !!m.taint && !!threadId && !!reviewedThrough,
                 }}
                 acts={acts}
-                reviewedThrough={reviewedThrough || undefined}
               />
             )
           })}
