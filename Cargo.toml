@@ -285,5 +285,5 @@ opt-level = "z"
 docx-rs = { git = "https://github.com/bokuweb/docx-rs", rev = "3b959fa73e6ea78a3c96ab50416407b2c3b8fa7a" }
 # Ekyuma's patched script engine and parser: Cargo ignores a git dependency's own patches. Keep the same
 # version as `ekyuma-tool` in crates/hq-cli/Cargo.toml.
-boa_ast = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.14" }
-boa_engine = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.14" }
+boa_ast = { git = "https://github.com/CalvinMagezi/ekyuma", rev = "4683153f765a9e7779b80542bc9dc8088df1f81a" }
+boa_engine = { git = "https://github.com/CalvinMagezi/ekyuma", rev = "4683153f765a9e7779b80542bc9dc8088df1f81a" }

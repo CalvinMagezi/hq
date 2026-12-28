@@ -25,6 +25,7 @@
 
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
+use hq_db::Database;
 use serde_json::{Map, Value, json};
 
 use crate::agent_host::{AgentHostError, Host, OLD_LINK_CODE, blocking};
@@ -634,8 +635,10 @@ fn request_for(action: &str, args: &Value) -> Value {
         },
         "act" => {
             let mut request = json!({ "op": "act", "action": args["act"] });
-            if args.get("accept_dialogs").and_then(Value::as_bool) == Some(true) {
-                request["accept_dialogs"] = json!(true);
+            for key in ["accept_dialogs", "force"] {
+                if args.get(key).and_then(Value::as_bool) == Some(true) {
+                    request[key] = json!(true);
+                }
             }
             request
         }
@@ -831,6 +834,11 @@ fn act(
             }
             if let Some(limit) = args.get("data_limit_kb").and_then(Value::as_u64) {
                 open["data_limit_kb"] = json!(limit);
+            }
+            // Ours runs a page's clock in UTC unless told; a real browser has the computer's zone.
+            let zone = word(args, TIME_ZONE);
+            if engine_of(args) == "ekyuma" && !zone.is_empty() {
+                open["time_zone"] = json!(zone);
             }
             // A host from before our own engine could test a network says it needs Chromium.
             let r = ask("e2e.open", open).map_err(|e| {
@@ -1145,7 +1153,7 @@ fn plain_list(reply: &Value) -> Value {
 
 #[derive(Default)]
 pub struct E2eTool {
-    /// Where a file kept from a run is recorded as imported.
+    /// Where a file kept from a run is recorded as imported, and the owner's time zone is kept.
     db: Option<std::sync::Arc<hq_db::Database>>,
 }
 
@@ -1158,6 +1166,20 @@ impl E2eTool {
         self.db = Some(db);
         self
     }
+}
+
+/// The argument a run's time zone travels in. HQ sets it: what a model sends there is dropped.
+const TIME_ZONE: &str = "_hq_time_zone";
+
+/// `args` with the owner's zone, when they set one.
+fn zoned(mut args: Value, db: Option<&Database>) -> Value {
+    if let Some(map) = args.as_object_mut() {
+        map.remove(TIME_ZONE);
+        if let Some(zone) = db.and_then(hq_db::owner_prefs::timezone) {
+            map.insert(TIME_ZONE.into(), json!(zone.name()));
+        }
+    }
+    args
 }
 
 #[async_trait]
@@ -1173,7 +1195,7 @@ impl HqTool for E2eTool {
             "type": "object",
             "properties": {
                 "action": { "type": "string", "enum": ACTIONS, "default": "list" },
-                "scripts": { "type": "boolean", "description": "start: ekyuma runs the page's own scripts (default false)." },
+                "scripts": { "type": "boolean", "description": "start: ekyuma runs the page's own scripts (on with a login, else off)." },
                 "host": { "type": "string", "description": "The computer, as host_overview names it, or this-device for the phone itself. Needed when more than one could run it." },
                 "target": { "type": "string", "description": "start: the app's origin, like http://localhost:3000." },
                 "title": { "type": "string", "description": "start: what is being tested, a few words." },
@@ -1210,6 +1232,7 @@ impl HqTool for E2eTool {
                 "find": { "type": "string", "description": "look, ekyuma: only the lines holding this text, with what surrounds them." },
                 "from": { "type": "integer", "description": "look, ekyuma: lines to pass over, to read on where the last reply was cut." },
                 "accept_dialogs": { "type": "boolean", "description": "act, ekyuma: answer yes to a confirm or prompt this press brings up (no otherwise). The reply lists them in `dialogs`." },
+                "force": { "type": "boolean", "description": "act, ekyuma: act on a control that is hidden or covered, which is otherwise refused as `blocked`." },
                 "since": { "type": "integer", "description": "log: first entry to return." },
                 "ms": { "type": "integer", "description": "wait: how long to let the page run and listen, in milliseconds (100 to 20000, default 1000)." },
                 "outcome": { "type": "string", "enum": ["passed", "failed", "stopped"], "description": "finish: how the run ended." },
@@ -1286,6 +1309,7 @@ impl HqTool for E2eTool {
         if let Some(why) = refusal(&args) {
             bail!(why);
         }
+        let args = zoned(args, self.db.as_deref());
         let action = match arg_str(&args, "action").as_str() {
             "" => "list".to_string(),
             other => other.to_string(),

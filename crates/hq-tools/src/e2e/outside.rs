@@ -243,6 +243,7 @@ impl HqTool for TestBrowserTool {
                 "find": { "type": "string", "description": "look, ekyuma: only lines holding this text." },
                 "from": { "type": "integer", "description": "look, ekyuma: lines to pass over, to read on." },
                 "accept_dialogs": { "type": "boolean", "description": "act, ekyuma: say yes to this press's confirm or prompt." },
+                "force": { "type": "boolean", "description": "act, ekyuma: act on a hidden or covered control." },
                 "since": { "type": "integer", "description": "log: first entry to return." },
                 "ms": { "type": "integer", "description": "wait: 100 to 20000 (default 1000)." },
                 "outcome": { "type": "string", "enum": ["passed", "failed", "stopped"] },
@@ -295,7 +296,7 @@ impl TestBrowserTool {
             "" => "list".to_string(),
             other => other.to_string(),
         };
-        let mut args = settled(args);
+        let mut args = zoned(settled(args), Some(&self.db));
         if action == "join" {
             let key = (holder.clone(), word(&args, "lane"));
             let computer = host.name().to_string();

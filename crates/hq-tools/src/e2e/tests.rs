@@ -767,3 +767,16 @@ fn a_branch_is_named_on_each_request_and_finish_ends_only_it() {
     assert_eq!(seen[2].1["request"], json!({"op":"close","branch":"b2"}));
     assert_eq!(seen.len(), 3);
 }
+
+#[test]
+fn a_run_on_our_engine_is_opened_in_the_owners_zone_and_never_the_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = hq_db::Database::open(&dir.path().join("vault.db")).unwrap();
+    let said = json!({"_hq_time_zone": "Mars/Olympus"});
+    assert_eq!(zoned(said.clone(), Some(&db)), json!({}));
+    hq_db::owner_prefs::set(&db, hq_db::owner_prefs::OWNER_TIMEZONE, "Africa/Kampala").unwrap();
+    assert_eq!(
+        zoned(said, Some(&db)),
+        json!({"_hq_time_zone": "Africa/Kampala"})
+    );
+}
