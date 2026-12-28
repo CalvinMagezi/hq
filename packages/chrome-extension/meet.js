@@ -13,6 +13,10 @@
   const LEFT_MS = 10_000;
   /** A shared run shorter than this is chance, not the same sentence with its start cut off. */
   const MIN_OVERLAP = 20;
+  /** A line this long that comes back word for word is Meet drawing it again, not someone repeating it. */
+  const REDRAWN_CHARS = 25;
+  const REDRAWN_AMONG = 40;
+  const CLOSING_MS = 15_000;
 
   /**
    * The caption blocks in Meet's captions region: an avatar, a name and what was said. Read by
@@ -49,6 +53,7 @@
   function createTranscript(firstId) {
     let next = firstId;
     const lines = new WeakMap();
+    const recent = [];
     return {
       /** The lines that are new or have changed. */
       take(blocks, at) {
@@ -57,8 +62,17 @@
           if (!text) continue;
           const line = lines.get(el);
           if (!line || line.who !== who) {
+            // Meet rebuilds its blocks when the layout changes, which would file them twice.
+            const redrawn =
+              text.length >= REDRAWN_CHARS && recent.find((l) => l.who === who && l.text === text);
+            if (redrawn) {
+              lines.set(el, redrawn);
+              continue;
+            }
             const fresh = { id: next++, who, text, at };
             lines.set(el, fresh);
+            recent.push(fresh);
+            if (recent.length > REDRAWN_AMONG) recent.shift();
             changed.push({ ...fresh });
             continue;
           }
@@ -97,7 +111,7 @@
     stop.addEventListener("click", () => void finish());
     box.append(text, stop);
     document.documentElement.append(box);
-    return { box, text };
+    return { box, text, stop };
   }
 
   function turnCaptionsOn() {
@@ -186,18 +200,32 @@
     return session;
   }
 
+  /** What happens to the notes now, for someone who has just closed the call. */
+  function closingWords(count) {
+    if (!count) return "Agent HQ saw no captions in this call, so there is nothing to file.";
+    return (
+      `Agent HQ kept ${count} ${count === 1 ? "line" : "lines"}. It files the transcript and ` +
+      "minutes under Meetings when it next reaches this computer, usually within 5 minutes, " +
+      "and tells you when they are ready."
+    );
+  }
+
   async function finish() {
     if (!run) return;
     read();
     run.timers.forEach(clearInterval);
     run.observer.disconnect();
-    run.badge.box.remove();
+    const { box, text, stop } = run.badge;
+    text.textContent = closingWords(run.ids.size);
+    stop.textContent = "Close";
+    stop.onclick = () => box.remove();
+    setTimeout(() => box.remove(), CLOSING_MS);
     const last = send(true);
     run = null;
     await last;
   }
 
-  globalThis.__hqMeet = { readBlocks, mergeText, createTranscript };
+  globalThis.__hqMeet = { readBlocks, mergeText, createTranscript, closingWords };
 
   globalThis.chrome?.runtime?.onMessage?.addListener((msg, sender, reply) => {
     if (sender.id !== chrome.runtime.id || !msg?.hq_meet) return false;

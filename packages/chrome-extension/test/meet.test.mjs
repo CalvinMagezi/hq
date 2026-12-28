@@ -8,7 +8,7 @@ import { notesView } from "../popup.js";
 
 const context = { location: { pathname: "/abc-defg-hij" } };
 vm.runInNewContext(fs.readFileSync(new URL("../meet.js", import.meta.url), "utf8"), context);
-const { readBlocks, mergeText, createTranscript } = context.__hqMeet;
+const { readBlocks, mergeText, createTranscript, closingWords } = context.__hqMeet;
 
 // Just enough of an element for the reader: a tag, children, text and a tag-name querySelector.
 function h(tag, ...kids) {
@@ -71,6 +71,23 @@ test("a turn is one line with one id, sent again only when it changes", () => {
   assert.deepEqual([grown[0].id, grown[0].at, grown[0].text], [100, 1, "We should wait"]);
   const other = transcript.take([{ el, who: "Ada", text: "No" }], 4);
   assert.equal(other[0].id, 101, "Meet reused the block for another speaker");
+});
+
+test("a long line Meet draws again is kept once, and a short answer can repeat", () => {
+  const transcript = createTranscript(100);
+  const said = "I think registering the company comes first";
+  assert.equal(transcript.take([{ el: {}, who: "Sam", text: said }, { el: {}, who: "Sam", text: "Yeah." }], 1).length, 2);
+  const redrawn = {};
+  assert.equal(transcript.take([{ el: redrawn, who: "Sam", text: said }], 2).length, 0);
+  const grown = transcript.take([{ el: redrawn, who: "Sam", text: `${said}, then the rest` }], 3);
+  assert.equal(grown[0].id, 100, "the redrawn block goes on with its line");
+  assert.equal(transcript.take([{ el: {}, who: "Sam", text: "Yeah." }], 4).length, 1);
+});
+
+test("the end of a call says where the notes go", () => {
+  assert.match(closingWords(420), /kept 420 lines.*under Meetings.*tells you/);
+  assert.match(closingWords(1), /kept 1 line\./);
+  assert.match(closingWords(0), /no captions/);
 });
 
 test("the popup offers notes only on a call or while they run", () => {
