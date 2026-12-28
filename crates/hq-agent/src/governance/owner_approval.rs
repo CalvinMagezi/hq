@@ -194,11 +194,12 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
             .is_some_and(|o| !o.trim().is_empty());
     }
     if category == hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY {
-        return hq_tools_web::remote_mcp::asks_owner(
-            hq_tools_web::remote_mcp::RemoteMcpCaller::Agent,
-            tool,
-            args,
-        );
+        return hq_tools::connected_work::has_files(args)
+            || hq_tools_web::remote_mcp::asks_owner(
+                hq_tools_web::remote_mcp::RemoteMcpCaller::Agent,
+                tool,
+                args,
+            );
     }
     zone_of(tool) != Zone::A
 }
