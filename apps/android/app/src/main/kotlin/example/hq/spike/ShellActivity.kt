@@ -866,6 +866,7 @@ class ShellActivity : ComponentActivity() {
             onTopics = { go(Place.Topics) },
             newAnswers = example.hq.spike.ui.chat.TopicListRules.unreadCount(chatState.topics),
             onRetry = { lifecycleScope.launch { work.refresh() } },
+            onStop = work::stop,
         )
     }
 

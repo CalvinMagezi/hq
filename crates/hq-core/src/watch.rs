@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 /// Longest text a filter may carry (a phrase, a sender, a search).
 pub const MAX_FILTER_CHARS: usize = 200;
+/// Longest arguments a connected-app watch may repeat.
+pub const MAX_INPUT_BYTES: usize = 2000;
 
 /// What the page watch waits for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +80,16 @@ pub enum Spec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<String>,
     },
+    /// Something new in a connected app (Zoho and other `remote_mcp` servers, or Google), found by
+    /// repeating one read that lists items and comparing their ids.
+    Connected {
+        /// The connected app's name as its tools carry it (`hq_zoho`), or `google`.
+        server: String,
+        /// The tool on that server, or the Google method.
+        tool: String,
+        #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+        input: serde_json::Value,
+    },
     /// A text message arrives on the phone. Matched on the phone.
     Sms {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,6 +122,7 @@ pub const KINDS: &[&str] = &[
     "page",
     "site",
     "mail",
+    "connected",
     "computer",
     "note",
     "passwords",
@@ -149,6 +162,38 @@ fn web_address(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `hq_zoho` as "Zoho".
+fn app_name(server: &str) -> String {
+    let bare = server.strip_prefix("hq_").unwrap_or(server);
+    let mut letters = bare.replace(['_', '-'], " ").chars().collect::<Vec<_>>();
+    if let Some(first) = letters.first_mut() {
+        *first = first.to_ascii_uppercase();
+    }
+    letters.into_iter().collect()
+}
+
+/// What a connected call reads, in words: `ZohoMail_listEmails` as "list emails". A server that
+/// runs other tools names the one it runs in `body.tool_name`.
+fn call_words(tool: &str, input: &serde_json::Value) -> String {
+    let named = input
+        .pointer("/body/tool_name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(tool);
+    // Google names a method `gmail.users.messages.list`; others `Product_listThings`.
+    let last = match named.split_once('.') {
+        Some((_, rest)) => rest.replace('.', " "),
+        None => named.rsplit('_').next().unwrap_or(named).to_string(),
+    };
+    let mut out = String::new();
+    for c in last.chars().take(60) {
+        if c.is_uppercase() && !out.is_empty() {
+            out.push(' ');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
 /// The address without its scheme, query or trailing slash, short enough to read.
 fn short_address(url: &str) -> String {
     let rest = url
@@ -184,6 +229,7 @@ impl Spec {
             Spec::Page { .. } => "page",
             Spec::Site { .. } => "site",
             Spec::Mail { .. } => "mail",
+            Spec::Connected { .. } => "connected",
             Spec::Computer { .. } => "computer",
             Spec::Note { .. } => "note",
             Spec::Passwords { .. } => "passwords",
@@ -219,7 +265,7 @@ impl Spec {
         match self {
             Spec::Page { .. } => (60 * MIN, 10 * MIN),
             Spec::Site { .. } => (10 * MIN, 2 * MIN),
-            Spec::Mail { .. } => (10 * MIN, 5 * MIN),
+            Spec::Mail { .. } | Spec::Connected { .. } => (10 * MIN, 5 * MIN),
             Spec::Computer { .. } => (3 * MIN, MIN),
             Spec::Note { .. } => (MIN, MIN),
             // It reads every file there.
@@ -242,6 +288,21 @@ impl Spec {
             }
             Spec::Site { url } => web_address(url),
             Spec::Mail { query, .. } => filter("query", Some(query)),
+            Spec::Connected {
+                server,
+                tool,
+                input,
+            } => {
+                filter("server", Some(server))?;
+                filter("tool", Some(tool))?;
+                if !(input.is_null() || input.is_object()) {
+                    return Err("`input` is the call's arguments, as an object".into());
+                }
+                if input.to_string().len() > MAX_INPUT_BYTES {
+                    return Err("`input` is too long".into());
+                }
+                Ok(())
+            }
             Spec::Computer { host, .. } => filter("host", Some(host)),
             Spec::Note { path } => {
                 filter("path", Some(path))?;
@@ -320,7 +381,16 @@ impl Spec {
                 }
             }
             Spec::Site { url } => format!("{} stops answering or comes back", short_address(url)),
-            Spec::Mail { query, .. } => format!("new mail matches {}", quoted(query)),
+            Spec::Mail { query, .. } => format!("new Gmail matches {}", quoted(query)),
+            Spec::Connected {
+                server,
+                tool,
+                input,
+            } => format!(
+                "something new appears in {} ({})",
+                app_name(server),
+                call_words(tool, input)
+            ),
             Spec::Computer { host, when } => match when {
                 ComputerWhen::Online => format!("the computer {host} is reachable"),
                 ComputerWhen::Offline => format!("the computer {host} stops answering"),
@@ -402,6 +472,17 @@ pub trait WatchWeb: Send + Sync {
     ) -> Result<PageRead, String>;
     /// Whether the site answers. `Err` when HQ cannot tell (it has no connection itself).
     fn site(&self, url: &str) -> Result<bool, String>;
+}
+
+/// How a watch reads a connected app. Only reads that would not ask the owner are run; anything
+/// else is an error. Blocking: run it off the async workers.
+pub trait WatchApps: Send + Sync {
+    fn read(
+        &self,
+        server: &str,
+        tool: &str,
+        input: &serde_json::Value,
+    ) -> Result<serde_json::Value, String>;
 }
 
 #[cfg(test)]
