@@ -15,6 +15,9 @@ set -euo pipefail
 
 # A patch bigger than this share of the APK is not worth a second way to fail.
 MAX_PERCENT=60
+# Which earlier versions get a patch, counted back from this one. Releases come many times a day, so a
+# phone is often more than a few behind: dense near the newest, sparse further back.
+PICK=" 1 2 3 4 6 8 12 16 24 32 "
 PACKAGES=(app engine)
 
 die() { echo "android-patches.sh: $*" >&2; exit "${2:-1}"; }
@@ -97,7 +100,7 @@ make_patches() {
         code=$(jq -r .versionCode <<< "$target")
         fetch "$target" "$work/new.apk" || die "could not fetch this release's $package APK"
         whole=$(wc -c < "$work/new.apk" | tr -d ' ')
-        seen=" $code " made=0
+        seen=" $code " made=0 back=0
         for older in "$work"/[0-9]*.json; do
             [ -f "$older" ] && [ "$made" -lt "$count" ] || continue
             entry=$(entry_of "$older" "$package") || continue
@@ -105,6 +108,8 @@ make_patches() {
             from=$(jq -r .versionCode <<< "$entry")
             [[ "$from" =~ ^[0-9]+$ ]] && [ "$from" -lt "$code" ] && [[ "$seen" != *" $from "* ]] || continue
             seen="$seen$from "
+            back=$((back + 1))
+            [[ "$PICK" == *" $back "* ]] || continue
             fetch "$entry" "$work/old.apk" || continue
             made=$((made + 1))
             local patch="$out/$(asset_of "$package").from-$from.patch"

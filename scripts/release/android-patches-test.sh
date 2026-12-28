@@ -42,6 +42,14 @@ got=$(cd "$work/out" && ls | tr '\n' ' ')
 want="agent-hq-android.from-10.patch agent-hq-android.from-12.patch agent-hq-engine-android.from-11.patch agent-hq-engine-android.from-12.patch "
 [ "$got" = "$want" ] || fail "made $got"
 
+# Further back only some versions get one: of seven earlier versions, the fifth and seventh do not.
+for code in 14 15 16 17 18; do release "$code" "$code"; done
+printf 'v17\nv16\nv15\nv14\nv13\nv12\nv10\n' > "$work/far"
+bash "$here/android-patches.sh" make --repo example/hq --manifest "$releases/v18/android-channel.json" \
+    --tags "$work/far" --out "$work/spread" --tool "$work/tool" > /dev/null
+got=$(cd "$work/spread" && ls agent-hq-android.* | sed 's/.*from-//; s/.patch//' | tr '\n' ' ')
+[ "$got" = "12 14 15 16 17 " ] || fail "spread made patches from $got"
+
 merge() {
     bash "$here/android-patches.sh" merge --current "$1" --manifest "$releases/v13/android-channel.json" \
         --repo example/hq --tag v13 --dir "$work/out" --seq 99 --out "$work/new.json"
