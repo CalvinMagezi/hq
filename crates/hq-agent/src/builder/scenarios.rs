@@ -282,6 +282,20 @@ const SCENARIOS: &[Scenario] = &[
     ),
     s(
         PhoneOnly,
+        "a picture is asked for in other words",
+        "visualize how milk gets from the shed to the shop",
+        Pointed(&["canvas"]),
+    ),
+    s(
+        PhoneOnly,
+        "a picture is drawn unasked",
+        "I keep getting lost in how an order gets from the farmer to the buyer",
+        Model(
+            "the order's path is drawn and shows in the reply, with the point also said in words",
+        ),
+    ),
+    s(
+        PhoneOnly,
         "no git on a phone",
         "commit my changes",
         Withheld(&["git_commit", "git_pr"]),

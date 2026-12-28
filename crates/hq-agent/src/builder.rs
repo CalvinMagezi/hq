@@ -819,6 +819,7 @@ impl SessionBuilder {
             && prompt::plans_in_hq(&governed_registry.names().collect(), self.subagent_depth);
         let sent = governed_registry.active_definitions();
         let reads_code = prompt::reads_code(sent.iter().map(|d| d.name.as_str()));
+        let draws = governed_registry.names().any(|n| n == "canvas");
         let weak_catalog = matches!(self.session_profile, SessionProfile::Weak)
             .then(|| governed_registry.catalog_block_by_category())
             .filter(|b| !b.is_empty());
@@ -873,6 +874,7 @@ impl SessionBuilder {
                 capability_block,
                 plans_in_hq,
                 reads_code,
+                draws,
                 context_window: session_config.context_window,
                 identity: hq_core::config::runtime_identity_block(&self.config),
             },

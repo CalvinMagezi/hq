@@ -154,6 +154,9 @@ impl TurnFiles {
                     hq_tools::deliver::files_from_tool_result(&self.vault, tool_name, result);
                 let mut state = self.lock();
                 for entry in entries {
+                    state
+                        .found
+                        .retain(|c| !hq_tools::deliver::replaces(&entry, &c.entry));
                     state.found.push(Candidate {
                         entry,
                         tool: tool_name.clone(),
