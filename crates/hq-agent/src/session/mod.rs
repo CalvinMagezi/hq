@@ -289,6 +289,9 @@ pub struct AgentSession {
     pub(super) turn_recall: Option<Arc<dyn TurnRecall>>,
     /// Looks in the vault for every prompt, when this session is the owner's own chat.
     pub(super) turn_lookup: Option<Arc<dyn TurnLookup>>,
+    /// Whether a big ask gets the "plan it first" note (`crate::plan_note`): the owner's own
+    /// sessions that keep plans, never a sub-agent's.
+    pub(crate) plan_notes: bool,
     /// The tools the last "tools that may fit" line named, so a later load of one of them can be
     /// counted as the hint being followed. Never sent anywhere.
     pub(super) last_hinted: Vec<String>,
@@ -397,6 +400,7 @@ impl AgentSession {
             catalog_in_note: false,
             turn_recall: None,
             turn_lookup: None,
+            plan_notes: false,
             last_hinted: Vec::new(),
             last_resolved_model: None,
             turn_backend: String::new(),
@@ -618,6 +622,11 @@ impl AgentSession {
             None => text,
         };
         self.set_turn_context(note);
+    }
+
+    /// Give a big ask the "plan it first" note; see the `plan_notes` field.
+    pub fn set_plan_notes(&mut self, on: bool) {
+        self.plan_notes = on;
     }
 
     /// Keep the deferred-tool list out of the system message; see the `catalog_in_note` field.

@@ -817,6 +817,9 @@ impl SessionBuilder {
         // A read-only session cannot write a plan, so it is not told to.
         let plans_in_hq = self.permission_mode != PermissionMode::DontAsk
             && prompt::plans_in_hq(&governed_registry.names().collect(), self.subagent_depth);
+        let plan_notes = plans_in_hq
+            && self.system_prompt.is_none()
+            && session_config.agent_name == hq_db::adoption::OWNER_AGENT;
         let sent = governed_registry.active_definitions();
         let reads_code = prompt::reads_code(sent.iter().map(|d| d.name.as_str()));
         let weak_catalog = matches!(self.session_profile, SessionProfile::Weak)
@@ -864,6 +867,7 @@ impl SessionBuilder {
         session.set_drop_tool_output(self.config.context_fold.drop_tool_output);
         session.set_read_script(self.config.agent.read_script);
         session.set_stable_tools(self.config.context_fold.stable_tools);
+        session.set_plan_notes(plan_notes);
 
         self.apply_system_prompt(
             &mut session,
