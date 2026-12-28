@@ -3742,8 +3742,6 @@ export const en = {
   host_ago_minutes: "{n} min ago",
   host_ago_hours: "{n}h ago",
   host_ago_days: {"one":"{n} day ago","other":"{n} days ago"},
-  chat_reviewed_safe: "I checked this, it's safe",
-  chat_reviewed_changed: "The chat changed, check again.",
   secret_request_title: "Secret request",
   secret_request_target: "Target: {host} -> {path}",
   secret_request_optional: "optional",

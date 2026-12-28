@@ -39,8 +39,7 @@ pub(crate) fn locked() -> Response {
 }
 
 /// The chat id in `/api/threads/{id}` or `/api/threads/{id}/...`, in `/api/chat/threads/{id}/...`
-/// (the "I checked this" action) and in `/api/chat-folders/{id}`; not `search`, which has its own
-/// rule. Escapes are read as the router reads them: `%61bc` is the chat `abc`.
+/// and in `/api/chat-folders/{id}`; not `search`, which has its own rule. Escapes are read as the router reads them: `%61bc` is the chat `abc`.
 pub(crate) fn thread_in_path(path: &str) -> Option<String> {
     let rest = ["/api/threads/", "/api/chat/threads/", "/api/chat-folders/"]
         .iter()
@@ -259,7 +258,7 @@ mod tests {
             "/api/threads/abc/messages",
             "/api/threads/abc",
             "/api/threads/%61bc/messages",
-            "/api/chat/threads/abc/reviewed",
+            "/api/chat/threads/abc",
             "/api/chat-folders/abc",
             "/api/chat-folders/abc/f1",
         ] {

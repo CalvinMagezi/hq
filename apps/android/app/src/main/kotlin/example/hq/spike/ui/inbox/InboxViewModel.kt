@@ -36,7 +36,6 @@ import example.hq.spike.data.markRead
 import example.hq.spike.data.answerDialog
 import example.hq.spike.data.answerAsk
 import example.hq.spike.data.snoozeAsk
-import example.hq.spike.data.markThreadReviewed
 import example.hq.spike.data.sendSessionKeys
 import example.hq.spike.data.download
 import example.hq.spike.data.helperScreen
@@ -418,12 +417,6 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 failed()
             }
         }
-    }
-
-    /** Marks outside-text replies in [threadId] up to [through] as reviewed, then refreshes notifications. */
-    suspend fun markThreadReviewed(threadId: String, through: String) {
-        client.markThreadReviewed(threadId, through)
-        readAgain()
     }
 
     /**

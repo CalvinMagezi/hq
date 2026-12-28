@@ -428,12 +428,6 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/threads/{thread_id}/send-now",
             axum::routing::post(threads_api::send_now_thread_handler),
         )
-        // The owner's "I checked this, it is safe": marks the tainted replies in view as reviewed.
-        // No tool or MCP path reaches it (`tests/reviewed_stays_with_the_owner.rs`).
-        .route(
-            "/api/chat/threads/{thread_id}/reviewed",
-            post(chat_reviewed_api::reviewed_handler),
-        )
         // Owner only: cuts a pasted secret out of every stored copy (never takes the secret).
         .route(
             "/api/chat/messages/{id}/scrub-secret",

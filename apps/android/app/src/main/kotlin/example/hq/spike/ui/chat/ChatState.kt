@@ -40,8 +40,6 @@ data class UiMessage(
     val quickKind: QuickKind = QuickKind.Ask,
     /** The settings cards under this reply, by id; each is read from HQ when it is drawn. */
     val settingsCards: List<String> = emptyList(),
-    /** Outside-text source that tainted this reply (`meta.taint`), when non-null. */
-    val taint: String? = null,
     /** Waiting on this phone to be sent ([example.hq.spike.data.ChatOutbox]): offline, or behind a reply still running. */
     val queued: Boolean = false,
     /** A waiting message HQ would not take, with HQ's reason; it stays until Try again or Remove. */
@@ -69,9 +67,9 @@ data class UiMessage(
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
-        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta(), settingsCards: List<String> = emptyList(), taint: String? = null, advice: List<Advice> = emptyList(), quickKind: QuickKind = QuickKind.Ask, stream: StreamMark? = null): UiMessage {
+        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta(), settingsCards: List<String> = emptyList(), advice: List<Advice> = emptyList(), quickKind: QuickKind = QuickKind.Ask, stream: StreamMark? = null): UiMessage {
             // Only the user's own messages carry the marker; a model reply that contains one is just text.
-            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, quickKind = quickKind, settingsCards = settingsCards, taint = taint, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work, advice = advice, stream = stream)
+            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, quickKind = quickKind, settingsCards = settingsCards, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work, advice = advice, stream = stream)
             val (text, files) = Attachments.split(content)
             return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work, stream = stream)
         }
@@ -245,9 +243,6 @@ data class ChatUiState(
     val offered: UiMessage? get() = messages.lastOrNull()?.takeIf { it.speaker == Speaker.Reply && it.offer != null && live == null && !failed }
 
     val running: Boolean get() = live != null
-    /** Id of the newest saved message currently rendered in this chat, or null when none is rendered. */
-    val newestRenderedId: String?
-        get() = messages.lastOrNull { !it.id.startsWith("local-") && !it.sending && !it.queued }?.id
     /**
      * Offline or behind a running reply a new message waits on the phone and goes later, so Send stays on. An edit replaces what
      * is already saved, so it still needs HQ now and no reply running.
