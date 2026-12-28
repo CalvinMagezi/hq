@@ -481,6 +481,7 @@ fn run_startup_hooks(config: &HqConfig, vault_path: &Path, db: &Database) {
     ensure_dir(&vault_path.join("_system"));
 
     note_repair::repair_nested_frontmatter_once(vault_path, db);
+    note_repair::refresh_default_soul(vault_path);
 
     #[cfg(target_os = "linux")]
     unit_env_check::check(db);

@@ -640,3 +640,50 @@ async fn a_connected_tool_is_guarded_over_mcp() {
         "{said}"
     );
 }
+
+/// Asks about a screen, a phone or a board must reach the tool that does it. HQ's chat names at
+/// most three tools on its own (`tool_hint`), so the right one has to be among them.
+#[test]
+fn a_device_ask_finds_the_device_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mut chat = build_tools(&chat_services(
+        dir.path(),
+        &config,
+        None,
+        Provenance::OwnerTyped,
+    ));
+    chat.sort_by(|a, b| a.name().cmp(b.name()));
+    let docs = chat_rank_docs(&chat);
+    let cases = [
+        (
+            "open the app on my phone and tap the settings button",
+            "computer_screen",
+        ),
+        ("tap allow on my Note", "computer_screen"),
+        (
+            "click the permission dialog on my laptop",
+            "computer_screen",
+        ),
+        ("take a screenshot of my phone", "computer_screen"),
+        ("what is on my laptop screen right now", "computer_screen"),
+        ("is my ESP32 board plugged in", "device_state"),
+        ("check the battery on the air", "device_state"),
+        ("flash the esp32 firmware", "host_run"),
+        ("read the serial log from the board", "host_terminal"),
+        ("change the brightness on my phone", "phone_adb"),
+        ("send this file to my laptop", "host_file"),
+    ];
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|(query, expected)| {
+            let top: Vec<&str> = rank(&docs, query, 3)
+                .iter()
+                .map(|&i| docs[i].name)
+                .collect();
+            (!top.contains(expected))
+                .then(|| format!("{query:?}: expected {expected}, got {top:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}

@@ -34,6 +34,7 @@ import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.voice.AssistantRole
 import example.hq.spike.voice.SheetLock
 import example.hq.spike.voice.VoiceEngines
+import example.hq.spike.update.AppVisibility
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,6 +96,7 @@ class TalkActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        AppVisibility.talking = true
         if (lock.asking) return
         lock.openThen {
             if (AssistantRole.micAllowed(this)) micOff.value = false
@@ -110,6 +112,7 @@ class TalkActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        AppVisibility.talking = false
         if (!isChangingConfigurations) session.end()
         VoiceEngines.speechReady(this).left()
     }

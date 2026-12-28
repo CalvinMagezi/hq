@@ -836,6 +836,9 @@ impl SessionBuilder {
         );
         session.session_id = session_id;
         session.set_taint(taint);
+        if let Some(computers) = self.second_route_computers(&shared_db) {
+            session.set_second_route(computers);
+        }
         session.set_egress_gate(self.egress_gate.clone());
 
         // Explicit root backend: when the versioned `backends` chain is

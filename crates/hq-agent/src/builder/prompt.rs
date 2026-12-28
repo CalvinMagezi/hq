@@ -88,11 +88,10 @@ impl SessionBuilder {
                 machine_block =
                     machine_block.map(|b| b.replace(hq_core::machine::SHELL_LINE, NO_SHELL_LINE));
             }
+            // A phone's own profile is a list of programs it lacks. Sent with every turn, it read
+            // as what HQ cannot do, though the owner's computers have them.
             if self.config.profile == hq_core::config::Profile::Mobile {
-                machine_block = Some(format!(
-                    "{}\n\n{PHONE_NOTE}",
-                    machine_block.unwrap_or_default()
-                ));
+                machine_block = Some(PHONE_NOTE.to_string());
             }
 
             let harness_instructions = build_harness_block(
@@ -179,7 +178,11 @@ impl SessionBuilder {
             session.set_system_prompt(enriched);
             session.set_skill_index(std::sync::Arc::new(skill_index), MAX_SKILL_TOKENS);
             // What changes between turns goes in the per-turn note, after the cached prefix.
-            let per_turn: Vec<String> = [budget_note, host_lines].into_iter().flatten().collect();
+            let computers = computers_note(&connected);
+            let per_turn: Vec<String> = [budget_note, computers, host_lines]
+                .into_iter()
+                .flatten()
+                .collect();
             if !per_turn.is_empty() {
                 session.append_turn_context(per_turn.join("\n"));
             }
@@ -195,6 +198,16 @@ impl SessionBuilder {
             chrono::Utc::now().timestamp(),
         )
         .map(|note| note.trim().to_string())
+    }
+
+    /// For the owner's own chat, the computers that were up, so a reply that gives up can be
+    /// asked for another route (`session/second_route.rs`). `None` for every other session.
+    pub(super) fn second_route_computers(
+        &self,
+        db: &Option<Arc<hq_db::Database>>,
+    ) -> Option<Vec<String>> {
+        let source = &self.identity.as_ref()?.source;
+        matches!(source, hq_core::identity::RequestSource::Web { .. }).then(|| connected_hosts(db))
     }
 
     /// The soul text a session starts from: the soul file with the owner's user model, who and where
@@ -219,6 +232,7 @@ impl SessionBuilder {
             soul_with_user.push_str(WEB_CHART_GUIDANCE);
             soul_with_user.push_str(QUICK_REPLY_GUIDANCE);
             soul_with_user.push_str(ASK_OWNER_GUIDANCE);
+            soul_with_user.push_str(FINISH_GUIDANCE);
             soul_with_user.push_str(PICKUP_GUIDANCE);
         }
 
@@ -336,14 +350,24 @@ what is missing and name what you did not check. When a detail is small, reversi
 you assumed. Never ask what the vault, the task, git or a tool can tell you, and never ask the same thing twice. Use \
 `ask_owner` too to propose next steps when helpers finish.";
 
-/// How to start on handed work: gather at once, say what only the owner can unblock, fan out.
+/// Before saying no: the other ways there. Written after turns that stopped at the first refusal
+/// while a paired computer, or an earlier turn, already had the answer.
+pub(super) const FINISH_GUIDANCE: &str = "\n\nFinish what is asked before you answer. A refusal, an error or a computer that is off is \
+one route failing, not the end. HQ's own sign-ins are not the owner's only ones: try theirs on a paired computer \
+(`host_run`, such as `gh`), their browser (`browser`), a screen (`computer_screen`), another computer or a helper, and \
+look for the route that worked before (`session_search`). Check a computer or a page now rather than repeat an old \
+reading. Do quick reading and checking yourself instead of offering it as the next step. If only the owner can \
+unblock something (access, a sign-in, money, a choice), say so at once, with what you tried.";
+
+/// How to start on handed work: gather at once, fan out.
 pub(super) const PICKUP_GUIDANCE: &str = "\n\nHanded a task or repository, get your bearings in one step: together, `find` it, \
 `task_get` it and run `github_read` with `action: overview` on each repository (one tool_search loads it and \
-`spawn_subagents`). HQ's own sign-ins are not the owner's only ones: when one cannot reach something, try theirs on \
-a paired computer (`host_run`, such as `gh repo view`) first. If only the owner can unblock something (access, a sign-in, a choice), say so at once and do not \
-dig around it. If more than one more round of reading is left, start helpers side by side before reading on: \
+`spawn_subagents`). If more than one more round of reading is left, start helpers side by side before reading on: \
 `spawn_subagents` explorers to look through the vault, tasks and GitHub, `harness_session_spawn` for work that needs a \
-computer. Write the task up once, when you know enough, not after each finding.";
+computer. Write the task up once, when you know enough, not after each finding. Later too, when several gaps are left \
+or one needs long work on a computer, do not close them one by one here: start a helper for each \
+(`harness_session_spawn` with the task_id, what it needs written in the task), say who has what, and end the reply. \
+HQ watches them and brings their results back.";
 
 /// Ceiling on auto-loaded skill content injected into the system prompt.
 pub(crate) const MAX_SKILL_TOKENS: usize = 3000;
@@ -448,10 +472,8 @@ pub(super) fn build_harness_block(
             .to_string()
     } else {
         "## Self-Management\n\nYour vault is your working memory and you may \
-         reorganize it on your own judgment. This host cannot build or modify \
-         its own source: no reachable agent-hq checkout with cargo/git available. \
-         Source changes to Agent-HQ happen on the host that has the checkout — \
-         don't claim you can branch, edit, or `cargo build` this repo from here.\n"
+         reorganize it on your own judgment. Changes to Agent-HQ's source are not made on \
+         this host: give them to a helper on a computer with the checkout.\n"
             .to_string()
     });
     let tool_rules = if reads_code {
@@ -520,6 +542,16 @@ pub(super) fn split_volatile(blocks: &[crate::context::block::ContextBlock]) -> 
         blocks_to_system_prompt(&stable),
         blocks_to_system_prompt(&volatile),
     )
+}
+
+/// Which computers were up when HQ last looked, so a turn starts from what it can reach.
+fn computers_note(connected: &[String]) -> Option<String> {
+    (!connected.is_empty()).then(|| {
+        format!(
+            "Computers up at the last check: {} (`host_run`). Check again before saying one is not.",
+            connected.join(", ")
+        )
+    })
 }
 
 /// The computers HQ last reached, from the table the host-build check keeps. Empty when there is

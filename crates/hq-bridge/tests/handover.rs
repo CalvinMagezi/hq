@@ -16,6 +16,7 @@ use std::{
     },
     time::Duration,
 };
+use tokio::sync::Notify;
 
 const GIVE_UP: Duration = Duration::from_secs(20);
 
@@ -122,13 +123,17 @@ async fn a_named_peer_is_answered_once_the_holder_is_done_and_a_stranger_is_not(
 #[tokio::test]
 async fn a_second_ask_while_one_runs_is_refused_without_calling_the_holder() {
     let asked = Arc::new(AtomicUsize::new(0));
+    // The holder stays busy until the second ask has its answer, however slow the machine is.
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
     let responder: Responder = {
-        let asked = asked.clone();
+        let (asked, started, release) = (asked.clone(), started.clone(), release.clone());
         Arc::new(move || {
-            let asked = asked.clone();
+            let (asked, started, release) = (asked.clone(), started.clone(), release.clone());
             Box::pin(async move {
                 asked.fetch_add(1, Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(800)).await;
+                started.notify_one();
+                release.notified().await;
                 Reply::done()
             })
         })
@@ -142,10 +147,12 @@ async fn a_second_ask_while_one_runs_is_refused_without_calling_the_holder() {
     note.knows(&a32);
 
     let id = a32.id();
-    let first = handover::ask(&note.bridge, &id);
+    let first = with_timeout(handover::ask(&note.bridge, &id));
     let second = async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        handover::ask(&note.bridge, &id).await
+        with_timeout(started.notified()).await;
+        let reply = with_timeout(handover::ask(&note.bridge, &id)).await;
+        release.notify_one();
+        reply
     };
     let (a, b) = tokio::join!(first, second);
     let (a, b) = (a.unwrap(), b.unwrap());

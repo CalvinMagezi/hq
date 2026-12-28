@@ -169,7 +169,8 @@ One rule, so a busy HQ stays quiet. The owner hears from HQ, not from helpers.
 
 | What | Alerts? |
 |------|---------|
-| A reply to what you typed or said in the main chat | Yes, once, when no device of yours is showing the chat |
+| A reply to what you typed or said in the main chat | Yes, once, when you are not watching the chat on any device |
+| HQ finishes your work after a wait: your approval, a background run, a computer coming back | Yes, as a reply |
 | HQ ends a turn with "Needs you:" (a helper stuck that HQ cannot answer, a question) | Yes, as a need |
 | HQ proposes a next step on its own and ends the reply with a `Quick replies:` line (the wake after a helper finished) | Yes, as a need. Only the explicit line counts; the app's yes/no guess for a plain question does not. On a turn that only steers a helper or runs a routine, the line counts only when the reply also asks something |
 | A decision only you can make (a sign-in, a connector, an approval from a chat turn, a helper block the policy escalated or that nobody else answers) | Yes |
@@ -194,12 +195,17 @@ each item's `alert` field, so the phone posts a notice only for those.
   what is on screen: a topic chat's thread id, or `main`. HQ believes
   a device for 45 seconds, so a closed lid or a killed app stops counting by itself. Any device
   showing the chat that was answered means nothing alerts anywhere: the reply is in front of you.
+  A web page or the desktop app counts only while its window has focus and was used in the last
+  3 minutes, so one left open on a desk does not keep the reply from your phone.
+- A reply that ends with an approval card waiting leaves the alert to the card. While Skip
+  permissions is on those cards are silent, so the reply alerts.
 - Otherwise the replies of a 15 second window fold into one notice, and notices come at most once a
   minute, so replies that arrive meanwhile join the next one: "HQ replied (3)", or "HQ needs you (2)"
   when one of them asks you something.
 - The notice from the server has fixed words, never the reply, so a push service never sees it. The phone app
   then reads the newest reply from your own HQ and shows its words in its own notice, on the lock screen and a
-  watch too (Settings, Notifications, "Show HQ's replies in notifications", on by default). It goes out as a `reply_notice` frame on the socket
+  watch too (Settings, Notifications, "Show HQ's replies in notifications", on by default). The app posts it
+  whether or not it is open on screen, on its own "HQ's replies" channel, which sounds and pops up. It goes out as a `reply_notice` frame on the socket
   (the phone app and an open page show it) and as one Web Push per browser. Both use the same tag, and
   the push carries a `Topic` so a push service holds only the newest for a device that is offline, for
   one hour at most. Quiet hours drop it: the reply is in the chat.
@@ -207,7 +213,7 @@ each item's `alert` field, so the phone posts a notice only for those.
   helper, an `hq_ask` from another agent, and a notice about a helper are never `for_owner`.
 
 No setting was added. The Updates switch on a browser (and the phone's Updates channel) controls the
-reply notice, and Needs you controls the "needs you" one.
+reply notice (on the phone, the "HQ's replies" channel), and Needs you controls the "needs you" one.
 
 ### The three moments
 

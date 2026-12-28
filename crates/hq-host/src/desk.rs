@@ -118,6 +118,9 @@ fn space(p: &Presence, now: i64) -> Value {
         .map(|x| {
             json!({
                 "pane": text(&x.pane),
+                "tab": text(&x.tab),
+                "tab_name": x.tab_name.as_deref().map(text),
+                "program": x.program.as_deref().map(text),
                 "folder": text(&x.cwd),
                 "agent": x.agent.as_deref().map(text),
                 "state": text(&x.state),
@@ -143,6 +146,8 @@ mod tests {
     fn pane(id: &str, agent: Option<&str>, state: &str, title: &str) -> PanePresence {
         PanePresence {
             asks: None,
+            program: None,
+            tab_name: None,
             pane: id.into(),
             tab: "t1".into(),
             cwd: "/Users/alice/code/app/src".into(),

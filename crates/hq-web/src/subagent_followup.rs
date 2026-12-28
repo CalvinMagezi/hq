@@ -67,6 +67,8 @@ async fn deliver(state: &Arc<WsState>, f: Followup) {
     }
     let meta = json!({
         "mode": MODE,
+        // What a background run found is the answer to what the owner asked for (`reply_notice`).
+        "tell": true,
         "turn_id": f.turn_id,
         "run_ids": f.items.iter().map(|(_, r)| r.run_id.clone()).collect::<Vec<_>>(),
     });
