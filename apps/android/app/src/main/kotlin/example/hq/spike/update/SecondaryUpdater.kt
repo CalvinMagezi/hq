@@ -138,9 +138,13 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     private fun setOffer(entry: SecondaryEntry?) = synchronized(policyLock) {
         authorized = entry
         flow.update { current ->
-            if (current is SecondaryState.Working) current else offerState()
+            // An install on its way is left to finish. A download that stopped (paused, cut off, gave up) makes way for a newer build.
+            if (current is SecondaryState.Working && !(entry != current.entry && stalled(current))) current else offerState()
         }
     }
+
+    private fun stalled(working: SecondaryState.Working): Boolean =
+        !working.verifying && working.confirm == null && Downloads.get(itemId)?.active != true
 
     private fun offerState(): SecondaryState = authorized?.let { SecondaryState.Offered(it) } ?: SecondaryState.None
 
@@ -213,6 +217,8 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
                 Thread({ verifyThenCommit(app, working.entry) }, TAG).start()
             } else Unit
             is DlState.Cancelled -> settle(working.entry)
+            // One that started by itself goes back to the offer, to be tried again within the hour; the owner's keeps its Try again.
+            is DlState.ServerFailing -> if (auto) settle(working.entry) else Unit
             is DlState.Mismatch -> settle(working.entry, ProblemKind.NotVerified)
             else -> Unit
         }
