@@ -60,7 +60,7 @@ fn drive_on(desk: &Desk, args: &Value, holder: &Holder) -> Value {
 #[test]
 fn one_call_carries_a_flow_across_a_wait_and_reads_the_result() {
     let _turn = my_turn();
-    open(OWN, "flow");
+    open(OWN, "flow", "");
     let desk = desk(&["Signing in", "Signing in", "Dashboard"], || {});
     let out = drive_on(&desk, &flow("flow"), &Holder::new(OWN, "HQ", false));
     assert_eq!(out["done"], 4);
@@ -76,7 +76,7 @@ fn one_call_carries_a_flow_across_a_wait_and_reads_the_result() {
 #[test]
 fn steps_after_a_wait_that_never_came_true_do_not_run() {
     let _turn = my_turn();
-    open(OWN, "stuck");
+    open(OWN, "stuck", "");
     let desk = desk(&["Signing in"], || {});
     let out = drive_on(&desk, &flow("stuck"), &Holder::new(OWN, "HQ", false));
     assert_eq!(out["done"], 1);
@@ -90,7 +90,7 @@ fn steps_after_a_wait_that_never_came_true_do_not_run() {
 #[test]
 fn stop_in_the_middle_of_a_wait_ends_the_call_there() {
     let _turn = my_turn();
-    open(OWN, "halt-mid-wait");
+    open(OWN, "halt-mid-wait", "");
     // The first read is the look under the click; the second is the wait's.
     let reads = std::cell::Cell::new(0);
     let desk = desk(&["Signing in"], move || {
@@ -183,7 +183,7 @@ fn changing(dialog: Arc<std::sync::atomic::AtomicBool>) -> Desk {
 #[test]
 fn a_click_is_held_back_when_its_spot_changed_since_the_picture() {
     let _turn = my_turn();
-    open(OWN, "popup");
+    open(OWN, "popup", "");
     let dialog = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let desk = changing(dialog.clone());
     let holder = Holder::new(OWN, "HQ", false);
@@ -242,7 +242,7 @@ fn button(name: &'static str) -> Desk {
 #[test]
 fn a_plain_click_on_a_send_button_is_held_for_the_owner() {
     let _turn = my_turn();
-    open(OWN, "mail");
+    open(OWN, "mail", "");
     let desk = button("Send now");
     let args = json!({"action": "act", "host": "mail", "actions": [
         {"type": "click", "x": 0.1, "y": 0.1},
@@ -263,7 +263,7 @@ fn a_plain_click_on_a_send_button_is_held_for_the_owner() {
 #[test]
 fn a_marked_click_goes_in_once_it_was_asked_about_and_skipping_reads_nothing() {
     let _turn = my_turn();
-    open(OWN, "sent");
+    open(OWN, "sent", "");
     let desk = button("Send");
     let marked = json!({"action": "act", "host": "sent", "actions": [
         {"type": "click", "x": 0.5, "y": 0.5, "effect": "send"},

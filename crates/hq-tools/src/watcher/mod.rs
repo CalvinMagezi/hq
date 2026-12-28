@@ -13,6 +13,7 @@
 //! Plan and limits: `docs/WATCHERS.md`.
 
 pub mod look;
+pub mod running;
 pub mod sweep;
 
 use std::sync::Arc;
@@ -54,6 +55,9 @@ const SPEC_KEYS: &[&str] = &[
     "when",
     "phrase",
     "query",
+    "server",
+    "tool",
+    "input",
     "host",
     "path",
     "from",
@@ -72,9 +76,14 @@ pub struct WatcherTool {
 
 /// The senses of a running HQ: the web as `web` reads it, the vault at `vault`, and the owner's
 /// computers from the config.
-pub fn senses(web: Arc<dyn hq_core::watch::WatchWeb>, vault: std::path::PathBuf) -> Arc<Senses> {
+pub fn senses(
+    web: Arc<dyn hq_core::watch::WatchWeb>,
+    apps: Arc<dyn hq_core::watch::WatchApps>,
+    vault: std::path::PathBuf,
+) -> Arc<Senses> {
     Arc::new(Senses {
         web,
+        apps,
         vault,
         resolve: Arc::new(crate::agent_host::host),
     })
@@ -129,6 +138,12 @@ pub fn spec_from(args: &Value) -> Result<Spec> {
         match args.get(*key) {
             Some(Value::String(s)) if s.trim().is_empty() => {}
             Some(Value::Null) | None => {}
+            // A model may send the arguments as text.
+            Some(Value::String(s)) if *key == "input" => {
+                let v: Value = serde_json::from_str(s)
+                    .map_err(|_| anyhow::anyhow!("`input` is not a JSON object"))?;
+                picked.insert((*key).to_string(), v);
+            }
             Some(Value::String(s)) => {
                 picked.insert((*key).to_string(), json!(s.trim()));
             }
@@ -339,7 +354,9 @@ impl WatcherTool {
              few minutes. Do not wait or poll."
         } else {
             "Watching. Do not wait, poll or check again yourself: HQ says so in the chat and \
-             with a notification when it happens. Tell the owner in one line."
+             with a notification when it happens. Tell the owner in one or two lines exactly what \
+             it waits for and where, how often it looks, until when, and that Work lists it with \
+             Stop."
         });
         let there = state.files_with_passwords();
         if there > 0 {
@@ -354,7 +371,13 @@ impl WatcherTool {
     }
 
     fn list(&self) -> Result<Value> {
-        Ok(json!({ "watches": listed(&self.db, Utc::now().timestamp(), false)? }))
+        let now = Utc::now().timestamp();
+        // Pull request checks and routines are watched too, though other tools make them.
+        let also: Vec<_> = running::running(&self.db, now)?
+            .into_iter()
+            .filter(|r| r.source != running::WATCH)
+            .collect();
+        Ok(json!({ "watches": listed(&self.db, now, false)?, "also_running": also }))
     }
 
     fn stop(&self, args: &Value) -> Result<Value> {
@@ -388,7 +411,7 @@ impl HqTool for WatcherTool {
     }
 
     fn description(&self) -> &str {
-        "Wait for something so the owner need not: action create, list, or stop (id or \"all\"). kind: page (url; when changes/appears/disappears, phrase), site (url down or back), mail (Gmail query), computer (host; online/offline), note (vault path), passwords (one left in a file; path is a folder on host), and on the phone sms (from, contains, min_amount), notification (app, from, contains), battery (low/unplugged/plugged, level). Messages are matched on the phone and never reach you; bank and money apps are never read, so use sms. then: what to do when it fires (omit to just tell). by: say if nothing by this local time. repeat, days (30). A clock time is remind_create, CI is pr_watch."
+        "Wait for something so the owner need not: create, list or stop (id or \"all\"). kind: page (url; when changes/appears/disappears, phrase), site (url), mail (Gmail query only), connected (Zoho mail or any other connected app: server e.g. hq_zoho or google, tool, input, a read you tried that lists items), computer (host; online/offline), note (vault path), passwords (path of a folder on host), matched on the phone: sms (from, contains, min_amount), notification (app, from, contains; never bank or money apps, use sms), battery (low/unplugged/plugged, level). then: what to do when it fires. by: say if nothing by this local time. repeat, days. A clock time is remind_create, CI is pr_watch."
     }
 
     fn search_hint(&self) -> Option<&str> {
@@ -406,6 +429,9 @@ impl HqTool for WatcherTool {
                 "when": { "type": "string" },
                 "phrase": { "type": "string" },
                 "query": { "type": "string" },
+                "server": { "type": "string" },
+                "tool": { "type": "string" },
+                "input": { "type": "object" },
                 "host": { "type": "string" },
                 "path": { "type": "string" },
                 "from": { "type": "string" },

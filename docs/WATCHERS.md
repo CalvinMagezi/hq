@@ -1,8 +1,8 @@
 ---
 audience: owner
 order: 85
-summary: "Watches: HQ waits for a web page, a reply, a computer, a note, a text or a password left in a file, and tells you, with no model call while it waits."
-updated: 2026-12-24
+summary: "Watches: HQ waits for a web page, new mail, a connected app, a computer, a note or a text, and tells you, with no model call while it waits."
+updated: 2026-12-27
 ---
 
 # Watches
@@ -17,7 +17,8 @@ lands in your chat and on your phone. No model is called while it waits, so wait
 |---|---|---|---|
 | `page` | a web page changing, or words appearing or going | hourly (10 min at most often) | HQ |
 | `site` | a site going down, and coming back | every 10 min | HQ |
-| `mail` | new mail matching a Gmail search | every 10 min | HQ, through a connected computer with `gws` |
+| `mail` | new Gmail matching a search (Gmail only) | every 10 min | HQ, through a connected computer with `gws` |
+| `connected` | something new in a connected app: Zoho mail, or any other `remote_mcp` server, or your Google sign-in | every 10 min | HQ itself |
 | `computer` | a computer becoming reachable, or not | every 3 min | HQ |
 | `note` | a note or folder in the vault changing | every minute | HQ |
 | `passwords` | a password or key left in a file in a folder on a computer, new ones only | daily (6 hours at most often) | HQ, through that computer |
@@ -29,6 +30,10 @@ A watch fires once unless you ask it to repeat (a site or passwords watch repeat
 otherwise (180 at most, which is what a passwords watch gets), and HQ says when one ends without happening. A passwords watch needs a folder it can go
 through in one look (about half a minute): a larger one is refused, and one that grows too large is said. "By Friday at 16:00" also tells you if it has not happened by then. A
 page or site HQ could not check for a day is said once.
+
+A `connected` watch repeats one call that lists things (the inbox, the open tickets) and fires when an id shows up that
+it had not seen. Only a call HQ could make without asking you is repeated, checked at every look, so it can never send,
+change or delete. It keeps the ids and nothing else: no subject or sender reaches the notification.
 
 A plain ring at a time is a [reminder](REMINDERS.md). Waiting for CI is `pr_watch`. A prompt the model runs on a schedule is a
 [routine](ROUTINES.md).
@@ -57,5 +62,8 @@ sends back one thing: the id of the watch that happened.
 
 ## Seeing and stopping them
 
-Ask in the chat ("what are you watching?", "stop watching the school page"), or open Settings, **Watches** on the phone.
+The **Work** screen, on the phone and on the web, lists under **Watching** everything HQ is waiting on or running by
+itself: watches, pull request checks, routines and the timed watches of a Telegram or Discord chat. Each has a Stop (a
+routine has Pause, and the chat can resume it). You can also ask in the chat ("what are you watching?", "stop watching
+the school page"), or open Settings, **Watches** on the phone.
 **Stop everything** ends every watch.

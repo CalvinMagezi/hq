@@ -42,7 +42,7 @@ export interface LockboxViewProps {
   onSwitch: (name: string, on: boolean) => void
   onShut: (shut: boolean) => void
   /** One caller's level for one item, or for all of them. */
-  onLevel: (caller: LockboxCaller, access: Access, item: string | undefined, back: LockboxSheet | null) => void
+  onLevel: (caller: LockboxCaller, access: Access, item: string | undefined, back: LockboxSheet | null, forSecs?: number) => void
   onDisallow: (p: LockboxPermission) => void
   onImport: (csv: string) => void
   onBeginGoogle: BeginGoogle
@@ -168,7 +168,7 @@ function OpenSheet({ sheet, off, nowMs, box, busy, error, onSheet, ...on }: Lock
     case 'level': {
       const [item, caller] = [itemOf(sheet.name), callerOf(sheet.who)]
       if (!item || !caller) return null
-      return <LevelSheet {...shared} key={`${sheet.name} ${sheet.who}`} onClose={() => onSheet(sheet.from)} item={item} caller={caller} onLevel={(access) => on.onLevel(caller, access, item.name, sheet.from)} />
+      return <LevelSheet {...shared} key={`${sheet.name} ${sheet.who}`} onClose={() => onSheet(sheet.from)} item={item} caller={caller} onLevel={(access, forSecs) => on.onLevel(caller, access, item.name, sheet.from, forSecs)} />
     }
     case 'key':
     case 'login':

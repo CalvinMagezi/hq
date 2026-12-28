@@ -4,6 +4,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -55,23 +57,62 @@ internal class SheetScope(val box: LockboxState, val busy: Boolean, val error: S
 internal fun LevelSheet(s: SheetScope, item: LockboxItem, caller: LockboxCaller, from: LockboxSheet) {
     val level = LockboxLevels.of(s.box, caller, item.name, s.now)
     var picked by remember(item.name, caller.who) { mutableStateOf(level) }
+    val w = rememberWords()
+    val ends = LockboxFacts.endsAt(w, s.box, caller, item.name, s.now)
+    // Null on one that ends already, until the owner says otherwise: "Done" then leaves its end as it is.
+    val first = if (ends == null) LockboxLevels.Lasts.Always else null
+    var lasts by remember(item.name, caller.who) { mutableStateOf(first) }
     val back = { s.onSheet(from) }
     LockboxSheetFrame(
         stringResource(R.string.lockbox_level_title, caller.name, item.label), "lockbox-level", s.error, back, mark = { AgentMark(caller) },
         buttons = {
             PrimaryButton(stringResource(R.string.lockbox_done), Modifier.fillMaxWidth().testTag("lockbox-done"), enabled = !s.busy, busy = s.busy) {
                 val to = picked
-                if (to == null || to == level) back() else s.actions.onLevel(caller, to, item.name, from)
+                if (to == null || (to == level && lasts == first)) back()
+                else s.actions.onLevel(caller, to, item.name, from, if (to == LockboxAccess.Off) null else LockboxLevels.seconds(lasts ?: LockboxLevels.Lasts.Always, s.now))
             }
         },
     ) {
         Said(stringResource(R.string.lockbox_level_question))
         if (level == null && picked == null) Said(stringResource(R.string.lockbox_level_unset_body), Mts.Ink)
         LockboxLevels.choices(caller, item.isKey).forEach { l ->
-            Choice(l, l == picked, if (l == LockboxAccess.Act && item.isKey) R.string.lockbox_level_key_act_body else lookOf(l).body, !s.busy) { picked = l }
+            Choice(l, l == picked, if (l == LockboxAccess.Act && item.isKey) R.string.lockbox_level_key_act_body else lookOf(l).body, !s.busy) {
+                picked = l
+                if (lasts == null && l != level) lasts = LockboxLevels.Lasts.Always
+            }
         }
+        val to = picked
+        if (to != null && to != LockboxAccess.Off) HowLong(s, caller, item.name, to, ends, lasts) { lasts = it }
         val company = LockboxLevels.company(caller.name)
         Said(if (company == null) stringResource(R.string.lockbox_level_goes_to_maker) else stringResource(R.string.lockbox_level_goes_to, caller.name, company))
+    }
+}
+
+private val LASTS = listOf(
+    LockboxLevels.Lasts.Always to R.string.lockbox_for_always, LockboxLevels.Lasts.Hour to R.string.lockbox_for_hour,
+    LockboxLevels.Lasts.Today to R.string.lockbox_for_today, LockboxLevels.Lasts.Week to R.string.lockbox_for_week,
+)
+
+/** How long the picked level lasts, and what is left when it is over. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HowLong(s: SheetScope, caller: LockboxCaller, item: String, picked: LockboxAccess, ends: String?, lasts: LockboxLevels.Lasts?, onPick: (LockboxLevels.Lasts) -> Unit) {
+    Said(if (ends != null && lasts == null) stringResource(R.string.lockbox_ends, ends) else stringResource(R.string.lockbox_for_question))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LASTS.forEach { (how, word) ->
+            val on = how == lasts
+            Box(
+                Modifier.heightIn(min = 48.dp).clip(CircleShape)
+                    .then(if (on) Modifier.background(Mts.Surface200) else Modifier.border(1.dp, Mts.Line, CircleShape))
+                    .selectable(selected = on, enabled = !s.busy, role = Role.RadioButton) { onPick(how) }.padding(horizontal = 14.dp).testTag("lasts-${how.name}"),
+                contentAlignment = Alignment.Center,
+            ) { Text(stringResource(word), style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1) }
+        }
+    }
+    if (lasts != null && lasts != LockboxLevels.Lasts.Always) {
+        val left = LockboxLevels.afterEnd(s.box, caller, item, picked, s.now)
+        val then = if (left == null) stringResource(R.string.lockbox_after_asks) else stringResource(lookOf(left).word)
+        Said(stringResource(R.string.lockbox_after, then))
     }
 }
 
@@ -115,6 +156,7 @@ private fun Uses(uses: List<LockboxUse>, now: Instant, title: (LockboxUse) -> St
 @Composable
 internal fun ToolSheet(s: SheetScope, item: LockboxItem, fresh: Boolean) {
     val me = LockboxSheet.Item(item.name, fresh)
+    val w = rememberWords()
     LockboxSheetFrame(item.label, "lockbox-tool-sheet", s.error, { s.onSheet(null) }, mark = { ToolMark(item.label, signOf(item)) }, buttons = {
         ItemButtons(s, item, if (item.isKey) R.string.lockbox_remove else R.string.lockbox_disconnect, if (item.isKey) R.string.lockbox_remove_yes else R.string.lockbox_disconnect_yes) {
             if (item.signIn) OutlineButton(stringResource(R.string.lockbox_google_again), Modifier.fillMaxWidth(), enabled = !s.busy) {
@@ -129,7 +171,7 @@ internal fun ToolSheet(s: SheetScope, item: LockboxItem, fresh: Boolean) {
         Lines(listOf(null) + s.box.callers, framed = true) { c ->
             if (c == null) LockboxLine(stringResource(R.string.note_who_hq), stringResource(R.string.lockbox_hq_asks), mark = { HqMark() }) { Said(stringResource(R.string.lockbox_always)) }
             else LockboxLine(c.name, mark = { AgentMark(c) }) {
-                LevelChip(LockboxLevels.of(s.box, c, item.name, s.now), c.name, item.label, !s.busy) { s.onSheet(LockboxSheet.Level(item.name, c.who, me)) }
+                LevelChip(LockboxLevels.of(s.box, c, item.name, s.now), c.name, item.label, !s.busy, LockboxFacts.endsAt(w, s.box, c, item.name, s.now)) { s.onSheet(LockboxSheet.Level(item.name, c.who, me)) }
             }
         }
         Uses(s.box.uses.filter { it.item == item.name }, s.now) { u -> s.box.callers.firstOrNull { LockboxFacts.usedAs(it.who) == u.who }?.name ?: u.who }
@@ -183,15 +225,16 @@ internal fun LoginSheet(s: SheetScope, item: LockboxItem) {
 internal fun AgentSheet(s: SheetScope, caller: LockboxCaller) {
     val tools = LockboxLevels.tools(s.box)
     val me = LockboxSheet.Agent(caller.who)
+    val w = rememberWords()
     val shutOut = tools.all { LockboxLevels.of(s.box, caller, it.name, s.now) == LockboxAccess.Off }
     LockboxSheetFrame(caller.name, "lockbox-agent-sheet", s.error, { s.onSheet(null) }, mark = { AgentMark(caller) }, buttons = {
-        if (!shutOut) OutlineButton(stringResource(R.string.lockbox_agent_stop, caller.name), Modifier.fillMaxWidth(), enabled = !s.busy, color = Mts.DangerText) { s.actions.onLevel(caller, LockboxAccess.Off, null, me) }
+        if (!shutOut) OutlineButton(stringResource(R.string.lockbox_agent_stop, caller.name), Modifier.fillMaxWidth(), enabled = !s.busy, color = Mts.DangerText) { s.actions.onLevel(caller, LockboxAccess.Off, null, me, null) }
     }) {
         Head(stringResource(R.string.lockbox_agent_in_tools))
         if (tools.isEmpty()) Said(stringResource(R.string.lockbox_tools_empty))
         else Lines(tools, framed = true) { i ->
             LockboxLine(i.label, if (i.on) null else stringResource(R.string.lockbox_off), warn = true, mark = { ToolMark(i.label, signOf(i)) }) {
-                LevelChip(LockboxLevels.of(s.box, caller, i.name, s.now), caller.name, i.label, !s.busy) { s.onSheet(LockboxSheet.Level(i.name, caller.who, me)) }
+                LevelChip(LockboxLevels.of(s.box, caller, i.name, s.now), caller.name, i.label, !s.busy, LockboxFacts.endsAt(w, s.box, caller, i.name, s.now)) { s.onSheet(LockboxSheet.Level(i.name, caller.who, me)) }
             }
         }
         Head(stringResource(R.string.lockbox_tab_logins))
