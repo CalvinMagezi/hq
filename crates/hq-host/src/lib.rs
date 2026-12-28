@@ -160,6 +160,7 @@ mod proxy_env;
 mod publish;
 #[cfg(unix)]
 mod screen_phone;
+#[cfg(unix)]
 mod screen_phone_pair;
 #[cfg(unix)]
 mod screen_phone_unlock;

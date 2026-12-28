@@ -66,6 +66,14 @@ object ModelWords {
     /** The second line of a model's row: its context, and Preview when Copilot calls it that. */
     fun detail(w: Words, m: PickModel): String = listOfNotNull(context(w, m), if (m.preview) w.s(R.string.settings_model_preview) else null).joinToString(" · ")
 
+    /** Why a pick did not happen. HQ's own reason is shown when it gave one (a 400), so the owner is not left guessing. */
+    fun failure(w: Words, background: Boolean, name: String, status: Int, reason: String?): String = when {
+        status == 404 -> w.s(R.string.settings_model_old)
+        background -> w.s(R.string.settings_background_failed)
+        status == 400 && !reason.isNullOrBlank() -> w.s(R.string.settings_model_failed_why, name, reason)
+        else -> w.s(R.string.settings_model_failed, name)
+    }
+
     /** The second line of another service's row: where it runs. */
     fun detail(b: PickBackend): String = listOfNotNull(b.model, b.host).joinToString(" · ")
 }

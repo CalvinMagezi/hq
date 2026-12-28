@@ -175,6 +175,10 @@ impl OpenRouterProvider {
                 .header("Authorization", format!("Bearer {auth_token}"));
             if copilot {
                 builder = self.attach_copilot_headers(builder, pictures);
+                builder = crate::copilot_tiers::say_long_context(
+                    builder,
+                    out.body["model"].as_str().unwrap_or_default(),
+                );
             } else {
                 builder = with_app_name(builder, hq_core::config::http_referer().as_deref());
             }

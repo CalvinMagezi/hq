@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { hasWebToken } from '~/lib/hqAuth'
+import { HqHttpError, hasWebToken } from '~/lib/hqAuth'
 import { MODELS_QUERY_KEY, contextTokensLabel, fetchModels, pickBackground, pickModel, type BackgroundScope, type ModelList, type PickBackend, type PickModel } from '~/lib/modelApi'
 import { t, type StringKey } from '~/strings'
 
@@ -40,7 +40,12 @@ export function ModelPicker() {
       void client.invalidateQueries({ queryKey: ['settings'] })
       void client.invalidateQueries({ queryKey: MODELS_QUERY_KEY })
     },
-    onError: (_, choice) => setLine(t('settings_model_failed', { name: choice.name })),
+    onError: (error, choice) =>
+      setLine(
+        error instanceof HqHttpError && error.status === 400
+          ? t('settings_model_failed_why', { name: choice.name, reason: error.message })
+          : t('settings_model_failed', { name: choice.name }),
+      ),
   })
 
   if (!owner || list.isError) return note('settings_ai_cannot_change')
