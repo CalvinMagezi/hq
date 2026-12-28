@@ -21,7 +21,7 @@ mod token;
 pub use flow::{Callback, Pending, parse_callback};
 pub use listen::Listener;
 pub use models::{PlanModel, choose_model, list_models};
-pub use provider::ChatgptProvider;
+pub use provider::{ChatgptProvider, limit_reached};
 pub use token::{access_token, sign_out};
 
 use std::path::PathBuf;

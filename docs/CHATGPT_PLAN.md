@@ -2,7 +2,7 @@
 audience: owner
 order: 152
 summary: "Use your own ChatGPT plan as HQ's model: how to sign in, what it sends and how to stop."
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 # Answer with a ChatGPT plan
 
@@ -38,6 +38,16 @@ The web page and the phone need HQ's web token. A server with none uses the term
   tidy-ups and daemon work use the next model in the chain, or wait if there is none. Summaries
   that are part of a chat you are in still use the plan.
 - Signing out removes the backend and hands back to the model before it.
+
+## What you see
+
+- The model list has a "ChatGPT plan models" group, and every model says whose it is. Copilot can
+  offer a model of the same name, which stays a separate choice.
+- With ChatGPT first, the top bar shows the tokens HQ used on the plan today. OpenAI does not tell
+  apps how much of a plan is left, so HQ cannot show it. When OpenAI says the limit is reached, the
+  top bar says so.
+- The usage sheet and Spending show today's and this week's tokens, with a link to ChatGPT's own
+  usage page.
 
 ## Limits
 

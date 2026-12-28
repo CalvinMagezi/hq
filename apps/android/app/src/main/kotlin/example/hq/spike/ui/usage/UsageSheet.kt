@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -78,6 +79,10 @@ fun UsageSheet(detail: UsageDetail, onSpending: () -> Unit, onService: () -> Uni
             detail.limit?.let { Limit(it) }
             if (detail.models.isNotEmpty()) ModelTokens(detail.models)
             Column {
+                detail.planUsageUrl?.let { url ->
+                    val browser = LocalUriHandler.current
+                    LinkRow(stringResource(R.string.usage_sheet_plan_link)) { runCatching { browser.openUri(url) } }
+                }
                 LinkRow(stringResource(R.string.row_spending), onSpending)
                 LinkRow(stringResource(R.string.usage_sheet_service), onService)
             }

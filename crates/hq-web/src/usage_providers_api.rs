@@ -10,7 +10,9 @@ use axum::{Json, extract::State, response::IntoResponse};
 use chrono::{DateTime, Utc};
 use futures::future::join_all;
 use hq_core::config::{BackendEntry, BackendKind, HqConfig};
-use hq_db::usage_ledger::{GroupBy, LedgerWindows, UsageRow, grouped_usage, ledger_windows};
+use hq_db::usage_ledger::{
+    GroupBy, LedgerTokens, LedgerWindows, UsageRow, grouped_usage, ledger_tokens, ledger_windows,
+};
 use hq_llm::backend_chain::{ConfigCredentials, resolve_credential};
 use hq_llm::provider::LlmError;
 use hq_llm::provider_usage::{
@@ -56,6 +58,22 @@ struct Row {
     /// What the latest ordinary response said about the remaining quota, with no extra request.
     rate_limit: Option<hq_llm::ratelimit::RateLimitReading>,
     note: Option<String>,
+    /// `chatgpt` for the owner's ChatGPT plan, so a screen can name it and show what HQ used.
+    plan: Option<&'static str>,
+    /// Tokens HQ sent to and read from this backend.
+    tokens: LedgerTokens,
+}
+
+const CHATGPT_PLAN_NOTE: &str = "OpenAI does not tell apps how much of your ChatGPT plan is left. These are the tokens HQ used. ChatGPT's settings show the rest.";
+
+/// The plan reports no numbers: HQ adds what it used itself, and that the limit was hit.
+fn as_chatgpt_plan(mut row: Row, limit_reached: bool) -> Row {
+    row.plan = Some("chatgpt");
+    row.note = Some(CHATGPT_PLAN_NOTE.to_string());
+    if limit_reached {
+        row.status = "empty";
+    }
+    row
 }
 
 fn note_for(adapter: Adapter) -> Option<&'static str> {
@@ -148,6 +166,8 @@ fn row(
         provider,
         ledger,
         note,
+        plan: None,
+        tokens: LedgerTokens::default(),
     }
 }
 
@@ -330,7 +350,20 @@ pub(crate) async fn usage_providers_handler(
             .db
             .with_conn(|conn| ledger_windows(conn, &entry.name, now.timestamp()))
             .unwrap_or_default();
-        pending.push(row_for(entry, &config, &creds, ledger, now));
+        let tokens = state
+            .db
+            .with_conn(|conn| ledger_tokens(conn, &entry.name, now.timestamp()))
+            .unwrap_or_default();
+        let is_plan = entry.kind == BackendKind::ChatgptPlan;
+        let row = row_for(entry, &config, &creds, ledger, now);
+        pending.push(async move {
+            let mut row = row.await;
+            row.tokens = tokens;
+            if is_plan {
+                row = as_chatgpt_plan(row, hq_llm::chatgpt::limit_reached());
+            }
+            row
+        });
     }
     let rows = join_all(pending).await;
     let since = now.timestamp() - MODEL_TOTALS_SECS;
@@ -430,6 +463,15 @@ mod tests {
         let mut declared = HqConfig::default();
         declared.backends.backends.push(entry);
         assert!(anthropic_api_entry(&declared, Some("sk-test")).is_none());
+    }
+
+    #[test]
+    fn a_chatgpt_plan_row_says_what_it_cannot_know_and_when_it_is_used_up() {
+        let subscription = || row(&entry("a"), Adapter::Subscription, None, ledger(0.0));
+        let open = as_chatgpt_plan(subscription(), false);
+        assert_eq!((open.status, open.plan), ("subscription", Some("chatgpt")));
+        assert!(open.note.unwrap().contains("does not tell apps"));
+        assert_eq!(as_chatgpt_plan(subscription(), true).status, "empty");
     }
 
     #[test]

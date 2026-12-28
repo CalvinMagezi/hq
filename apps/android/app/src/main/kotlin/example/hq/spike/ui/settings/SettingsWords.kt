@@ -649,6 +649,13 @@ object SettingsWords {
 
     fun activeModel(w: Words, s: JSONObject?): String = example.hq.spike.ui.usage.UsageWords.activeModel(s) ?: w.s(R.string.settings_key_not_set)
 
+    /** The AI in use and whose it is, as "gpt-x through ChatGPT": the same model name can be served by two services. */
+    fun usingLine(w: Words, snap: SettingsSnapshot): String {
+        val model = activeModel(w, snap.settings)
+        val service = example.hq.spike.ui.usage.UsageWords.primaryProvider(snap.settings, snap.providers)
+        return if (service == null || example.hq.spike.ui.usage.UsageWords.activeModel(snap.settings) == null) model else w.s(R.string.settings_model_through, model, service)
+    }
+
     fun fallbackRows(w: Words, s: JSONObject?): List<Pair<String, String>> {
         val b = s.obj("backends") ?: return emptyList()
         if (!b.optBoolean("configured", true)) return listOf(w.s(R.string.settings_fb_whichever) to w.s(R.string.settings_fb_no_order))
@@ -831,7 +838,7 @@ object SettingsWords {
     /** "openrouter" reads "OpenRouter"; a name nobody mapped is only capitalised. */
     fun serviceName(id: String): String = SERVICE_NAMES[id.lowercase()] ?: id.replaceFirstChar(Char::uppercase)
 
-    private val SERVICE_NAMES = mapOf("openrouter" to "OpenRouter", "anthropic" to "Anthropic", "openai" to "OpenAI", "google" to "Google", "ollama" to "Ollama", "copilot" to "GitHub Copilot", "opencode-go" to "OpenCode Go", "opencode_go" to "OpenCode Go")
+    private val SERVICE_NAMES = mapOf("chatgpt" to "ChatGPT", "openrouter" to "OpenRouter", "anthropic" to "Anthropic", "openai" to "OpenAI", "google" to "Google", "ollama" to "Ollama", "copilot" to "GitHub Copilot", "opencode-go" to "OpenCode Go", "opencode_go" to "OpenCode Go")
 
     /** "provider:openrouter" reads "OpenRouter only", "model:anthropic/claude-x" reads "claude-x only", and a global budget reads "All AI spending". */
     fun scopeTitle(w: Words, scope: String): String = when {

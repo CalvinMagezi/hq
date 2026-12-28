@@ -791,7 +791,7 @@ private fun Keys(ui: SettingsUi, actions: SettingsActions) {
         // HQ's part of the page needs HQ; the keys on this phone do not, so they show whatever HQ says.
         if (SettingsWords.KeysPart.Hq in SettingsWords.keysParts(s) && s != null) {
             Label(stringResource(R.string.settings_label_model), Modifier.sectionTarget(scroller, ScrollTarget.KeysModel))
-            val using = SettingsWords.activeModel(w, s)
+            val using = SettingsWords.usingLine(w, ui.snap)
             val localOnly = FactRow(w.s(R.string.settings_local_only), SettingsWords.onOff(w, s.optJSONObject("model")?.optBoolean("local_only") == true))
             Facts(if (actions.live) listOf(localOnly) else listOf(FactRow(w.s(R.string.settings_which_ai_uses), using), localOnly))
             if (actions.live) ModelPickRow(actions, using)

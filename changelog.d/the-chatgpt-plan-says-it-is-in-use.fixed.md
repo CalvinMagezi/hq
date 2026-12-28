@@ -1,0 +1,1 @@
+With ChatGPT answering, the model list names it and lists its models, one model is ticked instead of two, and the top bar shows the tokens HQ used on the plan instead of the Copilot balance. A tap on a Copilot model no longer picks ChatGPT's model of the same name.

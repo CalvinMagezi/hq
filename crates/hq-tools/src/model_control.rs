@@ -530,6 +530,38 @@ pub struct SwitchOutcome {
     pub declared: Option<Value>,
 }
 
+/// The backend a name means. A pick from the Copilot list (`catalog` holds it) means Copilot,
+/// even when another service, such as the ChatGPT plan, serves a model of the same name.
+fn resolve_pick(
+    backends: &hq_core::config::BackendsConfig,
+    name: &str,
+    catalog: Option<&[CopilotModelInfo]>,
+) -> ModelResolution {
+    let found = resolve_model_arg(backends, name);
+    let listed = catalog.is_some_and(|c| c.iter().any(|m| m.id.eq_ignore_ascii_case(name)));
+    let ModelResolution::Backend(backend) = &found else {
+        return found;
+    };
+    let named = backends
+        .backends
+        .iter()
+        .any(|e| e.name.eq_ignore_ascii_case(name));
+    if !listed || named || backends.backend(backend).is_some_and(is_copilot_backend) {
+        return found;
+    }
+    let copilot = backends.backends.iter().find(|e| {
+        e.enabled
+            && is_copilot_backend(e)
+            && e.model
+                .as_deref()
+                .is_some_and(|m| m.eq_ignore_ascii_case(name))
+    });
+    match copilot {
+        Some(entry) => ModelResolution::Backend(entry.name.clone()),
+        None => ModelResolution::NoMatch(name.to_string()),
+    }
+}
+
 /// Two switches at once would each edit the same file from the same starting text.
 static SWITCH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -562,7 +594,7 @@ pub async fn switch_primary(
     {
         bail!("`{name}` has no long context size on this Copilot subscription.");
     }
-    let resolution = match resolve_model_arg(&config.backends, name) {
+    let resolution = match resolve_pick(&config.backends, name, catalog) {
         // Switched off, but the catalog offers the model: declare a fresh entry for it.
         ModelResolution::Backend(b)
             if config.backends.backend(&b).is_some_and(|e| {
@@ -710,7 +742,7 @@ pub async fn set_background(
     let backend = match name.map(|n| n.trim().trim_end_matches(LONG_SUFFIX)) {
         None => config.backends.background.trim().to_string(),
         Some("") => String::new(),
-        Some(wanted) => match resolve_model_arg(&config.backends, wanted) {
+        Some(wanted) => match resolve_pick(&config.backends, wanted, catalog) {
             ModelResolution::Backend(b) => b,
             ModelResolution::NoMatch(_) => {
                 let entry = declare_from_catalog(&config, wanted, catalog).await?;
@@ -877,6 +909,37 @@ mod tests {
             &json!({"id": id, "supported_endpoints": endpoints, "capabilities": {"type": "chat"}}),
         )
         .unwrap()
+    }
+
+    /// The ChatGPT plan and Copilot can serve a model of the same name.
+    #[test]
+    fn a_pick_from_the_copilot_list_never_lands_on_the_plan() {
+        use hq_core::config::BackendsConfig;
+        let mut backends = chain();
+        let mut plan = backends[0].clone();
+        plan.name = "chatgpt".into();
+        plan.kind = BackendKind::ChatgptPlan;
+        plan.model = Some("gamma-3".into());
+        backends.insert(0, plan);
+        let mut config = BackendsConfig {
+            primary: "chatgpt".into(),
+            backends,
+            ..BackendsConfig::default()
+        };
+        let listed = [catalog_model("gamma-3", &["/responses"])];
+        let pick = |config: &BackendsConfig, name: &str| resolve_pick(config, name, Some(&listed));
+        // No Copilot entry serves it yet: one is declared, rather than taking the plan's.
+        assert!(matches!(
+            pick(&config, "gamma-3"),
+            ModelResolution::NoMatch(_)
+        ));
+        // The plan named by its own entry is still the plan.
+        assert!(matches!(pick(&config, "chatgpt"), ModelResolution::Backend(n) if n == "chatgpt"));
+        let mut copilot = config.backends[1].clone();
+        copilot.name = "gamma".into();
+        copilot.model = Some("gamma-3".into());
+        config.backends.push(copilot);
+        assert!(matches!(pick(&config, "gamma-3"), ModelResolution::Backend(n) if n == "gamma"));
     }
 
     #[test]

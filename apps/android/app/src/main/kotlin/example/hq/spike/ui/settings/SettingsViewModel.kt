@@ -749,7 +749,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(modelSheet = sheet.copy(picking = id, error = null)) }
         viewModelScope.launch {
             try {
-                if (sheet.background) client.postJson("/api/model/background", JSONObject().put("model", id)) else client.postJson("/api/model", JSONObject().put("model", id))
+                if (sheet.background) {
+                    client.postJson("/api/model/background", JSONObject().put("model", id))
+                } else if (id.startsWith(PlanPick.PREFIX)) {
+                    // A plan model: set it on the plan and have HQ answer with the plan.
+                    client.postJson("/api/chatgpt/settings", JSONObject().put("model", id.removePrefix(PlanPick.PREFIX)).put("answer", true))
+                } else {
+                    client.postJson("/api/model", JSONObject().put("model", id))
+                }
                 val done = if (!sheet.background) words().s(R.string.settings_model_switched, name) else if (id.isEmpty()) words().s(R.string.settings_background_cleared) else words().s(R.string.settings_background_set, name)
                 _state.update { it.copy(modelSheet = null, line = done) }
                 refreshNow()

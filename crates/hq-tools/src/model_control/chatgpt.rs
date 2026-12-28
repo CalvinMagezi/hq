@@ -249,6 +249,9 @@ pub async fn commit(
         tracing::warn!(%error, "could not read the ChatGPT plan's models");
         Vec::new()
     });
+    if !offered.is_empty() {
+        picker::save_plan_models(plan, &offered);
+    }
     let (saved, ()) = save(config_path, answer, |c| {
         connect(c, &offered, answer, background);
         Ok(())

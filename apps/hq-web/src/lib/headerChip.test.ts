@@ -60,3 +60,21 @@ test('a tight allowance window warns', () => {
   const chip = headerChip({ providers: tight, settings: settings(entry('opencode-go', 'opencode_go', 'opencode.ai', true, null)) })
   expect(chip.limit).toBe(true)
 })
+
+test('the ChatGPT plan first shows what HQ used on it, not the Copilot credits behind it', () => {
+  const plan = (status: 'subscription' | 'empty'): ProvidersResponse => ({
+    generated_at: '2026-12-17T00:00:00Z',
+    backends: [
+      {
+        backend: 'chatgpt', adapter: 'subscription', source: 'ledger', status, provider: null,
+        ledger: { today: 0, week: 0, month: 0, unpriced_calls: 0 }, rate_limit: null, note: null,
+        plan: 'chatgpt', tokens: { today: 42000, week: 120000 },
+      },
+    ],
+  })
+  const order = settings(entry('chatgpt', 'chatgpt-plan', '', true, null), entry('copilot', 'github_copilot_api', 'api.githubcopilot.com', false, 0))
+  expect(headerChip({ copilot, providers: plan('subscription'), settings: order }).label).toBe('ChatGPT 42k used')
+  const full = headerChip({ copilot, providers: plan('empty'), settings: order })
+  expect(full.label).toBe('ChatGPT limit reached')
+  expect(full.limit).toBe(true)
+})

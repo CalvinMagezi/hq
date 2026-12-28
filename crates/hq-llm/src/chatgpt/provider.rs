@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -17,6 +18,14 @@ use super::{Failure, Plan};
 use crate::provider::{
     ChatRequest, ChatResponse, ChunkStream, LlmError, LlmProvider, StreamChunk, tool_arguments,
 };
+
+/// Whether the last request was turned away because the plan, or HQ's share of it, is used up.
+/// OpenAI tells apps nothing else about what is left.
+static LIMIT_REACHED: AtomicBool = AtomicBool::new(false);
+
+pub fn limit_reached() -> bool {
+    LIMIT_REACHED.load(Ordering::Relaxed)
+}
 
 /// The group HQ's tools are sent in.
 const NAMESPACE: &str = "hq";
@@ -82,6 +91,7 @@ impl ChatgptProvider {
                 crate::stream::send(builder, Some(crate::http::STREAM_START_TIMEOUT)).await?;
             crate::ratelimit::observe(&self.plan.endpoints.api, resp.headers());
             if resp.status().is_success() {
+                LIMIT_REACHED.store(false, Ordering::Relaxed);
                 return Ok(resp);
             }
             // A token ended early (signed out elsewhere, or a clock that is off): renew once.
@@ -89,7 +99,11 @@ impl ChatgptProvider {
                 stale = Some(token);
                 continue;
             }
-            return Err(crate::provider_error::from_response(resp).await);
+            let error = crate::provider_error::from_response(resp).await;
+            if matches!(error, LlmError::Auth { status: 402, .. }) {
+                LIMIT_REACHED.store(true, Ordering::Relaxed);
+            }
+            return Err(error);
         }
     }
 

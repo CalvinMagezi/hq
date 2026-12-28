@@ -1,5 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 import { hqJson } from './hqAuth'
+import { formatCompact } from './copilotUsageApi'
 import { limitChip, serviceName } from './spendLimits'
 import { t, type StringKey } from '~/strings'
 
@@ -115,6 +116,26 @@ export interface ProviderRow {
   ledger: LedgerWindows
   rate_limit: RateLimitReading | null
   note: string | null
+  /** "chatgpt" for the owner's ChatGPT plan, which tells apps nothing about what is left. */
+  plan?: string | null
+  /** Tokens HQ used on this backend; absent on an older HQ. */
+  tokens?: { today: number; week: number }
+}
+
+/** Where the owner reads what is left on their ChatGPT plan. */
+export const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
+
+/** The header's words for the ChatGPT plan: what HQ used today, or that the limit is reached. Null for any other row. */
+export function planChip(r: ProvidersResponse | undefined, backend: string): { label: string; title: string; warn: boolean } | null {
+  const row = r?.backends.find((b) => b.backend === backend)
+  if (row?.plan !== 'chatgpt') return null
+  const service = serviceName(row.backend)
+  if (row.status === 'empty') {
+    const label = t('usage_line_limit', { provider: service })
+    return { label, title: label, warn: true }
+  }
+  const amount = formatCompact(row.tokens?.today ?? 0)
+  return { label: t('usage_chip_plan', { provider: service, amount }), title: t('usage_line_plan', { provider: service, amount }), warn: false }
 }
 
 /** What one model used in the last 30 days. `input_tokens` includes what came from the cache. */
