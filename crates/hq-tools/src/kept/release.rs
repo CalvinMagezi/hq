@@ -461,6 +461,10 @@ fn line(off: &kept::Off, fault: Option<&Fault>) -> String {
     let from = |f: &Fault| format!("{}, first on {}", f.place, f.first_build);
     match (off.aspect.as_str(), fault) {
         (CRASH, Some(f)) => format!("HQ hit a bug {}: {}.", times(f.count), from(f)),
+        // The app's freeze watcher says so in `what`; it did not stop (`StallWatch.kt`).
+        (APP_CRASH, Some(f)) if f.what.starts_with("App froze") => {
+            format!("The phone app froze {}: {}.", times(f.count), from(f))
+        }
         (APP_CRASH, Some(f)) => format!("The phone app stopped {}: {}.", times(f.count), from(f)),
         (WEB_ERROR, Some(f)) => format!("A page failed {}: {}.", times(f.count), from(f)),
         (SLOW, _) => format!(

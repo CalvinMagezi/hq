@@ -181,5 +181,5 @@ private fun SeenOnLeave(away: List<InboxCard>, actions: InboxActions) {
     val context = LocalContext.current
     val activity = remember(context) { generateSequence(context) { (it as? ContextWrapper)?.baseContext }.firstOrNull { it is Activity } as? Activity }
     val latest by rememberUpdatedState(away)
-    DisposableEffect(Unit) { onDispose { if (activity?.isChangingConfigurations != true) latest.forEach(actions.onRead) } }
+    DisposableEffect(Unit) { onDispose { if (activity?.isChangingConfigurations != true) actions.onSeen(latest) } }
 }
