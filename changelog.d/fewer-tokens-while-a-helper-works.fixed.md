@@ -1,0 +1,1 @@
+**HQ waits for a helper without spending tokens.** In a chat that drives a helper, HQ kept checking on it inside one reply, and each check sent the whole conversation to the model again. It is now told that the chat is woken when the helper finishes or gets stuck, so it says what is running and ends its reply.

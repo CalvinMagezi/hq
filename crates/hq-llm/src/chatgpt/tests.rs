@@ -4,7 +4,7 @@ use hq_core::types::{ChatMessage, MessageRole, ToolCall, ToolDefinition};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use wiremock::matchers::{body_string_contains, header, method, path};
+use wiremock::matchers::{body_string_contains, header, header_exists, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::store::{self, Account, Tokens};
@@ -364,6 +364,32 @@ fn a_request_carries_only_what_the_route_takes() {
     assert_eq!(call["namespace"], json!("hq"));
 }
 
+#[test]
+fn turns_that_begin_the_same_way_carry_the_same_cache_name() {
+    let provider = ChatgptProvider::with_plan(
+        Plan {
+            endpoints: Endpoints::default(),
+            path: "unused".into(),
+        },
+        None,
+    );
+    let key = |r: &ChatRequest| {
+        provider.body(r, true)["prompt_cache_key"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let first = request();
+    let mut later = request();
+    later.messages.truncate(2);
+    later.messages[1].content = "find something else".into();
+    assert_eq!(key(&first), key(&later));
+    assert!(key(&first).len() <= 64);
+    let mut another = request();
+    another.messages[0].content = "summarise".into();
+    assert_ne!(key(&first), key(&another));
+}
+
 fn sse(events: &[Value]) -> ResponseTemplate {
     let body: String = events.iter().map(|e| format!("data: {e}\n\n")).collect();
     ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
@@ -393,6 +419,7 @@ async fn a_turn_is_streamed_from_the_plan_and_a_turned_down_token_is_renewed() {
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
         .and(header("authorization", "Bearer renewed"))
+        .and(header_exists("session-id"))
         .respond_with(answer())
         .expect(1)
         .mount(&world.server)

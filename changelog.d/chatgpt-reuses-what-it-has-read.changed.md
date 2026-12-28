@@ -1,0 +1,1 @@
+**ChatGPT can reuse what it has already read.** Requests on the ChatGPT plan now say which earlier requests they begin like, so the unchanged start of a conversation is more likely to be read from the cache.
