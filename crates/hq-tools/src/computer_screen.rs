@@ -34,6 +34,7 @@ use hq_tool_api::util::arg_str;
 
 mod outside;
 mod ready;
+mod rows;
 mod unmoved;
 mod wait;
 mod watch;
@@ -567,7 +568,11 @@ fn computers() -> Result<Value> {
             .collect();
         asked.into_iter().filter_map(|t| t.join().ok()).collect()
     });
-    let rows: Vec<Value> = rows.into_iter().chain(phone_app::row()).collect();
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .chain(phone_app::row())
+        .map(rows::plain)
+        .collect();
     Ok(json!({ "computers": rows }))
 }
 
@@ -725,7 +730,8 @@ fn unlock(target: &Target, args: &Value, dir: &Path) -> Result<Value> {
         target.screen(
             &seat(args),
             "screen.phone_unlock",
-            &json!({ "phone": phone }),
+            // The computer records who unlocked it.
+            &json!({ "phone": phone, "from": "HQ's chat" }),
         )?
     };
     std::thread::sleep(SETTLE);

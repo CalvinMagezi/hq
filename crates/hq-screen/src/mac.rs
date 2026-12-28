@@ -554,6 +554,15 @@ impl Screen for Mac {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
+    fn idle_secs(&mut self) -> Option<u64> {
+        // `kCGAnyInputEventType`: any key, button or movement.
+        let secs = CGEventSource::seconds_since_last_event_type(
+            CGEventSourceStateID::CombinedSessionState,
+            CGEventType(u32::MAX),
+        );
+        (secs.is_finite() && secs >= 0.0).then_some(secs as u64)
+    }
+
     fn lock(&mut self) -> Option<&'static dyn crate::unlock::Lock> {
         Some(&crate::mac_lock::MacLock)
     }

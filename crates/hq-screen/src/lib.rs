@@ -1,7 +1,9 @@
 //! See and control the screen of the computer this runs on. The host answers these methods with
 //! it, for the owner's Screen page and for HQ's own chat:
 //!
-//! - `screen.status`: which displays there are, and what is missing to look or to act.
+//! - `screen.status`: which displays there are, what is missing to look or to act, and on a Mac
+//!   whether it is `locked` and how long it has sat idle. The host adds its power, how soon it
+//!   sleeps and who unlocked it.
 //! - `screen.look`: one still picture of one display, as a JPEG. A caller that sends back the
 //!   `etag` it already has gets `unchanged` and no picture, so a still screen costs nothing.
 //! - `screen.ui`: what is on the display by name (buttons, links, fields, words), where the
@@ -133,6 +135,11 @@ pub(crate) trait Screen {
     /// ([`private`]). A screen that cannot say lists none.
     fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {
         Ok(Vec::new())
+    }
+    /// How long since anyone (or HQ) last moved the pointer or pressed a key, where the system
+    /// says. The host works out from it how soon the computer will sleep.
+    fn idle_secs(&mut self) -> Option<u64> {
+        None
     }
     /// The lock of this computer, where HQ can open it with a stored password.
     fn lock(&mut self) -> Option<&'static dyn unlock::Lock> {

@@ -89,8 +89,6 @@ data class StoredMessage(
     val offRecord: Boolean = false,
     /** The piece of work that wrote this message, the owner-facing notice mark and a driver's session, for the work rows. */
     val workMeta: WorkMeta = WorkMeta(),
-    /** Outside-text source that tainted this reply (`meta.taint`), when non-null. */
-    val taint: String? = null,
     /** Second opinions an advisor gave on this reply (`meta.advice`). */
     val advice: List<Advice> = emptyList(),
     /** The job this message started, or the one this answer came from (`meta.stream`). */
@@ -122,7 +120,6 @@ data class StoredMessage(
                 starredAt = o.optStringOrNull("starred_at"),
                 offRecord = o.optBoolean("off_record", false),
                 workMeta = WorkMeta.from(meta),
-                taint = meta?.optStringOrNull("taint"),
                 advice = Advice.listFrom(meta?.optJSONArray("advice")),
                 stream = StreamMark.from(meta?.optJSONObject("stream")),
             )

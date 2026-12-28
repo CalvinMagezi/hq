@@ -32,6 +32,8 @@ export interface LockboxCaller {
   max: Access
   /** Where the owner said nothing, its first use asks them. Otherwise it does not know the item. */
   asks: boolean
+  /** The owner set it to Off for everything there is, so a tool connected next starts Off for it too. */
+  shut_out?: boolean
 }
 
 /** A level picked on the sheet that adds an item. */

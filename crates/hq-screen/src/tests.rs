@@ -322,6 +322,18 @@ fn without_the_permission_nothing_is_pressed() {
 }
 
 #[test]
+fn a_status_says_locked_only_where_the_system_answers() {
+    let mut fake = Fake {
+        lock: Some(FakeLock::says(&[true], None)),
+        ..Fake::default()
+    };
+    let status = run::call(&mut fake, "screen.status", &json!({})).unwrap();
+    assert_eq!(status["locked"], true);
+    let status = run::call(&mut Fake::default(), "screen.status", &json!({})).unwrap();
+    assert!(status.get("locked").is_none());
+}
+
+#[test]
 fn an_unchanged_screen_sends_no_picture() {
     let mut fake = Fake::default();
     let look = |fake: &mut Fake, params: Value| run::call(fake, "screen.look", &params).unwrap();

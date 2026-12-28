@@ -28,6 +28,8 @@ use crate::error::ApiError;
 use crate::secrets_api::require_owner;
 
 const USES_SHOWN: usize = 100;
+/// Lines read to make that many, since repeats become one line.
+const USES_READ: usize = 1_000;
 
 pub(crate) fn routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
@@ -67,8 +69,9 @@ async fn owner(
         return refused;
     }
     let done = tokio::task::spawn_blocking(move || {
-        let mut out = f(&*hq_lockbox::installed()?)?;
-        add_callers(&db, &mut out);
+        let lockbox = hq_lockbox::installed()?;
+        let mut out = f(&lockbox)?;
+        add_callers(&db, &lockbox, &mut out);
         hq_lockbox::Result::Ok(out)
     })
     .await;
@@ -87,17 +90,33 @@ pub(crate) fn picture(b: &Lockbox) -> Value {
         "shut": b.is_frozen(),
         "trouble": b.trouble(),
         "permissions": b.grants().unwrap_or_default(),
-        "uses": b.uses(USES_SHOWN),
+        "uses": hq_lockbox::folded(b.uses(USES_READ)).into_iter().take(USES_SHOWN).collect::<Vec<_>>(),
         "known_tools": crate::tool_connect_api::known_tools(),
     })
 }
 
 /// Everybody the owner can set a level for, for the same answer.
-pub(crate) fn add_callers(db: &hq_db::Database, picture: &mut Value) {
+pub(crate) fn add_callers(db: &hq_db::Database, lockbox: &Lockbox, picture: &mut Value) {
     match levels::callers(db) {
-        Ok(callers) => picture["callers"] = json!(callers),
+        Ok(mut callers) => {
+            let grants = lockbox.grants().unwrap_or_default();
+            let items = tools_and_keys(lockbox);
+            for caller in &mut callers {
+                caller.shut_out = caller.is_shut_out(&grants, &items, lockbox.now());
+            }
+            picture["callers"] = json!(callers);
+        }
         Err(e) => tracing::warn!(error = %e, "lockbox: who is connected could not be read"),
     }
+}
+
+/// The name of everything a level can be set for.
+fn tools_and_keys(b: &Lockbox) -> Vec<String> {
+    b.list()
+        .into_iter()
+        .filter(|m| m.kind != Kind::WebsiteLogin)
+        .map(|m| m.name)
+        .collect()
 }
 
 /// How far one caller goes, as the owner picked it on a sheet.
@@ -178,17 +197,14 @@ async fn set_level(
             access: body.access,
         }];
         checked(&db, &chosen)?;
-        let items: Vec<String> = match body.item {
+        let every = body.item.is_none();
+        let items = match body.item {
             Some(item) => vec![item],
-            None => b
-                .list()
-                .into_iter()
-                .filter(|m| m.kind != Kind::WebsiteLogin)
-                .map(|m| m.name)
-                .collect(),
+            None => tools_and_keys(b),
         };
         for item in &items {
             give(b, item, &chosen)?;
+            crate::lockbox_cards::settle(&db, &chosen[0].who, item, body.access, every);
         }
         Ok(picture(b))
     })

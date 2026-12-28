@@ -82,6 +82,13 @@ fn status(screen: &mut dyn Screen) -> Result<Value, Fail> {
     if let Some(fix) = permissions::permission_fix(&missing, program.as_deref()) {
         out["fix"] = json!(fix);
     }
+    // Left out where the system will not say: never a guess.
+    if let Some(locked) = screen.lock().and_then(|lock| lock.locked()) {
+        out["locked"] = json!(locked);
+    }
+    if let Some(idle) = screen.idle_secs() {
+        out["idle_secs"] = json!(idle);
+    }
     if asleep {
         out["note"] = json!("The display is asleep; looking wakes it.");
     } else if displays.is_empty() {
