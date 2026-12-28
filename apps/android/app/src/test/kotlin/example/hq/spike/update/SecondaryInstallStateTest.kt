@@ -38,6 +38,24 @@ class SecondaryInstallStateTest {
     /** What [SecondaryUpdater] saves when it hands a session to Android. */
     private fun committed(at: Long = System.currentTimeMillis()) = prefs.edit().putInt("engine_session", 41).putLong("engine_install_at", at).apply()
 
+    private fun manifestWith(e: SecondaryEntry) = ChannelManifest("1.0", 1, "https://example.com/app.apk", "a".repeat(64), 26, secondary = mapOf(SecondaryPackage.Engine to e))
+
+    @Test fun aDownloadThatIsNotRunningMakesWayForANewerBuild() {
+        engine.install(c)
+        working()
+        val newer = entry.copy(versionCode = entry.versionCode + 1)
+        engine.consider(c, manifestWith(newer), 35, 0, true)
+        assertEquals(SecondaryState.Offered(newer), engine.state.value)
+    }
+
+    @Test fun anInstallOnItsWayIsNotReplacedByANewerBuild() {
+        engine.install(c)
+        committed()
+        engine.onResult(c, PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("confirm"), null)
+        engine.consider(c, manifestWith(entry.copy(versionCode = entry.versionCode + 1)), 35, 0, true)
+        assertEquals(entry, working().entry)
+    }
+
     @Test fun aRefusalKeepsAndroidsReason() {
         engine.install(c)
         committed()
