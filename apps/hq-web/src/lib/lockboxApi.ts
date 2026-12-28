@@ -110,6 +110,8 @@ export interface GoogleSignIn {
 }
 /** Gives the address at Google to open, or null when HQ said no. */
 export type BeginGoogle = (s: GoogleSignIn) => Promise<string | null>
+/** Begins connecting GitHub, or signing in again to the item named. */
+export type BeginGitHub = (again: string, agents: Chosen[]) => Promise<string | null>
 
 /** A tool with an MCP server to connect, or `again` with the name of one that is there. */
 export interface ToolSignIn {
@@ -172,6 +174,8 @@ export const lockboxApi = {
   /** The address at Google the owner signs in at. */
   connectGoogle: (s: GoogleSignIn) => hqJson<{ url: string }>('/api/lockbox/google/connect', 'POST', s).then((r) => r.url),
   finishGoogle: (address: string) => hqJson<Lockbox>('/api/lockbox/google/finish', 'POST', { address }),
+  /** The address the owner connects GitHub at, with how far each agent may go with it. */
+  connectGithub: (agents: Chosen[]) => hqJson<{ url: string }>('/api/lockbox/github/connect', 'POST', { agents }).then((r) => r.url),
   connectTool: (s: ToolSignIn) => hqJson<{ url: string | null }>('/api/lockbox/tools/connect', 'POST', s).then((r) => r.url ?? TOOL_OPEN),
   finishTool: (address: string) => hqJson<Lockbox>('/api/lockbox/tools/finish', 'POST', { address }),
   /** One caller's level for one item, or for every tool and key when no item is named. */
@@ -188,8 +192,10 @@ export const whoName = (who: LockboxWho): string =>
 const GOOGLE_SITE = 'oauth2.googleapis.com'
 export const isGoogle = (i: LockboxItem): boolean => i.kind === 'sign_in' && i.origins.some((o) => siteName(o) === GOOGLE_SITE)
 
-/** A sign-in to a tool that is not Google. */
-export const isTool = (i: LockboxItem): boolean => i.kind === 'sign_in' && !isGoogle(i)
+export const isGitHub = (i: LockboxItem): boolean => i.name === 'github' && i.kind === 'sign_in' && i.origins.some((o) => siteName(o) === 'api.github.com')
+
+/** A sign-in to a tool that is not Google or GitHub. */
+export const isTool = (i: LockboxItem): boolean => i.kind === 'sign_in' && !isGoogle(i) && !isGitHub(i)
 
 export const isKey = (i: LockboxItem): boolean => i.kind === 'api_key'
 

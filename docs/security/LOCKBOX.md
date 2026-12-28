@@ -101,6 +101,35 @@ address (a picture by link, a formula) also asks, since an address can carry tex
 While **Skip permissions** is on, only what reaches somebody else waits: sending, sharing, inviting,
 forwarding, commenting. Once the chat has read text from outside, deleting for good waits too.
 
+### GitHub
+
+Settings, Lockbox, **GitHub** connects the owner's own account. There is nothing to type or register.
+The first time, GitHub shows three pages: make the owner's private HQ App, install it (on all
+repositories, or the ones picked), and sign in. After that, signing in again is one press. The browser
+comes back to HQ on the machine that runs it.
+
+What is kept is one item: the pass GitHub gave HQ to act as the owner, which HQ renews, and the App's own
+key. Switching it off, shutting the Lockbox or removing it cuts HQ off. A sign-in by any account other than
+the App's owner is not kept. The App stays on GitHub until the owner deletes it there.
+
+The `github` tool makes any call of GitHub's REST or GraphQL API, on any machine, with no `gh` and no
+checkout. `github_read` and `github_clone` use the same sign-in. `lockbox_call` refuses this item.
+
+| Call | Asks the owner |
+|---|---|
+| Looking at anything | no |
+| An issue, comment, label, pull request, comment review or re-run of failed jobs, in a private repository of the owner's that nobody else is in | no |
+| A new private repository | no |
+| Merging, deleting, releases, workflows, files, branches, settings, every GraphQL change | yes |
+| Anything in a public or shared repository, or somebody else's | yes |
+
+HQ looks that a repository is private with no other collaborator before each unasked save, and refuses to
+send what looks like a key. A comment or pull request is posted as the owner, so a repository whose own
+workflows or bots act on comments would obey it.
+
+Code: `crates/hq-tools/src/github/connect.rs` (the browser steps) and `crates/hq-tools/src/github_user/`
+(`account.rs` the item, `api_tool.rs` the tool and what asks).
+
 ### Remote MCP servers
 
 Settings, Lockbox, **Connect a tool** connects a service that has an MCP server (Notion, Linear, Todoist

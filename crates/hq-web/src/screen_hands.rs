@@ -96,6 +96,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "lockbox", "logins", "import"]
             | ["api", "lockbox", "items", _, "on"]
             | ["api", "lockbox", "google", "connect" | "finish"]
+            | ["api", "lockbox", "github", "connect"]
             | ["api", "lockbox", "tools", "connect" | "finish"]
             | ["api", "lock", "unlock" | "pin" | "remove" | "reset"]
             | ["api", "lock", "reset", "challenge"]

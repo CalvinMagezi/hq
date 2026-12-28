@@ -326,9 +326,9 @@ mod tests {
 
     #[test]
     fn the_github_app_key_and_record_are_denied_to_every_file_tool() {
-        use hq_tools::github::app::{KEY_FILE, RECORD_FILE};
+        use hq_tools::github::app::{KEY_FILE, NEXT_FILE, RECORD_FILE};
         let roots = always_denied_roots();
-        for name in [KEY_FILE, RECORD_FILE] {
+        for name in [KEY_FILE, NEXT_FILE, RECORD_FILE] {
             let file = hq_tools::github::records_root().join(name);
             assert!(roots.iter().any(|r| file.starts_with(r)), "{file:?}");
         }

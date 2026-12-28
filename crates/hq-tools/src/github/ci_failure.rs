@@ -276,14 +276,14 @@ fn pr_arg(args: &Value) -> Result<Option<String>> {
 
 /// A GET with room for a whole job log, which a normal read would cut at 100,000 characters.
 pub(super) async fn read_big(path: &str) -> Result<String> {
-    if which::which("gh").is_ok() {
+    if super::use_gh() {
         let argv = ["api".into(), "--method".into(), "GET".into(), path.into()];
         return run_capped("gh", &argv, COMMAND_TIMEOUT, MAX_DIFF_CHARS).await;
     }
     let app = app::AppClient::standard()?;
     let token = match path_repo(path) {
         Some(repo) => app_token(&app, &repo, step_for_path(path)).await?,
-        None => None,
+        None => super::connection_token(&app).await?,
     };
     let secret = token.as_ref().map(app::AppToken::secret);
     super::http_get_as(path, "application/vnd.github+json", MAX_DIFF_CHARS, secret).await
@@ -452,8 +452,12 @@ pub(crate) async fn rerun_failed(repo_name: &str, sha: &str) -> Result<usize> {
     {
         bail!("not a repository and commit I can re-run");
     }
-    if which::which("gh").is_err() {
-        bail!("`gh` is not installed on this machine, so CI cannot be re-run from here");
+    let app = app::AppClient::standard()?;
+    let token = super::connection_token(&app).await?;
+    if token.is_none() && which::which("gh").is_err() {
+        bail!(
+            "GitHub is not connected and `gh` is not installed, so CI cannot be re-run from here"
+        );
     }
     let path = format!("repos/{repo_name}/actions/runs?head_sha={sha}&per_page={MAX_LIMIT}");
     let body = read_json(&path).await?;
@@ -475,15 +479,33 @@ pub(crate) async fn rerun_failed(repo_name: &str, sha: &str) -> Result<usize> {
         bail!("no failed run of that commit was found to re-run");
     }
     for id in &ids {
-        let argv = [
-            "api".to_string(),
-            "--method".into(),
-            "POST".into(),
-            format!("repos/{repo_name}/actions/runs/{id}/rerun-failed-jobs"),
-        ];
-        run_capped("gh", &argv, COMMAND_TIMEOUT, 2_000).await?;
+        let path = format!("repos/{repo_name}/actions/runs/{id}/rerun-failed-jobs");
+        match &token {
+            Some(token) => post_empty(&path, token).await?,
+            None => {
+                let argv = ["api".to_string(), "--method".into(), "POST".into(), path];
+                run_capped("gh", &argv, COMMAND_TIMEOUT, 2_000).await?;
+            }
+        }
     }
     Ok(ids.len())
+}
+
+/// A POST with no body, as the owner.
+async fn post_empty(path: &str, token: &app::AppToken) -> Result<()> {
+    let client = super::pinned_client(COMMAND_TIMEOUT)?;
+    let status = client
+        .post(format!("{}{path}", super::API_HOST_URL))
+        .header("Accept", "application/vnd.github+json")
+        .header("Content-Length", "0")
+        .bearer_auth(token.secret())
+        .send()
+        .await?
+        .status();
+    if !status.is_success() {
+        bail!("GitHub would not run it again ({})", status.as_u16());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

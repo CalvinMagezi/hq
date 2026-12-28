@@ -160,7 +160,13 @@ internal fun ToolSheet(s: SheetScope, item: LockboxItem, fresh: Boolean) {
     LockboxSheetFrame(item.label, "lockbox-tool-sheet", s.error, { s.onSheet(null) }, mark = { ToolMark(item.label, signOf(item)) }, buttons = {
         ItemButtons(s, item, if (item.isKey) R.string.lockbox_remove else R.string.lockbox_disconnect, if (item.isKey) R.string.lockbox_remove_yes else R.string.lockbox_disconnect_yes) {
             if (item.signIn) OutlineButton(stringResource(R.string.lockbox_google_again), Modifier.fillMaxWidth(), enabled = !s.busy) {
-                s.onSheet(if (item.isGoogle) LockboxSheet.Google(item.name) else LockboxSheet.Tool(item.name))
+                s.onSheet(
+                    when {
+                        item.isGoogle -> LockboxSheet.Google(item.name)
+                        item.isGitHub -> LockboxSheet.GitHub(item.name)
+                        else -> LockboxSheet.Tool(item.name)
+                    },
+                )
             }
         }
     }) {

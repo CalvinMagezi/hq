@@ -1148,6 +1148,9 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     if tool == hq_tools::google::TOOL {
         return hq_tools::google::needs_owner(args);
     }
+    if tool == hq_tools::github_user::api_tool::TOOL {
+        return hq_tools::github_user::api_tool::needs_owner(args);
+    }
     if tool == hq_tools::lockbox::CALL_TOOL {
         return hq_tools::lockbox::changes_something(args);
     }
@@ -3384,6 +3387,7 @@ mod tests {
             "office_part",
             // Reviewed: the owner's keys and sign-ins. One card per item before the first look, and
             // every change is refused (`tests/lockbox_from_outside.rs`).
+            "github",
             "google",
             "lockbox",
             "lockbox_call",

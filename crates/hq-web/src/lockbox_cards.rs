@@ -34,7 +34,14 @@ fn try_settle(
     let mut tools = remote_mcp::tools_of(item);
     // A card for one of these does not say which item it is for, so only shutting out of all takes it.
     if every {
-        tools.extend([hq_tools::google::TOOL, hq_tools::lockbox::CALL_TOOL].map(String::from));
+        tools.extend(
+            [
+                hq_tools::google::TOOL,
+                hq_tools::github_user::api_tool::TOOL,
+                hq_tools::lockbox::CALL_TOOL,
+            ]
+            .map(String::from),
+        );
     }
     for tool in tools {
         let prefixes = [crate::oauth::guard::approval_prefix(&connection, &tool)];

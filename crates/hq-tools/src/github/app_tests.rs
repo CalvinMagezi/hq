@@ -58,8 +58,14 @@ fn the_manifest_asks_for_exactly_the_planned_permissions_and_no_webhook() {
     let made = manifest("http://127.0.0.1:5678");
     assert_eq!(
         made["default_permissions"],
-        json!({"contents": "write", "pull_requests": "write", "actions": "read",
-               "checks": "read", "statuses": "read", "metadata": "read"})
+        json!({"actions": "write", "administration": "write", "checks": "read",
+               "contents": "write", "deployments": "write", "discussions": "write",
+               "issues": "write", "metadata": "read", "pages": "write",
+               "pull_requests": "write", "statuses": "write", "workflows": "write"})
+    );
+    assert_eq!(
+        made["callback_urls"],
+        json!(["http://127.0.0.1:5678/github/connect/signed-in"])
     );
     assert!(
         made["url"].as_str().unwrap().starts_with("https://"),
@@ -203,6 +209,9 @@ async fn the_record_holds_no_secret() {
     let f = fixture(None).await;
     conversion_ok(&f.server, "good-code", "hq-app-abc").await;
     f.app.exchange("good-code").await.unwrap();
+    // Nothing is in use until the owner signs in: the App waits in its own file.
+    assert!(!f.app.store().root.join(RECORD_FILE).exists());
+    f.app.store().save_record(&record()).unwrap();
     let saved = std::fs::read_to_string(f.app.store().root.join(RECORD_FILE)).unwrap();
     assert!(!saved.contains("PRIVATE KEY"));
     assert!(!saved.contains("the-client-secret"));
@@ -242,7 +251,16 @@ async fn exchanging_a_code_stores_the_app() {
         made.author(),
         json!({"name": "Test Person", "email": "42+test-owner@users.noreply.github.com"})
     );
-    assert_eq!(f.app.store().load(), Some(made));
+    assert_eq!(f.app.store().next().map(|n| n.record), Some(made));
+    assert!(f.app.store().load().is_none());
+}
+
+#[tokio::test]
+async fn a_new_app_leaves_the_one_in_use_alone() {
+    let f = fixture(Some(record())).await;
+    conversion_ok(&f.server, "good-code", "hq-app-new").await;
+    f.app.exchange("good-code").await.unwrap();
+    assert_eq!(f.app.store().load(), Some(record()));
 }
 
 #[tokio::test]
@@ -263,6 +281,7 @@ async fn a_refused_code_stores_nothing() {
         .await;
     assert!(f.app.exchange("spent-code").await.is_err());
     assert!(f.app.store().load().is_none());
+    assert!(f.app.store().next().is_none());
 }
 
 #[tokio::test]
@@ -271,6 +290,7 @@ async fn a_slug_hq_cannot_link_to_stores_nothing() {
     conversion_ok(&f.server, "good-code", "../../evil").await;
     assert!(f.app.exchange("good-code").await.is_err());
     assert!(f.app.store().load().is_none());
+    assert!(f.app.store().next().is_none());
 }
 
 async fn token_ok(server: &MockServer, step: Step) {

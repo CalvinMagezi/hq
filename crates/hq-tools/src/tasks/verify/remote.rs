@@ -29,7 +29,7 @@ pub struct GhCli;
 impl GitHubRead for GhCli {
     async fn api_json(&self, path: &str) -> Result<Value> {
         let body = crate::github::api_get(path).await?;
-        if body.ends_with(crate::github::TRUNCATED_MARK) {
+        if body.ends_with(crate::github_user::http::TRUNCATED_MARK) {
             anyhow::bail!("the answer was too long to read whole");
         }
         serde_json::from_str(&body)

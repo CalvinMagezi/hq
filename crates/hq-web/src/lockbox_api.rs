@@ -356,6 +356,15 @@ async fn remove(
     owner(&state, &headers, who, move |b| {
         let was = b.meta(&name).ok();
         b.remove(&name)?;
+        if was
+            .as_ref()
+            .is_some_and(hq_tools::github_user::account::is_github)
+        {
+            // The record of its App goes with it.
+            if let Err(e) = hq_tools::github::app::Store::standard().delete() {
+                tracing::warn!(error = %e, "github: the App's files were not removed");
+            }
+        }
         if was.is_some_and(|m| m.kind == hq_lockbox::Kind::SignIn) {
             crate::tool_connect_api::forget(&name);
         }

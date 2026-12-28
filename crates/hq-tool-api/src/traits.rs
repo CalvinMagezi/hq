@@ -288,6 +288,7 @@ mod tests {
             "canvas_look",
             // The owner's keys and sign-ins. Neither answers an outside agent until the owner has
             // tapped a card for that item (`hq_tools::lockbox::door`), and then it only looks.
+            "github",
             "google",
             "lockbox",
             "lockbox_call",
@@ -341,7 +342,7 @@ mod tests {
         // Nothing the owner must approve, nothing that starts or reaches outside HQ. The two that use
         // the owner's keys can do both for HQ itself; for an agent's key they refuse every call that
         // sends, shares, changes or deletes (`hq-mcp/tests/lockbox_from_outside.rs`).
-        let refuses_outsiders = ["google", "lockbox_call"];
+        let refuses_outsiders = ["github", "google", "lockbox_call"];
         for name in names(Trait::KeyAgent) {
             if refuses_outsiders.contains(name) {
                 assert!(has(name, Trait::OwnerAttested), "{name}");

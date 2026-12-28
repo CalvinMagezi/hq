@@ -5,12 +5,13 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use hq_lockbox::Lockbox;
 use reqwest::Method;
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
@@ -18,10 +19,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{API_HOST_URL, records_root};
+use crate::github_user::account;
 
 pub const KEY_FILE: &str = "app.pem";
 pub const RECORD_FILE: &str = "app.json";
-const GITHUB_WEB: &str = "https://github.com";
+/// An App that was made and waits for the owner's sign-in. The one in use stays until then.
+pub const NEXT_FILE: &str = "next.json";
+pub(super) const GITHUB_WEB: &str = "https://github.com";
 const NEW_APP_URL: &str = "https://github.com/settings/apps/new";
 const HOMEPAGE: &str = "https://github.com";
 const ACCEPT_JSON: &str = "application/vnd.github+json";
@@ -41,15 +45,23 @@ const PRIVATE_DIR_MODE: u32 = 0o700;
 const PKCS1_LABEL: &str = "RSA PRIVATE KEY";
 const PKCS8_LABEL: &str = "PRIVATE KEY";
 
-/// What the App may ever do; GitHub enforces it, and Workflows is left out on purpose.
+/// What the App may ever do on the owner's repositories; GitHub enforces it. It is what HQ can do
+/// for the owner when they ask, which the `github` tool's own rules narrow further: looking runs at
+/// once, and most changes wait for the owner. Secrets and webhooks are left out on purpose.
 fn app_permissions() -> Value {
     json!({
-        "contents": "write",
-        "pull_requests": "write",
-        "actions": "read",
+        "actions": "write",
+        "administration": "write",
         "checks": "read",
-        "statuses": "read",
+        "contents": "write",
+        "deployments": "write",
+        "discussions": "write",
+        "issues": "write",
         "metadata": "read",
+        "pages": "write",
+        "pull_requests": "write",
+        "statuses": "write",
+        "workflows": "write",
     })
 }
 
@@ -58,9 +70,10 @@ fn app_permissions() -> Value {
 /// random suffix instead, which also keeps it unique across GitHub.
 pub fn manifest(base: &str) -> Value {
     json!({
-        "name": format!("HQ Coder {}", random_hex(NAME_SUFFIX_BYTES)),
+        "name": format!("HQ {}", random_hex(NAME_SUFFIX_BYTES)),
         "url": HOMEPAGE,
         "redirect_url": format!("{base}{RETURN_PATH}"),
+        "callback_urls": [format!("{base}{SIGNED_IN_PATH}")],
         "setup_url": format!("{base}{INSTALLED_PATH}"),
         "public": false,
         "default_permissions": app_permissions(),
@@ -71,6 +84,7 @@ pub fn manifest(base: &str) -> Value {
 pub const START_PATH: &str = "/github/connect/start";
 pub const RETURN_PATH: &str = "/github/connect/return";
 pub const INSTALLED_PATH: &str = "/github/connect/installed";
+pub const SIGNED_IN_PATH: &str = "/github/connect/signed-in";
 
 fn random_bytes(len: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; len];
@@ -207,10 +221,15 @@ impl Step {
     }
 }
 
-/// An installation token. Held in memory only, and never printable by accident.
+/// A token for GitHub's API: an installation's, or the owner's sign-in. Held in memory only, and
+/// never printable by accident.
 pub struct AppToken(String);
 
 impl AppToken {
+    pub(super) fn of(token: &str) -> Self {
+        Self(token.to_string())
+    }
+
     pub fn secret(&self) -> &str {
         &self.0
     }
@@ -292,29 +311,84 @@ pub fn standing(record: Option<&AppRecord>) -> Standing {
     }
 }
 
-/// The key and record under `<hq dir>/github/`: outside the vault, so `hq backup` never carries
-/// them, and inside the folder `governance::secrets` denies to every file tool.
+/// An App made but not signed in to yet. No `Debug`: it carries the private key.
+#[derive(Serialize, Deserialize)]
+pub(super) struct NextApp {
+    pub record: AppRecord,
+    pub client_secret: String,
+    pub pem: String,
+}
+
+/// The record under `<hq dir>/github/`: outside the vault, so `hq backup` never carries it, and
+/// inside the folder `governance::secrets` denies to every file tool. A connected App's key is in
+/// the Lockbox with the owner's sign-in; an older connection has it in this folder.
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,
+    lockbox: Option<Arc<Lockbox>>,
 }
 
 impl Store {
     pub fn standard() -> Self {
-        Self::at(records_root())
+        let store = Self::at(records_root());
+        match hq_lockbox::installed() {
+            Ok(lockbox) => store.with_lockbox(lockbox),
+            Err(_) => store,
+        }
     }
 
     pub fn at(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            lockbox: None,
+        }
     }
 
+    pub fn with_lockbox(mut self, lockbox: Arc<Lockbox>) -> Self {
+        self.lockbox = Some(lockbox);
+        self
+    }
+
+    pub fn lockbox(&self) -> Option<&Arc<Lockbox>> {
+        self.lockbox.as_ref()
+    }
+
+    /// The owner's sign-in in the Lockbox, when there is one.
+    pub fn signed_in(&self) -> Option<hq_lockbox::Meta> {
+        account::item(self.lockbox.as_deref()?)
+    }
+
+    /// `None` also once the key is gone: a sign-in removed from the Lockbox takes the key with it.
     pub fn load(&self) -> Option<AppRecord> {
         let bytes = std::fs::read(self.root.join(RECORD_FILE)).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        let held = self.root.join(KEY_FILE).exists() || self.signed_in().is_some();
+        serde_json::from_slice(&bytes).ok().filter(|_| held)
     }
 
     fn key(&self) -> Result<String> {
-        std::fs::read_to_string(self.root.join(KEY_FILE)).context("the GitHub App key is missing")
+        match &self.lockbox {
+            Some(lockbox) if self.signed_in().is_some() => account::app_key(lockbox),
+            _ => std::fs::read_to_string(self.root.join(KEY_FILE))
+                .context("the GitHub App key is missing"),
+        }
+    }
+
+    pub(super) fn next(&self) -> Option<NextApp> {
+        serde_json::from_slice(&std::fs::read(self.root.join(NEXT_FILE)).ok()?).ok()
+    }
+
+    pub(super) fn save_next(&self, next: &NextApp) -> Result<()> {
+        self.write_private(NEXT_FILE, &serde_json::to_vec(next)?)
+    }
+
+    pub(super) fn drop_files(&self, names: &[&str]) -> Result<()> {
+        for name in names {
+            match std::fs::remove_file(self.root.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn read_file(&self, name: &str) -> Option<Vec<u8>> {
@@ -336,19 +410,17 @@ impl Store {
         self.write_private(RECORD_FILE, &serde_json::to_vec_pretty(record)?)
     }
 
+    #[cfg(test)]
     pub(crate) fn save_key(&self, pem: &str) -> Result<()> {
         self.write_private(KEY_FILE, pem.as_bytes())
     }
 
-    /// Removes the key first: a record without a key is only a stale label.
+    /// Removes the sign-in and the keys first: a record without a key is only a stale label.
     pub fn delete(&self) -> Result<()> {
-        for name in [KEY_FILE, RECORD_FILE, super::repos::SCAN_FILE] {
-            match std::fs::remove_file(self.root.join(name)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            }
+        if let Some(lockbox) = &self.lockbox {
+            account::forget(lockbox)?;
         }
-        Ok(())
+        self.drop_files(&[KEY_FILE, NEXT_FILE, RECORD_FILE, super::repos::SCAN_FILE])
     }
 }
 
@@ -416,6 +488,7 @@ fn app_jwt(pem: &str, client_id: &str, now: u64) -> Result<String> {
 struct Conversion {
     id: u64,
     client_id: String,
+    client_secret: String,
     slug: String,
     pem: String,
     owner: ConversionOwner,
@@ -427,7 +500,7 @@ struct ConversionOwner {
     id: u64,
 }
 
-fn valid_code(code: &str) -> bool {
+pub(super) fn valid_code(code: &str) -> bool {
     !code.is_empty()
         && code.len() <= MAX_CODE_CHARS
         && code
@@ -440,6 +513,20 @@ fn valid_slug(slug: &str) -> bool {
         && slug
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The id and repository choice of `owner`'s installation in GitHub's list.
+fn installation_for(list: &Value, owner: &str) -> Option<(u64, Option<String>)> {
+    let found = list.as_array()?.iter().find(|i| {
+        i.pointer("/account/login")
+            .and_then(Value::as_str)
+            .is_some_and(|l| l.eq_ignore_ascii_case(owner))
+    })?;
+    let selection = found
+        .get("repository_selection")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some((found.get("id")?.as_u64()?, selection))
 }
 
 fn now_secs() -> u64 {
@@ -463,7 +550,7 @@ pub enum TokenRefused {
     NotConnected,
     #[error("GitHub no longer accepts HQ's App. Reconnect GitHub")]
     Reconnect,
-    #[error("HQ's GitHub App is not installed. Install it from Connect GitHub")]
+    #[error("HQ's GitHub App is not installed. Connect it in Settings, Lockbox, GitHub")]
     NotInstalled,
     #[error("HQ's GitHub App does not cover {0}")]
     NotCovered(String),
@@ -476,6 +563,8 @@ pub enum TokenRefused {
 pub struct AppClient {
     store: Store,
     base: String,
+    /// Where the owner signs in: GitHub's web address.
+    web: String,
     client: reqwest::Client,
 }
 
@@ -489,16 +578,28 @@ impl AppClient {
         Ok(Self {
             store,
             base: base.to_string(),
+            web: GITHUB_WEB.to_string(),
             client,
         })
+    }
+
+    /// Another sign-in address than GitHub's own, for a test.
+    pub fn with_web_base(mut self, web: &str) -> Self {
+        self.web = web.trim_end_matches('/').to_string();
+        self
+    }
+
+    pub(super) fn web_base(&self) -> &str {
+        &self.web
     }
 
     pub fn store(&self) -> &Store {
         &self.store
     }
 
-    /// Trades GitHub's one-time code for the new App and stores it. The caller has already
-    /// used up the matching `state` with [`Flows::take`].
+    /// Trades GitHub's one-time code for the new App and keeps it aside until the owner has
+    /// signed in to it: a connection in use stays until then. The caller has already used up the
+    /// matching `state` with [`Flows::take`].
     pub async fn exchange(&self, code: &str) -> Result<AppRecord> {
         if !valid_code(code) {
             bail!("that is not a code GitHub issues");
@@ -534,8 +635,11 @@ impl AppClient {
             needs_reconnect: false,
             first_task_confirmed: false,
         };
-        self.store.save_key(&made.pem)?;
-        self.store.save_record(&record)?;
+        self.store.save_next(&NextApp {
+            record: record.clone(),
+            client_secret: made.client_secret,
+            pem: made.pem,
+        })?;
         Ok(record)
     }
 
@@ -560,6 +664,36 @@ impl AppClient {
             return Err(TokenRefused::Reconnect.into());
         }
         Ok(record)
+    }
+
+    /// The App's installation for its owner's own account, asked with a key that is not the one
+    /// in use. `None` when it is not installed there; an error when GitHub no longer takes the key.
+    pub(super) async fn installation_of(
+        &self,
+        pem: &str,
+        record: &AppRecord,
+    ) -> Result<Option<(u64, Option<String>)>> {
+        let jwt = app_jwt(pem, &record.client_id, now_secs())?;
+        let resp = self
+            .client
+            .get(format!("{}app/installations", self.base))
+            .header("Accept", ACCEPT_JSON)
+            .bearer_auth(jwt)
+            .send()
+            .await?;
+        let status = resp.status().as_u16();
+        let value: Value = resp.json().await.unwrap_or(Value::Null);
+        if status == 401 || status == 404 {
+            let said = value.get("message").and_then(Value::as_str).unwrap_or("");
+            if is_clock_refusal(said) {
+                bail!("GitHub refused this device's clock; check the date and time");
+            }
+            return Err(TokenRefused::Reconnect.into());
+        }
+        if status != 200 {
+            bail!("GitHub would not list the App's installations ({status})");
+        }
+        Ok(installation_for(&value, &record.owner_login))
     }
 
     async fn as_app(
@@ -611,18 +745,9 @@ impl AppClient {
             bail!("GitHub would not list the App's installations ({status})");
         }
         let mut record = self.connected()?;
-        let found = value.as_array().and_then(|all| {
-            all.iter().find(|i| {
-                i.pointer("/account/login")
-                    .and_then(Value::as_str)
-                    .is_some_and(|l| l.eq_ignore_ascii_case(&record.owner_login))
-            })
-        });
-        record.installation_id = found.and_then(|i| i.get("id")).and_then(Value::as_u64);
-        record.repository_selection = found
-            .and_then(|i| i.get("repository_selection"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let found = installation_for(&value, &record.owner_login);
+        record.installation_id = found.as_ref().map(|f| f.0);
+        record.repository_selection = found.and_then(|f| f.1);
         self.store.save_record(&record)?;
         Ok(record)
     }
@@ -698,8 +823,8 @@ impl AppClient {
         Ok(true)
     }
 
-    /// Forgets the App here and returns the page where the person deletes it on GitHub, which
-    /// is what cuts its access.
+    /// Forgets the App and the sign-in here and returns the page where the person deletes the App
+    /// on GitHub, which is what cuts its access.
     pub fn disconnect(&self) -> Result<Option<String>> {
         let url = self.store.load().map(|r| r.settings_url());
         self.store.delete()?;

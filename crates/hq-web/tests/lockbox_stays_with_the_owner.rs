@@ -274,6 +274,10 @@ fn values_are_opened_only_where_they_are_put_on_a_request() {
     const SENDERS: &[&str] = &[
         // Asks the door for a caller from outside, and hands what it opens to `remote_mcp`.
         "hq-tool-catalogue/src/keeper.rs",
+        // The owner's GitHub: the `github` tool puts its pass on a request, and `account` renews
+        // it and signs as the App for HQ's own repository passes.
+        "hq-tools/src/github_user/account.rs",
+        "hq-tools/src/github_user/api_tool.rs",
         "hq-tools/src/google/mod.rs",
         "hq-tools/src/google/lend.rs",
         "hq-tools/src/google/sign_in.rs",

@@ -194,7 +194,7 @@ fn address_acts(url: &Url) -> bool {
 
 /// A GraphQL document with no mutation in it. The word anywhere counts, so a query that merely
 /// mentions one asks the owner, never the other way round.
-fn graphql_only_reads(document: &str) -> bool {
+pub(crate) fn graphql_only_reads(document: &str) -> bool {
     let lower = document.to_ascii_lowercase();
     !document.trim().is_empty() && !lower.contains("mutation") && !lower.contains("subscription")
 }
@@ -581,6 +581,12 @@ fn check(args: &Value, door: &Door) -> Result<()> {
     }
     if crate::google::sign_in::is_google(&meta) {
         bail!("{:?} is a Google sign-in: use the `google` tool", meta.name);
+    }
+    if crate::github_user::account::is_github(&meta) {
+        bail!(
+            "{:?} is the GitHub connection: use the `github` tool",
+            meta.name
+        );
     }
     if meta.kind == Kind::SignIn {
         bail!(

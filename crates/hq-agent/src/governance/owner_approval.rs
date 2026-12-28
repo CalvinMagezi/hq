@@ -101,6 +101,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::google::TOOL {
         return hq_tools::google::needs_owner(args);
     }
+    if tool == hq_tools::github_user::api_tool::TOOL {
+        return hq_tools::github_user::api_tool::needs_owner(args);
+    }
     if tool == hq_tools::tasks::bulk_plan::TOOL {
         return hq_tools::tasks::bulk_plan::asks_owner(args);
     }

@@ -117,7 +117,7 @@ export function LockboxSection() {
   const show = (next: LockboxSheet | null) => {
     setError(null)
     // The browser may have come back to HQ in its own tab, which this page does not hear about.
-    if (next === null && (sheet?.kind === 'google' || sheet?.kind === 'tool')) void box.refetch()
+    if (next === null && (sheet?.kind === 'google' || sheet?.kind === 'github' || sheet?.kind === 'tool')) void box.refetch()
     setUnderWay(null)
     setSheet(next)
   }
@@ -153,6 +153,7 @@ export function LockboxSection() {
           onImport={(csv) => void run(() => lockboxApi.importLogins(csv))}
           onBeginGoogle={(s) => begin(s.again, () => lockboxApi.connectGoogle(s))}
           onFinishGoogle={(address) => void run(() => lockboxApi.finishGoogle(address))}
+          onBeginGitHub={(again, agents) => begin(again, () => lockboxApi.connectGithub(agents))}
           onBeginTool={(s) => begin(s.again ?? '', () => lockboxApi.connectTool(s))}
           onFinishTool={(address) => void run(() => lockboxApi.finishTool(address))}
           signIn={shown}

@@ -676,6 +676,9 @@ fn lockbox(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
             door.clone(),
         )),
+        Box::new(hq_tools::github_user::api_tool::GithubTool::new(
+            door.clone(),
+        )),
         Box::new(hq_tools::lockbox::LockboxTool { door: door.clone() }),
         Box::new(hq_tools::lockbox::LockboxCallTool { door }),
     ]

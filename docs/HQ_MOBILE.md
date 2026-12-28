@@ -201,10 +201,10 @@ connected to a note (added to its first message, up to 8000 characters), a task 
 its work) or a repository (named in its first message). With a task attached, the words are
 optional.
 
-**Coding on GitHub from HQ itself.** Connect GitHub makes the person's own private GitHub App in a
-Custom Tab; its key stays in `<hq dir>/github/` on the phone (mode 0600, outside the vault), and
-nobody else, the HQ project included, holds a way in. After GitHub's install page, "Back to HQ"
-(`hq://helpers/github`) reopens the sheet, which says the connection worked. HQ's own coding
+**Coding on GitHub from HQ itself.** Settings, Lockbox, GitHub makes the person's own private GitHub
+App in the browser, installs it and signs in. The sign-in and the App's key are sealed in the Lockbox on
+the phone, and nobody else, the HQ project included, holds a way in. "Back to HQ" returns to the Lockbox
+(`docs/security/LOCKBOX.md`, "GitHub"). HQ's own coding
 worker is the `hq-edge` harness (`harness_session_spawn` with `harness: "hq-edge"`): it fetches the
 repository, edits it, GitHub's CI tests the `hq/` branch and the person reviews and merges. The old
 phone start button and job controls for the retired queue are gone. Plan:

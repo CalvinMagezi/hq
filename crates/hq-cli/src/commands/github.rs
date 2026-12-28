@@ -1,21 +1,24 @@
-//! `hq github`: connect this HQ to the person's own GitHub App, see where it stands, disconnect.
+//! `hq github`: connect this HQ to the person's own GitHub, see where it stands, disconnect.
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use hq_tools::github::app::{AppClient, AppRecord, Standing, TokenRefused, standing};
+use hq_tools::github::app::{
+    AppClient, AppRecord, SIGNED_IN_PATH, Standing, TokenRefused, standing,
+};
+use hq_tools::github::connect::NextStep;
 use hq_web::github_connect_api::{BrowserFlow, browser_routes};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 #[derive(Subcommand)]
 pub enum GithubAction {
-    /// Create your own GitHub App in the browser and install it on the repositories you pick
+    /// Connect your GitHub in the browser and keep the sign-in in the Lockbox
     Connect,
     /// Whether GitHub is connected, and on which account
     Status,
-    /// Delete the App's key from this device and show where to delete the App on GitHub
+    /// Delete the sign-in and key from this device and show where to delete the App on GitHub
     Disconnect,
     /// Let HQ work on a repository that was flagged for using secrets or preview builds
     Confirm { repo: String },
@@ -61,16 +64,21 @@ async fn connect(client: AppClient) -> Result<()> {
     let app: axum::Router = browser_routes(flow.clone());
     tokio::spawn(async move { axum::serve(listener, app).await });
 
-    println!("Open this on this computer, press Create, then pick repositories and press Install:");
+    println!("Open this on this computer and follow GitHub's pages:");
     println!("\n  {link}\n");
     println!("On a server, forward the port first (ssh -L <port>:127.0.0.1:<port> <server>).");
-    println!("Choose \"Only select repositories\" on GitHub's page; it starts on \"All\".");
     println!("If the browser ends on an address that will not load, paste that address here.");
     open_in_browser(&link);
 
-    tokio::select! {
-        _ = flow.installed.notified() => {}
-        pasted = read_line() => finish_pasted(&flow, &pasted?).await?,
+    loop {
+        tokio::select! {
+            _ = flow.connected.notified() => break,
+            pasted = read_line() => {
+                if finish_pasted(&flow, &pasted?).await? {
+                    break;
+                }
+            }
+        }
     }
     let record = flow.client.refresh_installation().await?;
     print_standing(Some(&record));
@@ -96,9 +104,16 @@ fn parse_return_address(text: &str) -> Option<(String, String)> {
     Some((find("code")?, find("state")?))
 }
 
-async fn finish_pasted(flow: &BrowserFlow, pasted: &str) -> Result<()> {
+/// Carries on from an address the browser could not load. True once signed in.
+async fn finish_pasted(flow: &BrowserFlow, pasted: &str) -> Result<bool> {
     let (code, state) =
         parse_return_address(pasted).context("that address has no code and state in it")?;
+    if pasted.contains(SIGNED_IN_PATH) {
+        flow.client
+            .sign_in(&flow.sign_ins, &flow.base, &state, &code)
+            .await?;
+        return Ok(true);
+    }
     let record = flow.client.finish(&flow.flows, &state, &code).await?;
     println!(
         "App created. Install it, then press Enter here:\n\n  {}\n",
@@ -106,7 +121,14 @@ async fn finish_pasted(flow: &BrowserFlow, pasted: &str) -> Result<()> {
     );
     open_in_browser(&record.install_url());
     read_line().await?;
-    Ok(())
+    match flow.client.next_step(&flow.sign_ins, &flow.base).await? {
+        NextStep::Authorize(url) => {
+            println!("Now sign in, and paste the address the browser stops at:\n\n  {url}\n");
+            open_in_browser(&url);
+        }
+        _ => bail!("the App is not installed yet; run `hq github connect` again"),
+    }
+    Ok(false)
 }
 
 fn open_in_browser(link: &str) {

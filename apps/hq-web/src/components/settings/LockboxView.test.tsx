@@ -18,7 +18,7 @@ const box = (over: Partial<Lockbox> = {}): Lockbox => ({ items: [key], shut: fal
 interface At { tab?: LockboxTab; sheet?: LockboxSheet | null; wide?: boolean }
 const show = (b: Lockbox, { tab = 'tools', sheet = null, wide = false }: At = {}) =>
   renderToStaticMarkup(
-    <LockboxView box={b} tab={tab} onTab={none} wide={wide} busy={false} canChange error={null} sheet={sheet} onSheet={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onLevel={none} onDisallow={none} onImport={none} onBeginGoogle={async () => null} onFinishGoogle={none} onBeginTool={async () => null} onFinishTool={none} onSignIn={none} onAnswerSignIn={none} onCloseSignIn={none} />,
+    <LockboxView box={b} tab={tab} onTab={none} wide={wide} busy={false} canChange error={null} sheet={sheet} onSheet={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onLevel={none} onDisallow={none} onImport={none} onBeginGoogle={async () => null} onFinishGoogle={none} onBeginTool={async () => null} onFinishTool={none} onBeginGitHub={async () => null} onSignIn={none} onAnswerSignIn={none} onCloseSignIn={none} />,
   )
 
 describe('the Lockbox screen', () => {
@@ -89,6 +89,18 @@ describe('the Lockbox screen', () => {
     expect(again).toContain('Use another client ID')
     expect(again).not.toContain('Who may use it')
     expect(show(box({ items: [google] }), { sheet: { kind: 'item', name: 'google' } })).toContain('Sign in again')
+  })
+
+  test('GitHub is one press with nothing to type, and signs in again from its own sheet', () => {
+    expect(show(box())).toContain('GitHub')
+    const open = show(box(), { sheet: { kind: 'github', again: '' } })
+    for (const words of ['Continue to GitHub', 'Who may use it']) expect(open).toContain(words)
+    expect(open).not.toContain('<input')
+    const b = box({ items: [signIn('github', 'GitHub, octo', 'api.github.com')] })
+    expect(show(b, { wide: true })).toContain('Code, pull requests, issues')
+    expect(show(b)).not.toContain('class="lb-pick" type="button">GitHub')
+    expect(show(b, { sheet: { kind: 'item', name: 'github' } })).toContain('Sign in again')
+    expect(show(b, { sheet: { kind: 'github', again: 'github' } })).not.toContain('Who may use it')
   })
 
   test('a Google client HQ found on a computer is said by the computer it is on', () => {
