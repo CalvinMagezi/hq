@@ -12,7 +12,7 @@ import { setWatchSlot } from '~/components/screen/watchSlot'
 import { withHeld } from '~/lib/screenKeys'
 import { clampView, fillZoom, FIT, fitSize, MAX_ZOOM, TOUCH_MAX_ZOOM, viewOn, type View } from '~/lib/screenView'
 import { keepSaver, megabytes, savedSaver } from '~/lib/screenLive'
-import { AddPhone } from '~/components/screen/AddPhone'
+import { AddPhone, KeepOut, RestorePhones } from '~/components/screen/AddPhone'
 import { ScreenExtras, useUnlock } from '~/components/screen/ScreenExtras'
 import { ScreenStates } from '~/components/screen/ScreenStates'
 import { useLiveScreen } from '~/components/screen/useLiveScreen'
@@ -134,6 +134,7 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
             {touch ? words([...mine]) : null}
             <ScreenStates computers={touch ? above : all} nameOf={nameOf} />
             {setUpUnlock}
+            {screens.data && <RestorePhones computers={all} nameOf={nameOf} onRestored={screens.refetch} />}
             {chosen && (
               <Remote
                 key={chosen.id}
@@ -186,10 +187,12 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
   const sending = useRef(false)
   const hold = useRef<number | undefined>(undefined)
   const [zoomed, setZoomed] = useState(false)
+  /** This phone was locked from here: the picture rests until it is asked for again. */
+  const [off, setOff] = useState(false)
   /** The picture has this computer's keyboard. */
   const [keysHere, setKeysHere] = useState(false)
   // `shape` narrows a tall picture so its keys stay in reach.
-  const { seen, received, shape, failure, poke } = useLiveScreen({ host, phone, display, zoomed, saver }, stage, image)
+  const { seen, received, shape, failure, poke } = useLiveScreen({ host, phone, display, zoomed, saver }, stage, image, off)
   const room = useElementSize(stage)
   // With fingers the picture is sized to fit all the room; otherwise the page's own width sizes it.
   const base = fitSize(room, shape)
@@ -429,6 +432,7 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
     </div>
   )
   const unlocking = useUnlock(host, phone, () => {
+    setOff(false)
     poke.current()
     onUnlocked()
   })
@@ -437,8 +441,17 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
   const extras = canAct && !phone && (
     <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} unlock={!touch && canUnlock ? unlocking : undefined} />
   )
+  // Only where it can be opened again from here, so nobody shuts themselves out of a phone far away.
+  const lockPhone = (serial: string) => {
+    setOff(true)
+    actOnScreen(host, undefined, [{ type: 'key', key: 'lock' }], serial).catch((e: unknown) => {
+      setOff(false)
+      setRefused(failWords(e))
+    })
+  }
+  const lock = phone && canAct && canUnlock ? () => lockPhone(phone) : undefined
   const phoneUnlock = !touch && phone && canUnlock && (
-    <ScreenExtras host={host} name={titleOf(target)} unlock={unlocking} />
+    <ScreenExtras host={host} name={titleOf(target)} unlock={unlocking} lock={lock} />
   )
 
   return (
@@ -468,6 +481,16 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
         <p className="hq-screen-note a-body-sm" role="status">
           {unlocking.words}
         </p>
+      )}
+      {off && (
+        <div className="hq-screen-told">
+          <p className="hq-screen-note a-body-sm" role="status">
+            {t('screen_phone_off')}
+          </p>
+          <button type="button" className="a-btn compact secondary" onClick={() => setOff(false)}>
+            {t('screen_look_again')}
+          </button>
+        </div>
       )}
       {(refused ?? failure) && (
         <p className="a-body-sm" role="alert">
@@ -511,7 +534,7 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
         <canvas
           ref={image}
           className="hq-screen-picture"
-          hidden={!seen}
+          hidden={!seen || off}
           style={{ transform: `translate(${shown.x}px, ${shown.y}px) scale(${shown.zoom})`, ...(touch ? base : {}) }}
         />
         {rings.map((r) => (
@@ -537,8 +560,10 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
             display={displays.length > 1 ? { n: (displays[Math.max(0, onScreen)]?.index ?? 0) + 1, onNext: nextDisplay } : undefined}
             onKeyboard={keyboard}
             unlock={canUnlock ? { busy: unlocking.busy, onPress: unlocking.unlock } : undefined}
+            lock={lock}
           >
             {extras}
+            {phone && canAct && <KeepOut host={host} phone={phone} />}
             {dataRow}
             {more}
           </PhoneBar>
@@ -549,6 +574,7 @@ function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; tou
             {dataRow}
             {extras}
             {phoneUnlock}
+            {phone && canAct && <KeepOut host={host} phone={phone} />}
           </div>
           {canAct ? (
             <>

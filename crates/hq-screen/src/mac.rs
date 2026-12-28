@@ -319,7 +319,7 @@ fn key_code(key: Key) -> Option<u16> {
             .get(usize::from(n).checked_sub(1)?)?,
         Key::Char(c) => return char_code(c),
         // A phone's keys, refused before they get here.
-        Key::Back | Key::HomeScreen | Key::Recents | Key::Wake => return None,
+        Key::Back | Key::HomeScreen | Key::Recents | Key::Wake | Key::Lock => return None,
     })
 }
 

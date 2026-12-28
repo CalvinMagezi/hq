@@ -2,7 +2,7 @@
 // keyboard itself, and the rest one tap away. The picture takes all the height this leaves.
 import { useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { CornerDownLeft, Ellipsis, Keyboard, LockOpen, Maximize2, Minimize2, SendHorizontal, X } from 'lucide-react'
+import { CornerDownLeft, Ellipsis, Keyboard, Lock, LockOpen, Maximize2, Minimize2, SendHorizontal, X } from 'lucide-react'
 import type { ScreenAction, ScreenModifier } from '~/lib/screenApi'
 import { typedOne } from '~/lib/screenKeys'
 import { t } from '~/strings'
@@ -29,6 +29,7 @@ export function PhoneBar({
   display,
   onKeyboard,
   unlock,
+  lock,
   children,
 }: {
   canAct: boolean
@@ -45,6 +46,8 @@ export function PhoneBar({
   onKeyboard: (open: boolean) => void
   /** Opening the lock screen, where a password or PIN is stored for it. */
   unlock?: { busy: boolean; onPress: () => void }
+  /** Turning a phone's screen off, where it can also be opened again from here. */
+  lock?: () => void
   /** What More shows. It stays in the page, so what it fetched is not lost when it is closed. */
   children: ReactNode
 }) {
@@ -151,6 +154,12 @@ export function PhoneBar({
             <button type="button" className="a-btn compact secondary" disabled={unlock.busy} onClick={unlock.onPress}>
               <LockOpen className="a-ic sm" aria-hidden="true" />
               <span className="hq-phone-word">{t(unlock.busy ? 'screen_unlocking' : 'screen_unlock')}</span>
+            </button>
+          )}
+          {lock && (
+            <button type="button" className="a-btn compact secondary" onClick={lock}>
+              <Lock className="a-ic sm" aria-hidden="true" />
+              <span className="hq-phone-word">{t('screen_key_lock')}</span>
             </button>
           )}
           {display && (

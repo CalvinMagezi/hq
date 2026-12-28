@@ -7283,6 +7283,7 @@
     <string name="screen_key_homescreen">Home</string>
     <string name="screen_key_recents">Recent apps</string>
     <string name="screen_key_wake">Wake</string>
+    <string name="screen_key_lock">Lock</string>
     <string name="screen_phone_on">%1$s on %2$s</string>
     <string name="screen_this_phone">This phone</string>
     <string name="screen_phone_unauthorized">To use %1$s, unlock it and tap Allow on \"Allow USB debugging\" for %2$s.</string>
@@ -7334,7 +7335,15 @@
     <string name="screen_add_phone_go">Add phone</string>
     <string name="screen_add_phone_busy">Adding the phone</string>
     <string name="screen_add_phone_done">Added. The phone is now in the list of screens.</string>
-    <string name="screen_add_phone_done_self">Added. It stays joined until the phone restarts.</string>
+    <string name="screen_add_phone_done_self">Added. If the phone restarts, a Restore phone button appears here.</string>
+    <string name="screen_restore_phone">Restore phone</string>
+    <string name="screen_restore_phone_help">%1$s can no longer reach the phone it runs on, which restarting the phone does. Unlock it, turn on Wireless debugging in Developer options, then press this.</string>
+    <string name="screen_restore_phone_busy">Restoring the phone</string>
+    <string name="screen_restore_phone_done">Restored. The phone is back in the list of screens.</string>
+    <string name="screen_phone_off">The phone\'s screen is off, and nothing here is looking at it.</string>
+    <string name="screen_look_again">Look again</string>
+    <string name="screen_keep_out">Keep HQ out of this app</string>
+    <string name="screen_keep_out_done">HQ now stays out of %1$s on this phone.</string>
     <string name="screen_get_copied">Get copied text</string>
     <string name="screen_copied_none">No text is copied there.</string>
     <string name="screen_copied_label">Copied on %1$s</string>

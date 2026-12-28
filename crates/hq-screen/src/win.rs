@@ -404,7 +404,9 @@ fn named_key(key: Key) -> Option<u16> {
         Key::Down => 0x28,
         Key::Function(n) => 0x70 + u16::from(n.checked_sub(1)?),
         // A phone's keys, refused before they get here.
-        Key::Char(_) | Key::Back | Key::HomeScreen | Key::Recents | Key::Wake => return None,
+        Key::Char(_) | Key::Back | Key::HomeScreen | Key::Recents | Key::Wake | Key::Lock => {
+            return None;
+        }
     })
 }
 

@@ -26,7 +26,7 @@ export function useUnlock(host: string, phone: string | undefined, onUnlocked: (
 }
 
 /** The unlock button where there is no phone bar to hold it, and bringing what was copied on a computer to this device. */
-export function ScreenExtras({ host, name, canCopy, unlock }: { host: string; name: string; canCopy?: boolean; unlock?: { busy: boolean; unlock: () => void } }) {
+export function ScreenExtras({ host, name, canCopy, unlock, lock }: { host: string; name: string; canCopy?: boolean; unlock?: { busy: boolean; unlock: () => void }; lock?: () => void }) {
   const [words, setWords] = useState<string | null>(null)
   const [copied, setCopied] = useState<{ text: string; cut: boolean } | null>(null)
   const [kept, setKept] = useState(false)
@@ -60,6 +60,11 @@ export function ScreenExtras({ host, name, canCopy, unlock }: { host: string; na
         {unlock && (
           <button type="button" className="a-btn compact secondary" disabled={unlock.busy} onClick={unlock.unlock}>
             {t(unlock.busy ? 'screen_unlocking' : 'screen_unlock')}
+          </button>
+        )}
+        {lock && (
+          <button type="button" className="a-btn compact secondary" onClick={lock}>
+            {t('screen_key_lock')}
           </button>
         )}
         {canCopy && (

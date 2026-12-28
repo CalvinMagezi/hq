@@ -909,6 +909,28 @@ fn a_phone_is_pictured_and_listed() {
     assert_eq!(listed[1]["state"], "unauthorized");
 }
 
+#[test]
+fn a_waiting_look_wakes_a_phone_once() {
+    // Waking again while it waits would light a phone that was locked in the meantime.
+    let adb = FakeAdb::default();
+    let first = call_phone(
+        &adb,
+        "S1",
+        "screen.phone_look",
+        &json!({"patches": true}),
+        None,
+    )
+    .unwrap();
+    adb.asked.borrow_mut().clear();
+    let ask = json!({"patches": true, "since": first["etag"], "wait_ms": 1500});
+    let still = call_phone(&adb, "S1", "screen.phone_look", &ask, None).unwrap();
+    assert_eq!(still["unchanged"], true);
+    let asked = adb.asked.borrow();
+    let count = |end: &str| asked.iter().filter(|l| l.ends_with(end)).count();
+    assert!(count("screencap -p") > 1, "{asked:?}");
+    assert_eq!(count("keyevent 224"), 1, "{asked:?}");
+}
+
 /// Stands in for the HQ app on a phone: keeps what it was asked.
 #[derive(Default)]
 struct FakeApp {

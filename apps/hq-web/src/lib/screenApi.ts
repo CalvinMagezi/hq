@@ -46,6 +46,8 @@ export interface ScreenComputer {
   phones?: ScreenPhone[]
   /** `adb` is there, so a phone can be added to it with no cable. */
   adb?: boolean
+  /** The phone it runs on was added before and is lost, which is what restarting the phone does. */
+  restore?: boolean
 }
 
 export interface ScreenPicture {
@@ -92,6 +94,12 @@ export const lookAtScreen = (host: string, ask: LookAsk) =>
 export const copiedOnScreen = (host: string) => hqJson<{ text: string; cut: boolean }>(`${at(host)}/clipboard`, 'POST', {})
 
 export const unlockScreen = (host: string, phone?: string) => hqJson<{ was_locked: boolean }>(`${at(host)}/unlock`, 'POST', { phone })
+
+/** Joins the phone a computer runs on again, once Wireless debugging is back on. */
+export const restorePhone = (host: string) => hqJson<{ serial: string }>(`${at(host)}/phone/restore`, 'POST', {})
+
+/** HQ stays out of the app now in front on that phone, from then on. */
+export const keepHqOut = (host: string, phone: string) => hqJson<{ app: string }>(`${at(host)}/keep-out`, 'POST', { phone })
 
 /** What the phone's Wireless debugging screen shows. A phone paired before needs only the address. */
 export const addPhone = (host: string, ask: { address: string; pair_port: string; code: string }) =>
