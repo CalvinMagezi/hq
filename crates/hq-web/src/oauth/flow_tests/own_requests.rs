@@ -67,8 +67,16 @@ async fn a_waiting_call_says_it_has_not_run_and_runs_by_id_once_approved() {
     assert_eq!(seen["waiting"], 1, "{seen}");
     assert_eq!(seen["requests"][0]["state"], "waiting", "{seen}");
 
-    assert!(hq_db::value_items::approve_by_id(db, &ask.id).unwrap());
-    let one = status(&app, &token, json!({ "id": ask.id })).await;
+    // A look can hold for the answer, so the owner need not say they gave it.
+    let owner = {
+        let (db, id) = (state.db.clone(), ask.id.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            hq_db::value_items::approve_by_id(&db, &id).unwrap()
+        })
+    };
+    let one = status(&app, &token, json!({ "id": ask.id, "wait_seconds": 30 })).await;
+    assert!(owner.await.unwrap());
     assert_eq!(one["state"], "approved_not_run", "{one}");
     assert_eq!(one["arguments"]["path"], TARGET, "{one}");
 
