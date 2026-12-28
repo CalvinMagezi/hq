@@ -122,6 +122,8 @@ async fn resume<F, Fut>(
 {
     let meta = json!({
         "mode": MODE,
+        // The owner's work picking up where it stopped: its outcome is news to them.
+        "tell": true,
         "waits": waits.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
         "untrusted_source": SOURCE,
     });
