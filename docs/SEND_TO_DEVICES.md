@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 34
+summary: "Send text from one of your devices to another and copy it there."
+updated: 2026-12-28
+---
+
 # Send to devices
 
 Text from one of your devices, or from an agent working for you, to another device you hold. It waits
