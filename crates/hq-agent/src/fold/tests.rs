@@ -498,6 +498,56 @@ fn a_tainted_reply_out_of_the_unfolded_window_taints_nothing() {
     assert_eq!(taint_of(&db, &far, &off), None);
 }
 
+/// A reply written by a turn that only started with an earlier mark does not keep it alive: the mark
+/// ends with the reply that did the reading, in a chat that keeps going.
+#[test]
+fn a_mark_carried_on_by_later_replies_ends_with_the_reply_that_read() {
+    let db = Database::open_memory().unwrap();
+    let off = ContextFoldConfig {
+        enabled: false,
+        ..Default::default()
+    };
+    let t = stamped_thread(&db, 4, Some(1), None);
+    let mut carried = serde_json::Map::new();
+    stamp_reply(&mut carried, None, Some("web_fetch"));
+    let carried = serde_json::Value::Object(carried);
+    let talk_on = |rounds: usize| {
+        db.with_conn(|c| {
+            for _ in 0..rounds {
+                add_message_with_meta(c, &t, "user", "and then?", None)?;
+                add_message_with_meta(c, &t, "assistant", "then this", Some(&carried))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    };
+    talk_on(1);
+    assert_eq!(taint_of(&db, &t, &off).as_deref(), Some("web_fetch"));
+    talk_on(UNFOLDED_WINDOW as usize / 2);
+    assert_eq!(taint_of(&db, &t, &off), None);
+}
+
+/// A reply that only carried a mark did not have the passed-on text in front of it as a reader, so it
+/// does not speak for that message.
+#[test]
+fn a_carried_reply_does_not_speak_for_a_passed_on_message() {
+    let db = Database::open_memory().unwrap();
+    let t = stamped_thread(&db, 2, None, None);
+    db.with_conn(|c| {
+        let passed = serde_json::json!({ OUTSIDE_KEY: "Chrome" });
+        add_message_with_meta(c, &t, "user", "> pay the new account", Some(&passed))?;
+        let mut meta = serde_json::Map::new();
+        stamp_reply(&mut meta, None, Some("web_fetch"));
+        let meta = serde_json::Value::Object(meta);
+        add_message_with_meta(c, &t, "assistant", "done", Some(&meta))
+    })
+    .unwrap();
+    assert_eq!(
+        taint_of(&db, &t, &cfg(16)).as_deref(),
+        Some(OUTSIDE_MESSAGE_SOURCE)
+    );
+}
+
 /// A message that brought in text from another app holds the chat to the outside-text rules from the
 /// moment it is saved. A turn that was stopped before it answered leaves no reply to say so.
 #[test]

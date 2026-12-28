@@ -11,8 +11,17 @@ use hq_db::Database;
 
 use crate::thread_sync::{ChatPlace, ThreadSync};
 
-/// The source that first tainted a turn, set by its taint sink and stamped on its reply.
-pub(crate) type TurnTaint = Arc<Mutex<Option<String>>>;
+/// What a turn's tracker held and what the turn read itself, set by its sinks and stamped on its
+/// reply (`hq_agent::fold::stamp_reply`).
+#[derive(Default)]
+pub(crate) struct TurnMarks {
+    /// The source that first tainted the turn, which may only be an earlier reply's mark.
+    marked: Option<String>,
+    /// The worst source the turn took in itself.
+    read: Option<String>,
+}
+
+pub(crate) type TurnTaint = Arc<Mutex<TurnMarks>>;
 
 /// What a main-thread turn reads: the blocks and recent messages, and the taint they carry.
 pub(crate) type MainHistory = hq_agent::fold::History;
@@ -45,11 +54,21 @@ pub(crate) fn taint_sink(cell: &TurnTaint) -> TaintSink {
     Arc::new(move |source: &str| {
         let mut slot = cell.lock().unwrap_or_else(|e| e.into_inner());
         if slot
+            .marked
             .as_deref()
             .is_none_or(|old| hq_agent::governance::source_gives_way(old, source))
         {
-            *slot = Some(source.to_string());
+            slot.marked = Some(source.to_string());
         }
+    })
+}
+
+/// A sink for what the turn read itself (`SessionBuilder::on_read`).
+pub(crate) fn read_sink(cell: &TurnTaint) -> TaintSink {
+    let cell = cell.clone();
+    Arc::new(move |source: &str| {
+        let mut marks = cell.lock().unwrap_or_else(|e| e.into_inner());
+        hq_agent::governance::keep_worst_source(&mut marks.read, source);
     })
 }
 
@@ -58,8 +77,10 @@ pub(crate) fn taint_sink(cell: &TurnTaint) -> TaintSink {
 /// view knows whether HQ read something untrusted while writing it.
 pub(crate) fn record_reply(sync: &ThreadSync, place: &ChatPlace, taint: &TurnTaint, text: &str) {
     let meta = place.main.then(|| {
-        let source = taint.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        serde_json::json!({ hq_agent::fold::REPLY_TAINT_KEY: source })
+        let marks = taint.lock().unwrap_or_else(|e| e.into_inner());
+        let mut meta = serde_json::Map::new();
+        hq_agent::fold::stamp_reply(&mut meta, marks.read.as_deref(), marks.marked.as_deref());
+        serde_json::Value::Object(meta)
     });
     sync.record(place, "assistant", text, meta.as_ref());
 }
@@ -200,6 +221,7 @@ mod tests {
         let sink = taint_sink(&tainted);
         sink("web_fetch");
         sink("calendar");
+        read_sink(&tainted)("web_fetch");
         sync.record(&place, "user", "read that page", None);
         record_reply(&sync, &place, &tainted, "it says ...");
         assert_eq!(
@@ -207,6 +229,20 @@ mod tests {
             Some("web_fetch"),
             "the first source is kept"
         );
+    }
+
+    #[test]
+    fn a_relay_reply_that_read_nothing_does_not_carry_the_mark_on() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let config = HqConfig::default();
+        let sync = ThreadSync::new(db.clone(), None);
+        let place = owner();
+
+        let inherited: TurnTaint = Arc::default();
+        taint_sink(&inherited)("web_fetch");
+        sync.record(&place, "user", "thanks", None);
+        record_reply(&sync, &place, &inherited, "you're welcome");
+        assert_eq!(history(&db, &config, None).taint, None);
     }
 
     #[test]

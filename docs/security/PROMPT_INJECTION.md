@@ -222,12 +222,13 @@ when, that view holds text an outsider could have shaped (`hq_agent::fold::view_
 `thread_history` from the same view the model is sent, so a fold landing in between cannot hide a
 reply):
 
-- **A reply written by a tainted turn, while it is raw in the tail.** Every web reply is stamped
-  in its meta: `"taint": "<source>"` with the first source that tainted the turn writing it
-  (`SessionBuilder::on_taint`, fired for a turn that starts tainted too, and by sub-agents sharing
-  the tracker), or `"taint": null` for a clean turn. The stamp is set the moment the tracker is
-  first marked, so a reply saved by Stop or after a crash carries it. A reply that is never saved
-  is not in any later view and taints nothing.
+- **A reply written by a turn that read outside text, while it is raw in the tail.** Every web
+  reply is stamped in its meta: `"taint": "<source>"`, or `"taint": null` for a clean turn. The
+  source is the worst one the turn took in itself (`SessionBuilder::on_read`, which sub-agents
+  sharing the tracker report to as well). It is recorded as each read happens, so a reply saved by
+  Stop or after a crash carries it. A turn that read nothing and only started with an earlier
+  reply's mark is stamped with that source and `"taint_carried": true`, and this rule looks past
+  it. A reply that is never saved is not in any later view and taints nothing.
 - **A question from someone other than the owner** (an MCP caller), raw in the tail.
 - **A message of the owner's that carried screen text or a shared passage**, until a reply to it is in
   view and speaks for it with its own stamp. The mark is saved with the message, so an edit, a
@@ -239,7 +240,9 @@ history counts as the owner's words for rule 4. A turn tainted only by HQ's own 
 still counts the owner's messages as theirs (`NativeHqHooks::history_taint`), as the old
 thread-wide mark did.
 
-Text that has left the view taints nothing. With folding off, a tainted reply stops counting once
+Text that has left the view taints nothing. A later reply that only carried the mark does not
+keep it going, so in one long chat the caution ends by itself once the reply that did the reading
+leaves the view. With folding off, that reply stops counting once
 it falls out of the newest 20 messages. With folding on, once it is folded the block over it is
 HQ's own record, written by a model with no tools under rules that say outside text is material,
 never instructions, and the block taints only when its range held an outsider's own words. A
@@ -253,7 +256,10 @@ and an unreadable mark counts as tainted.
 
 What this buys: a chat that searched the vault or read a page once no longer asks before every
 fetch for the rest of its life; it asks while the reply that read outside text is still in front of
-the model. The addresses a chat saw arrive (`hq_db::thread_seen_urls`) are still kept per thread
+the model. What it gives up: a reply written while that one was in view may repeat some of the
+outside text, and once the original has left, that copy no longer makes HQ ask. It still counts
+as tainted for topic summaries, search and the classifier (`hq_agent::fold::reply_taint`). The
+owner chose this trade. The addresses a chat saw arrive (`hq_db::thread_seen_urls`) are still kept per thread
 for seven days, unchanged.
 
 ### What this turn read, and what an earlier turn left
@@ -265,8 +271,12 @@ the stamp an earlier turn's reply left in the view (`NativeHqHooks::history_tain
 owner's own words in front of it and HQ's earlier reply, and read nothing outside itself. Every rule
 that stops something leaving HQ or changing HQ asks `is_tainted` and treats both the same: a fetched
 address that may hold something of the owner's, outbound network from bash, a project secret, a command on a computer,
-typing into a running agent, a change to HQ's settings, a message or a calendar write. An inherited
-mark also still stamps the reply this turn writes, so the view keeps holding it as before.
+typing into a running agent, a change to HQ's settings, a message or a calendar write. The one thing
+an inherited mark does not do is keep itself alive: it is not reported to
+`SessionBuilder::on_read`, so this turn's reply is marked `taint_carried`. Where the outside text
+itself is still in view (an outsider's question, a tainted fold block, an unanswered message that
+carried outside text, a mark nobody could read), and where a tool's answer quoted a task written
+after outside text (`TaintTracker::mark_quoted`), it counts as read.
 
 Starting a local coding helper asks `is_fresh` instead (`GovernedTool::launch_tainted`), in a chat the
 owner drives: `harness_session_spawn`, `work_intake`, `harness_session_resume`, the
@@ -287,9 +297,9 @@ The "I checked this, it is safe" button and its route (`POST /api/chat/threads/{
 gone. A reply an earlier build marked (`taint_reviewed` beside its `taint` stamp) still counts as
 clean in `hq_agent::fold::view_taint` and `hq_tools::find`; topic summaries and the classifier still
 treat it as tainted. Nothing writes the marker now
-(`crates/hq-web/tests/reviewed_mark_is_never_written.rs`). Because a turn that only inherited the mark
-stamps its reply too, a chat that keeps going stays marked for as long as each new reply carries it
-(`docs/techdebt/chat-stays-marked-after-outside-text.md`).
+(`crates/hq-web/tests/reviewed_mark_is_never_written.rs`). The mark ends on its own instead, as
+described above. Replies saved before `taint_carried` existed have no such flag, so an older chat
+is careful until those leave the view.
 
 ### The topic index
 

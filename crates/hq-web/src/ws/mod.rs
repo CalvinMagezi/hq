@@ -1150,6 +1150,7 @@ impl ChatTurn {
                 .or_else(|| screen_taint.clone()),
             history_taint: reply_taint,
             on_taint: Some(self.taint_sink()),
+            on_read: Some(self.read_sink()),
             pinned_model: self.ask.as_ref().and_then(|a| a.model.clone()),
             owner_approval: (!automated || owner_resume)
                 .then(|| self.owner_approval(&config))
@@ -1613,6 +1614,7 @@ mod tests {
             let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
             if let Some(source) = taint {
                 record.lock().unwrap().set_taint(source);
+                record.lock().unwrap().set_read(source);
             }
             save_reply(
                 &state.db,
@@ -1638,6 +1640,21 @@ mod tests {
             thread_history(&state.db, &clean, &Default::default()).taint,
             None
         );
+    }
+
+    #[test]
+    fn a_reply_that_only_carried_the_mark_does_not_keep_the_chat_tainted() {
+        let state = test_state();
+        let tid = state
+            .db
+            .with_conn(|c| Ok(hq_db::chat::create_thread(c, "t", "user", "user")?.thread_id))
+            .unwrap();
+        let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
+        // The turn started with an earlier reply's mark and read nothing.
+        record.lock().unwrap().set_taint("web_fetch");
+        save_reply(&state.db, &tid, &record, Some("You're welcome."), false).unwrap();
+        let next = thread_history(&state.db, &tid, &Default::default());
+        assert_eq!(next.taint, None);
     }
 
     fn test_state() -> Arc<WsState> {

@@ -113,6 +113,9 @@ pub(crate) struct TurnRecord {
     /// The source that first tainted the turn writing this reply. Always saved, as `null` for a
     /// clean turn, so a later turn can tell a clean reply from one saved before stamping.
     taint: Option<String>,
+    /// What this turn read itself. A reply with a `taint` and nothing read only carries an earlier
+    /// reply's mark (`hq_agent::fold::REPLY_CARRIED_KEY`).
+    read: Option<String>,
     /// Where the turn's message was written (`web`, `android`, `desktop`), saved on the reply too.
     via: Option<&'static str>,
     /// The turn's message went off the record, so its reply does too.
@@ -500,6 +503,11 @@ impl TurnRecord {
         self.vault = Some(vault);
     }
 
+    /// Records something the turn writing this reply read itself. The worst source is kept.
+    pub(super) fn set_read(&mut self, source: &str) {
+        hq_agent::governance::keep_worst_source(&mut self.read, source);
+    }
+
     /// Records what tainted the turn writing this reply. The first source is kept.
     pub(super) fn set_taint(&mut self, source: &str) {
         // The first source stays, unless it gives way to this one.
@@ -824,10 +832,7 @@ impl TurnRecord {
         if let Some(driver) = &self.driver {
             meta.insert("driver".into(), driver.clone());
         }
-        meta.insert(
-            hq_agent::fold::REPLY_TAINT_KEY.into(),
-            self.taint.clone().map_or(Value::Null, Value::String),
-        );
+        hq_agent::fold::stamp_reply(&mut meta, self.read.as_deref(), self.taint.as_deref());
         Some(Value::Object(meta))
     }
 }
@@ -1357,6 +1362,7 @@ mod tests {
         r.observe(&SessionEvent::TextDelta("partial".into()));
         r.set_taint("vault_search");
         r.set_taint("web_fetch");
+        r.set_read("vault_search");
         // Stopped mid-turn: what was saved still says what the turn had read.
         let saved = r.take(None, true).unwrap();
         assert_eq!(saved.meta.unwrap()["taint"], "vault_search");
