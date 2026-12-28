@@ -68,15 +68,14 @@ impl HqTool for CanvasTool {
     }
 
     fn description(&self) -> &str {
-        "HQ's canvas, for showing what words say badly: a plan or process that branches, how parts \
+        "HQ's canvas, for showing what words say badly: a branching plan or process, how parts \
          connect, a mind map, a screen to build, charts, timelines, posters, 3D models. You write \
-         markup, never coordinates; kept in a vault note. Draw and edit put the picture in your \
-         reply. Actions: `help` (the markup; read it for anything past a simple diagram), `draw` \
-         (path or title, markup), `read` (path, id?), `edit` (path, changes by element id; `copy` a \
-         board to try a variant), `export` (only for a file to share: png|jpg|svg, board or `all` or \
-         `sheet`). HTML habits are read as the nearest part. Draw and edit return findings, and \
-         `left_out` for what was not drawn. Agents can share a canvas: `edit` by id is safe, and \
-         helpers each take a board with `office_part`."
+         markup, never coordinates; kept in a vault note. `draw` and `edit` put the picture in your \
+         reply. Actions: `help` (the markup, for anything past a simple diagram), `draw` (path or \
+         title, markup), `read` (path, id?), `edit` (path, changes by element id; `copy` a board to \
+         try a variant), `export` (only for a file to share). HTML habits are read as the nearest \
+         part. Findings and `left_out` say what to fix. Agents can share a canvas: `edit` by id is \
+         safe, and helpers each take a board with `office_part`."
     }
 
     fn parameters(&self) -> Value {
