@@ -7,13 +7,15 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
+# Not the list of whoever runs this.
+export AGENT_HQ_TASK_WORDS="$t/no-task-words"
 fails=0
 
 new_repo() {
     root=$(mktemp -d -p "$t")
     mkdir -p "$root/scripts"
     cp "$repo/scripts/personal-data-scan.sh" "$repo/scripts/personal-data-baseline.txt" \
-        "$repo/scripts/secret-shapes.txt" "$repo/scripts/photo-metadata.py" "$root/scripts/"
+        "$repo/scripts/secret-shapes.txt" "$repo/scripts/photo-metadata.py" "$repo/scripts/task-words.py" "$root/scripts/"
     git -C "$root" init -q
     printf 'MIT License\n\nCopyright (c) 2026 Ana Quill\n' > "$root/LICENSE"
 }

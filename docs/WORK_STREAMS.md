@@ -40,6 +40,17 @@ to be done one part after the other.
   says it is ready. Pressing Stop before then drops that last step.
 - One of the three places is always left for a job the owner sends.
 
+## Following what is running
+
+**Work**, on the bottom bar and the web sidebar, lists what is running now: the jobs beside the chat
+and the helpers at work, each with what it is doing and for how long. A job opens on its steps so
+far, with its box to add to it. A job that waits for an answer says so and leads to the Inbox,
+where it is answered. A finished job leaves the list: its answer is in the chat. Topics are one row
+under the list, filed by HQ as before.
+
+The list is `GET /api/work` (`hq-web/src/work_api.rs`). A helper is listed while it is working or
+blocked and was seen in the last ten minutes (`hq_db::running_work`).
+
 ## How it works
 
 - A stream is a chat of type `stream` with a row in `work_streams` (`hq_db::streams`): the main

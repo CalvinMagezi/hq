@@ -1,7 +1,6 @@
 package example.hq.spike.ui.inbox
 
 import example.hq.spike.testing.testWords
-import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -45,49 +44,17 @@ class ActivityWordsTest {
         assertTrue(ActivityWords.unread(listOf(update("a", true))).isEmpty())
     }
 
-    // ---------------------------------------------------------------- the card
+    // ---------------------------------------------------------------- since when
 
-    @Test fun theCardShowsThreeRowsAndCountsTheRest() {
-        val unread = (1..5).map { update("u$it", false) }
-        val away = ActivityWords.awayRows(unread)
-        assertEquals(listOf("u1", "u2", "u3"), away.rows.map { it.id })
-        assertEquals(2, away.more)
-    }
-
-    @Test fun fewerThanThreeShowAllOfThemAndNoMore() {
-        val away = ActivityWords.awayRows(listOf(update("a", false), update("b", false)))
-        assertEquals(2, away.rows.size)
-        assertEquals(0, away.more)
-        assertEquals(0, ActivityWords.awayRows(emptyList()).more)
-    }
-
-    @Test fun exactlyThreeHasNoMore() {
-        assertEquals(0, ActivityWords.awayRows((1..3).map { update("u$it", false) }).more)
-    }
-
-    @Test fun theLineNamesTheCountAndWhenTheOldestArrived() {
+    @Test fun theOldestOfThemSaysSinceWhen() {
         val unread = listOf(update("new", false, "2026-10-22T09:00:00Z"), update("old", false, "2026-10-20T07:00:00Z"), update("mid", false, "2026-10-21T08:00:00Z"))
-        val line = ActivityWords.awayLine(w, unread)
-        assertTrue(line, line.startsWith("3 updates since "))
         // The oldest is two days before the newest, so it is named by day, not by time.
-        assertTrue(line, line.contains("Oct"))
+        val since = ActivityWords.since(w, unread)
+        assertTrue(since, since!!.contains("Oct"))
     }
 
-    @Test fun oneUpdateIsSingular() {
-        assertTrue(ActivityWords.awayLine(w, listOf(update("a", false, "2026-10-21T08:00:00Z"))).startsWith("1 update since "))
-    }
-
-    @Test fun anUpdateTodayIsNamedByTheTimeOfDay() {
-        val now = Instant.now().minusSeconds(60).toString()
-        val line = ActivityWords.awayLine(w, listOf(update("a", false, now)))
-        assertTrue(line, line.startsWith("1 update since "))
-        assertTrue(line, Regex("\\d{1,2}:\\d{2}").containsMatchIn(line))
-    }
-
-    @Test fun withNoTimeTheLineIsOnlyTheCount() {
-        val unread = listOf(update("a", false, ""), update("b", false, "not a time"))
-        assertNull(ActivityWords.since(w, unread))
-        assertEquals("2 updates", ActivityWords.awayLine(w, unread))
+    @Test fun withNoTimeThereIsNoSince() {
+        assertNull(ActivityWords.since(w, listOf(update("a", false, ""), update("b", false, "not a time"))))
     }
 
     // ---------------------------------------------------------------- done

@@ -31,6 +31,7 @@ pub use inspect::{
 };
 pub use spawn::HarnessSessionSpawnTool;
 pub(super) use spawn::run_waiting_start;
+pub use spawn::start_unwatched;
 
 /// Most sessions one wait may cover.
 const MAX_FAN_IN: usize = 10;
@@ -58,14 +59,20 @@ pub fn create_harness_session_tools(
             chat: chat.clone(),
         }),
         Box::new(HarnessSessionListTool { db: db.clone() }),
-        Box::new(HarnessSessionStatusTool { db: db.clone() }),
+        Box::new(HarnessSessionStatusTool {
+            db: db.clone(),
+            chat: chat.clone(),
+        }),
         Box::new(crate::harness_session::fleet::HarnessFleetStatusTool { db: db.clone() }),
         Box::new(HarnessSessionLogsTool { db: db.clone() }),
         Box::new(HarnessSessionSendTool {
             db: db.clone(),
             chat: chat.clone(),
         }),
-        Box::new(HarnessSessionWaitTool { db: db.clone() }),
+        Box::new(HarnessSessionWaitTool {
+            db: db.clone(),
+            chat: chat.clone(),
+        }),
         Box::new(HarnessSessionPendingTool { db: db.clone() }),
         Box::new(crate::harness_session::events::HarnessSessionEventsTool {
             db: db.clone(),

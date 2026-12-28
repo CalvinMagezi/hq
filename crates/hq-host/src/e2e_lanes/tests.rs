@@ -63,6 +63,23 @@ fn a_lane_opens_runs_steps_and_ends_with_a_file_the_desktop_can_read() {
 }
 
 #[test]
+fn an_ekyuma_run_is_given_longer_than_the_engines_own_minute() {
+    let said = tempfile::NamedTempFile::new().unwrap();
+    let path = said.path().display();
+    let script = FAKE.replace(
+        "case \"$l\" in",
+        &format!("echo \"$l\" >> '{path}'; case \"$l\" in"),
+    );
+    let (l, _d) = lanes_with(&script);
+    open(&l);
+    let sent = std::fs::read_to_string(said.path()).unwrap();
+    let init: Value = serde_json::from_str(sent.lines().next().unwrap()).unwrap();
+    assert_eq!(init["op"], "init");
+    assert_eq!(init["policy"]["max_millis"], EKYUMA_RUN_MILLIS);
+    assert_eq!(init["policy"]["max_requests"], EKYUMA_RUN_REQUESTS);
+}
+
+#[test]
 fn only_the_known_ops_pass_and_init_is_not_one() {
     let (l, _d) = lanes_with(FAKE);
     let id = open(&l);
@@ -175,7 +192,7 @@ fn profiles_are_read_from_the_owners_folder_and_must_be_private() {
 }
 
 #[test]
-fn at_most_eight_lanes_run_at_once() {
+fn only_so_many_lanes_run_at_once() {
     let (l, _d) = lanes_with(FAKE);
     for _ in 0..MAX_LANES {
         open(&l);
@@ -420,4 +437,197 @@ fn a_phone_is_found_by_its_id_for_one_lane_at_a_time_and_only_when_it_is_unlocke
     let ours = l.open(&json!({ "target": "http://localhost:3000", "phone": "AAA1" }));
     assert_eq!(ours.unwrap_err().0, "unsupported");
     std::fs::remove_file(adb).unwrap();
+}
+
+/// A worker whose `pdf` answers with a file longer than one piece.
+const WITH_FILE: &str = r#"printf '{"hello":"ekyuma","protocol":1,"version":"t"}\n'; while IFS= read -r l; do id=${l#*\"id\":}; id=${id%%[,\}]*}; case "$l" in *'"op":"init"'*) printf '{"id":%s,"ok":true,"result":{"profiles":0}}\n' "$id";; *'"op":"pdf"'*) printf '{"id":%s,"ok":true,"result":{"pdf":"' "$id"; head -c 700000 /dev/zero | tr '\0' A; printf '","pages":1}}\n';; *'"op":"log"'*) printf '{"id":%s,"ok":true,"result":{"events":[]}}\n' "$id";; *) printf '{"id":%s,"ok":true,"result":{"seen":true}}\n' "$id";; esac; done"#;
+
+fn keeping(l: &Lanes, extra: Value) -> String {
+    let mut p = json!({"target":"http://localhost:3000","keep_files":true});
+    for (k, v) in extra.as_object().unwrap() {
+        p[k] = v.clone();
+    }
+    let opened = l.open(&p).unwrap();
+    assert_eq!(opened["keep_files"], true);
+    opened["lane"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_file_is_held_and_read_in_pieces() {
+    let (l, _d) = lanes_with(WITH_FILE);
+    let id = keeping(&l, json!({}));
+    let ask = |request: Value| l.call(&json!({"lane": id, "request": request})).unwrap();
+    let made = ask(json!({"op":"pdf"}));
+    assert_eq!(made["result"]["held"], 700_000);
+    assert!(made["result"].get("pdf").is_none(), "the bytes stay here");
+    let first = ask(json!({"op":"piece","at":0}));
+    let first = first["result"]["data"].as_str().unwrap().len();
+    let rest = ask(json!({"op":"piece","at":first}));
+    assert_eq!(
+        first + rest["result"]["data"].as_str().unwrap().len(),
+        700_000
+    );
+    assert_eq!(ask(json!({"op":"piece","at":700_000}))["ok"], false);
+}
+
+#[test]
+fn files_and_branches_are_refused_where_they_cannot_be() {
+    let (l, _d) = lanes_with(FAKE);
+    let plain = open(&l);
+    let why = |id: &str, request: Value| {
+        let r = l.call(&json!({"lane": id, "request": request})).unwrap();
+        assert_eq!(r["ok"], false, "{r}");
+        r["error"]["message"].as_str().unwrap().to_string()
+    };
+    assert!(why(&plain, json!({"op":"pdf"})).contains("keep_files"));
+    assert!(why(&plain, json!({"op":"download","file":1})).contains("keep_files"));
+    let limited = keeping(&l, json!({"data_limit_kb": 50}));
+    assert!(why(&limited, json!({"op":"fork"})).contains("data limit"));
+    // A branch can be closed, the run itself cannot be closed this way, and a name is a name.
+    for request in [
+        json!({"op":"close"}),
+        json!({"op":"close","branch":"b 1"}),
+        json!({"op":"look","branch":7}),
+    ] {
+        let e = l
+            .call(&json!({"lane": plain, "request": request}))
+            .unwrap_err();
+        assert_eq!(e.0, "bad_request", "{request}");
+    }
+    let closed = l
+        .call(&json!({"lane": plain, "request": {"op":"close","branch":"b1"}}))
+        .unwrap();
+    assert_eq!(closed["ok"], true);
+    let e = l
+        .open(&json!({"target":"http://localhost:3000","engine":"chromium","keep_files":true}))
+        .unwrap_err();
+    assert_eq!(e.0, "unsupported");
+}
+
+/// `FAKE`, but a `wait` is answered only once the file `go` is there.
+fn slow_waits(go: &std::path::Path) -> String {
+    FAKE.replace(
+        "case \"$l\" in ",
+        &format!(
+            "case \"$l\" in *'\"op\":\"wait\"'*) while [ ! -e '{}' ]; do sleep 0.02; done; printf '{{\"id\":%s,\"ok\":true,\"result\":{{}}}}\\n' \"$id\";; ",
+            go.display()
+        ),
+    )
+}
+
+/// Waits until the lane is in the middle of a call.
+fn until_busy(l: &Lanes, id: &str) {
+    for _ in 0..500 {
+        if l.lock().get(id).is_some_and(|lane| lane.busy > 0) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the call never reached the lane");
+}
+
+fn wait_on(l: &Lanes, id: &str) -> Result<Value, Failure> {
+    l.call(&json!({"lane": id, "request": {"op": "wait", "ms": 1}}))
+}
+
+#[test]
+fn a_busy_lane_is_still_counted_listed_and_takes_its_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let (l, files) = lanes_with(&slow_waits(&go));
+    let slow = open(&l);
+    for _ in 1..MAX_LANES {
+        open(&l);
+    }
+    std::thread::scope(|s| {
+        let first = s.spawn(|| wait_on(&l, &slow));
+        until_busy(&l, &slow);
+        let full = l.open(&json!({"target":"http://localhost:3000"}));
+        assert_eq!(full.unwrap_err().0, "too_many_lanes");
+        let listed = l.list(&json!({}));
+        assert_eq!(listed["lanes"].as_array().unwrap().len(), MAX_LANES);
+        l.tidy();
+        assert_eq!(meta(&files, &slow)["state"], "running");
+        let second = s.spawn(|| l.call(&json!({"lane": slow, "request": {"op": "snapshot"}})));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!second.is_finished(), "it waits for the first");
+        std::fs::write(&go, "").unwrap();
+        assert_eq!(first.join().unwrap().unwrap()["ok"], true);
+        assert_eq!(second.join().unwrap().unwrap()["ok"], true);
+    });
+    assert_eq!(meta(&files, &slow)["steps_done"], 2);
+    l.stop_all();
+}
+
+#[test]
+fn stopping_a_lane_does_not_wait_for_its_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let (l, files) = lanes_with(&slow_waits(&dir.path().join("never")));
+    let id = open(&l);
+    std::thread::scope(|s| {
+        let stuck = s.spawn(|| wait_on(&l, &id));
+        until_busy(&l, &id);
+        let began = Instant::now();
+        let done = l.close(&json!({"lane": id, "outcome": "stopped"})).unwrap();
+        assert_eq!(done["state"], "stopped");
+        assert_eq!(stuck.join().unwrap().unwrap_err().0, "lane_gone");
+        assert!(began.elapsed() < Duration::from_secs(10));
+    });
+    assert_eq!(meta(&files, &id)["state"], "stopped");
+}
+
+#[test]
+fn a_lane_that_is_starting_has_its_place_and_can_be_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let script = format!(
+        "while [ ! -e '{}' ]; do sleep 0.02; done; {FAKE}",
+        go.display()
+    );
+    let (l, _files) = lanes_with(&script);
+    std::thread::scope(|s| {
+        let start = || l.open(&json!({"target":"http://localhost:3000", "holder":"helper:one"}));
+        let starts: Vec<_> = (0..MAX_PER_HOLDER).map(|_| s.spawn(start)).collect();
+        let listed = loop {
+            let listed = l.list(&json!({}))["lanes"].as_array().unwrap().clone();
+            if listed.len() == MAX_PER_HOLDER {
+                break listed;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(listed.iter().all(|lane| lane["state"] == "starting"));
+        assert_eq!(start().unwrap_err().0, "too_many_lanes");
+        let stopped = &listed[0]["id"];
+        l.close(&json!({"lane": stopped, "outcome": "stopped"}))
+            .unwrap();
+        std::fs::write(&go, "").unwrap();
+        let ends: Vec<_> = starts.into_iter().map(|t| t.join().unwrap()).collect();
+        let refused: Vec<_> = ends.iter().filter_map(|e| e.as_ref().err()).collect();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].0, "stopped");
+    });
+    let left = l.list(&json!({}))["lanes"].as_array().unwrap().len();
+    assert_eq!(left, MAX_PER_HOLDER - 1);
+    l.stop_all();
+}
+
+#[test]
+fn test_files_are_few_small_plainly_named_and_only_for_our_engine() {
+    let (l, _d) = lanes_with(FAKE);
+    let open_with = |uploads: Value, engine: &str| {
+        l.open(&json!({"target":"http://localhost:3000","engine":engine,"uploads":uploads}))
+    };
+    let one = json!([{"name":"a.csv","data":"YQ=="}]);
+    let opened = open_with(one.clone(), "ekyuma").unwrap();
+    assert_eq!(opened["uploads"], json!(["a.csv"]));
+    for bad in [
+        json!("a.csv"),
+        json!([{"name":"../a","data":"YQ=="}]),
+        json!([{"name":"a.csv"}]),
+        json!([{"name":"a","data":"YQ=="},{"name":"a","data":"YQ=="}]),
+        json!([{"name":"big","data":"A".repeat(90_000)}]),
+    ] {
+        assert_eq!(open_with(bad, "ekyuma").unwrap_err().0, "bad_request");
+    }
+    assert_eq!(open_with(one, "chromium").unwrap_err().0, "unsupported");
 }

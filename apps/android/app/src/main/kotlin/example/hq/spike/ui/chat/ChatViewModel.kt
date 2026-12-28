@@ -79,7 +79,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val declines = FoldDeclineStore(app.getSharedPreferences(FoldDeclineStore.PREFS, Context.MODE_PRIVATE))
     private val edits = TopicEdits(app, client, _state, viewModelScope, topicActions, topics, declines)
     private val awayPrefs = app.getSharedPreferences(AWAY_PREFS, Context.MODE_PRIVATE)
-    private val replyNotices = ReplyNotifier(app, client, _state, viewModelScope)
     private val localOffers = LocalOffers(
         app, _state,
         githubConnected = { isGithubConnected() },
@@ -105,8 +104,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** The chats just left, drawn again at once on the way back. */
     private val kept = ChatKept()
 
-    /** The topic whose chat was open when the owner moved to the main chat. */
-    private var leftTopic: TopicRef? = null
     private var openedLatest = false
     private val savedChat = SavedChat(SavedCopy.of(app))
     var onLocalOfferAccepted: (LocalOfferKind) -> Unit = {}
@@ -120,12 +117,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBeside = { beside -> _state.update { it.copy(besideChosen = beside) } }, onAsksOwner = { asks -> _state.update { it.copy(asksOwner = asks) } },
         onOpenJob = { openThread(it.threadId, job = it) }, onStopJob = ::stopThread,
-        onBackToMain = { leftTopic = null; backToMain() }, onOpenChat = { openThread(it) },
+        onBackToMain = { backToMain() }, onOpenChat = { openThread(it) },
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
         onOpenNote = noteFiles::open, onCloseNote = { _state.update { it.copy(note = null) } }, onAskAboutNote = noteFiles::askAbout,
         onOpenChart = { spec -> _state.update { it.copy(page = Page.Chart(spec)) } }, onOpenTable = noteFiles::openTable,
         onClosePage = { _state.update { it.copy(page = null) } }, onOpenFile = noteFiles::openFile, onExportFile = noteFiles::exportFile,
+        onShowPicture = noteFiles::show, onOpenFileOutside = noteFiles::openOutside,
         onRemoveContext = composer::removeContext,
         onOpenAdd = composer::openAdd, onCloseAdd = composer::closeAdd, onPickKind = composer::openPicker, onPickerQuery = composer::queryPicker,
         onClosePicker = composer::closePicker, onChoose = composer::choose, onFiles = composer::addFiles, onRetryFile = composer::retry,
@@ -251,7 +249,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             // HQ decided this reply is worth an alert: it heard that no device shows the chat, folded a burst, and ignored helper turns.
-            is ChatEvent.ReplyNotice -> replyNotices.show(event)
+            // Posted by HqServices, which is there when no screen is.
+            is ChatEvent.ReplyNotice -> Unit
             // A turn_end may be among the frames that were lost, so the running state is checked as after a reconnect.
             is ChatEvent.Lagged -> viewModelScope.launch { reconcile() }
             // HQ already had a message that waited here: its saved copy is read in its place.
@@ -1169,7 +1168,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
-    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, stream = m.stream, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, quickKind = m.quickKind, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
+    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, stream = m.stream, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, quickKind = m.quickKind, work = m.workMeta, settingsCards = m.settingsCards, advice = m.advice)
 
     /**
      * Collapses the offer to its result line at once and tells HQ. Yes acts after HQ has taken the answer (or has no route for it),
@@ -1256,7 +1255,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(contexts = items.take(MAX_ATTACHED)) }
     }
 
-    /** A topic found in search or in the Vault: its own chat, on the Topics tab. True for that; false on an HQ without topic chats, where it opens over the main chat. */
+    /** A topic found in search or in the Vault: its own chat, on the Topics screen. True for that; false on an HQ without topic chats, where it opens over the main chat. */
     fun showTopic(ref: TopicRef): Boolean {
         if (_state.value.topics.hasChats) {
             openTopicChat(ref)
@@ -1285,31 +1284,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return _state.value.topics.hasChats
     }
 
-    /** True when [threadId] is known to be a topic's own chat, which the Topics tab shows. */
+    /** True when [threadId] is known to be a topic's own chat, which the Topics screen shows. */
     fun isTopicChat(threadId: String): Boolean = _state.value.topics.chats.any { it.chat?.threadId == threadId }
 
     /** Out of a topic's chat: this screen holds the main chat again, which is what the Chat tab shows. */
     fun leaveTopicChat() {
         val topics = _state.value.topics
-        val open = topics.chat ?: topics.opening ?: return
-        leftTopic = open
+        if (topics.chat == null && topics.opening == null) return
         _state.update { it.copy(topics = it.topics.copy(opening = null)) }
         if (topics.chat != null) backToMain()
     }
 
-    /** The Topics tab is tapped from somewhere else: back into the topic that was left for it, if one was. */
-    fun returnToTopic() {
-        val left = leftTopic ?: return
-        leftTopic = null
-        if (_state.value.topics.chat != null || _state.value.topics.opening != null) return
-        // Under the name it has now; a topic that was removed or merged away meanwhile leaves the list on screen.
-        val now = _state.value.topics.chats.firstOrNull { it.id == left.id } ?: return
-        openTopicChat(now.ref)
-    }
-
-    /** The owner asked for the list (the Topics tab again, or Back): the topic is left for good. */
+    /** The owner asked for the topic list (Back): the topic is left. */
     fun closeTopicChat() {
-        leftTopic = null
         _state.update { it.copy(topics = it.topics.copy(opening = null)) }
         if (_state.value.topics.chat != null) backToMain()
     }

@@ -40,6 +40,18 @@ pub fn format_search_results(results: &WebSearchResults) -> String {
             out.push_str(&result.snippet);
             out.push('\n');
         }
+        if let Some(excerpt) = &result.excerpt {
+            out.push_str("From the page:\n");
+            // Quoted line by line, so page text cannot pose as another result.
+            for line in excerpt.lines() {
+                out.push_str("> ");
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if let Some(why) = &result.unread {
+            out.push_str(&format!("Page not read: {why}\n"));
+        }
         out.push('\n');
     }
 
@@ -81,7 +93,8 @@ pub(super) fn search_reply(results: &WebSearchResults, with_data: bool) -> Value
 }
 
 /// Tool-level deadlines, shared with hq-agent's own web tool wrappers.
-pub const SEARCH_TOOL_TIMEOUT_MS: u64 = 30_000;
+/// Room for the 20s search and then 10s of reading pages.
+pub const SEARCH_TOOL_TIMEOUT_MS: u64 = 45_000;
 pub const FETCH_TOOL_TIMEOUT_MS: u64 = 270_000;
 
 /// Web search tool exposed via MCP gateway. SearxNG when configured, then the built-in engines, then Brave.

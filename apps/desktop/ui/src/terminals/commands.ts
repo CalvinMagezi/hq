@@ -70,7 +70,8 @@ export function tabArrangeItems(space: Space, tab: string, labels: string[], act
   // Combining puts every pane of this terminal into the other one; the shells keep running.
   space.tabs.forEach((other, at) => {
     if (other.id === tab || at >= COMBINE_WITH) return
-    const name = labels[at]
+    // Terminals with one name (three plain shells) are told apart by their place in the strip.
+    const name = labels.indexOf(labels[at]) === labels.lastIndexOf(labels[at]) ? labels[at] : `${labels[at]} (${at + 1})`
     items.push({ label: say('term_combine_side', { name }), run: () => act({ type: 'merge_tab', tab, into: other.id, dir: 'right' }) })
     items.push({ label: say('term_combine_stacked', { name }), run: () => act({ type: 'merge_tab', tab, into: other.id, dir: 'down' }) })
   })

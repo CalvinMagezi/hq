@@ -102,18 +102,22 @@ fn deduplicate_by_topics(memories: Vec<Memory>, limit: usize) -> Vec<Memory> {
 /// Format memories as a compact block for system prompt injection. Insights
 /// are not repeated here: MEMORY.md's "Agent Insights" section carries them.
 /// Adds staleness caveats for old memories (>30 days: "[may be outdated]").
+///
+/// Each line carries the day it was saved, not its age. This block sits in the system prompt, and a
+/// provider's prompt cache reuses a request only up to the first byte that changed: "3m ago"
+/// turning into "4m ago" made the model read the rest of the prompt and the whole chat again.
 pub(crate) fn format_for_context(memories: &[Memory]) -> String {
     if memories.is_empty() {
         return String::new();
     }
     let mut parts = vec!["**Recent Memory:**".to_string()];
     for m in memories {
-        let age = relative_age(&m.created_at);
+        let day = saved_day(&m.created_at);
         let caveat = staleness_caveat(&m.created_at);
         if caveat.is_empty() {
-            parts.push(format!("- [{}/{age}] {}", m.source, m.summary));
+            parts.push(format!("- [{}/{day}] {}", m.source, m.summary));
         } else {
-            parts.push(format!("- [{}/{age}] {caveat} {}", m.source, m.summary));
+            parts.push(format!("- [{}/{day}] {caveat} {}", m.source, m.summary));
         }
     }
     parts.join("\n")
@@ -127,6 +131,17 @@ fn staleness_caveat(iso_date: &str) -> &'static str {
     };
     let days = chrono::Utc::now().signed_duration_since(dt).num_days();
     if days > 30 { "[may be outdated]" } else { "" }
+}
+
+/// The local day a memory was saved, `YYYY-MM-DD`.
+fn saved_day(iso_date: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(iso_date) {
+        Ok(dt) => dt
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string(),
+        Err(_) => "?".into(),
+    }
 }
 
 /// Compute a human-readable relative age string.
@@ -277,6 +292,32 @@ mod tests {
         assert!(line("an old fact").contains("[may be outdated]"));
         assert!(!line("a new fact").contains("[may be outdated]"));
         assert!(ctx.formatted.starts_with("**Recent Memory:**"));
+    }
+
+    #[test]
+    fn a_memory_line_carries_its_day_so_the_block_does_not_change_by_the_minute() {
+        let db = Database::open_memory().unwrap();
+        let id = store(&db, "a fact", 0.5, &[]);
+        let at = "2026-03-04T12:00:00+00:00";
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE memories SET created_at = ?1 WHERE id = ?2",
+                rusqlite::params![at, id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let ctx = MemoryQuerier::new(db)
+            .get_recent_context(Some(8), None)
+            .unwrap();
+
+        assert!(
+            ctx.formatted.contains("- [chat-turn/2026-03-04] "),
+            "{}",
+            ctx.formatted
+        );
+        assert!(!ctx.formatted.contains(" ago"), "{}", ctx.formatted);
     }
 
     /// Pins today's behaviour so the change to count only memories that were actually shown

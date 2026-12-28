@@ -102,7 +102,7 @@ async fn one_yes_starts_the_same_run_all_day_and_nothing_else() {
     // The password goes to the computer and nowhere else.
     let opened = sent(dir.path(), "e2e.open");
     assert_eq!(opened[0]["holder"], json!(actors::agent_key("robin")));
-    assert_eq!(opened[0]["engine"], "chromium");
+    assert_eq!(opened[0]["engine"], "ekyuma");
     assert!(opened[0].to_string().contains(PASSWORD));
 
     let out = tool
@@ -183,8 +183,49 @@ fn a_tester_cannot_say_where_a_password_goes() {
     for action in ["compare", "init"] {
         assert!(outside_refusal(&json!({"action": action, "lane": "a", "other": "b"})).is_some());
     }
-    let out = settled(json!({"engine": "ekyuma", "scripts": true, "max_chars": 40_000}));
-    assert_eq!(out, json!({"engine": "chromium", "max_chars": PAGE_CHARS}));
+    // HQ's own engine unless the run needs a real browser. Ours runs scripts whatever was said.
+    let out = settled(json!({"scripts": false, "max_chars": 40_000}));
+    assert_eq!(
+        out,
+        json!({"engine": "ekyuma", "scripts": true, "max_chars": PAGE_CHARS})
+    );
+    for real in [
+        json!({"device": "phone"}),
+        json!({"services": true}),
+        json!({"goal": "buy"}),
+        json!({"network": "3g"}),
+        json!({"engine": "chromium"}),
+    ] {
+        assert_eq!(settled(real.clone())["engine"], "chromium", "{real}");
+    }
+    let ours = settled(json!({"engine": "ekyuma", "scripts": false}));
+    assert_eq!(
+        ours,
+        json!({"engine": "ekyuma", "scripts": true, "max_chars": PAGE_CHARS})
+    );
+    let start = |extra: Value| {
+        let mut call =
+            json!({"action": "start", "target": "https://staging.example.com", "title": "t"});
+        for (k, v) in extra.as_object().unwrap() {
+            call[k] = v.clone();
+        }
+        outside_refusal(&call)
+    };
+    for fine in [
+        json!({}),
+        json!({"engine": "ekyuma"}),
+        json!({"phone": "Galaxy"}),
+    ] {
+        assert_eq!(start(fine.clone()), None, "{fine}");
+    }
+    for bad in [
+        json!({"engine": "firefox"}),
+        json!({"engine": "ekyuma", "device": "phone"}),
+        json!({"record": true}),
+        json!({"play": "l1-1"}),
+    ] {
+        assert!(start(bad.clone()).is_some(), "{bad}");
+    }
 }
 
 #[tokio::test]
@@ -226,4 +267,50 @@ async fn a_yes_to_a_test_on_a_phone_names_it_and_covers_no_other_place() {
     on("Pixel 9").await.unwrap_err();
     assert_eq!(cards(&tool.db).len(), 3, "another phone of the same name");
     assert_eq!(sent(dir.path(), "e2e.open").len(), 1);
+}
+
+#[test]
+fn an_outside_tester_may_branch_a_run_but_keeps_no_files() {
+    assert!(outside_refusal(&json!({"action":"fork","lane":"l1-1","count":2})).is_none());
+    assert!(outside_refusal(&json!({"action":"look","lane":"l1-1","branch":"b1"})).is_none());
+    for bad in [
+        json!({"action":"pdf","lane":"l1-1"}),
+        json!({"action":"download","lane":"l1-1","file":1}),
+        json!({"action":"start","target":"http://localhost:3000","title":"t","profiles":[],"keep_files":true}),
+    ] {
+        assert!(outside_refusal(&bad).is_some(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn a_lanes_computer_is_remembered_until_it_ends() {
+    let (dir, tool) = tester();
+    let host = host(dir.path(), true);
+    // A tester of its own: what is remembered is shared by the whole process.
+    let _ = tool.run(host.clone(), start("lark")).await;
+    value_items::approve_by_id(&tool.db, &cards(&tool.db)[0].0).unwrap();
+    tool.run(host.clone(), start("lark")).await.unwrap();
+    let key = (actors::agent_key("lark"), "l1-1".to_string());
+    assert_eq!(lanes().get(&key).map(String::as_str), Some("macbook"));
+    let branch = from(
+        "lark",
+        json!({"action": "finish", "lane": "l1-1", "branch": "b1"}),
+    );
+    let closed = tool.run(host.clone(), branch).await.unwrap();
+    assert_eq!(closed["closed_branch"], "b1", "{closed}");
+    assert!(lanes().get(&key).is_some(), "the run goes on");
+    let done = from("lark", json!({"action": "finish", "lane": "l1-1"}));
+    tool.run(host, done).await.unwrap();
+    assert!(lanes().get(&key).is_none());
+}
+
+#[tokio::test]
+async fn login_names_need_no_computer() {
+    let (_dir, tool) = tester();
+    let call = from("lark", json!({"action": "logins", "target": TARGET}));
+    let out = tool.execute(call).await.unwrap();
+    assert!(out["logins"].to_string().contains("staging"), "{out}");
+    assert!(!out.to_string().contains(PASSWORD));
+    let nameless = json!({"action": "logins", "target": TARGET});
+    assert!(tool.execute(nameless).await.is_err());
 }

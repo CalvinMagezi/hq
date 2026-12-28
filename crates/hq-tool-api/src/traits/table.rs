@@ -14,9 +14,13 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("team_roster", &[KeySession, KeyDesktopSession, OwnToolNoAsk, ReadOnly]),
     ("team_template", &[KeySession, OwnToolNoAsk]),
     // agents
+    ("approval_run", &[]),
+    ("approval_status", &[ReadOnly]),
+    ("approval_withdraw", &[]),
     ("approvals_census", &[ReadOnly]),
     ("hq_presence", &[KeyRead, KeyPresence, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("list_agents", &[ReadOnly]),
+    ("sent_log", &[UntrustedSource, ReadOnly]),
     ("load_agent", &[]),
     ("night_ready", &[]),
     ("subagent_run_cancel", &[]),
@@ -35,6 +39,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("run_steps", &[EagerPhone]),
     ("list_dir", &[ConnectorConfirm, ConfinedChild]),
     ("todo_write", &[ConfinedChild, ReadOnlyDenied]),
+    ("web_check", &[ConfinedChild]),
     // config
     ("config_edit", &[MarkedDenied, ZoneC, NoticeR3, OwnerAttested]),
     ("copilot_models", &[]),
@@ -73,11 +78,13 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("git_pr", &[ConnectorConfirm, ZoneB, Outward]),
     ("git_status", &[ConnectorConfirm]),
     // github
+    ("device_run", &[UntrustedSource, OwnerAttested]),
     ("github_write", &[ConnectorConfirm, ZoneB, Outward]),
     // handoff
     ("handoff", &[TaskWrite]),
     // harness
     ("allowance", &[ReadOnly]),
+    ("app_test", &[KeyAgent, KeySession, UntrustedSource, OwnToolNoAsk]),
     ("browser", &[UntrustedSource]),
     ("helper_browser", &[KeySession, UntrustedSource, OwnToolNoAsk]),
     ("test_browser", &[KeyAgent, KeySession, UntrustedSource, OwnToolNoAsk]),
@@ -136,7 +143,9 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("computer_screen", &[KeyAgent, KeySession, UntrustedSource, OwnerAttested]),
     // Full scope only: it asks on a card of its own, and runs nothing wider than a helper would.
     ("work_pass", &[UntrustedSource]),
+    ("desk_terminal", &[UntrustedSource]),
     ("phone_adb", &[OwnerAttested]),
+    ("phone_hotspot", &[OwnerAttested]),
     ("pr_merge", &[ZoneB, OwnerAttested]),
     ("report_blocked", &[KeySession, OwnToolNoAsk]),
     ("report_done", &[KeySession, OwnToolNoAsk]),
@@ -163,6 +172,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // notifications
     ("inbox_clear", &[]),
     ("notify_owner", &[EagerPhone]),
+    ("send_to_devices", &[KeyAgent, KeySession, OwnToolNoAsk]),
     // office
     ("canvas", &[KeyAgent, VaultWrite]),
     ("canvas_look", &[KeyAgent, UntrustedSource]),
@@ -250,6 +260,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // terminal
     ("slash_command_manage", &[ConnectorConfirm, ZoneC, NoticeR3]),
     // vault
+    ("brief", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
+    ("brief_check", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
     ("context_packet", &[UntrustedSource, ReadOnly]),
     ("identity_note", &[]),
     ("note_history", &[UntrustedSource, ReadOnly]),
@@ -259,6 +271,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("vault_backlinks", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("vault_batch_read", &[UntrustedSource, ReadOnly, KeyAgent]),
     ("vault_bulk", &[KeyAgent, VaultWrite]),
+    ("vault_changes", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
+    ("vault_state", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
     ("vault_context", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
     ("vault_delete", &[VaultWrite]),
     ("find", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, OwnerResult, EagerPhone, ReadOnly]),

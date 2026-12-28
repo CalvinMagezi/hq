@@ -68,7 +68,9 @@ impl AgentTool for SpawnSubagentsTool {
          concurrently), 'race' (first success wins, the rest are cancelled), or \
          'graph' (children with `depends_on` scheduled in dependency order). Each \
          task has a role (general/explorer/planner/verifier/coder), optional \
-         `backend` preference, `depends_on`, budget and timeout. A verifier checks \
+         `backend` preference, `depends_on`, budget and timeout. Explorers also read HQ's \
+         vault, tasks and GitHub, so run several side by side to get to know handed work. \
+         A verifier checks \
          claims by fetching sources, so put every URL it must check, and each \
          figure to compare, in its goal; it cannot see this conversation. Returns \
          a summary plus per-child results."
@@ -258,15 +260,10 @@ impl AgentTool for ReportProgressTool {
     }
 
     fn description(&self) -> &str {
-        "Report a brief progress update to the user while you work. Use this \
-         during long-running tasks (multi-step builds, research, sub-agent \
-         runs) to say what you've done and what's next. Keep `message` short \
-         (one or two sentences). Does not interrupt your work. \
-         If you have stopped to wait on an answer from the operator or another \
-         agent, set `blocked_on` to who you're waiting on so it reads \
-         differently from ordinary progress. If you gave up waiting and \
-         proceeded on a guess instead, set `resumed_with_assumption` to what \
-         you assumed, so it can be checked and corrected later."
+        "During long work (builds, research, sub-agent runs), tell the user in one or two \
+         sentences what is done and what is next. It does not interrupt you. Set \
+         `blocked_on` if you stopped to wait for someone, or `resumed_with_assumption` if \
+         you gave up waiting and guessed, so the guess can be checked."
     }
 
     fn parameters(&self) -> Value {
@@ -275,15 +272,15 @@ impl AgentTool for ReportProgressTool {
             "properties": {
                 "message": {
                     "type": "string",
-                    "description": "Short progress note for the user (one or two sentences)."
+                    "description": "The note."
                 },
                 "blocked_on": {
                     "type": "string",
-                    "description": "Who you've stopped to wait on (e.g. 'the operator'), if you have. Omit for ordinary progress."
+                    "description": "Who you are waiting on, e.g. 'the operator'."
                 },
                 "resumed_with_assumption": {
                     "type": "string",
-                    "description": "The assumption you made to keep going instead of waiting further, if you did. Omit otherwise."
+                    "description": "What you assumed."
                 }
             },
             "required": ["message"]
@@ -346,7 +343,7 @@ pub(super) fn task_schema() -> Value {
         "role": {
             "type": "string",
             "enum": ["general", "explorer", "planner", "verifier", "coder"],
-            "description": "Child role: coder=implementation, explorer=read-only search, planner=design, verifier=checks figures against fetched pages (put the URLs in its goal), general=default."
+            "description": "Child role: coder=implementation, explorer=read-only search of files, vault, tasks and GitHub, planner=design, verifier=checks figures against fetched pages (put the URLs in its goal), general=default."
         },
         "agent_type": { "type": "string", "enum": ["general", "explorer", "planner", "verifier", "coder"], "description": "Alias for `role`." },
         "backend": { "type": "string", "description": "Backend/harness preference. 'hq' or omitted = in-process; any other name resolves against configured backends." },

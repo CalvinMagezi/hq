@@ -114,7 +114,7 @@ impl HqTool for VaultNoteShortcut {
     }
 
     fn parameters(&self) -> Value {
-        json!({"type":"object","properties":{"content":{"type":"string","description":"Note content in markdown"},"title":{"type":"string","description":"Title (auto-generated if omitted)"},"folder":{"type":"string","description":"Sub-folder under Notebooks/, nested folders allowed as Projects/Name (default: Inbox)"}},"required":["content"]})
+        json!({"type":"object","properties":{"content":{"type":"string","description":"Markdown"},"title":{"type":"string","description":"Title (made if omitted)"},"folder":{"type":"string","description":"Under Notebooks/, e.g. Projects/Name (default: Inbox)"},"tags":{"type":"array","items":{"type":"string"}},"reason":{"type":"string"},"answers":{"type":"array","items":{"type":"string"}},"summary":{"type":"string"}},"required":["content"]})
     }
 
     fn tool_policy(&self) -> ToolPolicy {
@@ -144,7 +144,7 @@ impl HqTool for VaultNoteShortcut {
         } = hq_vault::frontmatter::merge_leading_frontmatter(
             given_title.to_string(),
             &content,
-            vec![],
+            hq_tool_api::util::arg_str_list(&args, "tags"),
         );
 
         let title = if title.trim().is_empty() {
@@ -176,12 +176,16 @@ impl HqTool for VaultNoteShortcut {
         let relative_path = format!("Notebooks/{}/{}.md", folder, title);
         let vault_for_hints = self.vault_path.clone();
         let rel_for_hints = relative_path.clone();
+        let db = self.recorder.as_ref().map(|r| r.db());
         let filing = tokio::task::spawn_blocking(move || {
-            hq_vault::filing::hints_for_new_note(&vault_for_hints, &rel_for_hints)
+            let index = db.as_deref().map(|d| d as &dyn hq_vault::known::NoteIndex);
+            hq_vault::filing::hints_for_new_note(&vault_for_hints, &rel_for_hints, index)
         })
         .await
         .unwrap_or_default();
 
+        crate::note_hints::take(&args, &mut frontmatter);
+        let tip = crate::note_hints::tip(&relative_path, &frontmatter, &content);
         frontmatter.insert("title".into(), serde_yaml::Value::String(title.clone()));
         frontmatter
             .entry("created".into())
@@ -234,6 +238,9 @@ impl HqTool for VaultNoteShortcut {
         }
         if !filing.is_empty() {
             result["filing"] = serde_json::to_value(&filing)?;
+        }
+        if let Some(tip) = tip {
+            result["tip"] = json!(tip);
         }
         Ok(result)
     }

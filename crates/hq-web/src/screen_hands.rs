@@ -41,8 +41,10 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
     }
     matches!(
         parts[..],
-        // Cards and questions.
-        ["api", "notifications", "approve-low-risk"]
+        // Takes a task from the agent holding it.
+        ["api", "tasks", _, "free"]
+            // Cards and questions.
+            | ["api", "notifications", "approve-low-risk"]
             | ["api", "notifications", _, "action" | "answer"]
             | ["api", "asks", _, "answer"]
             | ["api", "topics", "cards", _]
@@ -77,6 +79,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "oauth", "connector", "arm"]
             | ["api", "oauth", "clients"]
             | ["api", "oauth", "requests", _, "approve"]
+            | ["api", "oauth", "grants", _, "scope"]
             | ["api", "auth", "device-code"]
             | ["api", "auth", "devices", _, "keep"]
             | ["api", "chat-apps", _]
@@ -84,6 +87,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "github", "connect"]
             | ["api", "github", "repos", "confirm"]
             | ["api", "copilot", "signin"]
+            | ["api", "chatgpt", "signin" | "settings"]
+            | ["api", "chatgpt", "signin", "callback"]
             | ["api", "edge", "network"]
             | ["api", "suite", "sinks", "peer"]
             // Keys and the app lock.
@@ -99,8 +104,10 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "suite", "confirm" | "offload"]
             // A click here is a click on another screen, without HQ's own card for that one.
             | ["api", "screen", _, "act"]
-            // What was copied there, and opening a locked computer, are the owner's alone.
-            | ["api", "screen", _, "clipboard" | "unlock"]
+            // What was copied there, opening a locked computer, adding or restoring a phone and
+            // the apps HQ stays out of are the owner's alone.
+            | ["api", "screen", _, "clipboard" | "unlock" | "phone" | "keep-out"]
+            | ["api", "screen", _, "phone", "restore"]
     )
 }
 

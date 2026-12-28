@@ -61,6 +61,7 @@ mod topic_dispatch_tests;
 mod topic_tests;
 use record::SharedRecord;
 pub(crate) use record::TurnRecord;
+use request::ADDS_TO_KEY;
 pub(crate) use request::TALK_KEY;
 #[cfg(test)]
 use request::stored_text;
@@ -73,11 +74,14 @@ use thread::{open_thread, thread_history, with_quote};
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
 pub(crate) use split::WebJobStarter;
 pub(crate) use stream::{
-    report_after_restart as report_streams_after_restart, sweep as sweep_streams,
+    at_work, report_after_restart as report_streams_after_restart, sweep as sweep_streams,
 };
 #[cfg(test)]
 pub(crate) use talk::with_talk;
-pub(crate) use talk::{Standing, TalkPart, hand as hand_from_talk, standing};
+pub(crate) use talk::{
+    Standing, TalkPart, add_to as add_to_handed, hand as hand_from_talk, standing,
+    take_back as take_back_handed,
+};
 pub(crate) use topic_dispatch::{
     Report, WebTopicSender, create as create_topic, report_after_restart, send as send_to_topic,
     sweep as sweep_topic_work, take_back as take_back_topic,
@@ -92,6 +96,17 @@ pub(crate) struct ChatTurnSlot {
 }
 
 impl ChatTurnSlot {
+    /// [`Self::never_ending`], for a reply to the message `asked`.
+    #[cfg(test)]
+    pub(crate) fn never_ending_for(asked: &str) -> Self {
+        let slot = Self::never_ending();
+        slot.record
+            .lock()
+            .unwrap()
+            .set_user_message(Some(asked.to_string()));
+        slot
+    }
+
     /// A reply that never ends on its own, for tests of what waits on a busy chat.
     #[cfg(test)]
     pub(crate) fn never_ending() -> Self {
@@ -361,6 +376,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                         shared: request::SharedShare::from_frame(shared),
                         new_stream,
                         talk: None,
+                        adds_to: None,
                     },
                 )
                 .await;
@@ -782,11 +798,12 @@ pub(crate) async fn start_driver_turn_if(
     if !still_wanted() {
         return DriverStart::Refused;
     }
-    // A thread a read-only ask owns never gets a full-power reply the owner did not type. When the
-    // lookup itself fails the answer is also no: a retry loop on a broken database helps nobody.
+    // A thread a read-only ask owns never gets a full-power reply the owner did not type. The
+    // owner's own chats are never such a thread, whoever asked into them. When the lookup itself
+    // fails the answer is also no: a retry loop on a broken database helps nobody.
     let read_only_ask = state
         .db
-        .with_conn(|c| hq_db::ask_requests::thread_has_ask(c, thread_id, None, Some("read_only")))
+        .with_conn(|c| hq_db::ask_requests::thread_is_read_only_asks(c, thread_id))
         .unwrap_or_else(|e| {
             tracing::warn!(thread_id, "could not check whether a read-only ask owns the chat, refusing the driver turn: {e}");
             true
@@ -1141,6 +1158,7 @@ impl ChatTurn {
                 .or_else(|| screen_taint.clone()),
             history_taint: reply_taint,
             on_taint: Some(self.taint_sink()),
+            on_read: Some(self.read_sink()),
             pinned_model: self.ask.as_ref().and_then(|a| a.model.clone()),
             owner_approval: (!automated || owner_resume)
                 .then(|| self.owner_approval(&config))
@@ -1609,6 +1627,7 @@ mod tests {
             let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
             if let Some(source) = taint {
                 record.lock().unwrap().set_taint(source);
+                record.lock().unwrap().set_read(source);
             }
             save_reply(
                 &state.db,
@@ -1634,6 +1653,21 @@ mod tests {
             thread_history(&state.db, &clean, &Default::default()).taint,
             None
         );
+    }
+
+    #[test]
+    fn a_reply_that_only_carried_the_mark_does_not_keep_the_chat_tainted() {
+        let state = test_state();
+        let tid = state
+            .db
+            .with_conn(|c| Ok(hq_db::chat::create_thread(c, "t", "user", "user")?.thread_id))
+            .unwrap();
+        let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
+        // The turn started with an earlier reply's mark and read nothing.
+        record.lock().unwrap().set_taint("web_fetch");
+        save_reply(&state.db, &tid, &record, Some("You're welcome."), false).unwrap();
+        let next = thread_history(&state.db, &tid, &Default::default());
+        assert_eq!(next.taint, None);
     }
 
     fn test_state() -> Arc<WsState> {
@@ -1679,6 +1713,7 @@ mod tests {
             shared: None,
             new_stream: false,
             talk: None,
+            adds_to: None,
         }
     }
 

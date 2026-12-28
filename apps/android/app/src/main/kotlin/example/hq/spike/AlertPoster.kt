@@ -38,6 +38,8 @@ import org.json.JSONObject
 object AlertPoster {
     const val NEEDS = "needs"
     const val UPDATES = "updates"
+    /** HQ's answers. Its own channel so they sound and pop up, on the phone and a watch, while routine updates stay silent. */
+    const val REPLIES = "replies"
     const val APP_UPDATES = "app_updates"
     const val APP_BACK = "app_updates_back"
     const val DOWNLOADS = "downloads"
@@ -99,6 +101,7 @@ object AlertPoster {
             NotificationChannel(id, c.getString(name), importance).apply { this.description = c.getString(description); if (silent) setSound(null, null) }
         return listOf(
             channel(NEEDS, R.string.channel_needs_name, R.string.channel_needs_description, NotificationManager.IMPORTANCE_HIGH),
+            channel(REPLIES, R.string.channel_replies_name, R.string.channel_replies_description, NotificationManager.IMPORTANCE_HIGH),
             channel(UPDATES, R.string.channel_updates_name, R.string.channel_updates_description, NotificationManager.IMPORTANCE_DEFAULT, silent = true),
             channel(APP_UPDATES, R.string.channel_app_updates_name, R.string.channel_app_updates_description, NotificationManager.IMPORTANCE_LOW),
             channel(APP_BACK, R.string.channel_app_back_name, R.string.channel_app_back_description, NotificationManager.IMPORTANCE_HIGH, silent = true),
@@ -297,9 +300,9 @@ object AlertPoster {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(UPGRADER_NOTE, false).apply()
     }
 
-    /** True for an item that waits on the owner; an update is only news and does not count toward "Needs you". */
+    /** True for an item the Inbox lists under "Needs you". */
     @JvmStatic
-    fun needsYou(o: JSONObject): Boolean = example.hq.spike.ui.inbox.InboxWords.card(itemOf(o)).kind != CardKind.Update
+    fun needsYou(o: JSONObject): Boolean = example.hq.spike.ui.inbox.InboxSections.asks(example.hq.spike.ui.inbox.InboxWords.card(itemOf(o)))
 
     fun itemOf(o: JSONObject): InboxItem {
         val meta = o.optJSONObject("metadata")
@@ -319,18 +322,26 @@ object AlertPoster {
             silenced = o.optBoolean("silenced", false),
             ask = example.hq.spike.data.AskFacts.parse(meta),
             reach = example.hq.spike.data.ReachFacts.parse(o.optJSONObject("reach")),
+            section = o.optString("section", "").ifBlank { null },
         )
     }
 
-    /** Oldest first so the newest ends on top; past [maxShown] one line stands for the rest. Returns the ids that got their own notice. */
+    /**
+     * Oldest first so the newest ends on top. Past [maxShown] what waits for the owner takes the places first, and one line stands for
+     * the rest of it; updates left over join the folded updates. Returns the ids that got their own notice.
+     */
     @JvmStatic
     @JvmOverloads
     fun post(c: Context, items: Map<String, JSONObject>, fresh: List<String>, maxShown: Int, replay: Boolean = false): List<String> {
         val nm = c.getSystemService(NotificationManager::class.java)
-        val shown = if (fresh.size > maxShown) fresh.subList(0, maxShown) else fresh
+        // Or a handful of updates would push an approval, and its buttons, into the count.
+        val ordered = if (fresh.size > maxShown) fresh.sortedBy { id -> items[id]?.let(::needsYou) == false } else fresh
+        val shown = ordered.take(maxShown)
+        val rest = ordered.drop(maxShown)
+        val restUpdates = rest.count { id -> items[id]?.let { InboxWords.card(itemOf(it)).kind } == CardKind.Update }
         // Questions that waited while notifications were off come back in the default words; details need a live unlock.
         val details = !replay && detailsNow(c)
-        var folded = 0
+        var folded = restUpdates
         var postedUpdates = 0
         val own = mutableListOf<String>()
         var updatesLeft = updatesLeft(c)
@@ -373,8 +384,8 @@ object AlertPoster {
         }
         recordUpdates(c, postedUpdates)
         recordWrist(c, wristPosted)
-        if (fresh.size > shown.size || wristFolded > 0) {
-            val more = fresh.size - shown.size + wristFolded
+        val more = rest.size - restUpdates + wristFolded
+        if (more > 0) {
             nm.notify(NoticeIds.NEEDS_FOLDED, simple(c, NEEDS, c.getString(R.string.needs_folded, more.toString()), c.getString(R.string.needs_folded_body), open(c)))
         }
         return own
@@ -543,7 +554,7 @@ object AlertPoster {
     }
 
     internal fun linkFor(card: InboxCard): String =
-        card.chat?.takeIf { it.isNotBlank() }?.let { "hq://chat/$it" } ?: "hq://chat"
+        if (card.sourceTask == InboxWords.SENT_SOURCE) "hq://web/send" else card.chat?.takeIf { it.isNotBlank() }?.let { "hq://chat/$it" } ?: "hq://chat"
 
     /** The words a lock screen shows when the owner hides sensitive content; every notice carries them, whatever else it says. */
     internal fun publicVersion(c: Context, channel: String): Notification {

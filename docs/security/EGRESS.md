@@ -51,7 +51,7 @@ From chat, ask HQ to set `egress.rules`; it shows a card first.
   a fallback model never receives what the first one was allowed to read.
 - After a chat has read a ruled note, HQ does not ask a second model for advice and does not
   capture that chat into memory.
-- The remote note embedder and the model that tags new notes skip ruled notes.
+- The remote note embedder skips ruled notes.
 
 ## What it does not cover
 
@@ -68,3 +68,12 @@ A rule is applied by HQ's own note tools. It is not a sandbox.
 - Background jobs other than note embedding and tagging.
 
 For a folder that must never leave, keep it out of the vault HQ reads, or use `local_only`.
+
+## Notes marked private
+
+A note with `audience: private` in its front matter is held back from every read an outside agent
+makes through the gateway: search, `find`, recent, lists and context packets. The caller is told
+how many notes were held back, never which. A call that gives the note's exact path (`path`, or a
+packet's `refs`) still reads it, because that is the owner naming it. HQ's own chat is not an
+outside agent and sees them. A note is checked by the file on disk, so changing the property takes
+effect on the next call.

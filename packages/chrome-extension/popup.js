@@ -70,7 +70,10 @@ export function render(state) {
   }
   toggleEl.disabled = false;
   paintNotes(state);
-  $("profile").textContent = state.profile_label;
+  const name = $("profile");
+  name.disabled = false;
+  // The poll below must not wipe out a name half typed.
+  if (globalThis.document.activeElement !== name) name.value = state.profile_label;
   $("last").textContent = lastCommandLine(state.last_command);
   $("version").textContent = state.version ? `Extension ${state.version}` : "";
   toggleEl.classList.toggle("resume", state.paused);
@@ -97,6 +100,10 @@ if (typeof document !== "undefined" && toggleEl) {
   toggleEl.addEventListener("click", async () => {
     toggleEl.disabled = true;
     render(await ask({ hq_popup: "toggle" }));
+  });
+  // Enter or clicking away saves it: it is what Agent HQ calls this profile.
+  $("profile")?.addEventListener("change", async () => {
+    render(await ask({ hq_popup: "rename", label: $("profile").value }));
   });
   $("notes")?.addEventListener("click", async () => {
     $("notes").disabled = true;

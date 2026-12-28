@@ -61,7 +61,13 @@ pub(crate) fn content_words(query: &str) -> String {
 
 /// Folders of material kept for the record: old logs, exports, the model catalogue and deleted
 /// notes. Their matches are listed after every other match.
-pub const BACKGROUND_FOLDERS: &[&str] = &["Archive/", "Exports/", "Models/", "_trash/"];
+pub const BACKGROUND_FOLDERS: &[&str] = &[
+    "Archive/",
+    "Notebooks/Archive/",
+    "Exports/",
+    "Models/",
+    "_trash/",
+];
 
 /// Whether `path` is in one of the [`BACKGROUND_FOLDERS`].
 pub fn is_background(path: &str) -> bool {
@@ -246,7 +252,8 @@ fn match_query(
          WHERE notes_fts MATCH ?1 AND (?3 IS NULL OR path LIKE ?3 ESCAPE '\\')
            AND (?4 IS NULL OR lower(tags) LIKE ?4 ESCAPE '\\')
            AND (?5 = 0 OR path IN ({}))
-         ORDER BY (path LIKE 'Archive/%' OR path LIKE 'Exports/%' OR path LIKE 'Models/%'
+         ORDER BY (path LIKE 'Archive/%' OR path LIKE 'Notebooks/Archive/%'
+                   OR path LIKE 'Exports/%' OR path LIKE 'Models/%'
                    OR path LIKE '\\_trash/%' ESCAPE '\\'), rank
          LIMIT ?2",
         crate::provenance::HQ_WRITTEN_PATHS_SQL
@@ -309,9 +316,10 @@ fn match_query(
 pub fn recent_notes(conn: &Connection, limit: usize) -> Result<Vec<SearchResult>> {
     let mut stmt = conn.prepare(
         "SELECT vc.path, vc.title, vc.content_preview, COALESCE(f.tags, '')
-         FROM (SELECT path, title, content_preview FROM vault_cache ORDER BY mtime DESC LIMIT ?1) vc
+         FROM (SELECT path, title, content_preview, mtime FROM vault_cache ORDER BY mtime DESC, path LIMIT ?1) vc
          LEFT JOIN notes_fts_rows r ON r.path = vc.path
-         LEFT JOIN notes_fts f ON f.rowid = r.fts_rowid",
+         LEFT JOIN notes_fts f ON f.rowid = r.fts_rowid
+         ORDER BY vc.mtime DESC, vc.path",
     )?;
     let rows = stmt.query_map([limit as i64], |row| {
         Ok((
@@ -425,6 +433,19 @@ pub fn get_tagged_note_paths(conn: &Connection, tag: &str) -> Result<Vec<String>
         paths.push(row?);
     }
     Ok(paths)
+}
+
+/// The notes whose indexed text (title, body, tags) holds `text` as a phrase, for a caller to
+/// confirm by reading them. `None` until the note index has finished a first pass.
+pub fn paths_containing(conn: &Connection, text: &str) -> Result<Option<Vec<String>>> {
+    if !crate::note_index::is_complete(conn) {
+        return Ok(None);
+    }
+    let phrase = format!("\"{}\"", text.replace('"', "\"\""));
+    let mut stmt =
+        conn.prepare("SELECT path FROM notes_fts WHERE notes_fts MATCH ?1 ORDER BY path")?;
+    let rows = stmt.query_map([&phrase], |row| row.get(0))?;
+    Ok(Some(rows.collect::<rusqlite::Result<_>>()?))
 }
 
 #[cfg(test)]

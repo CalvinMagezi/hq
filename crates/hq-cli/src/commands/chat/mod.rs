@@ -249,6 +249,14 @@ async fn run_agent_chat(
         config.daemon.memory_recall,
         None,
     );
+    if config.daemon.vault_lookup {
+        hq_agent::native_hq::wire_vault_lookup(
+            &mut session,
+            &config.db_path(),
+            &config.vault_path,
+            None,
+        );
+    }
 
     // ── Print startup header ──
     let project_name = cwd

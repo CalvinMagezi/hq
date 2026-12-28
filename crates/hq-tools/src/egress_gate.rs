@@ -312,6 +312,14 @@ impl Gate {
         self.write(tool, &screened, carries, Some(&recent()));
     }
 
+    /// Whether a section of this note may join a message HQ looked up for, and record it.
+    pub fn allows_looked_up(&self, path: &str) -> bool {
+        let mut screened = Screened::default();
+        let allowed = self.screen().admit(path, &mut screened);
+        self.write("vault_lookup", &screened, true, Some(&recent()));
+        allowed
+    }
+
     /// Whether a pinned note may ride in the system prompt, recorded once a day.
     pub fn allows_pinned(&self, path: &str) -> bool {
         let mut screened = Screened::default();
@@ -321,6 +329,9 @@ impl Gate {
         allowed
     }
 }
+
+mod private;
+pub use private::hold_private;
 
 #[cfg(test)]
 mod tests;

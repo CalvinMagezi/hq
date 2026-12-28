@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as WorkRouteImport } from './routes/work'
 import { Route as VaultRouteImport } from './routes/vault'
 import { Route as UsageRouteImport } from './routes/usage'
 import { Route as TopicsRouteImport } from './routes/topics'
@@ -17,6 +18,7 @@ import { Route as SigninRouteImport } from './routes/signin'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SessionsRouteImport } from './routes/sessions'
+import { Route as SendRouteImport } from './routes/send'
 import { Route as ScreenRouteImport } from './routes/screen'
 import { Route as RemindersRouteImport } from './routes/reminders'
 import { Route as NotificationsRouteImport } from './routes/notifications'
@@ -60,6 +62,11 @@ import { Route as ChatIdRouteImport } from './routes/chat/$id'
 import { Route as NotesTopicIdRouteImport } from './routes/notes/topic.$id'
 import { Route as NotesNIdRouteImport } from './routes/notes/n.$id'
 
+const WorkRoute = WorkRouteImport.update({
+  id: '/work',
+  path: '/work',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VaultRoute = VaultRouteImport.update({
   id: '/vault',
   path: '/vault',
@@ -98,6 +105,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const SessionsRoute = SessionsRouteImport.update({
   id: '/sessions',
   path: '/sessions',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SendRoute = SendRouteImport.update({
+  id: '/send',
+  path: '/send',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ScreenRoute = ScreenRouteImport.update({
@@ -323,6 +335,7 @@ export interface FileRoutesByFullPath {
   '/notifications': typeof NotificationsRoute
   '/reminders': typeof RemindersRoute
   '/screen': typeof ScreenRoute
+  '/send': typeof SendRoute
   '/sessions': typeof SessionsRoute
   '/settings': typeof SettingsRouteWithChildren
   '/setup': typeof SetupRoute
@@ -331,6 +344,7 @@ export interface FileRoutesByFullPath {
   '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
+  '/work': typeof WorkRoute
   '/chat/$id': typeof ChatIdRoute
   '/helpers/$id': typeof HelpersIdRoute
   '/inbox/$id': typeof InboxIdRoute
@@ -374,6 +388,7 @@ export interface FileRoutesByTo {
   '/notifications': typeof NotificationsRoute
   '/reminders': typeof RemindersRoute
   '/screen': typeof ScreenRoute
+  '/send': typeof SendRoute
   '/sessions': typeof SessionsRoute
   '/setup': typeof SetupRoute
   '/signin': typeof SigninRoute
@@ -381,6 +396,7 @@ export interface FileRoutesByTo {
   '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
+  '/work': typeof WorkRoute
   '/chat/$id': typeof ChatIdRoute
   '/helpers/$id': typeof HelpersIdRoute
   '/inbox/$id': typeof InboxIdRoute
@@ -426,6 +442,7 @@ export interface FileRoutesById {
   '/notifications': typeof NotificationsRoute
   '/reminders': typeof RemindersRoute
   '/screen': typeof ScreenRoute
+  '/send': typeof SendRoute
   '/sessions': typeof SessionsRoute
   '/settings': typeof SettingsRouteWithChildren
   '/setup': typeof SetupRoute
@@ -434,6 +451,7 @@ export interface FileRoutesById {
   '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
+  '/work': typeof WorkRoute
   '/chat/$id': typeof ChatIdRoute
   '/helpers/$id': typeof HelpersIdRoute
   '/inbox/$id': typeof InboxIdRoute
@@ -480,6 +498,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/reminders'
     | '/screen'
+    | '/send'
     | '/sessions'
     | '/settings'
     | '/setup'
@@ -488,6 +507,7 @@ export interface FileRouteTypes {
     | '/topics'
     | '/usage'
     | '/vault'
+    | '/work'
     | '/chat/$id'
     | '/helpers/$id'
     | '/inbox/$id'
@@ -531,6 +551,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/reminders'
     | '/screen'
+    | '/send'
     | '/sessions'
     | '/setup'
     | '/signin'
@@ -538,6 +559,7 @@ export interface FileRouteTypes {
     | '/topics'
     | '/usage'
     | '/vault'
+    | '/work'
     | '/chat/$id'
     | '/helpers/$id'
     | '/inbox/$id'
@@ -582,6 +604,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/reminders'
     | '/screen'
+    | '/send'
     | '/sessions'
     | '/settings'
     | '/setup'
@@ -590,6 +613,7 @@ export interface FileRouteTypes {
     | '/topics'
     | '/usage'
     | '/vault'
+    | '/work'
     | '/chat/$id'
     | '/helpers/$id'
     | '/inbox/$id'
@@ -635,6 +659,7 @@ export interface RootRouteChildren {
   NotificationsRoute: typeof NotificationsRoute
   RemindersRoute: typeof RemindersRoute
   ScreenRoute: typeof ScreenRoute
+  SendRoute: typeof SendRoute
   SessionsRoute: typeof SessionsRoute
   SettingsRoute: typeof SettingsRouteWithChildren
   SetupRoute: typeof SetupRoute
@@ -643,10 +668,18 @@ export interface RootRouteChildren {
   TopicsRoute: typeof TopicsRouteWithChildren
   UsageRoute: typeof UsageRoute
   VaultRoute: typeof VaultRouteWithChildren
+  WorkRoute: typeof WorkRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/work': {
+      id: '/work'
+      path: '/work'
+      fullPath: '/work'
+      preLoaderRoute: typeof WorkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/vault': {
       id: '/vault'
       path: '/vault'
@@ -701,6 +734,13 @@ declare module '@tanstack/react-router' {
       path: '/sessions'
       fullPath: '/sessions'
       preLoaderRoute: typeof SessionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/send': {
+      id: '/send'
+      path: '/send'
+      fullPath: '/send'
+      preLoaderRoute: typeof SendRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/screen': {
@@ -1142,6 +1182,7 @@ const rootRouteChildren: RootRouteChildren = {
   NotificationsRoute: NotificationsRoute,
   RemindersRoute: RemindersRoute,
   ScreenRoute: ScreenRoute,
+  SendRoute: SendRoute,
   SessionsRoute: SessionsRoute,
   SettingsRoute: SettingsRouteWithChildren,
   SetupRoute: SetupRoute,
@@ -1150,6 +1191,7 @@ const rootRouteChildren: RootRouteChildren = {
   TopicsRoute: TopicsRouteWithChildren,
   UsageRoute: UsageRoute,
   VaultRoute: VaultRouteWithChildren,
+  WorkRoute: WorkRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

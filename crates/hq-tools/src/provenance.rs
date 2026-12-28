@@ -18,6 +18,9 @@ use tracing::debug;
 
 use crate::harness_session::{caller_session, connector_actor, connector_label};
 
+/// Set to `true` when the owner did not start this turn (a helper wake, a watch, a routine, a
+/// follow-up, a resume after an answer). Such a turn is held to the claim rules like any agent.
+pub const NATIVE_UNPROMPTED_ARG: &str = "_hq_native_unprompted";
 /// Set by a native agent session, never by the model: the session the call belongs to.
 pub const NATIVE_SESSION_ARG: &str = "_hq_native_session";
 /// Set by a native agent session: the agent's name.
@@ -199,6 +202,7 @@ pub fn pass_on_attestation(outer: &Value, inner: &mut Value) {
                 hq_db::actors::SESSION_ARG,
                 hq_db::actors::CLIENT_ARG,
                 hq_db::actors::TRACE_ARG,
+                hq_db::actors::MCP_ARG,
             ]
             .contains(&key.as_str())
             || key == crate::harness_session::CALLER_SESSION_ARG;
@@ -238,29 +242,30 @@ pub fn leased_task(args: &Value, db: &Database) -> Option<String> {
     task_for_leases(db, &lease_ids(args))
 }
 
-/// The one task `actor` holds a live lease on, or `None` when it holds none or several. The actor
-/// is whatever the gateway proved, so the lease is the caller's own; with more than one there is
-/// no saying which a write belongs to, and nothing is guessed.
-fn leased_task_of_actor(db: &Database, actor: &str) -> Option<String> {
-    let actor = actor.to_string();
-    let tasks = db
-        .with_conn(move |conn| hq_db::tasks::live_task_ids_for_actor(conn, &actor))
-        .ok()?;
-    match tasks.as_slice() {
-        [only] => Some(only.clone()),
-        _ => None,
+/// The name whose changes a reader is spared as its own, when the name is the caller's alone. A
+/// connector's name is shared by every chat and agent signed in through it, so leaving it out would
+/// hide one agent's changes from the next.
+pub fn own_actor(args: &Value, db: &Database) -> Option<String> {
+    match connector_label(args) {
+        Some(_) => None,
+        None => resolve(args, db).actor_id,
     }
 }
 
 /// Work out who made the tool call whose arguments are `args`.
+///
+/// A write is tied to a task only through a lease that is certainly the writer's: a helper's own
+/// session or the leases a native session was handed. Never through a shared name: one connector or
+/// key can serve many runs, and the one that holds a task is not the one that wrote the note.
 pub fn resolve(args: &Value, db: &Database) -> Writer {
     // What the client said about its own run. Recorded, not trusted for authority.
     let agent_session = text_arg(args, hq_db::actors::SESSION_ARG).map(str::to_string);
+    // A claim's token ties a write to its task: nobody else has it.
+    let claimed = crate::note_claims::claimed_task(db, args);
     if let Some(label) = connector_label(args) {
-        let actor = connector_actor(label);
         return Writer {
-            task_id: leased_task_of_actor(db, &actor),
-            actor_id: Some(actor),
+            task_id: claimed,
+            actor_id: Some(connector_actor(label)),
             source_kind: SourceKind::Agent,
             session_id: agent_session,
         };
@@ -270,7 +275,9 @@ pub fn resolve(args: &Value, db: &Database) -> Writer {
     }
     if let Some(session) = text_arg(args, NATIVE_SESSION_ARG) {
         let leases = lease_ids(args);
-        let task_id = if leases.is_empty() {
+        let task_id = if claimed.is_some() {
+            claimed
+        } else if leases.is_empty() {
             None
         } else {
             db.with_conn(move |conn| native_task(conn, &leases))
@@ -288,7 +295,7 @@ pub fn resolve(args: &Value, db: &Database) -> Writer {
     // launched session: it used to be written as unknown.
     if let Some(actor) = text_arg(args, hq_db::actors::ACTOR_ARG) {
         return Writer {
-            task_id: leased_task_of_actor(db, actor),
+            task_id: claimed,
             actor_id: Some(actor.to_string()),
             source_kind: SourceKind::Agent,
             session_id: agent_session,
@@ -360,8 +367,25 @@ pub fn locked_tool_write<T, F>(
 where
     F: FnOnce() -> anyhow::Result<T>,
 {
+    locked_write(db, vault_path, rel, args, false, write)
+}
+
+/// [`locked_tool_write`], for a write that names the version it replaces by some means of its own
+/// (`names_version`), which a held task's note asks for.
+fn locked_write<T, F>(
+    db: Option<&Arc<Database>>,
+    vault_path: &Path,
+    rel: &str,
+    args: &Value,
+    names_version: bool,
+    write: F,
+) -> anyhow::Result<T>
+where
+    F: FnOnce() -> anyhow::Result<T>,
+{
     let _held = hq_vault::note_lock::lock_note(rel);
     check_if_hash(vault_path, rel, args)?;
+    let ties = crate::note_claims::before(db, rel, args, names_version)?;
     let recorder = db.map(|db| Recorder::new(db.clone(), vault_path.to_path_buf()));
     if let Some(ref rec) = recorder {
         rec.before_write(rel, args);
@@ -371,6 +395,8 @@ where
             if let Some(ref rec) = recorder {
                 rec.after_write(rel, args);
             }
+            let writer = db.and_then(|db| resolve(args, db).actor_id);
+            crate::note_claims::after(db, &ties, writer.as_deref());
             Ok(value)
         }
         Err(e) => {
@@ -386,6 +412,29 @@ where
 /// owner.
 pub(crate) const UNATTRIBUTED_AGENT: &str = "an unattributed agent";
 
+/// What a writer sends to say why, shown beside the change in `vault_changes`.
+pub const REASON_ARG: &str = "reason";
+
+/// Every note under the folder `root`, as vault paths. Symlinked folders are not followed.
+fn notes_under(vault_path: &Path, root: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_string()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(vault_path.join(&folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let rel = format!("{folder}/{}", entry.file_name().to_string_lossy());
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => folders.push(rel),
+                Ok(t) if t.is_file() && rel.ends_with(".md") => found.push(rel),
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
 /// Records writes. Best effort: a failure here is logged and never fails the write it describes.
 #[derive(Clone)]
 pub struct Recorder {
@@ -396,6 +445,11 @@ pub struct Recorder {
 impl Recorder {
     pub fn new(db: Arc<Database>, vault_path: PathBuf) -> Self {
         Self { db, vault_path }
+    }
+
+    /// The database the writes are recorded in.
+    pub(crate) fn db(&self) -> Arc<Database> {
+        self.db.clone()
     }
 
     /// A note was written by the tool call whose arguments are `args`.
@@ -411,7 +465,12 @@ impl Recorder {
                 .actor_id
                 .get_or_insert_with(|| UNATTRIBUTED_AGENT.to_string());
         }
-        self.record_traced(rel, &writer, text_arg(args, hq_db::actors::TRACE_ARG));
+        self.record_traced(
+            rel,
+            &writer,
+            text_arg(args, hq_db::actors::TRACE_ARG),
+            text_arg(args, REASON_ARG),
+        );
     }
 
     fn is_pinned(&self, rel: &str) -> bool {
@@ -421,12 +480,18 @@ impl Recorder {
 
     /// A note was written by `writer`, which the caller already knows (the web app, a command).
     pub fn record(&self, rel: &str, writer: &Writer) {
-        self.record_traced(rel, writer, None);
+        self.record_traced(rel, writer, None, None);
     }
 
     /// As [`Recorder::record`], with the trace id of the call that wrote it, so a trace names the
     /// versions it made.
-    fn record_traced(&self, rel: &str, writer: &Writer, trace_id: Option<&str>) {
+    fn record_traced(
+        &self,
+        rel: &str,
+        writer: &Writer,
+        trace_id: Option<&str>,
+        reason: Option<&str>,
+    ) {
         // Hash the file as it is now: that is the version this record describes.
         let raw = match std::fs::read_to_string(self.vault_path.join(rel)) {
             Ok(raw) => raw,
@@ -439,6 +504,20 @@ impl Recorder {
         let result = self.db.with_conn(|conn| {
             hq_db::provenance::record(conn, rel, &hash, &writer.attribution())?;
             hq_db::provenance::clear_deleted(conn, rel)?;
+            if let Err(e) = hq_db::note_changes::record(
+                conn,
+                hq_db::note_changes::Kind::Written,
+                &hq_db::note_changes::New {
+                    path: rel,
+                    actor: writer.actor_id.as_deref(),
+                    hash: Some(&hash),
+                    reason,
+                    private: hq_db::note_changes::is_private(&raw),
+                    ..Default::default()
+                },
+            ) {
+                debug!(path = rel, error = %e, "provenance: could not list the change");
+            }
             // The text of this version, for a diff. Never decides trust and never fails the write.
             if let Err(e) =
                 hq_db::note_versions::record(conn, rel, &raw, &writer.attribution(), trace_id)
@@ -540,6 +619,7 @@ impl Recorder {
         {
             tracing::warn!(from, to, error = %e, "provenance: could not carry records to the new path");
         }
+        self.list_move(from, to, &writer, args);
         // The moved note is the same text unless it linked to itself.
         if self.hash_of(to) != before.0.get(from).cloned() {
             self.record(to, &writer);
@@ -566,6 +646,10 @@ impl Recorder {
     ) {
         let writer = resolve(args, &self.db);
         let prefix = format!("{to_root}/");
+        for rel in notes_under(&self.vault_path, to_root) {
+            let from = format!("{from_root}/{}", rel.strip_prefix(&prefix).unwrap_or(&rel));
+            self.list_move(&from, &rel, &writer, args);
+        }
         for rel in rewritten {
             let old = match rel.strip_prefix(&prefix) {
                 Some(rest) => format!("{from_root}/{rest}"),
@@ -577,8 +661,48 @@ impl Recorder {
         }
     }
 
+    /// Add a move to the change list: the watcher only sees one note go and another appear.
+    fn list_move(&self, from: &str, to: &str, writer: &Writer, args: &Value) {
+        let Ok(raw) = std::fs::read_to_string(self.vault_path.join(to)) else {
+            return;
+        };
+        let hash = hq_db::search::content_hash(&raw);
+        let listed = self.db.with_conn(|conn| {
+            hq_db::note_changes::record(
+                conn,
+                hq_db::note_changes::Kind::Moved,
+                &hq_db::note_changes::New {
+                    path: to,
+                    from_path: Some(from),
+                    actor: writer.actor_id.as_deref(),
+                    hash: Some(&hash),
+                    reason: text_arg(args, REASON_ARG),
+                    private: hq_db::note_changes::is_private(&raw),
+                },
+            )
+        });
+        if let Err(e) = listed {
+            debug!(path = to, error = %e, "provenance: could not list the move");
+        }
+    }
+
     /// A note was deleted: keep who wrote it for a retention period, and its earlier text goes.
-    pub fn after_delete(&self, rel: &str) {
+    pub fn after_delete(&self, rel: &str, writer: &Writer, reason: Option<&str>) {
+        let listed = self.db.with_conn(|conn| {
+            hq_db::note_changes::record(
+                conn,
+                hq_db::note_changes::Kind::Removed,
+                &hq_db::note_changes::New {
+                    path: rel,
+                    actor: writer.actor_id.as_deref(),
+                    reason,
+                    ..Default::default()
+                },
+            )
+        });
+        if let Err(e) = listed {
+            debug!(path = rel, error = %e, "provenance: could not list the removal");
+        }
         let rel_owned = rel.to_string();
         let marked = self.db.with_conn(move |conn| {
             hq_db::note_keep::remove(conn, &rel_owned)?;
@@ -747,7 +871,11 @@ impl hq_tool_api::office::NoteWriteSeam for DbWriteSeam {
         args: &Value,
         write: &mut dyn FnMut() -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        locked_tool_write(Some(&self.db), &self.vault_path, rel, args, write)
+        // An office edit names the block it replaces by that block's `hash`, which the edit
+        // itself checks against the note.
+        let names_block = text_arg(args, "hash").is_some();
+        let db = Some(&self.db);
+        locked_write(db, &self.vault_path, rel, args, names_block, write)
     }
 
     fn created(&self, rel: &str, args: &Value) {
@@ -758,13 +886,22 @@ impl hq_tool_api::office::NoteWriteSeam for DbWriteSeam {
 /// Records a file HQ brought in from an address as imported, so neither reading it nor a later edit
 /// by anyone ever counts it as the owner's own words. Takes the vault-relative path.
 pub fn import_recorder(db: Arc<Database>, vault_path: PathBuf) -> Arc<dyn Fn(&str) + Send + Sync> {
+    import_recorder_for("web_fetch", db, vault_path)
+}
+
+/// [`import_recorder`] naming which of HQ's tools brought the file in.
+pub fn import_recorder_for(
+    tool: &'static str,
+    db: Arc<Database>,
+    vault_path: PathBuf,
+) -> Arc<dyn Fn(&str) + Send + Sync> {
     Arc::new(move |rel: &str| {
         let Ok(bytes) = std::fs::read(vault_path.join(rel)) else {
             return;
         };
         let hash = hq_db::search::content_hash(&String::from_utf8_lossy(&bytes));
         let writer = Writer {
-            actor_id: Some("web_fetch".into()),
+            actor_id: Some(tool.into()),
             source_kind: SourceKind::Imported,
             session_id: None,
             task_id: None,

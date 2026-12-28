@@ -3,6 +3,7 @@ package example.hq.spike.ui.usage
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import example.hq.spike.data.AFTER_RETURN_MS
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.pollWhileShown
 import example.hq.spike.data.HqUnavailable
@@ -31,7 +32,7 @@ class UsageViewModel(app: Application) : AndroidViewModel(app) {
     private var lastSettings: JSONObject? = null
 
     init {
-        viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
+        viewModelScope.launch { pollWhileShown(POLL_MS, onReturnAfterMs = AFTER_RETURN_MS) { if (!frozen) refresh() } }
     }
 
     fun freeze(fixed: BalanceChip?, line: UsageLine? = null, snapshot: UsageSnapshot? = null) {

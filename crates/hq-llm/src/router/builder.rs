@@ -649,6 +649,14 @@ impl LlmRouter {
         Self::from_env_for(None)
     }
 
+    /// [`from_env`](Self::from_env) for work HQ starts by itself: a ChatGPT plan the owner keeps
+    /// for their own messages is left out.
+    pub fn from_env_unattended() -> Self {
+        let kept = hq_core::config::HqConfig::load_cached()
+            .is_ok_and(|c| c.plan_kept_from_unattended(true));
+        Self::from_env_for(kept.then_some(hq_core::config::BackgroundWork::Background))
+    }
+
     /// [`from_env`](Self::from_env) for unattended work of kind `work`: when `backends.background`
     /// is set and its scope covers that kind, the cheaper backend answers first and the normal
     /// chain stays behind it. Calls somebody waits on use [`from_env`](Self::from_env).

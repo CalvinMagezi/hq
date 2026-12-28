@@ -47,6 +47,8 @@ class SecretGuardTest {
             "the spec is Topics-Design-and-Build-Spec-2026-12-04 in the vault",
             "(Settings-In-Chat-and-Devices-Build-Brief-2026-12-05)",
             "open Kitende-Fresh-Foods-Update-Q3-Report-2026, then send it",
+            "see [[HQ-Edge-Mobile-Coding-Trial-and-Rust-Kotlin-Roadmap-2026-12-16]]",
+            "Notebooks/Projects/Agent-HQ/Live-Eval-Scorecard-2026-12-27.md",
         ).forEach { assertNull(it, SecretGuard.find(it)) }
     }
 

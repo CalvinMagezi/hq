@@ -48,6 +48,7 @@ internal data class HomeHqControls(
 @Composable
 internal fun HomePages(
     snapshot: LauncherSnapshot?,
+    early: LauncherSnapshot?,
     feed: HqFeed,
     locked: Boolean,
     pager: PagerState,
@@ -67,7 +68,9 @@ internal fun HomePages(
     val reduceMotion = snapshot?.layout?.reduceMotion == true
     val tilt = homeWiggle(!minimal && arrangement.editing && visibility.showIconGrid && !reduceMotion)
     val pages = visibility.visibleHomePages(snapshot?.layout?.pageCount ?: 1, style)
-    val hqApp = snapshot?.apps?.firstOrNull { it.packageName == HQ_PACKAGE }
+    // Until the whole list is read, the dock and the HQ button are drawn from the few apps read first.
+    val docked = snapshot ?: early
+    val hqApp = docked?.apps?.firstOrNull { it.packageName == HQ_PACKAGE }
     val canEdit = if (minimal) pager.currentPage == TODAY_PAGE
         else pager.currentPage != TODAY_PAGE && visibility.showIconGrid
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -109,7 +112,7 @@ internal fun HomePages(
                         feed, locked, hq, hqApp, actions::launch, reduceMotion, minimal, openSearch, arrangement, actions.todayWidgets,
                         suggested, suggestedFits,
                     )
-                    minimal -> AlphabeticalApps(snapshot?.apps.orEmpty(), reduceMotion, actions::launch, openSearch)
+                    minimal -> AlphabeticalApps(docked?.apps.orEmpty(), reduceMotion, actions::launch, openSearch, loading = snapshot == null)
                     page >= pages -> AddHomePage(
                         actions::addPage, Modifier.homeTarget(arrangement, HomeTarget(emptyPage = page)),
                     )
@@ -120,11 +123,11 @@ internal fun HomePages(
                 PageDots(pager.currentPage, pager.pageCount)
                 HomeRow(snapshot, List(DOCK_SLOTS) { HomeCell.Dock(it) }, arrangement, tilt, actions::launch)
             } else if (dockFits && !arrangement.editing) {
-                val favourites = actions.favourites.resolve(snapshot?.byId.orEmpty())
+                val favourites = actions.favourites.resolve(docked?.byId.orEmpty())
                     .filter { it.packageName != HQ_PACKAGE }
                 if (hqApp != null || favourites.isNotEmpty()) {
                     MinimalDock(hqApp, favourites, reduceMotion, actions::launch, actions::moveFavourite)
-                } else if (snapshot == null) {
+                } else if (docked == null) {
                     // The apps are on their way: keep their place, so nothing jumps when they land.
                     Spacer(Modifier.height(Tokens.TouchTarget))
                 }
@@ -150,12 +153,13 @@ private fun HomeToday(
 ) {
     val context = LocalContext.current
     val state = feed.state
-    val held = feed.phase == HqPhase.Reconnecting
+    val now = rememberNow()
+    // Coming back after a while, the feed still calls its facts live until HQ is read again. They are drawn as held, never dropped.
+    val held = feed.phase == HqPhase.Reconnecting || state?.isStale(now) == true
     val target = if (minimal) Modifier.homeTarget(arrangement, HomeTarget(emptyPage = TODAY_PAGE.toHomePage()))
         else Modifier
-    val now = rememberNow()
     val widgetRows = if (minimal) todayWidgetRows(state, locked, now, todayWidgets, held) else null
-    var pendingApprovalId by remember { mutableStateOf<String?>(null) }
+    var sent by remember { mutableStateOf<SentAnswer?>(null) }
     var seenUpdatedAt by remember { mutableStateOf(state?.updatedAt ?: 0L) }
     var sendFailed by remember { mutableStateOf(false) }
     var noAnswer by remember { mutableStateOf(false) }
@@ -163,35 +167,38 @@ private fun HomeToday(
     LaunchedEffect(stamp) {
         if (stamp != seenUpdatedAt) {
             seenUpdatedAt = stamp
-            pendingApprovalId = null
             sendFailed = false
             noAnswer = false
         }
     }
-    LaunchedEffect(pendingApprovalId) {
-        if (pendingApprovalId == null) return@LaunchedEffect
+    // A busy HQ says something every few seconds; only what it says about this answer brings the buttons back.
+    LaunchedEffect(state) {
+        if (sent?.answered(state) == true) sent = null
+    }
+    LaunchedEffect(sent) {
+        if (sent == null) return@LaunchedEffect
         noAnswer = false
         delay(ANSWER_WAIT_MS)
-        // HQ says something new when it takes an answer. It has not, so the buttons come back.
-        pendingApprovalId = null
+        // HQ still lists it as waiting, so the buttons come back.
+        sent = null
         noAnswer = true
     }
     val failApproval = { id: String, verdict: ApprovalVerdict ->
         // A new tap is a new try: what the last one said no longer stands.
         sendFailed = false
         noAnswer = false
-        pendingApprovalId = id
+        sent = SentAnswer.to(id, state)
         if (!context.sendApprovalVerdict(id, verdict)) {
-            pendingApprovalId = null
+            sent = null
             sendFailed = true
         }
     }
     val sendAsk = { id: String, optionId: String ->
         sendFailed = false
         noAnswer = false
-        pendingApprovalId = id
+        sent = SentAnswer.to(id, state)
         if (!context.sendAskChoice(id, optionId)) {
-            pendingApprovalId = null
+            sent = null
             sendFailed = true
         }
     }
@@ -199,7 +206,7 @@ private fun HomeToday(
         {
             TodayWidgetGroup(
                 widgetRows.copy(approvalFailed = widgetRows.approvalFailed || sendFailed),
-                pendingApprovalId,
+                sent?.id,
                 noAnswer,
                 now,
                 failApproval,
@@ -249,7 +256,7 @@ private fun hqStatus(
     val state = feed.state
     if (state != null) {
         return {
-            val note = if (feed.phase == HqPhase.Reconnecting) reconnectingNote(feed.ageMinutes) else null
+            val note = if (feed.phase == HqPhase.Reconnecting && !feed.quiet) reconnectingNote(feed.ageMinutes) else null
             HqStrip(state, locked, open, note)
         }
     }
@@ -314,5 +321,20 @@ private fun homePagerFling(pager: PagerState, reduceMotion: Boolean): TargetedFl
                 onRemainingDistanceUpdated: (Float) -> Unit,
             ): Float = with(snapFling) { performFling(0f, onRemainingDistanceUpdated) }
         }
+    }
+}
+
+/** One Approve, Decline or quick choice on its way to HQ, with what HQ said about it when it was tapped. */
+internal data class SentAnswer(val id: String, private val questionId: String?, private val errorAt: Long) {
+    /** HQ no longer lists what was answered as waiting, or says the answer failed. */
+    fun answered(state: HqState?): Boolean {
+        if (state == null) return false
+        if (state.approvalErrorAt != 0L && state.approvalErrorAt != errorAt) return true
+        return state.approvalItems.none { it.id == id } && state.askItems.none { it.id == id && it.questionId == questionId }
+    }
+
+    companion object {
+        fun to(id: String, state: HqState?) =
+            SentAnswer(id, state?.askItems?.firstOrNull { it.id == id }?.questionId, state?.approvalErrorAt ?: 0L)
     }
 }

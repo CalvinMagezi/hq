@@ -19,7 +19,6 @@ import example.hq.spike.ui.shell.Words
 import example.hq.spike.ui.inbox.InboxCard
 import java.net.URL
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -111,7 +110,7 @@ class AnswerReceiver : BroadcastReceiver() {
                     // after a timeout is safe: the first answer claimed the dialog, so a second one is refused, never sent twice.
                     val choice = if (answer == "approve") "approve" else "decline"
                     val status = postStatus("/api/notifications/$itemId/answer", JSONObject().put("choice", choice), target, deadline)
-                    val at = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+                    val at = example.hq.spike.ui.shell.PhoneClock.also { it.read(context) }.time(LocalTime.now())
                     when (status) {
                         in 200..299 -> nm.notify(nid, say(context, AnswerWords.answered(w, true, answer == "approve", AnswerWords.asker(title), at), null))
                         409 -> nm.notify(nid, say(context, AnswerWords.movedOn(w), null))
@@ -142,7 +141,7 @@ class AnswerReceiver : BroadcastReceiver() {
                 // themselves only for an approval HQ judged (older HQs do not know the word).
                 val place = if (lock) "lock" else intent.getStringExtra(FROM)
                 post("/api/notifications/$itemId/action", JSONObject().put("action", answer).also { if (place != null) it.put("from", place) }, target, deadline)
-                val at = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+                val at = example.hq.spike.ui.shell.PhoneClock.also { it.read(context) }.time(LocalTime.now())
                 val helper = kind == CardKind.HelperAsks.name && session != null
                 nm.notify(nid, say(context, AnswerWords.answered(w, helper, answer == "approve", AnswerWords.asker(title), at), null))
             } catch (e: Exception) {

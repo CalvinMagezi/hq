@@ -380,7 +380,8 @@ async fn subtasks_and_dependencies() {
         got["work_started_at"].is_null(),
         "unstarted task has unknown work_started_at"
     );
-    assert_eq!(got["lifecycle_events"], json!([]));
+    assert_eq!(got["status"], "complete", "its one sub-task is done");
+    assert_eq!(got["lifecycle_events"][0]["actor"], "hq-rollup");
     assert_eq!(got["subtasks"][0]["display_id"], child_id);
 
     let top = tool("task_list")
@@ -1235,6 +1236,20 @@ impl ScopeFixture {
             .unwrap()
             .as_ref()
     }
+
+    /// The caller's claim on `id`, for a test whose subject is something other than claiming.
+    async fn lease(
+        &self,
+        id: &serde_json::Value,
+        caller: impl Fn(serde_json::Value) -> serde_json::Value,
+    ) -> serde_json::Value {
+        let claimed = self
+            .tool("task_claim")
+            .execute(caller(json!({"task_id": id, "actor": "run"})))
+            .await
+            .unwrap();
+        claimed["lease"].clone()
+    }
 }
 
 /// A task Claude files through the connector keeps its tags and assignees as the task's own
@@ -1261,9 +1276,10 @@ async fn a_connector_task_keeps_its_tags_and_assignees() {
     assert_eq!(made["created_by"], "mcp:connector/Claude on the web");
     let id = made["id"].as_str().unwrap().to_string();
 
+    let lease = fx.lease(&json!(id), connector).await;
     fx.tool("task_update")
         .execute(connector(json!({
-            "id": id, "status": "in_progress", "tags": ["relay", "claude-code"]
+            "id": id, "status": "in_progress", "tags": ["relay", "claude-code"], "lease": lease
         })))
         .await
         .unwrap();
@@ -1351,9 +1367,141 @@ async fn a_live_lease_locks_the_task_against_another_outside_agent() {
     assert_eq!(owner["title"], "owner edit");
 }
 
+/// Every run on one connection writes under one name, so the name proves nothing: only the run
+/// that holds the task's lease changes it.
+#[tokio::test]
+async fn a_second_run_on_the_same_connection_cannot_change_a_held_task() {
+    let fx = ScopeFixture::new();
+    let connection = |mut args: serde_json::Value| {
+        args[crate::harness_session::CONNECTOR_ARG] = json!("Test app");
+        args
+    };
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "paint the fence"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let claim =
+        |session: &str| connection(json!({"task_id": id, "actor": "run", "session_ref": session}));
+    let first = fx.tool("task_claim").execute(claim("run-1")).await.unwrap();
+
+    assert!(first["warnings"].is_null(), "{first}");
+    // The holder's own reference gets the claim back at once.
+    let again = fx.tool("task_claim").execute(claim("run-1")).await.unwrap();
+    let token = again["lease"].as_str().unwrap().to_string();
+    let second = fx.tool("task_claim").execute(claim("run-2")).await;
+    assert!(second.is_err(), "one run holds it");
+
+    let refused = fx
+        .tool("task_update")
+        .execute(connection(json!({"id": id, "title": "mine now"})))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("pass its `lease`"), "{refused}");
+
+    fx.tool("task_update")
+        .execute(connection(
+            json!({"id": id, "title": "holder edit", "lease": token}),
+        ))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_claim_can_ask_for_quiet_time_on_claim_and_on_heartbeat() {
+    let fx = ScopeFixture::new();
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "sand the gate"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+
+    let claimed = fx
+        .tool("task_claim")
+        .execute(json!({"task_id": id, "actor": "run", "quiet_minutes": 180}))
+        .await
+        .unwrap();
+    assert_eq!(claimed["ttl_secs"], 180 * 60, "{claimed}");
+    assert!(claimed["quiet_until"].is_string(), "{claimed}");
+
+    let beat = fx
+        .tool("task_heartbeat")
+        .execute(json!({"lease": claimed["lease"], "quiet_minutes": 9999}))
+        .await
+        .unwrap();
+    assert_eq!(beat["ttl_secs"], 240 * 60, "{beat}");
+}
+
+#[tokio::test]
+async fn an_agent_takes_work_assigned_to_either_of_its_names_and_is_told_to_claim() {
+    let fx = ScopeFixture::new();
+    let connection = |mut args: serde_json::Value| {
+        args[crate::harness_session::CONNECTOR_ARG] = json!("Test app");
+        args[hq_db::actors::ACTOR_ARG] = json!("mcp:connector/Test app");
+        args
+    };
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "oil the hinge", "assignees": ["Test app"]}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+
+    let seen = fx
+        .tool("task_get")
+        .execute(connection(json!({"id": id})))
+        .await
+        .unwrap();
+    assert_eq!(
+        seen["claim_first"],
+        "Nobody holds this. Claim before you work."
+    );
+
+    let next = fx
+        .tool("task_next")
+        .execute(connection(json!({"actor": "run"})))
+        .await
+        .unwrap();
+    assert_eq!(next["task"]["id"], json!(id), "{next}");
+
+    let held = fx
+        .tool("task_get")
+        .execute(connection(json!({"id": id})))
+        .await
+        .unwrap();
+    assert!(held["claim_first"].is_null(), "{held}");
+}
+
 /// A key HQ can name is the author of what it writes, whatever name it types: create, claim and
 /// comment all record the proved actor. A call with no proved actor (HQ's own chat) still writes
 /// under the name it gave.
+#[tokio::test]
+async fn a_connection_takes_the_task_another_one_gave_it_by_name() {
+    let fx = ScopeFixture::new();
+    let from = |label: &str, grant: &str, mut args: serde_json::Value| {
+        args["_hq_connector"] = json!(label);
+        args[hq_db::actors::ACTOR_ARG] = json!(hq_db::actors::grant(grant));
+        args
+    };
+    fx.tool("task_create")
+        .execute(from(
+            "Writer",
+            "gr-1",
+            json!({"title": "send the draft", "assignees": ["Sender"]}),
+        ))
+        .await
+        .unwrap();
+    let next = fx
+        .tool("task_next")
+        .execute(from("Sender", "gr-2", json!({"actor": "Sender"})))
+        .await
+        .unwrap();
+    assert_eq!(next["task"]["title"], "send the draft", "{next}");
+}
+
 #[tokio::test]
 async fn a_proved_actor_replaces_a_typed_name_on_task_writes() {
     let fx = ScopeFixture::new();
@@ -1802,10 +1950,11 @@ async fn the_tasks_scope_cannot_retag_through_an_update() {
         .unwrap();
     let id = made["id"].as_str().unwrap().to_string();
 
+    let lease = fx.lease(&json!(id), tasks_scope).await;
     let updated = fx
         .tool("task_update")
         .execute(tasks_scope(
-            json!({"id": id, "status": "in_progress", "tags": ["claude-code"]}),
+            json!({"id": id, "status": "in_progress", "tags": ["claude-code"], "lease": lease}),
         ))
         .await
         .unwrap();
@@ -2050,9 +2199,10 @@ async fn the_tasks_scope_comments_as_itself() {
         .unwrap();
     assert_eq!(comment["author"], "mcp:tasks");
 
+    let lease = fx.lease(&blocker["id"], tasks_scope).await;
     fx.tool("task_update")
         .execute(tasks_scope(
-            json!({"id": blocker["id"], "status": "complete"}),
+            json!({"id": blocker["id"], "status": "complete", "lease": lease}),
         ))
         .await
         .unwrap();
@@ -2090,10 +2240,11 @@ async fn the_tasks_scope_edits_text_only_on_tasks_it_filed_and_bounds_what_it_wr
         .unwrap();
     assert_eq!(unchanged["title"], "owner task");
     assert_eq!(unchanged["description"], "owner words");
+    let lease = fx.lease(&json!(id), tasks_scope).await;
     let moved = fx
         .tool("task_update")
         .execute(tasks_scope(
-            json!({"id": id, "status": "in_progress", "priority": "high"}),
+            json!({"id": id, "status": "in_progress", "priority": "high", "lease": lease}),
         ))
         .await
         .unwrap();
@@ -2151,9 +2302,10 @@ async fn the_tasks_scope_emits_no_review_item_and_cannot_force_an_index_rebuild(
             .unwrap()
             .len()
     };
+    let lease = fx.lease(&made["id"], tasks_scope).await;
     fx.tool("task_update")
         .execute(tasks_scope(
-            json!({"id": made["id"], "status": "ready_for_review"}),
+            json!({"id": made["id"], "status": "ready_for_review", "lease": lease}),
         ))
         .await
         .unwrap();
@@ -2449,31 +2601,64 @@ async fn a_wrong_lease_is_an_error_not_an_anonymous_write() {
 }
 
 #[test]
-fn the_lease_policy_costs_nothing_unless_a_task_is_being_started_without_one() {
+fn the_lease_policy_costs_nothing_unless_a_claim_is_missing() {
     use hq_core::config::LeaseMode::*;
-    let check =
-        |mode, starting, holds| super::tools_lease::lease_policy(mode, starting, holds, "FR-001");
-    assert!(check(Off, true, false).unwrap().is_none());
-    assert!(
-        check(Warn, true, true).unwrap().is_none(),
-        "a holder is never warned"
+    let check = |mode, needs| {
+        super::tools_lease::lease_policy(mode, needs, || Ok("claim FR-001".to_string()))
+    };
+    assert!(check(Off, true).unwrap().is_none());
+    assert!(check(Warn, false).unwrap().is_none());
+    assert!(check(Enforce, false).unwrap().is_none());
+    assert_eq!(check(Warn, true).unwrap().as_deref(), Some("claim FR-001"));
+    assert_eq!(
+        check(Enforce, true).unwrap_err().to_string(),
+        "claim FR-001"
     );
+}
+
+#[tokio::test]
+async fn an_mcp_agent_handing_over_untimed_work_is_asked_how_long_it_took() {
+    let tools = tools_with(hq_core::config::LeaseMode::Warn);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Done elsewhere" }))
+        .await
+        .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    let agent = |mut args: serde_json::Value| {
+        args[hq_db::actors::ACTOR_ARG] = json!("env:full");
+        args
+    };
+    let handed = call_tool(
+        &tools,
+        "task_update",
+        agent(json!({ "id": id, "status": "ready_for_review" })),
+    )
+    .await
+    .unwrap();
     assert!(
-        check(Warn, false, false).unwrap().is_none(),
-        "only starting a task is checked"
+        handed["warnings"].to_string().contains("worked_minutes"),
+        "{handed}"
     );
-    assert!(
-        check(Warn, true, false)
-            .unwrap()
-            .unwrap()
-            .contains("task_claim")
-    );
-    let refusal = check(Enforce, true, false).unwrap_err().to_string();
-    assert!(
-        refusal.contains("task_claim") && refusal.contains("FR-001"),
-        "{refusal}"
-    );
-    assert!(check(Enforce, true, true).unwrap().is_none());
+    let told = call_tool(
+        &tools,
+        "task_update",
+        agent(json!({ "id": id, "worked_minutes": 25 })),
+    )
+    .await
+    .unwrap();
+    assert!(told.get("warnings").is_none(), "{told}");
+    let got = call_tool(&tools, "task_get", json!({ "id": id }))
+        .await
+        .unwrap();
+    let reported = got["time"]["reported_seconds"].as_i64().unwrap();
+    assert!((reported - 25 * 60).abs() <= 5, "{got}");
+    assert_eq!(got["time"]["leased_seconds"], 0);
+    let too_long = call_tool(
+        &tools,
+        "task_update",
+        agent(json!({ "id": id, "worked_minutes": 5000 })),
+    )
+    .await;
+    assert!(too_long.unwrap_err().to_string().contains("worked_minutes"));
 }
 
 #[tokio::test]
@@ -2488,7 +2673,7 @@ async fn the_configured_mode_governs_starting_a_task_over_mcp() {
         let started = call_tool(
             &tools,
             "task_update",
-            json!({ "id": id, "status": "in_progress" }),
+            json!({ "id": id, "status": "in_progress", "_hq_mcp": true }),
         )
         .await;
         match (expect, started) {
@@ -2517,20 +2702,237 @@ async fn the_configured_mode_governs_starting_a_task_over_mcp() {
                 call_tool(
                     &tools,
                     "task_update",
-                    json!({ "id": id, "status": "in_progress", "lease": lease })
+                    json!({ "id": id, "status": "in_progress", "lease": lease, "_hq_mcp": true })
                 )
                 .await
                 .is_ok()
             );
         }
-        let blocked = call_tool(
+    }
+}
+
+/// Every change of status needs the claim, not only the start. Comments, links and filing do not.
+#[tokio::test]
+async fn with_no_claim_every_status_change_is_refused_and_one_call_fixes_it() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let file = |title: &'static str| call_tool(&tools, "task_create", json!({ "title": title }));
+    let id = file("Held to it").await.unwrap()["display_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let spare = file("Free one").await.unwrap()["display_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for status in ["in_progress", "blocked", "ready_for_review", "complete"] {
+        let refused = call_tool(
             &tools,
             "task_update",
-            json!({ "id": id, "status": "blocked", "blocked_reason": "waiting" }),
+            json!({ "id": id, "status": status, "blocked_reason": "x", "_hq_mcp": true }),
         )
-        .await;
-        assert!(blocked.is_ok(), "{mode:?}: only starting needs a lease");
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("task_claim"), "{status}: {refused}");
+        assert!(refused.contains(&spare), "names what is free: {refused}");
     }
+    for (tool, args) in [
+        (
+            "task_comment_add",
+            json!({ "task_id": id, "body": "seen", "author": "agent-b", "_hq_mcp": true }),
+        ),
+        (
+            "task_update",
+            json!({ "id": id, "priority": "low", "_hq_mcp": true }),
+        ),
+    ] {
+        call_tool(&tools, tool, args).await.unwrap();
+    }
+
+    let claim = call_tool(
+        &tools,
+        "task_claim",
+        json!({ "task_id": id, "actor": "agent-a" }),
+    )
+    .await
+    .unwrap();
+    let held = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "status": "blocked", "blocked_reason": "x", "actor": "agent-b", "_hq_mcp": true }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(held.contains("is held by agent-a"), "{held}");
+    call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "status": "ready_for_review", "lease": claim["lease"], "_hq_mcp": true }),
+    )
+    .await
+    .unwrap();
+}
+
+/// Finished work can be reopened without a claim, which it could not take while finished.
+#[tokio::test]
+async fn reopening_finished_work_needs_no_claim() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Done before" }))
+        .await
+        .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    // The owner finishes it, with no marker of an agent.
+    call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "status": "complete" }),
+    )
+    .await
+    .unwrap();
+    let reopened = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "status": "to_do", "_hq_mcp": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reopened["status"], "to_do");
+}
+
+/// A small job done unclaimed: one call claims it, hands it over and says it was done that way.
+#[tokio::test]
+async fn a_free_small_job_is_claimed_and_handed_over_in_one_release() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Small job" }))
+        .await
+        .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    let release = |args: serde_json::Value| call_tool(&tools, "task_release", args);
+
+    let early = release(json!({ "task_id": id, "status": "to_do", "actor": "agent-a" }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(early.contains("task_claim"), "{early}");
+
+    let done = release(json!({
+        "task_id": id,
+        "status": "ready_for_review",
+        "actor": "agent-a",
+        "summary": "Fixed the typo",
+        "worked_minutes": 5,
+        "_hq_mcp": true,
+    }))
+    .await
+    .unwrap();
+    assert_eq!(done["claimed_after_the_work"], true);
+    assert_eq!(done["task"]["status"], "ready_for_review");
+    let got = call_tool(&tools, "task_get", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert!(got["held_by"].is_null(), "{got}");
+    assert_eq!(got["time"]["reported_seconds"], 300, "{got}");
+    let thread = call_tool(&tools, "task_comment_list", json!({ "task_id": id }))
+        .await
+        .unwrap()
+        .to_string();
+    assert!(thread.contains("Claimed after the work."), "{thread}");
+
+    let busy = call_tool(&tools, "task_create", json!({ "title": "Busy job" }))
+        .await
+        .unwrap();
+    let busy = busy["display_id"].as_str().unwrap().to_string();
+    call_tool(
+        &tools,
+        "task_claim",
+        json!({ "task_id": busy, "actor": "agent-a" }),
+    )
+    .await
+    .unwrap();
+    let refused = release(json!({ "task_id": busy, "status": "complete", "actor": "agent-b" }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("is held by agent-a"), "{refused}");
+}
+
+/// Who must claim: every connection, key, helper and turn the owner did not start. Never the
+/// owner, whose web board and CLI send no marker at all.
+#[test]
+fn everyone_but_the_owner_has_to_claim() {
+    use crate::harness_session::{CALLER_SESSION_ARG, CONNECTOR_ARG, TASKS_SCOPE_ARG};
+    use hq_db::actors::{ACTOR_ARG, MCP_ARG};
+    let must = |args: serde_json::Value| super::tools_lease::must_claim(&args);
+
+    for agent in [
+        json!({ MCP_ARG: true, ACTOR_ARG: "env:full" }),
+        json!({ MCP_ARG: true, ACTOR_ARG: "env:notes" }),
+        json!({ MCP_ARG: true, ACTOR_ARG: "pr_codex" }),
+        json!({ MCP_ARG: true, ACTOR_ARG: "grant:g1", CONNECTOR_ARG: "Claude" }),
+        json!({ MCP_ARG: true, TASKS_SCOPE_ARG: true }),
+        // A stdio server proves no actor.
+        json!({ MCP_ARG: true }),
+        json!({ CALLER_SESSION_ARG: "hs-1" }),
+        json!({ "_hq_native_session": "s-1", "_hq_native_unprompted": true }),
+    ] {
+        assert!(must(agent.clone()), "{agent}");
+    }
+    for owner in [
+        json!({}),
+        json!({ "_hq_native_session": "s-1" }),
+        json!({ MCP_ARG: true, ACTOR_ARG: "owner@0123456789ab" }),
+    ] {
+        assert!(!must(owner.clone()), "{owner}");
+    }
+}
+
+#[tokio::test]
+async fn the_owner_is_never_held_to_a_claim_and_hq_on_its_own_is() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let file = |title: &str| call_tool(&tools, "task_create", json!({ "title": title }));
+    let typed = file("Owner types it").await.unwrap();
+    call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": typed["display_id"], "status": "in_progress", "_hq_native_session": "s-1" }),
+    )
+    .await
+    .expect("a turn the owner typed needs no claim");
+
+    let woken = file("HQ starts it by itself").await.unwrap();
+    let args = json!({
+        "updates": [{ "id": woken["display_id"], "status": "in_progress" }],
+        "_hq_native_session": "s-1",
+        "_hq_native_unprompted": true,
+    });
+    let out = call_tool(&tools, "task_update_many", args).await.unwrap();
+    assert_eq!(out["failed"], 1, "{out}");
+    assert!(out.to_string().contains("task_claim"), "{out}");
+}
+
+#[tokio::test]
+async fn a_bulk_item_cannot_pose_as_the_owner() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Bulk" }))
+        .await
+        .unwrap();
+    let out = call_tool(
+        &tools,
+        "task_update_many",
+        json!({
+            "updates": [{
+                "id": task["display_id"],
+                "status": "in_progress",
+                "_hq_actor": "owner@0123456789ab",
+            }],
+            "_hq_mcp": true,
+            "_hq_actor": "env:full",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["failed"], 1, "{out}");
 }
 
 #[tokio::test]
@@ -4461,7 +4863,7 @@ async fn claiming_a_task_assigned_to_someone_else_goes_through_with_a_warning() 
     let claim = call_tool(
         &tools,
         "task_claim",
-        json!({ "task_id": mine["display_id"], "actor": "bob" }),
+        json!({ "task_id": mine["display_id"], "actor": "bob", "session_ref": "run-1" }),
     )
     .await
     .unwrap();
@@ -5523,6 +5925,28 @@ async fn task_update_refuses_a_stale_version_and_changes_single_tags() {
     .unwrap_err()
     .to_string();
     assert!(bad.contains("if_version"), "{bad}");
+}
+
+#[tokio::test]
+async fn the_version_an_update_returns_holds_after_the_task_is_marked() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Read a page" }))
+        .await
+        .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    let update = |title: &str, version: i64| {
+        let mut args = json!({ "id": id, "title": title, "if_version": version });
+        args[crate::tasks::TAINTED_SESSION_ARG] = json!(true);
+        args
+    };
+    let mut version = task["version"].as_i64().expect("a task shows its version");
+    // The first edit marks the task, the second finds it marked: both hand back a usable version.
+    for title in ["First", "Second", "Third"] {
+        let out = call_tool(&tools, "task_update", update(title, version))
+            .await
+            .unwrap();
+        version = out["version"].as_i64().unwrap();
+    }
 }
 
 #[tokio::test]

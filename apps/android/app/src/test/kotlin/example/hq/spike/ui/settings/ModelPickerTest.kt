@@ -47,6 +47,13 @@ class ModelPickerTest {
         assertNull(beta.context)
     }
 
+    @Test fun aRefusedPickSaysWhy() {
+        val w = testWords()
+        assertEquals("HQ could not switch to Beta 2. Nothing changed. HQ said: no seat", ModelWords.failure(w, false, "Beta 2", 400, "no seat"))
+        assertEquals("HQ could not switch to Beta 2. Nothing changed.", ModelWords.failure(w, false, "Beta 2", 500, "no seat"))
+        assertEquals("HQ could not switch to Beta 2. Nothing changed.", ModelWords.failure(w, false, "Beta 2", 400, null))
+    }
+
     @Test fun theOneMillionVariantsCarryTheirFlag() {
         val list = ModelList.parse(answer)
         assertFalse(list.models[0].million)
@@ -66,6 +73,23 @@ class ModelPickerTest {
         assertEquals("Alpha 1 (1M)", list.nameOf("alpha-1-1m"))
         assertEquals("other-model", list.nameOf("other"))
         assertEquals("unknown", list.nameOf("unknown"))
+    }
+
+    /** A plan model and a Copilot model can share a name: they stay two rows, each naming its service. */
+    @Test fun thePlanListsItsOwnModelsAndStandsInForItsChainRow() {
+        val list = ModelList.parse(JSONObject("""{"active_model":"gamma-3","copilot":[{"id":"gamma-3","name":"Gamma 3","active":false}],
+            "chatgpt":[{"id":"gamma-3","name":"Gamma 3","active":true},{"id":"gamma-4","name":"Gamma 4","active":false}],
+            "chain":[{"backend":"chatgpt","model":"gamma-3","host":null,"active":true,"service":"ChatGPT","plan":true},{"backend":"other","model":"other-model","host":"api.example.com","active":false,"service":null,"plan":false}]}"""))
+        assertEquals(listOf("chatgpt:gamma-3", "chatgpt:gamma-4"), list.plan.map { it.pickId })
+        assertEquals(listOf(true, false), list.plan.map { it.active })
+        assertEquals(listOf("other"), list.mainOthers.map { it.backend })
+        assertEquals("Gamma 4", list.nameOf("chatgpt:gamma-4"))
+        assertEquals("gamma-3 · ChatGPT", ModelWords.detail(list.others[0]))
+    }
+
+    @Test fun withNoPlanModelsTheChainRowForItStays() {
+        val list = ModelList.parse(JSONObject("""{"copilot":[],"chain":[{"backend":"chatgpt","model":"gamma-3","active":true,"service":"ChatGPT","plan":true}]}"""))
+        assertEquals(listOf("chatgpt"), list.mainOthers.map { it.backend })
     }
 
     @Test fun anAnswerWithNothingInItIsEmptyNotACrash() {

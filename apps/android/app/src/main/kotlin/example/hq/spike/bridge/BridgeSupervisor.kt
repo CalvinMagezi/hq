@@ -182,6 +182,7 @@ object BridgeSupervisor {
 
     fun allowFacts(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.factsAllow(id, allow))
     fun allowApps(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.appsAllow(id, allow))
+    fun allowHotspot(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.hotspotAllow(id, allow))
 
     /**
      * On the phone that shows another's HQ: remember [id] as the phone to show and ask it for its sign-in. The bridge is turned on
@@ -382,6 +383,7 @@ object BridgeSupervisor {
         // Only the bridge offers the facts, so only the bridge starts again (HQ keeps running).
         if (event is BridgeEvent.FactsAllowed && event.restart) restartBridge()
         if (event is BridgeEvent.AppsAllowed && event.restart) restartBridge()
+        if (event is BridgeEvent.HotspotAllowed && event.restart) restartBridge()
         // The bridge reads which relays to stay on when it starts.
         if (event is BridgeEvent.EdgeAdded) restartBridge()
         // Only the bridge serves the website.

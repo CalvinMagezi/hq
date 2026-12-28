@@ -18,7 +18,9 @@ use crate::standing_allow::{ALLOW_FOLDER_ACTION, ALLOW_PATTERN_ACTION, ALLOW_RUL
 #[cfg(test)]
 use hq_db::notification_chat::web_chat_of;
 
+mod request;
 mod rows;
+pub(crate) mod sections;
 #[cfg(test)]
 pub(crate) use rows::scan_value_items;
 pub(crate) use rows::scan_value_rows;
@@ -62,6 +64,12 @@ pub(crate) struct NotificationMetadata {
     /// For an owner approval: the call verbatim, and whether it loses something (N17).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) approval: Option<serde_json::Value>,
+    /// The same request laid out to be read: who asks, and an email as an email.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) request: Option<hq_tools::request_view::View>,
+    /// What became of a connection's request once answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) outcome: Option<String>,
     /// For a new sign-in: the device, so "Sign it out" signs out exactly that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sign_in: Option<serde_json::Value>,
@@ -285,6 +293,9 @@ pub(crate) struct NotificationItem {
     pub(crate) reach: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) waiting: Option<crate::waiting::Waiting>,
+    /// Which part of the Inbox shows it (see [`sections`]); absent when none does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) section: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -300,6 +311,8 @@ pub(crate) struct NotificationsResponse {
     /// Waiting requests from helpers that their own parent, chat or policy answers. They are
     /// listed, never counted as Needs you.
     pub(crate) needs_you_helpers: usize,
+    /// Results not yet seen: the lines under "While you were away".
+    pub(crate) away_count: usize,
     /// Items the tidy moved out of Needs you that can still be restored.
     pub(crate) expired_count: usize,
     /// While the owner is walking away: how many questions wait for the end. They are in no list and
@@ -333,6 +346,10 @@ pub(crate) struct NotificationActionRequest {
     /// `lock_guard` lets a locked phone allow. Absent for every other answer.
     #[serde(default)]
     pub(crate) from: Option<String>,
+    /// With `reject`: what the owner tells whoever asked. A connected app that raised the request
+    /// reads it (`hq_db::connector_requests`).
+    #[serde(default)]
+    pub(crate) note: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -547,6 +564,15 @@ fn notification_from_row(
                 .or_else(|| crate::notice_words::notice_for(approval.as_ref(), dialog.as_ref()))
         })
         .flatten();
+    let held: Option<String> = row.get(33)?;
+    let request = request::of(held.as_deref(), &description, approval.as_ref());
+    let outcome = request::outcome(
+        held.as_deref(),
+        &state_str,
+        row.get::<_, Option<String>>(34)?.as_deref(),
+        row.get::<_, Option<String>>(35)?.as_deref(),
+        row.get::<_, Option<String>>(36)?.as_deref(),
+    );
     let mut item = NotificationItem {
         id: format!("val_{id}"),
         kind,
@@ -566,6 +592,8 @@ fn notification_from_row(
                 .filter(|l| crate::web_push::is_app_path(l)),
             dialog,
             approval,
+            request,
+            outcome,
             sign_in,
             ask: ask.map(|a| a.card),
         },
@@ -594,6 +622,7 @@ fn notification_from_row(
         notice_words,
         reach: None,
         waiting: None,
+        section: None,
     };
     item.reach = crate::approval_reach::reach_json(&item, Utc::now());
     item.waiting = crate::waiting::of(&item, row.get(29)?, Utc::now());
@@ -627,6 +656,7 @@ pub(crate) fn aggregate_notifications(
     for n in &mut all {
         let source = &n.metadata.extra["source_task"];
         n.silenced = quiet.covers(source) || waits_for_the_day(source);
+        n.section = sections::of(n);
     }
 
     let pending = || all.iter().filter(|n| n.state == NotificationState::Pending);
@@ -634,9 +664,10 @@ pub(crate) fn aggregate_notifications(
         pending()
             .filter(|n| n.kind == NotificationKind::ActionNeeded && !n.silenced && needs_a_human(n))
     };
-    // The badge: a silenced topic waits in the list without counting, and so does a helper's
-    // request that its own session answers.
-    let pending_approvals_count = waiting_decisions().filter(|n| !fleet_handled(n)).count();
+    // The badge counts Needs you and nothing else.
+    let in_section = |s: &str| all.iter().filter(|n| n.section == Some(s)).count();
+    let pending_approvals_count = in_section(sections::NEEDS_YOU);
+    let away_count = in_section(sections::AWAY);
     let unread_updates_count = pending()
         .filter(|n| n.kind == NotificationKind::ValueItem && !n.read && !n.silenced)
         .count();
@@ -655,6 +686,7 @@ pub(crate) fn aggregate_notifications(
         unread_updates_count,
         needs_you_owner_only,
         needs_you_helpers,
+        away_count,
         expired_count,
         set_aside,
     })
@@ -663,13 +695,7 @@ pub(crate) fn aggregate_notifications(
 /// Cuts the newest-first list to `limit`, but never drops a request the owner has to answer: a
 /// crowd of newer updates and helper traffic must not push it off the list while it still counts.
 fn keep_requests_in_cut(all: &mut Vec<NotificationItem>, limit: usize) {
-    let counts = |n: &NotificationItem| {
-        n.state == NotificationState::Pending
-            && n.kind == NotificationKind::ActionNeeded
-            && !n.silenced
-            && needs_a_human(n)
-            && !fleet_handled(n)
-    };
+    let counts = |n: &NotificationItem| n.section == Some(sections::NEEDS_YOU);
     let mut room = limit.saturating_sub(all.iter().filter(|n| counts(n)).count());
     all.retain(|n| {
         if counts(n) {
@@ -1058,6 +1084,17 @@ pub(crate) async fn notification_action_handler(
     // An item that points at a brief handles the brief too, so the card and the inbox agree.
     crate::briefs_api::before_answer(&state, val_id, &body.action).await;
     use hq_db::value_items::Answered;
+    // Before the answer, so a caller waiting on it never reads the no without its words.
+    if engagement != ENGAGEMENT_APPROVED
+        && let Some(note) = body.note.as_deref()
+        && let Err(e) = hq_db::connector_requests::set_owner_note(&state.db, val_id, note)
+    {
+        warn!(id = %id, error = %e, "keeping the note with a no failed");
+        return ApiError::internal(format!(
+            "Your no was not recorded, because your note could not be saved: {e}. Try again."
+        ))
+        .into_response();
+    }
     let answer = record_action(&state.db, val_id, engagement);
     // A repeat of an answer already given must not count as another approval.
     let first_answer = matches!(answer, Ok(Answered::Recorded));
@@ -1255,6 +1292,7 @@ pub(crate) fn announce_inbox(state: &WsState) {
                 "unread_count": res.unread_count,
                 "pending_approvals_count": res.pending_approvals_count,
                 "unread_updates_count": res.unread_updates_count,
+                "away_count": res.away_count,
             })
             .to_string(),
         );

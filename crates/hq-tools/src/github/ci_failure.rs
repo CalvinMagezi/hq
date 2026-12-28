@@ -50,7 +50,9 @@ const SETUP_GROUPS: [&str; 14] = [
     "Cleaning up orphan processes",
 ];
 
-static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap());
+/// Colour and cursor codes, with the character set switches some tools send after a reset.
+static ANSI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Z0-9]|[\x0e\x0f]").unwrap());
 static STAMP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\u{feff}?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?").unwrap()
 });
@@ -104,23 +106,8 @@ fn is_setup_group(title: &str) -> bool {
 /// all the log's end is kept, minus the runner's setup and cleanup groups.
 pub(crate) fn failing_tail(log: &str, max_lines: usize) -> (Vec<String>, bool) {
     let lines: Vec<String> = log.lines().map(clean_line).collect();
-    let is_error = |l: &String| l.starts_with("##[error]");
-    let kept = match lines.iter().position(is_error) {
-        Some(first) => {
-            let start = lines[..first]
-                .iter()
-                .rposition(|l| group_title(l).is_some())
-                .unwrap_or(0);
-            let end = lines[first..]
-                .iter()
-                .position(|l| group_title(l).is_some())
-                .map_or(lines.len(), |p| first + p);
-            let last_error = lines[first..end]
-                .iter()
-                .rposition(is_error)
-                .map(|p| first + p);
-            lines[start..=last_error.unwrap_or(first)].to_vec()
-        }
+    let kept = match failing_section(&lines) {
+        Some(section) => lines[section].to_vec(),
         None => without_setup(&lines),
     };
     let kept: Vec<String> = kept
@@ -130,6 +117,50 @@ pub(crate) fn failing_tail(log: &str, max_lines: usize) -> (Vec<String>, bool) {
     let truncated = kept.len() > max_lines;
     let from = kept.len().saturating_sub(max_lines);
     (kept[from..].to_vec(), truncated)
+}
+
+/// The failing step's lines, from its opening group to its last `##[error]`.
+fn failing_section(lines: &[String]) -> Option<std::ops::RangeInclusive<usize>> {
+    let is_error = |l: &String| l.starts_with("##[error]");
+    let first = lines.iter().position(is_error)?;
+    let start = lines[..first]
+        .iter()
+        .rposition(|l| group_title(l).is_some())
+        .unwrap_or(0);
+    let end = lines[first..]
+        .iter()
+        .position(|l| group_title(l).is_some())
+        .map_or(lines.len(), |p| first + p);
+    let last_error = lines[first..end]
+        .iter()
+        .rposition(is_error)
+        .map(|p| first + p);
+    Some(start..=last_error.unwrap_or(first))
+}
+
+/// What a step's name or command says when it checks formatting.
+static FORMAT_STEP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bfmt\b|format|gofmt|prettier").unwrap());
+
+/// The failing section of a formatter check's log with every line kept whole, since a diff cut
+/// or trimmed no longer applies. `None` when the failed step is not a formatter check.
+pub(crate) fn format_section(log: &str, failed_step: Option<&str>) -> Option<String> {
+    let lines: Vec<String> = log
+        .lines()
+        .map(|raw| {
+            let no_stamp = STAMP.replace(raw.trim_end_matches('\r'), "");
+            ANSI.replace_all(&no_stamp, "").into_owned()
+        })
+        .collect();
+    let section = &lines[failing_section(&lines)?];
+    // The step's command is its group: the title and the lines down to the end of the group.
+    let command = section
+        .iter()
+        .take_while(|l| l.as_str() != "##[endgroup]")
+        .filter(|l| !l.trim_start().starts_with("env:"));
+    let is_check = failed_step.is_some_and(|s| FORMAT_STEP.is_match(s))
+        || command.into_iter().any(|l| FORMAT_STEP.is_match(l));
+    is_check.then(|| section.join("\n"))
 }
 
 /// Every line outside the runner's setup and cleanup groups.
@@ -350,6 +381,33 @@ pub(crate) async fn ci_failure_tail(args: &Value) -> Result<Value> {
         reply[FROM_FORK] = json!(true);
     }
     Ok(reply)
+}
+
+/// What the failed formatter checks of `git_ref` printed, whole. Empty when none failed, and
+/// for a run from a fork, whose output is someone else's.
+pub(crate) async fn format_report(repo_name: &str, git_ref: &str) -> Result<String> {
+    let args = json!({ "repo": repo_name, "ref": git_ref });
+    let repo = repo(&args)?;
+    let failed = runs_to_read(&repo, &args).await?;
+    let mut out = String::new();
+    if failed.from_fork {
+        return Ok(out);
+    }
+    for run in failed.ids {
+        let listing = read_json(&format!(
+            "repos/{repo}/actions/runs/{run}/jobs?per_page={MAX_LIMIT}"
+        ))
+        .await?;
+        for (id, tail) in failed_job_entries(&listing).into_iter().take(MAX_JOBS) {
+            let Some(id) = id else { continue };
+            let log = read_big(&format!("repos/{repo}/actions/jobs/{id}/logs")).await?;
+            if let Some(section) = format_section(&log, tail.failed_step.as_deref()) {
+                out.push_str(&section);
+                out.push('\n');
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The failure tail of a pull request's CI, for the reactive `pr_watch` wake.

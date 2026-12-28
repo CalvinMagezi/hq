@@ -17,8 +17,8 @@ use crate::write::MAX_FINDINGS;
 const SHOWN: usize = 4;
 /// The longest side of a picture a model looks at.
 pub(crate) const MODEL_SIDE: u32 = 1568;
-/// The longest side of a page picture in the apps.
-const PAGE_SIDE: u32 = 2000;
+/// The longest side of a picture a person keeps or zooms into: exports and the apps' pages.
+pub(crate) const SHARP_SIDE: u32 = 3000;
 /// Most lines of the element list.
 const MAX_OUTLINE: usize = 300;
 pub(crate) const CHECKS_DIR: &str = "Exports/Checks";
@@ -65,7 +65,11 @@ pub(crate) fn png(laid: &Layout, board: Option<&str>, max_side: u32) -> Result<V
         max_side: Some(max_side),
         ..Default::default()
     };
-    Ok(hq_canvas::render(laid, board, &opts)?.bytes)
+    draw(laid, board, &opts)
+}
+
+fn draw(laid: &Layout, board: Option<&str>, opts: &RenderOptions) -> Result<Vec<u8>> {
+    Ok(hq_canvas::render(laid, board, opts)?.bytes)
 }
 
 /// A canvas note's boards as pictures.
@@ -76,15 +80,37 @@ pub struct Pages {
     pub findings: Vec<String>,
 }
 
+/// The pages (counted from 1) of the canvas note `rel` that hold a 3D model.
+pub fn model_pages(vault: &Path, rel: &str) -> Result<Vec<usize>> {
+    let laid = lay(vault, rel)?;
+    let boards = laid.boards.iter().enumerate();
+    Ok(boards
+        .filter(|(_, b)| b.has_model())
+        .map(|(i, _)| i + 1)
+        .collect())
+}
+
+/// The triangles of the model on page `n` (see `hq_canvas::Board::mesh`), if it holds one.
+pub fn mesh(vault: &Path, rel: &str, n: usize) -> Result<Option<Vec<u8>>> {
+    let laid = lay(vault, rel)?;
+    let board = n.checked_sub(1).and_then(|i| laid.boards.get(i));
+    Ok(board.and_then(Board::mesh))
+}
+
 /// Up to `max` boards of the canvas note `rel`, drawn for the apps to show. The caller has
 /// already decided the path may be read.
 pub fn pages(vault: &Path, rel: &str, max: usize) -> Result<Pages> {
     let laid = lay(vault, rel)?;
+    let opts = RenderOptions {
+        max_side: Some(SHARP_SIDE),
+        min_side: Some(SHARP_SIDE),
+        ..Default::default()
+    };
     let images = laid
         .boards
         .iter()
         .take(max)
-        .map(|b| png(&laid, Some(&b.id), PAGE_SIDE))
+        .map(|b| draw(&laid, Some(&b.id), &opts))
         .collect::<Result<Vec<_>>>()?;
     Ok(Pages {
         images,

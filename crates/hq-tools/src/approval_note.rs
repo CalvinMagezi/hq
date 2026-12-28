@@ -34,6 +34,27 @@ pub fn before_closing(text: &str) -> Option<&str> {
         .map(|(before, _)| before)
 }
 
+/// The words before the arguments on a connection's card. The card's readers find them by this.
+pub const ARGS_LEAD: &str = "with exactly these arguments:\n\n";
+
+/// The arguments, as text, from a connection's card body.
+pub fn args_in_body(body: &str) -> Option<&str> {
+    let after = body.split_once(ARGS_LEAD)?.1;
+    Some(after.split_once("\n\n").map_or(after, |(args, _)| args))
+}
+
+/// Longest reason a connection's card shows, in characters.
+pub const MAX_REASON_CHARS: usize = 300;
+
+/// The card line for why a connection says it is asking: one line, quoted and marked as its words,
+/// so it cannot pass for something HQ found. `None` when it gave none.
+pub fn reason_line(label: &str, why: &str) -> Option<String> {
+    let why = without_closing(&hq_db::card_withdraw::plain_line(why, MAX_REASON_CHARS));
+    let why = why.trim().replace('"', "'");
+    (!why.is_empty())
+        .then(|| format!("{label}'s reason, in its own words (HQ has not checked it): \"{why}\""))
+}
+
 /// What `tool` called with `args` would do, when its arguments alone do not say.
 pub fn for_call(tool: &str, args: &Value) -> Option<String> {
     match tool {
@@ -61,10 +82,12 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::host_fix::TOOL => crate::host_fix::describe(args),
         crate::host_undo::TOOL => crate::host_undo::describe(args),
         crate::desktop_mod::TOOL => crate::desktop_mod::describe(args),
+        crate::github::device_run::TOOL => crate::github::device_run::describe(args),
         crate::job_card::TOOL => crate::job_card::describe(args),
         crate::charter::TOOL => crate::charter::describe(args),
         crate::e2e::TOOL => crate::e2e::describe(args),
         crate::phone_adb::TOOL => crate::phone_adb::describe(args),
+        crate::phone_hotspot::TOOL => crate::phone_hotspot::describe(args),
         crate::computer_screen::TOOL => Some(crate::computer_screen::describe(args)),
         crate::browser::TOOL => {
             crate::browser::grant_note(args).or_else(|| crate::browser::sign_in::describe(args))
@@ -131,7 +154,10 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
             // A connected tool's own facts, not the wrapping HQ and the service put round them.
             let facts = hq_tool_api::connected::shown(tool, args).map(|c| c.facts);
             let (rows, whole) = generic_rows(facts.as_ref().unwrap_or(args));
-            (rows, whole && !acts_on_stored_text(tool))
+            let more = acts_on_stored_text(tool)
+                || (hq_tool_api::connected::server_of(tool).is_some()
+                    && crate::connected_work::has_files(args));
+            (rows, whole && !more)
         }
     };
     if rows.is_empty() {
@@ -416,6 +442,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         "git_commit" => "save a commit",
         "git_pr" => "open a pull request",
         "github_write" => "push a branch to GitHub",
+        crate::github::device_run::TOOL => "run a test on GitHub's machines",
         "task_delete" => "delete a task",
         crate::tasks::bulk_plan::TOOL => "delete several tasks",
         "web_fetch" => "open a web page",
@@ -436,7 +463,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         "skill_manage" => "change one of its skills",
         "slash_command_manage" => "change one of its commands",
         "watch_create" => "start a recurring watch",
-        "task_lifecycle_set" => "change how tasks get closed",
+        "task_lifecycle_set" => "change how tasks are claimed and closed",
         "model_switch" => "change the model",
         crate::config_edit::CONFIG_TOOL => "change a setting",
         crate::config_edit::MCP_ADD_TOOL => "connect a tool server",
@@ -450,6 +477,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::charter::TOOL => "work on one thing without asking at every step",
         crate::e2e::TOOL => "test a web app in a browser",
         crate::phone_adb::TOOL => "change your phone through USB debugging",
+        crate::phone_hotspot::TOOL => "switch your phone's hotspot",
         crate::computer_screen::TOOL => return Some(crate::computer_screen::title(args)),
         crate::helper_setup::TOOL => "install coding helpers",
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
@@ -496,7 +524,8 @@ pub fn stored_text(
         | crate::harness_session::tainted_launch::RESUME_TOOL => {
             crate::harness_session::tainted_launch::stored_text(db, tool, args)
         }
-        _ => Ok(None),
+        // A connected tool: the files that go with it, and whether it was done before.
+        _ => crate::connected_work::card_facts(db, tool, args),
     }
 }
 
@@ -542,6 +571,12 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
              before it is registered, it needs a new approval."
         );
     }
+    if hq_tool_api::connected::server_of(tool).is_some() {
+        return format!(
+            "As HQ knows it:\n\n{stored}\n\nIf a file or the record changes before the call runs, \
+             it needs a new approval."
+        );
+    }
     stored_note(stored)
 }
 
@@ -556,6 +591,8 @@ pub fn card_limit(tool: &str) -> usize {
         crate::my_tool::CARD_CHARS
     } else if tool == crate::desktop_mod::TOOL {
         crate::desktop_mod::CARD_CHARS
+    } else if tool == crate::github::device_run::TOOL {
+        crate::github::device_run::CARD_CHARS
     } else if FILE_WRITE_TOOLS.contains(&tool) || tool == crate::run_steps::TOOL {
         FILE_WRITE_CARD_CHARS
     } else {

@@ -20,6 +20,7 @@ object NotesCopy {
     const val WAITING_NAME = "waiting-to-send.md"
     const val LEFT_OUT_NAME = "left-out.txt"
     const val OUTBOX = "outbox.json"
+    private const val STAGE = "safe-copy-db"
 
     /** Free space needed on top of the files themselves (the index and some slack). */
     const val SPACE_MARGIN = 10L * 1024 * 1024
@@ -151,10 +152,23 @@ object NotesCopy {
      * Streams the .zip into [out]: text compressed fast, pictures and PDFs as they are. [progress] hears at most every 200 ms and once at
      * the end; [cancelled] is asked between chunks and ends the copy with [Cancelled]. A file that cannot be read is left out and named in
      * `left-out.txt`; a failure of [out] is thrown as it came.
+     *
+     * With [staging], the database files are copied there first and [onDatabaseCopied] is called before anything is written to [out],
+     * so HQ is paused only for a copy on the phone, however slow [out] is. Without the room for that they are read in place.
      */
     fun write(
-        plan: Plan, out: java.io.OutputStream, now: () -> Long = System::currentTimeMillis, forceZip64: Boolean = false,
+        plan: Plan, out: java.io.OutputStream, now: () -> Long = System::currentTimeMillis, forceZip64: Boolean = false, staging: File? = null,
         cancelled: () -> Boolean = { false }, onDatabaseCopied: () -> Unit = {}, progress: (Progress) -> Unit = {},
+    ): Result = try {
+        stream(plan, out, now, forceZip64, staging?.let { stageDatabase(plan, File(it, STAGE)) }, cancelled, onDatabaseCopied, progress)
+    } finally {
+        // A cancelled or failed copy leaves no database behind either.
+        staging?.let { File(it, STAGE).deleteRecursively() }
+    }
+
+    private fun stream(
+        plan: Plan, out: java.io.OutputStream, now: () -> Long, forceZip64: Boolean, staged: Map<String, File>?,
+        cancelled: () -> Boolean, onDatabaseCopied: () -> Unit, progress: (Progress) -> Unit,
     ): Result {
         val zip = ZipStream(out, forceZip64)
         val start = now()
@@ -166,13 +180,13 @@ object NotesCopy {
             val t = now()
             if (force || t - last >= PROGRESS_EVERY_MS) { last = t; progress(Progress(files, plan.files, bytes, plan.bytes, t - start)) }
         }
-        var databaseLeft = plan.databaseFiles
+        var databaseLeft = if (staged == null) plan.databaseFiles else 0
         if (databaseLeft == 0) onDatabaseCopied()
         for (entry in plan.entries) {
             if (cancelled()) throw Cancelled()
             val level = if (entry.packed) Deflater.NO_COMPRESSION else Deflater.BEST_SPEED
             val source = try {
-                entry.text?.inputStream() ?: entry.file!!.inputStream()
+                entry.text?.inputStream() ?: (staged?.get(entry.name) ?: entry.file!!).inputStream()
             } catch (_: IOException) {
                 leftOut += entry.name
                 files++
@@ -197,6 +211,19 @@ object NotesCopy {
         zip.close()
         report(true)
         return Result(files, zip.bytesWritten, leftOut)
+    }
+
+    /** The database files copied into [folder], or null when they cannot be: no room, or a file that will not read. */
+    private fun stageDatabase(plan: Plan, folder: File): Map<String, File>? {
+        folder.deleteRecursively()
+        val database = plan.entries.filter { isDatabase(it.name) }
+        if (database.isEmpty() || !folder.mkdirs() || folder.usableSpace < database.sumOf { it.size } + SPACE_MARGIN) return null
+        return try {
+            database.associate { it.name to it.file!!.copyTo(File(folder, it.name.substringAfterLast('/'))) }
+        } catch (_: IOException) {
+            folder.deleteRecursively()
+            null
+        }
     }
 
     /** True when the place cannot take the copy: the free space it reports is under what the copy needs. Null free space means unknown, so go on. */

@@ -228,6 +228,12 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val reach: ReachFacts? = null,
         /** HQ's word on what waits: its kind, whether the closed card may allow it, and the message it would send. */
         val waiting: WaitingFacts? = null,
+        /** Where the Inbox shows it: `needs`, `away` or `quiet`; null when it shows nowhere, or from an older HQ. */
+        val section: String? = null,
+        /** The request laid out to be read, when HQ kept the call behind the card. */
+        val request: RequestView? = null,
+        /** What became of a connection's request once answered, in a sentence. */
+        val outcome: String? = null,
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */
@@ -268,6 +274,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val needsHelpers: Int? = null,
         /** Items the tidy moved to Done that can still be restored. */
         val expiredCount: Int = 0,
+        /** True when this HQ sorts the Inbox itself (`section` on each item); false from an older one. */
+        val sectioned: Boolean = false,
     )
 
     /** A helper (a coding agent in a terminal on one of the owner's computers), as the list route sends it. */

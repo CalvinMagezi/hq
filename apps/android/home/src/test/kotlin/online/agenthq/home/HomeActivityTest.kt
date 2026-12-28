@@ -1,6 +1,8 @@
 package online.agenthq.home
 
 import android.app.Application
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
@@ -9,6 +11,7 @@ import android.content.pm.LauncherApps
 import android.content.res.Configuration
 import android.os.Looper
 import android.os.Process
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -25,8 +28,10 @@ import java.io.File
 import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,7 +53,8 @@ class HomeActivityTest {
     private class Later : AbstractExecutorService() {
         private val jobs = ArrayDeque<Runnable>()
         override fun execute(job: Runnable) { jobs += job }
-        fun run() { while (jobs.isNotEmpty()) jobs.removeFirst().run(); shadowOf(Looper.getMainLooper()).idle() }
+        fun run() { while (jobs.isNotEmpty()) runOne() }
+        fun runOne() { jobs.removeFirst().run(); shadowOf(Looper.getMainLooper()).idle() }
         override fun shutdown() = Unit
         override fun shutdownNow(): List<Runnable> = emptyList()
         override fun isShutdown() = false
@@ -98,6 +104,39 @@ class HomeActivityTest {
         later.run()
         assertEquals(listOf("Clock", "Maps"), repository.snapshot?.apps?.map { it.label })
         assertSame("an app that did not change keeps its icon", first?.apps?.single(), repository.snapshot?.apps?.last())
+    }
+
+    @Test fun aHomeJustStartedHasItsFavouritesBeforeTheWholeAppList() {
+        install("maps", "Maps")
+        install("clock", "Clock")
+        File(app.filesDir, HomeFavouritesStore.FILE).writeText("com.example.maps/com.example.maps.Main")
+        val later = Later()
+        val repository = LauncherRepository(app, later)
+        repository.refresh()
+        later.runOne()
+        assertNull(repository.snapshot)
+        assertEquals(listOf("Maps"), repository.early?.apps?.map { it.label })
+        later.run()
+        assertNull("the whole list has taken over", repository.early)
+        assertEquals(listOf("Clock", "Maps"), repository.snapshot?.apps?.map { it.label })
+    }
+
+    @Test fun homeStopsHidingThingsOnceTheLockScreenHasGone() {
+        val keyguard = shadowOf(app.getSystemService(KeyguardManager::class.java))
+        keyguard.setKeyguardLocked(true)
+        Robolectric.buildActivity(HomeActivity::class.java).use { home ->
+            home.setup()
+            val heard = shadowOf(app).registeredReceivers.filter { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }
+            // The unlock is sent by the system's lock screen app, which a private receiver never hears.
+            assertEquals(listOf(true), heard.map { it.flags and Context.RECEIVER_NOT_EXPORTED == 0 })
+            val session = ReflectionHelpers.getField<Any>(home.get(), "home")
+            val locked = ReflectionHelpers.getField<MutableState<Boolean>>(session, "locked\$delegate")
+            assertTrue(locked.value)
+            // Android resumes home behind the lock screen and says nothing more until the window gets focus.
+            keyguard.setKeyguardLocked(false)
+            home.windowFocusChanged(true)
+            assertFalse(locked.value)
+        }
     }
 
     @Test fun anEmptyAnswerFromAndroidDoesNotEmptyTheHomeScreen() {

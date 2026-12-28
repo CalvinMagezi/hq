@@ -12,8 +12,18 @@ use sha2::{Digest, Sha256};
 
 /// Ledger rows older than this are dropped when a row is written.
 const LEDGER_KEEP_SECS: i64 = 30 * 24 * 60 * 60;
-/// Leases whose last heartbeat is older than this are not live work.
-const LEASE_FRESH_SECS: i64 = 30 * 60;
+/// A helper whose computer has not reported it for this long is not known to be working.
+const SEEN_FRESH_SECS: i64 = 30 * 60;
+
+/// The helpers of thread ?1 that finished after ?2 (a unix time), looking no further back than ?3.
+/// One that ended counts, and so does one that reported done and now rests, still open. A helper
+/// is dated by its done report when it gave one, so closing it later is not a second finish.
+const FINISHED_HELPERS: &str = "owner_thread = ?1
+    AND (status IN ('exited', 'stopped')
+         OR (status = 'running' AND done_reported_at IS NOT NULL AND pm_wake IS NULL
+             AND last_agent_status IN ('idle', 'done')))
+    AND CAST(strftime('%s', COALESCE(done_reported_at, updated_at)) AS INTEGER) > ?2
+    AND COALESCE(done_reported_at, updated_at) >= datetime('now', ?3)";
 
 pub const KIND_WRAP: &str = "wrap";
 /// A turn that carried a charter's work on, not only wrapped it up.
@@ -194,9 +204,15 @@ pub fn gather(conn: &Connection, thread: &str, now: i64, owner_seen: i64) -> Res
     let count = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<u32> {
         Ok(conn.query_row(sql, p, |r| r.get::<_, i64>(0))? as u32)
     };
+    // Working, or with a look still owed by HQ. Idle, done and waiting-at-a-prompt helpers are not
+    // work in progress: left open for hours they muted the "done" message.
     let helpers = count(
-        "SELECT COUNT(*) FROM harness_sessions WHERE owner_thread = ?1 AND status = 'running'",
-        &[&thread],
+        "SELECT COUNT(*) FROM harness_sessions
+         WHERE owner_thread = ?1 AND status = 'running'
+           AND (pm_wake IS NOT NULL OR last_agent_status IS NULL
+                OR last_agent_status NOT IN ('idle', 'done', 'blocked'))
+           AND COALESCE(last_seen_at, updated_at) >= datetime('now', ?2)",
+        &[&thread, &format!("-{SEEN_FRESH_SECS} seconds")],
     )?;
     let subagents = count(
         "SELECT COUNT(*) FROM subagent_runs WHERE thread_id = ?1 AND settled_at IS NULL
@@ -207,13 +223,12 @@ pub fn gather(conn: &Connection, thread: &str, now: i64, owner_seen: i64) -> Res
         "SELECT COUNT(*) FROM refill_waits WHERE thread = ?1",
         &[&thread],
     )?;
-    let leases = count(
-        "SELECT COUNT(*) FROM task_work_sessions
-         WHERE ended_at IS NULL AND last_heartbeat_at >= datetime('now', ?1)",
-        &[&format!("-{LEASE_FRESH_SECS} seconds")],
-    )?;
     let review = count(
-        "SELECT COUNT(*) FROM tasks WHERE status = 'ready_for_review' AND updated_at >= datetime('now', ?1)",
+        concat!(
+            "SELECT COUNT(*) FROM tasks t WHERE t.status = 'ready_for_review' \
+             AND t.updated_at >= datetime('now', ?1) AND NOT ",
+            crate::tasks::quiet_review_sql!()
+        ),
         &[&fresh],
     )?;
     let blocked = count(
@@ -226,10 +241,7 @@ pub fn gather(conn: &Connection, thread: &str, now: i64, owner_seen: i64) -> Res
         &[&fresh],
     )?;
     let finished_unseen = count(
-        "SELECT COUNT(*) FROM harness_sessions
-         WHERE owner_thread = ?1 AND status IN ('exited', 'stopped')
-           AND CAST(strftime('%s', updated_at) AS INTEGER) > ?2
-           AND updated_at >= datetime('now', ?3)",
+        &format!("SELECT COUNT(*) FROM harness_sessions WHERE {FINISHED_HELPERS}"),
         &[&thread, &owner_seen, &fresh],
     )?;
     let mut parts: Vec<String> = Vec::new();
@@ -284,7 +296,6 @@ pub fn gather(conn: &Connection, thread: &str, now: i64, owner_seen: i64) -> Res
             helpers,
             subagents,
             queued,
-            leases,
         },
         open: Open {
             review,
@@ -420,14 +431,20 @@ pub fn detail(conn: &Connection, thread: &str, owner_seen: i64) -> Result<Detail
     Ok(Detail {
         finished: ids(
             &format!(
-                "SELECT id FROM harness_sessions
-                 WHERE owner_thread = ?1 AND status IN ('exited', 'stopped')
-                   AND CAST(strftime('%s', updated_at) AS INTEGER) > ?2 AND updated_at >= datetime('now', ?3)
-                 ORDER BY updated_at DESC LIMIT {DETAIL_ROWS}"
+                "SELECT id FROM harness_sessions WHERE {FINISHED_HELPERS}
+                 ORDER BY COALESCE(done_reported_at, updated_at) DESC LIMIT {DETAIL_ROWS}"
             ),
             &[&thread, &owner_seen, &fresh],
         )?,
-        review: task_ids("ready_for_review")?,
+        review: ids(
+            concat!(
+                "SELECT t.display_id FROM tasks t WHERE t.status = 'ready_for_review' \
+                 AND t.updated_at >= datetime('now', ?1) AND NOT ",
+                crate::tasks::quiet_review_sql!(),
+                " ORDER BY t.updated_at DESC LIMIT 6"
+            ),
+            &[&fresh],
+        )?,
         blocked: task_ids("blocked")?,
         idle: ids(
             &format!(

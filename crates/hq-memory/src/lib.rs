@@ -10,6 +10,7 @@
 //! - **ollama** — local embeddings when no OpenRouter key is set
 //!
 
+pub mod brief;
 pub mod concept_pages;
 pub mod consolidator;
 pub mod context_packet;

@@ -41,13 +41,13 @@ object PairingWords {
     const val BATTERY_NOTICE = "Android may stop this phone from answering after it has been asleep for a long time. Turn off battery optimisation for AgentHQ to prevent that."
     const val BATTERY_BUTTON = "Open battery settings"
     const val EDGE_TITLE = "Public address"
-    const val EDGE_INTRO = "An HQ edge gives this phone a public name, so a service such as a Claude connector can reach it with this phone's own certificate. The edge carries encrypted traffic and cannot read it."
+    const val EDGE_INTRO = "An HQ edge gives this phone a public name, so a service such as Claude or ChatGPT can reach it with this phone's own certificate. The edge carries encrypted traffic and cannot read it."
     const val EDGE_NONE = "Not registered with an edge."
     const val EDGE_REGISTER = "Register with an edge"
     const val EDGE_REPLACE = "Register with a different edge"
     const val EDGE_FORGET = "Remove from the edge"
     const val EDGE_FORGET_TITLE = "Remove this phone from the edge?"
-    const val EDGE_FORGET_BODY = "Its public name stops working, and so does anything that uses it, such as a Claude connector. To come back you need a new link from the edge."
+    const val EDGE_FORGET_BODY = "Its public name stops working, and so does anything that uses it, such as a connected app. To come back you need a new link from the edge."
     const val EDGE_FORGET_KEEP = "Keep it"
     const val EDGE_PASTE_HELP = "On the edge machine run hq edge invite, then paste the link it shows."
     const val EDGE_DIGITS_HELP = "Type these six digits on the edge machine. It registers this phone only if they match."
@@ -78,18 +78,18 @@ object PairingWords {
     /** True when there is a name to serve and a port to serve it from; HQ checks both properly. */
     fun siteReady(name: String, port: String): Boolean = '.' in name.trim() && sitePort(port) != null
 
-    const val CONNECTOR_ON = "Let Claude connect here"
-    const val CONNECTOR_OFF = "Turn the Claude connector off"
-    const val CONNECTOR_TITLE = "Let Claude connect to this phone?"
-    const val CONNECTOR_TERMS = "This phone will get its own security certificate for its public name from Let's Encrypt, which accepts the Let's Encrypt subscriber agreement for you. HQ restarts. Nothing connects until you allow a connection yourself, and you choose what Claude may do."
+    const val CONNECTOR_ON = "Let other apps connect here"
+    const val CONNECTOR_OFF = "Stop apps connecting"
+    const val CONNECTOR_TITLE = "Let other apps connect to this phone?"
+    const val CONNECTOR_TERMS = "This phone will get its own security certificate for its public name from Let's Encrypt, which accepts the Let's Encrypt subscriber agreement for you. HQ restarts. Nothing connects until you allow a connection yourself, and you choose what each app may do."
     const val CONNECTOR_YES = "Turn on"
     const val CONNECTOR_NO = "Cancel"
-    const val CONNECTOR_ADD = "In Claude, add this address as a custom connector, then press Allow a new connection here and Connect in Claude:"
+    const val CONNECTOR_ADD = "In Claude, ChatGPT or Gemini, add this address as a custom connector. Then press Allow a new connection here and Connect in that app:"
     const val FINISH_OPEN = "Finish a connection"
-    const val FINISH_TITLE = "Finish connecting Claude"
+    const val FINISH_TITLE = "Finish connecting an app"
     const val FINISH_HINT = "http://127.0.0.1/…"
-    const val FINISH_BODY = "After you press Connect in Claude, your browser lands on an address starting with http://127.0.0.1 that shows an error or another page. Copy that whole address and paste it here."
-    const val FINISH_BAD = "That is not a Claude connection address. It should start with http://127.0.0.1 and contain /oauth/authorize."
+    const val FINISH_BODY = "After you press Connect in the other app, your browser lands on an address starting with http://127.0.0.1 that shows an error or another page. Copy that whole address and paste it here."
+    const val FINISH_BAD = "That is not a connection address. It should start with http://127.0.0.1 and contain /oauth/authorize."
     const val FINISH_GO = "Continue"
     const val RETURN_TITLE = "Approved"
     const val FOLLOW_TITLE = "Its HQ"
@@ -103,6 +103,9 @@ object PairingWords {
     const val APPS_ALLOW = "Let it see which apps are on this phone"
     const val APPS_ALLOWED_STOP = "Stop letting it see the apps"
     const val APPS_ALLOWED_LINE = "That device can ask which apps you used lately or have installed here, by name. Banks, wallets and password managers never appear, and nothing is kept. The connection restarts once when you change this."
+    const val HOTSPOT_ALLOW = "Let it switch the hotspot on this phone"
+    const val HOTSPOT_ALLOWED_STOP = "Stop letting it switch the hotspot"
+    const val HOTSPOT_ALLOWED_LINE = "You can ask the HQ on that device to turn this phone's hotspot on or off from anywhere. It needs 'Modify system settings' (Permissions and privacy, Power cuts). The connection restarts once when you change this."
     const val FACTS_ALLOWED_LINE = "That device can ask this phone's battery, storage, memory, heat and network. Nothing else, and no app list. The connection restarts once when you change this."
     const val FOLLOW_ALLOWED_LINE = "This phone gives its HQ sign-in to that phone and no other. HQ restarts once when you change this."
     const val COPY_ALLOW = "Let it keep a copy of HQ"
@@ -168,7 +171,7 @@ object PairingWords {
         is example.hq.spike.bridge.FollowState.Asking, is example.hq.spike.bridge.FollowState.Showing -> FOLLOW_ASKING
         example.hq.spike.bridge.FollowState.Idle -> FOLLOW_IDLE
     }
-    const val RETURN_BODY = "Open this address in the browser where you pressed Connect in Claude to finish. It works once."
+    const val RETURN_BODY = "Open this address in the browser where you pressed Connect to finish. It works once."
     const val RETURN_COPY = "Copy the address"
     const val RETURN_SHARE = "Send it to another device"
     const val CONNECTOR_ALLOW = "Allow a new connection"
@@ -176,11 +179,12 @@ object PairingWords {
     const val CONNECTOR_CONNECTED = "Connected"
     const val CONNECTOR_DISCONNECT = "Disconnect"
     const val CONNECTOR_NONE_CONNECTED = "Nothing is connected yet."
+    const val CONNECTOR_CHANGE = "To change what one may do, open Activity in Settings, then Who can get in."
 
-    fun connectorWindow(untilMs: Long): String = "Open until ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(untilMs))}. Press Connect in Claude now. It takes one connection."
+    fun connectorWindow(untilMs: Long): String = "Open until ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(untilMs))}. Press Connect in the other app now. It takes one connection."
     fun grantLine(g: example.hq.spike.bridge.ConnectorGrant, now: Long): String {
         val used = g.lastUsedAt?.let { agoText(now - it * 1_000L) } ?: "never used"
-        return "${g.label.ifBlank { g.client.ifBlank { "Claude" } }} · ${g.scope.replace('_', ' ')} · $used"
+        return "${g.label.ifBlank { g.client.ifBlank { "An app" } }} · ${g.scope.replace('_', ' ')} · $used"
     }
     private fun agoText(ms: Long): String = when {
         ms < 60_000L -> "used just now"

@@ -8,7 +8,7 @@ Unpacked MV3 extension and Native Messaging bridge (`HQ-BROWSER-001` spike, `HQ-
 hq chrome install        # registers the native host and unpacks this extension to ~/.hq/chrome-extension/
 ```
 
-Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the folder it printed. Keep `hq host serve` running. The toolbar popup shows the connection and has **Pause**: while paused the extension is disconnected and refuses every host command until resumed.
+Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the folder it printed. Keep `hq host serve` running. Chrome only takes an unpacked extension from you, once in each profile, so repeat that in every profile you want HQ to reach (`hq chrome profiles` lists which still lack it). All of them stay connected at once, and `hq chrome status` lists the connected ones by name. HQ calls a profile what Chrome calls it; the toolbar popup lets you give it another name, shows the connection and has **Pause**: while paused the extension is disconnected and refuses every host command until resumed.
 
 ## Command protocol
 
@@ -46,6 +46,9 @@ What the host and the tool enforce around those tiers (`browser_approval.rs`, `b
 
 ## What an agent can count on
 
+- **Profiles by name.** The extension cannot ask Chrome which profile it is in, so the host looks for the random id the extension made for itself in each profile's storage for this extension (`Local Extension Settings/<extension id>/`), and nothing else there. `profile` takes that name or the id. With several profiles connected and none named, `tabs` lists all of them, and a `tab_id` picks its own profile. `HQ_CHROME_DATA_DIR` points at a Chrome kept somewhere else.
+- **Keys.** `press` takes `Enter`, `Escape`, or one held with others (`Meta+K`, `Control+Shift+P`, `Shift+Tab`). Shortcuts are page events, never debugger input, so the browser does not act on them. Copy, cut and paste are refused. `Control+Enter` and `Meta+Enter` send, so they need the owner's card. Plain Enter submits a form only from a one-line field whose page did not handle the key itself.
+
 - **A code belongs to one page load.** Numbers start somewhere new in every document, so a code from before a navigation is `not_found` and never names another element. A step after which the page loaded anew says so, and waits for the load first.
 - **No silent "ok".** A disabled or read-only control, a `check` on something with no checked state, a `select` on a drawn drop-down and a `fill` on a button each say what is wrong. A scroll that moved nothing says so. A `select` that matched nothing lists the choices.
 - **Seeing.** `look` marks dialogs at both ends, and controls as expanded, collapsed, pressed, selected, current, required, invalid or read-only. A control with no words shows its `data-testid`, `name` or `id`. `links: true` adds addresses. A cut read returns `next_from`; pass it as `from` for the rest. `screenshot` reaches the model as a picture (`crates/hq-tools/src/browser/shot.rs`).
@@ -59,6 +62,8 @@ The `browser` action `lend` (a card: `helper`, `origins`, `minutes` up to 480) l
 
 On a Google Meet call the popup shows "Take notes". `meet.js` turns captions on, reads them and shows
 a badge with a Stop button; `meet-bg.js` keeps each line until the host answers `meet_ack`.
+A reloaded page goes on with the same recording, and the extension does not update itself while one
+runs.
 
 - Extension to host: `{type:"meet_lines", session, batch, meeting:{code,title,started_at}, lines:[{id,who,text,at}], ended}`.
   A line keeps its `id` while Meet rewrites it.
@@ -67,7 +72,7 @@ a badge with a Stop button; `meet-bg.js` keeps each line until the host answers 
   (`crates/hq-tools/src/intake/captions.rs`).
 
 No audio is recorded and nobody else in the call is told. `meet.js` reads the page by label and shape,
-not by Meet's class names; if Meet changes, the badge says it sees no captions.
+not by Meet's class names; if Meet changes, the badge says captions are off or that it heard nothing.
 
 ## Slice 0 notes
 

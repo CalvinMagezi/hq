@@ -9,6 +9,7 @@
 //! words are quoted only when they are the owner's own or a reply that read nothing outside. Other
 //! chat hits are pointers. Note hits carry `path`, which the governance layer checks itself.
 
+use hq_db::sections::{SectionIndex, Strength};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -189,6 +190,8 @@ pub struct FindTool {
     embedder: Option<(QueryEmbedder, String)>,
     /// The chat the call came from, when a chat made it.
     chat: Option<String>,
+    /// The section index of the vault, when this tool knows where the vault is.
+    sections: Option<SectionIndex>,
 }
 
 impl FindTool {
@@ -199,7 +202,14 @@ impl FindTool {
             db,
             embedder: crate::vault::configured_query_embedder(),
             chat: None,
+            sections: None,
         }
+    }
+
+    /// Answer note hits from the section index of the vault at `vault`, once it is built.
+    pub fn with_vault(mut self, vault: &std::path::Path) -> Self {
+        self.sections = Some(SectionIndex::of_vault(vault));
+        self
     }
 
     /// Ties go to the topic of the chat the call came from, when that is a topic's own chat.
@@ -270,9 +280,10 @@ impl FindTool {
             }
 
             let mut hits = Vec::new();
+            let mut matched = None;
             if sources.notes {
                 let meaning = vector.as_ref().map(|(v, m)| (v.as_slice(), m.as_str()));
-                notes(conn, query, meaning, &mut hits)?;
+                matched = notes(conn, query, meaning, self.sections.as_ref(), &mut hits)?;
             }
             if sources.tasks {
                 tasks(conn, query, &mut hits)?;
@@ -292,6 +303,9 @@ impl FindTool {
             }
 
             let mut out = answer(rank(hits, &ties, limit));
+            if let Some(strength) = matched {
+                out["note_match"] = json!(strength.as_str());
+            }
             if let Some(note) = note {
                 out["note"] = json!(note);
             }
@@ -358,21 +372,63 @@ fn notes(
     conn: &Connection,
     query: &str,
     meaning: Option<(&[f32], &str)>,
+    index: Option<&SectionIndex>,
     hits: &mut Vec<Hit>,
-) -> Result<()> {
-    // Without meaning, `hybrid_search` keeps only notes that hold every word when any does.
-    let found = match meaning {
-        Some(_) => hq_db::search::hybrid_search(conn, query, meaning, POOL)?,
-        None => hq_db::search::keyword_search_wide(conn, query, POOL)?,
+) -> Result<Option<Strength>> {
+    let answered = match index.map(|i| i.answer(conn, query, meaning, POOL)) {
+        Some(Ok(answered)) => answered,
+        Some(Err(e)) => {
+            tracing::warn!("find: section index unreadable: {e:#}");
+            None
+        }
+        None => None,
     };
+    let marks = answered
+        .as_ref()
+        .map(|a| a.marks.clone())
+        .unwrap_or_default();
+    let (found, by_section) = match answered {
+        Some(answer) => (answer.results, Some(answer.hits)),
+        // Without meaning, `hybrid_search` keeps only notes that hold every word when any does.
+        None => {
+            let found = match meaning {
+                Some(_) => hq_db::search::hybrid_search(conn, query, meaning, POOL)?,
+                None => hq_db::search::keyword_search_wide(conn, query, POOL)?,
+            };
+            (found, None)
+        }
+    };
+    let section_of = |path: &str| by_section.as_ref()?.iter().find(|s| s.path == path);
+    let strength = by_section.as_ref().map(|_| {
+        let shown: Vec<_> = found
+            .iter()
+            .take(3)
+            .filter_map(|r| section_of(&r.note_path).cloned())
+            .collect();
+        hq_db::sections::strength(&shown)
+    });
     for (place, r) in found.into_iter().enumerate() {
         let snippet = r.snippet.replace("<mark>", "").replace("</mark>", "");
-        let mut hit = Hit::new(
-            Kind::Note,
-            place,
-            json!({"path": r.note_path, "text": line(&snippet, query)}),
-        );
-        hit.words = chat_snippet::coverage(&format!("{} {snippet}", r.title), query);
+        let mut body = json!({"path": r.note_path, "text": line(&snippet, query)});
+        if let Some(found) = section_of(&r.note_path).filter(|s| s.start_line > 0) {
+            body["lines"] = json!(format!("{}-{}", found.start_line, found.end_line));
+        }
+        if let Some(said) = marks.about(&r.note_path) {
+            body["state"] = said;
+        }
+        let mut hit = Hit::new(Kind::Note, place, body);
+        // Judged on the whole note: a 30-word snippet made a note look like a worse answer than
+        // a task, which is scored on all it says.
+        let body: Option<String> = conn
+            .query_row(
+                "SELECT f.content FROM notes_fts_rows r JOIN notes_fts f ON f.rowid = r.fts_rowid
+                  WHERE r.path = ?1",
+                params![r.note_path],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let body = body.as_deref().unwrap_or(&snippet);
+        hit.words = chat_snippet::coverage(&format!("{} {body}", r.title), query);
         hit.title_words = chat_snippet::coverage(&r.title, query);
         hit.keys.push(format!("note:{}", r.note_path));
         if hq_db::search::is_background(&r.note_path) {
@@ -387,10 +443,13 @@ fn notes(
             .optional()?;
         if let Some(at) = mtime.and_then(|s| chrono::DateTime::from_timestamp(s, 0)) {
             hit.at(&at.format("%Y-%m-%d").to_string());
+            if let Some(mark) = crate::vault::freshness_mark(&r.note_path, &r.title, at) {
+                hit.body.insert("freshness".into(), mark);
+            }
         }
         hits.push(hit);
     }
-    Ok(())
+    Ok(strength)
 }
 
 fn tasks(conn: &Connection, query: &str, hits: &mut Vec<Hit>) -> Result<()> {

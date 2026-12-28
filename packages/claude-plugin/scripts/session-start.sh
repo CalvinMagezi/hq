@@ -38,6 +38,7 @@ if [ "$code" = "200" ]; then
     echo "Send bounded work to other agents with harness_session_spawn and a task_id (hq-fleet skill)."
   fi
   echo "Put knowledge other sessions need in the vault, not in local memory (hq-vault skill)."
+  echo "Search names the section that matched: read it with vault_read and \`heading\`. Give a new note \`answers\` and \`summary\`."
   in_progress="$(count_tasks in_progress)"
   blocked="$(count_tasks blocked)"
   to_do="$(count_tasks to_do)"

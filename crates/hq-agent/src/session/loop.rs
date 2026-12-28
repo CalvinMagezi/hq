@@ -167,6 +167,17 @@ impl AgentSession {
             }
             None => None,
         };
+        let looked = match self.turn_lookup.clone() {
+            Some(lookup) => lookup.look(text, self.egress_gate.clone()).await,
+            None => None,
+        };
+        // Note text that is not the owner's counts as a search the model ran would.
+        if looked.as_ref().is_some_and(|l| l.untrusted)
+            && let Some(taint) = &self.taint
+        {
+            taint.mark("vault_search");
+        }
+        let looked = looked.map(|l| l.block);
         // The deferred-tool list rides in the note when the system message must stay byte-stable.
         let catalog = if self.catalog_in_note && self.backend.root_capabilities().tools {
             catalog_section(&self.tools.lock().await.deferred_catalog_entries())
@@ -174,7 +185,7 @@ impl AgentSession {
             None
         };
         // What was recalled for this message, then what the builder gathered, then the hint.
-        let parts: Vec<String> = [recalled, self.turn_context.take(), hint, catalog]
+        let parts: Vec<String> = [recalled, looked, self.turn_context.take(), hint, catalog]
             .into_iter()
             .flatten()
             .filter(|p| !p.trim().is_empty())
@@ -413,7 +424,7 @@ impl AgentSession {
             if !blank {
                 self.push_assistant(rest, tool_calls.clone());
             }
-            let tool_calls = self.calls_to_run(tool_calls, &mut unreadable);
+            let tool_calls = self.calls_to_run(tool_calls, &mut unreadable).await;
 
             // Terminal when: the model asked for no tools, the backend does not
             // drive our tool loop (CLI), or the turn ended in a post-output error.

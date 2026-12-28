@@ -2233,6 +2233,63 @@ fn the_report_groups_by_initiative_and_actor_and_counts_unknowns_separately() {
 }
 
 #[test]
+fn an_agents_own_figure_is_kept_apart_from_measured_time() {
+    let (db, initiative) = setup();
+    make(&db, "tk-1", &initiative, None).unwrap();
+    make(&db, "tk-2", &initiative, None).unwrap();
+    move_to(&db, "tk-1", STATUS_READY_FOR_REVIEW).unwrap();
+    assert!(db.with_conn(|c| is_untimed(c, "tk-1")).unwrap());
+    for minutes in [10, 40] {
+        // A second figure from the same agent replaces its first.
+        assert!(
+            db.with_conn(|c| record_reported(c, "tk-1", "alpha", minutes))
+                .unwrap()
+        );
+    }
+    let time = db.with_conn(|c| time_summary(c, "tk-1", TTL)).unwrap();
+    near(time.reported_seconds, 40 * 60);
+    assert_eq!((time.leased_seconds, time.lease_count), (0, 0));
+    assert!(!db.with_conn(|c| is_untimed(c, "tk-1")).unwrap());
+    move_to(&db, "tk-1", STATUS_COMPLETE).unwrap();
+    move_to(&db, "tk-2", STATUS_COMPLETE).unwrap();
+
+    let report = db.with_conn(|c| time_report(c, 30, TTL)).unwrap();
+    let c = &report.coverage;
+    assert_eq!(
+        (c.completed, c.measured, c.reported_only, c.untimed),
+        (2, 0, 1, 1)
+    );
+    let init = &report.initiatives[0];
+    near(init.reported_seconds, 40 * 60);
+    assert_eq!((init.leased_seconds, init.untimed_completed), (0, 1));
+    assert_eq!(init.mean_worked_seconds, None);
+    assert!(report.actors.is_empty(), "{:?}", report.actors);
+}
+
+#[test]
+fn a_measured_task_refuses_a_reported_figure_and_splits_work_from_waiting() {
+    let (db, initiative) = setup();
+    make(&db, "tk-1", &initiative, None).unwrap();
+    let a = claim_as(&db, "tk-1", "alpha").unwrap();
+    backdate(&db, &a.session.id, "started_at", 2 * HOUR);
+    db.with_conn(|c| {
+        heartbeat(c, &a.token, TTL)?;
+        release(c, &a.token, Some(STATUS_READY_FOR_REVIEW), "", TTL)
+    })
+    .unwrap();
+    assert!(
+        !db.with_conn(|c| record_reported(c, "tk-1", "beta", 5))
+            .unwrap()
+    );
+    move_to(&db, "tk-1", STATUS_COMPLETE).unwrap();
+    let report = db.with_conn(|c| time_report(c, 30, TTL)).unwrap();
+    assert_eq!(report.coverage.measured, 1);
+    let init = &report.initiatives[0];
+    near(init.mean_worked_seconds.unwrap(), 2 * HOUR);
+    assert!(init.mean_review_wait_seconds.unwrap() < 60);
+}
+
+#[test]
 fn a_silent_external_lease_is_not_reported_as_live() {
     let (db, initiative) = setup();
     make(&db, "tk-1", &initiative, None).unwrap();

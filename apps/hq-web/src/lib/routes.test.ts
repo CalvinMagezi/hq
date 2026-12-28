@@ -90,10 +90,10 @@ describe('Lite (spec 02)', () => {
   test('Notes, Tasks and Inbox are left alone', () => {
     for (const p of ['/notes', '/notes/a/b', '/tasks', '/inbox']) expect(liteRedirect(p)).toBeNull()
   })
-  test('the rail has Notes, Chat and Topics, and Lite has the Inbox in place of both', () => {
+  test('the rail has Notes, Chat, Work and Inbox, and Lite has Notes and Inbox', () => {
     expect(placesFor('lite').map((p) => p.id)).toEqual(['notes', 'inbox'])
-    expect(placesFor('full').map((p) => p.id)).toEqual(['notes', 'chat', 'topics'])
-    expect(placesFor('mobile').map((p) => p.id)).toEqual(['notes', 'chat', 'topics'])
+    expect(placesFor('full').map((p) => p.id)).toEqual(['notes', 'chat', 'work', 'inbox'])
+    expect(placesFor('mobile').map((p) => p.id)).toEqual(['notes', 'chat', 'work', 'inbox'])
     expect(placesFor(null).map((p) => p.id)).toEqual(['notes', 'inbox'])
   })
   test('toEdition only trusts known names', () => {
@@ -107,7 +107,7 @@ describe('places', () => {
     expect(placeOf('/helpers/h-1')).toBe('helpers')
     expect(placeOf('/settings')).toBeNull()
     expect(placeOf('/topics/tp-1')).toBe('topics')
-    expect(PLACES.length).toBe(6)
+    expect(PLACES.length).toBe(7)
   })
   test('the phone link follows the place', () => {
     expect(phoneLink('/notes')).toBe('hq://notes')

@@ -60,7 +60,8 @@ async fn draw_look_edit_and_export_a_canvas() {
     assert_eq!(files[0]["note"], rel.as_str());
     let first = v.path().join(files[0]["path"].as_str().unwrap());
     let drawn = image::open(first).unwrap();
-    assert_eq!((drawn.width(), drawn.height()), (780, 1688));
+    // Drawn sharp enough to zoom into: the long side is at least 3000.
+    assert_eq!((drawn.width(), drawn.height()), (1386, 3000));
 
     for format in ["jpg", "svg"] {
         let made = canvas
@@ -130,6 +131,80 @@ async fn help_names_the_parts_and_the_icons() {
 
 /// Every example in the reference must draw, so the model is never taught something that fails.
 #[tokio::test]
+async fn a_draft_in_html_habits_draws_and_says_what_it_left_out() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let out = canvas
+        .execute(json!({"action": "draw", "title": "habits",
+            "markup": "<div padding=\"16px\"><h1>Stock</h1><ul><li margin=\"4\">Sugar</li></ul></div>"}))
+        .await
+        .unwrap();
+    assert_eq!(out["findings"], json!([]), "{out}");
+    let left = out["left_out"].as_array().unwrap();
+    assert_eq!(left.len(), 1, "{out}");
+    assert!(left[0].as_str().unwrap().contains("`margin`"), "{out}");
+
+    let path = out["path"].as_str().unwrap();
+    let out = canvas
+        .execute(json!({"action": "edit", "path": path,
+            "changes": [{"op": "append", "id": "col1", "markup": "<p>Restock</p>"}]}))
+        .await
+        .unwrap();
+    assert!(out.get("left_out").is_none(), "{out}");
+    let note = std::fs::read_to_string(v.path().join(path)).unwrap();
+    assert!(!note.contains("<p") && note.contains("Restock"), "{note}");
+}
+
+#[tokio::test]
+async fn a_board_is_read_back_copied_and_changed() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let out = canvas
+        .execute(json!({"action": "draw", "title": "variants",
+            "markup": "<board name=\"Home\"><button id=\"go\">Pay</button></board>"}))
+        .await
+        .unwrap();
+    let path = out["path"].as_str().unwrap().to_string();
+    let read = canvas
+        .execute(json!({"action": "read", "path": path, "id": "go"}))
+        .await
+        .unwrap();
+    assert_eq!(read["markup"], "<button id=\"go\">Pay</button>");
+    assert_eq!(read["hash"], out["hash"]);
+
+    let out = canvas
+        .execute(json!({"action": "edit", "path": path, "changes": [
+            {"op": "copy", "id": "board1"},
+            {"op": "set", "id": "go-2", "attrs": {"variant": "outline"}},
+        ]}))
+        .await
+        .unwrap();
+    assert_eq!(out["copied"], json!({"board1": "board1-2"}), "{out}");
+    assert_eq!(out["boards"].as_array().unwrap().len(), 2, "{out}");
+}
+
+#[tokio::test]
+async fn a_brand_kit_in_the_vault_is_listed_and_worn() {
+    let v = tempfile::tempdir().unwrap();
+    let dir = v.path().join("Notebooks/Projects/Northwind/Branding");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("brand.yaml"),
+        "brand: northwind\nprimary_color: \"#7a1f5c\"\nfont: Inter\ncanvas:\n  radius: 2\n",
+    )
+    .unwrap();
+    let (canvas, _) = tools(v.path());
+    let help = canvas.execute(json!({"action": "help"})).await.unwrap();
+    assert_eq!(help["brands"], "northwind");
+    let out = canvas
+        .execute(json!({"action": "draw", "title": "brand",
+            "markup": "<board brand=\"northwind\"><button>Pay</button></board>"}))
+        .await
+        .unwrap();
+    assert_eq!(out["findings"], json!([]), "{out}");
+}
+
+#[tokio::test]
 async fn every_example_in_the_reference_draws_cleanly() {
     let v = tempfile::tempdir().unwrap();
     let (canvas, _) = tools(v.path());
@@ -139,7 +214,7 @@ async fn every_example_in_the_reference_draws_cleanly() {
         .step_by(2)
         .map(|b| b.trim_start_matches('\n'))
         .collect();
-    assert_eq!(examples.len(), 3);
+    assert_eq!(examples.len(), 5);
     for (i, markup) in examples.iter().enumerate() {
         let out = canvas
             .execute(json!({"action": "draw", "title": format!("e{i}"), "markup": markup}))

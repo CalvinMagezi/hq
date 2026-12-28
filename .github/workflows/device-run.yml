@@ -1,0 +1,114 @@
+name: Device run
+
+# Build, run and test on an iPhone or iPad simulator or on Windows, on GitHub's machines, so no
+# computer of the owner's has to be on. The request is a file: docs/DEVICE_RUNS.md.
+on:
+  # Another repository runs this same workflow with a few lines of its own (docs/DEVICE_RUNS.md).
+  workflow_call:
+  push:
+    branches: ["hq/device-run-**"]
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "A public address to open and take a picture of"
+        type: string
+        required: true
+      "on":
+        description: "Where to run it"
+        type: choice
+        options: [iphone, ipad, windows]
+        default: iphone
+  pull_request:
+    paths:
+      - ".github/actions/device-run/**"
+      - ".github/workflows/device-run.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-run-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Read the request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      request: ${{ steps.read.outputs.request }}
+      apple: ${{ steps.read.outputs.apple }}
+      windows: ${{ steps.read.outputs.windows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: read
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          URL: ${{ inputs.url }}
+          ON: ${{ inputs.on }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request) request=.github/actions/device-run/selftest/request.json ;;
+            workflow_dispatch)
+              request="$RUNNER_TEMP/request.json"
+              jq -n --arg url "$URL" --arg on "$ON" '{url: $url, on: [$on]}' > "$request" ;;
+            *) request=.device-run.json ;;
+          esac
+          targets=$(jq -c '(.on // ["iphone", "windows"]) | unique | map(select(. == "iphone" or . == "ipad" or . == "windows"))' "$request")
+          if [ "$targets" = "[]" ]; then
+            echo '::error::"on" names none of iphone, ipad, windows'
+            exit 1
+          fi
+          {
+            echo "apple=$(jq -cn --argjson t "$targets" '$t - ["windows"]')"
+            echo "windows=$(jq -cn --argjson t "$targets" 'any($t[]; . == "windows")')"
+            echo "request<<END_OF_REQUEST"
+            jq -c . "$request"
+            echo "END_OF_REQUEST"
+          } >> "$GITHUB_OUTPUT"
+
+  apple:
+    name: ${{ matrix.on }}
+    needs: plan
+    if: needs.plan.outputs.apple != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        "on": ${{ fromJSON(needs.plan.outputs.apple) }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Put the request in the workspace
+        shell: bash
+        env:
+          REQUEST: ${{ needs.plan.outputs.request }}
+        run: printf '%s\n' "$REQUEST" > "$RUNNER_TEMP/request.json"
+      - uses: $/.github/actions/device-run
+        with:
+          "on": ${{ matrix.on }}
+          request: ${{ runner.temp }}/request.json
+
+  windows:
+    name: windows
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Put the request in the workspace
+        shell: bash
+        env:
+          REQUEST: ${{ needs.plan.outputs.request }}
+        run: printf '%s\n' "$REQUEST" > "$RUNNER_TEMP/request.json"
+      - uses: $/.github/actions/device-run
+        with:
+          "on": windows
+          request: ${{ runner.temp }}/request.json

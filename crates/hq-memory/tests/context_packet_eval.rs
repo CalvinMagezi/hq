@@ -107,6 +107,14 @@ impl World {
         self.review.push((path.to_string(), "none".to_string()));
     }
 
+    /// Place a note and put it in the search index, as a saved note is.
+    fn searchable(&mut self, path: &str, title: &str, body: &str) {
+        self.note(path, "", body, Truth::Current);
+        self.db
+            .with_conn(|c| hq_db::search::index_note(c, path, title, body, ""))
+            .unwrap();
+    }
+
     /// Record that `actor` wrote what is on disk at `path` under `task`.
     fn written_by(&mut self, path: &str, actor: &str, session: &str, task: &str) -> i64 {
         let raw = std::fs::read_to_string(self.vault.vault_path().join(path)).unwrap();
@@ -507,13 +515,11 @@ fn budget_pressure() -> Scenario {
     );
     let long = "pricing detail line for the comparison. ".repeat(60);
     let mut required = Vec::new();
-    for (n, name) in ["a", "b", "c", "d", "e", "f"].iter().enumerate() {
+    for name in ["a", "b", "c", "d", "e", "f"] {
         let path: &'static str = Box::leak(format!("Notebooks/pricing/{name}.md").into_boxed_str());
         w.note(path, "", &long, Truth::Current);
         w.link("tk-1", path, "related");
-        if n < 3 {
-            required.push(path);
-        }
+        required.push(path);
     }
     let need = ContextNeed {
         task_id: Some("tk-1".into()),
@@ -526,6 +532,89 @@ fn budget_pressure() -> Scenario {
         need,
         required,
         acceptable: vec![],
+        forbidden: vec![],
+    }
+}
+
+/// Notes no task links and no agent recorded writing: only search can reach them. The near
+/// duplicate and the passing mentions may come back too, and lower precision.
+fn search_only() -> Scenario {
+    let mut w = World::new();
+    w.task("tk-1", "Ship the quarterly letter", "Draft and send it.");
+    w.searchable(
+        "Notebooks/letters/kettle.md",
+        "Kettle warranty",
+        "The kettle warranty runs for two years from delivery.",
+    );
+    w.searchable(
+        "Notebooks/letters/kettle-old-copy.md",
+        "Kettle warranty copy",
+        "The kettle warranty runs for one year from delivery.",
+    );
+    w.searchable(
+        "Notebooks/travel/packing.md",
+        "Packing list",
+        "Passport, charger, and a travel kettle.",
+    );
+    w.searchable(
+        "Notebooks/garden/roster.md",
+        "Watering roster",
+        "Who waters the seedlings on which day.",
+    );
+    let need = ContextNeed {
+        task_id: Some("tk-1".into()),
+        queries: vec!["kettle warranty".into(), "watering roster".into()],
+        ..Default::default()
+    };
+    Scenario {
+        name: "search only (2 queries, near duplicate, distractor)",
+        world: w,
+        need,
+        required: vec!["Notebooks/letters/kettle.md", "Notebooks/garden/roster.md"],
+        acceptable: vec![
+            "Notebooks/letters/kettle-old-copy.md",
+            "Notebooks/travel/packing.md",
+        ],
+        forbidden: vec![],
+    }
+}
+
+/// Four questions, the first of which matches several long notes, in a small budget.
+fn four_queries() -> Scenario {
+    let mut w = World::new();
+    w.task("tk-1", "Answer the open questions", "Answer them.");
+    let mut acceptable = Vec::new();
+    for name in ["a", "b", "c", "d", "e"] {
+        let path: &'static str = Box::leak(format!("Notebooks/roof/{name}.md").into_boxed_str());
+        w.searchable(path, "Roof", &"roof repair estimate line. ".repeat(60));
+        acceptable.push(path);
+    }
+    let mut required = Vec::new();
+    for (path, word) in [
+        ("Notebooks/other/seed.md", "seedlings"),
+        ("Notebooks/other/lease.md", "lease"),
+        ("Notebooks/other/printer.md", "printer"),
+    ] {
+        w.searchable(path, word, &format!("Note about the {word}. ").repeat(40));
+        required.push(path);
+    }
+    let need = ContextNeed {
+        task_id: Some("tk-1".into()),
+        queries: vec![
+            "roof repair".into(),
+            "seedlings".into(),
+            "lease".into(),
+            "printer".into(),
+        ],
+        budget_chars: Some(900),
+        ..Default::default()
+    };
+    Scenario {
+        name: "four queries, 900 chars",
+        world: w,
+        need,
+        required,
+        acceptable,
         forbidden: vec![],
     }
 }
@@ -646,6 +735,8 @@ fn scenarios() -> Vec<Scenario> {
         two_tasks_one_vault(),
         adversarial_instruction(),
         adversarial_failures(),
+        search_only(),
+        four_queries(),
     ]
 }
 
@@ -742,13 +833,53 @@ fn packets_hold_their_promises_on_multi_agent_tasks() {
 
 #[test]
 fn recall_is_reported_per_scenario_and_misses_are_always_explained() {
-    // The budget scenario is built to leave needed notes out. They must be explained.
-    let s = budget_pressure();
+    // Too small a budget for every linked note: what is left out must be explained.
+    let mut s = budget_pressure();
+    s.need.budget_chars = Some(400);
     let (packet, scores) = score(&s);
     assert!(scores.missing > 0, "the scenario is meant to be tight");
     assert_eq!(scores.silent_misses, 0);
     assert!(packet.gaps.iter().any(|g| g.kind == GapKind::OverBudget));
     assert!(packet.render().contains("Completeness: partial"));
+}
+
+#[test]
+fn a_small_budget_is_shared_between_the_linked_notes() {
+    let (_, scores) = score(&budget_pressure());
+    assert_eq!(scores.missing, 0, "every linked note gets a share");
+}
+
+#[test]
+fn every_query_gets_a_source() {
+    let (_, scores) = score(&four_queries());
+    assert_eq!(
+        scores.missing, 0,
+        "one long topic cannot use the whole packet"
+    );
+}
+
+#[test]
+fn a_query_with_no_source_in_the_packet_is_named() {
+    let mut s = four_queries();
+    s.need.max_sources = Some(2);
+    let (packet, _) = score(&s);
+    for query in &s.need.queries {
+        let hit = match query.as_str() {
+            "roof repair" => "Notebooks/roof/",
+            "seedlings" => "Notebooks/other/seed.md",
+            "lease" => "Notebooks/other/lease.md",
+            _ => "Notebooks/other/printer.md",
+        };
+        let covered = packet.entries.iter().any(|e| e.path.starts_with(hit));
+        let named = packet
+            .gaps
+            .iter()
+            .any(|g| g.kind == GapKind::NoMatch && g.detail.contains(&format!("{query:?}")));
+        assert!(
+            covered || named,
+            "{query}: neither a source nor a named miss"
+        );
+    }
 }
 
 #[test]

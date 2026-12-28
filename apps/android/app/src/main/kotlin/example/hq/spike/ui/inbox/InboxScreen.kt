@@ -1,5 +1,10 @@
 package example.hq.spike.ui.inbox
 
+import example.hq.spike.ui.webhost.LocalOpenWeb
+import example.hq.spike.ui.webhost.WebPage
+import example.hq.spike.ui.chat.blocks.LocalShowPicture
+import example.hq.spike.ui.chat.blocks.PictureSource
+import example.hq.spike.ui.chat.blocks.Pictures
 import example.hq.spike.ui.shell.AttentionKind
 import example.hq.spike.ui.shell.AttentionOrInline
 import example.hq.spike.ui.shell.SnackbarRow
@@ -109,98 +114,57 @@ private fun CardIcon.vector(): ImageVector = when (this) {
 }
 
 /**
- * The Inbox place: what needs the owner, what HQ reports, and what was decided. With [tasksPane] and [helpersPane] the sheet also
- * has a Tasks tab and a Helpers tab; without them it has the two it always had.
+ * The Inbox place. Its first screen is what is stopped until the owner acts and, under it, what happened while they were away
+ * ([InboxHome]); Updates and Done are its history, one tap away. Nothing on the first screen is a backlog to work through.
  */
 @Composable
-fun InboxScreen(
-    ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit, onSeeAllowed: () -> Unit = {},
-    tasksPane: (@Composable () -> Unit)? = null, helpersPane: (@Composable () -> Unit)? = null,
-) {
-    // A chip is a way of looking, not a place: it starts at All again each time the sheet opens.
-    var filter by rememberSaveable { mutableStateOf(UpdateFilter.All) }
-    val work = tasksPane != null && helpersPane != null
+fun InboxScreen(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit, onSeeAllowed: () -> Unit = {}) {
+    // A chip is a way of looking, not a place: it starts at All again each time the history opens.
+    var filter by rememberSaveable(ui.tab == InboxTab.Needs) { mutableStateOf(UpdateFilter.All) }
     Column(Modifier.fillMaxSize()) {
-        PaneTabs(ui, actions.onTab, work)
-        if (ui.tab.inActivity) ActivitySwitch(ui, actions.onTab)
+        if (ui.tab != InboxTab.Needs) {
+            androidx.activity.compose.BackHandler { actions.onTab(InboxTab.Needs) }
+            HistoryHead { actions.onTab(InboxTab.Needs) }
+            ActivitySwitch(ui, actions.onTab)
+        }
         if (ui.tab == InboxTab.Updates) UpdateChips(ui.shownUpdates, filter) { filter = it }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                ui.tab == InboxTab.Updates -> UpdatesFeed(ui, actions, filter)
-                ui.tab == InboxTab.Done -> DoneFeed(ui, actions, onSeeAllowed)
-                ui.tab == InboxTab.Tasks && work -> tasksPane?.invoke()
-                ui.tab == InboxTab.Helpers && work -> helpersPane?.invoke()
-                else -> NeedsFeed(ui, actions, onTakeLook)
+            when (ui.tab) {
+                InboxTab.Updates -> UpdatesFeed(ui, actions, filter, onTakeLook)
+                InboxTab.Done -> DoneFeed(ui, actions, onSeeAllowed)
+                InboxTab.Needs -> InboxHome(ui, actions, onTakeLook)
             }
             ui.line?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter)) }
         }
     }
 }
 
+/** Back from the history to the Inbox's first screen. */
 @Composable
-private fun NeedsFeed(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit) {
-    val cards = ui.shownNeeds
-    if (cards.isEmpty() && ui.secrets.isEmpty() && ui.secretReceipts.isEmpty() && ui.loaded && !ui.offline) {
-        CaughtUp(ui, actions)
-        return
+private fun HistoryHead(onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onBack).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(HqIcons.ArrowBack, null, Modifier.size(20.dp), tint = Mts.Ink)
+        Text(stringResource(R.string.inbox_history_link), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.asHeading())
     }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    val state = rememberNeedsState()
-    example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Inbox, list)
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ui.banner?.let { b -> item(key = "notif-banner") { NotifBanner(b, actions) } }
-        val batch = BatchApprove.pick(cards)
-        if (BatchApprove.offered(batch) || ui.batchNote != null) item(key = "batch-approve") { BatchApproveCard(batch, ui.batchBusy, ui.offline, ui.batchNote) { actions.onApproveLowRisk(batch) } }
-        if (ui.handoffsSafe >= HandoffDesk.MIN || ui.handoffNote != null) item(key = "handoff-desk") { HandoffDeskCard(ui.handoffsSafe, ui.handoffBusy, ui.offline, ui.handoffNote, actions.onFileHandoffs) }
-        if (!ui.loaded && cards.isEmpty() && !ui.offline) item(key = "skeleton") { example.hq.spike.ui.shell.SkeletonCards() }
-        items(ui.secretReceipts, key = { "secret-receipt-${it.resolution.requestId}" }) { SecretReceiptCard(it.resolution) }
-        items(ui.secrets, key = { "secret-${it.requestId}" }) { req -> SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
-        if (ui.offline) item(key = "offline") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(if (cards.isEmpty()) R.string.inbox_needs_offline_none else R.string.inbox_needs_offline_last), actions.onRefresh, inset = 0.dp) }
-        if (!NeedsLayout.grouped(cards)) {
-            items(cards, key = { it.id }) { card -> NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook, ui.sandboxStarters) }
-            return@LazyColumn
+}
+
+/**
+ * What still waits without asking for the owner (a silenced topic, a helper's own prompt), folded at the top of Updates: no
+ * count, so it can be answered without ever looking like work owed.
+ */
+@Composable
+private fun AlsoWaiting(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit, open: Boolean, onToggle: () -> Unit) {
+    val cards = ui.alsoWaiting
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.inbox_also_waiting), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f).asHeading())
+            TextButton(stringResource(if (open) R.string.inbox_helpers_hide else R.string.inbox_helpers_open), onClick = onToggle)
+            if (NeedsLayout.oldHelpers(cards).isNotEmpty()) TextButton(stringResource(R.string.inbox_helpers_clear), onClick = actions.onClearHelpers)
         }
-        groupedNeeds(state, ui, cards, actions, onTakeLook)
-    }
-}
-
-/** Decisions only the owner can make first (the oldest in full), then the helper requests folded into one row. */
-private fun androidx.compose.foundation.lazy.LazyListScope.groupedNeeds(state: NeedsState, ui: InboxUi, cards: List<InboxCard>, actions: InboxActions, onTakeLook: (InboxCard) -> Unit) {
-    val layout = NeedsLayout.of(cards, state.focus, state.showAll)
-    if (ui.catchUp) item(key = "catch-up") { CatchUpCard(cards.size, NeedsLayout.oldHelpers(cards).size, cards.count { !it.fromHelpers }, actions) }
-    layout.hero?.let { hero -> item(key = "hero-${hero.id}") { NeedCard(hero, ui.answering[hero.id], ui.offline, actions, onTakeLook, ui.sandboxStarters) } }
-    items(layout.rows, key = { "row-${it.id}" }) { card -> NeedRow(card, onOpen = { state.focus = card.id }) }
-    if (layout.folded > 0) item(key = "folded") { FoldedRow(layout.folded) { state.showAll = true } }
-    if (layout.helpers.isNotEmpty()) {
-        item(key = "helper-group") { HelperGroupRow(layout.helpers.size, NeedsLayout.oldHelpers(layout.helpers).isNotEmpty(), state.helpersOpen, onOpen = { state.helpersOpen = !state.helpersOpen }, onClear = actions.onClearHelpers) }
-        if (state.helpersOpen) items(layout.helpers, key = { "helper-${it.id}" }) { card -> NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook, ui.sandboxStarters) }
-    }
-}
-
-/** What the grouped Needs tab remembers while it is open: the row opened in place, whether every row shows, whether the helper group is open. */
-private class NeedsState(focus: androidx.compose.runtime.MutableState<String?>, showAll: androidx.compose.runtime.MutableState<Boolean>, helpersOpen: androidx.compose.runtime.MutableState<Boolean>) {
-    var focus by focus
-    var showAll by showAll
-    var helpersOpen by helpersOpen
-}
-
-@Composable
-private fun rememberNeedsState() = NeedsState(
-    androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) },
-    androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) },
-    androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) },
-)
-
-/** The one card at the top while a pile of helper requests waits: clear the old ones, or look at the decisions. */
-@Composable
-private fun CatchUpCard(total: Int, old: Int, mine: Int, actions: InboxActions) {
-    val shape = RoundedCornerShape(16.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(pluralStringResource(R.plurals.inbox_catch_up_body, old, total, old), style = HqType.BodySm.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Mts.Ink)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton(stringResource(R.string.inbox_catch_up_clear), Modifier.fillMaxWidth(), onClick = actions.onClearHelpers)
-            if (mine > 0) example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.inbox_catch_up_show, mine), Modifier.fillMaxWidth(), onClick = actions.onShowOwner)
-        }
+        if (open) for (card in cards) key(card.id) { NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook, ui.sandboxStarters) }
     }
 }
 
@@ -208,44 +172,6 @@ private fun CatchUpCard(total: Int, old: Int, mine: Int, actions: InboxActions) 
 @Composable
 internal fun InTopicLine(topic: TopicRef, modifier: Modifier = Modifier) {
     Text(stringResource(R.string.topic_card_in, topic.name), style = SmallText, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
-}
-
-/** A decision that is not the hero: who and what, how long ago, and a tap that opens it in place. */
-@Composable
-private fun NeedRow(card: InboxCard, onOpen: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape)
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.inbox_row_open), onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(card.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOf(card.where, InboxWords.ago(card.createdAt)).filter { it.isNotBlank() }.joinToString(" · "), style = SmallText, color = Mts.InkMuted, maxLines = 1)
-            card.topic?.let { InTopicLine(it) }
-        }
-    }
-}
-
-@Composable
-private fun FoldedRow(n: Int, onShow: () -> Unit) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onShow), contentAlignment = Alignment.Center) {
-        Text(stringResource(R.string.needs_folded, n), style = HqType.BodySmBold, color = Mts.BrandBlue)
-    }
-}
-
-/** The helper requests, folded: how many, with Open to list them and Clear to put them away (undoable). */
-@Composable
-private fun HelperGroupRow(n: Int, canClear: Boolean, open: Boolean, onOpen: () -> Unit, onClear: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).padding(start = 16.dp, end = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(stringResource(R.string.inbox_helpers_group, n), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
-        TextButton(stringResource(if (open) R.string.inbox_helpers_hide else R.string.inbox_helpers_open), onClick = onOpen)
-        if (canClear) TextButton(stringResource(R.string.inbox_helpers_clear), onClick = onClear)
-    }
 }
 
 /** A new sign-in's line: which device, when, and what to do if it was not you. */
@@ -267,94 +193,28 @@ fun SignOutAsk(ui: InboxUi, actions: InboxActions) {
     example.hq.spike.ui.shell.ConfirmDialog(example.hq.spike.ui.shell.ConfirmCopy.signOutDevice(context, name), { actions.onAskSignOut(null) }, actions.onSignOutConfirm, busy = ui.signingOut, error = ui.signOutError)
 }
 
-/** Most unattached ("Not from this chat") requests shown inline in a chat; the rest stay behind Needs you. */
-const val OTHER_CHAT_LIMIT = 3
-
 /**
- * The requests a chat is waiting on, shown in that chat above the composer with the same card and the same buttons as the
- * Inbox, so the owner answers where they asked. Answering here answers the Inbox item.
+ * The requests this chat is waiting on, shown in it above the composer with the same card and the same buttons as the
+ * Inbox, so the owner answers where they asked. Answering here answers the Inbox item. Requests from elsewhere stay in the
+ * Inbox and are not brought into the conversation.
  */
 @Composable
 fun ChatNeeds(
     cards: List<InboxCard>,
     ui: InboxUi,
     actions: InboxActions,
-    layerOpen: Boolean = example.hq.spike.ui.shell.LocalNeedsLayerOpen.current,
     resolved: List<Resolved> = emptyList(),
-    otherCards: List<InboxCard> = emptyList(),
     threadId: String? = null,
-    through: String? = null,
-    streaming: Boolean = false,
-    onMarkReviewed: (suspend (String, String) -> Unit)? = null,
-    onRefreshThread: () -> Unit = {},
 ) {
-    // While Needs you is open it holds the live secret card, so the thread keeps none: two entry cards for one secret would be two places to type it.
-    val secrets = if (layerOpen) emptyList() else secretsOfChat(ui.secrets, threadId)
+    val secrets = secretsOfChat(ui.secrets, threadId)
     val receipts = receiptsOfChat(ui.secretReceipts, threadId)
-    if (cards.isEmpty() && otherCards.isEmpty() && resolved.isEmpty() && secrets.isEmpty() && receipts.isEmpty()) return
+    if (cards.isEmpty() && resolved.isEmpty() && secrets.isEmpty() && receipts.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (r in receipts) SecretReceiptCard(r.resolution)
         for (req in secrets) key(req.requestId) { SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
         for (r in resolved) ResolvedStub(r)
-        // While Needs you is open it holds the live buttons, so the thread keeps a stub: one answer to a request on the screen, never two.
-        if (cards.isNotEmpty() && !layerOpen) Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
-        for (card in cards) {
-            if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = threadId, through = through, streaming = streaming, onMarkReviewed = onMarkReviewed, onRefreshThread = onRefreshThread)
-        }
-        if (otherCards.isNotEmpty()) {
-            Text(stringResource(R.string.chat_approval_other_header), style = SmallText, color = Mts.InkMuted)
-            for (card in otherCards) {
-                // No "I checked this": the card is not from this chat, so this chat's replies are not what it read.
-                if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = null, through = null, streaming = streaming, onMarkReviewed = null)
-            }
-        }
-    }
-}
-
-/** Button shown on a tainted card or the latest tainted HQ reply to call POST /api/chat/threads/{id}/reviewed. */
-@Composable
-fun ReviewedSafeButton(
-    threadId: String,
-    through: String,
-    onMarkReviewed: suspend (String, String) -> Unit,
-    modifier: Modifier = Modifier,
-    streaming: Boolean = false,
-    onRefreshThread: () -> Unit = {},
-) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var busy by remember(threadId) { mutableStateOf(false) }
-    var doneThrough by remember(threadId) { mutableStateOf<String?>(null) }
-    var error by remember(threadId) { mutableStateOf<String?>(null) }
-    val changedMessage = stringResource(R.string.chat_reviewed_changed)
-    if (streaming || through.isBlank() || doneThrough == through) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        example.hq.spike.ui.helpers.OutlineButton(
-            label = stringResource(R.string.chat_reviewed_safe),
-            enabled = !busy,
-        ) {
-            if (busy) return@OutlineButton
-            val tappedThrough = through
-            busy = true
-            error = null
-            scope.launch {
-                try {
-                    onMarkReviewed(threadId, tappedThrough)
-                    doneThrough = tappedThrough
-                } catch (e: example.hq.spike.data.HqUnavailable) {
-                    if (e.status == example.hq.spike.data.HqClient.HTTP_CONFLICT) {
-                        onRefreshThread()
-                        error = changedMessage
-                    } else {
-                        error = e.serverMessage?.ifBlank { null } ?: e.message?.ifBlank { null } ?: "Couldn't mark as reviewed."
-                    }
-                } catch (e: Exception) {
-                    error = e.message?.ifBlank { null } ?: "Couldn't mark as reviewed."
-                } finally {
-                    busy = false
-                }
-            }
-        }
-        error?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
+        if (cards.isNotEmpty()) Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
+        for (card in cards) NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = threadId)
     }
 }
 
@@ -370,22 +230,6 @@ private fun ResolvedStub(r: Resolved) {
     ) {
         Text(r.card.title, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(outcome, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-    }
-}
-
-/** A request that is waiting in the Needs you layer: its title under "Waiting in Needs you", with no button to press. */
-@Composable
-private fun WaitingStub(card: InboxCard) {
-    val shape = RoundedCornerShape(12.dp)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).border(1.dp, Mts.Hairline, shape).padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).background(Mts.Amber, CircleShape))
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.chat_stub_waiting), style = SmallText, color = Mts.InkMuted, maxLines = 1)
-            Text(card.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
     }
 }
 
@@ -442,10 +286,6 @@ private fun needsOwnerAnswer(card: InboxCard): Boolean =
 fun needsOfChat(needs: List<InboxCard>, threadId: String?, sessionIds: Set<String> = emptySet()): List<InboxCard> =
     if (threadId == null) emptyList() else needs.filter { ofChat(it, threadId, sessionIds) && needsOwnerAnswer(it) }
 
-/** Unattached owner-answer requests (`chat == null`, shown under "Not from this chat"), capped at [limit]. */
-fun otherNeedsOfChat(needs: List<InboxCard>, limit: Int = OTHER_CHAT_LIMIT): List<InboxCard> =
-    needs.filter { it.hasChat && it.chat == null && needsOwnerAnswer(it) }.take(limit)
-
 /** The answers given a moment ago to requests of the chat [threadId], shown in place of their cards. */
 fun resolvedOfChat(resolved: List<Resolved>, threadId: String?, sessionIds: Set<String> = emptySet()): List<Resolved> =
     if (threadId == null) emptyList() else resolved.filter { ofChat(it.card, threadId, sessionIds) }
@@ -467,17 +307,15 @@ internal fun NeedCard(
     onTakeLook: (InboxCard) -> Unit,
     starters: List<SandboxGrantProfile> = emptyList(),
     threadId: String? = null,
-    through: String? = null,
-    streaming: Boolean = false,
-    onMarkReviewed: (suspend (String, String) -> Unit)? = null,
-    onRefreshThread: () -> Unit = {},
 ) {
     HideOverlays()
     val shape = RoundedCornerShape(16.dp)
     val waiting = card.kind == CardKind.HelperAsks
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, if (waiting) Mts.Amber else Mts.Hairline, shape)
-            .clickable(role = Role.Button, onClickLabel = "Details") { actions.onDetails(card) }.padding(16.dp),
+            .clickable(role = Role.Button, onClickLabel = "Details") { actions.onDetails(card) }
+            // The Details link is a 48 dp target with its own room around the word, so the card adds little under it.
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (card.kind == CardKind.Approval && card.canAllow) 4.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -492,6 +330,9 @@ internal fun NeedCard(
         card.quote?.let { QuoteLine(it, card.createdAt) }
         if (card.kind == CardKind.SandboxGrant && card.sandboxGrant != null) {
             SandboxGrantBody(card.sandboxGrant)
+        } else if (card.kind == CardKind.Approval && card.request != null) {
+            RequestBox(card.request, full = false) { path, name -> actions.onOpenRequestFile(card, path, name) }
+            ReadFirstNote(card)
         } else if (card.sends != null) {
             MessageQuoteBox(card.sends)
         } else if (card.summary.isNotEmpty()) {
@@ -500,9 +341,6 @@ internal fun NeedCard(
         } else {
             Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.body, style = HqType.BodySm.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Mts.Ink, maxLines = BODY_LINES, overflow = TextOverflow.Ellipsis)
             ReadFirstNote(card)
-        }
-        if (card.tainted && !streaming && threadId != null && !through.isNullOrBlank() && onMarkReviewed != null) {
-            ReviewedSafeButton(threadId, through, onMarkReviewed, streaming = streaming, onRefreshThread = onRefreshThread)
         }
         (answer as? Answer.Failed)?.let { Text(it.reason, style = HqType.BodySm, color = Mts.Amber) }
         AnswerRow(card, answer, offline, actions, onTakeLook, starters = starters)
@@ -701,11 +539,33 @@ private fun ReminderAnswerRow(card: InboxCard, sending: Boolean, offline: Boolea
     }
 }
 
+/** Text sent from another device: the way to the page that shows it and copies it. */
+@Composable
+private fun SentButton(card: InboxCard, actions: InboxActions) {
+    val openWeb = LocalOpenWeb.current
+    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = { actions.onRead(card); openWeb(WebPage.Send) }), contentAlignment = Alignment.CenterStart) {
+        Text(stringResource(R.string.send_see_copy), style = HqType.BodySmBold, color = Mts.BrandBlue)
+    }
+}
+
+/** What a tap on an item's file does. A picture opens full screen here and counts as read; any other file goes to the app that reads it. */
+@Composable
+internal fun openItemFile(card: InboxCard, actions: InboxActions): () -> Unit {
+    val show = LocalShowPicture.current
+    return {
+        val path = card.file
+        if (path != null && Pictures.isPicture(path)) {
+            show(PictureSource.VaultFile(Pictures.at(path)))
+            actions.onRead(card)
+        } else actions.onOpenFile(card)
+    }
+}
+
 /** Opens the file an item hands over. The file is fetched in the app; its name is on this button only, never in a push. */
 @Composable
 private fun FileButton(name: String, card: InboxCard, actions: InboxActions) {
     val label = stringResource(R.string.chat_file_chip_open) + " · " + name
-    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = { actions.onOpenFile(card) }), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = openItemFile(card, actions)), contentAlignment = Alignment.CenterStart) {
         Text(label, style = HqType.BodySmBold, color = Mts.BrandBlue)
     }
 }
@@ -792,28 +652,6 @@ private fun Avatar(icon: ImageVector) {
 
 /** Nothing waits on the owner: a check, when it was last looked, and what was decided today. */
 @Composable
-private fun CaughtUp(ui: InboxUi, actions: InboxActions) {
-    val today = ActivityWords.decided(ui.done).filter { InboxWords.sameDay(it.createdAt) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
-        ui.banner?.let { b -> item(key = "notif-banner") { Box(Modifier.padding(top = 12.dp)) { NotifBanner(b, actions) } } }
-        item {
-            Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 48.dp, end = 24.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(64.dp).background(Mts.Surface200, CircleShape), contentAlignment = Alignment.Center) { Icon(HqIcons.Check, null, Modifier.size(32.dp), tint = Mts.BrandGreen) }
-                Text(stringResource(R.string.inbox_you_re_all_caught), style = HqType.H2, color = Mts.Ink, textAlign = TextAlign.Center)
-                Text(
-                    if (ui.checkedAt.isNotBlank()) stringResource(R.string.inbox_caught_up_body, ui.checkedAt) else stringResource(R.string.lanes_next_clear),
-                    style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center,
-                )
-            }
-        }
-        if (today.isNotEmpty()) {
-            item { Text(stringResource(R.string.inbox_decided_today).uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.asHeading().padding(bottom = 6.dp)) }
-            item { DoneList(today, actions, ui.restoring) }
-        }
-    }
-}
-
-@Composable
 internal fun DoneList(entries: List<DoneEntry>, actions: InboxActions, restoring: Set<String> = emptySet()) {
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100)) {
@@ -830,9 +668,11 @@ internal fun DoneList(entries: List<DoneEntry>, actions: InboxActions, restoring
 }
 
 @Composable
-private fun UpdatesFeed(ui: InboxUi, actions: InboxActions, filter: UpdateFilter = UpdateFilter.All) {
+private fun UpdatesFeed(ui: InboxUi, actions: InboxActions, filter: UpdateFilter, onTakeLook: (InboxCard) -> Unit) {
     val rows = UpdateKinds.shown(ui.shownUpdates, filter)
+    var waitingOpen by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        if (filter == UpdateFilter.All && ui.alsoWaiting.isNotEmpty()) item(key = "also-waiting") { AlsoWaiting(ui, actions, onTakeLook, waitingOpen) { waitingOpen = !waitingOpen } }
         // Mark all and Clear all act on every update, whichever chip is on, so they show while there is any update at all.
         if (ui.shownUpdates.isNotEmpty()) item {
             // Two lines at large text, each phrase whole, instead of one phrase broken beside the other.
@@ -890,6 +730,7 @@ private fun UpdateRow(card: InboxCard, actions: InboxActions) {
                 Text(card.title, style = HqType.BodyBold, color = Mts.Ink)
                 if (card.body.isNotBlank()) Text(card.body, style = HqType.BodySm, color = Mts.InkMuted, maxLines = if (open) Int.MAX_VALUE else if (largeText) UPDATE_BODY_LINES + 1 else UPDATE_BODY_LINES, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!open && it.hasVisualOverflow) clipped = true })
                 card.fileName?.let { name -> FileButton(name, card, actions) }
+                if (card.sourceTask == InboxWords.SENT_SOURCE) SentButton(card, actions)
                 card.openLabel?.let { label ->
                     val word = label.ifBlank { stringResource(R.string.inbox_bring_back) }
                     val named = stringResource(R.string.inbox_bring_back_named, word, card.title)
@@ -926,8 +767,15 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
                 }
             }
             card.quote?.let { QuoteLine(it, card.createdAt) }
-            // A card with facts shows them first, each whole; the raw call is tucked away under "Show the exact request".
-            if (card.summary.isNotEmpty()) {
+            // A request laid out to be read comes first, whole; HQ's own words for it are under "Show the exact request".
+            val request = card.request
+            if (request != null) {
+                card.outcome?.let { Text(it, style = HqType.Body, color = Mts.Ink) }
+                RequestBox(request, full = true) { path, name -> actions.onOpenRequestFile(card, path, name) }
+                if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
+                val exact = card.fullBody.ifEmpty { card.body }
+                RawRequest(card.tool ?: card.title, card.toolArgs ?: exact, open = false)
+            } else if (card.summary.isNotEmpty()) {
                 SummaryBox(card.summary)
                 if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
                 if (card.tool != null) Text(stringResource(R.string.approval_in_words), style = HqType.BodySmBold, color = Mts.Ink)
@@ -939,10 +787,10 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
             }
             if (card.kind == CardKind.SandboxGrant && card.sandboxGrant != null) {
                 SandboxGrantBody(card.sandboxGrant)
-            } else {
+            } else if (request == null) {
                 Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.fullBody.ifEmpty { card.body }, style = HqType.Body, color = Mts.InkMuted)
             }
-            if (card.summary.isNotEmpty()) card.tool?.let { RawRequest(it, card.toolArgs, open = false) }
+            if (request == null && card.summary.isNotEmpty()) card.tool?.let { RawRequest(it, card.toolArgs, open = false) }
             card.fileName?.let { name -> FileButton(name, card, actions) }
             if (card.kind == CardKind.Ask) AskAnswerRow(card, answer == Answer.Sending, offline, actions)
             if (card.canAllow || card.kind == CardKind.Approval) {
@@ -957,6 +805,10 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
         Column(Modifier.fillMaxWidth().background(Mts.Surface100).drawBehind { drawLine(Mts.Hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp)) {
             (answer as? Answer.Failed)?.let { Text(it.reason, style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(bottom = 8.dp)) }
             AnswerRow(card, answer, offline, actions, onTakeLook = onTakeLook, onDetailsPage = true, starters = starters)
+            val asker = card.request?.who
+            if (card.kind == CardKind.Approval && asker != null) {
+                DeclineWithReason(card.id, asker, enabled = answer != Answer.Sending && !offline) { actions.onDeclineWith(card, it) }
+            }
         }
     }
 }

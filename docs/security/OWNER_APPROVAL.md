@@ -41,7 +41,7 @@ off everywhere.
 
 - files and commands on the machine: `bash`, `write_file`, `edit_file`, `rollback_file`, `file_edit_batch`
 - git and GitHub: `git_commit`, `git_pr`, `github_write`
-- HQ itself: `config_edit` (except `get`), `task_lifecycle_set` (except `get`; it sets four task keys, and writes only once the approval layer hands the tool this process's secret, so a session with nobody to ask, or a caller that guesses the argument, changes nothing), `self_update_install`, `self_update_rollback`, `skill_manage`, `slash_command_manage`, `task_delete`
+- HQ itself: `config_edit` (except `get`), `task_lifecycle_set` (except `get`; it sets six task keys, and writes only once the approval layer hands the tool this process's secret, so a session with nobody to ask, or a caller that guesses the argument, changes nothing), `self_update_install`, `self_update_rollback`, `skill_manage`, `slash_command_manage`, `task_delete`
 - scheduling an unattended turn: `watch_create`. A watch firing runs later with the owner's tools
   and nobody to ask, so the model (or text it read) setting one up is asked about once, here
 - installing coding helpers and opening their sign-in on a computer (`helper_setup` with `setup`, `install` or `login`): one approval for the whole batch, asked in every mode but bypass; `docs/HELPER_SETUP.md`
@@ -70,7 +70,7 @@ A call to a remote MCP server (`<name>_call`) is judged by `hq_tool_api::connect
 |------|----------------|-------------------------|
 | Looks | get, list, search, read, a service's own list of tools | runs |
 | Saves | folders, labels, moving, archiving, drafts, the owner's own tasks and pages | runs |
-| Acts | sending, sharing, commenting, inviting, deleting (to the trash too), forwarding rules, accounts, keys, spending, and whatever HQ cannot tell | asks |
+| Acts | sending, sharing, commenting, inviting, deleting (to the trash too), forwarding rules, accounts, keys, spending, anything that sends or deletes later by itself, and whatever HQ cannot tell | asks |
 
 1. **The tool's name is read first.** Services often leave the label out, and some set it wrong: a
    `sendEmail` labelled read-only still asks, and a `listTools` with no label runs.
@@ -79,7 +79,11 @@ A call to a remote MCP server (`<name>_call`) is judged by `hq_tool_api::connect
    HQ knows and no label asks.
 3. **Then the arguments.** A tool that runs another (`executeTools`, `hq_call`) goes as far as the tool
    named inside it. An `action` or `method` that deletes, a person named in a save (an assignee, a guest,
-   "@sam"), `send: true` and SQL that changes something all ask.
+   "@sam"), and SQL that changes something all ask. So does a save that goes out, now or later:
+   `send: true`, a schedule (`isSchedule`, `scheduleTime`), `status: "publish"` or `draft: false`.
+4. **What a save leaves behind.** Clean-up jobs, schedules, workflows and report generators keep
+   working with nobody there, and a signature or a display name goes out on later mail. Adding or
+   changing one asks.
 
 Whether a page or a project is already shared with others cannot be told from a call, so a save there runs.
 
@@ -88,6 +92,19 @@ A chat that has read outside text is no different (`remote_mcp_reason` in
 alone would ask at every step. What a look or a save carries goes only to the service the owner signed in
 to. The exception is a web address the chat made up, given to a tool as a field of its own: that asks.
 On a turn with nobody to ask, after outside text, a look runs and a save does not.
+
+**Files and earlier sends** (`hq_tools::connected_work`). An agent cannot retype a file into a call, so it
+writes `{"$hq_file": "<vault path>"}` where the tool wants the bytes in base64, and HQ puts them there. A
+file in `_data`, another private folder, a hidden folder or outside the vault is refused. A caller from
+outside needs `vault_read` and the folder rules (`docs/security/EGRESS.md`) for that path, and both are
+checked before anyone is asked. The card lists each file by name, vault path and size, also when a later
+send names only the handle an upload returned, and says `-` for a file HQ never saw. An approval is bound
+to the file's hash: if it changes, nothing is sent. Every call that acts is written down with who made it,
+whom it reached and which files went (`sent_log`), and a card for a send that already went out in the last
+seven days says so ("Already done: ..."). That line is a warning, not a block: the owner decides.
+
+A call that names a file always asks first, also a save that would otherwise run without a card, such as
+an upload to the owner's own mail or drive. A file from the vault leaves HQ only on a yes.
 
 The card says what happens in words ("HQ wants to send an email in Zoho") with the call's own facts under
 it, and the exact call under Details. An app connected from outside is held to the level the
@@ -102,9 +119,9 @@ task history.
 
 Once the session has read outside text, a few more calls ask, in every permission mode but bypass
 (`tainted_reason` in `crates/hq-agent/src/governance/tainted_calls.rs`): `harness_session_send`,
-and the calls the zones list. `web_fetch` and `web_search` no longer ask: once the chat has read
-outside text a fetch runs for an address HQ saw come from outside and is refused for one the model
-composed, and a search is refused above 300 characters (`web_refusal`, `PROMPT_INJECTION.md` rule 4).
+and the calls the zones list. `web_search` never asks, and `web_fetch` asks only for an address the
+model wrote that may hold something of the owner's: a key, a mailbox, a code, a long number. One that is
+only wordy is refused, so the model searches instead, and so is a search above 300 characters (`web_refusal`, `PROMPT_INJECTION.md` rule 4).
 A tainted turn may type
 into or answer only a coding agent its own web chat watches. The reasoning is in
 `PROMPT_INJECTION.md`, rules 4 and 5. This list is narrower than the claude.ai connector's (`connector_confirm_tools()` in
@@ -113,7 +130,7 @@ into or answer only a coding agent its own web chat watches. The reasoning is in
 ## What a rule would refuse, put to the owner instead
 
 A call that a rule stops only because the chat read outside text (a command that opens a network
-connection, a project secret such as `.env`, a model change, a web address the model composed) or
+connection, a project secret such as `.env`, a model change, a web address that may hold something of theirs) or
 because it names a folder outside the ones HQ uses on its own, is not refused in a chat the owner
 drives: it waits on a card like any other call, opening with a line that says why it is there.
 The approval is the same one-call approval as above. Not offered: credential material HQ keeps
@@ -446,8 +463,7 @@ How it runs:
   before anything runs. A list with a call that must be asked alone is refused without asking the
   owner. Each call then runs as its own `hq_call` would, stopping at the first failure.
 
-Turns HQ starts with nobody in the chat do not batch yet
-(`docs/techdebt/batch-unattended-turns-ask-one-by-one.md`).
+Turns HQ starts with nobody in the chat do not batch yet.
 
 ## Approve all (low risk)
 

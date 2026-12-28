@@ -11,9 +11,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 
 /**
- * Calls [onClosed] when the Needs-you sheet goes away for good, so the next one opens on Needs. The tab lives in the view model,
- * which outlives the sheet: without this, leaving it on Updates or Tasks made "2 need you" open on that tab the next time.
- * A turn of the phone also takes the sheet out of the composition, and must not count: it comes straight back on the same tab.
+ * Calls [onClosed] when the Inbox is left for good, so it next opens on its first screen. The tab lives in the view model,
+ * which outlives the screen: without this, leaving it on the history made the next visit open there. A turn of the phone also
+ * takes the screen out of the composition, and must not count: it comes straight back on the same tab.
  */
 @Composable
 fun NeedsTabOnClose(onClosed: () -> Unit) {

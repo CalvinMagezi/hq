@@ -14,7 +14,8 @@ use serde_json::Value;
 mod name;
 mod words;
 
-pub use words::{Shown, shown};
+pub use name::words as words_of;
+pub use words::{Shown, addresses_named, record, shown, to_whom};
 
 /// The suffix of the tool that calls a server's tools; the rest of its name is the server.
 pub const CALL_TOOL_SUFFIX: &str = "_call";
@@ -149,6 +150,37 @@ fn judge_itself(tool: &str, said: name::Says, label: Option<Label>, args: &Value
     base
 }
 
+/// The tools a call to a connected app runs, from what its gateway tool takes (`tool` and `args`):
+/// the one it names, or those it is handed to run.
+pub fn tools_run(call: &Value) -> Vec<&str> {
+    let Some(tool) = call.get("tool").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let args = call.get("args").unwrap_or(&Value::Null);
+    let said = name::says(tool);
+    if said == name::Says::Runs || names_a_tool(args) {
+        let mut inner = inner_calls(args);
+        if !inner.is_empty() {
+            // "update_page" with a `tool` beside it may do its own deed too.
+            if said != name::Says::Runs {
+                inner.push(tool);
+            }
+            return inner;
+        }
+    }
+    vec![tool]
+}
+
+/// Whether a tool's name says it only reads.
+pub fn only_reads_name(tool: &str) -> bool {
+    name::says(tool) == name::Says::Looks
+}
+
+/// Whether a tool's name says it only reads or writes a draft.
+pub fn reads_or_drafts_name(tool: &str) -> bool {
+    matches!(name::says(tool), name::Says::Looks | name::Says::Drafts)
+}
+
 /// The names of the tools a "run a tool" call would run, wherever in it they stand.
 fn inner_calls(args: &Value) -> Vec<&str> {
     // The plainest field that names a tool wins, so a folder's `name` is not taken for one.
@@ -231,15 +263,41 @@ fn run_by(args: &Value) -> Option<Reach> {
         .max()
 }
 
-/// Whether any word like `sendEmail` stands anywhere in a "run a tool" call, as a key or a value.
+/// Whether any word like `sendEmail` stands anywhere in a "run a tool" call, as a key or a value. How a
+/// list is sorted (`sortOrder`) and an email address are neither.
 fn names_a_deed(v: &Value) -> bool {
     let deed = |s: &str| name::is_compound(s) && name::says(s) == name::Says::Acts;
     match v {
-        Value::Object(map) => map.iter().any(|(k, v)| deed(k) || names_a_deed(v)),
-        Value::Array(list) => list.iter().any(names_a_deed),
-        Value::String(s) => deed(s),
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| (deed(k) && !is_sorting(k, v)) || names_a_deed(v)),
+        Value::Array(items) => items.iter().any(names_a_deed),
+        Value::String(s) => deed(s) && !is_address(s),
         _ => false,
     }
+}
+
+/// `sortOrder: false` or `sort_order: "desc"`: exactly these names, with a value that holds no arguments.
+fn is_sorting(key: &str, value: &Value) -> bool {
+    let plain = match value {
+        Value::Bool(_) | Value::Number(_) | Value::Null => true,
+        Value::String(s) => s.chars().all(|c| c.is_ascii_alphabetic()),
+        Value::Array(_) | Value::Object(_) => false,
+    };
+    plain && matches!(key, "sortOrder" | "sort_order")
+}
+
+/// `notify@example.com`, alone or after a search field (`sender:`). A tool with a version after its name
+/// (`send_mail@1.0`) is not one.
+fn is_address(s: &str) -> bool {
+    let Some((_, domain)) = s.split_once('@') else {
+        return false;
+    };
+    let one_word = !s.contains(|c: char| c.is_whitespace() || "/{}\"'(),;".contains(c));
+    one_word
+        && domain.rsplit_once('.').is_some_and(|(host, end)| {
+            !host.is_empty() && end.len() > 1 && end.chars().all(|c| c.is_ascii_alphabetic())
+        })
 }
 
 /// What an `action` or a `method` in the arguments says, for a tool that does several things.
@@ -321,8 +379,9 @@ fn mentions(text: &str) -> bool {
     false
 }
 
-/// A switch such as `send: true` or `notifyUsers: ["1"]` that makes a save reach somebody.
-fn sends_now(args: &Value) -> bool {
+/// A switch such as `send: true`, `isSchedule: true` or `status: "publish"` that makes a save reach
+/// somebody, now or later.
+pub fn sends_now(args: &Value) -> bool {
     match args {
         Value::Object(map) => map.iter().any(|(k, v)| {
             let on = match v {
@@ -333,7 +392,9 @@ fn sends_now(args: &Value) -> bool {
                 ),
                 _ => true,
             };
-            on && name::is_a_send_switch(k) || sends_now(v)
+            let publishes = name::is_a_draft_switch(k) && matches!(v, Value::Bool(false))
+                || v.as_str().is_some_and(|s| name::is_a_sending_value(k, s));
+            on && name::is_a_send_switch(k) || publishes || sends_now(v)
         }),
         Value::Array(list) => list.iter().any(sends_now),
         _ => false,

@@ -50,10 +50,16 @@ tar = { workspace = true }
 flate2 = { workspace = true }
 dirs = { workspace = true }
 base64 = "0.22"
+# Opens an email in its original form, so its attachments reach the agent whole.
+mail-parser = "0.11"
 which = { workspace = true }
 regex = { workspace = true }
+html2text = { workspace = true }
 rusqlite = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+# Reads the pictures a device run leaves as a zip (`device_run`).
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [features]
 default = [
@@ -79,5 +85,4 @@ libc = "0.2"
 tokio = { workspace = true, features = ["test-util"] }
 toml = { workspace = true }
 filetime = "0.2"
-zip = { version = "9", default-features = false, features = ["deflate"] }
 wiremock = "0.6"

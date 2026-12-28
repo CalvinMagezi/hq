@@ -1,7 +1,10 @@
 //! Vault read tools: notes, outlines, sections, context, listings, and batch reads.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
+use hq_db::Database;
+use hq_db::sections::SectionIndex;
+use hq_db::sections::state::Marks;
 use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -41,11 +44,55 @@ const MAX_SAME_NAME: usize = 3;
 /// Read a single note by relative path with line slicing options.
 pub struct VaultReadTool {
     vault: Arc<VaultClient>,
+    state: Option<StateOf>,
 }
 
 impl VaultReadTool {
     pub fn new(vault: Arc<VaultClient>) -> Self {
-        Self { vault }
+        Self { vault, state: None }
+    }
+
+    /// Say beside a note what the state lines of the vault say of it.
+    pub fn with_state(mut self, db: Arc<Database>) -> Self {
+        self.state = Some(StateOf::new(&self.vault, db));
+        self
+    }
+}
+
+/// Reads the state lines from the section index, for tools that hand a note's text out.
+#[derive(Clone)]
+struct StateOf {
+    vault: VaultClient,
+    index: SectionIndex,
+    db: Arc<Database>,
+}
+
+impl StateOf {
+    fn new(vault: &VaultClient, db: Arc<Database>) -> Self {
+        Self {
+            vault: vault.clone(),
+            index: SectionIndex::of_vault(vault.vault_path()),
+            db,
+        }
+    }
+
+    /// What is true today of the area a hub note fronts. Empty for any other note.
+    fn hub_top(&self, path: &str) -> Option<Value> {
+        hq_memory::brief::hub_top(&self.vault, &self.db, path, false, chrono::Utc::now())
+            .unwrap_or_else(|e| {
+                tracing::warn!("vault_read: live top unreadable: {e:#}");
+                None
+            })
+    }
+
+    /// Empty while there is no index, and when it cannot be read: a read never fails for it.
+    fn marks(&self) -> Marks {
+        self.db
+            .with_conn(|conn| self.index.marks(conn))
+            .unwrap_or_else(|e| {
+                tracing::warn!("vault_read: state lines unreadable: {e:#}");
+                Marks::default()
+            })
     }
 }
 
@@ -65,18 +112,19 @@ impl HqTool for VaultReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read a vault note by relative path. A long note comes back a page at a time: while `more` is true, call again with start_line = `next_start_line`."
+        "Read a vault note by path. A long note comes in pages: while `more`, call again from `next_start_line`."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Relative path (e.g. Notebooks/Projects/foo.md)" },
-                "start_line": { "type": "integer", "description": "Optional 1-indexed start line" },
-                "end_line": { "type": "integer", "description": "Optional 1-indexed end line" },
+                "path": { "type": "string", "description": "e.g. Notebooks/Projects/foo.md" },
+                "start_line": { "type": "integer", "description": "1-indexed" },
+                "end_line": { "type": "integer", "description": "1-indexed" },
                 "include_frontmatter": { "type": "boolean", "description": "Include properties (default true)", "default": true },
-                "start_col": { "type": "integer", "description": "For a line longer than a page: `next_start_col`" }
+                "start_col": { "type": "integer", "description": "For a line longer than a page: `next_start_col`" },
+                "heading": { "type": "string", "description": "A search hit's section" }
             },
             "required": ["path"]
         })
@@ -101,6 +149,11 @@ impl HqTool for VaultReadTool {
             .map(|n| n as usize);
 
         validate_path_in_vault(self.vault.vault_path(), path)?;
+        let heading = args
+            .get("heading")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|h| !h.is_empty());
 
         let vault = self.vault.clone();
         let path_owned = path.to_string();
@@ -137,7 +190,29 @@ impl HqTool for VaultReadTool {
             .map(|n| n as usize)
             .unwrap_or(0);
 
-        // Which lines were asked for. With no range, the first page of a long note.
+        // Which lines were asked for. With no range, the first page of a long note. A line to
+        // start at wins over a heading, so paging on inside a section works.
+        let section = match heading {
+            Some(heading) => {
+                let outline = self.vault.extract_outline(&note.path)?;
+                let found = section_lines(&outline, heading, total_lines);
+                Some(found.with_context(|| {
+                    let titles: Vec<&str> = outline.iter().map(|h| h.title.as_str()).collect();
+                    format!(
+                        "no heading '{heading}' in this note. Its headings: {}",
+                        titles.join(", ")
+                    )
+                })?)
+            }
+            None => None,
+        };
+        let (start_line, end_line) = match section {
+            Some((s, e)) => (
+                Some(start_line.map_or(s, |from| from.max(s))),
+                Some(end_line.map_or(e, |to| to.min(e))),
+            ),
+            None => (start_line, end_line),
+        };
         let (from, upto, max_lines) = match (start_line, end_line) {
             (Some(s), Some(e)) if s >= 1 && e >= s => (s - 1, e.min(total_lines), usize::MAX),
             (Some(s), None) if s >= 1 => (s - 1, total_lines, usize::MAX),
@@ -172,6 +247,17 @@ impl HqTool for VaultReadTool {
         {
             out["frontmatter"] = json!(note.frontmatter);
         }
+        // A hub shows what is true of its area now, with its first page. It counts against the
+        // page too, and is no part of the note or its hash.
+        if from == 0
+            && start_col == 0
+            && let Some(top) = self
+                .state
+                .as_ref()
+                .and_then(|s| s.hub_top(path.trim_start_matches("./")))
+        {
+            out["live"] = top;
+        }
 
         // What is left of the page after the result's own fields. The gateway cuts the middle out
         // of a result over its limit, and a note read that way has lines missing with nothing to
@@ -192,8 +278,48 @@ impl HqTool for VaultReadTool {
                 out["next_start_col"] = json!(col);
             }
         }
+        if let Some(state) = self
+            .state
+            .as_ref()
+            .and_then(|s| s.marks().about(path.trim_start_matches("./")))
+        {
+            out["state"] = state;
+        }
         Ok(out)
     }
+}
+
+/// The first and last line of the section called `heading`, the headings under it included.
+/// `heading` may be the path a search gives, `Outer > Inner`.
+fn section_lines(
+    outline: &[hq_vault::NoteHeading],
+    heading: &str,
+    total: usize,
+) -> Option<(usize, usize)> {
+    let asked: Vec<String> = heading
+        .split(" > ")
+        .map(|t| t.trim().trim_start_matches('#').trim().to_lowercase())
+        .collect();
+    let mut above: Vec<(usize, String)> = Vec::new();
+    for (at, h) in outline.iter().enumerate() {
+        above.retain(|(level, _)| *level < h.level);
+        above.push((h.level, h.title.to_lowercase()));
+        let titles: Vec<&String> = above.iter().map(|(_, t)| t).collect();
+        let matches = asked.len() <= titles.len()
+            && asked
+                .iter()
+                .rev()
+                .zip(titles.iter().rev())
+                .all(|(a, t)| a == *t);
+        if matches {
+            let end = outline[at + 1..]
+                .iter()
+                .find(|next| next.level <= h.level)
+                .map_or(total, |next| next.start_line - 1);
+            return Some((h.start_line, end));
+        }
+    }
+    None
 }
 
 /// One page of a note's lines.
@@ -502,6 +628,10 @@ impl HqTool for VaultContextTool {
 
 // ─── VaultListTool ──────────────────────────────────────────────
 
+/// Paths in one page of `vault_list`, and the most a call may ask for.
+const LIST_PAGE: usize = 100;
+const LIST_PAGE_MAX: usize = 500;
+
 /// List markdown files in a vault directory.
 pub struct VaultListTool {
     vault: Arc<VaultClient>,
@@ -533,7 +663,9 @@ impl HqTool for VaultListTool {
             "type": "object",
             "properties": {
                 "directory": { "type": "string", "description": "Relative directory to list (default: root)", "default": "" },
-                "recursive": { "type": "boolean", "description": "Recurse into subdirectories", "default": false }
+                "recursive": { "type": "boolean", "description": "Recurse into subdirectories", "default": false },
+                "offset": { "type": "integer" },
+                "limit": { "type": "integer", "description": "Default 100" }
             },
             "required": []
         })
@@ -555,6 +687,9 @@ impl HqTool for VaultListTool {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         validate_path_in_vault(self.vault.vault_path(), dir)?;
+        let number = |key: &str| args.get(key).and_then(Value::as_u64).map(|n| n as usize);
+        let offset = number("offset").unwrap_or(0);
+        let limit = number("limit").unwrap_or(LIST_PAGE).clamp(1, LIST_PAGE_MAX);
 
         let vault = self.vault.clone();
         let dir_owned = dir.to_string();
@@ -570,13 +705,27 @@ impl HqTool for VaultListTool {
                     ),
                 }));
             }
-            let (paths, folders) = if recursive {
+            let (mut paths, folders) = if recursive {
                 (vault.list_notes_recursive(&dir_owned)?, Vec::new())
             } else {
                 (vault.list_notes(&dir_owned)?, folders_in(&here, &dir_owned)?)
             };
-            let mut out = json!({ "paths": paths, "count": paths.len() });
-            if !folders.is_empty() {
+            paths.sort();
+            let total = paths.len();
+            let page: Vec<String> = paths.into_iter().skip(offset).take(limit).collect();
+            let has_more = offset + page.len() < total;
+            let mut out = json!({
+                "paths": page,
+                "count": page.len(),
+                "total": total,
+                "offset": offset,
+                "has_more": has_more,
+            });
+            if has_more {
+                out["next_offset"] = json!(offset + page.len());
+            }
+            // Once, with the first page.
+            if !folders.is_empty() && offset == 0 {
                 out["folders"] = json!(folders);
             }
             Ok(out)
@@ -615,11 +764,18 @@ fn folders_in(here: &std::path::Path, dir: &str) -> Result<Vec<String>> {
 /// Read up to 20 notes at once.
 pub struct VaultBatchReadTool {
     vault: Arc<VaultClient>,
+    state: Option<StateOf>,
 }
 
 impl VaultBatchReadTool {
     pub fn new(vault: Arc<VaultClient>) -> Self {
-        Self { vault }
+        Self { vault, state: None }
+    }
+
+    /// As [`VaultReadTool::with_state`].
+    pub fn with_state(mut self, db: Arc<Database>) -> Self {
+        self.state = Some(StateOf::new(&self.vault, db));
+        self
     }
 }
 
@@ -671,11 +827,19 @@ impl HqTool for VaultBatchReadTool {
         }
 
         let vault = self.vault.clone();
+        let state = self.state.clone();
         let results = tokio::task::spawn_blocking(move || -> Vec<Value> {
+            let marks = state.map(|s| s.marks()).unwrap_or_default();
             paths
                 .iter()
                 .map(|p| match vault.read_note(p) {
-                    Ok(note) => note_to_json(vault.vault_path(), &note),
+                    Ok(note) => {
+                        let mut out = note_to_json(vault.vault_path(), &note);
+                        if let Some(said) = marks.about(p.trim_start_matches("./")) {
+                            out["state"] = said;
+                        }
+                        out
+                    }
                     Err(e) => json!({ "path": p, "error": e.to_string() }),
                 })
                 .collect()

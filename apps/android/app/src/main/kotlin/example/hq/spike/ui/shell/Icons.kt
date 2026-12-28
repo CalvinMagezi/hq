@@ -22,6 +22,7 @@ private fun outline(name: String, vararg paths: String): ImageVector {
 }
 
 object HqIcons {
+    val Work = outline("work", "M4 6h10", "M4 12h16", "M4 18h7", "M16 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0", "M13 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0")
     val Topic = outline("topic", "M6 3v12", "M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M18 9a9 9 0 0 1-9 9")
     val Chat = outline("chat", "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")
     val ChevronDown = outline("chevron-down", "m6 9 6 6 6-6")
@@ -99,6 +100,8 @@ object HqIcons {
         "helpers", "M9.94 14.06 4 20", "M12 3l1.9 4.7L19 9.6l-5.1 1.9L12 16l-1.9-4.5L5 9.6l5.1-1.9z",
         "M19 15l.8 2 2.2.8-2.2.8-.8 2.2-.8-2.2L16 17.8l2.2-.8z",
     )
+    /** The bar's Inbox: a letter tray. */
+    val Tray = outline("tray", "M22 12h-6l-2 3h-4l-2-3H2", "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z")
     val Inbox = outline("inbox", "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.94 1.94 0 0 0 3.4 0")
     val Paste = outline("paste", "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2", "M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z")
     val Filter = outline("filter", "M22 3H2l8 9.46V19l4 2v-8.54z")
@@ -116,6 +119,8 @@ object HqIcons {
     val Gauge = outline("gauge", "m12 14 4-4", "M3.34 19a10 10 0 1 1 17.32 0")
     val Mic = outline("mic", "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3")
     val MicOff = outline("mic_off", "M2 2l20 20", "M9 9v3a3 3 0 0 0 5.1 2.1", "M15 9.3V5a3 3 0 0 0-5.7-1.3", "M19 10v2a7 7 0 0 1-.1 1.2", "M5 10v2a7 7 0 0 0 12 5", "M12 19v3")
+    val Monitor = outline("monitor", "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M8 21h8", "M12 17v4")
+    val Vault = outline("vault", "M5 3h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M12 7a4 4 0 1 0 0 8a4 4 0 1 0 0-8z", "M12 9.5v3", "M6 19v2", "M18 19v2")
     val Lock = outline("lock", "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z", "M7 11V7a5 5 0 0 1 10 0v4")
     val Trash = outline("trash", "M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "M10 11v6", "M14 11v6")
     val Card = outline("card", "M5 6h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z", "M3 10h18", "M16 14.5h2")

@@ -621,7 +621,7 @@ fn worker_harnesses(env: &Env<'_>, task_id: &str) -> Vec<String> {
         .with_conn(move |c| hq_db::harness_sessions_registry::list_for_mission(c, &id))
         .unwrap_or_default()
         .into_iter()
-        .map(|r| crate::harness_alias::canonical_name(&r.harness).to_string())
+        .map(|r| hq_core::harness_alias::canonical_name(&r.harness).to_string())
         .collect()
 }
 
@@ -680,7 +680,7 @@ pub async fn review(
     let mut models = reviewer.models();
     // Prefer a reviewer that did not do the work: stable, so the owner's order holds inside each group.
     let worker = worker_harnesses(env, &ev.task.id);
-    models.sort_by_key(|m| worker.contains(&crate::harness_alias::canonical_name(m).to_string()));
+    models.sort_by_key(|m| worker.contains(&hq_core::harness_alias::canonical_name(m).to_string()));
     if models.is_empty() {
         unusable = reviewer.unavailable();
     }

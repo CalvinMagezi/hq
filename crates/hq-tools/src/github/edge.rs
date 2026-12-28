@@ -6,7 +6,9 @@
 use super::{GithubCloneTool, GithubReadTool, GithubWriteTool};
 use crate::harness_session::edge::Env;
 use crate::harness_session::edge::live::{Backend, Coder, install_backend};
-use crate::harness_session::edge::machine::{Ci, CoderDone, CoderRun, Limits, Publish, Steps};
+use crate::harness_session::edge::machine::{
+    Ci, CoderDone, CoderRun, Limits, Publish, Pushed, Steps,
+};
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use hq_tool_api::registry::HqTool;
@@ -21,6 +23,8 @@ pub struct Live {
     downloaded: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     /// The commit each session's clone turned out to be, by workspace.
     commits: std::sync::Mutex<std::collections::HashMap<String, String>>,
+    /// What each session's last publish did, until the machine reads it.
+    pushes: std::sync::Mutex<std::collections::HashMap<String, Pushed>>,
 }
 
 impl Live {
@@ -30,6 +34,7 @@ impl Live {
             write_repos,
             downloaded: Default::default(),
             commits: Default::default(),
+            pushes: Default::default(),
         }
     }
 }
@@ -157,10 +162,33 @@ impl Steps for Live {
             }
         }
         crate::harness_session::edge::logs::record_files_touched(p.workspace, &touched);
+        let count = |key: &str| reply[key].as_u64().unwrap_or(0);
+        self.pushes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                p.workspace.to_string(),
+                Pushed {
+                    commit: reply["commit"].as_str().map(str::to_string),
+                    parsed: count("syntax_parsed"),
+                    changed: count("changed_count"),
+                },
+            );
         match reply["pull_request"].as_str() {
             Some(url) => Ok(url.to_string()),
             None => bail!("github_write opened no pull request"),
         }
+    }
+
+    fn pushed(&self, workspace: &str) -> Option<Pushed> {
+        self.pushes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(workspace)
+    }
+
+    async fn format_report(&self, repo: &str, branch: &str) -> Result<String> {
+        super::ci_failure::format_report(repo, branch).await
     }
 
     async fn ci(&self, repo: &str, branch: &str) -> Result<Ci> {

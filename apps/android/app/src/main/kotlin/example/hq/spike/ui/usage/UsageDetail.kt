@@ -22,6 +22,9 @@ data class DailyLimit(val title: String, val used: String, val fraction: Float, 
 /** One allowance window on the usage sheet: "5 hours", "12% used", bar fraction, tone, and reset text. */
 data class WindowRow(val label: String, val used: String, val fraction: Float, val tone: LineTone, val reset: String?)
 
+/** What one model used in the last 30 days: its name, then tokens in, the share from cache and tokens out. */
+data class ModelTokensRow(val model: String, val line: String)
+
 /**
  * Everything the usage sheet says, read from what the usage routes already answered. A field is null or empty when HQ has no
  * source for it, and the sheet then leaves that row out instead of guessing: [left] is what is left on the service, [spent] the
@@ -41,6 +44,9 @@ data class UsageDetail(
     val localNote: String?,
     val limit: DailyLimit?,
     val windows: List<WindowRow> = emptyList(),
+    val models: List<ModelTokensRow> = emptyList(),
+    /** Where the owner reads what is left on a plan that tells apps nothing about it. */
+    val planUsageUrl: String? = null,
 )
 
 /** The words of the usage sheet and the More menu's spending line, built from a [UsageSnapshot] the way the usage line is. */
@@ -70,28 +76,54 @@ object UsageSheetWords {
         val row = service?.row
         val status = row.text("status")
         if (UsageWords.onPhone(s, chain.firstOrNull()) || status == "local") {
-            return UsageDetail(UsageWords.LOCAL_PROVIDER, model, null, null, null, emptyList(), null, true, w.s(R.string.usage_sheet_local), null)
+            return UsageDetail(UsageWords.LOCAL_PROVIDER, model, null, null, null, emptyList(), null, true, w.s(R.string.usage_sheet_local), null, models = modelRows(w, s.providers))
         }
         val provider = service?.provider ?: w.s(R.string.usage_line_who_hq)
         val plan = service?.provider == UsageWords.COPILOT && UsageWords.copilotChip(s.copilot) != null
         val left = if (plan) s.copilot.obj("quota").num("remaining")?.let(UsageWords::compact) else UsageWords.leftText(row.obj("provider"))
         val leftWords = left?.let { w.s(if (plan) R.string.usage_sheet_left_requests else R.string.usage_sheet_left) }
-        val (spent, fromRecord) = if (plan) emptyList<SpentFigure>() to false else spentFigures(w, row)
+        // The ChatGPT plan has no money and no balance to show: tokens HQ used, and why that is all.
+        val chatgpt = UsageWords.isPlan(row)
+        val (spent, fromRecord) = if (plan) {
+            emptyList<SpentFigure>() to false
+        } else if (chatgpt) {
+            listOf("today" to R.string.usage_sheet_today, "week" to R.string.usage_sheet_week)
+                .map { (key, label) -> SpentFigure(w.s(label), w.s(R.string.usage_sheet_tokens, UsageWords.compact(UsageWords.tokens(row, key)))) } to true
+        } else {
+            spentFigures(w, row)
+        }
         val windows = windowRows(w, row.obj("provider"), now, zone)
         return UsageDetail(
             provider = provider,
             model = model,
             left = left,
             leftWords = leftWords,
-            status = if (left == null && windows.isEmpty()) UsageWords.statusWords(w, status).takeIf { it.isNotBlank() } else null,
+            status = if (chatgpt && status == "empty") {
+                w.s(R.string.usage_line_limit, provider)
+            } else if (left == null && windows.isEmpty()) {
+                UsageWords.statusWords(w, status).takeIf { it.isNotBlank() }
+            } else {
+                null
+            },
             spent = spent,
-            spentNote = if (fromRecord && spent.isNotEmpty()) w.s(R.string.usage_sheet_record) else null,
+            spentNote = if (chatgpt) w.s(R.string.usage_sheet_plan_note) else if (fromRecord && spent.isNotEmpty()) w.s(R.string.usage_sheet_record) else null,
             local = false,
             localNote = null,
             limit = dailyLimit(w, s.budgets, chain.firstOrNull()?.backend, now, zone),
+            planUsageUrl = if (chatgpt) UsageWords.CHATGPT_USAGE_URL else null,
             windows = windows,
+            models = modelRows(w, s.providers),
         )
     }
+
+    private fun modelRows(w: Words, providers: JSONObject?): List<ModelTokensRow> =
+        providers.arr("models").items().mapNotNull { m ->
+            val name = m.text("model") ?: return@mapNotNull null
+            val input = m.num("input_tokens") ?: 0.0
+            val cached = if (input > 0.0) ((m.num("cache_read_tokens") ?: 0.0) / input * PERCENT).roundToInt().coerceIn(0, 100) else 0
+            val output = UsageWords.compact(m.num("output_tokens") ?: 0.0)
+            ModelTokensRow(name, w.s(R.string.usage_models_row, UsageWords.compact(input), "$cached%", output))
+        }
 
     private fun windowRows(w: Words, reading: JSONObject?, now: Instant, zone: ZoneId): List<WindowRow> =
         UsageWords.windows(reading).map { win ->

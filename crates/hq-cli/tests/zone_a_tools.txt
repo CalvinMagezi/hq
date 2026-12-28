@@ -8,6 +8,7 @@
 # test_browser files its own owner card before a run starts, for one tester, computer, app, list of addresses and login; nothing else it does leaves that run, and the computer keeps one tester's runs from another's (`hq_tools::e2e::outside`).
 # config_edit, helper_setup, host_clean (apply), host_fix (everything but look), host_undo (undo), host_update (apply), desktop_mod (put), e2e (start), vault_export and the office tool ask for some arguments;
 # phone_adb asks for start, install and uninstall, and for every step but looking and stopping once the chat has read outside text; each step inside an owner-opened session is bounded by `phone_allow.rs`.
+# phone_hotspot asks for on and off; status only reads a few numbers from a phone whose owner listed this HQ.
 # device_apps only reads app names: it drops a request file the phone's app answers, deletes the reply once read, and another agent's ask raises an owner card each time, so nothing it does needs a second yes.
 # harness_session_send and _publish ask once the chat has read outside text.
 # sandbox_request is itself the gate: it approves under the owner's profile, asks the owner, or refuses.
@@ -23,6 +24,7 @@
 # task_bulk parks, unparks and restores with no card, as task_shelve, task_unshelve and task_restore do; applying an archive asks (needs_owner), with the whole list on the card, and an undo only reverses the caller's own batch.
 # initiative_merge is the owner's own tidy: it refuses every agent and helper, only counts unless told to apply, keeps every task and id, and undo takes it back.
 # canvas only writes a canvas note under the owner's own folders (never _ or . or instruction folders) and picture files under Exports/, and an edit keeps the text it replaces; canvas_look only saves the pictures it shows under Exports/Checks/. Nothing leaves the device.
+# app_test only keeps HQ's own list of areas and bugs for a test, writes one report note and one device-only item: it starts no helper and drives no browser, a tester's browser still asks as before, and a helper cannot end a whole test.
 # Add a line only after deciding the tool needs no approval.
 # pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
 # trace_export copies ledger rows the owner can already read with `trace` into a new file on the owner's own disk (`_data/ledger/exports/`, mode 0600). It sends nothing out, changes no existing file and reaches only the MCP door on the full key.
@@ -30,7 +32,13 @@
 # trail_marks keeps one-line warnings between agents about a repository in HQ's own database: capped per author and per place, fading by itself, refused when it looks like a secret, never sent anywhere, and shown to a reader as a claim.
 # computer_screen files its own owner card: an outside agent needs a yes for each screen (30 minutes) and another for a step that pays, sends or deletes, and the chat's tool asks the same way (`hq_tools::computer_screen`). A zone would ask twice.
 # work_pass is offered to outside agents only and files its own owner card for one computer, one folder and a few hours; nothing runs without that yes, and it runs only in the strict helper sandbox (`hq_tools::work_pass`, docs/security/WORK_PASS.md).
+# desk_terminal files its own owner card, once per terminal and agent, before anything is read, typed or opened (the owner's choice, 2026-12-28); Stop everything takes every grant back (`hq_tools::desk_terminal`, docs/security/DESK_TERMINAL.md). A zone would ask on every call.
+# approval_run and approval_withdraw act only on the caller's own requests: running goes back through the same gate with the yes the owner already gave, spent once, and never files a second card; withdrawing takes away a card that is still waiting (`hq_tools::own_approvals`).
+# send_to_devices only puts text on the owner's Send page: the owner reads it there and presses Copy, nothing is read back, and each sender has at most ten waiting (`hq_tools::send_to_devices`).
 agent_delegate
+app_test
+approval_run
+approval_withdraw
 brand_assets_add
 canvas
 canvas_look
@@ -38,8 +46,10 @@ command_request
 computer_screen
 context_note_write
 convert_from_markdown
+desk_terminal
 desktop_mod
 device_apps
+device_run
 e2e
 epic_plan
 file_deliver
@@ -92,6 +102,7 @@ office_file
 office_open
 office_part
 phone_adb
+phone_hotspot
 pr_watch
 remind_cancel
 remind_create
@@ -101,6 +112,7 @@ report_done
 report_review
 run_steps
 sandbox_request
+send_to_devices
 session_message_send
 space_create
 space_update

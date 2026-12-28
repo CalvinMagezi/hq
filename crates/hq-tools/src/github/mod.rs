@@ -20,7 +20,9 @@ pub mod app;
 mod areas;
 mod changes;
 mod ci_failure;
+pub mod device_run;
 pub mod edge;
+mod overview;
 mod preview;
 pub mod repos;
 mod runs;
@@ -60,6 +62,7 @@ const API_HOST_URL: &str = "https://api.github.com/";
 const API_PREFIXES: [&str; 5] = ["repos/", "search/", "orgs/", "users/", "rate_limit"];
 const SEARCH_KINDS: [&str; 4] = ["repos", "code", "issues", "prs"];
 const RUN_LIST_ACTION: &str = "run_list";
+const OVERVIEW_ACTION: &str = "overview";
 const WAIT_CI_ACTION: &str = "wait_ci";
 const CI_FAILURE_TAIL_ACTION: &str = "ci_failure_tail";
 const CI_POLL: Duration = Duration::from_secs(20);
@@ -405,13 +408,13 @@ impl HqTool for GithubReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read GitHub without changing anything: repo_view, pr_list, pr_view, pr_diff, issue_list, \
-         issue_view, release_list, run_list, search (kind: repos, code, issues, prs; give repo to search a private one), \
-         file (repo, path, optional ref), api (a GET path under repos/, search/, orgs/ or users/) and wait_ci (repo, ref: \
-         waits for CI on that branch or commit and answers passed, failed, none or running) and ci_failure_tail (repo and one of \
-         run_id, pr or ref: the failing step's last lines of each failed job, at most 150 per job, setup and passing steps \
-         left out; jobs is empty when CI passed). Uses the gh CLI when \
-         installed, otherwise HTTPS with HQ's GitHub App for repositories it covers. Cannot create, edit, comment or merge."
+        "Read GitHub without changing anything. Start on a repository with overview (repo, optional ref): \
+         branches, commits, pull requests, top files and CLAUDE.md or README in one call. Also repo_view, \
+         pr_list, pr_view, pr_diff, issue_list, issue_view, release_list, run_list, search (kind: repos, \
+         code, issues, prs; repo for a private one), file (repo, path, ref), api (GET path under repos/, \
+         search/, orgs/, users/), wait_ci (repo, ref: passed, failed, none or running) and ci_failure_tail \
+         (repo and run_id, pr or ref: last lines of each failed step). Uses gh when installed, else HQ's \
+         GitHub App. Cannot create, edit, comment or merge."
     }
 
     fn category(&self) -> &str {
@@ -426,13 +429,13 @@ impl HqTool for GithubReadTool {
         json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["repo_view", "pr_list", "pr_view", "pr_diff", "issue_list", "issue_view", "release_list", "run_list", "search", "file", "api", "wait_ci", "ci_failure_tail"]},
+                "action": {"type": "string", "enum": ["overview", "repo_view", "pr_list", "pr_view", "pr_diff", "issue_list", "issue_view", "release_list", "run_list", "search", "file", "api", "wait_ci", "ci_failure_tail"]},
                 "repo": {"type": "string", "description": "owner/name"},
                 "number": {"type": "integer", "description": "PR or issue number"},
                 "query": {"type": "string"},
                 "kind": {"type": "string", "enum": ["repos", "code", "issues", "prs"]},
                 "path": {"type": "string", "description": "File path inside the repo, for action file"},
-                "ref": {"type": "string", "description": "Branch, tag or commit, for actions file, wait_ci and ci_failure_tail"},
+                "ref": {"type": "string", "description": "Branch, tag or commit, for actions overview, file, wait_ci and ci_failure_tail"},
                 "run_id": {"type": "integer", "description": "Workflow run id, for action ci_failure_tail"},
                 "pr": {"type": "integer", "description": "Pull request number, for action ci_failure_tail"},
                 "endpoint": {"type": "string", "description": "GET path for action api, for example repos/owner/name/contents/README.md"},
@@ -443,36 +446,46 @@ impl HqTool for GithubReadTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
-        if text(&args, "action") == Some(WAIT_CI_ACTION) {
-            return wait_ci(&args).await;
+        match read(&args).await {
+            Err(e) if overview::is_not_found(&e) => Err(overview::explain_404(&args, e).await),
+            read => read,
         }
-        if text(&args, "action") == Some(RUN_LIST_ACTION) {
-            return runs::run_list(&args).await;
-        }
-        if text(&args, "action") == Some(CI_FAILURE_TAIL_ACTION) {
-            return ci_failure::ci_failure_tail(&args).await;
-        }
-        let call = build_call(&args)?;
-        let have_gh = which::which("gh").is_ok();
-        let output = match (call, have_gh) {
-            (GhCall::Gh(argv), true) => run("gh", &argv, COMMAND_TIMEOUT).await?,
-            (GhCall::ApiGet(path), true) => {
-                run(
-                    "gh",
-                    &["api".into(), "--method".into(), "GET".into(), path],
-                    COMMAND_TIMEOUT,
-                )
-                .await?
-            }
-            (GhCall::ApiGet(path), false) => read_without_gh(&path).await?,
-            (GhCall::Gh(_), false) => {
-                let path = rest_path(&args)
-                    .with_context(|| "this action needs `repo`, and `number` where it applies")?;
-                read_rest(&args, &path).await?
-            }
-        };
-        Ok(json!({ "output": output }))
     }
+}
+
+async fn read(args: &Value) -> Result<Value> {
+    if text(args, "action") == Some(OVERVIEW_ACTION) {
+        return overview::overview(args).await;
+    }
+    if text(args, "action") == Some(WAIT_CI_ACTION) {
+        return wait_ci(args).await;
+    }
+    if text(args, "action") == Some(RUN_LIST_ACTION) {
+        return runs::run_list(args).await;
+    }
+    if text(args, "action") == Some(CI_FAILURE_TAIL_ACTION) {
+        return ci_failure::ci_failure_tail(args).await;
+    }
+    let call = build_call(args)?;
+    let have_gh = which::which("gh").is_ok();
+    let output = match (call, have_gh) {
+        (GhCall::Gh(argv), true) => run("gh", &argv, COMMAND_TIMEOUT).await?,
+        (GhCall::ApiGet(path), true) => {
+            run(
+                "gh",
+                &["api".into(), "--method".into(), "GET".into(), path],
+                COMMAND_TIMEOUT,
+            )
+            .await?
+        }
+        (GhCall::ApiGet(path), false) => read_without_gh(&path).await?,
+        (GhCall::Gh(_), false) => {
+            let path = rest_path(args)
+                .with_context(|| "this action needs `repo`, and `number` where it applies")?;
+            read_rest(args, &path).await?
+        }
+    };
+    Ok(json!({ "output": output }))
 }
 
 /// The REST path of an action `gh` would serve, for a phone without it.

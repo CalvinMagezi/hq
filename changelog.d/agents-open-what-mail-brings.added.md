@@ -1,0 +1,1 @@
+**Agents can see the pictures and files an email brings.** What a connected tool answers with is saved in the vault under `Exports/Downloads`, pictures are shown to the agent, and it is all marked as coming from outside. Zoho Mail damages attachments fetched one at a time, so HQ tells the agent to ask for the original message and opens that instead.

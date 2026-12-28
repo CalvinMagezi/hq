@@ -1,0 +1,1 @@
+**HQ's own coder tries the pages it changes.** When an `hq-edge` session changes a page that runs without a build step, it can now open it from its checkout in HQ's browser engine, fill and press things, and catch script errors and missing files before it publishes, on the phone too. Nothing leaves the device: the check has no network and no saved login.

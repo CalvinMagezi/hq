@@ -14,7 +14,7 @@ import example.hq.spike.data.inProgress
 import example.hq.spike.data.LaneReport
 import example.hq.spike.data.laneQuotas
 import example.hq.spike.data.vaultSignals
-import example.hq.spike.ui.inbox.CardKind
+import example.hq.spike.ui.inbox.InboxSections
 import example.hq.spike.ui.inbox.InboxWords
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -44,7 +44,8 @@ object HqStateFeed {
         wantedGap = minOf(wantedGap, CHANGED_MS)
     }
 
-    /** The launcher came on screen and wants facts from now. */
+    /** The launcher came on screen, or is about to, and wants facts from now. */
+    @JvmStatic
     fun launcherAsked() {
         wantedGap = ASKED_MS
         HubService.wakeAlerts()
@@ -148,7 +149,7 @@ object HqStateFeed {
     /** Rewrites the waiting requests from a fresh pending list, reporting whether the answer failed. */
     internal fun applyInbox(c: Context, items: List<HqClient.InboxItem>, failed: Boolean) {
         if (!wanted(c)) return
-        val waiting = items.filter { !it.silenced && InboxWords.card(it).kind != CardKind.Update }
+        val waiting = items.filter { !it.silenced && InboxSections.asks(InboxWords.card(it)) }
         val now = System.currentTimeMillis()
         HqStateStore.update(c) {
             it.copy(

@@ -97,11 +97,12 @@ internal fun HomeScreen(
                 if (!minimal || hq.acting) ActingChipSlot(hq.acting, hq.onStop)
                 if (drawerOpening != null) {
                     AppDrawer(
-                        snapshot?.apps.orEmpty(), arrangement, feed.state, locked, drawerOpening, style,
+                        (snapshot ?: repository.early)?.apps.orEmpty(), arrangement, feed.state, locked, drawerOpening, style,
                         snapshot?.layout?.reduceMotion == true, actions.rankedApps, closeDrawer, actions::launch,
+                        loading = snapshot == null,
                     )
                 } else {
-                    HomePages(snapshot, feed, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
+                    HomePages(snapshot, repository.early, feed, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
                 }
             }
             DraggedHomeIcon(arrangement)

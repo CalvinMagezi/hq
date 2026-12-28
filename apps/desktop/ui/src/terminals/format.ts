@@ -1,5 +1,6 @@
 // The small words and numbers of the sidebar and the status line.
 import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
+import { agentLook } from './agents'
 import { panesOf } from './tree'
 import type { GitInfo, PaneInfo, Space, Tab, View } from './types'
 
@@ -46,6 +47,13 @@ export function distance(git: GitInfo | undefined): string {
   return [git.behind > 0 ? `↓${git.behind}` : '', git.ahead > 0 ? `↑${git.ahead}` : ''].filter(Boolean).join(' ')
 }
 
+/** Whether a floor's row carries its branch. `main` or `master` with nothing else to tell says
+ * nothing a person needs, and leaving it out keeps the row one line, so more floors fit. */
+export function showsBranch(git: GitInfo | undefined, shared: boolean): boolean {
+  if (!git?.branch) return false
+  return shared || distance(git) !== '' || (git.branch !== 'main' && git.branch !== 'master')
+}
+
 /** The branch line of a space's tooltip. The counts come from the last fetch: nothing here asks the remote. */
 export function branchTip(git: GitInfo | undefined): string {
   if (!git?.branch) return ''
@@ -66,11 +74,21 @@ export function dotColor(spaceId: string): string {
   return DOTS[(Number.isFinite(n) ? n : 0) % DOTS.length]
 }
 
-/** What a tab is called: its own name, else the title its pane set, else the shell's name. */
-export function tabLabel(tab: Tab, info: PaneInfo | undefined): string {
+/** A title without the status glyph an agent puts in front of it (Claude Code's `✳` and its braille spinner).
+ * The sidebar and the strip already show the status; the glyph takes room, and a spinning one redraws them. */
+export function cleanTitle(title: string | undefined): string {
+  return (title ?? '').replace(/^\s*[✢✳✶✻✽\u2800-\u28ff]+\s+/u, '').trim()
+}
+
+/** What a tab is called: its own name, else the title its pane set, else the folder its shell moved to
+ * (`floor` is the floor's own folder), else the agent running in it, else the shell's name. */
+export function tabLabel(tab: Tab, info: PaneInfo | undefined, floor?: string): string {
   if (tab.name) return tab.name
-  const title = info?.title?.trim()
+  const title = cleanTitle(info?.title)
   if (title) return title
+  if (floor && info?.cwd && folderName(info.cwd) !== folderName(floor)) return folderName(info.cwd)
+  // An agent that set no title is still not "a shell".
+  if (info?.agent) return agentLook(info.agent).name
   return 'zsh'
 }
 
@@ -117,10 +135,11 @@ export function agentRows(view: View): AgentRow[] {
   return rows
 }
 
-/** The space's name, and when it holds several agents, what this one is doing. */
+/** The space's name. When it holds several agents, what this one is doing comes first: a narrow sidebar cuts the
+ * end, and the floor's name is the part they share. */
 export function rowLabel(space: string, title: string | undefined, several: boolean): string {
-  const t = title?.trim()
-  return several && t ? `${space} · ${t}` : space
+  const t = cleanTitle(title)
+  return several && t && t !== space ? `${t} · ${space}` : space
 }
 
 export interface Groups {

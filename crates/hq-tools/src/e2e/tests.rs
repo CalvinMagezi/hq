@@ -12,12 +12,14 @@ fn start() -> Value {
 fn only_start_waits_for_the_owner_and_only_page_reads_taint() {
     assert!(changes_computer(&start()));
     for a in [
-        "sign_in", "open", "look", "changes", "act", "wait", "log", "finish", "list", "logins", "",
+        "sign_in", "open", "look", "changes", "act", "wait", "log", "problems", "usage", "finish",
+        "list", "logins", "",
     ] {
         assert!(!changes_computer(&json!({ "action": a })), "{a}");
     }
     for a in [
-        "sign_in", "open", "look", "changes", "act", "wait", "log", "compare", "finish", "replay",
+        "sign_in", "open", "look", "changes", "act", "wait", "log", "problems", "usage", "compare",
+        "finish", "replay",
     ] {
         assert!(output_taints(&json!({ "action": a })), "{a}");
     }
@@ -203,6 +205,8 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
         ("act", json!({"act":{"type":"back"}}), "act"),
         ("wait", json!({"ms": 300}), "wait"),
         ("log", json!({"since": 3}), "log"),
+        ("problems", json!({"since": 2}), "problems"),
+        ("usage", json!({}), "usage"),
     ] {
         let mut args = json!({"action":action,"lane":lane});
         for (k, v) in extra.as_object().unwrap() {
@@ -347,7 +351,7 @@ fn a_yes_covers_the_same_run_for_the_day_and_no_other() {
     for same in [
         but("title", json!("two")),
         but("allow", json!(["https://a.example/", "https://b.example"])),
-        but("engine", json!("chromium")),
+        but("engine", json!("ekyuma")),
     ] {
         assert!(!changes_computer(&same), "{same}");
     }
@@ -356,8 +360,8 @@ fn a_yes_covers_the_same_run_for_the_day_and_no_other() {
         but("allow", json!(["https://a.example"])),
         but("profiles", json!(["demo", "admin"])),
         but("host", json!("mini")),
-        but("engine", json!("ekyuma")),
-        but("services", json!(false)),
+        but("engine", json!("chromium")),
+        but("scripts", json!(false)),
     ] {
         assert!(changes_computer(&other), "{other}");
     }
@@ -369,14 +373,34 @@ fn a_yes_covers_the_same_run_for_the_day_and_no_other() {
 }
 
 #[test]
-fn a_login_means_a_real_browser_and_the_card_says_what_pages_may_load() {
-    assert_eq!(engine_of(&start()), "chromium");
-    assert!(
-        describe(&start())
-            .unwrap()
-            .contains("other public addresses")
-    );
-    let mut strict = start();
+fn a_login_runs_on_our_engine_and_a_phone_screen_on_a_real_browser() {
+    assert_eq!(engine_of(&start()), "ekyuma");
+    assert!(scripts_on(&start()) && !services_on(&start()));
+    assert!(describe(&start()).unwrap().contains("inside the engine"));
+    let with = |key: &str, value: Value| {
+        let mut args = start();
+        args[key] = value;
+        args
+    };
+    // A walk or a poor connection that signs in is a saved-login test too.
+    for args in [
+        with("network", json!("3g")),
+        with("goal", json!("find the inbox")),
+    ] {
+        assert_eq!(engine_of(&args), "ekyuma", "{args}");
+    }
+    assert!(!scripts_on(&with("scripts", json!(false))));
+    for args in [
+        with("device", json!("phone")),
+        with("phone", json!("pixel")),
+        with("services", json!(true)),
+        with("engine", json!("chromium")),
+    ] {
+        assert_eq!(engine_of(&args), "chromium", "{args}");
+    }
+    let real = with("engine", json!("chromium"));
+    assert!(describe(&real).unwrap().contains("other public addresses"));
+    let mut strict = real;
     strict["services"] = json!(false);
     assert!(
         describe(&strict)
@@ -449,7 +473,11 @@ fn our_own_engine_takes_a_network_and_a_data_limit_when_asked() {
     assert_eq!(engine_of(&args), "ekyuma");
     let card = describe(&args).unwrap();
     assert!(card.contains("dropping or gone"), "{card}");
-    assert!(card.contains("no copy of an app"), "{card}");
+    assert!(!card.contains("copy of itself"), "{card}");
+    // With its scripts on, the app's own offline copy works there too, and the card says so.
+    let mut scripted = args.clone();
+    scripted["scripts"] = json!(true);
+    assert!(describe(&scripted).unwrap().contains("copy of itself"));
     // Left to HQ, a poor connection is still tried in a real browser.
     let mut unsaid = args.clone();
     unsaid.as_object_mut().unwrap().remove("engine");
@@ -593,4 +621,220 @@ fn a_yes_for_a_computer_does_not_cover_this_phone() {
     yes::remember(&elsewhere, "macbook");
     assert!(yes::covers(&elsewhere));
     assert!(!yes::covers(&here_args));
+}
+
+#[test]
+fn a_run_is_recorded_or_played_only_by_our_own_engine_and_the_card_says_so() {
+    let start = |extra: Value| {
+        let mut args = json!({"action":"start","target":"http://localhost:3000","title":"t",
+            "profiles":["staging"]});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        args
+    };
+    // A login runs on our engine, and so does a recording of it.
+    assert_eq!(engine_of(&start(json!({}))), "ekyuma");
+    let record = start(json!({"record": true}));
+    assert_eq!(engine_of(&record), "ekyuma");
+    let card = describe(&record).unwrap();
+    assert!(
+        card.contains("for 7 days") && card.contains("recording"),
+        "{card}"
+    );
+    let play = start(json!({"play": "l5-1"}));
+    assert_eq!(engine_of(&play), "ekyuma");
+    let card = describe(&play).unwrap();
+    assert!(card.contains("nothing is fetched"), "{card}");
+    for bad in [
+        json!({"record": true, "play": "l5-1"}),
+        json!({"record": true, "engine": "chromium"}),
+        json!({"play": "l5-1", "device": "phone"}),
+        json!({"play": "../x"}),
+        json!({"record": "yes"}),
+    ] {
+        assert!(mistake(&start(bad.clone()), true).is_some(), "{bad}");
+    }
+}
+
+#[test]
+fn a_host_that_takes_no_notice_of_record_is_told_to_update() {
+    let calls = std::sync::Mutex::new(Vec::new());
+    let ask = |method: &str, _: Value| -> Result<Value> {
+        calls.lock().unwrap().push(method.to_string());
+        Ok(json!({"lane": "l1-1", "engine": "ekyuma"}))
+    };
+    let args = json!({"action":"start","target":"http://localhost:3000","title":"t","record":true});
+    let err = act(&ask, "macbook", "start", &args, Map::new(), None, None).unwrap_err();
+    assert!(err.to_string().contains("host_update"), "{err}");
+    assert_eq!(*calls.lock().unwrap(), vec!["e2e.open", "e2e.close"]);
+}
+
+#[test]
+fn reading_in_parts_and_saying_yes_to_a_pop_up_are_passed_on_only_when_asked() {
+    let look = request_for(
+        "look",
+        &json!({"find": "sack", "from": 40, "max_chars": 900}),
+    );
+    assert_eq!(
+        look,
+        json!({"op": "snapshot", "find": "sack", "from": 40, "max_chars": 900})
+    );
+    assert_eq!(
+        request_for("look", &json!({"from": 0, "find": ""})),
+        json!({"op": "snapshot"})
+    );
+    let press = json!({"type": "click", "reference": "e1-000000"});
+    let plain = request_for("act", &json!({"act": press, "accept_dialogs": false}));
+    assert_eq!(plain, json!({"op": "act", "action": press}));
+    let yes = request_for("act", &json!({"act": press, "accept_dialogs": true}));
+    assert_eq!(yes["accept_dialogs"], true);
+}
+
+#[test]
+fn keeping_files_is_on_the_card_and_only_our_own_engine_does_it() {
+    let mut args = start();
+    args["keep_files"] = json!(true);
+    assert!(refusal(&args).is_none());
+    assert_eq!(engine_of(&args), "ekyuma");
+    let card = describe(&args).unwrap();
+    assert!(card.contains("Exports/Downloads"), "{card}");
+    assert!(!describe(&start()).unwrap().contains("Exports/Downloads"));
+    for (key, value) in [("engine", "chromium"), ("device", "phone")] {
+        let mut other = args.clone();
+        other[key] = json!(value);
+        assert!(refusal(&other).is_some(), "{key}");
+    }
+    // A yes to the same run without files does not cover one that keeps them.
+    let mut plain = start();
+    plain["title"] = json!("keeping files");
+    plain["target"] = json!("http://localhost:4178");
+    let mut keeping = plain.clone();
+    keeping["keep_files"] = json!(true);
+    yes::remember(&plain, "macbook");
+    assert!(yes::covers(&plain));
+    assert!(!yes::covers(&keeping));
+}
+
+#[test]
+fn branches_and_files_need_their_words_and_wait_for_no_one() {
+    let lane = "l9-1";
+    for good in [
+        json!({"action":"fork","lane":lane}),
+        json!({"action":"fork","lane":lane,"count":8}),
+        json!({"action":"look","lane":lane,"branch":"b1"}),
+        json!({"action":"pdf","lane":lane}),
+        json!({"action":"download","lane":lane,"file":1}),
+        json!({"action":"finish","lane":lane,"branch":"b1"}),
+    ] {
+        assert!(refusal(&good).is_none(), "{good}");
+        assert!(!changes_computer(&good), "{good}");
+    }
+    for bad in [
+        json!({"action":"fork","lane":lane,"count":0}),
+        json!({"action":"fork","lane":lane,"count":9}),
+        json!({"action":"look","lane":lane,"branch":"b 1"}),
+        json!({"action":"download","lane":lane}),
+        json!({"action":"pdf"}),
+    ] {
+        assert!(refusal(&bad).is_some(), "{bad}");
+    }
+    for a in ["pdf", "download"] {
+        assert!(output_taints(&json!({ "action": a })), "{a}");
+    }
+}
+
+#[test]
+fn a_branch_is_named_on_each_request_and_finish_ends_only_it() {
+    let script =
+        Script::new(json!({"ok":true,"result":{},"downloads":[{"file":1,"name":"a.csv"}]}));
+    let ask = |m: &str, p: Value| script.ask(m, p);
+    let run = |action: &str, args: Value| {
+        act(&ask, "macbook", action, &args, Map::new(), None, None).unwrap()
+    };
+    run("fork", json!({"action":"fork","lane":"l9-1","count":2}));
+    let looked = run("look", json!({"action":"look","lane":"l9-1","branch":"b2"}));
+    assert_eq!(looked["downloads"][0]["name"], "a.csv");
+    let done = run(
+        "finish",
+        json!({"action":"finish","lane":"l9-1","branch":"b2"}),
+    );
+    assert_eq!(done["closed_branch"], "b2");
+    let seen = script.seen.lock().unwrap();
+    assert_eq!(seen[0].1["request"], json!({"op":"fork","count":2}));
+    assert_eq!(seen[1].1["request"], json!({"op":"snapshot","branch":"b2"}));
+    assert_eq!(seen[2].0, "e2e.call", "the run itself goes on");
+    assert_eq!(seen[2].1["request"], json!({"op":"close","branch":"b2"}));
+    assert_eq!(seen.len(), 3);
+}
+
+#[test]
+fn a_run_on_our_engine_is_opened_in_the_owners_zone_and_never_the_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = hq_db::Database::open(&dir.path().join("vault.db")).unwrap();
+    let said = json!({"_hq_time_zone": "Mars/Olympus"});
+    assert_eq!(zoned(said.clone(), Some(&db)), json!({}));
+    hq_db::owner_prefs::set(&db, hq_db::owner_prefs::OWNER_TIMEZONE, "Africa/Kampala").unwrap();
+    assert_eq!(
+        zoned(said, Some(&db)),
+        json!({"_hq_time_zone": "Africa/Kampala"})
+    );
+}
+
+#[test]
+fn ekyumas_checks_of_a_page_become_lane_requests_and_taint() {
+    let ok = Script::new(json!({"id":1,"ok":true,"result":{}}));
+    let ask = |m: &str, p: Value| ok.ask(m, p);
+    let step = json!({"expect_text": "saved"});
+    let file = json!({"base": "http://localhost:3000", "steps": [{"open": "/"}]});
+    for (action, extra, request) in [
+        ("audit", json!({}), json!({"op": "audit"})),
+        (
+            "layout",
+            json!({"widths": [390]}),
+            json!({"op": "layout", "widths": [390]}),
+        ),
+        ("layout_diff", json!({}), json!({"op": "layout_diff"})),
+        (
+            "speed",
+            json!({"width": 800}),
+            json!({"op": "speed", "width": 800}),
+        ),
+        (
+            "save_check",
+            json!({"name": "save", "expect": [step]}),
+            json!({"op": "save_check", "name": "save", "expect": [step]}),
+        ),
+        (
+            "check",
+            json!({"check": file}),
+            json!({"op": "check", "file": file.to_string()}),
+        ),
+    ] {
+        let mut args = json!({"action": action, "lane": "l9-1"});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        assert!(refusal(&args).is_none(), "{action}: {:?}", refusal(&args));
+        assert!(output_taints(&args), "{action}");
+        assert!(!changes_computer(&args), "{action}");
+        act(&ask, "macbook", action, &args, Map::new(), None, None).unwrap();
+        let seen = ok.seen.lock().unwrap();
+        assert_eq!(seen.last().unwrap().1["request"], request, "{action}");
+    }
+    for bad in [
+        json!({"action": "layout", "widths": [1, 2, 3, 4]}),
+        json!({"action": "save_check", "name": "save"}),
+        json!({"action": "check"}),
+        json!({"action": "check", "check": "x".repeat(70_000)}),
+    ] {
+        assert!(refusal(&bad).is_some(), "{bad}");
+    }
+    // A host built before these says which ops it takes.
+    let old = |_: &str, _: Value| -> Result<Value> {
+        bail!("bad_request: a lane takes open, snapshot or close")
+    };
+    let args = json!({"action": "audit", "lane": "l9-1"});
+    let why = act(&old, "macbook", "audit", &args, Map::new(), None, None).unwrap_err();
+    assert!(why.to_string().contains("host_update"), "{why}");
 }

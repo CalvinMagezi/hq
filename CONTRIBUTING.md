@@ -53,6 +53,10 @@ deleted one too, so the push is the last moment at which stopping helps.
   Emails). If you do publish yours, say so once: `git config hq.allowPublicEmail true`.
 - **Names only you know.** People, companies, private repositories and your own hosts go in
   `~/.config/agent-hq/denylist`, one extended regex per line. It never leaves your machine.
+- **Your own HQ tasks.** Sample tasks, notes and messages are made up, never copied from a live
+  HQ. List the task prefixes that are about this repository in `~/.config/agent-hq/public-tasks`,
+  run `scripts/task-words.py write`, and five words in a row from any other task's title are
+  refused. CI does not have that list, so your hooks are what stops it.
 - **A made-up key in a test** carries `gitleaks:allow` in a comment on its line.
 - **A photo** with a place, a camera or an owner's name in it is refused. Strip it first.
 - To check something by hand: `bash scripts/personal-data-scan.sh --text FILE` (its first

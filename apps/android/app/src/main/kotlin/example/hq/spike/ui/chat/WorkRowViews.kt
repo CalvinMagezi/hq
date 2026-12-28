@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -84,7 +85,7 @@ fun WorkRowView(item: ChatItem.Work, info: WorkInfo, open: Boolean, onToggle: ()
             Column(Modifier.padding(start = 6.dp, top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 item.messages.forEach { m ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(ChatTime.clock(m.createdAt), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.width(40.dp))
+                        Text(ChatTime.clock(m.createdAt), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.widthIn(min = 40.dp), maxLines = 1)
                         RichText(m.text.trim(), HqType.BodySm, Mts.InkMuted, blocks.onOpenNote, Modifier.weight(1f), blocks.onOpenId)
                     }
                 }

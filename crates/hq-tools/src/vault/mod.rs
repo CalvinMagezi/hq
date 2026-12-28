@@ -8,6 +8,8 @@ pub(crate) use crate::write_policy::{
     names_private_folder, validate_path, validate_path_in_vault, validate_write_path,
 };
 
+mod brief;
+mod changes;
 mod connected;
 mod context;
 mod graph;
@@ -18,8 +20,11 @@ mod linked;
 mod person;
 mod read;
 mod review;
+mod state;
 mod write;
 
+pub use brief::{BriefCheckTool, BriefTool};
+pub use changes::VaultChangesTool;
 pub use connected::VaultBacklinksTool;
 pub use context::*;
 pub use graph::*;
@@ -32,6 +37,7 @@ pub use import::{
 pub use person::PersonRecordFactTool;
 pub use read::*;
 pub use review::{NoteProvenanceTool, NoteReviewTool, Reviewed, Reviewer, review_note};
+pub use state::VaultStateTool;
 pub use write::*;
 
 // ─── Helpers ────────────────────────────────────────────────────
@@ -92,12 +98,18 @@ pub fn create_vault_tools(
     let importer = Arc::new(Importer::new(vault.clone(), db.clone()));
 
     let mut tools: Vec<Box<dyn hq_tool_api::registry::HqTool>> = vec![
-        Box::new(VaultReadTool::new(vault.clone())),
+        Box::new(match &db {
+            Some(db) => VaultReadTool::new(vault.clone()).with_state(db.clone()),
+            None => VaultReadTool::new(vault.clone()),
+        }),
         Box::new(VaultOutlineTool::new(vault.clone())),
         Box::new(VaultReadSectionTool::new(vault.clone())),
         Box::new(VaultContextTool::new(vault.clone())),
         Box::new(VaultListTool::new(vault.clone())),
-        Box::new(VaultBatchReadTool::new(vault.clone())),
+        Box::new(match &db {
+            Some(db) => VaultBatchReadTool::new(vault.clone()).with_state(db.clone()),
+            None => VaultBatchReadTool::new(vault.clone()),
+        }),
         Box::new(VaultAppendNoteTool::new(vault.clone(), db.clone())),
         Box::new(VaultPatchSectionTool::new(vault.clone(), db.clone())),
         Box::new(VaultLinksTool::new(vault.clone())),
@@ -114,9 +126,20 @@ pub fn create_vault_tools(
         tools.push(Box::new(NoteReviewTool::new(vault.clone(), db.clone())));
         tools.push(Box::new(NoteProvenanceTool::new(vault.clone(), db.clone())));
         tools.push(Box::new(NoteHistoryTool::new(vault.clone(), db.clone())));
+        tools.push(Box::new(VaultChangesTool::new(db.clone())));
+        tools.push(Box::new(
+            BriefTool::new(vault.clone(), db.clone())
+                .with_query_embedder(graph::configured_query_embedder()),
+        ));
+        tools.push(Box::new(BriefCheckTool::new(vault.clone(), db.clone())));
+        tools.push(Box::new(VaultStateTool::new(
+            db.clone(),
+            vault.vault_path().to_path_buf(),
+        )));
         tools.push(Box::new(
             VaultSearchTool::new(db.clone())
-                .with_query_embedder(graph::configured_query_embedder()),
+                .with_query_embedder(graph::configured_query_embedder())
+                .with_sections(hq_db::sections::SectionIndex::of_vault(vault.vault_path())),
         ));
         tools.push(Box::new(VaultFindSimilarTool::new(db.clone())));
         tools.push(Box::new(VaultTagsTool::new(db.clone())));
@@ -285,6 +308,28 @@ mod vault_tools_tests {
     }
 
     #[tokio::test]
+    async fn a_page_of_recent_notes_is_the_size_asked_for_and_says_where_the_next_starts() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        for n in 0..45 {
+            seed_vault_cache_row(&db, &format!("Notebooks/n{n:02}.md"), "Note", 1_000 + n);
+        }
+        let tool = VaultSearchTool::new(db);
+        let first = tool
+            .execute(json!({ "mode": "recent", "limit": 40 }))
+            .await
+            .unwrap();
+        assert_eq!(first["results"].as_array().unwrap().len(), 40);
+        assert_eq!(first["next_offset"], 40);
+        let rest = tool
+            .execute(json!({ "mode": "recent", "limit": 40, "offset": 40 }))
+            .await
+            .unwrap();
+        assert_eq!(rest["results"].as_array().unwrap().len(), 5);
+        assert_eq!(rest["has_more"], false);
+        assert_eq!(rest["results"][4]["path"], "Notebooks/n00.md");
+    }
+
+    #[tokio::test]
     async fn vault_search_sort_by_recency_reorders_keyword_matches() {
         let db = Arc::new(Database::open_memory().unwrap());
         db.with_conn(|conn| {
@@ -328,6 +373,52 @@ mod vault_tools_tests {
 
         let plain = VaultSearchTool::new(db).execute(query).await.unwrap();
         assert_eq!(plain["count"], 0);
+    }
+
+    #[tokio::test]
+    async fn a_built_section_index_answers_with_the_lines_and_says_how_good_the_match_is() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::create_dir_all(dir.path().join("_data")).unwrap();
+        std::fs::write(
+            dir.path().join("Notebooks/yard.md"),
+            "---\ntitle: Yard\n---\n\n# Roof\n\nTiles.\n\n# Fence\n\nThe fence wire costs forty.\n",
+        )
+        .unwrap();
+        let db = Arc::new(Database::open_memory().unwrap());
+        db.with_conn(|c| hq_db::search::reconcile_path(c, dir.path(), "Notebooks/yard.md"))
+            .unwrap();
+        let index = hq_db::sections::SectionIndex::of_vault(dir.path());
+        db.with_conn(|c| index.build(c, 100)).unwrap();
+        crate::provenance::Recorder::new(db.clone(), dir.path().to_path_buf())
+            .record("Notebooks/yard.md", &crate::provenance::Writer::owner());
+
+        let tool = VaultSearchTool::new(db).with_sections(index);
+        let res = tool
+            .execute(json!({ "query": "what does the fence wire cost" }))
+            .await
+            .unwrap();
+        assert_eq!(res["results"][0]["section"], "Fence");
+        assert_eq!(res["results"][0]["lines"], "5-7");
+        assert_eq!(res["results"][0]["by"], "owner");
+        assert_eq!(res["match"], "strong");
+        // The lines a search names are the lines a read returns.
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        let read = VaultReadTool::new(vault)
+            .execute(json!({ "path": "Notebooks/yard.md", "heading": "Fence" }))
+            .await
+            .unwrap();
+        assert_eq!(
+            (&read["start_line"], &read["end_line"]),
+            (&json!(5), &json!(7))
+        );
+        assert!(read["content"].as_str().unwrap().starts_with("# Fence"));
+        let none = tool
+            .execute(json!({ "query": "ferry timetable" }))
+            .await
+            .unwrap();
+        assert_eq!(none["match"], "none");
+        assert_eq!(none["count"], 0);
     }
 
     #[tokio::test]
@@ -391,6 +482,37 @@ mod instruction_folder_tests {
         let dir = tempfile::TempDir::new().unwrap();
         let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
         (dir, vault)
+    }
+
+    #[tokio::test]
+    async fn a_folder_is_listed_in_pages_that_miss_nothing() {
+        let (dir, vault) = vault();
+        let folder = dir.path().join("Notebooks/Pages");
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["c", "a", "b"] {
+            std::fs::write(folder.join(format!("{name}.md")), "x").unwrap();
+        }
+        let tool = VaultListTool::new(vault);
+        let ask =
+            |offset: usize| json!({"directory": "Notebooks/Pages", "limit": 2, "offset": offset});
+        let first = tool.execute(ask(0)).await.unwrap();
+        assert_eq!(first["total"], 3);
+        assert_eq!(first["next_offset"], 2);
+        let rest = tool.execute(ask(2)).await.unwrap();
+        assert_eq!(rest["has_more"], false);
+        let seen: Vec<&str> = [&first, &rest]
+            .iter()
+            .flat_map(|page| page["paths"].as_array().unwrap())
+            .filter_map(|p| p.as_str())
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                "Notebooks/Pages/a.md",
+                "Notebooks/Pages/b.md",
+                "Notebooks/Pages/c.md"
+            ]
+        );
     }
 
     /// A note written into `skills/` is loaded by hint match into later sessions, so a

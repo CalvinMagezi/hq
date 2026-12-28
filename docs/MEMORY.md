@@ -114,7 +114,7 @@ keeps at most 20,000 notes in use. Pinned notes are never put away.
 ## Languages
 
 Matching works on English text today. Notes in Luganda, Swahili or a mix are saved but are matched
-poorly. That gap is recorded in `docs/techdebt/memory-recall-english-only.md`.
+poorly.
 
 ## Where the data lives
 

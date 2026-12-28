@@ -27,6 +27,7 @@ const NOT_FINISHED: &str = "This job did not finish. Open it to see how far it g
 /// can be tapped under it, the files it made and the steps it took.
 const CARRIED: &[&str] = &[
     hq_agent::fold::REPLY_TAINT_KEY,
+    hq_agent::fold::REPLY_CARRIED_KEY,
     "quick_replies",
     "quick_kind",
     "files",
@@ -329,6 +330,47 @@ fn post(
     )?;
     hq_db::chat::get_stored(c, &stream.home_thread, &saved.message_id)?
         .ok_or_else(|| anyhow::anyhow!("the answer was not saved"))
+}
+
+/// The unfinished streams, each with what it is doing now (`GET /api/work`).
+pub(crate) async fn at_work(state: &WsState) -> anyhow::Result<Vec<Value>> {
+    let streams = state.db.with_conn(streams::unfinished)?;
+    let turns = state.active_chat_turns.read().await;
+    streams
+        .into_iter()
+        .map(|s| {
+            let waiting = s.status == streams::WAITING;
+            let slot = turns.get(&s.thread_id);
+            let steps = slot.map_or_else(Vec::new, |slot| {
+                slot.record
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .latest_steps()
+            });
+            let latest =
+                |finished: bool| steps.iter().rev().find(|s| s.1 == finished).map(|s| &s.0);
+            let listed: Vec<Value> = steps
+                .iter()
+                .map(|(words, done)| json!({ "words": words, "done": done }))
+                .collect();
+            // No reply of its own is running: it started a helper and waits to hear from it.
+            let on_helper = !waiting
+                && slot.is_none()
+                && state.db.with_conn(|c| helpers_pending(c, &s.thread_id))?;
+            Ok(json!({
+                "kind": "job",
+                "id": s.thread_id,
+                "message_id": s.fork_message_id,
+                "title": s.title,
+                "state": if waiting { "waiting" } else { "working" },
+                "since": s.created_at,
+                "now": latest(false),
+                "last": latest(true),
+                "steps": listed,
+                "on_helper": on_helper,
+            }))
+        })
+        .collect()
 }
 
 /// The unfinished streams no reply is working on, with each one's last reply.

@@ -263,6 +263,30 @@ async fn the_preview_route_reads_a_note_and_refuses_private_folders_and_missing_
 
 #[cfg(feature = "suite")]
 #[tokio::test]
+async fn a_model_page_is_listed_and_its_triangles_served() {
+    let note = "---\nsuite_kind: canvas\n---\n\n```canvas\n<canvas><board><text>Hi</text></board><model><part w=\"1\" h=\"1\" d=\"1\"/></model></canvas>\n```\n";
+    let (app, _v, _w) = app_with_vault(&[("m.md", note)]);
+    let listed = get(&app, "/api/suite/pages?path=m.md").await;
+    let body = axum::body::to_bytes(listed.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["models"], serde_json::json!([2]));
+
+    let mesh = get(&app, "/api/suite/mesh?path=m.md&n=2").await;
+    assert_eq!(mesh.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(mesh.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(bytes.len(), 12 * 3 * 28);
+    for refused in ["m.md&n=1", "m.md&n=9", "../m.md&n=2", "absent.md&n=1"] {
+        let answer = get(&app, &format!("/api/suite/mesh?path={refused}")).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{refused}");
+    }
+}
+
+#[cfg(feature = "suite")]
+#[tokio::test]
 async fn the_pages_routes_draw_a_deck_as_pictures_and_refuse_what_is_not_a_note_here() {
     let deck = "---\ntitle: D\nsuite_kind: slides\n---\n\n## One\n\n- a\n\n## Two\n\n- b\n";
     let (app, _v, _w) = app_with_vault(&[("deck.md", deck), ("n.txt", "plain")]);
@@ -395,6 +419,18 @@ async fn hashed_assets_are_kept_for_good_and_the_shell_is_not() {
     for uri in ["/", "/chat"] {
         assert_eq!(get(&app, uri).await.headers()["cache-control"], "no-cache");
     }
+}
+
+#[tokio::test]
+async fn fonts_are_kept_and_a_missing_one_is_not() {
+    let (app, _v, web) = app_with_vault(&[]);
+    std::fs::create_dir_all(web.path().join("fonts")).unwrap();
+    std::fs::write(web.path().join("fonts/Sans.woff2"), "wOF2").unwrap();
+
+    let res = get(&app, "/fonts/Sans.woff2").await;
+    assert_eq!(res.headers()["cache-control"], "public, max-age=2592000");
+    let res = get(&app, "/fonts/gone.woff2").await;
+    assert_ne!(res.headers()["cache-control"], "public, max-age=2592000");
 }
 
 #[tokio::test]

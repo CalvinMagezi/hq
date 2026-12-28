@@ -1,18 +1,31 @@
 // Reads Google Meet's live captions, only after the owner presses "Take notes" in the popup, and
-// hands the lines to the worker. A badge on the page says so for as long as it runs. It reads the
-// text Meet draws and presses one thing, the captions button. It records no audio and no video.
+// hands the lines to the worker. A badge on the page says so for as long as it runs, and says when
+// nothing is being noted or saved. It reads the text Meet draws and presses one thing, the captions
+// button. It records no audio and no video.
 (() => {
-  if (globalThis.__hqMeet) return;
+  // A reader left behind by a reload of the extension can no longer reach it: the new one takes over.
+  if (globalThis.__hqMeet?.alive()) return;
+  const runtime = globalThis.chrome?.runtime;
 
   const REGION = '[role="region"][aria-label="Captions"]';
   const LEAVE = 'button[aria-label*="Leave call" i]';
   const READ_MS = 1_000;
   const SEND_MS = 3_000;
   const HEARTBEAT_MS = 60_000;
-  const NO_CAPTIONS_MS = 20_000;
-  const LEFT_MS = 10_000;
+  /** A call that drops shows no "Leave" button while Meet reconnects, so leaving is not rushed. */
+  const LEFT_MS = 60_000;
+  /** After the owner presses "Leave call" themselves there is nothing to wait for. */
+  const CLICKED_LEFT_MS = 3_000;
+  /** Notes started before joining, and never joined, end by themselves. */
+  const LOBBY_MS = 20 * 60_000;
+  const UNSAVED_MS = 20_000;
+  const PRESS_EVERY_MS = 5_000;
   /** A shared run shorter than this is chance, not the same sentence with its start cut off. */
   const MIN_OVERLAP = 20;
+  /** A line this long that comes back word for word is Meet drawing it again, not someone repeating it. */
+  const REDRAWN_CHARS = 25;
+  const REDRAWN_AMONG = 40;
+  const CLOSING_MS = 15_000;
 
   /**
    * The caption blocks in Meet's captions region: an avatar, a name and what was said. Read by
@@ -49,6 +62,7 @@
   function createTranscript(firstId) {
     let next = firstId;
     const lines = new WeakMap();
+    const recent = [];
     return {
       /** The lines that are new or have changed. */
       take(blocks, at) {
@@ -57,8 +71,17 @@
           if (!text) continue;
           const line = lines.get(el);
           if (!line || line.who !== who) {
+            // Meet rebuilds its blocks when the layout changes, which would file them twice.
+            const redrawn =
+              text.length >= REDRAWN_CHARS && recent.find((l) => l.who === who && l.text === text);
+            if (redrawn) {
+              lines.set(el, redrawn);
+              continue;
+            }
             const fresh = { id: next++, who, text, at };
             lines.set(el, fresh);
+            recent.push(fresh);
+            if (recent.length > REDRAWN_AMONG) recent.shift();
             changed.push({ ...fresh });
             continue;
           }
@@ -81,6 +104,7 @@
   });
 
   function badge() {
+    for (const old of document.querySelectorAll("[data-hq-meet]")) old.remove();
     const box = document.createElement("div");
     box.setAttribute("data-hq-meet", "");
     box.style.cssText =
@@ -97,14 +121,43 @@
     stop.addEventListener("click", () => void finish());
     box.append(text, stop);
     document.documentElement.append(box);
-    return { box, text };
+    return { box, text, stop };
   }
 
-  function turnCaptionsOn() {
-    const button = [...document.querySelectorAll("button[aria-label]")].find((b) =>
-      /turn on captions/i.test(b.getAttribute("aria-label")),
+  /** Meet's own captions button, by what it offers to do. */
+  const captionsButton = (offer) =>
+    [...document.querySelectorAll("button[aria-label]")].find((b) =>
+      offer.test(b.getAttribute("aria-label")),
     );
-    button?.click();
+
+  /** Meet's button is believed first; without one, whether the captions region is there. */
+  function captionsOn() {
+    if (captionsButton(/turn off captions/i)) return true;
+    if (captionsButton(/turn on captions/i)) return false;
+    return Boolean(document.querySelector(REGION));
+  }
+
+  /** What the badge says, and whether it is something the owner has to act on. */
+  function badgeState({ count, inCall, captions, unsaved }) {
+    if (unsaved) {
+      return { warn: true, text: "Agent HQ is not saving these notes. Reload this page to go on." };
+    }
+    if (!inCall) {
+      return { warn: false, text: "Agent HQ takes notes while you are in the call." };
+    }
+    if (!captions) {
+      return {
+        warn: true,
+        text: `Captions are off, so ${count ? "nothing new" : "nothing"} is being noted. Turn them on: press c.`,
+      };
+    }
+    if (!count) {
+      return { warn: false, text: "Captions are on. Agent HQ has heard nothing yet." };
+    }
+    return {
+      warn: false,
+      text: `Agent HQ is taking notes (${count} ${count === 1 ? "line" : "lines"})`,
+    };
   }
 
   function read() {
@@ -126,19 +179,26 @@
     const lines = [...current.unsent.values()];
     if (!ended && !lines.length && Date.now() - current.sentAt < HEARTBEAT_MS) return;
     current.sentAt = Date.now();
-    const reply = await chrome.runtime
-      .sendMessage({
+    let reply = null;
+    try {
+      // Throws at once, not only rejects, once the extension has been reloaded under this page.
+      reply = await chrome.runtime.sendMessage({
         hq_meet: "lines",
         session: current.session,
         meeting: current.meeting,
         lines,
         ended,
-      })
-      .catch(() => null);
+      });
+    } catch {
+      reply = null;
+    }
     if (reply?.ok) {
+      current.failedAt = 0;
       for (const line of lines) {
         if (current.unsent.get(line.id) === line) current.unsent.delete(line.id);
       }
+    } else {
+      current.failedAt ||= Date.now();
     }
   }
 
@@ -146,21 +206,37 @@
     if (!run) return;
     read();
     const now = Date.now();
-    if (document.querySelector(LEAVE)) {
+    const inCall = Boolean(document.querySelector(LEAVE));
+    if (inCall) {
       run.inCall = now;
-    } else if (run.inCall && now - run.inCall > LEFT_MS) {
+      if (run.clickedLeave && now - run.clickedLeave > CLICKED_LEFT_MS) run.clickedLeave = 0;
+    } else if (
+      run.inCall
+        ? now - run.inCall > (run.clickedLeave ? CLICKED_LEFT_MS : LEFT_MS)
+        : now - run.startedAt > LOBBY_MS
+    ) {
       void finish();
       return;
     }
-    const seen = run.ids.size;
-    if (!seen && now - run.startedAt > NO_CAPTIONS_MS) {
-      run.badge.text.textContent = "Agent HQ sees no captions yet. Turn them on: press c.";
-      turnCaptionsOn();
-    } else {
-      run.badge.text.textContent = seen
-        ? `Agent HQ is taking notes (${seen} ${seen === 1 ? "line" : "lines"})`
-        : "Agent HQ is taking notes";
+    const captions = captionsOn();
+    if (!inCall) {
+      // Meet may bring a rejoined call back with captions off.
+      run.hadCaptions = false;
+    } else if (captions) {
+      run.hadCaptions = true;
+    } else if (!run.hadCaptions && now - run.pressedAt > PRESS_EVERY_MS) {
+      // Turned on for the owner as they join. Captions they turn off later stay off.
+      run.pressedAt = now;
+      captionsButton(/turn on captions/i)?.click();
     }
+    const state = badgeState({
+      count: run.ids.size,
+      inCall,
+      captions,
+      unsaved: run.failedAt > 0 && now - run.failedAt > UNSAVED_MS,
+    });
+    run.badge.text.textContent = state.text;
+    run.badge.box.style.background = state.warn ? "#7a3b00" : "#15151a";
   }
 
   function start(session) {
@@ -175,15 +251,28 @@
       ids: new Set(),
       region: null,
       inCall: 0,
+      clickedLeave: 0,
+      hadCaptions: false,
+      pressedAt: 0,
       sentAt: 0,
+      failedAt: 0,
       badge: badge(),
       observer: new MutationObserver(() => run && read()),
     };
-    if (!document.querySelector(REGION)) turnCaptionsOn();
     run.timers = [setInterval(tick, READ_MS), setInterval(() => void send(), SEND_MS)];
     tick();
     void send();
     return session;
+  }
+
+  /** What happens to the notes now, for someone who has just closed the call. */
+  function closingWords(count) {
+    if (!count) return "Agent HQ saw no captions in this call, so there is nothing to file.";
+    return (
+      `Agent HQ kept ${count} ${count === 1 ? "line" : "lines"}. It files the transcript and ` +
+      "minutes under Meetings when it next reaches this computer, usually within 5 minutes, " +
+      "and tells you when they are ready."
+    );
   }
 
   async function finish() {
@@ -191,16 +280,27 @@
     read();
     run.timers.forEach(clearInterval);
     run.observer.disconnect();
-    run.badge.box.remove();
+    const { box, text, stop } = run.badge;
+    text.textContent = closingWords(run.ids.size);
+    stop.textContent = "Close";
+    stop.onclick = () => box.remove();
+    setTimeout(() => box.remove(), CLOSING_MS);
     const last = send(true);
     run = null;
     await last;
   }
 
-  globalThis.__hqMeet = { readBlocks, mergeText, createTranscript };
+  globalThis.__hqMeet = {
+    alive: () => Boolean(runtime?.id),
+    readBlocks,
+    mergeText,
+    createTranscript,
+    closingWords,
+    badgeState,
+  };
 
-  globalThis.chrome?.runtime?.onMessage?.addListener((msg, sender, reply) => {
-    if (sender.id !== chrome.runtime.id || !msg?.hq_meet) return false;
+  runtime?.onMessage?.addListener((msg, sender, reply) => {
+    if (sender.id !== runtime.id || !msg?.hq_meet) return false;
     if (msg.hq_meet === "start") {
       reply({ ok: true, session: start(msg.session) });
     } else if (msg.hq_meet === "stop") {
@@ -210,5 +310,27 @@
     return false;
   });
 
-  globalThis.addEventListener?.("pagehide", () => void finish());
+  globalThis.document?.addEventListener?.(
+    "click",
+    (event) => {
+      if (run && event.target?.closest?.(LEAVE)) run.clickedLeave = Date.now();
+    },
+    true,
+  );
+
+  // A reload or a way out of the page is not the end of the meeting: the worker decides that. Only
+  // what was said is handed over.
+  globalThis.addEventListener?.("pagehide", () => {
+    if (!run) return;
+    read();
+    run.sentAt = 0;
+    void send();
+  });
+
+  // Notes that were running in this tab go on after the page is loaded again.
+  if (runtime?.id) {
+    void Promise.resolve(runtime.sendMessage({ hq_meet: "loaded", code: meetingNow().code }))
+      .then((reply) => reply?.session && start(reply.session))
+      .catch(() => {});
+  }
 })();

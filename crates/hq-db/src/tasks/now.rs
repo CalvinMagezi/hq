@@ -11,6 +11,7 @@ use rusqlite::{Connection, params};
 
 use super::{
     DIRECTION_ORIGIN, LINK_CHAT_THREAD, STATUS_BLOCKED, STATUS_COMPLETE, STATUS_READY_FOR_REVIEW,
+    quiet_review_sql,
 };
 
 /// The assignee name for the person using HQ.
@@ -93,14 +94,17 @@ pub fn owner_due(
 /// Blocked or ready-for-review tasks that wait on the owner, most recently changed first, at most
 /// `limit`.
 pub fn waiting_on_owner(conn: &Connection, limit: usize) -> Result<Vec<WaitingTask>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(concat!(
         "SELECT t.id, t.display_id, t.title, t.status = ?2 FROM tasks t
           WHERE t.status IN (?1, ?2) AND t.archived_at IS NULL AND t.shelved_at IS NULL AND t.hold IS NULL
             AND (lower(COALESCE(t.waiting_on, '')) = ?3
                  OR EXISTS (SELECT 1 FROM task_assignees a
                              WHERE a.task_id = t.id AND a.assignee = ?3 COLLATE NOCASE))
-          ORDER BY t.updated_at DESC, t.display_id ASC LIMIT ?4",
-    )?;
+            AND NOT ",
+        quiet_review_sql!(),
+        "
+          ORDER BY t.updated_at DESC, t.display_id ASC LIMIT ?4"
+    ))?;
     let rows = stmt.query_map(
         params![
             STATUS_BLOCKED,
@@ -137,8 +141,11 @@ const LIVE_SWEEP: &str = "('planning', 'planned', 'running', 'paused', 'ready', 
 
 pub fn review_queue(conn: &Connection) -> Result<ReviewQueue> {
     let waiting: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM tasks t WHERE t.status = ?1 \
-         AND t.archived_at IS NULL AND t.shelved_at IS NULL AND t.hold IS NULL",
+        concat!(
+            "SELECT COUNT(*) FROM tasks t WHERE t.status = ?1 \
+             AND t.archived_at IS NULL AND t.shelved_at IS NULL AND t.hold IS NULL AND NOT ",
+            quiet_review_sql!()
+        ),
         params![STATUS_READY_FOR_REVIEW],
         |r| r.get(0),
     )?;

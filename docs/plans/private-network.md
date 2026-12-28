@@ -223,7 +223,7 @@ the Mac keeps using the current URL.)
   signature over a different request, replay of a captured exchange on a new connection, unknown key,
   `from=` mismatch, source not allowed, denied method, slow client, the connection cap, repeated
   failures not locking out the real caller, a panicking handler not leaking a slot), a seeded randomized test that feeds the parser garbage and mutated valid exchanges (a
-  libFuzzer target is a follow-up, see TECHDEBT.md), and refusal tests for unspecified and public bind addresses.
+  libFuzzer target is a follow-up), and refusal tests for unspecified and public bind addresses.
 - An integration test that runs a real listener in a thread and drives it with `Transport::Tcp`.
 - Exit: on the owner's machine, Remote Login is off, Tailscale is off, the host is reached over the
   tunnel, a session starts from the Sessions page, and a 24 hour soak with sleep and wake loses no
@@ -306,7 +306,7 @@ As built, where it adds to or differs from the text above:
   [docs/security/NETWORK.md](../security/NETWORK.md) expects.
 - The QR code is the device config without a private key, as specified. The Android app refuses to
   import a config without a `PrivateKey` line (checked in its source; iOS not checked), so on a phone
-  it is for reading values from a second screen; see TECHDEBT.md for the choice this leaves the owner.
+  it is for reading values from a second screen.
 - The applier ships as its own binary, built with `--no-default-features` so it links `base64` and
   `libc` only. It is not yet part of the signed release (TECHDEBT.md).
 - `systemctl reload wg-quick@<interface>` must not be used on the hub: the stock `ExecReload` runs

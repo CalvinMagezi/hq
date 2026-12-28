@@ -309,6 +309,22 @@ fn background_folders_are_listed_after_everything_else() {
 }
 
 #[test]
+fn an_archive_inside_the_notes_folder_is_ranked_last_too() {
+    let conn = setup_test_db();
+    index_note(
+        &conn,
+        "Notebooks/Archive/old.md",
+        "herons",
+        "herons herons",
+        "",
+    )
+    .unwrap();
+    index_note(&conn, "Notebooks/new.md", "Birds", "we saw herons once", "").unwrap();
+    let hits = keyword_search(&conn, "herons", 1).unwrap();
+    assert_eq!(hits[0].note_path, "Notebooks/new.md");
+}
+
+#[test]
 fn a_note_both_searches_rank_beats_one_only_keywords_found() {
     let conn = setup_test_db();
     index_note(

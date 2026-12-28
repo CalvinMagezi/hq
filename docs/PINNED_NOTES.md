@@ -2,7 +2,7 @@
 audience: owner
 order: 70
 summary: "Pin notes so HQ always has them in mind."
-updated: 2026-11-19
+updated: 2026-12-27
 ---
 
 # Pinned notes
@@ -31,7 +31,9 @@ accepted is a **suggestion**.
   accepted, so the pin is a suggestion again until the owner keeps it.
 - `reviewed` does not count: agents may set it on each other's work.
 - A version nobody recorded (edited outside HQ's tools, or pinned before this
-  rule) stays trusted, except under `Notebooks/Memories/`. Only HQ's memory
+  rule) stays trusted, unless the last version anyone did record is an agent's
+  that the owner has not accepted: changing the bytes does not make it theirs.
+  The other exception is under `Notebooks/Memories/`. Only HQ's memory
   consolidator writes there, from text it read and summarised, so a pin on a
   version nobody recorded, or one recorded as a system write, is a suggestion
   until the owner keeps it.
@@ -49,15 +51,25 @@ owner's approval, like any other write there.
 
 `_system/STANDING_RULES.md` holds the standing rules the owner kept (`docs/STANDING_RULES.md`). It is
 written when the owner presses Keep on the Memory card, recorded as the owner's write, so it is a
-trusted pin from the first line. It sits after `Notebooks` in the walk below, so with ten pins ahead
-of it HQ would not read it; the Memory card says so when that happens.
+trusted pin from the first line. It has a place of its own among the pins HQ reads (below). The
+Memory card says so if HQ is not reading it, which now means its pin was taken off or is not the
+owner's.
 
 ## Which pins HQ reads
 
-HQ loads at most 10 pins into a chat (`hq_vault::system::PINNED_CAP`), found by one walk,
-`hq_vault::system::get_pinned_notes_report`, over `Notebooks`, `_system`, `_plans` and `_moc` in that
-order and in name order inside each. With more than 10 pins, which ten depends on that order, not
-on recency, so the apps ask the same function instead of guessing. `hq_db::provenance::pin_is_trusted`
+HQ loads at most 10 pins into a chat (`hq_vault::system::PINNED_CAP`), listed by one function,
+`hq_vault::system::get_pinned_notes_report`. `_system/PREFERENCES.md` and
+`_system/STANDING_RULES.md` come first and keep their places. The rest come from `Notebooks`,
+`_system`, `_plans` and `_moc` in that order and in name order inside each. With more than 10 pins,
+which ones depends on that order, not on recency, so the apps ask the same function instead of
+guessing.
+
+A chat turn does not walk `Notebooks`: the note index names its pinned notes, and only those files
+are read, each still having to pin itself. Until the index has finished a first pass the folder is
+walked. `_system`, `_plans` and `_moc` are small, are not indexed, and are walked.
+
+A pin longer than 1,500 tokens is cut at a line end, with a line saying how much was left out and
+the `vault_read` call that reads on. `hq_db::provenance::pin_is_trusted`
 is the owner filter both the prompt and the apps pass to it, so a suggested pin is never read.
 
 `GET /api/pinned` (additive; a client that does not know the fields ignores them):

@@ -523,6 +523,11 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     } else {
         None
     };
+    let hotspot = if serve && setup == Some(Role::Hub) {
+        offer_hotspot(config.as_ref(), &mut services).await?
+    } else {
+        None
+    };
     let (follow, state, handover, facts, apps) = if serve && setup == Some(Role::Hub) {
         (
             offer_follow(config.as_ref(), &mut services).await?,
@@ -570,6 +575,9 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         bridge.hold(listener);
     }
     if let Some(listener) = apps {
+        bridge.hold(listener);
+    }
+    if let Some(listener) = hotspot {
         bridge.hold(listener);
     }
     if let Some(listener) = lease {
@@ -727,6 +735,33 @@ async fn offer_apps(
         .map_err(|_| anyhow!("bridge.apps_peers: not a machine id"))?;
     let listener = hq_bridge::apps::AppsListener::serve(Arc::new(|kind: &str| {
         hq_tools::device_apps::ask_app_raw(kind)
+    }));
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
+}
+
+/// Lets the devices in `bridge.hotspot_peers` switch this phone's hotspot, as the service
+/// `hotspot`. The phone's own app does the switching. Nothing is offered while the list is empty.
+async fn offer_hotspot(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+) -> Result<Option<hq_bridge::hotspot::HotspotListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.hotspot_peers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.hotspot_peers: not a machine id"))?;
+    let listener = hq_bridge::hotspot::HotspotListener::serve(Arc::new(|verb: &str| {
+        hq_tools::phone_hotspot::ask_app_raw(verb)
     }));
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));

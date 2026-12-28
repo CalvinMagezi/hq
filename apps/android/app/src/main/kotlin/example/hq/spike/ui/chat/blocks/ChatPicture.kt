@@ -63,12 +63,15 @@ object ChatPictures {
     fun keptName(path: String): String = MessageDigest.getInstance("SHA-256").digest(path.toByteArray()).joinToString("") { "%02x".format(it) }
 }
 
-/** The photo turned the way it was taken. Before Android 9 the camera's turn is not read, so such a picture can show sideways. */
-private fun decodeUpright(file: File): Bitmap? {
+/**
+ * The photo turned the way it was taken, read at [share] of its size (at most 1). Before Android 9 the camera's turn is not read,
+ * so such a picture can show sideways.
+ */
+internal fun decodeUpright(file: File, share: (width: Int, height: Int) -> Float = ChatPictures::scale): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         try {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
-                val scale = ChatPictures.scale(info.size.width, info.size.height)
+                val scale = share(info.size.width, info.size.height)
                 decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
                 // A bitmap held only by the graphics chip cannot be written back to disk.
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -80,7 +83,8 @@ private fun decodeUpright(file: File): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
     var sample = 1
-    while (bounds.outWidth / sample > ChatPictures.MAX_WIDTH || bounds.outHeight / sample > ChatPictures.MAX_HEIGHT) sample *= 2
+    val most = share(bounds.outWidth.coerceAtLeast(1), bounds.outHeight.coerceAtLeast(1))
+    while (1f / sample > most) sample *= 2
     return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
 }
 

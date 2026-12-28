@@ -38,6 +38,7 @@ fn list(copilot: Vec<Value>, note: Option<&str>) -> PickerList {
         stale: false,
         note: note.map(str::to_string),
         copilot,
+        chatgpt: Vec::new(),
         chain: Vec::new(),
         background: serde_json::json!({"backend": "", "model": null, "scope": {}}),
     }
@@ -622,7 +623,7 @@ async fn the_memory_card_names_a_kept_rule_that_hq_is_not_reading() {
         })
         .unwrap();
     assert!(rules::unread_note(&state).is_none(), "nothing kept yet");
-    // Ten notes pinned ahead of it fill what HQ reads.
+    // Ten notes pinned ahead of it do not crowd it out: it has a place of its own.
     let notebooks = state.vault_path.join("Notebooks");
     std::fs::create_dir_all(&notebooks).unwrap();
     for i in 0..hq_vault::system::PINNED_CAP {
@@ -633,13 +634,14 @@ async fn the_memory_card_names_a_kept_rule_that_hq_is_not_reading() {
         .unwrap();
     }
     rules::write(&state, &format!("rule:{id}"), &json!("kept")).unwrap();
+    assert!(rules::unread_note(&state).is_none());
+    // With its pin gone, the card says so.
+    std::fs::write(state.vault_path.join(hq_memory::rules::NOTE_PATH), "rules").unwrap();
     assert!(
         rules::unread_note(&state)
             .unwrap()
             .contains("not reading your rules note")
     );
-    std::fs::remove_file(notebooks.join("p0.md")).unwrap();
-    assert!(rules::unread_note(&state).is_none());
 }
 
 /// A tap on a rule goes through the same engine as every other row: a summary, an Undo that puts

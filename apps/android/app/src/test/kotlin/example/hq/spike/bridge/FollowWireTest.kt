@@ -80,6 +80,17 @@ class FollowWireTest {
         assertTrue(fold(BridgeEvent.AppsAllowed(hub, false, true), from = seen).appsPeers.isEmpty())
     }
 
+    @Test fun lettingADeviceSwitchTheHotspotIsItsOwnList() {
+        val cmd = JSONObject(BridgeWire.hotspotAllow(hub, true))
+        assertEquals("hotspot_allow", cmd.getString("cmd"))
+        assertEquals(hub, cmd.getString("id"))
+        val e = BridgeWire.parse("""{"event":"hotspot_allowed","id":"$hub","allow":true,"restart":true}""") as BridgeEvent.HotspotAllowed
+        val seen = fold(e)
+        assertEquals(setOf(hub), seen.hotspotPeers)
+        assertTrue(seen.appsPeers.isEmpty() && seen.factsPeers.isEmpty())
+        assertTrue(fold(BridgeEvent.HotspotAllowed(hub, false, true), from = seen).hotspotPeers.isEmpty())
+    }
+
     @Test fun whenTheChildEndsAShownPortIsAskedForAgain() {
         val s = BridgeReducer.stopped(BridgeState(running = true, follow = FollowState.Showing(hub, 47123)))
         assertEquals(FollowState.Asking(hub), s.follow)

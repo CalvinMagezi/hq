@@ -1,5 +1,6 @@
 package example.hq.spike.capture
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -12,13 +13,13 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import example.hq.spike.AlertPoster
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import example.hq.spike.data.inProgress
@@ -35,6 +36,8 @@ class AskWidget : AppWidgetProvider() {
 
 class NeedsYouWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = Widgets.renderAll(c)
+    /** Made smaller or larger: the words are set to what has room. */
+    override fun onAppWidgetOptionsChanged(c: Context, m: AppWidgetManager, id: Int, options: android.os.Bundle) = Widgets.renderAll(c)
 }
 
 class TasksWidget : AppWidgetProvider() {
@@ -82,6 +85,9 @@ object Widgets {
     private const val STALE_MS = NeedsStamp.STALE_MS
     /** The most items one poll reads, so a count at this size means "at least". */
     private const val NEEDS_CAP = 30
+    /** Under this width or height the Needs you widget uses its short words. */
+    private const val NEEDS_ROOMY_DP = 150
+    private const val LARGE_TEXT = 1.15f
     private const val TASKS = "tasks"
     private const val TASKS_TOTAL = "tasks_total"
     private const val TASKS_EVERY_MS = 60_000L
@@ -90,7 +96,6 @@ object Widgets {
     private const val TASKS_FRAME_DP = 72
     /** One task on one line of 14 sp text. */
     private const val TASK_ROW_DP = 22
-    private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
 
     @Volatile private var tasksAt = 0L
 
@@ -103,10 +108,23 @@ object Widgets {
     @JvmStatic
     fun needs(c: Context, count: Int, newestTitle: String?) {
         val now = System.currentTimeMillis()
-        val clock = LocalTime.now().format(CLOCK)
+        val clock = example.hq.spike.ui.shell.PhoneClock.also { it.read(c) }.time(LocalTime.now())
         val step = NeedsStamp.decide(needsFacts(c), count, newestTitle, now, clock)
         if (step.persist) prefs(c).edit().putInt(COUNT, count).putString(TITLE, newestTitle).putString(CHECKED, clock).putLong(CHECKED_MS, now).apply()
         if (step.render) renderAll(c)
+        if (step.persist) lookAgainWhenStale(c)
+    }
+
+    /**
+     * Draws the widget once more when what it says turns old, so it does not go on saying "nothing" long after HQ stopped answering.
+     * Every answer from HQ pushes this back. The alarm never wakes the phone: it runs when the phone is next in use.
+     */
+    private fun lookAgainWhenStale(c: Context) {
+        val ids = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, NeedsYouWidget::class.java))
+        if (ids.isEmpty()) return
+        val again = Intent(c, NeedsYouWidget::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+        val pending = PendingIntent.getBroadcast(c, 0, again, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        c.getSystemService(AlarmManager::class.java)?.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + STALE_MS + NeedsStamp.SAVE_EVERY_MS, pending)
     }
 
     /** Called by the hub's poll: reads the tasks in progress at most once a minute, and only when such a widget is on a screen. */
@@ -134,7 +152,11 @@ object Widgets {
         val m = AppWidgetManager.getInstance(c)
         for (id in m.getAppWidgetIds(ComponentName(c, CaptureWidget::class.java))) m.updateAppWidget(id, capture(c))
         for (id in m.getAppWidgetIds(ComponentName(c, AskWidget::class.java))) m.updateAppWidget(id, ask(c))
-        for (id in m.getAppWidgetIds(ComponentName(c, NeedsYouWidget::class.java))) m.updateAppWidget(id, needsView(c))
+        for (id in m.getAppWidgetIds(ComponentName(c, NeedsYouWidget::class.java))) {
+            // In portrait, where these sit, a widget is as narrow as its least width and as tall as its greatest height.
+            val size = m.getAppWidgetOptions(id)
+            m.updateAppWidget(id, needsView(c, size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH), size.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)))
+        }
         for (id in m.getAppWidgetIds(ComponentName(c, TasksWidget::class.java))) m.updateAppWidget(id, tasksView(c, m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)))
     }
 
@@ -160,18 +182,31 @@ object Widgets {
         setOnClickPendingIntent(R.id.ask_text, open)
     }
 
-    fun needsView(c: Context): RemoteViews {
+    /** Whether a Needs you widget this size has no room for the usual words. 0 is a launcher that does not say. */
+    fun needsIsSmall(widthDp: Int, heightDp: Int, fontScale: Float): Boolean =
+        (widthDp in 1 until NEEDS_ROOMY_DP) || (heightDp > 0 && heightDp < NEEDS_ROOMY_DP * fontScale)
+
+    fun needsView(c: Context, widthDp: Int = 0, heightDp: Int = 0): RemoteViews {
         val f = needsFacts(c)
         val showTitles = CapturePrefs.showTitles(c)
+        val fontScale = c.resources.configuration.fontScale
+        val small = needsIsSmall(widthDp, heightDp, fontScale)
         return RemoteViews(c.packageName, R.layout.widget_needs).apply {
             setOnClickPendingIntent(R.id.needs_root, AlertPoster.open(c, "hq://inbox"))
             val stale = f.checkedMs != 0L && System.currentTimeMillis() - f.checkedMs > STALE_MS
-            val footer = if (stale && f.checkedAt.isNotBlank()) "Last checked ${f.checkedAt}" else ""
+            val footer = if (stale && f.checkedAt.isNotBlank()) "${if (small) "As of" else "Last checked"} ${f.checkedAt}" else ""
+            val pad = ((if (small) 8 else 16) * c.resources.displayMetrics.density).toInt()
+            setViewPadding(R.id.needs_root, pad, pad, pad, pad)
+            setInt(R.id.needs_hint, "setMaxLines", if (small) 1 else 2)
+            // With large text in a small widget the count and the label are all that fit.
+            val noRoomForHint = small && fontScale > LARGE_TEXT && f.count > 0
+            setViewVisibility(R.id.needs_hint, if (noRoomForHint) View.GONE else View.VISIBLE)
+            setTextViewTextSize(R.id.needs_count, TypedValue.COMPLEX_UNIT_SP, if (small) 28f else 44f)
             when {
                 f.checkedMs == 0L -> {
                     setTextViewText(R.id.needs_label, "HQ")
                     setViewVisibility(R.id.needs_count, View.GONE)
-                    setTextViewText(R.id.needs_hint, "Waiting for HQ")
+                    setTextViewText(R.id.needs_hint, if (small) "Waiting" else "Waiting for HQ")
                     setTextViewText(R.id.needs_footer, "")
                 }
                 f.count > 0 -> {
@@ -184,7 +219,13 @@ object Widgets {
                 else -> {
                     setTextViewText(R.id.needs_label, "QUIET")
                     setViewVisibility(R.id.needs_count, View.GONE)
-                    setTextViewText(R.id.needs_hint, "Nothing needs you right now.")
+                    // Old news is told as old: HQ may have stopped, and something may have come since.
+                    setTextViewText(R.id.needs_hint, when {
+                        small && stale -> "No news"
+                        small -> "All clear"
+                        stale -> "Nothing needed you when HQ last answered."
+                        else -> "Nothing needs you right now."
+                    })
                     setTextViewText(R.id.needs_footer, if (f.checkedAt.isBlank()) "" else if (stale) footer else "Checked ${f.checkedAt}")
                 }
             }

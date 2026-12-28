@@ -21,6 +21,4 @@ export interface SendMarks {
 export const THREAD_PARAM = 'thread'
 /** "Ask HQ" and a note's Ask HQ link here with their words waiting in the main chat's box. */
 export const COMPOSE_PARAM = 'compose'
-/** From here the details pane is docked and always shown. */
-export const DOCKED_QUERY = '(min-width: 1400px)'
 export const FOCUS_DELAY_MS = 50

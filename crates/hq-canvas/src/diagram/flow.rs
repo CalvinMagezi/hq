@@ -5,14 +5,14 @@
 
 use std::collections::HashMap;
 
-use super::{Drawing, Label, label, placed};
+use super::{Drawing, Label, PHONE_LIMIT, label, may_be_wide, placed};
 use crate::Finding;
 use crate::model::{Element, Kind};
 use crate::paint::{Align, Rect, Shape, Style};
 use crate::theme::Theme;
 
-const RANK_GAP: f32 = 56.0;
-const SIBLING_GAP: f32 = 32.0;
+const RANK_GAP: f32 = 44.0;
+const SIBLING_GAP: f32 = 24.0;
 const MARGIN: f32 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -103,11 +103,30 @@ fn parse_look(el: &Element) -> Look {
     }
 }
 
-pub(crate) fn flow(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) -> Drawing {
+/// The flow as written, or turned to run downwards when written across and too wide for a phone.
+pub(crate) fn flow(
+    el: &Element,
+    theme: &Theme,
+    findings: &mut Vec<Finding>,
+    sideways: bool,
+) -> Drawing {
     let across = matches!(
         el.attr("direction"),
         Some("right" | "across" | "horizontal")
     );
+    let before = findings.len();
+    let drawing = draw(el, theme, findings, across);
+    if across && drawing.w > PHONE_LIMIT && !may_be_wide(el, sideways) {
+        findings.truncate(before);
+        let down = draw(el, theme, findings, false);
+        if down.w < drawing.w {
+            return down;
+        }
+    }
+    drawing
+}
+
+fn draw(el: &Element, theme: &Theme, findings: &mut Vec<Finding>, across: bool) -> Drawing {
     let steps: Vec<Step> = el
         .children
         .iter()
@@ -115,7 +134,7 @@ pub(crate) fn flow(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) -> 
         .map(|c| {
             let look = parse_look(c);
             let words = c.words("label");
-            let label = label(&words, 14.0, 500, (16.0, 11.0), 190.0);
+            let label = label(&words, 15.0, 500, (16.0, 11.0), 170.0);
             let (w, h) = match look {
                 // A diamond holds its words in the middle, so it needs more room around them.
                 Look::Decision => ((label.w * 1.45).max(96.0), (label.h * 1.75).max(64.0)),
@@ -141,8 +160,26 @@ pub(crate) fn flow(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) -> 
         .map(|(i, s)| (s.el.id.as_str(), i))
         .collect();
     let mut edges = Vec::new();
+    // Steps written with no links at all are read in the order they are written.
+    if !el.children.iter().any(|c| c.kind == Kind::Link) {
+        edges.extend((1..steps.len()).map(|to| Edge {
+            from: to - 1,
+            to,
+            text: String::new(),
+            dashed: false,
+            back: false,
+        }));
+    }
     for link in el.children.iter().filter(|c| c.kind == Kind::Link) {
-        let end = |name: &str| link.attr(name).and_then(|id| by_id.get(id).copied());
+        // A step is named by its id, or else by its words.
+        let end = |name: &str| {
+            let want = link.attr(name)?;
+            by_id.get(want).copied().or_else(|| {
+                steps
+                    .iter()
+                    .position(|s| s.el.words("label").eq_ignore_ascii_case(want))
+            })
+        };
         match (end("from"), end("to")) {
             (Some(from), Some(to)) if from != to => edges.push(Edge {
                 from,
@@ -221,6 +258,11 @@ pub(crate) fn flow(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) -> 
         let tall = row.iter().map(|&i| long[i]).fold(0.0, f32::max);
         for &i in row {
             y[i] = top + tall / 2.0;
+            // A long link's stand-in is as long as its rank, so the link turns in the gaps
+            // between ranks with the others and never beside a step or through its words.
+            if i >= n {
+                long[i] = tall;
+            }
         }
         top += tall + gap;
     }
@@ -323,7 +365,15 @@ pub(crate) fn flow(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) -> 
             w: s.w,
             h: s.h,
         };
-        let tone = s.el.attr("tone").and_then(|t| theme.color(t));
+        // Where it starts and ends, and where it asks, stand out without being told to.
+        let tone =
+            s.el.attr("tone")
+                .and_then(|t| theme.color(t))
+                .or(match s.look {
+                    Look::Pill => Some(theme.accent),
+                    Look::Decision => Some(theme.warning),
+                    _ => None,
+                });
         let style = Style {
             fill: Some(match tone {
                 Some(t) => t.alpha(0.14).over(theme.bg),
@@ -356,7 +406,7 @@ pub(crate) fn flow(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) -> 
         placed(&mut drawing.scene, s.el, 1, r, &s.el.words("label"));
     }
     for ((cx, cy), text) in words {
-        let w = crate::fonts::width(&text, 12.0, 500) + 12.0;
+        let w = crate::fonts::width(&text, 13.0, 500) + 12.0;
         let r = Rect {
             x: cx - w / 2.0,
             y: cy - 10.0,
@@ -373,9 +423,9 @@ pub(crate) fn flow(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) -> 
         ));
         drawing.scene.text(Shape::Text {
             x: cx,
-            y: cy + 4.3,
+            y: cy + 4.7,
             text,
-            size: 12.0,
+            size: 13.0,
             weight: 500,
             color: theme.muted,
             anchor: Align::Center,

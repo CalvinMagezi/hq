@@ -1,6 +1,6 @@
 import { ChevronRight } from 'lucide-react'
 import { isGoogle, isKey, siteName, type KnownTool, type Lockbox, type LockboxCaller, type LockboxItem } from '~/lib/lockboxApi'
-import { levelOf, toConnect, toolsOf, usersOf, whoKey } from '~/lib/lockboxLevels'
+import { endsAt, levelOf, toConnect, toolsOf, usersOf, whoKey } from '~/lib/lockboxLevels'
 import { t } from '~/strings'
 import { AgentMark, LEVEL_ICON, LEVEL_TONE, LEVEL_WORD, LevelChip, ToolMark } from './LockboxMarks'
 
@@ -39,7 +39,7 @@ function LevelTable({ box, off, nowMs, onOpen, onAgent, onLevel }: Pick<LockboxT
                 <td><span className="a-muted a-body-sm">{t('lockbox_always')}</span></td>
                 {callers.map((c) => (
                   <td key={whoKey(c.who)}>
-                    <LevelChip level={levelOf(box, c, i.name, nowMs)} who={c.name} name={i.label} disabled={off} onPress={() => onLevel(i, c)} />
+                    <LevelChip level={levelOf(box, c, i.name, nowMs)} until={endsAt(box, c, i.name, nowMs)} who={c.name} name={i.label} disabled={off} onPress={() => onLevel(i, c)} />
                   </td>
                 ))}
               </tr>

@@ -39,7 +39,6 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 private val Small = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
@@ -57,7 +56,7 @@ internal fun askTierRes(tier: String): Int = when (tier) {
 /** When a put-off ask comes back, as 14:30 in the phone's time zone; null when it is not put off or the time has passed. */
 internal fun askBackAt(snoozedUntil: Long?, nowSeconds: Long = System.currentTimeMillis() / 1000, zone: ZoneId = ZoneId.systemDefault()): String? {
     if (snoozedUntil == null || snoozedUntil <= nowSeconds) return null
-    return Instant.ofEpochSecond(snoozedUntil).atZone(zone).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
+    return Instant.ofEpochSecond(snoozedUntil).atZone(zone).toLocalTime().let(example.hq.spike.ui.shell.PhoneClock::time)
 }
 
 /**

@@ -19,6 +19,7 @@ export const ROUTE_TABLE: RouteRow[] = [
   { web: '/chat', phone: 'hq://chat', replaces: [] },
   { web: '/chat/:id', phone: 'hq://chat/{id}', replaces: ['/chat?thread={id}'] },
   { web: '/chat?compose=1', phone: 'hq://chat?compose=1', replaces: [] },
+  { web: '/work', phone: 'hq://work', replaces: [] },
   { web: '/topics', phone: 'hq://topics', replaces: [] },
   { web: '/topics/:id', phone: 'hq://topics/{id}', replaces: [] },
   { web: '/notes', phone: 'hq://notes', replaces: ['/vault'] },
@@ -32,6 +33,7 @@ export const ROUTE_TABLE: RouteRow[] = [
   { web: '/reminders', phone: 'hq://settings/reminders', replaces: [] },
   { web: '/activity', phone: 'hq://web/activity', replaces: [] },
   { web: '/screen', phone: 'hq://web/screen', replaces: [] },
+  { web: '/send', phone: 'hq://web/send', replaces: [] },
   { web: '/helpers', phone: 'hq://helpers', replaces: ['/sessions'] },
   { web: '/helpers/:id', phone: 'hq://helpers/{id}', replaces: ['/sessions?id={id}'] },
   { web: '/inbox', phone: 'hq://inbox', replaces: ['/notifications'] },
@@ -51,28 +53,28 @@ export const ROUTE_TABLE: RouteRow[] = [
 export type Edition = 'full' | 'lite' | 'mobile'
 
 export interface Place {
-  id: 'notes' | 'tasks' | 'chat' | 'topics' | 'helpers' | 'inbox'
-  path: '/notes' | '/tasks' | '/chat' | '/topics' | '/helpers' | '/inbox'
+  id: 'notes' | 'tasks' | 'chat' | 'work' | 'topics' | 'helpers' | 'inbox'
+  path: '/notes' | '/tasks' | '/chat' | '/work' | '/topics' | '/helpers' | '/inbox'
   /** The phone's page (`hq://{place}`) when an embedded page leaves for another place. */
   phone: string
 }
 
 /**
- * Every place that has an address. Only four are on the rail and the bar (`BAR_PLACES`): Tasks and
- * Helpers are where HQ and its agents work, so a person reaches them from an Inbox item, a chat
- * card or Settings, never from the bar.
+ * Every place that has an address. Only four are on the rail and the bar (`BAR_PLACES`). Topics is a
+ * row inside Work; Tasks and Helpers open from a Work row, an Inbox item, a chat card or Settings.
  */
 export const PLACES: Place[] = [
   { id: 'notes', path: '/notes', phone: 'hq://notes' },
   { id: 'tasks', path: '/tasks', phone: 'hq://tasks' },
   { id: 'chat', path: '/chat', phone: 'hq://chat' },
+  { id: 'work', path: '/work', phone: 'hq://work' },
   { id: 'topics', path: '/topics', phone: 'hq://topics' },
   { id: 'helpers', path: '/helpers', phone: 'hq://helpers' },
   { id: 'inbox', path: '/inbox', phone: 'hq://inbox' },
 ]
 
-/** The rail and bar order: Notes, Chat, Topics, Inbox. Where Chat exists the Inbox is not a place of its own (see `placesFor`). */
-export const BAR_PLACES: Place['id'][] = ['notes', 'chat', 'topics', 'inbox']
+/** The rail and bar order: Notes, Chat, Work, Inbox. Lite draws only Notes and the Inbox (see `placesFor`). */
+export const BAR_PLACES: Place['id'][] = ['notes', 'chat', 'work', 'inbox']
 
 /** The Settings pages that have an address (a name beyond these opens the Settings home). */
 export const SETTINGS_SECTIONS = [
@@ -191,16 +193,17 @@ export function legacyRedirect(from: Arrival, ctx: RedirectContext = {}): Target
 export interface LiteRedirect {
   target: Target
   /** The sentence to show once, as a catalogue key plus the place it names. */
-  notice: { key: 'lite_no_place'; place: 'chat' | 'topics' | 'helpers' } | { key: 'lite_no_spending' } | null
+  notice: { key: 'lite_no_place'; place: 'chat' | 'work' | 'topics' | 'helpers' } | { key: 'lite_no_spending' } | null
 }
 
 const LITE_SETTINGS = ['browser', 'time', 'version', 'data', 'devices']
 
-/** Lite has no Chat, Topics, Helpers or Spending: a link to one opens Notes, or This browser, with a line saying so (WR4, WR28, B13). */
+/** Lite has no Chat, Work, Topics, Helpers or Spending: a link to one opens Notes, or This browser, with a line saying so (WR4, WR28, B13). */
 export function liteRedirect(pathname: string): LiteRedirect | null {
   const path = trimPath(pathname)
   const to = (p: string): Target => ({ to: p, search: {}, hash: '' })
   if (path === '/chat' || path.startsWith('/chat/')) return { target: to('/notes'), notice: { key: 'lite_no_place', place: 'chat' } }
+  if (path === '/work') return { target: to('/notes'), notice: { key: 'lite_no_place', place: 'work' } }
   if (path === '/topics' || path.startsWith('/topics/')) return { target: to('/notes'), notice: { key: 'lite_no_place', place: 'topics' } }
   if (path === '/activity' || path === '/helpers' || path.startsWith('/helpers/') || path === '/sessions' || path.startsWith('/sessions/')) {
     return { target: to('/notes'), notice: { key: 'lite_no_place', place: 'helpers' } }

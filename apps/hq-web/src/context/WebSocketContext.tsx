@@ -9,7 +9,7 @@ import { socketUrl } from '../lib/hqAuth'
 import { onUnlockChange, unlockFrame } from '~/lib/unlockToken'
 import { chatsShown } from '~/lib/chatsShown'
 import { alertReplyNotice, chatOnScreen } from '~/lib/replyAlerts'
-import { startPresence } from '~/lib/presence'
+import { atHand, startPresence, watchForUse } from '~/lib/presence'
 import { clearRestarting, noteRestarting, onSocketKick, returningSoon, socketDelayMs } from '~/lib/reconnect'
 
 type MessageHandler = (msg: Record<string, unknown>) => void
@@ -119,7 +119,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
             const unread = (msg.unread_count as number | undefined) ?? 0
             const pending = (msg.pending_approvals_count as number | undefined) ?? 0
             const updates = msg.unread_updates_count as number | undefined
-            useHQStore.getState().setNotificationCounts(unread, pending, updates)
+            useHQStore.getState().setNotificationCounts(unread, pending, updates, msg.away_count as number | undefined)
           }
 
           if (msg.type === 'notification:resolved') {
@@ -142,7 +142,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
           // HQ decided this reply is worth an alert (it heard that no device shows the chat).
           const frame = msg as unknown as ServerFrame
-          if (frame.type === 'reply_notice' && !chatOnScreen(useHQStore.getState().globalChatOpen)) {
+          if (frame.type === 'reply_notice' && !(atHand() && chatOnScreen(useHQStore.getState().globalChatOpen))) {
             void alertReplyNotice(Number(frame.count) || 1, frame.needs === true, frame.topic)
           }
 
@@ -189,20 +189,22 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(unlockFrame()))
     })
 
-    // This device shows a chat when the page is in front and on the chat (or its overlay), or on a topic.
+    // The owner watches a chat here when the page is in front, in use, and on the chat (or its overlay) or a topic.
+    const stopWatching = watchForUse()
     const stopPresence = startPresence(
       (frame) => {
         if (ws?.readyState !== WebSocket.OPEN) return false
         sendCounted(ws, frame)
         return true
       },
-      () => chatsShown(useHQStore.getState().globalChatOpen),
+      () => (atHand() ? chatsShown(useHQStore.getState().globalChatOpen) : null),
     )
 
     void connect()
     return () => {
       disposed = true
       stopPresence()
+      stopWatching()
       offUnlock()
       offKick()
       window.removeEventListener('online', reconnectNow)

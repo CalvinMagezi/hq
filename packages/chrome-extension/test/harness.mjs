@@ -59,6 +59,7 @@ export function boot({ tab, frames, onFrame, onCdp, attachError, downloads } = {
       },
       onCreated: event("created"),
       onRemoved: event("removed"),
+      onUpdated: event("updated"),
       sendMessage: async (_tabId, req, { frameId }) => {
         frameCalls.push(clone({ frameId, ...req }));
         if (req.hq === "hello") return { ok: true };

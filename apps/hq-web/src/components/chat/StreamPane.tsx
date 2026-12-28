@@ -1,8 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { ArrowLeft, X } from 'lucide-react'
 import { t } from '~/strings'
 import { showTopicChat } from '~/lib/chatsShown'
-import { loadMessages } from '~/lib/threadApi'
 import type { useSharedConnection } from '~/lib/connection'
 import type { StreamMark } from '~/lib/streams'
 import { ChatApprovals } from './ChatApprovals'
@@ -10,7 +9,6 @@ import { ChatBubble } from './ChatBubble'
 import { ChatComposer } from './ChatComposer'
 import { LiveTurnView } from './LiveTurnView'
 import { quotedFor } from './MessageList'
-import { newestSaved } from './useTopicsFeed'
 import { useTopicChat, type WsSend } from './useTopicChat'
 import type { useChatOutbox } from './useChatOutbox'
 
@@ -21,13 +19,17 @@ interface Props {
   send: WsSend
   outbox: ReturnType<typeof useChatOutbox>
   onClose: () => void
+  /** What the back arrow is called, where it does not lead to the main chat. */
+  backLabel?: string
+  /** Shown while the job runs in place of the reply being written. */
+  live?: ReactNode
 }
 
 /** How near the end a reader must be for new words to pull the view along. */
 const FOLLOW_PX = 160
 
 /** One job's own chat beside the main one: what was asked, each step, its requests, and a box to add to it. */
-export function StreamPane({ stream, connected, connState, send, outbox, onClose }: Props) {
+export function StreamPane({ stream, connected, connState, send, outbox, onClose, backLabel, live: instead }: Props) {
   // The same sends a topic's chat makes: a chat beside the main one, whose id is already known.
   const chat = useTopicChat({ topicId: `stream:${stream.threadId}`, known: stream.threadId, connected, connState, send, outbox })
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -55,7 +57,7 @@ export function StreamPane({ stream, connected, connState, send, outbox, onClose
   return (
     <section className="hq-topic" aria-label={stream.title} data-stream-pane={stream.threadId}>
       <div className="a-pane-head hq-topic-head">
-        <button type="button" className="a-ib sm hq-topic-back" aria-label={t('topic_back_main')} onClick={onClose}>
+        <button type="button" className="a-ib sm hq-topic-back" aria-label={backLabel ?? t('topic_back_main')} onClick={onClose}>
           <ArrowLeft className="a-ic sm" aria-hidden="true" />
         </button>
         <div className="hq-topic-title">
@@ -76,13 +78,13 @@ export function StreamPane({ stream, connected, connState, send, outbox, onClose
             <ChatBubble
               quick={chat.quick?.messageId === m.messageId ? chat.quick.state : undefined}
               onQuickPick={chat.quick?.messageId === m.messageId ? chat.pickQuick : undefined}
-              message={{ id: m.messageId, role: m.role, content: m.content, timestamp: m.createdAt, toolSteps: m.toolSteps, stepCredits: m.stepCredits, attachments: m.attachments, stopped: m.stopped, driver: m.driver, offRecord: m.offRecord, notice: m.notice, changedNotes: m.changedNotes, settingsCards: m.settingsCards, recordedVia: m.recordedVia, spoken: m.spoken, taint: m.taint, threadId: m.threadId }}
+              message={{ id: m.messageId, role: m.role, content: m.content, timestamp: m.createdAt, toolSteps: m.toolSteps, stepCredits: m.stepCredits, attachments: m.attachments, stopped: m.stopped, driver: m.driver, offRecord: m.offRecord, notice: m.notice, changedNotes: m.changedNotes, settingsCards: m.settingsCards, recordedVia: m.recordedVia, spoken: m.spoken, threadId: m.threadId }}
               quoted={quotedFor(chat.messages, m.replyTo)}
             />
           </div>
         ))}
         <div ref={liveRef}>
-          <LiveTurnView threadId={stream.threadId} onStop={chat.stop} />
+          {instead ?? <LiveTurnView threadId={stream.threadId} onStop={chat.stop} />}
         </div>
         {waiting.length > 0 && (
           <section className="hq-topic-wait" aria-label={t('topic_waiting_heading')}>
@@ -99,9 +101,6 @@ export function StreamPane({ stream, connected, connState, send, outbox, onClose
         threadId={stream.threadId}
         waiting={chat.waitingForOwner}
         onKeepGoing={() => void chat.submit(t('chat_keep_going'))}
-        reviewedThrough={newestSaved(chat.messages) || undefined}
-        streaming={chat.running}
-        onRefreshThread={() => loadMessages(stream.threadId)}
       />
       <ChatComposer
         id="hq-stream-composer"

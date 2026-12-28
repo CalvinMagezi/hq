@@ -22,6 +22,7 @@ use crate::session::SessionConfig;
 mod ingest;
 mod progress;
 mod recall;
+mod vault_lookup;
 
 pub use ingest::{TurnSource, wire_post_turn_ingestion};
 use ingest::{estimate_tokens, result_text};
@@ -31,6 +32,7 @@ pub use progress::{
     render_progress_note,
 };
 pub use recall::{MemoryTurnRecall, wire_turn_recall};
+pub use vault_lookup::{VaultLookup, wire_vault_lookup};
 
 /// Quality fed to the router on a clean completion. Soft limits (max turns / budget)
 /// and hard failures score lower so the self-learning signal reflects how it ended.
@@ -106,6 +108,8 @@ pub struct NativeHqHooks {
     /// Called once, with the source, when the turn is first tainted (see
     /// `SessionBuilder::on_taint`).
     pub on_taint: Option<crate::governance::TaintSink>,
+    /// Told each source this turn reads itself (`SessionBuilder::on_read`).
+    pub on_read: Option<crate::governance::TaintSink>,
     /// Nobody is there to approve a call: a watch firing, a turn the web driver or a follow-up
     /// started (see `SessionBuilder::unattended`).
     pub unattended: bool,
@@ -292,6 +296,9 @@ fn native_builder(
     if let Some(hook) = &hooks.on_taint {
         base_builder = base_builder.on_taint(hook.clone());
     }
+    if let Some(hook) = &hooks.on_read {
+        base_builder = base_builder.on_read(hook.clone());
+    }
     if let Some(source) = &hooks.untrusted_input {
         base_builder = base_builder.untrusted_input(source.clone());
     } else if let Some(source) = &hooks.history_taint {
@@ -305,6 +312,7 @@ fn native_builder(
     base_builder = base_builder
         .unattended(hooks.unattended)
         .resumed_by_answer(hooks.resumed_by_answer)
+        .hq_prompted(hooks.prompt_by_hq)
         .resume_allows(hooks.resume_allowed_tools.clone())
         .ask_turn(hooks.ask_turn);
     if let Some(event) = hooks.internal_repo_event.clone() {
@@ -430,6 +438,15 @@ pub async fn run_native_hq(
             config.daemon.memory_recall,
             TurnSource::from_identity(hooks.identity.as_ref()).thread_id,
         );
+        // Only for words the owner typed: work HQ sets itself brings nothing up unasked.
+        if owner_typed && config.daemon.vault_lookup {
+            wire_vault_lookup(
+                &mut session,
+                &config.db_path(),
+                &config.vault_path,
+                TurnSource::from_identity(hooks.identity.as_ref()).thread_id,
+            );
+        }
     }
     // The owner's own time, in their zone, for words like "tomorrow at 4". It rides in the per-turn
     // note, not the cached system prompt.

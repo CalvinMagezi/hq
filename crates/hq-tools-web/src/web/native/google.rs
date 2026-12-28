@@ -15,26 +15,6 @@ const PAGE_SIZE: usize = 20;
 const CONSENT_COOKIE: &str = "CONSENT=YES+";
 const REFERER: &str = "https://cse.google.com/";
 pub(super) const MAX_PAGE: u32 = 5;
-/// Google throttles a burst quickly ("unusual traffic" after a few dozen
-/// searches from one address), so searches are spaced out. Tests skip the wait.
-const MIN_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 1000 });
-
-static LAST_REQUEST: std::sync::LazyLock<tokio::sync::Mutex<Option<Instant>>> =
-    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
-
-/// Hold the next search until `MIN_INTERVAL` after the previous one. Callers
-/// queue on the lock, so parallel searches are serialised rather than bursting.
-pub(super) async fn pace() {
-    let mut last = LAST_REQUEST.lock().await;
-    if let Some(at) = *last {
-        let wait = MIN_INTERVAL.saturating_sub(at.elapsed());
-        if !wait.is_zero() {
-            tokio::time::sleep(wait).await;
-        }
-    }
-    *last = Some(Instant::now());
-}
-
 #[derive(Clone)]
 struct Token {
     cse_tok: String,

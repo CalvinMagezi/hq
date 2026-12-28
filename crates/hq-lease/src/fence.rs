@@ -22,6 +22,7 @@ pub fn is_fenced_method(method: &str) -> bool {
             | "agent.answer"
             | "host.exec"
             | "host.terminal_open"
+            | "desktop.term_open"
             | "host.file_write"
             | "host.credential_clean"
             | "host.tool_run"
@@ -29,8 +30,13 @@ pub fn is_fenced_method(method: &str) -> bool {
             | "host.ops_apply"
             | "host.restore_undo"
             | "screen.act"
+            | "screen.app_act"
             | "screen.unlock"
             | "screen.phone_act"
+            | "screen.phone_unlock"
+            | "screen.phone_pair"
+            | "screen.phone_restore"
+            | "screen.phone_keep_out"
     ) || (method.starts_with("phone.") && method != "phone.status")
 }
 
@@ -159,6 +165,7 @@ mod tests {
             "agent.send_text",
             "host.exec",
             "screen.act",
+            "screen.app_act",
             "screen.unlock",
             "screen.phone_act",
             "host.terminal_open",
@@ -181,6 +188,8 @@ mod tests {
             "screen.look",
             "screen.phone_look",
             "screen.ui",
+            "screen.app_look",
+            "screen.app_ui",
             "screen.phone_ui",
             "screen.status",
             "screen.clipboard",

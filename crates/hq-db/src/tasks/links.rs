@@ -149,6 +149,26 @@ pub fn add_comment(
     )?)
 }
 
+/// Adds `body` from `author` unless the same line from them is on the task within `minutes`.
+pub fn add_comment_once(
+    conn: &Connection,
+    task_id: &str,
+    author: &str,
+    body: &str,
+    minutes: i64,
+) -> Result<bool> {
+    let said: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM task_comments WHERE task_id = ?1 AND author = ?2 \
+         AND body = ?3 AND created_at >= datetime('now', ?4))",
+        params![task_id, author, body, format!("-{minutes} minutes")],
+        |r| r.get(0),
+    )?;
+    if !said {
+        add_comment(conn, task_id, author, body, None)?;
+    }
+    Ok(!said)
+}
+
 pub fn list_comments(conn: &Connection, task_id: &str) -> Result<Vec<TaskComment>> {
     let mut stmt = conn.prepare(
         "SELECT id, task_id, author, body, created_at, kind, sender_session_id, to_session_id, reply_to, delivered_at FROM task_comments \

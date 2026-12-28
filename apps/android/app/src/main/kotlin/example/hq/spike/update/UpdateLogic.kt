@@ -379,6 +379,17 @@ object UpdateLogic {
         else -> null
     }
 
+    /** The waits between tries at fetching the small manifest, so one dropped connection is not a failed check. */
+    private val CHECK_RETRY_MS = longArrayOf(1_500, 4_000)
+
+    /** Runs [ask], again after a short wait when the connection failed. The last failure is the caller's. */
+    fun <T> retrying(sleep: (Long) -> Unit = Thread::sleep, ask: () -> T): T {
+        for (wait in CHECK_RETRY_MS) {
+            try { return ask() } catch (_: java.io.IOException) { sleep(wait) }
+        }
+        return ask()
+    }
+
     /** True when [CHECK_EVERY_MS] has passed since the last check, or the clock moved back past it. */
     fun due(lastCheckMs: Long, nowMs: Long): Boolean = lastCheckMs <= 0 || nowMs < lastCheckMs || nowMs - lastCheckMs >= CHECK_EVERY_MS
 
@@ -520,6 +531,16 @@ object UpdateLogic {
             is UpdateState.NeedsNewerAndroid -> androidNumber(state.minSdk)?.let { context.getString(example.hq.spike.R.string.upd_l_too_old, state.version, it) } ?: context.getString(example.hq.spike.R.string.upd_l_too_old_unnamed, state.version)
             else -> words(state)
         }
+    }
+
+    /** Why the update information did not arrive, in words the owner can act on. */
+    fun checkCause(context: android.content.Context, e: java.io.IOException): String = when (e) {
+        is java.net.UnknownHostException -> context.getString(example.hq.spike.R.string.upd_c_no_address)
+        is java.net.ConnectException, is java.net.NoRouteToHostException -> context.getString(example.hq.spike.R.string.upd_c_no_connect)
+        // OkHttp's own timeouts are an InterruptedIOException; a socket's is a subclass of it.
+        is java.io.InterruptedIOException -> context.getString(example.hq.spike.R.string.upd_c_slow)
+        is javax.net.ssl.SSLException -> context.getString(example.hq.spike.R.string.upd_c_secure)
+        else -> context.getString(example.hq.spike.R.string.upd_c_dropped, e.javaClass.simpleName)
     }
 
     /** The owner stopping an install needs no explaining; every other refusal shows what Android said. */

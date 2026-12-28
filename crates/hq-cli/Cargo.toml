@@ -106,17 +106,19 @@ hq-edge = { workspace = true }
 iroh = "=1.4.1"
 
 [target.'cfg(unix)'.dev-dependencies]
-ekyuma-fixtures = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.11" }
+ekyuma-fixtures = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.15" }
 
 [target.'cfg(unix)'.dependencies]
 hq-gate = { workspace = true }
+# For `hq doctor`'s screen lines: the words about a permission are said in one place.
+hq-screen = { path = "../hq-screen" }
 hq-net = { workspace = true }
 hq-tunnel = { workspace = true, optional = true }
 hq-bridge = { workspace = true, optional = true }
 # The Ekyuma agent engine, pinned by tag (Cargo.lock pins the exact commit). It runs as `hq e2e-worker`,
 # a subcommand of this binary, so there is no second program to install. The phone carries it too: it
 # runs its own lanes. docs/plans/agent-engine-pure-rust.md
-ekyuma-tool = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.11" }
+ekyuma-tool = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.15" }
 # Only the tunnel commands use it: a terminal check.
 libc = { version = "0.2", optional = true }
 

@@ -1,0 +1,31 @@
+name: Device run
+description: Build, run and test on an iPhone or iPad simulator or on Windows, with pictures. See docs/DEVICE_RUNS.md.
+inputs:
+  "on":
+    description: iphone, ipad or windows. The job's runner must match (macOS or Windows).
+    required: true
+  request:
+    description: The request file, relative to the workspace.
+    default: .device-run.json
+runs:
+  using: composite
+  steps:
+    - name: Allow Safari to be driven
+      if: runner.os == 'macOS'
+      shell: bash
+      run: sudo safaridriver --enable
+    - name: Run the request
+      shell: bash
+      env:
+        DEVICE_RUN_ON: ${{ inputs.on }}
+        DEVICE_RUN_REQUEST: ${{ inputs.request }}
+        DEVICE_RUN_OUT: ${{ runner.temp }}/device-run
+        ACTION_PATH: ${{ github.action_path }}
+      run: node "$ACTION_PATH/run.mjs"
+    - name: Keep the pictures and the report
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: device-run-${{ inputs.on }}
+        path: ${{ runner.temp }}/device-run
+        retention-days: 14

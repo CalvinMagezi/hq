@@ -20,6 +20,7 @@ pub mod handover;
 pub mod holder;
 mod home;
 pub mod host;
+pub mod hotspot;
 pub mod join;
 pub mod key;
 pub mod lease;
@@ -35,6 +36,7 @@ pub mod share;
 pub mod state;
 pub mod ticket;
 pub mod wire;
+mod word;
 
 pub use bridge::{
     Bridge, BridgeConfig, Dialer, ForgotEdge, PeerStream, RevokeCallback, SERVICE_ALPN,

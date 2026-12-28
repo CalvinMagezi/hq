@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use base64::Engine as _;
+
 use crate::Placed;
 use crate::theme::Rgba;
 
@@ -73,11 +75,19 @@ pub(crate) enum Shape {
         cover: bool,
         radius: f32,
     },
+    /// A 3D model seen from one side, turned into pixels only when the board is drawn.
+    Solid {
+        rect: Rect,
+        solid: std::sync::Arc<crate::solid::Solid>,
+        view: crate::solid::View,
+        unit: f32,
+        density: u32,
+    },
     /// Opens a group drawn with this much opacity.
     Fade(f32),
     EndFade,
-    /// Opens a group moved this far right and down.
-    Shift(f32, f32),
+    /// Opens a group moved this far right and down, then drawn this many times its size.
+    Shift(f32, f32, f32),
     EndShift,
 }
 
@@ -258,11 +268,38 @@ pub(crate) fn svg_body(scene: &Scene, prefix: &str) -> String {
                     rx = n(radius.min(r.w / 2.0).min(r.h / 2.0)),
                 );
             }
+            Shape::Solid {
+                rect: r,
+                solid,
+                view,
+                unit,
+                density,
+            } => {
+                let px = |v: f32| (v * *density as f32).round() as u32;
+                let drawn =
+                    crate::solid::png(solid, *view, px(r.w), px(r.h), unit * *density as f32);
+                if let Some(png) = drawn {
+                    let _ = write!(
+                        out,
+                        r#"<image x="{}" y="{}" width="{}" height="{}" href="data:image/png;base64,{}"/>"#,
+                        n(r.x),
+                        n(r.y),
+                        n(r.w),
+                        n(r.h),
+                        base64::engine::general_purpose::STANDARD.encode(png)
+                    );
+                }
+            }
             Shape::Fade(opacity) => {
                 let _ = write!(out, r#"<g opacity="{}">"#, n(opacity.clamp(0.0, 1.0)));
             }
-            Shape::Shift(dx, dy) => {
-                let _ = write!(out, r#"<g transform="translate({} {})">"#, n(*dx), n(*dy));
+            Shape::Shift(dx, dy, scale) => {
+                let _ = write!(
+                    out,
+                    r#"<g transform="translate({} {}) scale({scale})">"#,
+                    n(*dx),
+                    n(*dy)
+                );
             }
             Shape::EndFade | Shape::EndShift => out.push_str("</g>"),
         }

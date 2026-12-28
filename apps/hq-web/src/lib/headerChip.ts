@@ -1,7 +1,7 @@
 import { chipLabel, chipTitle, type CopilotUsage } from './copilotUsageApi'
 import { openrouterChipLabel, openrouterChipTitle, type OpenRouterUsageResponse } from './openrouterUsageApi'
 import type { HqSettings } from './settingsApi'
-import { budgetChipLabel, budgetChipTitle, providerWindowChip, type BudgetsResponse, type ProvidersResponse } from './usageApi'
+import { budgetChipLabel, budgetChipTitle, planChip, providerWindowChip, type BudgetsResponse, type ProvidersResponse } from './usageApi'
 
 export interface HeaderChip {
   label: string | null
@@ -17,13 +17,14 @@ export interface HeaderChipInput {
   settings?: Pick<HqSettings, 'backends'>
 }
 
-type Service = 'copilot' | 'openrouter' | 'other'
+type Service = 'chatgpt' | 'copilot' | 'openrouter' | 'other'
 
 /** Which service a backend entry talks to, read the way the phone reads it. */
 function serviceOf(entry: { kind: string | null; endpoint_host: string | null }): Service {
   const host = (entry.endpoint_host ?? '').toLowerCase()
   const kind = (entry.kind ?? '').toLowerCase()
   if (host.includes('githubcopilot.com') || kind.includes('copilot')) return 'copilot'
+  if (kind.includes('chatgpt')) return 'chatgpt'
   if (host.includes('openrouter') || kind.includes('openrouter')) return 'openrouter'
   return 'other'
 }
@@ -59,9 +60,14 @@ export function headerChip(i: HeaderChipInput): HeaderChip {
     const w = providerWindowChip(i.providers, backend)
     return w ? { label: w.label, title: w.title, limit: w.warn } : null
   }
+  const plan = (backend: string) => {
+    const p = planChip(i.providers, backend)
+    return p ? { label: p.label, title: p.title, limit: p.warn } : null
+  }
   const chain = chainOf(i.settings)
   for (const row of chain) {
-    const hit = row.service === 'copilot' ? copilot() : row.service === 'openrouter' ? openrouter() : window(row.name)
+    const hit =
+      row.service === 'chatgpt' ? plan(row.name) : row.service === 'copilot' ? copilot() : row.service === 'openrouter' ? openrouter() : window(row.name)
     if (hit) return hit
   }
   const any = copilot() ?? openrouter() ?? window()

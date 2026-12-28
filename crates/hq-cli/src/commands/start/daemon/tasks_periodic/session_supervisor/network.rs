@@ -8,8 +8,7 @@
 //! the daemon's side: read the events, probe the link, act, write down what was done.
 //!
 //! The probe asks the machine this daemon runs on whether the lane's own provider host answers.
-//! A helper on another computer behind a bridge is judged by that link too, which is a limit
-//! (`docs/techdebt/network-hold-probes-the-hub.md`).
+//! A helper on another computer behind a bridge is judged by that link too, which is a limit.
 
 use super::*;
 use hq_db::harness_sessions_registry::SessionEvent;

@@ -8,9 +8,11 @@ mod backup;
 mod bridge;
 mod budgets;
 mod charters;
+mod chatgpt;
 mod collaboration;
 pub mod company;
 mod context_fold;
+mod copilot_long;
 mod copilot_usage;
 mod decisions;
 mod disk_reserve;
@@ -30,6 +32,7 @@ mod llm;
 mod mcp_connector;
 mod memory;
 pub mod model_switch;
+mod night_tests;
 mod placement;
 mod profile;
 pub mod protected;
@@ -65,8 +68,9 @@ pub use agent_routing::RoutingConfig;
 pub use autonomy::AutonomyConfig;
 pub use backends::{
     BACKENDS_SCHEMA_VERSION, BackendEntry, BackendKind, BackendsConfig, BackgroundScope,
-    BackgroundWork, KEEP_LOADED, LENT_OFF_FILE, Meter, SHARED_MODEL_ENDPOINT, SHARED_MODEL_KEY_ENV,
-    SHARED_MODELS_FILE, SharedBackend, WireApi, lent_is_off, read_shared_backends, set_lent_off,
+    BackgroundWork, CHATGPT_API_BASE, KEEP_LOADED, LENT_OFF_FILE, Meter, SHARED_MODEL_ENDPOINT,
+    SHARED_MODEL_KEY_ENV, SHARED_MODELS_FILE, SharedBackend, WireApi, lent_is_off,
+    read_shared_backends, set_lent_off,
 };
 pub use backup::BackupConfig;
 pub use bridge::{
@@ -77,11 +81,17 @@ pub use bridge::{
 };
 pub use budgets::{Budget, BudgetAction, BudgetPeriod, BudgetScope, BudgetsConfig};
 pub use charters::{AllowanceConfig, ChartersConfig, PaceTo};
+pub use chatgpt::{
+    ChatgptConfig, SIGN_IN_FILES, chatgpt_active, holds_secrets_beside_config, is_sign_in_file_name,
+};
 pub use collaboration::*;
 pub use company::{
     CompanyConfig, CompanyIdentity, ConnectorBinding, ListenerDef, company_by_id, expand_home,
 };
 pub use context_fold::ContextFoldConfig;
+pub use copilot_long::{
+    LONG_CONTEXT_FILE, long_context_on, long_context_path, read_long_context, set_long_context,
+};
 pub use copilot_usage::{CopilotUsageConfig, copilot_active, openrouter_key, openrouter_primary};
 pub use decisions::{
     DecisionMode, DecisionRoute, DecisionSite, DecisionsConfig, SITE_MEMORY_TURN, SITE_NOTIFY_GATE,
@@ -115,6 +125,7 @@ pub use mcp_connector::{
     DoorListen, DoorTarget, McpConnectorConfig,
 };
 pub use memory::*;
+pub use night_tests::NightTestsConfig;
 pub use placement::PlacementConfig;
 pub use profile::{
     EgressItem, EnvLookup, LiteConfig, MOBILE_REMOVED_TOOL_CATEGORIES, MobileConfig, Profile,
@@ -345,6 +356,10 @@ pub struct HqConfig {
     #[serde(default)]
     pub self_update: SelfUpdateConfig,
 
+    /// Testing the owner's projects by night, off until repositories are listed.
+    #[serde(default)]
+    pub night_tests: NightTestsConfig,
+
     /// Disk/build-artifact threshold monitoring (ported from OpenClaw's
     /// disk-watchdog.sh)
     #[serde(default)]
@@ -458,6 +473,10 @@ pub struct HqConfig {
     /// GitHub Copilot CLI (`gh copilot`) headless harness settings.
     #[serde(default)]
     pub github_copilot: GitHubCopilotConfig,
+
+    /// The owner's ChatGPT plan ("Sign in with ChatGPT").
+    #[serde(default)]
+    pub chatgpt: ChatgptConfig,
 
     /// Governance configuration (autonomy thresholds + agent self-review).
     #[serde(default)]
@@ -661,6 +680,7 @@ impl Default for HqConfig {
             providers: Vec::new(),
             backends: BackendsConfig::default(),
             self_update: SelfUpdateConfig::default(),
+            night_tests: NightTestsConfig::default(),
             disk_watchdog: DiskWatchdogConfig::default(),
             disk_reserve: DiskReserveConfig::default(),
             tiny_models: TinyModelsConfig::default(),
@@ -688,6 +708,7 @@ impl Default for HqConfig {
             stack: StackConfig::default(),
             budget: BudgetConfig::default(),
             github_copilot: GitHubCopilotConfig::default(),
+            chatgpt: ChatgptConfig::default(),
             governance: GovernanceConfig::default(),
             remote_mcp: Vec::new(),
             self_tools: Vec::new(),
@@ -1196,7 +1217,11 @@ const PROVIDER_HOSTS: &[(&str, &str)] = &[
     ("kimi.com", "Kimi"),
 ];
 
-fn provider_label(entry: &BackendEntry) -> String {
+/// Whose service a backend is, as the owner knows it.
+pub fn provider_label(entry: &BackendEntry) -> String {
+    if entry.kind == BackendKind::ChatgptPlan {
+        return "ChatGPT".to_string();
+    }
     let endpoint = entry
         .endpoint
         .clone()

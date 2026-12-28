@@ -38,7 +38,7 @@ pub fn own_codex_home(p: &hq_core::config::HarnessProfileConfig) -> Option<&str>
 pub fn lane_for(cfg: &AgentHostConfig, harness: &str) -> Option<String> {
     let profile = cfg.harness_profiles.get(harness).or_else(|| {
         cfg.harness_profiles
-            .get(crate::harness_alias::canonical_name(harness))
+            .get(hq_core::harness_alias::canonical_name(harness))
     });
     match profile {
         Some(p) if p.quota.is_some() => Some(harness.to_string()),

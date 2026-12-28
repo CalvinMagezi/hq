@@ -19,49 +19,22 @@ class QuietInboxTest {
 
     private fun cards(vararg items: InboxItem) = items.map(InboxWords::card)
 
-    @Test fun anOlderHqWithoutGroupsKeepsTheTabAsItWas() {
-        val c = cards(item("a", 5), item("b", 9))
-        assertFalse(NeedsLayout.grouped(c))
-        assertTrue(c.none { it.fromHelpers })
-        assertFalse(NeedsLayout.catchUp(c))
-    }
-
-    @Test fun theOldestOwnerDecisionIsTheHeroAndHelpersNeverAre() {
+    @Test fun theOldestOwnerDecisionComesFirstAndHelpersAreNotAsked() {
         val c = cards(item("h", 600, group = "helpers", ownerOnly = false), item("new", 5, group = "you", ownerOnly = true), item("old", 90, group = "you", ownerOnly = true))
-        val l = NeedsLayout.of(c)
-        assertEquals("old", l.hero?.id)
-        assertEquals(listOf("new"), l.rows.map { it.id })
-        assertEquals(listOf("h"), l.helpers.map { it.id })
+        assertEquals(listOf("old", "new"), InboxSections.needs(c).map { it.id })
+        assertEquals(listOf("h"), InboxSections.alsoWaiting(c).map { it.id })
     }
 
-    @Test fun aHelperRequestThatOnlyTheOwnerCanDecideStaysAmongTheDecisions() {
-        val c = cards(item("h", 600, group = "helpers", ownerOnly = true), item("y", 5, group = "you", ownerOnly = true))
-        val l = NeedsLayout.of(c)
-        assertEquals("h", l.hero?.id)
-        assertTrue(l.helpers.isEmpty())
+    @Test fun hqsSectionDecidesOverTheFallback() {
+        val c = cards(item("a", 5).copy(section = "quiet"), item("b", 6, group = "helpers", ownerOnly = false).copy(section = "needs"))
+        assertEquals(listOf("b"), InboxSections.needs(c).map { it.id })
+        assertEquals(listOf("a"), InboxSections.alsoWaiting(c).map { it.id })
     }
 
-    @Test fun fiveRowsThenTheRestFoldAndOpeningARowMovesTheHero() {
-        val c = cards(*(1..9).map { item("d$it", it * 10L, group = "you", ownerOnly = true) }.toTypedArray())
-        val l = NeedsLayout.of(c)
-        assertEquals("d9", l.hero?.id)
-        assertEquals(NEEDS_ROWS_MAX, l.rows.size)
-        assertEquals(3, l.folded)
-        assertEquals(0, NeedsLayout.of(c, showAll = true).folded)
-        val opened = NeedsLayout.of(c, focusId = "d2")
-        assertEquals("d2", opened.hero?.id)
-        assertTrue(opened.rows.any { it.id == "d9" })
-    }
-
-    @Test fun theCatchUpCardNeedsMoreThanFiveHelperRequestsOverADayOld() {
-        fun helpers(n: Int, hours: Long) = cards(*(1..n).map { item("h$it", hours * 60 + it, group = "helpers", ownerOnly = false) }.toTypedArray())
-        val now = java.time.Instant.now()
-        assertFalse(NeedsLayout.catchUp(helpers(6, 23), now))
-        assertFalse(NeedsLayout.catchUp(helpers(5, 30), now))
-        assertTrue(NeedsLayout.catchUp(helpers(6, 25), now))
-        val ui = InboxUi(loaded = true, needs = helpers(6, 25))
-        assertTrue(ui.catchUp)
-        assertFalse(ui.copy(catchUpDismissed = true).catchUp)
+    @Test fun aSignInComesFirstEvenWhenNewerThanApprovals() {
+        val signIn = item("si", 1, group = "you", ownerOnly = true, title = "A new device signed in").copy(actions = emptyList(), signInDevice = "dev1")
+        val c = cards(*(1..9).map { item("d$it", it * 10L + 5, group = "you", ownerOnly = true) }.toTypedArray(), signIn)
+        assertEquals("si", InboxSections.needs(c).first().id)
     }
 
     @Test fun clearOldTakesOnlyHelperRequestsOlderThanADay() {
@@ -76,18 +49,9 @@ class QuietInboxTest {
         assertFalse(InboxWords.card(item("d", 1, group = "you", ownerOnly = false)).fromHelpers)
     }
 
-    @Test fun aSignInIsTheHeroEvenWhenNewerThanApprovals() {
-        val signIn = item("si", 1, group = "you", ownerOnly = true, title = "A new device signed in").copy(actions = emptyList(), signInDevice = "dev1")
-        val c = cards(*(1..9).map { item("d$it", it * 10L + 5, group = "you", ownerOnly = true) }.toTypedArray(), signIn)
-        val l = NeedsLayout.of(c)
-        assertEquals("si", l.hero?.id)
-        assertTrue(NeedsLayout.of(c, showAll = false).rows.none { it.id == "si" })
-        assertTrue(l.folded > 0)
-    }
-
     @Test fun theBadgeCountsOnlyWhatHqCallsOwnerOnlyAndFallsBackToTheListOtherwise() {
         val needs = cards(item("a", 5), item("b", 6, group = "helpers", ownerOnly = false), item("c", 7, group = "helpers", ownerOnly = false))
-        assertEquals(3, InboxUi(needs = needs).badge)
+        assertEquals(1, InboxUi(needs = needs).badge)
         assertEquals(1, InboxUi(needs = needs, ownerOnlyCount = 1).badge)
         assertEquals(0, InboxUi(needs = needs, ownerOnlyCount = 0).badge)
     }

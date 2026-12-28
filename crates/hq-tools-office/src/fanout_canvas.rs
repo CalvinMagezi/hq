@@ -33,6 +33,9 @@ pub(crate) fn brief(note: &str) -> String {
 
 fn shown(view: &PartView, mut out: Value) -> Value {
     out["findings"] = json!(view.findings);
+    if !view.left_out.is_empty() {
+        out["left_out"] = json!(view.left_out);
+    }
     if let Some(picture) = &view.picture {
         out[hq_tool_api::pictures::KEY] = json!([picture]);
     }

@@ -24,7 +24,7 @@ use crate::session::{AgentSession, SessionConfig};
 
 use super::child_context;
 use super::ledger::{self, Ledger, REPORTING_PROTOCOL};
-use super::model_select::{ModelPlan, resolve_child_model};
+use super::model_select::{ModelPlan, ModelSource, resolve_child_model};
 use super::types::{
     ChildExecContext, ChildMode, ChildOutcome, ChildPlan, ChildRequest, ChildStatus, EnvelopeSink,
     resolve_timeout,
@@ -73,7 +73,19 @@ pub struct AgentService {
     taint: crate::governance::TaintTracker,
     /// The parent session's folder rules.
     egress_gate: Option<Arc<hq_tools::egress_gate::Gate>>,
+    /// See [`LookupTools`]. `None` = explorers look at files only.
+    lookup_tools: Option<LookupTools>,
+    /// A confined child may look at its folder's pages in a sealed browser (`web_check`).
+    page_checks: bool,
 }
+
+/// Makes HQ's own reading tools (vault, tasks, GitHub) for an explorer child.
+pub type LookupTools = Arc<dyn Fn() -> Vec<Box<dyn crate::tools::AgentTool>> + Send + Sync>;
+
+/// Added to the context of a child that has them, or it would not think to use them.
+const LOOKUP_NOTE: &str = "Besides files, you can read HQ's vault, tasks and GitHub: `find`, \
+`vault_read`, `vault_list`, `task_get`, `task_list` and `github_read` (start a repository with \
+`action: overview`).";
 
 /// How a child's backend resolved after governance + policy.
 enum ResolvedExecutor {
@@ -172,6 +184,8 @@ impl AgentService {
             bash_settings: crate::bash_sandbox::BashSettings::default(),
             taint: crate::governance::TaintTracker::new(),
             egress_gate: None,
+            lookup_tools: None,
+            page_checks: false,
         }
     }
 
@@ -205,9 +219,22 @@ impl AgentService {
         self
     }
 
+    /// Let a confined child open the pages in its folder in a browser with no network.
+    pub fn with_page_checks(mut self) -> Self {
+        self.page_checks = true;
+        self
+    }
+
     /// Share the parent session's taint tracker with every child.
     pub fn with_taint(mut self, taint: crate::governance::TaintTracker) -> Self {
         self.taint = taint;
+        self
+    }
+
+    /// Give explorer children HQ's own reading tools. A child whose call named a model does not
+    /// get them, so what they read goes where the parent's own reads go.
+    pub fn with_lookup_tools(mut self, tools: LookupTools) -> Self {
+        self.lookup_tools = Some(tools);
         self
     }
 
@@ -734,6 +761,19 @@ impl AgentService {
                 child_is_read_only(req),
             )
         };
+        // Not for a confined child (it reaches its folders and nothing else), nor for one whose
+        // model the call named, which may be somebody else's.
+        let lookups = self.lookup_tools.as_ref().filter(|_| {
+            !external
+                && !confined
+                && child_is_read_only(req)
+                && resolution.model.provider.is_none()
+                && resolution.model.effective.source != ModelSource::Override
+        });
+        if let Some(make) = lookups {
+            tools.extend(make());
+        }
+        let has_lookups = lookups.is_some();
         // External children are tool-free, so a catalog they cannot load from is noise.
         let skill_index = (!external)
             .then(|| {
@@ -778,7 +818,10 @@ impl AgentService {
 
         // System prompt + optional fork context.
         let soul_summary = hq_vault::system::get_soul_summary(&self.vault_path);
-        let context = self.compose_context(req);
+        let mut context = self.compose_context(req);
+        if has_lookups {
+            context = format!("{context}\n\n{LOOKUP_NOTE}");
+        }
         let system = crate::subagent::build_subagent_system_prompt(
             &context,
             role,
@@ -869,6 +912,17 @@ impl AgentService {
             )));
         }
 
+        // Only a confined child has one folder whose pages this is about.
+        if self.page_checks
+            && confined
+            && let Some(folder) = allowed_paths.first()
+            && let Some(check) = hq_tools::e2e::checkout::WebCheckTool::here(folder.to_path_buf())
+        {
+            tools.push(Box::new(crate::builder::HqToolAdapter {
+                inner: Box::new(check),
+            }));
+        }
+
         // Recursion-guarded decomposition tool. A child at `depth + 1` may spawn
         // further children only while that is still under `max_depth`.
         let child_service = self.child_service();
@@ -878,6 +932,10 @@ impl AgentService {
             recursive.allowed_paths = allowed_paths.to_vec();
             recursive.confined = confined;
             recursive.session_config = child_config.clone();
+            // A child sent to another provider takes HQ's reading tools no further down.
+            if !Arc::ptr_eq(provider, &self.provider) {
+                recursive.lookup_tools = None;
+            }
             recursive.provider = provider.clone();
             tools.push(Box::new(super::tool::SpawnSubagentsTool::new(Arc::new(
                 recursive,

@@ -5,6 +5,7 @@
 use hq_core::config::{Audience, EgressConfig, agent_audience};
 use hq_tools::egress_gate::{self, Screen, Screened, Who, carries_notes};
 use serde_json::Value;
+use std::path::PathBuf;
 
 use crate::gateway::Caller;
 
@@ -13,11 +14,17 @@ pub(crate) struct Door {
     rules: EgressConfig,
     audience: Audience,
     screened: Screened,
+    /// Where notes are read from to see which are private; `None` only in tests of the rules.
+    vault: Option<PathBuf>,
 }
 
 impl Door {
     pub(crate) fn new(caller: &Caller<'_>) -> Self {
-        Self::with_rules(egress_gate::current_rules(), caller)
+        let mut door = Self::with_rules(egress_gate::current_rules(), caller);
+        door.vault = hq_core::config::HqConfig::load_cached()
+            .ok()
+            .map(|c| c.vault_path.clone());
+        door
     }
 
     fn with_rules(rules: EgressConfig, caller: &Caller<'_>) -> Self {
@@ -30,6 +37,7 @@ impl Door {
             rules,
             audience: agent_audience(caller.actor.or(caller.principal), client),
             screened: Screened::default(),
+            vault: None,
         }
     }
 
@@ -42,6 +50,7 @@ impl Door {
             rules,
             audience,
             screened,
+            ..
         } = self;
         Screen {
             rules,
@@ -52,7 +61,7 @@ impl Door {
     }
 
     /// After a read: take out of the result what this caller may not see.
-    pub(crate) fn screen(&mut self, read_only: bool, result: &mut Value) {
+    pub(crate) fn screen(&mut self, read_only: bool, args: &Value, result: &mut Value) {
         if !read_only {
             return;
         }
@@ -60,7 +69,13 @@ impl Door {
             rules,
             audience,
             screened,
+            vault,
         } = self;
+        if let Some(vault) = vault {
+            screened
+                .withheld
+                .extend(egress_gate::hold_private(vault, args, result));
+        }
         Screen {
             rules,
             audience,
@@ -117,7 +132,7 @@ mod tests {
                 .is_some()
         );
         let mut result = found();
-        door.screen(true, &mut result);
+        door.screen(true, &json!({}), &mut result);
         let text = result.to_string();
         assert!(
             !text.contains("balance") && text.contains("ship it"),
@@ -129,12 +144,12 @@ mod tests {
             ..Caller::default()
         };
         let mut result = found();
-        Door::with_rules(rules(), &claude).screen(true, &mut result);
+        Door::with_rules(rules(), &claude).screen(true, &json!({}), &mut result);
         assert_eq!(result, found());
 
         // Nothing says who this is, so it is not on any list.
         let mut result = found();
-        Door::with_rules(rules(), &Caller::default()).screen(true, &mut result);
+        Door::with_rules(rules(), &Caller::default()).screen(true, &json!({}), &mut result);
         assert!(!result.to_string().contains("balance"));
     }
 
@@ -146,7 +161,7 @@ mod tests {
             ..Caller::default()
         };
         let mut door = Door::with_rules(rules(), &caller);
-        door.screen(true, &mut found());
+        door.screen(true, &json!({}), &mut found());
         let who = Who {
             actor: "pr_test",
             trace_id: "t",
@@ -172,5 +187,29 @@ mod tests {
             rows.iter()
                 .any(|r| r.withheld && r.path.ends_with("cash.md"))
         );
+    }
+
+    #[test]
+    fn a_private_note_is_held_back_from_every_outside_read_unless_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("Notebooks");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(
+            notes.join("costs.md"),
+            "---\naudience: private\n---\nlantern costs\n",
+        )
+        .unwrap();
+        let mut door = Door::with_rules(EgressConfig::default(), &Caller::default());
+        door.vault = Some(dir.path().to_path_buf());
+
+        let found = json!({"results": [{"path": "Notebooks/costs.md", "snippet": "lantern"}]});
+        let mut result = found.clone();
+        door.screen(true, &json!({"query": "lantern"}), &mut result);
+        assert!(!result.to_string().contains("costs"), "{result}");
+        assert_eq!(result["held_back_private"], 1);
+
+        let mut result = found.clone();
+        door.screen(true, &json!({"path": "Notebooks/costs.md"}), &mut result);
+        assert_eq!(result, found);
     }
 }

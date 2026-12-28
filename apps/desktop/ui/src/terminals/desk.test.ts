@@ -33,6 +33,11 @@ test('paneEdge maps working, blocked and everything else', () => {
   expect(paneEdge(undefined)).toBe('idle')
 })
 
+test('floorLine counts the whole floor when it has more tabs than the one on show', () => {
+  expect(floorLine(pane('p1'), 3)).toBe('3 terminals. Cmd D splits right, Shift Cmd D splits down')
+  expect(floorLine({ kind: 'split', id: 'x1', dir: 'right', ratio: 0.5, a: pane('p1'), b: pane('p2') }, 5)).toBe('5 terminals. Cmd D splits right, Shift Cmd D splits down, Option Cmd Right next pane')
+})
+
 test('paneHeaderData matches the sidebar label for agents and falls back to the tab label', () => {
   const tab: Tab = {
     id: 't1',

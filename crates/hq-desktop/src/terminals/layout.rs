@@ -388,6 +388,47 @@ impl Layout {
         Ok(pane)
     }
 
+    /// Shows a shell the host already runs as a tab of the space for its folder, or of a new one.
+    /// What is on screen stays on screen: the person did not ask for this a moment ago.
+    pub fn adopt(&mut self, id: &str, folder: PathBuf, name: &str) -> Result<(), LayoutError> {
+        if !folder.is_absolute() {
+            return Err(LayoutError::RelativeFolder(folder));
+        }
+        if self.pane(id).is_some() {
+            return Ok(());
+        }
+        self.check_room()?;
+        let pane = PaneSpec {
+            id: id.to_string(),
+            folder: folder.clone(),
+            argv: None,
+        };
+        let tab_id = self.fresh("b");
+        let tab = Tab {
+            id: tab_id.clone(),
+            name: Some(name.to_string()),
+            root: Node::Pane(pane),
+            focus: id.to_string(),
+        };
+        match self.spaces.iter().position(|s| s.folder == folder) {
+            Some(at) => self.spaces[at].tabs.push(tab),
+            None => {
+                let space_id = self.fresh("s");
+                self.spaces.push(Space {
+                    id: space_id.clone(),
+                    name: None,
+                    folder,
+                    tabs: vec![tab],
+                    active_tab: tab_id,
+                });
+                if self.active.is_none() {
+                    self.active = Some(space_id);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Splits `pane` in two. The new pane starts in the same folder and gets the keyboard.
     pub fn split(
         &mut self,
@@ -843,6 +884,25 @@ mod tests {
 
     fn ids(layout: &Layout) -> Vec<String> {
         layout.panes().iter().map(|p| p.id.clone()).collect()
+    }
+
+    #[test]
+    fn an_adopted_shell_gets_a_tab_without_taking_the_screen() {
+        let mut l = Layout::default();
+        let mine = l.new_space(dir("/work"), None, None).unwrap();
+        let shown = l.active.clone();
+        l.adopt("ag-1", dir("/work"), "Opened by an agent").unwrap();
+        l.adopt("ag-2", dir("/other"), "Opened by an agent")
+            .unwrap();
+        l.adopt("ag-2", dir("/other"), "Opened by an agent")
+            .unwrap();
+        assert_eq!(ids(&l), [mine.id.as_str(), "ag-1", "ag-2"]);
+        assert_eq!((l.spaces.len(), l.active.clone()), (2, shown));
+        assert_eq!(l.spaces[0].tabs[0].focus, mine.id);
+        assert_eq!(l.spaces[0].active_tab, l.spaces[0].tabs[0].id);
+        l.repair();
+        assert_eq!(ids(&l).len(), 3);
+        assert!(l.adopt("ag-3", dir("relative"), "x").is_err());
     }
 
     #[test]

@@ -107,6 +107,18 @@ nullable columns on `tasks` (`parent_task_id`, `start_date`) and a
 - **Sub-tasks** nest one level. A sub-task always lives in its parent's
   initiative and draws its display id from the same sequence. A task with
   sub-tasks cannot become a sub-task, and deleting it needs `cascade`.
+- **HQ moves a parent** as its sub-tasks move (`hq-db/src/tasks/rollup.rs`, actor `hq-rollup`):
+  to in progress when a sub-task is first started, and to ready for review when the last one is
+  handed over or completed. A parent in review by that move goes back to in progress when a
+  sub-task is reopened or started. That review is left to the owner: the verifier skips it, since
+  a parent has nothing of its own to inspect. It is not counted as waiting for a check, listed
+  as waiting on the owner or swept. A parent that is set aside, archived, blocked,
+  complete or claimed is not moved.
+  Once every sub-task is complete, HQ closes the parent itself, on the owner's standing yes
+  (2026-12-27). It leaves to the owner a parent assigned to or waiting on them, a long-running
+  or tier 2 one, one with code of its own or an open dependency, and one sent back with no work
+  started under it since. While a sub-task has work in it, the parent is not claimed
+  and `task_next` does not offer it.
 - **Dependencies** are finish-to-start and soft. Cycles and self-links are
   rejected (recursive CTE in `add_dependency`). Nothing blocks a status change:
   `blocked_by` lists open blockers, `task_update`/`PATCH` return a `warnings`
@@ -254,17 +266,38 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
   since, the same condition `release` applies. The expired interval keeps its end at the last sign
   of life, so the silent gap is never counted as work, and a comment says the lease resumed. If
   another session took the task, or anything moved it, the call is refused and says which.
+- **A live lease is a lock.** `task_update` from anyone who has to claim (every agent, see below)
+  is refused on a held task unless it is made under that task's own lease, by token or a launched
+  helper's proved session. A matching name is not enough, since every run on one connection shares
+  it. A run that lost its token claims again with the same actor and `session_ref`.
+- **Quiet time.** `quiet_minutes` on `task_claim`, `task_next` and `task_heartbeat` lets one lease
+  stay silent for up to 240 minutes (a long build). It only lengthens the usual lease time. The task
+  card shows "quiet until", then "gone quiet", then the task is free.
+- **Notes follow the claim.** A note linked to a task another run holds is written only with the
+  version being replaced (`if_hash`, or a block's `hash` for an office edit) or that claim's own
+  `lease`, and the holder gets one line on the task per writer per hour, naming no path. A write tool
+  given a `lease` links the note to that task. When the note's open task has no holder, the reply
+  says so. The owner is never asked.
 - **Attribution is per task.** A lease names who is acting on any task, but an event is recorded
   under the lease (`work_session_id`) only on the lease's own task.
-- **`tasks.require_lease`** is `off` (default), `warn` or `enforce` and applies only to agents
-  calling `task_update` over MCP when they start a task. The web board never asks a person for a
-  lease. `warn` adds a warning to the reply, `enforce` refuses and says how to claim. Settings are
-  read when the tools are built, so a change applies on the next start.
+- **`tasks.require_lease`** is `off`, `warn` or `enforce` (default). It covers every agent that
+  changes a task's status with `task_update` or `task_update_many`: any call over MCP (connector,
+  agent key, environment key), a launched helper, and HQ's own chat in a turn the owner did not
+  start. Reading, commenting, filing, linking, other fields and `task_verify` need no lease, and
+  neither does reopening a finished task, which cannot be claimed until it is open. A refusal says
+  who holds the task or how to claim it, and names free tasks in the same list. A small job already
+  done takes one call: `task_release` with `task_id` in place of a lease, on a free task, claims it,
+  hands it over and records it as claimed after the work, with `worked_minutes`. It
+  never covers the owner: the web board, the CLI, a paired device's own screens and a turn the owner
+  typed. `warn` adds a warning to the reply, `enforce` refuses and says how to claim. The owner
+  changes it with `task_lifecycle_set` (an approval card), and it applies on the next start. A note
+  is tied to a task only through a helper's session or the leases a native chat was handed, never
+  because a connection name matches a lease holder.
 - **Reading.** `task_get` returns `held_by` and the 20 latest `work_sessions`;
   `GET /api/tasks/{id}/work-sessions` returns up to 50 for the web UI. Neither ever returns a
   token or its hash. A restricted audience's `task_get` has `work_sessions`, `held_by` and the
   events' actor fields removed, since they carry host, directory and branch.
-- **Not here yet.** Reading the transport's `clientInfo` (see `TECHDEBT.md`), the resume packet
+- **Not here yet.** Reading the transport's `clientInfo`, the resume packet
   and staleness sweep (WS5), and time summaries (WS3).
 
 Rollback of 081 (SQLite 3.35+), then delete the `081_task_work_sessions` row from
@@ -282,12 +315,16 @@ ALTER TABLE task_events DROP COLUMN work_session_id;
 
 ## Time on a task (TSV2 WS3)
 
-Three sources, kept apart because they answer different questions. Anything unknown is `null`,
+Sources kept apart because they answer different questions. Anything unknown is `null`,
 never a guess.
 
 - **Leased time** is the union of the task's work lease intervals, so two sessions working at
   once count once. An external lease counts up to its last heartbeat; a spawned session's open
   lease counts up to now.
+- **Reported time** is an agent's own figure (`worked_minutes` on `task_update`, at most a day) for
+  work no lease measured. It is stored as a work session with harness `self-reported`, shown as
+  `reported_seconds`, and never added to leased time. An MCP agent that hands over a task nothing
+  timed is asked for it in the reply.
 - **Status time** is read from the event log: seconds in each of to_do, in_progress, blocked and
   ready_for_review since creation (time in complete is not time spent). It is `null` for a task
   with any event from before the full log (migration 080), because the gaps cannot be filled
@@ -300,8 +337,10 @@ never a guess.
 
 Read it with `task_get` (`time`), `GET /api/tasks/{id}/time`, `task_time_report` (MCP),
 `GET /api/task-time-report?days=` and `hq task time [days]`: leased hours, completed tasks, mean
-cycle time and actual over estimate per initiative, and leased hours per agent. A completed task
-with no recorded start is counted in `unknown_tasks`. Only the part of each lease inside the
+work per task, mean wait for review, mean cycle time (first start to done, waiting included) and
+actual over estimate per initiative, and leased hours per agent. `coverage` says how many completed
+tasks were measured, only reported, or not timed at all. A completed task with no recorded start is
+counted in `unknown_tasks`. Only the part of each lease inside the
 window counts, per initiative and per agent (two sessions of one agent at once are one agent's
 time). Reading time closes leases that went silent first, so `live` and the totals never include a
 session that is gone. A malformed `estimate_minutes` (a string, 30.5) is an error over MCP, never
@@ -413,6 +452,11 @@ status on its own: staleness is reported, never acted on.
   returns an idle in-progress task to `to_do` unless it has open sub-tasks or a checkpoint, as actor
   `hq-stale-pass`. It only counts old `to_do` and review work per list, keeping anything assigned, dated, linked,
   long-horizon, high priority or tagged sensitive; parking a list stays `initiative_shelve`.
+- **Blocked tasks are watched.** The hourly `unblock-watch` reads what a blocked task waits on
+  (`hq_core::unblock`): a date, task ids or a paired computer in `waiting_on`, pull requests there or
+  in `blocked_reason`, or, with neither saying anything, its dependencies. When all of it has
+  happened it comments on the task once, and the morning message names the task for three days. It
+  never moves a task.
 - **Epics are initiatives.** Nesting stays one level. A large piece of work is its own initiative
   with a task per workstream and sub-tasks under those, as this epic is filed. `initiative_progress`
   rolls it up: tasks by status, share complete, summed

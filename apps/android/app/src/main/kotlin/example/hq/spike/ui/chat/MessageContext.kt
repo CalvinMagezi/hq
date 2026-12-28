@@ -13,8 +13,6 @@ data class MessageContext(
     val offline: Boolean,
     val running: Boolean,
     val threadId: String? = null,
-    val onMarkReviewed: (suspend (String, String) -> Unit)? = null,
-    val onRefreshThread: () -> Unit = {},
 )
 
 object ChatItems {

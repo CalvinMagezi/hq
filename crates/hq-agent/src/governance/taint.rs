@@ -210,6 +210,17 @@ pub fn source_gives_way(old: &str, new: &str) -> bool {
         || (is_own_computer_source(old) && !is_own_computer_source(new))
 }
 
+/// Keeps in `slot` the source that counts for most of those offered: a hard one over a soft one,
+/// anybody else's text over the owner's own computer, then the worse provenance.
+pub fn keep_worst_source(slot: &mut Option<String>, new: &str) {
+    if slot.as_deref().is_none_or(|old| {
+        source_gives_way(old, new)
+            || classify_source_provenance(new) > classify_source_provenance(old)
+    }) {
+        *slot = Some(new.to_string());
+    }
+}
+
 /// Tool category whose every member is an untrusted source.
 const UNTRUSTED_SOURCE_CATEGORY: &str = "remote_mcp";
 
@@ -234,7 +245,7 @@ pub type MarkHook = Box<dyn Fn(&str) + Send + Sync>;
 /// A shareable [`MarkHook`], for a caller that hands one to a builder.
 pub type TaintSink = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Called with the addresses a tracker has just learned, so they outlive the turn.
+/// Called with the addresses a tracker has just seen, so they outlive the turn.
 pub type SeenHook = Box<dyn Fn(&[String]) + Send + Sync>;
 
 /// Session-scoped taint flag, shared by every governed tool in a session and
@@ -245,8 +256,11 @@ pub type SeenHook = Box<dyn Fn(&[String]) + Send + Sync>;
 pub struct TaintTracker {
     state: Arc<Mutex<(Option<String>, TaintProvenance)>>,
     on_first_mark: Arc<Mutex<Option<MarkHook>>>,
+    on_read: Arc<Mutex<Option<MarkHook>>>,
     owner_hosts: Arc<Mutex<HashSet<String>>>,
-    seen_urls: Arc<Mutex<HashSet<String>>>,
+    seen_urls: Arc<Mutex<super::seen_urls::SeenUrls>>,
+    /// Words the web showed this turn and the owner typed, to weigh an address the model wrote.
+    words: Arc<Mutex<super::composed::Words>>,
     on_new_urls: Arc<Mutex<Option<SeenHook>>>,
     unattended: Arc<AtomicBool>,
     /// Something this turn took in (a tool's result, the prompt itself) tainted it, as opposed to
@@ -254,7 +268,10 @@ pub struct TaintTracker {
     fresh: Arc<AtomicBool>,
     driver_turn: Arc<AtomicBool>,
     resumed_by_answer: Arc<AtomicBool>,
+    hq_prompted: Arc<AtomicBool>,
     fetches: Arc<std::sync::atomic::AtomicUsize>,
+    /// A session offered `web_search` without `web_fetch` may not have search open pages for it.
+    pages_closed: Arc<AtomicBool>,
     composed: Arc<std::sync::atomic::AtomicUsize>,
     /// Spills this session wrote before any hard taint, and whether the chat was softly tainted
     /// then. Memory only, so no tool argument can add one; the files sit in the vault's `_data`,
@@ -298,19 +315,45 @@ impl TaintTracker {
         }
         self.fresh.store(true, Ordering::Relaxed);
         self.set_source(source, provenance);
+        self.note_read(source);
     }
 
     /// Start the turn tainted by what an earlier turn left in the model's view (its reply's
     /// stamp), not by anything this turn read. It counts for every rule exactly as [`Self::mark`]
-    /// does, and the reply this turn writes is stamped the same way, so the chat stays tainted for
-    /// as long as the view holds the mark. The one difference is [`Self::is_fresh`]: it stays false
-    /// until this turn reads something itself. A source nobody could read back counts as read now,
-    /// so a store that failed never loosens a rule.
+    /// does. Two things differ: [`Self::is_fresh`] stays false until this turn reads something
+    /// itself, and the mark is not reported to [`Self::on_read`], so this turn's reply does not
+    /// carry it on and it ends when the reply that did the reading leaves the view. Where the
+    /// outside text itself is still in view ([`crate::fold::is_text_in_view_source`]) the reply is
+    /// written with it, so that counts as read. A source nobody could read back counts as read
+    /// now, so a store that failed never loosens a rule.
     pub fn mark_inherited(&self, source: &str) {
         if source == hq_db::thread_taint::UNREADABLE_SOURCE {
             self.fresh.store(true, Ordering::Relaxed);
         }
         self.set_source(source, classify_source_provenance(source));
+        if crate::fold::is_text_in_view_source(source) {
+            self.note_read(source);
+        }
+    }
+
+    /// A tool's answer quoted a task written after outside text: this turn's reply may repeat it,
+    /// though the turn read nothing from outside, so [`Self::is_fresh`] is left as it was.
+    pub fn mark_quoted(&self, source: &str) {
+        self.set_source(source, classify_source_provenance(source));
+        self.note_read(source);
+    }
+
+    fn note_read(&self, source: &str) {
+        if let Some(hook) = &*self.on_read.lock().expect("TaintTracker lock poisoned") {
+            hook(source);
+        }
+    }
+
+    /// Run `hook` each time this turn takes in outside text itself, as opposed to starting with the
+    /// mark an earlier turn's reply left. A chat surface uses it to decide whether the reply this
+    /// turn writes keeps the chat careful.
+    pub fn on_read(&self, hook: MarkHook) {
+        *self.on_read.lock().expect("TaintTracker lock poisoned") = Some(hook);
     }
 
     /// Whether this turn itself read outside text (a tool result, or a prompt that carries it),
@@ -452,6 +495,10 @@ impl TaintTracker {
     /// messages, a watch they created). Never text a tool returned or HQ wrote.
     pub fn note_owner_words(&self, text: &str) {
         self.note_seen_text(text);
+        self.words
+            .lock()
+            .expect("TaintTracker lock poisoned")
+            .typed(text);
         let mut hosts = self.owner_hosts.lock().expect("TaintTracker lock poisoned");
         for m in OWNER_HOST.captures_iter(text).filter_map(|c| c.get(1)) {
             hosts.insert(m.as_str().to_ascii_lowercase());
@@ -461,29 +508,61 @@ impl TaintTracker {
     /// Remember every address in `text` that HQ saw arrive from outside: a search result, a
     /// fetched page, the owner's own message. Never text the model wrote.
     pub fn note_seen_text(&self, text: &str) {
-        let fresh: Vec<String> = {
-            let mut seen = self.seen_urls.lock().expect("TaintTracker lock poisoned");
-            super::seen_urls::extract(text)
-                .into_iter()
-                .filter(|u| seen.len() < super::seen_urls::MAX_SEEN && seen.insert(u.clone()))
-                .collect()
-        };
-        if fresh.is_empty() {
+        self.note_seen_urls(super::seen_urls::extract(text));
+    }
+
+    /// Remember a search result or a fetched page: its addresses, and its words. `asked` is what
+    /// the model sent to get it, which the result repeats.
+    pub fn note_web_text(&self, text: &str, asked: &str) {
+        let mut urls = super::seen_urls::extract(text);
+        // What the model sent is its own, unless a page came back from that address.
+        if !text.contains("\"final_url\"") {
+            let own = super::seen_urls::extract(asked);
+            urls.retain(|u| !own.contains(u));
+        }
+        self.note_seen_urls(urls);
+        self.words
+            .lock()
+            .expect("TaintTracker lock poisoned")
+            .read(text, asked);
+    }
+
+    fn note_seen_urls(&self, urls: Vec<String>) {
+        if urls.is_empty() {
             return;
         }
+        {
+            let mut seen = self.seen_urls.lock().expect("TaintTracker lock poisoned");
+            urls.iter().for_each(|u| seen.insert(u.clone()));
+        }
         if let Some(hook) = &*self.on_new_urls.lock().expect("TaintTracker lock poisoned") {
-            hook(&fresh);
+            hook(&urls);
         }
     }
 
-    /// Start with addresses an earlier turn of the thread saw. Not reported to the hook again.
+    /// Start with addresses an earlier turn of the thread saw, oldest first. Not reported to the
+    /// hook again.
     pub fn load_seen(&self, urls: impl IntoIterator<Item = String>) {
         let mut seen = self.seen_urls.lock().expect("TaintTracker lock poisoned");
-        for u in urls {
-            if seen.len() < super::seen_urls::MAX_SEEN {
-                seen.insert(u);
-            }
-        }
+        urls.into_iter().for_each(|u| seen.insert(u));
+    }
+
+    /// What an address the model wrote would tell the site it opens.
+    pub(super) fn weigh(&self, url: &url::Url) -> super::composed::Carries {
+        let seen = self.seen_urls.lock().expect("TaintTracker lock poisoned");
+        let words = self.words.lock().expect("TaintTracker lock poisoned");
+        super::composed::weigh(url, &words, seen.iter())
+    }
+
+    /// Whether `url` is an address HQ saw with something left off, so it holds nothing the model
+    /// added.
+    pub(super) fn shortens_seen(&self, url: &url::Url) -> bool {
+        self.seen_urls
+            .lock()
+            .expect("TaintTracker lock poisoned")
+            .iter()
+            .filter_map(|s| url::Url::parse(s).ok())
+            .any(|s| super::composed::shortens(url, &s))
     }
 
     pub fn on_new_urls(&self, hook: SeenHook) {
@@ -532,6 +611,15 @@ impl TaintTracker {
         let host = bare(host);
         let hosts = self.owner_hosts.lock().expect("TaintTracker lock poisoned");
         hosts.iter().any(|named| bare(named) == host)
+    }
+
+    /// For a session that may search but not open pages.
+    pub fn close_pages(&self) {
+        self.pages_closed.store(true, Ordering::Relaxed);
+    }
+
+    pub fn pages_closed(&self) -> bool {
+        self.pages_closed.load(Ordering::Relaxed)
     }
 
     /// Counts a `web_fetch` made after the session was tainted and returns how many there have
@@ -591,6 +679,18 @@ impl TaintTracker {
         self.is_unattended() || self.is_resumed_by_answer()
     }
 
+    /// Mark a turn whose prompt HQ wrote (a follow-up, a passed-on request, a wake). It changes
+    /// nothing about approvals: only [`Self::owner_started`] reads it.
+    pub fn set_hq_prompted(&self) {
+        self.hq_prompted.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the owner started this turn themselves. A turn they did not start claims a task
+    /// before working on it, like any agent. Shared with sub-agents.
+    pub fn owner_started(&self) -> bool {
+        !(self.is_not_typed() || self.is_driver_turn() || self.hq_prompted.load(Ordering::Relaxed))
+    }
+
     /// Mark the session as one the web session driver started to steer a helper its chat drives.
     /// Shared with sub-agents. It changes nothing by itself: only the one call in
     /// `tainted_calls::driver_send_allowed` reads it.
@@ -633,6 +733,22 @@ mod soft_tests {
         // A soft mark after a hard one changes nothing.
         t.mark(SOFT_SOURCE);
         assert_eq!(t.source().as_deref(), Some("web_fetch"));
+    }
+
+    #[test]
+    fn only_a_turn_the_owner_typed_counts_as_started_by_the_owner() {
+        assert!(TaintTracker::new().owner_started());
+        for mark in [
+            TaintTracker::set_hq_prompted,
+            TaintTracker::set_driver_turn,
+            TaintTracker::set_resumed_by_answer,
+        ] {
+            let t = TaintTracker::new();
+            mark(&t);
+            assert!(!t.owner_started());
+            // A sub-agent's handle is the same turn.
+            assert!(!t.clone().owner_started());
+        }
     }
 
     #[test]

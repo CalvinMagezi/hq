@@ -98,16 +98,15 @@ class TopicsTabTest {
         listOf("NEW ANSWERS", "Old trip", "RECENT", "Shop website").forEach { count(it, 1) }
     }
 
-    @Test fun theTabListsEveryTopicFindsOneAndOpensIt() {
+    @Test fun theScreenListsEveryTopicFindsOneAndOpensIt() {
         var opened by mutableStateOf<TopicRef?>(null)
         rule.setContent {
             HqTheme {
-                HqShell(startAt = Place.Chat) { place ->
+                HqShell(startAt = Place.Topics) { place ->
                     if (place == Place.Topics) TopicsScreen(topics, onOpen = { opened = it }, onRefresh = {}, onSettings = {})
                 }
             }
         }
-        rule.onNodeWithText("Topics").performClick()
         listOf("NEEDS YOU", "HQ IS WORKING ON", "RECENT").forEach { count(it, 1) }
         listOf("Rent papers", "Garden plan", "Shop website", "Waiting on the printer's quote").forEach { count(it, 1) }
 

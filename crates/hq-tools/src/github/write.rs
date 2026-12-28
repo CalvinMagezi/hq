@@ -70,11 +70,11 @@ impl GithubWriteTool {
         hq_core::contributor::configured_credit(repo)
     }
 
-    fn private_words(&self) -> Result<PrivateWords, String> {
+    fn private_words(&self, repo: &str) -> Result<PrivateWords, String> {
         #[cfg(test)]
-        return PrivateWords::new(&self.words, &[]);
+        return PrivateWords::new(&self.words, &[]).map(|w| w.for_repo(repo));
         #[cfg(not(test))]
-        PrivateWords::load()
+        PrivateWords::load().map(|w| w.for_repo(repo))
     }
 
     #[cfg(test)]
@@ -165,7 +165,7 @@ impl HqTool for GithubWriteTool {
     }
 }
 
-fn env_token() -> Result<String> {
+pub(super) fn env_token() -> Result<String> {
     std::env::var(TOKEN_ENV)
         .ok()
         .filter(|t| !t.trim().is_empty())
@@ -215,16 +215,19 @@ impl GithubWriteTool {
             }
             .into());
         }
-        syntax_gate(&found).await?;
+        let parsed = syntax_gate(&found).await?;
         let api = Api::new(&self.api_base, &request.repo, token)?;
-        refuse_private(&api, &request, &found, self.private_words()).await?;
+        refuse_private(&api, &request, &found, self.private_words(&request.repo)).await?;
         let pushed = publish(&api, &request, &base, &found, &records).await?;
         // Even when nothing new was pushed: an earlier call may have pushed and then failed to open it.
         let pr = match request.open_pr {
             true => Some(open_pr(&api, &request, base.git_ref.as_deref()).await?),
             false => None,
         };
-        Ok(reply(&request, pushed.as_ref(), &found, pr))
+        let mut out = reply(&request, pushed.as_ref(), &found, pr);
+        out["syntax_parsed"] = json!(parsed);
+        out["changed_count"] = json!(found.len());
+        Ok(out)
     }
 }
 
@@ -261,7 +264,7 @@ async fn refuse_private(
                 },
             };
             format!(
-                "{what} holds a word from the owner's private list (a person, a company, this machine)"
+                "{what} holds a word from the owner's private list (a person, a company, this machine) or the wording of one of their tasks"
             )
         }
     };
@@ -275,21 +278,22 @@ async fn refuse_private(
 /// Parses every changed file of a supported language and refuses the push, before anything leaves
 /// the machine, when one has an ERROR or MISSING node. The report goes back to the coder as a
 /// typed `SyntaxRejected` so the edge machine can send it back to repair the files.
-async fn syntax_gate(found: &[Change]) -> Result<()> {
+async fn syntax_gate(found: &[Change]) -> Result<usize> {
     let files: Vec<(String, Vec<u8>)> = found
         .iter()
         .filter_map(|c| Some((c.path.clone(), c.content.clone()?)))
         .filter(|(path, _)| hq_syntax::Lang::from_path(path).is_some())
         .collect();
+    let parsed = files.len();
     if files.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let broken = tokio::task::spawn_blocking(move || {
         hq_syntax::check_files(files.iter().map(|(p, c)| (p.as_str(), c.as_slice())))
     })
     .await?;
     if broken.is_empty() {
-        return Ok(());
+        return Ok(parsed);
     }
     Err(SyntaxRejected {
         report: hq_syntax::render(&broken),
@@ -385,15 +389,15 @@ fn check_branch(name: &str) -> Result<()> {
 
 /// GitHub's REST API with the write token, for one repository. The token goes only to the API
 /// base this tool was built with, and redirects are not followed, so it never goes elsewhere.
-struct Api {
-    client: reqwest::Client,
-    base: String,
-    repo: String,
-    token: String,
+pub(super) struct Api {
+    pub(super) client: reqwest::Client,
+    pub(super) base: String,
+    pub(super) repo: String,
+    pub(super) token: String,
 }
 
 impl Api {
-    fn new(base: &str, repo: &str, token: String) -> Result<Self> {
+    pub(super) fn new(base: &str, repo: &str, token: String) -> Result<Self> {
         let client = super::pinned_client(REQUEST_TIMEOUT)?;
         Ok(Self {
             client,
@@ -404,7 +408,7 @@ impl Api {
     }
 
     /// The response body for a status in `ok`, `None` for a 404, an error for anything else.
-    async fn call(
+    pub(super) async fn call(
         &self,
         method: Method,
         path: &str,
@@ -439,7 +443,7 @@ impl Api {
         bail!("GitHub refused {method} {path} with {status}: {said}")
     }
 
-    async fn need(
+    pub(super) async fn need(
         &self,
         method: Method,
         path: &str,
@@ -451,7 +455,7 @@ impl Api {
             .with_context(|| format!("GitHub has no {path} in {}", self.repo))
     }
 
-    async fn tree_of(&self, commit: &str) -> Result<String> {
+    pub(super) async fn tree_of(&self, commit: &str) -> Result<String> {
         let found = self
             .need(Method::GET, &format!("git/commits/{commit}"), None, &[200])
             .await?;
@@ -459,7 +463,7 @@ impl Api {
     }
 }
 
-fn str_field<'a>(value: &'a Value, pointer: &str) -> Result<&'a str> {
+pub(super) fn str_field<'a>(value: &'a Value, pointer: &str) -> Result<&'a str> {
     value
         .pointer(pointer)
         .and_then(Value::as_str)

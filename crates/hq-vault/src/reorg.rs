@@ -5,6 +5,7 @@
 //! deletion is always a move into `_trash/` (30-day retention, purged by the
 //! daemon), and moves rewrite inbound wikilinks via the remediation engine.
 
+use crate::known::NoteIndex;
 use anyhow::{Result, bail};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -141,6 +142,7 @@ pub(crate) fn move_note(
     from: &str,
     to: &str,
     dry_run: bool,
+    index: Option<&dyn NoteIndex>,
 ) -> Result<MoveReport> {
     let from = &guard_rel_path(from)?;
     let to = &guard_rel_path(to)?;
@@ -158,7 +160,12 @@ pub(crate) fn move_note(
     }
 
     let moves = HashMap::from([(from.clone(), to.clone())]);
-    let plan = relink::plan_moves(&relink::snapshot(vault_path), &moves);
+    let snap = index
+        .and_then(|i| {
+            relink::snapshot_for_move(vault_path, i, &|_| vec![(from.clone(), to.clone())])
+        })
+        .unwrap_or_else(|| relink::snapshot(vault_path));
+    let plan = relink::plan_moves(&snap, &moves);
     let mut report = MoveReport {
         from: from.to_string(),
         to: to.to_string(),
@@ -219,6 +226,7 @@ pub(crate) fn move_folder(
     from: &str,
     to: &str,
     dry_run: bool,
+    index: Option<&dyn NoteIndex>,
 ) -> Result<FolderMoveReport> {
     let from = &guard_rel_path(from)?;
     let to = &guard_rel_path(to)?;
@@ -246,16 +254,22 @@ pub(crate) fn move_folder(
     };
 
     // Every note and attachment under the folder moves with it.
-    let snap = relink::snapshot(vault_path);
     let prefix = format!("{from}/");
     let shifted = |old: &str| format!("{to}/{}", &old[prefix.len()..]);
-    let moves: HashMap<String, String> = notes
-        .iter()
-        .map(String::as_str)
-        .chain(snap.attachments.iter().map(String::as_str))
-        .filter(|p| p.starts_with(&prefix))
-        .map(|p| (p.to_string(), shifted(p)))
-        .collect();
+    let moving = |attachments: &[String]| -> Vec<(String, String)> {
+        notes
+            .iter()
+            .chain(attachments)
+            .filter(|p| p.starts_with(&prefix))
+            .map(|p| (p.clone(), shifted(p)))
+            .collect()
+    };
+    let snap = index
+        .and_then(|i| {
+            relink::snapshot_for_move(vault_path, i, &|walked| moving(&walked.attachments))
+        })
+        .unwrap_or_else(|| relink::snapshot(vault_path));
+    let moves: HashMap<String, String> = moving(&snap.attachments).into_iter().collect();
     let plan = relink::plan_moves(&snap, &moves);
 
     let mut report = FolderMoveReport {
@@ -688,7 +702,7 @@ mod tests {
         let held = lock_note(rel);
         let mover = std::thread::spawn({
             let vault = vault.clone();
-            move || move_note(&vault, rel, "Notebooks/Beta.md", false).unwrap()
+            move || move_note(&vault, rel, "Notebooks/Beta.md", false, None).unwrap()
         });
         std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(vault.join(rel), "written under the lock").unwrap();
@@ -707,6 +721,7 @@ mod tests {
             "Notebooks/Projects/Beta.md",
             "Notebooks/Projects/Archive/BetaRenamed.md",
             false,
+            None,
         )
         .unwrap();
         assert_eq!(report.referrers, vec!["Notebooks/Projects/Alpha.md"]);
@@ -740,6 +755,7 @@ mod tests {
             "Notebooks/Projects/Old.md",
             "Notebooks/Archive/New Name.md",
             false,
+            None,
         )
         .unwrap();
         assert_eq!(report.links_rewritten, 1);
@@ -758,7 +774,14 @@ mod tests {
         write(r, "Notebooks/A/Plan.md", "a");
         write(r, "Notebooks/B/Plan.md", "b");
         write(r, "Notebooks/Linker.md", "see [[Plan]] and [[A/Plan]]");
-        let report = move_note(r, "Notebooks/A/Plan.md", "Notebooks/A/Plan v2.md", false).unwrap();
+        let report = move_note(
+            r,
+            "Notebooks/A/Plan.md",
+            "Notebooks/A/Plan v2.md",
+            false,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             read(r, "Notebooks/Linker.md"),
             "see [[Plan]] and [[A/Plan v2]]"
@@ -774,7 +797,14 @@ mod tests {
         write(r, "Notebooks/A/Plan.md", "a");
         write(r, "Notebooks/B/Plan.md", "b");
         write(r, "Notebooks/Linker.md", "see [[Plan]]");
-        let report = move_note(r, "Notebooks/A/Plan.md", "Notebooks/A/Plan v2.md", true).unwrap();
+        let report = move_note(
+            r,
+            "Notebooks/A/Plan.md",
+            "Notebooks/A/Plan v2.md",
+            true,
+            None,
+        )
+        .unwrap();
         assert!(report.dry_run);
         assert_eq!(report.left.len(), 1);
         assert_eq!(read(r, "Notebooks/Linker.md"), "see [[Plan]]");
@@ -794,7 +824,7 @@ mod tests {
         write(r, "Notebooks/Old/pic.png", "png");
         write(r, "Notebooks/Out.md", "[[Old/One]] [c](Old/Two.md) [[Two]]");
         write(r, "Notebooks/Deep/Er/Inside.md", "[x](../../Out.md)");
-        let report = move_folder(r, "Notebooks/Old", "Notebooks/Deep/Er/New", false).unwrap();
+        let report = move_folder(r, "Notebooks/Old", "Notebooks/Deep/Er/New", false, None).unwrap();
         assert!(r.join("Notebooks/Deep/Er/New/One.md").is_file());
         assert!(r.join("Notebooks/Deep/Er/New/pic.png").is_file());
         assert_eq!(
@@ -821,6 +851,7 @@ mod tests {
             "Notebooks/Projects/Beta.md",
             "Notebooks/Beta2.md",
             true,
+            None,
         )
         .unwrap();
         assert!(report.dry_run);
@@ -838,7 +869,7 @@ mod tests {
             "_data/x.md",
             "_trash/2026-01-01/x.md",
         ] {
-            assert!(move_note(tmp.path(), bad, "Notebooks/x.md", true).is_err());
+            assert!(move_note(tmp.path(), bad, "Notebooks/x.md", true, None).is_err());
             assert!(trash_note(tmp.path(), bad, true).is_err());
         }
         assert!(guard_rel_path("../escape.md").is_err());
@@ -865,11 +896,11 @@ mod tests {
             "_mailboxes/relay/m.md",
         ] {
             assert!(
-                move_note(tmp.path(), "Notebooks/Projects/Beta.md", bad, true).is_err(),
+                move_note(tmp.path(), "Notebooks/Projects/Beta.md", bad, true, None).is_err(),
                 "move to {bad}"
             );
             assert!(
-                move_note(tmp.path(), bad, "Notebooks/x.md", true).is_err(),
+                move_note(tmp.path(), bad, "Notebooks/x.md", true, None).is_err(),
                 "move from {bad}"
             );
             assert!(trash_note(tmp.path(), bad, true).is_err(), "trash {bad}");
@@ -888,6 +919,7 @@ mod tests {
             "./Notebooks/Projects/Beta.md",
             "Notebooks//Beta.md",
             false,
+            None,
         )
         .unwrap();
         assert_eq!(report.from, "Notebooks/Projects/Beta.md");
@@ -1042,10 +1074,19 @@ mod tests {
         write(tmp.path(), "Notebooks/mine.md", "x");
         write(tmp.path(), "Notebooks/dir/n.md", "x");
         let (root, theirs) = (tmp.path(), "Notebooks/link/theirs.md");
-        assert!(move_note(root, theirs, "Notebooks/got.md", false).is_err());
-        assert!(move_note(root, "Notebooks/mine.md", "Notebooks/link/new.md", false).is_err());
-        assert!(move_folder(root, "Notebooks/link/sub", "Notebooks/sub", false).is_err());
-        assert!(move_folder(root, "Notebooks/dir", "Notebooks/link/dir", false).is_err());
+        assert!(move_note(root, theirs, "Notebooks/got.md", false, None).is_err());
+        assert!(
+            move_note(
+                root,
+                "Notebooks/mine.md",
+                "Notebooks/link/new.md",
+                false,
+                None
+            )
+            .is_err()
+        );
+        assert!(move_folder(root, "Notebooks/link/sub", "Notebooks/sub", false, None).is_err());
+        assert!(move_folder(root, "Notebooks/dir", "Notebooks/link/dir", false, None).is_err());
         assert!(trash_note(root, theirs, false).is_err());
         assert!(outside.path().join("theirs.md").exists());
         assert!(!outside.path().join("new.md").exists() && !outside.path().join("dir").exists());

@@ -30,6 +30,8 @@ const ATTESTED: &[&str] = &[
     hq_db::actors::SESSION_ARG,
     hq_db::actors::CLIENT_ARG,
     hq_db::actors::TRACE_ARG,
+    hq_db::actors::MCP_ARG,
+    crate::provenance::NATIVE_UNPROMPTED_ARG,
 ];
 
 fn items_of(args: &Value, field: &str) -> Result<Vec<Value>> {
@@ -52,12 +54,11 @@ fn prepare(
     defaults: &Map<String, Value>,
     item: &Map<String, Value>,
 ) -> Map<String, Value> {
+    // Only the runtime writes `_hq_*`, and only on the call itself.
+    let own = |field: &str| !field.starts_with("_hq_");
     let mut spec = item.clone();
-    spec.retain(|field, _| !ATTESTED.contains(&field.as_str()));
-    for (field, value) in defaults
-        .iter()
-        .filter(|(field, _)| !ATTESTED.contains(&field.as_str()))
-    {
+    spec.retain(|field, _| own(field));
+    for (field, value) in defaults.iter().filter(|(field, _)| own(field)) {
         spec.entry(field.clone()).or_insert_with(|| value.clone());
     }
     for key in INHERITED {

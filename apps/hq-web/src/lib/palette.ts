@@ -2,13 +2,14 @@
 // note it shows before opening it. The rest of the palette is the search in `lib/search.ts`.
 import type { NoteTreeNode } from './vaultApi'
 import { matchWords } from './search'
+import { canvasSourceAsWords } from './suiteApi'
 
-export type DoId = 'new-note' | 'new-meeting' | 'new-chat' | 'pane' | 'go-vault' | 'go-chat' | 'go-inbox' | 'go-settings'
+export type DoId = 'new-note' | 'new-meeting' | 'new-chat' | 'pane' | 'go-vault' | 'go-chat' | 'go-inbox' | 'go-screens' | 'go-settings'
 
 export interface DoAction {
   id: DoId
   /** The catalogue key of its name. */
-  label: 'palette_new_note' | 'palette_new_meeting' | 'palette_new_chat' | 'palette_pane' | 'palette_go_vault' | 'palette_go_chat' | 'palette_go_inbox' | 'palette_go_settings'
+  label: 'palette_new_note' | 'palette_new_meeting' | 'palette_new_chat' | 'palette_pane' | 'palette_go_vault' | 'palette_go_chat' | 'palette_go_inbox' | 'palette_go_screens' | 'palette_go_settings'
   /** The chord that does it without the palette; every action shows its key, so nobody needs a tutorial. */
   keys?: string
 }
@@ -21,6 +22,7 @@ const ALL: DoAction[] = [
   { id: 'go-vault', label: 'palette_go_vault' },
   { id: 'go-chat', label: 'palette_go_chat' },
   { id: 'go-inbox', label: 'palette_go_inbox' },
+  { id: 'go-screens', label: 'palette_go_screens' },
   { id: 'go-settings', label: 'palette_go_settings' },
 ]
 
@@ -69,7 +71,7 @@ export function matchFolders(root: NoteTreeNode | undefined, query: string, limi
 
 /** The first lines of a note for the preview: no frontmatter, no blank lines, no more than `max`. */
 export function previewLines(content: string, max = 8): string[] {
-  const body = content.replace(/^---\n[\s\S]*?\n---\n?/, '')
+  const body = canvasSourceAsWords(content.replace(/^---\n[\s\S]*?\n---\n?/, ''))
   return body
     .split('\n')
     .map((l) => l.trim())

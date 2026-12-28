@@ -415,7 +415,7 @@ private fun TopRow(strip: () -> Strip, onPick: (Candidate) -> Unit, panel: ClipP
             voice != VoiceState.Off -> VoiceLine(voice, Modifier.weight(1f).height(height))
             panel.clips != null -> Box(Modifier.weight(1f))
             offered != null && idle -> {
-                val shown = stringResource(R.string.paste_clip, offered.text.take(60).replace('\n', ' '))
+                val shown = stringResource(R.string.paste_clip, onOneLine(offered.text, 60))
                 Box(
                     Modifier.weight(1f).padding(half).height(height)
                         .clip(RoundedCornerShape(Tokens.SmallRadius)).background(Tokens.Panel)

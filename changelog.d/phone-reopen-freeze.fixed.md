@@ -1,0 +1,1 @@
+**Reopening HQ on the phone no longer builds a second copy of the app.** After a notice, widget or link had opened it, a tap on the icon started HQ again on top of itself, which froze a slow phone for about a second. Coming back also asks for the lists you are not looking at a moment later, so the screen is free first.

@@ -1,13 +1,13 @@
 import { Fragment } from 'react'
 import { t, tn } from '~/strings'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { Bell, BookOpen, CheckSquare, GitBranch, Settings, Terminal } from 'lucide-react'
+import { BookOpen, CheckSquare, GitBranch, Inbox, ListTodo, Settings, Terminal } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
 import { inboxBadge } from '~/lib/inboxBadge'
-import { lastTopic } from '~/lib/lastTopic'
 import { placesFor, useEdition } from '~/lib/edition'
 import type { Place } from '~/lib/routes'
 import { useHydrated } from '~/lib/useHydrated'
+import { useWork } from '~/lib/workApi'
 
 /**
  * One count for the Inbox badge: the requests waiting in the Inbox. A helper at a prompt is not
@@ -19,15 +19,17 @@ export const inboxNeedsYou = (pending: number, _helpers = 0) => pending
 const ICONS: Record<Exclude<Place['id'], 'chat'>, typeof BookOpen> = {
   notes: BookOpen,
   tasks: CheckSquare,
+  work: ListTodo,
   topics: GitBranch,
   helpers: Terminal,
-  inbox: Bell,
+  inbox: Inbox,
 }
 
-const LABELS: Record<Place['id'], 'place_notes' | 'place_tasks' | 'place_chat' | 'place_topics' | 'place_helpers' | 'place_inbox'> = {
+const LABELS: Record<Place['id'], 'place_notes' | 'place_tasks' | 'place_chat' | 'place_work' | 'place_topics' | 'place_helpers' | 'place_inbox'> = {
   notes: 'place_notes',
   tasks: 'place_tasks',
   chat: 'place_chat',
+  work: 'place_work',
   topics: 'place_topics',
   helpers: 'place_helpers',
   inbox: 'place_inbox',
@@ -46,38 +48,35 @@ const inTopics = (pathname: string) => pathname === '/topics' || pathname.starts
 export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
   const helpers = useHQStore((s) => s.needsYouCount)
   const pending = useHQStore((s) => s.pendingApprovalsCount)
+  const away = useHQStore((s) => s.awayCount)
   const count = inboxNeedsYou(pending, helpers)
   const badge = inboxBadge(count)
-  const topicsWorking = useHQStore((s) => s.topicsWorking)
-  const topicsUnread = useHQStore((s) => s.topicsUnread)
   const places = placesFor(useEdition())
+  const running = useWork(false, places.some((p) => p.id === 'work')).data?.length ?? 0
   const pathname = useRouterState({ select: (r) => r.location.pathname })
   const drawnFor = useHydrated() ? 'page' : 'shell'
   const item = kind === 'rail' ? 'a-rail-item' : 'a-nav-item'
-  // Read on every change of address, which is when it can have changed.
-  const left = inTopics(pathname) ? null : lastTopic()
   return (
     // Drawn anew once hydrated: the shell's links have no lit place, and React keeps the attributes it was given.
     <Fragment key={drawnFor}>
       {places.map((place) => {
         const label = t(LABELS[place.id])
         const chat = place.id === 'chat'
-        // Inbox keeps its badge where it is a place (Lite). Chat shows the count only while the person is in the Vault or among the topics,
-        // since in the chat the pill in its head says it.
-        const withBadge = (place.id === 'inbox' || (place.id === 'chat' && (inVault(pathname) || inTopics(pathname)))) && badge
-        // A new answer says more than work under way, so the count takes the dot's place.
-        const answers = place.id === 'topics' && topicsUnread > 0
-        const working = place.id === 'topics' && topicsWorking && !answers
+        // Only the Inbox carries the count; a result not seen yet is a dot, never a number.
+        const withBadge = place.id === 'inbox' && badge
+        const news = place.id === 'inbox' && !badge && away > 0
+        const atWork = place.id === 'work' && running > 0
+        // Topics opens from a row in Work, so Work stays lit there.
+        const within = place.id === 'work' && inTopics(pathname) ? ' is-on' : ''
         const Icon = place.id === 'chat' ? null : ICONS[place.id]
         return (
           // Not exact: the place stays lit on every address under it (/notes/Projects/Plan.md lights Notes).
           <Link
             key={place.id}
-            // Coming to Topics from elsewhere reopens the topic left there; a tap while inside it goes to the list.
-            {...(place.id === 'topics' && left ? { to: '/topics/$id' as const, params: { id: left } } : { to: place.path })}
+            to={place.path}
             search={{}}
-            className={chat ? `${item} ${kind === 'rail' ? 'a-rail-chat' : 'a-nav-chat'}` : item}
-            aria-label={withBadge ? `${label}, ${place.id === 'chat' ? tn('chat_needs_pill', count) : inboxAria(count)}` : answers ? tn('topic_list_tab_unread', topicsUnread) : working ? t('topic_list_tab_working') : undefined}
+            className={chat ? `${item} ${kind === 'rail' ? 'a-rail-chat' : 'a-nav-chat'}` : `${item}${within}`}
+            aria-label={withBadge ? inboxAria(count) : news ? t('nav_inbox_away') : atWork ? tn('nav_work_running', running) : undefined}
             activeOptions={{ exact: false, includeSearch: false }}
           >
             {chat ? (
@@ -85,14 +84,13 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
                 <span className="a-hqb">
                   <span className="a-mark" />
                 </span>
-                {withBadge && badge && <span className="a-badge">{badge.label}</span>}
               </span>
             ) : (
               <span className="a-pill">
                 {Icon && <Icon className="a-ic" aria-hidden="true" />}
                 {withBadge && <span className="a-badge">{badge.label}</span>}
-                {answers && <span className="a-badge hq-topics-count">{topicsUnread}</span>}
-                {working && <span className="hq-place-dot" aria-hidden="true" />}
+                {atWork && <span className="a-badge hq-atwork-count">{running > 9 ? '9+' : running}</span>}
+                {news && <span className="hq-place-dot" aria-hidden="true" />}
               </span>
             )}
             {label}

@@ -12,6 +12,8 @@ use serde_json::{Map, Value, json};
 
 /// Caps on what one reply stores, so a 50-step turn stays small on a phone.
 const MAX_STEPS: usize = 200;
+/// Most steps of a running job the Work screen lists.
+const WORK_STEPS: usize = 30;
 const MAX_STEP_ARGS_CHARS: usize = 2_000;
 const MAX_STEP_RESULT_CHARS: usize = 1_000;
 const MAX_REASONING_CHARS: usize = 20_000;
@@ -111,6 +113,9 @@ pub(crate) struct TurnRecord {
     /// The source that first tainted the turn writing this reply. Always saved, as `null` for a
     /// clean turn, so a later turn can tell a clean reply from one saved before stamping.
     taint: Option<String>,
+    /// What this turn read itself. A reply with a `taint` and nothing read only carries an earlier
+    /// reply's mark (`hq_agent::fold::REPLY_CARRIED_KEY`).
+    read: Option<String>,
     /// Where the turn's message was written (`web`, `android`, `desktop`), saved on the reply too.
     via: Option<&'static str>,
     /// The turn's message went off the record, so its reply does too.
@@ -216,6 +221,15 @@ impl TurnRecord {
             did_work: !self.content.trim().is_empty() || !self.steps.is_empty(),
             by_hq: self.driver.is_some(),
         })
+    }
+
+    /// The latest steps, oldest first, each with whether it has finished: what the Work screen lists for a job.
+    pub(super) fn latest_steps(&self) -> Vec<(StepWords, bool)> {
+        let from = self.steps.len().saturating_sub(WORK_STEPS);
+        self.steps[from..]
+            .iter()
+            .map(|s| (s.words.clone(), s.result.is_some()))
+            .collect()
     }
 
     /// Grows whenever there is more to keep. `None` once the reply was saved.
@@ -491,6 +505,11 @@ impl TurnRecord {
 
     pub(super) fn set_vault(&mut self, vault: std::path::PathBuf) {
         self.vault = Some(vault);
+    }
+
+    /// Records something the turn writing this reply read itself. The worst source is kept.
+    pub(super) fn set_read(&mut self, source: &str) {
+        hq_agent::governance::keep_worst_source(&mut self.read, source);
     }
 
     /// Records what tainted the turn writing this reply. The first source is kept.
@@ -817,10 +836,7 @@ impl TurnRecord {
         if let Some(driver) = &self.driver {
             meta.insert("driver".into(), driver.clone());
         }
-        meta.insert(
-            hq_agent::fold::REPLY_TAINT_KEY.into(),
-            self.taint.clone().map_or(Value::Null, Value::String),
-        );
+        hq_agent::fold::stamp_reply(&mut meta, self.read.as_deref(), self.taint.as_deref());
         Some(Value::Object(meta))
     }
 }
@@ -1025,6 +1041,20 @@ mod tests {
             tool_call_id: id.into(),
             result: result.into(),
         }
+    }
+
+    #[test]
+    fn a_job_lists_its_latest_steps_and_which_are_finished() {
+        let mut record = TurnRecord::default();
+        for i in 0..WORK_STEPS + 2 {
+            record.observe(&start(&i.to_string(), json!({ "command": "ls" })));
+        }
+        record.observe(&end(&(WORK_STEPS + 1).to_string(), "ok"));
+
+        let steps = record.latest_steps();
+        assert_eq!(steps.len(), WORK_STEPS);
+        assert!(!steps[0].1);
+        assert!(steps[WORK_STEPS - 1].1);
     }
 
     #[test]
@@ -1336,6 +1366,7 @@ mod tests {
         r.observe(&SessionEvent::TextDelta("partial".into()));
         r.set_taint("vault_search");
         r.set_taint("web_fetch");
+        r.set_read("vault_search");
         // Stopped mid-turn: what was saved still says what the turn had read.
         let saved = r.take(None, true).unwrap();
         assert_eq!(saved.meta.unwrap()["taint"], "vault_search");

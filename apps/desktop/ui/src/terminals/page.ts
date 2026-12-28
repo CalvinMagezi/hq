@@ -7,7 +7,7 @@ import type { Backend } from './api'
 import { crowded } from './crowd'
 import { createAskPanel } from './askhq'
 import { el as h } from './el'
-import { agentRows, agentsText, branchTip, listsKey, clock, distance, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, workingText, type AgentRow, type HelperRow } from './format'
+import { agentRows, agentsText, branchTip, listsKey, clock, distance, showsBranch, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, workingText, type AgentRow, type HelperRow } from './format'
 import { askText, drawTests, testRuns, type TestRun } from './browsertests'
 import { drawFleet, fleetOf, type FleetRow } from './fleet'
 import { AwayWatch, isShiftKey, type ShiftDesk } from './shift'
@@ -392,8 +392,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const askPanel = createAskPanel(doc, backend, () => markFocus(), plainError)
   appEl.append(askPanel.el)
   function paneLabel(id: string): string {
-    const tab = view?.layout.spaces.flatMap((s) => s.tabs).find((t) => panesOf(t.root).includes(id))
-    return (tab ? tabLabel(tab, view?.panes[id]) : id).slice(0, ASK_LABEL_CHARS)
+    const space = view?.layout.spaces.find((s) => s.tabs.some((t) => panesOf(t.root).includes(id)))
+    const tab = space?.tabs.find((t) => panesOf(t.root).includes(id))
+    return (tab ? tabLabel(tab, view?.panes[id], space?.folder) : id).slice(0, ASK_LABEL_CHARS)
   }
   function openAsk(pane: string | undefined): void {
     // Read when the question is sent: the pane may have been let go and made again since.
@@ -616,7 +617,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       return
     }
     const title = spaceTitle(space)
-    const meta = floorLine(tab.root)
+    const meta = floorLine(tab.root, space.tabs.reduce((n, t) => n + panesOf(t.root).length, 0))
     const key = `${space.id}\0${title}\0${meta}`
     if (key === lastFloorHead) return
     lastFloorHead = key
@@ -647,7 +648,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     stack.append(line)
     // The name keeps the first line to itself: everything else about the floor sits under it.
     const sub = h(doc, 'span', 'sub')
-    if (git?.branch) sub.append(icon(doc, 'branch', 11), h(doc, 'span', 'branch', git.branch))
+    if (git?.branch && showsBranch(git, !!shared)) sub.append(icon(doc, 'branch', 11), h(doc, 'span', 'branch', git.branch))
     const dist = distance(git)
     if (dist) sub.append(h(doc, 'span', 'dist', dist))
     // Only a hint: two agents in one folder is often on purpose. The tooltip says who.
@@ -752,7 +753,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (!menu.contains(e.target as Node)) menu.close()
   })
   // Captured: a terminal that has the keyboard (the usual case, the menu does not take it) swallows Escape before the
-  // page sees it. An open menu or the Shift report takes the key so it does not also reach the shell.
+  // page sees it. An open menu, or a panel over the terminals (Map, Test lab, the Shift report), takes the key so
+  // it closes and does not also reach a shell.
   const onEscapeKey = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return
     if (menu.isOpen) {
@@ -761,7 +763,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       menu.close()
       return
     }
-    if (tests && panel === 'shift' && !isTextField(e.target as Element | null)) {
+    // A dialog over the panel answers Escape itself.
+    if (tests && !endDialog.isOpen && !deskForm && !isTextField(e.target as Element | null)) {
       e.preventDefault()
       e.stopPropagation()
       closeTests()
@@ -857,11 +860,19 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     // A space chosen from the keyboard, or just made, may be below the fold of a long list.
     if (space?.id !== shownSpace) {
       shownSpace = space?.id
-      const row = spacesEl.querySelector<HTMLElement>('.row.on')
-      if (row) spacesEl.scrollTop = scrollToShow(spacesEl.scrollTop, spacesEl.clientHeight, row.offsetTop - spacesEl.offsetTop, row.offsetHeight)
+      showSpaceRow()
     }
     $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
   }
+
+  /** Scrolls the floors so the one on show is in sight. */
+  function showSpaceRow(): void {
+    const row = spacesEl.querySelector<HTMLElement>('.row.on')
+    if (row) spacesEl.scrollTop = scrollToShow(spacesEl.scrollTop, spacesEl.clientHeight, row.offsetTop - spacesEl.offsetTop, row.offsetHeight)
+  }
+  // The agents and helpers lists growing take height from the floors, which cut the one on show in half.
+  const floorsResizer = new ResizeObserver(showSpaceRow)
+  floorsResizer.observe(spacesEl)
 
   let hostState: HostState = { misses: 0, shown: false }
   let hostStarting = false
@@ -894,7 +905,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function drawTabs(v: View): void {
     const space = activeSpace(v.layout)
     const tab = activeTab(space)
-    const labels = space?.tabs.map((t) => tabLabel(t, v.panes[t.focus])) ?? []
+    const labels = space?.tabs.map((t) => tabLabel(t, v.panes[t.focus], space.folder)) ?? []
     const rows = agentRows(v)
     const needs = space?.tabs.map((t) => tabNeed(rows, t.id)) ?? []
     const key = JSON.stringify([space?.id, tab?.id, labels, space?.tabs.map((t) => t.id), needs])
@@ -1278,6 +1289,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       window.removeEventListener('focus', wake)
       for (const u of unlisteners) u()
       resizer.disconnect()
+      floorsResizer.disconnect()
       endDialog.dispose()
       foot.dispose()
       closeHelper()

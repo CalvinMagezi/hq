@@ -747,7 +747,7 @@ async fn kinds_outside_the_four_leave_no_candidate() {
         serde_json::json!(["npm", "run", "build"]),
         serde_json::json!(["git", "pull", "--ff-only"]),
         serde_json::json!(["git", "merge", "feature-x"]),
-        serde_json::json!(["mkdir", "out"]),
+        serde_json::json!(["touch", "out"]),
         serde_json::json!(["git", "push", "origin", "hq/feat-a"]),
     ] {
         let fresh = new_db();

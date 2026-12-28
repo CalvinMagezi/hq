@@ -1,0 +1,1 @@
+**A chat turn no longer walks the vault for pins.** Pinned notes under Notebooks are found in the note index. PREFERENCES and your standing rules always keep a place among the ten pins, and a long pin is cut at a line end with a note saying how to read the rest.

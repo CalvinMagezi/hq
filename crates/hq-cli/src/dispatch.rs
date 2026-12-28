@@ -53,6 +53,7 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Chrome { .. }
         | Commands::Browser(_)
         | Commands::Lockbox(_)
+        | Commands::Send { .. }
         | Commands::Quota { .. }
         | Commands::SelfApply { .. }
         | Commands::E2eWorker { .. }
@@ -78,6 +79,7 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Env { .. }
         | Commands::Task { .. }
         | Commands::Verify { .. }
+        | Commands::Chatgpt { .. }
         | Commands::Copilot { .. }
         | Commands::Status
         | Commands::Stop { .. }
@@ -272,6 +274,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             action: Some(EnvAction::Set { provider, from_env }),
         } => commands::env::set(config, &provider, from_env.as_deref()).await,
         Commands::Task { cmd } => commands::task::run(config, cmd).await,
+        Commands::Chatgpt { cmd } => commands::chatgpt::run(config, cmd).await,
         Commands::Copilot {
             sub,
             model,
@@ -399,7 +402,12 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             command,
         }) => commands::lockbox_run::run(config, &account, &variable, &command).await,
         Commands::Lockbox(action) => commands::lockbox::run(action),
-        Commands::Chrome { sub, hosts_dir } => commands::chrome::run(&sub, hosts_dir),
+        Commands::Send { words, secret } => commands::send::run(config, &words, secret).await,
+        Commands::Chrome {
+            sub,
+            hosts_dir,
+            json,
+        } => commands::chrome::run(&sub, hosts_dir, json),
         Commands::Service { sub, target } => commands::service::run(config, &sub, &target).await,
         Commands::Uninstall { target } if target == "lite" => {
             commands::lite::uninstall_lite(config)

@@ -274,7 +274,7 @@ pub(crate) enum Commands {
 
     /// Run or look into the host that holds terminals and coding agents
     Host {
-        /// serve (run the host in this terminal), status, stop, reload (move to the hq now installed, with terminals still running), lockdown [reason] (stop every agent and refuse new ones), unlock (lift a lockdown; only on this machine), screen-password [forget] (keep the password HQ types to unlock this Mac; only on this machine), install (run it as a login service), sign <path> (macOS: give an hq binary the stable local signature when this machine has one), join (print this machine's join code), add <code> (pair a machine, on the HQ side), check <host>, authorize (pin a remote key to the gate; with --gate-key, a server's key for the TCP gate), gate-key <host> (make this server's key for a host's TCP gate), report (used by agent hooks), or gate (the ssh forced command for remote access)
+        /// serve (run the host in this terminal), status, stop, reload (move to the hq now installed, with terminals still running), lockdown [reason] (stop every agent and refuse new ones), unlock (lift a lockdown; only on this machine), screen-password [forget] (keep the password HQ types to unlock this Mac; only on this machine), windows-screen [off] (on a Windows PC running the host in WSL2: let the program hq-screen on the Windows side show and control the desktop), phone-pin [forget] (on a host running on an Android phone, keep the PIN HQ types to unlock it; only on that phone), install (run it as a login service), sign <path> (macOS: give an hq binary the stable local signature when this machine has one), join (print this machine's join code), add <code> (pair a machine, on the HQ side), check <host>, authorize (pin a remote key to the gate; with --gate-key, a server's key for the TCP gate), gate-key <host> (make this server's key for a host's TCP gate), report (used by agent hooks), or gate (the ssh forced command for remote access)
         #[arg(default_value = "status")]
         sub: String,
         /// add: the join code; check: the host name; join: the name for this machine; lockdown: the reason; sign: the binary to sign
@@ -419,6 +419,12 @@ pub(crate) enum Commands {
         cmd: commands::task::TaskCmd,
     },
 
+    /// Answer with your ChatGPT plan (Sign in with ChatGPT)
+    Chatgpt {
+        #[command(subcommand)]
+        cmd: commands::chatgpt::ChatgptCmd,
+    },
+
     /// Connect a GitHub Copilot seat (personal or organization)
     Copilot {
         /// Subcommand: signin (connect with a short code), signout, status, link (use the seat
@@ -543,7 +549,7 @@ pub(crate) enum Commands {
     },
 
     // ─── Vault Operations ────────────────────────────────────────────
-    /// Vault operations (list, read, write, export, export-pdf, inventory, import, stats, context)
+    /// Vault operations (list, read, write, export, export-pdf, inventory, import, score, stats, context)
     Vault {
         /// Subcommand: list, tree, read, write, export, export-pdf, inventory, import, stats, context
         #[arg(default_value = "stats")]
@@ -671,14 +677,26 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Lockbox(commands::lockbox::LockboxAction),
 
+    /// Send text to your other devices: `hq send "..."`, pipe it in, or bare to send what you copied
+    Send {
+        /// The text; else what is piped in, else this computer's clipboard
+        words: Vec<String>,
+        /// A password, key or code: covered on screen and removed after 10 minutes
+        #[arg(long)]
+        secret: bool,
+    },
+
     /// Set up the Agent HQ Chrome extension
     Chrome {
-        /// Subcommand: install
+        /// Subcommand: install, profiles, status
         #[arg(default_value = "install")]
         sub: String,
         /// Chrome's NativeMessagingHosts folder (default: the per-user one for this system)
         #[arg(long)]
         hosts_dir: Option<std::path::PathBuf>,
+        /// status: print it as JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Run HQ in the background from sign-in (launchd or systemd)

@@ -31,6 +31,8 @@ pub(super) struct ChatRequest {
     pub(super) new_stream: bool,
     /// Set when the message is a line of a live talk (`super::talk`).
     pub(super) talk: Option<super::talk::TalkPart>,
+    /// The message whose work these words were added to: a steer, or a correction said in a talk.
+    pub(super) adds_to: Option<String>,
 }
 
 /// The `screen` object of a chat frame, as the phone sent it.
@@ -206,6 +208,8 @@ pub(crate) const VOICE_SOURCE: &str = "voice";
 
 /// The meta key that ties a message in the main chat to the live talk it came from.
 pub(crate) const TALK_KEY: &str = "talk";
+/// On a message that adds to earlier work: that work's first message.
+pub(super) const ADDS_TO_KEY: &str = "adds_to";
 
 pub(super) fn spoken_source(raw: Option<&str>) -> Option<&'static str> {
     (raw == Some(VOICE_SOURCE)).then_some(VOICE_SOURCE)
@@ -223,6 +227,9 @@ pub(super) fn user_meta(req: &ChatRequest) -> Option<serde_json::Value> {
     }
     if let Some(talk) = &req.talk {
         meta.insert(TALK_KEY.into(), json!(talk.id));
+    }
+    if let Some(job) = &req.adds_to {
+        meta.insert(ADDS_TO_KEY.into(), json!(job));
     }
     if let Some(id) = hq_db::client_ids::usable(req.client_id.as_deref()) {
         meta.insert("client_id".into(), json!(id));

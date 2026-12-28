@@ -1,12 +1,12 @@
 //! Markup to a checked tree.
 //!
-//! The markup is XML, with the two mistakes a model makes most often forgiven (a bare `&`, several
-//! top-level elements) and everything else refused with the line and what would be right. Unknown
-//! elements and attributes are refused rather than ignored: a silently dropped attribute is a
-//! picture that looks wrong for no visible reason.
+//! The markup is XML. The habits a model brings from HTML are rewritten first (`tidy`), and what
+//! has no place is left out and said, never dropped silently. The reader itself stays strict: it
+//! refuses what it does not know, with the line and what would be right.
 
 use crate::CanvasError;
 use crate::model::{Canvas, Element, Kind};
+use crate::tidy::{self, Tidied};
 
 /// The most markup one canvas may hold.
 pub(crate) const MAX_SOURCE: usize = 512 * 1024;
@@ -26,8 +26,8 @@ const TYPE: &[&str] = &["style", "size", "weight", "text-align", "lines"];
 fn own_attributes(kind: Kind) -> &'static [&'static str] {
     use Kind::*;
     match kind {
-        Canvas => &["theme", "accent"],
-        Board => &["name", "theme", "accent", "direction"],
+        Canvas => &["theme", "accent", "brand"],
+        Board => &["name", "theme", "accent", "brand", "direction"],
         Row | Col | Card | Box => &["wrap"],
         Grid => &["cols"],
         Text => &[],
@@ -46,35 +46,82 @@ fn own_attributes(kind: Kind) -> &'static [&'static str] {
         Progress => &["value", "tone"],
         Stat => &["label", "value", "delta", "tone"],
         Note => &["tone"],
-        Mindmap => &["name", "direction"],
-        Flow => &["name", "direction"],
+        Mindmap => &["name", "direction", "layout"],
+        Flow => &["name", "direction", "layout"],
         Node => &["text", "tone"],
         Step => &["shape", "tone", "label"],
         Link => &["from", "to", "label", "dashed"],
+        Chart => &["type", "name", "title", "unit", "labels", "direction"],
+        Series => &["name", "values", "tone"],
+        Table => &["name", "title", "columns"],
+        Tr => &["tone"],
+        Timeline => &["name", "title", "direction"],
+        Event => &["when", "title", "state", "tone"],
+        Sequence => &["name", "title"],
+        Actor => &["label"],
+        Message => &["from", "to", "label", "dashed"],
+        Model => &["name", "views", "units"],
+        Part => &[
+            "shape", "w", "h", "d", "dia", "top", "wall", "tube", "points", "bend", "holes",
+            "finish", "round", "side", "align", "inset", "gap", "offset", "turn", "mirror",
+            "repeat", "ring", "axis", "color", "on",
+        ],
         Stack | Circle | Divider | Spacer | Tabbar => &[],
     }
 }
 
+/// Whether a `kind` takes the attribute `name`.
+pub(crate) fn known(kind: Kind, name: &str) -> bool {
+    use Kind::*;
+    let typed = takes_words(kind) || matches!(kind, Input | Nav | Stat);
+    own_attributes(kind).contains(&name)
+        || (!matches!(kind, Canvas | Model | Part) && COMMON.contains(&name))
+        || (matches!(kind, Model | Part) && name == "id")
+        || (typed && TYPE.contains(&name))
+        || (name == "size" && matches!(kind, Board | Circle | Icon | Avatar | Button))
+}
+
 /// Which children an element may hold. `None` means any drawn element.
-fn allowed_children(kind: Kind) -> Option<&'static [Kind]> {
+pub(crate) fn allowed_children(kind: Kind) -> Option<&'static [Kind]> {
     use Kind::*;
     match kind {
-        Canvas => Some(&[Board, Mindmap, Flow]),
+        Canvas => Some(&[
+            Board, Mindmap, Flow, Chart, Table, Timeline, Sequence, Model,
+        ]),
+        Model | Part => Some(&[Part]),
+        Chart => Some(&[Series]),
+        Table => Some(&[Tr]),
+        Timeline => Some(&[Event]),
+        Sequence => Some(&[Actor, Message]),
         Tabbar => Some(&[Tab]),
         Mindmap => Some(&[Node]),
         Node => Some(&[Node]),
         Flow => Some(&[Step, Link]),
         Text | Icon | Image | Divider | Spacer | Input | Checkbox | Radio | Toggle | Chip
-        | Badge | Avatar | Progress | Stat | Tab | Step | Link => Some(&[]),
+        | Badge | Avatar | Progress | Stat | Tab | Step | Link | Series | Tr | Event | Actor
+        | Message => Some(&[]),
         _ => None,
     }
 }
 
-fn takes_words(kind: Kind) -> bool {
+pub(crate) fn takes_words(kind: Kind) -> bool {
     use Kind::*;
     matches!(
         kind,
-        Text | Button | Checkbox | Radio | Toggle | Chip | Badge | Note | Node | Step | Item
+        Text | Button
+            | Checkbox
+            | Radio
+            | Toggle
+            | Chip
+            | Badge
+            | Note
+            | Node
+            | Step
+            | Item
+            | Tr
+            | Event
+            | Actor
+            | Message
     )
 }
 
@@ -90,24 +137,85 @@ const BARE: &[&str] = &[
     "dashed",
     "multiline",
     "wrap",
+    "bold",
 ];
 
-/// Makes markup a model wrote into XML: `&` that starts no entity is escaped, a bare boolean
-/// attribute gets `="true"`. Bytes are only added, so line numbers stay right.
+/// Elements HTML writes without an end.
+const VOID: &[&str] = &["input", "br", "hr", "img"];
+
+/// Entities HTML names and XML does not.
+const NAMED: &[(&str, &str)] = &[
+    ("&nbsp;", "\u{a0}"),
+    ("&mdash;", "\u{2014}"),
+    ("&ndash;", "\u{2013}"),
+    ("&bull;", "\u{2022}"),
+    ("&middot;", "\u{b7}"),
+    ("&times;", "\u{d7}"),
+    ("&rarr;", "\u{2192}"),
+    ("&larr;", "\u{2190}"),
+    ("&check;", "\u{2713}"),
+    ("&hellip;", "\u{2026}"),
+    ("&copy;", "\u{a9}"),
+    ("&deg;", "\u{b0}"),
+];
+
+/// Makes markup a model wrote into XML: a code fence around it is taken off, `&` and `<` that
+/// start nothing are escaped, a bare boolean attribute gets `="true"`, a value without quotes gets
+/// them and `<br>` is closed. No line is added or removed, so line numbers stay right.
 fn forgive(source: &str) -> String {
+    let source = unfenced(source);
+    let source = source.as_str();
     let mut out = String::with_capacity(source.len() + 64);
     let mut rest = source;
-    let mut in_tag = false;
+    // The name of the tag being read.
+    let mut tag: Option<String> = None;
     let mut quote: Option<char> = None;
     while let Some(c) = rest.chars().next() {
+        if c == '&' {
+            if let Some((name, to)) = NAMED.iter().find(|(name, _)| rest.starts_with(name)) {
+                out.push_str(to);
+                rest = &rest[name.len()..];
+                continue;
+            }
+            out.push_str(if starts_entity(rest) { "&" } else { "&amp;" });
+            rest = &rest[1..];
+            continue;
+        }
         if let Some(q) = quote {
             if c == q {
                 quote = None;
             }
-        } else if in_tag {
+        } else if let Some(name) = &tag {
             match c {
                 '"' | '\'' => quote = Some(c),
-                '>' => in_tag = false,
+                '>' => {
+                    if VOID.contains(&name.as_str())
+                        && !out.ends_with('/')
+                        && !source.contains(&format!("</{name}>"))
+                    {
+                        out.push('/');
+                    }
+                    tag = None;
+                }
+                '=' => {
+                    let after = rest[1..].trim_start_matches([' ', '\t']);
+                    if !after.starts_with(['"', '\'', '\n', '\r']) {
+                        let end = after
+                            .find(|c: char| c.is_whitespace() || c == '>' || c == '<')
+                            .unwrap_or(after.len());
+                        let mut value = &after[..end];
+                        if after[end..].starts_with('>') {
+                            value = value.strip_suffix('/').unwrap_or(value);
+                        }
+                        if !value.is_empty() {
+                            out.push_str("=\"");
+                            out.push_str(&value.replace('&', "&amp;").replace('"', "&quot;"));
+                            out.push('"');
+                            rest = &after[value.len()..];
+                            continue;
+                        }
+                    }
+                }
                 c if c.is_whitespace() => {
                     let after = rest[c.len_utf8()..].trim_start();
                     let word: String = after
@@ -137,16 +245,38 @@ fn forgive(source: &str) -> String {
                 rest = &rest[skip..];
                 continue;
             }
-            in_tag = true;
+            let next = rest[1..].chars().next().unwrap_or(' ');
+            if !(next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?' | '_')) {
+                out.push_str("&lt;");
+                rest = &rest[1..];
+                continue;
+            }
+            tag = Some(
+                rest[1..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                    .collect::<String>()
+                    .to_ascii_lowercase(),
+            );
         }
-        if c == '&' && !starts_entity(rest) {
-            out.push_str("&amp;");
-        } else {
-            out.push(c);
-        }
+        out.push(c);
         rest = &rest[c.len_utf8()..];
     }
     out
+}
+
+/// The markup without a Markdown code fence around it.
+fn unfenced(source: &str) -> String {
+    let text = source.trim();
+    let inner = text
+        .strip_prefix("```")
+        .and_then(|t| t.strip_suffix("```"))
+        .and_then(|t| t.split_once('\n'));
+    match inner {
+        // The fence's line stays, empty, so that lines keep their numbers.
+        Some((_, body)) => format!("\n{body}"),
+        None => source.to_string(),
+    }
 }
 
 fn starts_entity(s: &str) -> bool {
@@ -256,26 +386,28 @@ impl Builder {
         let mut attrs = Vec::new();
         for a in node.attributes() {
             let name = a.name();
-            let typed = takes_words(kind) || matches!(kind, Kind::Input | Kind::Nav | Kind::Stat);
-            let size_preset = kind == Kind::Board && matches!(name, "size");
-            let known = own_attributes(kind).contains(&name)
-                || (kind != Kind::Canvas && COMMON.contains(&name))
-                || (typed && TYPE.contains(&name))
-                || size_preset
-                || (kind == Kind::Circle && name == "size")
-                || (matches!(kind, Kind::Icon | Kind::Avatar) && name == "size")
-                || (kind == Kind::Button && name == "size");
-            if !known {
+            if !known(kind, name) {
+                let shared: &[&str] = match kind {
+                    Kind::Model | Kind::Part => &["id"],
+                    _ => COMMON,
+                };
+                // Never offer the word that was just refused, which TYPE holds for elements without text.
                 let all = own_attributes(kind)
                     .iter()
-                    .chain(COMMON)
+                    .chain(shared)
                     .chain(TYPE)
-                    .copied();
+                    .copied()
+                    .filter(|known| *known != name);
                 let hint = match suggest(name, all) {
                     Some(s) => format!(" Did you mean `{s}`?"),
                     None if !own_attributes(kind).is_empty() => {
+                        let also = if matches!(kind, Kind::Model | Kind::Part) {
+                            "id"
+                        } else {
+                            "the common ones"
+                        };
                         format!(
-                            " <{tag}> takes {} and the common ones.",
+                            " <{tag}> takes {} and {also}.",
                             own_attributes(kind).join(", ")
                         )
                     }
@@ -286,7 +418,13 @@ impl Builder {
                     format!("<{tag}> has no `{name}` attribute.{hint}"),
                 ));
             }
-            attrs.push((name.to_string(), a.value().to_string()));
+            let value = match name {
+                // Words a person reads, where `\n` written out asks for a line break.
+                "text" | "label" | "title" | "subtitle" | "value" | "placeholder" | "trailing"
+                | "delta" | "alt" => line_breaks(a.value()),
+                _ => a.value().to_string(),
+            };
+            attrs.push((name.to_string(), value));
         }
 
         let mut text = String::new();
@@ -376,13 +514,40 @@ impl Builder {
     }
 }
 
+/// A model whose parts cannot be built is refused here, with the line, like any other mistake.
+/// The triangles of all models are counted together, so a canvas cannot use up a phone.
+fn check_models(el: &Element, total: &mut usize) -> Result<(), CanvasError> {
+    if el.kind == Kind::Model {
+        let solid = crate::solid::build(el)?;
+        *total += solid
+            .pieces
+            .iter()
+            .map(|p| p.triangles.len())
+            .sum::<usize>();
+        if *total > crate::solid::MAX_TRIANGLES {
+            return Err(CanvasError::Limit(
+                "the 3D models are too detailed together; split them into two notes".into(),
+            ));
+        }
+        return Ok(());
+    }
+    el.children
+        .iter()
+        .try_for_each(|child| check_models(child, total))
+}
+
 /// Elements that only make sense inside one parent.
 fn only_inside(child: &Element, parent: Kind) -> Result<(), CanvasError> {
     let needs = match child.kind {
         Kind::Tab => Some(Kind::Tabbar),
         Kind::Node => Some(Kind::Mindmap),
         Kind::Step | Kind::Link => Some(Kind::Flow),
+        Kind::Series => Some(Kind::Chart),
+        Kind::Tr => Some(Kind::Table),
+        Kind::Event => Some(Kind::Timeline),
+        Kind::Actor | Kind::Message => Some(Kind::Sequence),
         Kind::Board | Kind::Canvas => Some(Kind::Canvas),
+        Kind::Part if parent != Kind::Model && parent != Kind::Part => Some(Kind::Model),
         _ => None,
     };
     match needs {
@@ -394,41 +559,49 @@ fn only_inside(child: &Element, parent: Kind) -> Result<(), CanvasError> {
     }
 }
 
-/// Text written over several lines of markup reads as one paragraph. `\n` written out in an
-/// attribute or text is a line break, which is how a model asks for one.
+/// Text written over several lines of markup reads as one paragraph, and may still ask for breaks.
 fn unwrap_lines(s: &str) -> String {
-    s.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace("\\n ", "\n")
-        .replace("\\n", "\n")
+    line_breaks(&s.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// The markup as it is read: the forgiven form, inside a <canvas> when it had several top-level
-/// elements. A canvas is stored this way, so that edits by element id cut it in the right places.
-pub fn normalize(source: &str) -> Result<String, CanvasError> {
+/// `\n` written out in an attribute or in text is a line break, which is how a model asks for one.
+fn line_breaks(s: &str) -> String {
+    s.replace("\\n ", "\n").replace("\\n", "\n")
+}
+
+/// The markup as it is read and stored: canvas markup, inside a <canvas> when it had several
+/// top-level elements, with what had no place in it listed. A canvas is stored this way, so that
+/// edits by element id cut it in the right places. Markup that is already canvas markup is kept
+/// byte for byte.
+pub fn tidy(source: &str) -> Result<Tidied, CanvasError> {
     if source.len() > MAX_SOURCE {
         return Err(CanvasError::Limit(format!(
             "the markup is over {} KB; split the canvas into two notes",
             MAX_SOURCE / 1024
         )));
     }
-    if too_deep(source) {
+    let fixed = forgive(source);
+    if too_deep(&fixed) {
         return Err(CanvasError::Limit(format!(
             "elements nest more than {MAX_DEPTH} deep"
         )));
     }
-    let fixed = forgive(source);
     let whole = match roxmltree::Document::parse(&fixed) {
         Ok(_) => None,
         // Several boards with no <canvas> around them.
         Err(roxmltree::Error::UnclosedRootNode | roxmltree::Error::UnexpectedEndOfStream) => None,
         Err(_) => Some(format!("<canvas>{fixed}</canvas>")),
     };
-    Ok(match whole {
+    let whole = match whole {
         Some(wrapped) if roxmltree::Document::parse(&wrapped).is_ok() => wrapped,
         _ => fixed,
-    })
+    };
+    tidy::rewrite(whole)
+}
+
+/// [`tidy`], for a caller that only needs the markup.
+pub fn normalize(source: &str) -> Result<String, CanvasError> {
+    Ok(tidy(source)?.markup)
 }
 
 /// Reads markup into a canvas.
@@ -454,7 +627,14 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
     let built = b.element(node, 0)?;
     let mut root = match built.kind {
         Kind::Canvas => built,
-        Kind::Board | Kind::Mindmap | Kind::Flow => Element {
+        Kind::Board
+        | Kind::Mindmap
+        | Kind::Flow
+        | Kind::Chart
+        | Kind::Table
+        | Kind::Timeline
+        | Kind::Sequence
+        | Kind::Model => Element {
             kind: Kind::Canvas,
             id: String::new(),
             named: false,
@@ -468,7 +648,8 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
             return Err(err(
                 built.line,
                 format!(
-                    "a canvas starts with <canvas>, <board>, <mindmap> or <flow>, not <{}>",
+                    "a canvas starts with <canvas>, <board>, <model> or a diagram such as \
+                     <flow> or <chart>, not <{}>",
                     other.name()
                 ),
             ));
@@ -477,10 +658,11 @@ pub fn parse(source: &str) -> Result<Canvas, CanvasError> {
     if root.children.is_empty() {
         return Err(err(
             root.line,
-            "the canvas is empty: add a <board>, <mindmap> or <flow>",
+            "the canvas is empty: add a <board> or a diagram such as <flow> or <chart>",
         ));
     }
     b.number(&mut root);
+    check_models(&root, &mut 0)?;
     Ok(Canvas { root })
 }
 
@@ -513,13 +695,12 @@ mod tests {
             e.to_string(),
             "line 2: there is no <buton> element. Did you mean <button>?"
         );
-        let e = parse("<board>\n\n<text colour=\"red\">x</text></board>").unwrap_err();
+        let e = parse("<board>\n<buton>Go</buton>\n<kanban2/></board>").unwrap_err();
         assert!(
-            e.to_string().contains("line 3") && e.to_string().contains("`color`"),
+            e.to_string()
+                .contains("<buton> (line 2), <kanban2> (line 3)"),
             "{e}"
         );
-        let e = parse("<board><row>loose words</row></board>").unwrap_err();
-        assert!(e.to_string().contains("put it in <text>"), "{e}");
         let e = parse("<board><tab label=\"x\"/></board>").unwrap_err();
         assert!(e.to_string().contains("inside <tabbar>"), "{e}");
         let e = parse("<board><text>unclosed</board>").unwrap_err();

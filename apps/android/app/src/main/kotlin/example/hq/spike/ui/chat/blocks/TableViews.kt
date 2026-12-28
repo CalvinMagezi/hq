@@ -99,8 +99,12 @@ internal fun filled(widths: List<Dp>, room: Dp): List<Dp> {
     return if (extra > 0.dp) widths.dropLast(1) + (widths.last() + extra) else widths
 }
 
-/** With the first column pinned it is a fixed 104 dp; longer names are cut with an ellipsis. */
-private fun pinned(widths: List<Dp>): List<Dp> = listOf(PinnedColumn) + widths.drop(1)
+/**
+ * With the first column pinned it is 104 dp, wider with large text so a short word is not broken in two, but never more
+ * than 45% of [room]. A longer name wraps, then ends in an ellipsis.
+ */
+internal fun pinned(widths: List<Dp>, room: Dp, fontScale: Float): List<Dp> =
+    listOf(maxOf(PinnedColumn, minOf(PinnedColumn * fontScale, room * 0.45f))) + widths.drop(1)
 
 private fun Align.toAlignment() = when (this) { Align.Start -> Alignment.CenterStart; Align.End -> Alignment.CenterEnd; Align.Center -> Alignment.Center }
 
@@ -173,7 +177,7 @@ fun TableBlockView(t: Block.Table, onOpenNote: (String) -> Unit, onExpand: () ->
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val room = maxWidth - 2.dp
         val fits = natural.fold(0.dp) { a, w -> a + w } <= room
-        val widths = if (fits) natural.map { it * (room.value / natural.fold(0.dp) { a, w -> a + w }.value) } else filled(pinned(natural), room)
+        val widths = if (fits) natural.map { it * (room.value / natural.fold(0.dp) { a, w -> a + w }.value) } else filled(pinned(natural, room, density.fontScale), room)
         val heights = remember(t, widths) { rowHeights(t, widths, tm, density) }
         val hs = rememberScrollState()
         // A table that does not fit opens full screen from a tap anywhere on it (a sideways drag still scrolls it), not only from the Expand button.
@@ -196,11 +200,11 @@ fun TablePageBody(t: Block.Table, onOpenNote: (String) -> Unit, modifier: Modifi
     val links = rememberInlineLinks(onOpenNote, style = CellLinkStyle)
     val tm = rememberTextMeasurer()
     val density = LocalDensity.current
-    val natural = remember(t) { pinned(columnWidths(t, tm, density)) }
+    val natural = remember(t) { columnWidths(t, tm, density) }
     val hs = rememberScrollState()
     val vs = rememberScrollState()
     BoxWithConstraints(modifier) {
-        val widths = filled(natural, maxWidth)
+        val widths = filled(pinned(natural, maxWidth, density.fontScale), maxWidth)
         val heights = remember(t, widths) { rowHeights(t, widths, tm, density) }
         Column {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Mts.Hairline))

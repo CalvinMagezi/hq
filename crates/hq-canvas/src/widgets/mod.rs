@@ -37,6 +37,8 @@ pub(crate) struct Cx<'a> {
     /// The ink and alignment text takes from the element around it.
     pub color: Rgba,
     pub align: Align,
+    /// The board is much wider than tall and watched that way, so a diagram may stay wide.
+    pub sideways: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -114,6 +116,17 @@ fn filled(color: Rgba, radius: f32) -> Paint {
     }
 }
 
+/// Gives a brand's corner radius to the surfaces of one element: cards, buttons, fields and
+/// pictures. Pills and circles keep their shape, and child elements see to their own.
+fn corners(block: &mut Block, radius: f32) {
+    if !block.ellipse && (8.0..=14.0).contains(&block.paint.radius) {
+        block.paint.radius = radius;
+    }
+    for child in block.children.iter_mut().filter(|c| c.owner.is_none()) {
+        corners(child, radius);
+    }
+}
+
 fn outlined(fill: Option<Rgba>, line: Rgba, radius: f32) -> Paint {
     Paint {
         fill,
@@ -182,6 +195,15 @@ impl Block {
     fn fixed(mut self) -> Self {
         self.style.flex_shrink = 0.0;
         self
+    }
+}
+
+/// A tab bar sits at the foot of its screen however little is above it.
+fn pin_tabbar(el: &Element, block: &mut Block) {
+    for (child, built) in el.children.iter().zip(&mut block.children) {
+        if child.kind == Kind::Tabbar {
+            built.style.margin.top = LengthPercentageAuto::auto();
+        }
     }
 }
 
@@ -356,6 +378,13 @@ impl Cx<'_> {
         }
         if let Some(r) = self.number(el, "radius") {
             block.paint.radius = r;
+        } else if let Some(r) = self.theme.radius
+            && !matches!(
+                el.kind,
+                Kind::Toggle | Kind::Radio | Kind::Checkbox | Kind::Circle | Kind::Avatar
+            )
+        {
+            corners(block, r);
         }
         if let Some(s) = el.attr("shadow") {
             block.paint.shadow = match s {
@@ -399,6 +428,7 @@ impl Cx<'_> {
         }
         let mut block = self.kind(el, parent);
         self.common(el, &mut block, parent);
+        tidy(&mut block);
         (self.color, self.align) = saved;
         if parent == Axis::Col {
             // Heights are never squeezed: what does not fit is reported, not hidden.
@@ -445,10 +475,19 @@ impl Cx<'_> {
         } else {
             Axis::Col
         };
-        let bars = el
-            .children
-            .iter()
-            .any(|c| matches!(c.kind, Kind::Nav | Kind::Tabbar));
+        let has_bars = |of: &Element| {
+            of.children
+                .iter()
+                .any(|c| matches!(c.kind, Kind::Nav | Kind::Tabbar))
+        };
+        // Agents often wrap a whole screen in one column, bars and all.
+        let wrapper = match el.children.as_slice() {
+            [only] if only.kind == Kind::Col && only.attr("pad").is_none() && has_bars(only) => {
+                Some(only)
+            }
+            _ => None,
+        };
+        let bars = has_bars(el) || wrapper.is_some();
         let mut style = if axis == Axis::Row {
             Style {
                 align_items: AlignItems::STRETCH,
@@ -462,12 +501,15 @@ impl Cx<'_> {
             style.padding = pad2(24.0, 24.0);
             style.gap = gap(12.0);
         }
-        let mut block = boxed(style, Paint::default(), self.children(el, axis));
-        for (child, built) in el.children.iter().zip(&mut block.children) {
-            if child.kind == Kind::Tabbar {
-                built.style.margin.top = LengthPercentageAuto::auto();
-            }
+        if el.attr("align") == Some("center") {
+            self.align = Align::Center;
         }
+        let mut block = boxed(style, Paint::default(), self.children(el, axis));
+        if let (Some(inner), Some(built)) = (wrapper, block.children.first_mut()) {
+            built.style.flex_grow = 1.0;
+            pin_tabbar(inner, built);
+        }
+        pin_tabbar(el, &mut block);
         // The board's own size is set by the caller; its other attributes apply here.
         if let Some(pad) = self.padding(el) {
             block.style.padding = pad;
@@ -491,12 +533,14 @@ impl Cx<'_> {
                 _ => JustifyContent::FLEX_START,
             };
         }
+        tidy(&mut block);
         let bg = self.colour(el, "bg").unwrap_or(self.theme.bg);
         (block, bg.over(self.theme.bg))
     }
 
     fn icon(&mut self, el: &Element, name: &str, size: f32, color: Rgba) -> Block {
-        let found = ICONS.iter().find(|(n, _)| *n == name);
+        let drawn = crate::icons::canonical(name);
+        let found = ICONS.iter().find(|(n, _)| *n == drawn);
         if found.is_none() {
             let near: Vec<&str> = ICONS
                 .iter()
@@ -620,7 +664,16 @@ impl Cx<'_> {
     fn kind(&mut self, el: &Element, parent: Axis) -> Block {
         let theme = self.theme;
         match el.kind {
-            Kind::Canvas | Kind::Board | Kind::Node | Kind::Step | Kind::Link => Block::default(),
+            Kind::Canvas
+            | Kind::Board
+            | Kind::Node
+            | Kind::Step
+            | Kind::Link
+            | Kind::Series
+            | Kind::Tr
+            | Kind::Event
+            | Kind::Actor
+            | Kind::Message => Block::default(),
             Kind::Row => {
                 let mut style = row(8.0);
                 if el.flag("wrap") {
@@ -648,10 +701,19 @@ impl Cx<'_> {
                     padding: pad2(16.0, 16.0),
                     ..col(8.0)
                 };
+                let mut inside = self.children(el, Axis::Col);
+                // A plot takes the height its card has to spare, at the same size of words.
+                for child in &mut inside {
+                    let plot = child.owner.as_ref().is_some_and(|o| o.kind == "chart");
+                    if plot && child.style.flex_grow == 0.0 {
+                        child.style.flex_grow = 1.0;
+                        child.spare_only = true;
+                    }
+                }
                 boxed(
                     style,
                     outlined(Some(theme.surface), theme.border, 14.0),
-                    self.children(el, Axis::Col),
+                    inside,
                 )
             }
             Kind::Grid => {
@@ -742,8 +804,16 @@ impl Cx<'_> {
                 self.icon(el, name, size, color)
             }
             Kind::Image => {
-                let src = el.attr("src").unwrap_or_default();
-                let cover = el.attr("fit") != Some("contain");
+                let asked = el.attr("src").unwrap_or_default();
+                // The logo of the board's brand, shown whole and small unless sized.
+                let logo = theme.brand.as_ref().filter(|_| asked == "brand:logo");
+                let shade = if theme.dark { "dark" } else { "light" };
+                let src = logo.map_or_else(
+                    || asked.to_string(),
+                    |brand| format!("brand:{brand}/{shade}"),
+                );
+                let src = src.as_str();
+                let cover = logo.is_none() && el.attr("fit") != Some("contain");
                 let mut block = match self.picture(el, src, cover) {
                     Some(block) => block,
                     None => {
@@ -765,7 +835,11 @@ impl Cx<'_> {
                         boxed(style, filled(theme.surface, 8.0), inside)
                     }
                 };
-                block.paint.radius = 8.0;
+                block.paint.radius = if logo.is_some() { 0.0 } else { 8.0 };
+                if logo.is_some() && el.attr("h").is_none() && el.attr("w").is_none() {
+                    block.style.size.height = Dimension::length(32.0);
+                    block.style.align_self = Some(AlignSelf::START);
+                }
                 block
             }
             Kind::Button => self.button(el),
@@ -1015,6 +1089,9 @@ impl Cx<'_> {
                 }
                 let style = Style {
                     padding: pad2(14.0, 16.0),
+                    // Figures side by side fill the row between them, all as tall as the tallest.
+                    flex_grow: if parent == Axis::Row { 1.0 } else { 0.0 },
+                    align_self: (parent == Axis::Row).then_some(AlignSelf::STRETCH),
                     ..col(4.0)
                 };
                 boxed(
@@ -1049,13 +1126,26 @@ impl Cx<'_> {
                 boxed(style, paint, inside)
             }
             Kind::Mindmap => {
-                let drawing = diagram::mindmap(el, theme);
+                let drawing = diagram::mindmap(el, theme, self.sideways);
                 self.diagram(drawing, parent)
             }
             Kind::Flow => {
-                let drawing = diagram::flow(el, theme, self.findings);
+                let drawing = diagram::flow(el, theme, self.findings, self.sideways);
                 self.diagram(drawing, parent)
             }
+            Kind::Chart => diagram::fluid(diagram::chart(el, theme, self.findings)),
+            Kind::Table => diagram::fluid(diagram::table(el, theme, self.findings)),
+            Kind::Timeline => diagram::fluid(diagram::timeline(el, theme, self.findings)),
+            Kind::Sequence => {
+                let drawing = diagram::sequence(el, theme, self.findings);
+                self.diagram(drawing, parent)
+            }
+            Kind::Model => {
+                let drawing = crate::solid::model(el, theme, self.findings);
+                self.diagram(drawing, parent)
+            }
+            // Drawn by its model; the markup is refused if it is anywhere else.
+            Kind::Part => Block::default(),
         }
     }
 
@@ -1068,6 +1158,28 @@ impl Cx<'_> {
             },
             content: Content::Diagram(drawing),
             ..Default::default()
+        }
+    }
+}
+
+/// What a container does to the parts just put in it: a list row inside padding drops its own
+/// side padding so its words line up with the heading above, and parts that keep to the left by
+/// default follow a container that centres or right aligns.
+fn tidy(block: &mut Block) {
+    let zero = lp(0.0);
+    let padded = block.style.padding.left != zero && block.style.padding.right != zero;
+    let placed = matches!(
+        block.style.align_items,
+        AlignItems::CENTER | AlignItems::FLEX_END
+    );
+    for child in &mut block.children {
+        let bare = child.paint.fill.is_none() && child.paint.stroke.is_none();
+        if padded && bare && child.owner.as_ref().is_some_and(|o| o.kind == "item") {
+            child.style.padding.left = zero;
+            child.style.padding.right = zero;
+        }
+        if placed && child.style.align_self == Some(AlignSelf::FLEX_START) {
+            child.style.align_self = None;
         }
     }
 }

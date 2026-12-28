@@ -291,6 +291,8 @@ const LITE_DAEMON_TASKS: &[&str] = &[
     "watchers",
     // No model: Lite has the same bugs and disks to notice.
     "self-watch",
+    // No model of HQ's: a schedule the owner switched on, run by helpers on their computers.
+    "night-tests",
 ];
 
 /// Whether the memory-consolidation task may call a model. It sends saved notes out, so it runs
@@ -628,6 +630,20 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("adoption-digest", Duration::from_secs(604800)),
         // `HQ/Scorecard.md` from local counts, once a day; `daemon.scorecard`.
         DaemonTask::with_default_timeout("scorecard", Duration::from_secs(86400)),
+        // How well search finds the notes that answer the owner's own questions, once a week, only
+        // with a question sheet; `daemon.vault_score`. Looks hourly so it catches a charger.
+        DaemonTask::delayed(
+            "vault-score",
+            Duration::from_secs(3600),
+            Duration::from_secs(2400),
+        ),
+        // Keeps the section index search answers from. The first build and a large catch-up wait
+        // for a charger.
+        DaemonTask::delayed(
+            "section-index",
+            Duration::from_secs(900),
+            Duration::from_secs(600),
+        ),
         // One item when there is no backup or the newest is over two days old, once a week;
         // `daemon.backup_digest`. Reads the backup folder only.
         DaemonTask::with_default_timeout("backup-digest", Duration::from_secs(604800)),
@@ -651,6 +667,13 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("watchers", Duration::from_secs(60)),
         // HQ's look at its own bugs, speed and disks (`kept::release`, `kept::room`).
         DaemonTask::with_default_timeout("self-watch", Duration::from_secs(900)),
+        // Night testing (`night_tests` in the config, off until the owner lists a repository).
+        // A look can start several helpers, and one start may wait minutes at a dialog.
+        DaemonTask::new(
+            "night-tests",
+            Duration::from_secs(600),
+            Duration::from_secs(900),
+        ),
         // Next steps the owner scheduled, back in their chat at the chosen time.
         DaemonTask::with_default_timeout("scheduled-offers", Duration::from_secs(60)),
         // Links the owner shared, summarised into their notes; `daemon.link_capture`.
@@ -668,6 +691,8 @@ fn default_tasks() -> Vec<DaemonTask> {
         // Quiet to-dos, stuck blocks and finished parents (`tasks.tidy`, report only by
         // default), and the weekly list of what waits on the owner.
         DaemonTask::with_default_timeout("task-tidy", Duration::from_secs(86400)),
+        // Says when what a blocked task waits on has happened. It only notices; no model call.
+        DaemonTask::with_default_timeout("unblock-watch", Duration::from_secs(3600)),
         // Switches off self-made tools unused for 14 days; the weekly digest says which.
         DaemonTask::with_default_timeout("self-tools-idle", Duration::from_secs(86400)),
     ]
@@ -825,7 +850,9 @@ async fn dispatch_task(
             tasks_periodic::session_supervisor::run_session_supervisor(db, config).await
         }
         "watchers" => tasks_periodic::run_watchers(vault_path, db).await,
+        "unblock-watch" => tasks_periodic::run_unblock_watch(db).await,
         "self-watch" => tasks_periodic::run_self_watch(vault_path, db).await,
+        "night-tests" => tasks_periodic::run_night_tests(db).await,
         "stack-dispatch" => tasks_periodic::run_stack_dispatch(db, config).await,
         "verify-dispatch" => tasks_periodic::run_verify_dispatch(vault_path, db, config).await,
         "verify-audit" => tasks_periodic::run_verify_audit(vault_path, db, config).await,
@@ -880,6 +907,8 @@ async fn dispatch_task(
         "tool-failure-digest" => tasks_periodic::run_tool_failure_digest(db, config).await,
         "adoption-digest" => tasks_periodic::run_adoption_digest(db, config).await,
         "scorecard" => tasks_periodic::run_scorecard(db, config).await,
+        "vault-score" => tasks_periodic::run_vault_score(db, config).await,
+        "section-index" => tasks_periodic::run_section_index(db, config).await,
         "backup-digest" => tasks_periodic::run_backup_digest(db, config).await,
         "finance-nudge" => tasks_periodic::run_finance_nudge(db, config, vault_path).await,
         "helper-setup-offer" => tasks_periodic::run_helper_setup_offer(db, config).await,

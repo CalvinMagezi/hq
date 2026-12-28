@@ -60,6 +60,11 @@ pub struct DaemonConfig {
     #[serde(default)]
     pub memory_recall: MemoryRecall,
 
+    /// Look in the vault for each message the owner types, and show the model up to three note
+    /// sections that strongly match. Done on this device; no model chooses them.
+    #[serde(default = "default_true")]
+    pub vault_lookup: bool,
+
     /// A weekly inbox item bringing up one saved note that matches open tasks. No model is used.
     #[serde(default = "default_true")]
     pub collection_tip: bool,
@@ -87,6 +92,11 @@ pub struct DaemonConfig {
     /// Counts only, read from local records; never chat text, never a model, nothing sent.
     #[serde(default = "default_true")]
     pub scorecard: bool,
+
+    /// A weekly run of the vault score (`hq vault score`), only where a question sheet is kept
+    /// under `Exports/Vault-Score/`, and on a phone only while it charges and is not hot.
+    #[serde(default = "default_true")]
+    pub vault_score: bool,
 
     /// A weekly inbox item when there is no backup or the newest one is more than two days old.
     /// Looks at the backup folder only; says nothing while a recent backup exists.
@@ -182,12 +192,14 @@ impl Default for DaemonConfig {
             memory_extraction: MemoryExtraction::default(),
             memory_consolidation: false,
             memory_recall: MemoryRecall::default(),
+            vault_lookup: true,
             collection_tip: true,
             identity_note: true,
             link_capture: true,
             tool_failure_digest: true,
             adoption_digest: true,
             scorecard: true,
+            vault_score: true,
             backup_digest: true,
             finance_nudge: true,
             helper_setup_offer: true,

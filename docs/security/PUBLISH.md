@@ -50,6 +50,11 @@ own names, so there they say nothing. When GitHub cannot say which it is, it cou
   (`<name>s-MacBook-...`). Read in the title, description, branch, commit messages, file names and
   lines a commit adds. A line that was already in the file does not count, so a file that is
   public with the word in it can still be edited.
+- **The wording of the owner's tasks**: `~/.config/agent-hq/task-words` (or `$AGENT_HQ_TASK_WORDS`),
+  written by `scripts/task-words.py write` from a live HQ. Five words in a row from the title of a
+  task about another project are refused, in the one repository the file names. Tasks about that
+  repository are listed in `public-tasks` beside it. Limits: titles only, not descriptions; a title
+  under five words or one that was fully reworded passes; CI has no copy of the list.
 - **A real mailbox** as author or committer. The way out is GitHub's no-reply address. An owner who
   does publish theirs says so in their own git configuration, which HQ never reads from the
   repository: `git config --global hq.allowPublicEmail true`.
@@ -140,7 +145,6 @@ approval. An approval lasts 30 days.
 
 There is no model review of the diff: the checks are mechanical, so a harmful change that is
 not a credential and not a protected path is reviewed by the people reviewing the pull request.
-Logged in `TECHDEBT.md`.
 
 ## Merging a green pull request (`harness_session_request_merge`)
 

@@ -334,7 +334,14 @@ fn every_tool_type_in_the_source_is_in_the_catalogue() {
         .unwrap();
     chat.chat.as_mut().unwrap().identity =
         Some(RequestIdentity::from_web_thread(&main, false, false));
-    let services = [mcp_services(dir.path(), &config), chat];
+    // A relay chat, the only place the timed watch tools are built.
+    let relay = chat_services(
+        dir.path(),
+        &config,
+        Some(RequestIdentity::from_telegram(1)),
+        Provenance::OwnerTyped,
+    );
+    let services = [mcp_services(dir.path(), &config), chat, relay];
     for services in &services {
         for tool in build_tools(services) {
             built.insert(base_name(tool.type_label()));

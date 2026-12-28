@@ -2,6 +2,7 @@ import { Suspense, lazy, useMemo } from 'react'
 import { t } from '~/strings'
 import { hasViewer, readHqmd } from '~/lib/hqmd'
 import { extractHtmlDocument } from '~/lib/htmlDashboard'
+import { suiteKindOf, withoutCanvasSource } from '~/lib/suiteApi'
 import { HtmlDashboardView } from '../HtmlDashboardView'
 import { MarkdownViewer } from '../MarkdownViewer'
 
@@ -40,7 +41,9 @@ export function NoteBody({ content, activePath, zoom, hash, onSaved }: Props) {
     )
   }
   if (!suite) {
-    return <MarkdownViewer content={content} activePath={activePath} zoom={zoom} />
+    // A canvas note is read as its boards (NotePages, above); its markup is for the editor.
+    const shown = suiteKindOf(content) === 'canvas' ? withoutCanvasSource(content) : content
+    return <MarkdownViewer content={shown} activePath={activePath} zoom={zoom} />
   }
   return (
     <Suspense fallback={<p className="a-body-sm a-muted">{t('chat_pane_loading')}</p>}>

@@ -3,8 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::edit::names_another;
 use crate::model::{Element, Kind};
-use crate::parse::{normalize, parse};
+use crate::parse::{normalize, parse, tidy};
 use crate::{CanvasError, Edit, apply};
 
 /// One board, mind map or flowchart of a canvas.
@@ -77,6 +78,8 @@ pub struct Replaced {
     pub part: Part,
     /// Ids that another part already used, and what they were renamed to.
     pub renamed: Vec<(String, String)>,
+    /// What the new markup held that has no place on a canvas.
+    pub left_out: Vec<String>,
 }
 
 fn refused(message: impl Into<String>) -> CanvasError {
@@ -99,13 +102,18 @@ pub fn replace_part(source: &str, key: &str, markup: &str) -> Result<Replaced, C
         .ok_or_else(|| CanvasError::NotFound(format!("there is no part `{key}`")))?;
     let old = &canvas.root.children[at];
 
-    let mut fresh = normalize(markup)?;
+    let tidied = tidy(markup)?;
+    let mut fresh = tidied.markup;
     let new = parse(&fresh)?;
+    let whole_parts =
+        "write one board, mind map or flow: the whole element that replaces your part";
     let [board] = new.root.children.as_slice() else {
-        return Err(refused(
-            "write one board, mind map or flow: the whole element that replaces your part",
-        ));
+        return Err(refused(whole_parts));
     };
+    // A loose part is not a board: taking it for one would throw the rest of the board away.
+    if tidied.wrapped {
+        return Err(refused(whole_parts));
+    }
     if board.kind != old.kind {
         return Err(refused(format!(
             "your part is a <{}>; write it as one",
@@ -142,6 +150,7 @@ pub fn replace_part(source: &str, key: &str, markup: &str) -> Result<Replaced, C
         markup: whole,
         part,
         renamed,
+        left_out: tidied.left_out,
     })
 }
 
@@ -165,25 +174,35 @@ fn rename(
     if to.is_empty() {
         return Ok(Vec::new());
     }
-    // Links first, while the names they use are still there.
+    // Links first, while the names they use are still there. A part's `on` has to name a part at
+    // every step, so it is taken off before the ids change and put back after.
     let mut edits: Vec<Edit> = Vec::new();
+    let mut put_back: Vec<Edit> = Vec::new();
     let pinned = pin(fresh)?;
     let canvas = parse(&pinned)?;
     let mut all = Vec::new();
     canvas.root.walk(&mut all);
-    for link in all.iter().filter(|e| e.kind == Kind::Link) {
-        let attrs: Vec<(String, Option<String>)> = ["from", "to"]
+    for link in &all {
+        let attrs: Vec<(String, Option<String>)> = names_another(link.kind)
             .iter()
             .filter_map(|end| {
                 let new = to.get(link.attr(end)?)?;
                 Some((end.to_string(), Some(new.clone())))
             })
             .collect();
-        if !attrs.is_empty() {
+        if attrs.is_empty() {
+            continue;
+        }
+        let mut id = link.id.clone();
+        if link.kind == Kind::Part {
             edits.push(Edit::Set {
-                id: link.id.clone(),
-                attrs,
+                id: id.clone(),
+                attrs: attrs.iter().map(|(name, _)| (name.clone(), None)).collect(),
             });
+            id = to.get(&id).cloned().unwrap_or(id);
+            put_back.push(Edit::Set { id, attrs });
+        } else {
+            edits.push(Edit::Set { id, attrs });
         }
     }
     let mut renamed: Vec<(String, String)> = to.into_iter().collect();
@@ -192,6 +211,7 @@ fn rename(
         id: old.clone(),
         attrs: vec![("id".to_string(), Some(new.clone()))],
     }));
+    edits.extend(put_back);
     *fresh = apply(&pinned, &edits)?;
     Ok(renamed)
 }

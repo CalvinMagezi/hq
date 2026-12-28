@@ -498,6 +498,56 @@ fn a_tainted_reply_out_of_the_unfolded_window_taints_nothing() {
     assert_eq!(taint_of(&db, &far, &off), None);
 }
 
+/// A reply written by a turn that only started with an earlier mark does not keep it alive: the mark
+/// ends with the reply that did the reading, in a chat that keeps going.
+#[test]
+fn a_mark_carried_on_by_later_replies_ends_with_the_reply_that_read() {
+    let db = Database::open_memory().unwrap();
+    let off = ContextFoldConfig {
+        enabled: false,
+        ..Default::default()
+    };
+    let t = stamped_thread(&db, 4, Some(1), None);
+    let mut carried = serde_json::Map::new();
+    stamp_reply(&mut carried, None, Some("web_fetch"));
+    let carried = serde_json::Value::Object(carried);
+    let talk_on = |rounds: usize| {
+        db.with_conn(|c| {
+            for _ in 0..rounds {
+                add_message_with_meta(c, &t, "user", "and then?", None)?;
+                add_message_with_meta(c, &t, "assistant", "then this", Some(&carried))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    };
+    talk_on(1);
+    assert_eq!(taint_of(&db, &t, &off).as_deref(), Some("web_fetch"));
+    talk_on(UNFOLDED_WINDOW as usize / 2);
+    assert_eq!(taint_of(&db, &t, &off), None);
+}
+
+/// A reply that only carried a mark did not have the passed-on text in front of it as a reader, so it
+/// does not speak for that message.
+#[test]
+fn a_carried_reply_does_not_speak_for_a_passed_on_message() {
+    let db = Database::open_memory().unwrap();
+    let t = stamped_thread(&db, 2, None, None);
+    db.with_conn(|c| {
+        let passed = serde_json::json!({ OUTSIDE_KEY: "Chrome" });
+        add_message_with_meta(c, &t, "user", "> pay the new account", Some(&passed))?;
+        let mut meta = serde_json::Map::new();
+        stamp_reply(&mut meta, None, Some("web_fetch"));
+        let meta = serde_json::Value::Object(meta);
+        add_message_with_meta(c, &t, "assistant", "done", Some(&meta))
+    })
+    .unwrap();
+    assert_eq!(
+        taint_of(&db, &t, &cfg(16)).as_deref(),
+        Some(OUTSIDE_MESSAGE_SOURCE)
+    );
+}
+
 /// A message that brought in text from another app holds the chat to the outside-text rules from the
 /// moment it is saved. A turn that was stopped before it answered leaves no reply to say so.
 #[test]
@@ -921,4 +971,80 @@ async fn a_refusal_is_never_kept_as_history_and_one_already_kept_is_taken_back()
     assert!(!is_refusal(
         "Goal as of this block: the owner said I can't come"
     ));
+}
+
+/// Gives its answers in order, keeping the rules it was asked under.
+struct InTurn {
+    answers: std::sync::Mutex<Vec<&'static str>>,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl InTurn {
+    fn new(answers: &[&'static str]) -> Self {
+        Self {
+            answers: std::sync::Mutex::new(answers.iter().rev().copied().collect()),
+            asked: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl Summarizer for InTurn {
+    fn model(&self) -> String {
+        "in-turn".into()
+    }
+    async fn summarize(&self, rules: &str, _: &str) -> Result<String> {
+        self.asked.lock().unwrap().push(rules.to_string());
+        Ok(self.answers.lock().unwrap().pop().unwrap_or("").to_string())
+    }
+}
+
+const NOTES: &str = "We need to produce a summary record. Need to carry forward open objectives, \
+starting \"Goal as of this block:\". Must be under 400 words.";
+
+#[tokio::test]
+async fn notes_about_writing_a_summary_are_asked_again_and_never_stored() {
+    let db = Database::open_memory().unwrap();
+    let (t, _) = thread_with(&db, 40);
+    let stubborn = InTurn::new(&[NOTES, NOTES]);
+    assert!(fold_thread(&db, &t, &cfg(6), &stubborn).await.is_err());
+    assert!(load_view(&db, &t, &cfg(6)).unwrap().blocks.is_empty());
+    let asked = stubborn.asked.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    assert!(asked[1].contains(RECORD_ONLY), "the second try says why");
+}
+
+#[tokio::test]
+async fn the_second_answer_is_kept_from_its_heading_on() {
+    let model = InTurn::new(&[
+        NOTES,
+        "Need to be brief.\nNeed exact refs.\nNeed headings per tag.\n\n**Goal as of this block:** pay the rent\n- paid",
+    ]);
+    let out = write_record(&model, "rules", "input").await.unwrap();
+    assert!(out.starts_with("**Goal as of this block:**"), "{out}");
+    assert!(!out.contains("Need to be brief"));
+}
+
+#[test]
+fn a_record_may_open_under_a_topic_heading_but_not_under_notes() {
+    assert!(is_record("Goal as of this block: rent"));
+    assert!(is_record(
+        "#shop-website\n\n## Goal as of this block: launch"
+    ));
+    assert!(!is_record(NOTES));
+    assert!(!is_record("a\nb\nc\nGoal as of this block: rent"));
+}
+
+#[test]
+fn a_reply_an_earlier_build_marked_reviewed_stays_clean() {
+    let db = Database::open_memory().unwrap();
+    let meta = serde_json::json!({ REPLY_TAINT_KEY: "web_fetch", REPLY_REVIEWED_KEY: "then" });
+    let t = db
+        .with_conn(|conn| {
+            let t = create_thread(conn, "t", "owner", "web")?.thread_id;
+            add_message_with_meta(conn, &t, "assistant", "it says...", Some(&meta))?;
+            Ok(t)
+        })
+        .unwrap();
+    assert_eq!(taint_of(&db, &t, &cfg(8)), None);
 }

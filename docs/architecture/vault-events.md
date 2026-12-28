@@ -151,10 +151,10 @@ daemon:
   `hybrid` and `semantic` searches match notes by meaning; with `remote`, queries are not
   embedded and those modes are keyword searches. On a phone, `local` embeds even with
   `mobile.data_saver` on, since it uses no data after the model download.
-- With `local`, the inbox triage (recent untagged notes in `Notebooks/`) asks no model: a note
-  takes the tags that at least two of its closest tagged notes share (similarity 0.4 or more,
-  three tags at most), or stays untagged. It also runs under the data saver. With `remote` it
-  is an LLM classification and needs `openrouter_api_key`.
+- With `local`, the inbox triage (recent untagged notes in `Notebooks/`) guesses the tags that
+  at least two of a note's closest tagged notes share (similarity 0.4 or more, three tags at
+  most). A guess is kept in `vault.db` (`note_tag_guesses`), never written into the note, and no
+  model is asked. It also runs under the data saver. With `remote` there is no triage.
 - The provider is fixed while `hq` runs: a config reload that changes it is refused, and a
   restart applies it.
 - `daemon.memory_extraction: local` (the default; `llm` opts in to one model call per turn) turns
@@ -172,6 +172,23 @@ Each vector is stored with its model's label (`model2vec/potion-base-8M@<revisio
 and search compares a query only with vectors from the same model. Switching providers marks
 every note for re-embedding; until that finishes, notes not yet re-embedded are found by
 keyword only.
+
+## The change list
+
+`note_changes` is the list a returning agent reads: a running number, the note, what happened
+(`written`, `moved`, `removed`), who, when, the writer's `reason`, and the area (the folder under
+`Notebooks`, or the project). The write recorder and the reconcile scan both add to it; the same
+version seen by both is one row, and the row takes the author once one is known. A change nobody
+made through HQ has no author.
+
+`vault_changes(reader, seen, since, area, limit)` reads it oldest first in pages, grouped by area
+and newest first inside a page. Passing a reply's `cursor` back as `seen` moves the reader's place,
+which is kept per reader and area, so a reader that stops half way reads the page again. The
+reader's own writes and HQ's own folders are counted, not listed, and an outside agent is told how
+many private notes were held back. Own means written under the `reader` name, or by the calling
+agent where its name is its alone. A connector's name is shared by everything signed in through it,
+so it leaves nothing out. A new reader starts seven days back, and a reply read from the very first
+change says when the list starts.
 
 ## Provenance: who wrote which version
 

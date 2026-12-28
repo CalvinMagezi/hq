@@ -481,6 +481,9 @@ mod checkpoints;
 mod crud;
 mod due;
 mod field_changes;
+mod free;
+#[cfg(test)]
+mod free_tests;
 mod handover;
 mod hold;
 #[cfg(test)]
@@ -496,6 +499,7 @@ mod merge;
 #[cfg(test)]
 mod merge_tests;
 mod messages;
+mod names;
 mod now;
 mod org;
 mod origin;
@@ -504,6 +508,9 @@ mod overview;
 mod overview_tests;
 mod pickup;
 mod queue;
+mod quiet;
+#[cfg(test)]
+mod quiet_tests;
 mod refs;
 mod related;
 mod reverify;
@@ -511,6 +518,9 @@ mod rework;
 mod rollout;
 #[cfg(test)]
 mod rollout_tests;
+mod rollup;
+#[cfg(test)]
+mod rollup_tests;
 mod rows;
 mod search;
 #[cfg(test)]
@@ -530,6 +540,7 @@ mod tidy;
 #[cfg(test)]
 mod tidy_tests;
 mod time;
+mod unblock;
 mod verification;
 #[cfg(test)]
 mod verification_tests;
@@ -547,6 +558,7 @@ pub use checkpoints::*;
 pub use crud::*;
 pub use due::*;
 pub use field_changes::{FieldChange, Marks, diff as field_diff, diff_marks, marks};
+pub use free::*;
 pub use handover::*;
 pub use hold::*;
 pub use inbox::*;
@@ -554,17 +566,21 @@ pub use leases::*;
 pub use links::*;
 pub use merge::*;
 pub use messages::*;
+pub use names::*;
 pub use now::*;
 pub use org::*;
 pub use origin::{is_origin_tainted, mark_origin_tainted, names_origin_tainted};
 pub use overview::{INITIATIVE_AGE_COLUMNS, initiative_ages, overview};
 pub use pickup::*;
 pub use queue::*;
+pub use quiet::*;
 pub use refs::*;
 pub use related::*;
 pub use reverify::*;
 pub use rework::*;
 pub use rollout::*;
+pub(crate) use rollup::quiet_review_sql;
+pub use rollup::*;
 use rows::*;
 pub use rows::{list_task_events, validate_date};
 pub use search::*;
@@ -575,6 +591,7 @@ pub use stale_pass::*;
 pub use sweeps::*;
 pub use tidy::*;
 pub use time::*;
+pub use unblock::*;
 pub use verification::*;
 pub use veto::*;
 pub use waits::*;

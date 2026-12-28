@@ -83,6 +83,12 @@ pub struct BridgeServicesConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub apps_peers: Vec<String>,
 
+    /// Paired devices that may switch this phone's hotspot on or off and ask how it stands, as the
+    /// service `hotspot` (`docs/POWER_CUTS.md`). A list of its own, because this one changes
+    /// something on the phone. Machine ids, as `hq bridge peers` lists them. Empty: nobody.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hotspot_peers: Vec<String>,
+
     /// Lend this machine's model server to its hubs: the bridge offers it as the `llm` service,
     /// which only a peer pairing set up as this machine's hub (or the peer of a configured
     /// forward to a hub's `web`) may open. Unset: nothing is shared.
@@ -384,6 +390,27 @@ impl BridgeServicesConfig {
             let id = machine_id(p).ok_or_else(|| {
                 format!(
                     "bridge.apps_peers: {p:?} is not a machine id (64 hex digits, `hq bridge peers`)"
+                )
+            })?;
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The devices that may switch this phone's hotspot, checked like [`Self::followers`].
+    pub fn hotspot_peers(&self) -> Result<Vec<String>, String> {
+        if self.hotspot_peers.len() > MAX_FOLLOWERS {
+            return Err(format!(
+                "bridge.hotspot_peers: at most {MAX_FOLLOWERS} devices may switch its hotspot"
+            ));
+        }
+        let mut out: Vec<String> = Vec::new();
+        for p in &self.hotspot_peers {
+            let id = machine_id(p).ok_or_else(|| {
+                format!(
+                    "bridge.hotspot_peers: {p:?} is not a machine id (64 hex digits, `hq bridge peers`)"
                 )
             })?;
             if !out.contains(&id) {

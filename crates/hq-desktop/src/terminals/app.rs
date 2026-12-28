@@ -10,6 +10,7 @@ use super::handover::{self, Gate, Moved};
 use super::layout::{Dir, Layout, LayoutError, Side};
 use super::notice_prefs::{self, Prefs};
 use super::notices::{Notices, Round};
+use super::opened;
 use super::own_host::{self, Ensured, OwnHostError};
 use super::presence_out::PresenceOut;
 use super::session::{SessionError, Sessions, ShellSpec, Sink};
@@ -361,6 +362,7 @@ impl App {
     /// A full look: asks the host and the process list what each pane runs. Takes a moment (the
     /// process list is the slow part), so the window asks for it on a timer, not on every click.
     pub fn view(&self) -> View {
+        self.adopt_opened();
         let (reachable, agents) = self.panes();
         *self.seen.lock().unwrap() = (reachable, agents.clone());
         self.write_presence(reachable, &agents);
@@ -368,6 +370,38 @@ impl App {
         self.refresh_branches();
         *self.seen_at.lock().unwrap() = Instant::now();
         self.compose(reachable, agents)
+    }
+
+    /// Gives a tab to each shell opened for an agent from elsewhere (`opened`). A note stays while
+    /// the host does not answer or the window is full, and goes once its shell is shown or gone.
+    fn adopt_opened(&self) {
+        let notes = opened::notes(&self.desktop_dir);
+        if notes.is_empty() {
+            return;
+        }
+        let status = self.sessions.status();
+        if !status.reachable {
+            return;
+        }
+        let mut layout = self.layout.lock().unwrap();
+        for note in notes {
+            let runs = status
+                .agents
+                .iter()
+                .any(|a| a.name == note.pane && a.need != crate::agents::Need::Exited);
+            if runs {
+                let mut next = layout.clone();
+                if next
+                    .adopt(&note.pane, note.folder, "Opened by an agent")
+                    .is_err()
+                    || store::save(&self.layout_path, &next).is_err()
+                {
+                    continue;
+                }
+                *layout = next;
+            }
+            let _ = std::fs::remove_file(&note.file);
+        }
     }
 
     /// What to tell the person about their agents now. Uses the window's own last look when it is
@@ -754,7 +788,13 @@ fn apply(layout: &mut Layout, action: Action, home: &Path) -> Result<Vec<String>
     Ok(match action {
         Action::NewSpace { folder } => {
             let folder = resolve_folder(&folder, home)?;
-            layout.new_space(folder, None, None)?;
+            // A folder that already is a floor is shown, not opened a second time: two floors of
+            // one folder read the same everywhere. More terminals in it are tabs and splits.
+            let open = layout.spaces.iter().find(|s| s.folder == folder);
+            match open.map(|s| s.id.clone()) {
+                Some(space) => layout.show_space(&space)?,
+                None => drop(layout.new_space(folder, None, None)?),
+            }
             vec![]
         }
         Action::NewTab {
@@ -1012,6 +1052,23 @@ mod tests {
         let closed = apply(&mut layout, Action::CloseTab { tab }, home.path()).unwrap();
         assert_eq!(closed, [pane]);
         assert_eq!(layout.spaces[0].tabs.len(), 1);
+    }
+
+    #[test]
+    fn a_folder_that_is_already_a_floor_is_shown_instead() {
+        let home = tempfile::tempdir().unwrap();
+        let (work, other) = (folder(home.path(), "work"), folder(home.path(), "other"));
+        let mut layout = Layout::default();
+        let open = |layout: &mut Layout, typed: String| {
+            apply(layout, Action::NewSpace { folder: typed }, home.path()).unwrap();
+        };
+        open(&mut layout, work.display().to_string());
+        open(&mut layout, other.display().to_string());
+        let first = layout.spaces[0].id.clone();
+        // Typed another way, it is still the same folder.
+        open(&mut layout, "~/work/".to_string());
+        assert_eq!(layout.spaces.len(), 2);
+        assert_eq!(layout.active.as_deref(), Some(first.as_str()));
     }
 
     #[test]

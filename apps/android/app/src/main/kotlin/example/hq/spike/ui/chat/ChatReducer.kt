@@ -81,7 +81,7 @@ object ChatReducer {
             }
         }
         e.reply?.let { r ->
-            if (messages.none { it.id == r.id }) messages = messages + UiMessage.saved(r.id, Speaker.Reply, r.content, r.tools, r.createdAt, replyFiles = r.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(r.replyTo, r.starredAt != null, r.offRecord), quickReplies = r.quickReplies, quickKind = r.quickKind, taint = r.taint, stream = r.stream ?: e.mark)
+            if (messages.none { it.id == r.id }) messages = messages + UiMessage.saved(r.id, Speaker.Reply, r.content, r.tools, r.createdAt, replyFiles = r.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(r.replyTo, r.starredAt != null, r.offRecord), quickReplies = r.quickReplies, quickKind = r.quickKind, stream = r.stream ?: e.mark)
         }
         return state.copy(messages = messages)
     }

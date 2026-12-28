@@ -9,6 +9,8 @@
 //!
 //! Who wrote a note is not stored here (see `sql/182_note_index.sql`).
 
+mod answers;
+pub mod guesses;
 pub mod links;
 pub mod meta;
 pub mod moves;
@@ -94,6 +96,7 @@ pub fn ensure(conn: &Connection, rel: &str, raw: &str, mtime: i64, hash: &str) -
 /// Remove a note's row. Returns how many rows went.
 pub fn remove(conn: &Connection, rel: &str) -> Result<usize> {
     links::remove(conn, rel)?;
+    guesses::remove(conn, rel)?;
     Ok(conn.execute("DELETE FROM note_index WHERE path = ?1", [rel])?)
 }
 
@@ -172,6 +175,17 @@ fn marks(n: usize) -> String {
 /// The newest listed notes.
 pub fn recent(conn: &Connection, limit: usize) -> Result<Vec<Value>> {
     rows(conn, "1 = 1", Vec::new(), limit)
+}
+
+/// The path of every note with `pinned: true`, or `None` until a full pass has finished, so a
+/// caller knows to look at the files instead.
+pub fn pinned_paths(conn: &Connection) -> Result<Option<Vec<String>>> {
+    if !is_complete(conn) {
+        return Ok(None);
+    }
+    let mut stmt = conn.prepare("SELECT path FROM note_index WHERE pinned = 1")?;
+    let paths = stmt.query_map([], |r| r.get(0))?;
+    Ok(Some(paths.collect::<rusqlite::Result<_>>()?))
 }
 
 /// The newest notes with `pinned: true`.

@@ -15,6 +15,7 @@ pub mod cache;
 mod cache_tests;
 pub mod drift;
 pub mod escalate;
+pub mod fmt_fix;
 pub mod live;
 pub mod logs;
 pub mod machine;
@@ -24,6 +25,7 @@ mod mirror;
 mod mirror_tests;
 pub mod phase;
 pub mod progress;
+mod report;
 #[cfg(test)]
 mod resume_tests;
 pub mod scope;
@@ -608,8 +610,11 @@ pub fn view(db: &Arc<Database>, id: &str) -> Option<Value> {
     let phase_terminal = Phase::parse(&row.phase)
         .map(|p| p.is_terminal())
         .unwrap_or(false);
+    let history = report::History::read(db, id);
     Some(json!({
         "phase": row.phase,
+        "checks": history.checks,
+        "repairs": history.repairs,
         "repo": row.repo,
         "branch": row.branch,
         "base": row.base_ref,

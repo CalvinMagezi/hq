@@ -113,6 +113,15 @@ pub fn add_job(conn: &Connection, id: &str, line: i64, message_id: &str) -> Resu
     Ok(())
 }
 
+/// Takes the work of `line` off the talk: the owner had it stopped.
+pub fn drop_job(conn: &Connection, id: &str, line: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM talk_jobs WHERE talk_id = ?1 AND line = ?2",
+        params![id, line],
+    )?;
+    Ok(())
+}
+
 pub fn jobs(conn: &Connection, id: &str) -> Result<Vec<Job>> {
     let mut stmt = conn.prepare(
         "SELECT j.line, j.message_id, l.text, j.told FROM talk_jobs j

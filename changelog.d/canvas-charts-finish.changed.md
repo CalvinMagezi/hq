@@ -1,0 +1,1 @@
+**Canvas charts, tables and sequences are finished better.** A chart's unit sits with its title or inside the donut, warm bars are amber and no longer brown, a chart in a card fills the card, figures in a table never break across lines, and a sequence diagram numbers its steps in each actor's colour.

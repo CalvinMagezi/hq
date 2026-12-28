@@ -256,6 +256,26 @@ pub fn current(conn: &Connection, path: &str, content_hash: &str) -> Result<Opti
     Ok(by_version(conn, path, content_hash)?.filter(|p| !p.redacted))
 }
 
+/// Whether this version already has a writer on record, or had it wiped on request.
+pub fn settled(conn: &Connection, path: &str, content_hash: &str) -> Result<bool> {
+    Ok(by_version(conn, path, content_hash)?.is_some_and(|p| p.redacted || !p.is_unattributed()))
+}
+
+/// Take back a writer put on the record after the fact. `keep_row` leaves the version on record
+/// with no writer, as it was; otherwise the row goes.
+pub fn unrecord(conn: &Connection, path: &str, content_hash: &str, keep_row: bool) -> Result<()> {
+    let sql = if keep_row {
+        "UPDATE note_provenance SET actor_id = 'unknown', source_kind = 'unknown',
+                session_id = NULL, task_id = NULL, recorded_late = 0
+          WHERE path = ?1 AND content_hash = ?2 AND redacted = 0"
+    } else {
+        "DELETE FROM note_provenance WHERE path = ?1 AND content_hash = ?2 AND redacted = 0"
+    };
+    conn.execute(sql, params![path, content_hash])?;
+    crate::tasks::changed_outside_tx(conn);
+    Ok(())
+}
+
 /// Folders only HQ's own background work writes (the memory consolidator's insight notes),
 /// from text it read and summarised. A pin there is never the owner's unless they accepted it.
 const MACHINE_WRITTEN_DIRS: &[&str] = &["Notebooks/Memories/"];
@@ -277,7 +297,19 @@ pub fn pin_suggested_by(conn: &Connection, path: &str, raw: &str) -> Result<Opti
     let hash = crate::search::content_hash(raw);
     let machine = machine_written(path);
     let Some(p) = current(conn, path, &hash)? else {
-        return Ok(machine.then(|| UNRECORDED_MACHINE_WRITER.to_string()));
+        if machine {
+            return Ok(Some(UNRECORDED_MACHINE_WRITER.to_string()));
+        }
+        // Bytes nobody recorded, on top of an agent's version the owner never accepted: whatever
+        // changed them, the pin is no more the owner's than it was before.
+        return Ok(history(conn, path, 1)?
+            .into_iter()
+            .next()
+            .filter(|p| {
+                matches!(p.source_kind, SourceKind::Agent | SourceKind::Generated)
+                    && p.review_state != ReviewState::Accepted
+            })
+            .map(|p| p.actor_id));
     };
     let from_agent = matches!(p.source_kind, SourceKind::Agent | SourceKind::Generated)
         || (machine && matches!(p.source_kind, SourceKind::System | SourceKind::Unknown));
@@ -658,6 +690,24 @@ mod tests {
             pin_suggested_by(&conn, "n.md", edited).unwrap().as_deref(),
             Some("hs-2"),
             "another agent's review does not vouch for a pin"
+        );
+    }
+
+    #[test]
+    fn changing_the_bytes_of_an_agents_note_does_not_make_its_pin_trusted() {
+        let conn = db();
+        let written = "---\npinned: true\n---\nx";
+        record(
+            &conn,
+            "n.md",
+            &crate::search::content_hash(written),
+            &agent("hs-1", "hs-1", None),
+        )
+        .unwrap();
+        let touched = "---\npinned: true\ntags: [a]\n---\nx";
+        assert_eq!(
+            pin_suggested_by(&conn, "n.md", touched).unwrap().as_deref(),
+            Some("hs-1")
         );
     }
 

@@ -44,6 +44,11 @@ pub trait Desk: Send + Sync {
     async fn look(&self, words: &str) -> Result<String>;
     /// Gives HQ the work asked for in line `line`, in the person's own words as saved.
     async fn hand(&self, line: u64) -> Result<Job>;
+    /// Stops work handed over earlier in this talk.
+    async fn stop(&self, job: &str) -> Result<Stopped>;
+    /// Gives the work `job` the correction said in line `line`, in the person's own words as
+    /// saved. When that work is already over, the line is handed over as work of its own.
+    async fn change(&self, job: &str, line: u64) -> Result<Job>;
     /// Waits for something to tell about handed work.
     async fn news(&self) -> Result<Vec<News>>;
     /// Closes the record and leaves the card in the chat.
@@ -74,6 +79,19 @@ pub struct Job {
     pub id: String,
     /// The person's words, shortened.
     pub words: String,
+}
+
+/// What came of taking work back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stopped {
+    Stopped,
+    /// Stopped, and a request of it is still in HQ waiting for an answer.
+    CardLeft,
+    /// It had already ended.
+    Over,
+    /// Helpers are at work on it, which a talk cannot stop.
+    Helpers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +177,10 @@ pub enum Shown {
         job: String,
         came: Came,
     },
+    /// The person had this work stopped.
+    Dropped {
+        job: String,
+    },
     Muted {
         on: bool,
     },
@@ -228,6 +250,7 @@ const NEWS_AGAIN: Duration = Duration::from_secs(5);
 
 const LET_ME_LOOK: &str = "Let me look.";
 const ON_IT: &str = "I'm on it. I'll tell you when it's ready.";
+const PASSING_ON: &str = "Okay, I'll pass that on.";
 const NO_ANSWER: &str = "I didn't manage an answer. Say it again, or type it.";
 const NOT_FOUND: &str = "I can't reach HQ to look that up right now.";
 const NOT_HANDED: &str = "I couldn't pass that on. Please ask again in the chat.";
@@ -236,15 +259,47 @@ const OFF_RECORD: &str =
 const NEEDS_TAP: &str = "One of the things you asked for needs your tap. It's in HQ.";
 const NOT_BY_VOICE: &str = "A spoken yes doesn't count for that. It needs your tap in HQ.";
 const GOODBYE: &str = "Talk soon.";
+const OKAY: &str = "Okay.";
+const NEVER_MIND: &str = "Okay, never mind that.";
+const NOTHING_TO_STOP: &str = "I'm not on anything of yours that I can stop.";
+const STOPPED: &str = "Stopped.";
+const CARD_LEFT: &str = "Stopped. It still has a request waiting in HQ, so don't approve that one.";
+const ALREADY_OVER: &str = "That one had already finished, so there was nothing to stop.";
+const HELPERS: &str =
+    "Helpers are working on that one and I can't stop them from here. Stop them in HQ.";
+const NOT_STOPPED: &str = "I couldn't stop it. Use Stop in HQ.";
+/// Words of a job said back, so the person knows which one was stopped.
+const NAMED_BY: usize = 8;
 
 /// What comes back from the tasks at work.
 enum Back {
-    Part { reply: u64, text: String },
-    Looking { reply: u64, words: String },
-    Found { words: String, what: String },
-    Hand { reply: u64 },
-    Over { reply: u64, slip: Option<Slip> },
-    Handed { job: Result<Job> },
+    Part {
+        reply: u64,
+        text: String,
+    },
+    Looking {
+        reply: u64,
+        words: String,
+    },
+    Found {
+        words: String,
+        what: String,
+    },
+    Hand {
+        reply: u64,
+    },
+    Change {
+        reply: u64,
+    },
+    /// Nothing when there was nothing to stop.
+    Stopped(Result<Option<(String, Stopped)>>),
+    Over {
+        reply: u64,
+        slip: Option<Slip>,
+    },
+    Handed {
+        job: Result<Job>,
+    },
     News(Vec<News>),
     NotKept,
 }
@@ -253,6 +308,26 @@ enum Back {
 enum Errand {
     Keep(Vec<Line>),
     Hand(u64),
+    /// Correct the work last handed over with what line `.0` says.
+    Change(u64),
+    /// Stop the work last handed over.
+    Stop,
+}
+
+/// What is asked of HQ once the person has heard the answer to it.
+#[derive(Debug, Clone, Copy)]
+enum Do {
+    Hand,
+    Change,
+    Stop,
+}
+
+/// Something HQ brings up by itself.
+#[derive(Debug, Clone)]
+enum Tell {
+    News(News),
+    /// A line that is said as it stands.
+    Line(String),
 }
 
 /// The answer being made or heard.
@@ -263,11 +338,11 @@ struct Answer {
     written: String,
     heard: bool,
     over: bool,
-    /// Work to hand over once the answer is heard.
-    hand: bool,
+    /// What to ask of HQ once the answer is heard.
+    then: Option<Do>,
     /// The person's line, once it is saved.
     line: Option<u64>,
-    news: Option<News>,
+    news: Option<Tell>,
     /// The person is speaking, so it is only shown.
     silent: bool,
     task: Option<JoinHandle<()>>,
@@ -297,7 +372,7 @@ struct Talk {
     lines: u64,
     found: VecDeque<(String, String)>,
     jobs: Vec<Job>,
-    news: VecDeque<News>,
+    news: VecDeque<Tell>,
     answer: Option<Answer>,
     own: u64,
     off_record: bool,
@@ -383,14 +458,17 @@ async fn clerk(
     back: UnboundedSender<Back>,
 ) -> Vec<Line> {
     let mut unsaved: Vec<Line> = Vec::new();
+    // The work a correction or "scratch that" is about.
+    let mut last: Option<String> = None;
     while let Some(errand) = todo.recv().await {
-        let hand = match errand {
-            Errand::Keep(lines) => {
-                unsaved.extend(lines);
-                None
-            }
-            Errand::Hand(line) => Some(line),
-        };
+        let (mut hand, mut change) = (None, false);
+        let stop = matches!(errand, Errand::Stop);
+        match errand {
+            Errand::Keep(lines) => unsaved.extend(lines),
+            Errand::Hand(line) => hand = Some(line),
+            Errand::Change(line) => (hand, change) = (Some(line), true),
+            Errand::Stop => {}
+        }
         if !unsaved.is_empty() {
             match timeout(SAVE_WITHIN, desk.keep(unsaved.clone())).await {
                 Ok(Ok(())) => unsaved.clear(),
@@ -400,17 +478,47 @@ async fn clerk(
             }
         }
         if let Some(line) = hand {
+            let under_way = last.clone().filter(|_| change);
+            let asked = async {
+                match under_way.as_deref() {
+                    Some(job) => desk.change(job, line).await,
+                    None => desk.hand(line).await,
+                }
+            };
             let job = if unsaved.is_empty() {
-                timeout(HAND_WITHIN, desk.hand(line))
-                    .await
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("HQ took too long")))
+                within(asked).await
             } else {
                 Err(anyhow::anyhow!("the words were not saved"))
             };
+            match &job {
+                Ok(job) => last = Some(job.id.clone()),
+                // What was to be handed over is not at work, so it is not what comes next.
+                Err(_) if !change => last = None,
+                Err(_) => {}
+            }
             let _ = back.send(Back::Handed { job });
+        }
+        if stop {
+            let stopped = match &last {
+                Some(job) => within(desk.stop(job))
+                    .await
+                    .map(|how| Some((job.clone(), how))),
+                None => Ok(None),
+            };
+            // Stopped work is not what a later correction or "scratch that" is about.
+            if let Ok(Some((_, Stopped::Stopped | Stopped::CardLeft))) = &stopped {
+                last = None;
+            }
+            let _ = back.send(Back::Stopped(stopped));
         }
     }
     unsaved
+}
+
+async fn within<T>(asked: impl Future<Output = Result<T>>) -> Result<T> {
+    timeout(HAND_WITHIN, asked)
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("HQ took too long")))
 }
 
 async fn listen(desk: Arc<dyn Desk>, back: UnboundedSender<Back>) {
@@ -605,6 +713,11 @@ impl Talk {
 
     /// The person has said something. True when the talk is over at once.
     fn asked(&mut self, reply: u64, text: String) -> bool {
+        // Said before any answer to the words before it was heard, so those are not yet acted on.
+        let unheard = self
+            .answer
+            .as_ref()
+            .is_some_and(|a| !a.heard && a.asked.is_some());
         self.let_go();
         match order(&text) {
             Some(Order::Quiet) => {
@@ -618,6 +731,19 @@ impl Talk {
             Some(Order::Approve) => {
                 self.begin(reply, Some(text), None);
                 self.say(reply, NOT_BY_VOICE);
+                self.over(reply);
+                return false;
+            }
+            Some(Order::Scratch) => {
+                self.begin(reply, Some(text), None);
+                if unheard {
+                    self.say(reply, NEVER_MIND);
+                } else {
+                    if let Some(answer) = &mut self.answer {
+                        answer.then = Some(Do::Stop);
+                    }
+                    self.say(reply, OKAY);
+                }
                 self.over(reply);
                 return false;
             }
@@ -637,14 +763,14 @@ impl Talk {
         false
     }
 
-    fn begin(&mut self, reply: u64, asked: Option<String>, news: Option<News>) {
+    fn begin(&mut self, reply: u64, asked: Option<String>, news: Option<Tell>) {
         self.answer = Some(Answer {
             reply,
             asked,
             written: String::new(),
             heard: false,
             over: false,
-            hand: false,
+            then: None,
             line: None,
             news,
             silent: false,
@@ -686,9 +812,9 @@ impl Talk {
             return;
         };
         answer.heard = true;
-        let (asked, hand, written) = (
+        let (asked, then, written) = (
             answer.asked.clone(),
-            std::mem::take(&mut answer.hand),
+            answer.then.take(),
             answer.written.clone(),
         );
         self.state(State::Speaking);
@@ -700,8 +826,8 @@ impl Talk {
             answer.line = line;
         }
         self.shown(Shown::Saying { text: written });
-        if hand {
-            self.hand(reply);
+        if let Some(then) = then {
+            self.ask_hq(reply, then);
         }
     }
 
@@ -730,17 +856,57 @@ impl Talk {
         }
     }
 
-    fn hand(&mut self, reply: u64) {
+    /// Asks `then` of HQ, now or as soon as the answer is heard.
+    fn ask_hq(&mut self, reply: u64, then: Do) {
         let Some(answer) = self.answer.as_mut().filter(|a| a.reply == reply) else {
             return;
         };
         if !answer.heard {
-            answer.hand = true;
+            answer.then = Some(then);
             return;
         }
-        if let (Some(line), false) = (answer.line, self.off_record) {
-            let _ = self.errands.send(Errand::Hand(line));
-        }
+        // Stopping sends none of their words, so it also works off the record.
+        let errand = match (then, answer.line.filter(|_| !self.off_record)) {
+            (Do::Stop, _) => Errand::Stop,
+            (Do::Hand, Some(line)) => Errand::Hand(line),
+            (Do::Change, Some(line)) => Errand::Change(line),
+            (Do::Hand | Do::Change, None) => return,
+        };
+        let _ = self.errands.send(errand);
+    }
+
+    /// What the person is told about work they had stopped.
+    fn stopped(&mut self, stopped: Result<Option<(String, Stopped)>>) {
+        let line = match stopped {
+            Ok(None) => NOTHING_TO_STOP.to_string(),
+            Ok(Some((id, how))) => match how {
+                Stopped::Over => ALREADY_OVER.to_string(),
+                Stopped::Helpers => HELPERS.to_string(),
+                Stopped::Stopped | Stopped::CardLeft => {
+                    let named = self.jobs.iter().find(|j| j.id == id).map(|j| {
+                        let words: Vec<&str> = j.words.split_whitespace().take(NAMED_BY).collect();
+                        words
+                            .join(" ")
+                            .trim_end_matches(['.', ',', '?', '!'])
+                            .to_string()
+                    });
+                    self.jobs.retain(|j| j.id != id);
+                    self.news
+                        .retain(|t| !matches!(t, Tell::News(n) if n.job == id));
+                    self.shown(Shown::Dropped { job: id });
+                    match (how, named) {
+                        (Stopped::CardLeft, _) => CARD_LEFT.to_string(),
+                        (_, Some(words)) => format!("Stopped: {words}."),
+                        (_, None) => STOPPED.to_string(),
+                    }
+                }
+            },
+            Err(e) => {
+                tracing::warn!(error = %e, "work was not stopped");
+                NOT_STOPPED.to_string()
+            }
+        };
+        self.news.push_back(Tell::Line(line));
     }
 
     fn take(&mut self, back: Back) {
@@ -759,7 +925,12 @@ impl Talk {
                     self.found.pop_front();
                 }
             }
-            Back::Hand { reply } => {
+            back @ (Back::Hand { reply } | Back::Change { reply }) => {
+                let then = if matches!(back, Back::Change { .. }) {
+                    Do::Change
+                } else {
+                    Do::Hand
+                };
                 if self.off_record && self.is_answering(reply) {
                     self.say(reply, OFF_RECORD);
                     if let Some(answer) = &mut self.answer
@@ -769,9 +940,10 @@ impl Talk {
                     }
                     self.over(reply);
                 } else {
-                    self.hand(reply);
+                    self.ask_hq(reply, then);
                 }
             }
+            Back::Stopped(stopped) => self.stopped(stopped),
             Back::Over { reply, slip } => {
                 if let Some(note) = slip {
                     self.shown(Shown::Note { note });
@@ -779,20 +951,18 @@ impl Talk {
                 self.over(reply);
             }
             Back::Handed { job: Ok(job) } => {
-                self.shown(Shown::Handed { job: job.clone() });
-                self.jobs.push(job);
+                // A correction taken by work already under way is not new work.
+                if !self.jobs.iter().any(|j| j.id == job.id) {
+                    self.shown(Shown::Handed { job: job.clone() });
+                    self.jobs.push(job);
+                }
             }
             Back::Handed { job: Err(e) } => {
                 tracing::warn!(error = %e, "work was not handed over");
                 self.shown(Shown::Note {
                     note: Slip::NotHanded,
                 });
-                self.news.push_back(News {
-                    job: String::new(),
-                    came: Came::Failed,
-                    words: String::new(),
-                    text: String::new(),
-                });
+                self.news.push_back(Tell::Line(NOT_HANDED.to_string()));
             }
             Back::News(news) => {
                 for item in news {
@@ -803,7 +973,7 @@ impl Talk {
                     if item.came != Came::NeedsTap {
                         self.jobs.retain(|j| j.id != item.job);
                     }
-                    self.news.push_back(item);
+                    self.news.push_back(Tell::News(item));
                 }
             }
             Back::NotKept => self.shown(Shown::Note { note: Slip::NoHq }),
@@ -819,16 +989,17 @@ impl Talk {
         self.own += 1;
         let reply = self.own;
         self.begin(reply, None, Some(news.clone()));
-        let fixed = match news.came {
-            Came::NeedsTap => Some(NEEDS_TAP),
-            Came::Failed if news.job.is_empty() => Some(NOT_HANDED),
-            _ => None,
+        let fixed = match &news {
+            Tell::Line(line) => Some(line.as_str()),
+            Tell::News(news) if news.came == Came::NeedsTap => Some(NEEDS_TAP),
+            Tell::News(_) => None,
         };
         if let Some(text) = fixed {
             self.say(reply, text);
             self.over(reply);
             return;
         }
+        let Tell::News(news) = news else { return };
         let result: String = news.text.chars().take(FOUND).collect();
         self.found.push_back((news.words.clone(), result.clone()));
         while self.found.len() > MOST_LOOKS {
@@ -946,6 +1117,7 @@ async fn write(
         text: text.to_string(),
     };
     let (mut said, mut handed, mut slip) = (false, false, None);
+    let mut changed = false;
     for round in 0..=looks {
         // Only the very first part may stop at a comma.
         let mut reader = Reader::new(if said { usize::MAX } else { first_part_chars });
@@ -974,7 +1146,11 @@ async fn write(
                         handed = true;
                         tell(Back::Hand { reply });
                     }
-                    Piece::Hand => {}
+                    Piece::Change if !handed => {
+                        (handed, changed) = (true, true);
+                        tell(Back::Change { reply });
+                    }
+                    Piece::Hand | Piece::Change => {}
                     Piece::Look(words) => look = Some(words),
                 }
             }
@@ -1009,7 +1185,7 @@ async fn write(
         said = false;
     }
     if handed && !said {
-        tell(part(ON_IT));
+        tell(part(if changed { PASSING_ON } else { ON_IT }));
     } else if !said {
         slip = Some(Slip::NoAnswer);
         tell(part(NO_ANSWER));

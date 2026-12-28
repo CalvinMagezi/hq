@@ -163,6 +163,7 @@ fn words(args: &Value) -> String {
     match super::action_of(args).as_str() {
         "look" => return "Looking at the screen".into(),
         "read" => return "Reading the screen".into(),
+        "unlock" => return "Unlocking the phone".into(),
         _ => {}
     }
     let steps: Vec<&Value> = super::steps_of(args).collect();

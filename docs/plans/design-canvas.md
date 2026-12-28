@@ -18,6 +18,10 @@ when the result is checked and looked at before it is done. So:
    things off the board, targets too small to tap, links to nowhere.
 4. The agent looks at the picture and fixes by id (`edit`), without redrawing the whole board.
 
+Pictures are judged on a phone. A diagram takes a shape that reads there (a wide mind map becomes
+cards, a wide flow runs downward), a board of only diagrams takes their size, and the checks say when
+words come out too small or content sits in one corner of a fixed board.
+
 It is pure Rust and draws with resvg, which HQ already ships for document export, so it adds a
 few crates and about 800 KB of fonts. No browser, no GPU, no service. On a desktop-class x86 core
 a layout takes a few milliseconds and a phone board draws in well under 100 ms.
@@ -51,8 +55,11 @@ helper's write is then refused), and parts smaller than a board.
 
 1. **Done in the first change:** engine, both tools, checks, PNG, JPG and SVG, web note pages, a
    `canvas-design` skill.
-2. **Brand kits.** Draw a board with a project's colours, logo and font, after brand kits land for
-   documents.
+   Added since: bar, line and donut charts, tables, timelines and sequence diagrams.
+2. **Brand kits.** Done for colours, logo and corner radius: `<canvas brand="name">` reads
+   `Notebooks/Projects/<Name>/Branding/brand.yaml`, whose optional `canvas:` block sets `bg`,
+   `surface`, `text`, `radius` and `theme`. The brand's font is not applied: the canvas draws
+   with Inter only.
 3. **Handoff to code.** Export a screen as HTML and CSS a coding helper can start from. PDF export.
 4. **Reuse.** Named components used across boards, and a board dropped into a deck or document as
    a picture.

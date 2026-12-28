@@ -26,6 +26,6 @@ impl Picks {
             let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
             all.remove(item).unwrap_or_default()
         };
-        give(lockbox, item, &chosen)
+        give(lockbox, item, &chosen, None)
     }
 }

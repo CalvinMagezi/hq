@@ -15,6 +15,8 @@ import example.hq.spike.data.setPinned
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.chat.blocks.Block
 import example.hq.spike.ui.chat.blocks.NoteRefs
+import example.hq.spike.ui.chat.blocks.PictureSource
+import example.hq.spike.ui.chat.blocks.Pictures
 import example.hq.spike.ui.chat.blocks.StepCards
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +36,8 @@ class NoteFileController(
 ) {
     /** Fetches the note first and opens the sheet when it is in hand, so a chip can say "Opening…" and a missing note never flashes an empty sheet. */
     fun open(path: String) {
+        // A link to a picture HQ made is a picture to look at, not a note to read.
+        if (Pictures.isPicture(path)) { show(PictureSource.VaultFile(Pictures.at(path))); return }
         val s = state.value
         if (path in s.missingNotes) { state.update { it.copy(notice = Notice(NOTE_GONE)) }; return }
         if (s.openingNote != null) return
@@ -78,8 +82,17 @@ class NoteFileController(
         state.update { it.copy(contexts = if (item in it.contexts) it.contexts else it.contexts + item, note = null) }
     }
 
-    /** Fetches the file to the app's cache and hands it to whichever app opens that kind of file. */
+    fun show(source: PictureSource) {
+        state.update { it.copy(page = Page.Picture(source), used = null) }
+    }
+
+    /** A picture opens full screen here; any other file goes to the app that reads it. */
     fun openFile(file: Attachment) {
+        if (Pictures.isPicture(file.name)) show(PictureSource.VaultFile(file)) else openOutside(file)
+    }
+
+    /** Fetches the file to the app's cache and hands it to whichever app opens that kind of file. */
+    fun openOutside(file: Attachment) {
         scope.launch {
             try {
                 val dest = File(app.cacheDir, "chat-files/${file.name.replace('/', '_')}")

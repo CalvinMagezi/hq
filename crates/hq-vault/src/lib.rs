@@ -6,6 +6,7 @@ pub mod filing;
 pub mod fixes;
 pub mod frontmatter;
 pub mod health;
+pub mod known;
 pub mod links;
 pub mod note_lock;
 pub mod notes;

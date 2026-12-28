@@ -267,16 +267,18 @@ async fn with_peer_review_on_an_outside_agent_cannot_complete_what_it_worked() {
         .await
         .unwrap();
     let id = made["id"].as_str().unwrap().to_string();
-    w.call(
-        "task_claim",
-        json!({ "task_id": id, "actor": "codex", "_hq_actor": "pr_codex" }),
-    )
-    .await
-    .unwrap();
+    let claim = w
+        .call(
+            "task_claim",
+            json!({ "task_id": id, "actor": "codex", "_hq_actor": "pr_codex" }),
+        )
+        .await
+        .unwrap();
+    let lease = claim["lease"].clone();
     let out = w
         .call(
             "task_update",
-            json!({ "id": id, "status": "complete", "_hq_actor": "pr_codex" }),
+            json!({ "id": id, "status": "complete", "_hq_actor": "pr_codex", "lease": lease }),
         )
         .await
         .unwrap();
@@ -302,16 +304,18 @@ async fn with_peer_review_off_nothing_changes_for_an_outside_agent() {
         .await
         .unwrap();
     let id = made["id"].as_str().unwrap().to_string();
-    w.call(
-        "task_claim",
-        json!({ "task_id": id, "actor": "codex", "_hq_actor": "pr_codex" }),
-    )
-    .await
-    .unwrap();
+    let claim = w
+        .call(
+            "task_claim",
+            json!({ "task_id": id, "actor": "codex", "_hq_actor": "pr_codex" }),
+        )
+        .await
+        .unwrap();
+    let lease = claim["lease"].clone();
     let out = w
         .call(
             "task_update",
-            json!({ "id": id, "status": "complete", "_hq_actor": "pr_codex" }),
+            json!({ "id": id, "status": "complete", "_hq_actor": "pr_codex", "lease": lease }),
         )
         .await
         .unwrap();

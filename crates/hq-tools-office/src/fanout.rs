@@ -651,6 +651,7 @@ impl HqTool for OfficePartTool {
             "type": "object",
             "required": ["action", "note"],
             "properties": {
+                "lease": { "type": "string" },
                 "action": {"type": "string", "enum": ["plan", "assign", "status", "release", "close", "parts", "claim", "read", "write", "picture", "done"]},
                 "note": {"type": "string", "description": "Vault-relative path of the note."},
                 "part": {"type": "string", "description": "A part's key, such as `section:Budget`."},

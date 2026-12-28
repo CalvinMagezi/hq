@@ -3,7 +3,7 @@ import { Check } from 'lucide-react'
 import { Sheet } from '~/components/ui/Sheet'
 import { unixToMs } from '~/lib/connectorApi'
 import { isGoogle, isKey, isTool, siteName, whoName, type Access, type Lockbox, type LockboxCaller, type LockboxItem, type LockboxUse } from '~/lib/lockboxApi'
-import { companyOf, levelOf, levelsFor, toolsOf, whoKey, type Shown } from '~/lib/lockboxLevels'
+import { afterEnd, companyOf, endsAt, levelOf, levelsFor, secondsFor, toolsOf, whoKey, type Lasts, type Shown } from '~/lib/lockboxLevels'
 import { dateByAge } from '~/lib/time'
 import { t, type StringKey } from '~/strings'
 import { AgentMark, LEVEL_ICON, LEVEL_TONE, LEVEL_WORD, LevelChip, ToolMark } from './LockboxMarks'
@@ -16,6 +16,13 @@ const BODY: Record<Access, StringKey> = {
   change: 'lockbox_level_change_body',
   act: 'lockbox_level_act_body',
 }
+
+const LASTS: [Lasts, StringKey][] = [
+  ['always', 'lockbox_for_always'],
+  ['hour', 'lockbox_for_hour'],
+  ['today', 'lockbox_for_today'],
+  ['week', 'lockbox_for_week'],
+]
 
 /** What a level sheet, a tool's sheet and an app's sheet all need. */
 interface Shared {
@@ -34,6 +41,8 @@ function Trouble({ error }: { error: string | null }) {
 
 /** What used it last, in the words HQ wrote down. */
 function Uses({ uses, title, nowMs }: { uses: LockboxUse[]; title: (u: LockboxUse) => string; nowMs: number }) {
+  const [all, setAll] = useState(false)
+  const more = uses.length - USES_SHOWN
   return (
     <section className="flex flex-col gap-2">
       <h3 className="a-grp lb-grp">{t('lockbox_last_used')}</h3>
@@ -41,7 +50,7 @@ function Uses({ uses, title, nowMs }: { uses: LockboxUse[]; title: (u: LockboxUs
         <p className="a-muted a-body-sm">{t('lockbox_not_used')}</p>
       ) : (
         <div className="a-set lb-framed">
-          {uses.slice(0, USES_SHOWN).map((u, n) => (
+          {uses.slice(0, all ? uses.length : USES_SHOWN).map((u, n) => (
             <div key={`${u.at}-${n}`} className="a-li">
               <div className="a-li-main">
                 <b>{title(u)}</b>
@@ -51,6 +60,11 @@ function Uses({ uses, title, nowMs }: { uses: LockboxUse[]; title: (u: LockboxUs
           ))}
         </div>
       )}
+      {more > 0 && (
+        <button type="button" className="a-btn quiet" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? t('lockbox_uses_fewer') : t('lockbox_uses_more', { n: more })}
+        </button>
+      )}
     </section>
   )
 }
@@ -59,12 +73,25 @@ function Uses({ uses, title, nowMs }: { uses: LockboxUse[]; title: (u: LockboxUs
 export function LevelSheet({ box, off, busy, error, nowMs, onClose, item, caller, onLevel }: Shared & {
   item: LockboxItem
   caller: LockboxCaller
-  onLevel: (access: Access) => void
+  onLevel: (access: Access, forSecs?: number) => void
 }) {
   const now = levelOf(box, caller, item.name, nowMs)
   const [picked, setPicked] = useState<Shown>(now)
+  const ends = endsAt(box, caller, item.name, nowMs)
+  // Null on one that ends already, until the owner says otherwise: "Done" then leaves its end as it is.
+  const [lasts, setLasts] = useState<Lasts | null>(ends ? null : 'always')
   const name = useId()
   const company = companyOf(caller.name)
+  const pick = (l: Access) => {
+    setPicked(l)
+    if (lasts === null && l !== now) setLasts('always')
+  }
+  const done = () => {
+    const same = picked === now && lasts === (ends ? null : 'always')
+    if (same || picked === 'unset') return onClose()
+    onLevel(picked, picked === 'off' ? undefined : secondsFor(lasts ?? 'always', nowMs))
+  }
+  const left = picked !== 'off' && picked !== 'unset' && lasts !== null && lasts !== 'always' ? afterEnd(box, caller, item.name, picked, nowMs) : undefined
   return (
     <Sheet
       title={t('lockbox_level_title', { who: caller.name, name: item.label })}
@@ -72,7 +99,7 @@ export function LevelSheet({ box, off, busy, error, nowMs, onClose, item, caller
       busy={busy}
       onClose={onClose}
       footer={
-        <button type="button" className="a-btn block" disabled={off} onClick={() => (picked === now || picked === 'unset' ? onClose() : onLevel(picked))}>
+        <button type="button" className="a-btn block" disabled={off} onClick={done}>
           {t('lockbox_done')}
         </button>
       }
@@ -89,11 +116,24 @@ export function LevelSheet({ box, off, busy, error, nowMs, onClose, item, caller
                 <b>{t(LEVEL_WORD[l])}</b>
                 <span>{t(l === 'act' && isKey(item) ? 'lockbox_level_key_act_body' : BODY[l])}</span>
               </span>
-              <input type="radio" name={name} checked={picked === l} disabled={off} onChange={() => setPicked(l)} />
+              <input type="radio" name={name} checked={picked === l} disabled={off} onChange={() => pick(l)} />
             </label>
           )
         })}
       </fieldset>
+      {picked !== 'off' && picked !== 'unset' && (
+        <section className="flex flex-col gap-1" aria-label={t('lockbox_for_question')}>
+          <p className="a-muted a-body-sm">{ends && lasts === null ? t('lockbox_ends', { when: ends }) : t('lockbox_for_question')}</p>
+          <div className="a-chips">
+            {LASTS.map(([how, word]) => (
+              <button key={how} type="button" className="a-chip" aria-pressed={lasts === how} disabled={off} onClick={() => setLasts(how)}>
+                {t(word)}
+              </button>
+            ))}
+          </div>
+          {left && <p className="a-body-sm">{t('lockbox_after', { then: left === 'unset' ? t('lockbox_after_asks') : t(LEVEL_WORD[left]) })}</p>}
+        </section>
+      )}
       <p className="a-muted a-body-sm">
         {company ? t('lockbox_level_goes_to', { who: caller.name, company }) : t('lockbox_level_goes_to_maker')}
       </p>
@@ -163,7 +203,7 @@ export function ToolSheet({ box, off, busy, error, nowMs, onClose, item, fresh, 
             <div key={whoKey(c.who)} className="a-li">
               <AgentMark name={c.name} kind={c.kind} />
               <div className="a-li-main"><b>{c.name}</b></div>
-              <LevelChip level={levelOf(box, c, item.name, nowMs)} who={c.name} name={item.label} disabled={off} onPress={() => onLevel(c)} />
+              <LevelChip level={levelOf(box, c, item.name, nowMs)} until={endsAt(box, c, item.name, nowMs)} who={c.name} name={item.label} disabled={off} onPress={() => onLevel(c)} />
             </div>
           ))}
         </div>
@@ -204,7 +244,7 @@ export function AgentSheet({ box, off, busy, error, nowMs, onClose, caller, onLe
                   <b>{i.label}</b>
                   {!i.on && <span className="a-warn-t">{t('lockbox_off')}</span>}
                 </div>
-                <LevelChip level={levelOf(box, caller, i.name, nowMs)} who={caller.name} name={i.label} disabled={off} onPress={() => onLevel(i)} />
+                <LevelChip level={levelOf(box, caller, i.name, nowMs)} until={endsAt(box, caller, i.name, nowMs)} who={caller.name} name={i.label} disabled={off} onPress={() => onLevel(i)} />
               </div>
             ))}
           </div>

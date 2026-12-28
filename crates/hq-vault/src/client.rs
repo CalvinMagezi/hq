@@ -119,7 +119,7 @@ impl VaultClient {
         to: &str,
         dry_run: bool,
     ) -> Result<crate::reorg::MoveReport> {
-        crate::reorg::move_note(&self.vault_path, from, to, dry_run)
+        self.move_note_using(from, to, dry_run, None)
     }
 
     /// Move a folder of notes inside `Notebooks/`. See `reorg::move_folder`.
@@ -129,7 +129,29 @@ impl VaultClient {
         to: &str,
         dry_run: bool,
     ) -> Result<crate::reorg::FolderMoveReport> {
-        crate::reorg::move_folder(&self.vault_path, from, to, dry_run)
+        self.move_folder_using(from, to, dry_run, None)
+    }
+
+    /// [`Self::move_note`], reading only the notes the index says it can touch.
+    pub fn move_note_using(
+        &self,
+        from: &str,
+        to: &str,
+        dry_run: bool,
+        index: Option<&dyn crate::known::NoteIndex>,
+    ) -> Result<crate::reorg::MoveReport> {
+        crate::reorg::move_note(&self.vault_path, from, to, dry_run, index)
+    }
+
+    /// [`Self::move_folder`], the same way.
+    pub fn move_folder_using(
+        &self,
+        from: &str,
+        to: &str,
+        dry_run: bool,
+        index: Option<&dyn crate::known::NoteIndex>,
+    ) -> Result<crate::reorg::FolderMoveReport> {
+        crate::reorg::move_folder(&self.vault_path, from, to, dry_run, index)
     }
 
     /// Move a note into `_trash/` (never a hard delete). Returns the trash path.

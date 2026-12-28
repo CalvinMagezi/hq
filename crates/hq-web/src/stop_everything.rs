@@ -57,8 +57,11 @@ pub struct Report {
     pub standing_rules: usize,
     /// Approvals to run a helper with its sandbox off.
     pub unsandboxed: usize,
-    /// Computers where helpers could start unsandboxed with no card, now asking again.
+    /// Entries on the lists of computers that ran things with no card (trusted for unsandboxed
+    /// helpers, or open to HQ), now asking again.
     pub trusted_hosts: usize,
+    /// Repositories HQ was testing by itself at night, now none: night testing is off.
+    pub night_tests: usize,
     /// Job cards that were in force, now over: no helper under one keeps a pre-approved push.
     pub job_cards: usize,
     /// Charters that were in force, now over: nothing they covered runs without a card.
@@ -83,6 +86,8 @@ pub struct Report {
     pub screens: usize,
     /// Passes outside agents held to run commands. Their commands close with the background runs.
     pub work_passes: usize,
+    /// The owner's desktop terminals that agents were allowed to use, now theirs alone again.
+    pub desk_terminals: usize,
     /// Keys and sign-ins in the Lockbox, which is now shut until the owner opens it.
     pub lockbox_items: usize,
     /// Terminals HQ had open on a computer, now closed.
@@ -107,6 +112,7 @@ impl Report {
             && self.runs_cancelled == 0
             && self.unsandboxed == 0
             && self.trusted_hosts == 0
+            && self.night_tests == 0
             && self.job_cards == 0
             && self.charters == 0
             && !self.skip_permissions
@@ -118,6 +124,7 @@ impl Report {
             && self.phone_sessions == 0
             && self.screens == 0
             && self.work_passes == 0
+            && self.desk_terminals == 0
             && self.lockbox_items == 0
             && self.terminals_closed == 0
             && self.waiting_starts == 0
@@ -216,9 +223,12 @@ impl Report {
         }
         if self.trusted_hosts > 0 {
             done.push(format!(
-                "stopped letting helpers start unsandboxed without a card on {}",
-                count(self.trusted_hosts, "computer")
+                "went back to asking for {}",
+                count(self.trusted_hosts, "computer permission")
             ));
+        }
+        if self.night_tests > 0 {
+            done.push("turned off night testing".to_string());
         }
         if self.agent_keys_paused > 0 {
             done.push(format!(
@@ -243,6 +253,12 @@ impl Report {
                 1 => "ended 1 agent's pass to run commands".to_string(),
                 n => format!("ended {n} passes agents held to run commands"),
             });
+        }
+        if self.desk_terminals > 0 {
+            done.push(format!(
+                "ended agents' access to {}",
+                count(self.desk_terminals, "desktop terminal")
+            ));
         }
         if self.lockbox_items > 0 {
             done.push(format!(
@@ -322,7 +338,7 @@ pub fn run(db: &Database) -> Report {
 
     // The Lockbox first: one small file, and from here on no key of the owner's is used.
     step(&mut report, "the Lockbox", |r| {
-        r.lockbox_items = shut_lockbox()?;
+        r.lockbox_items = shut_lockbox(db)?;
         Ok(())
     });
     // Work inside HQ stops first, so nothing it does next races the steps below.
@@ -405,9 +421,14 @@ pub fn run(db: &Database) -> Report {
         r.approvals_voided = hq_db::approval_requests::revoke_unspent(db)?;
         Ok(())
     });
-    // A trusted computer is a standing yes to unsandboxed helpers: emptied, to be set again by hand.
+    // A trusted or opened computer is a standing yes: emptied, to be set again by hand.
     step(&mut report, "the trusted computers", |r| {
         r.trusted_hosts = hq_tools::config_edit::forget_trusted_hosts()?;
+        Ok(())
+    });
+    // Night testing is a standing yes to helpers HQ starts by itself: off before any is stopped.
+    step(&mut report, "night testing", |r| {
+        r.night_tests = hq_tools::config_edit::forget_night_tests()?;
         Ok(())
     });
     // An outside agent's key is a standing permission to call HQ: paused until resumed by hand.
@@ -445,6 +466,18 @@ pub fn run(db: &Database) -> Report {
 
     step(&mut report, "the work passes", |r| {
         r.work_passes = hq_tools::work_pass::end_all();
+        Ok(())
+    });
+
+    // While the grants still say which terminals HQ opened.
+    step(&mut report, "the tasks in desktop terminals", |r| {
+        r.failed
+            .extend(hq_tools::desk_terminal::interrupt_opened(db)?);
+        Ok(())
+    });
+
+    step(&mut report, "the access to desktop terminals", |r| {
+        r.desk_terminals = hq_tools::desk_terminal::end_all(db)?;
         Ok(())
     });
 
@@ -499,12 +532,14 @@ pub fn run(db: &Database) -> Report {
     report
 }
 
-/// Shuts the Lockbox. Returns how many items that shut in: none when it was shut already, is empty
+/// Shuts the Lockbox and removes sent text. Returns how many items that shut in: none when it was shut already, is empty
 /// or is not on this machine.
-fn shut_lockbox() -> anyhow::Result<usize> {
+fn shut_lockbox(db: &Database) -> anyhow::Result<usize> {
     let Ok(lockbox) = hq_lockbox::installed() else {
         return Ok(0);
     };
+    // Text waiting to be copied goes too, also from a Lockbox that holds nothing else.
+    hq_tools::send_to_devices::clear(db, &lockbox)?;
     if lockbox.is_frozen() || lockbox.list().is_empty() {
         return Ok(0);
     }

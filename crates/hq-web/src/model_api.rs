@@ -49,7 +49,7 @@ pub(crate) async fn pick_handler(
     let models = (!catalog.models.is_empty()).then_some(catalog.models);
     let out = switch_primary(name, models.as_deref())
         .await
-        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
     if out.changed {
         state.announce_change(crate::CHANGE_SETTINGS);
     }
@@ -93,7 +93,7 @@ pub(crate) async fn background_handler(
     let models = (!catalog.models.is_empty()).then_some(catalog.models);
     let out = set_background(name, Some(scope), models.as_deref())
         .await
-        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
     state.announce_change(crate::CHANGE_SETTINGS);
     Ok(Json(json!({
         "ok": true,

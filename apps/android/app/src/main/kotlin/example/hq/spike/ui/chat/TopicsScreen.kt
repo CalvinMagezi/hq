@@ -53,7 +53,7 @@ import example.hq.spike.ui.theme.Mts
 import java.time.Instant
 
 /**
- * The Topics tab: a search field, what waits on the owner, new answers, what HQ is working on, the recent topics, and settled ones behind one
+ * The Topics screen: a search field, what waits on the owner, new answers, what HQ is working on, the recent topics, and settled ones behind one
  * tap. A tap opens the topic's chat. A search finds topics at once and then what was said in them, each a tap away from its message.
  */
 @Composable

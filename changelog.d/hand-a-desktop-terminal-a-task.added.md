@@ -1,0 +1,1 @@
+**Hand a desktop terminal a task.** An agent with full access, or HQ's chat, can give Claude Code, Codex, Antigravity or Copilot a job in your desktop app and bring the answer back, after one yes. The session is a tab you can watch and take over.

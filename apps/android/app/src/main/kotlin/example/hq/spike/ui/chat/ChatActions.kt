@@ -56,6 +56,8 @@ class ChatActions(
     val onOpenTable: (Block.Table) -> Unit = {},
     val onClosePage: () -> Unit = {},
     val onOpenFile: (Attachment) -> Unit = {},
+    val onShowPicture: (example.hq.spike.ui.chat.blocks.PictureSource) -> Unit = {},
+    val onOpenFileOutside: (Attachment) -> Unit = {},
     val onExportFile: (Attachment, String) -> Unit = { _, _ -> },
     val onRemoveContext: (ContextRef) -> Unit = {},
     val onOpenAdd: () -> Unit = {},
@@ -121,7 +123,7 @@ class ChatActions(
     val onAskNote: (String, String, String) -> Unit = { _, _, _ -> },
     /** Topics: opens a topic as a page (at a message when one is given), closes it, reads it again after a failure, and pages its messages. */
     val onOpenTopic: OpenTopic = { _, _ -> },
-    /** Shows a topic's own chat; the caller also goes to the Topics tab, where it lives. */
+    /** Shows a topic's own chat; the caller also goes to Topics, where it lives. */
     val onTopicChat: (example.hq.spike.data.TopicRef) -> Unit = {},
     /** Sends these ready words as the owner's own message. */
     val onSay: (String) -> Unit = {},

@@ -36,7 +36,6 @@ import example.hq.spike.data.markRead
 import example.hq.spike.data.answerDialog
 import example.hq.spike.data.answerAsk
 import example.hq.spike.data.snoozeAsk
-import example.hq.spike.data.markThreadReviewed
 import example.hq.spike.data.sendSessionKeys
 import example.hq.spike.data.download
 import example.hq.spike.data.helperScreen
@@ -52,13 +51,8 @@ import example.hq.spike.data.SandboxGrantProfile
 import example.hq.spike.data.sandboxGrantStarters
 import example.hq.spike.data.sandboxGrants
 
-/** The panes of the sheet: Needs you; Activity, whose two views are Updates and Done; and the Tasks and Helpers panes. */
-enum class InboxTab {
-    Needs, Updates, Done, Tasks, Helpers;
-
-    /** Updates and Done are the same tab, Activity, seen two ways. */
-    val inActivity: Boolean get() = this == Updates || this == Done
-}
+/** What the Inbox shows: its first screen ([Needs]), or its history, seen as Updates or as Done. */
+enum class InboxTab { Needs, Updates, Done }
 
 /** Where an answer stands on its card: being sent, or failed with a reason shown above the buttons. */
 sealed interface Answer {
@@ -98,8 +92,8 @@ data class InboxUi(
     val signOutError: String? = null,
     /** HQ's own count of decisions only the owner can make; null from an HQ that does not count them. */
     val ownerOnlyCount: Int? = null,
-    /** The owner chose to see the decisions rather than clear the old helper requests. */
-    val catchUpDismissed: Boolean = false,
+    /** True when this HQ says itself where each item goes. */
+    val sectioned: Boolean = false,
     /** Done rows whose Restore is in flight: the button waits so a second tap cannot repeat it. */
     val restoring: Set<String> = emptySet(),
     /** Shipped starter sets loaded from HQ so sandbox access cards show what a starter includes. */
@@ -121,14 +115,17 @@ data class InboxUi(
     val unreadUpdates: List<InboxCard> get() = ActivityWords.unread(shownUpdates)
     val shownNeeds: List<InboxCard> get() = needs.filter { it.id !in cleared }
     val shownUpdates: List<InboxCard> get() = updates.filter { it.id !in cleared }
-    /** What the bar counts: the requests whose topic the owner has not silenced. */
-    val badge: Int get() = ownerOnlyCount ?: (shownNeeds.count { !it.silenced } + secrets.size)
+    /** What is stopped until the owner acts: the first screen's cards, and what the bar counts. */
+    val mine: List<InboxCard> get() = InboxSections.needs(shownNeeds)
+    /** Still waiting, but never asking for attention: reached from the history. */
+    val alsoWaiting: List<InboxCard> get() = InboxSections.alsoWaiting(shownNeeds)
+    /** The results worth a line under "While you were away"; they go once the owner has seen them. */
+    val away: List<InboxCard> get() = InboxSections.away(shownNeeds, shownUpdates, sectioned)
+    val badge: Int get() = ownerOnlyCount ?: (mine.size + secrets.size)
 
     /** HQ did not answer and nothing was ever read, so an empty Updates or Done tab would read as "nothing happened". */
     val unanswered: Boolean get() = loaded && offline && needs.isEmpty() && updates.isEmpty() && done.isEmpty()
 
-    /** The tab holds the catch-up card: more than a few helper requests, and the owner has not waved it off. */
-    val catchUp: Boolean get() = !catchUpDismissed && NeedsLayout.catchUp(shownNeeds)
 }
 
 /** A voice approval just allowed: [at] is the time it was allowed, [sent] after Keep going has been sent. */
@@ -150,6 +147,10 @@ class InboxActions(
     val onAllowPattern: (InboxCard) -> Unit = {},
     val onAllowRule: (InboxCard) -> Unit = {},
     val onNotNow: (InboxCard) -> Unit = {},
+    /** A no to a connection's request that says why. */
+    val onDeclineWith: (InboxCard, String) -> Unit = { _, _ -> },
+    /** Opens a vault file a request would send. */
+    val onOpenRequestFile: (InboxCard, String, String) -> Unit = { _, _, _ -> },
     val onSandboxGrantAnswer: (InboxCard, SandboxGrantAnswer) -> Unit = { _, _ -> },
     val onDetails: (InboxCard?) -> Unit = {},
     val onClear: (InboxCard) -> Unit = {},
@@ -163,7 +164,6 @@ class InboxActions(
     val onAskSignOut: (InboxCard?) -> Unit = {},
     val onSignOutConfirm: () -> Unit = {},
     val onClearHelpers: () -> Unit = {},
-    val onShowOwner: () -> Unit = {},
     val onRestore: (DoneEntry) -> Unit = {},
     /** A Later row's button: asks HQ to bring the offer back, then [onBroughtBack] takes the person to the chat. */
     val onBringBack: (InboxCard) -> Unit = {},
@@ -211,13 +211,14 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = InboxActions(
         onRefresh = { viewModelScope.launch { refresh() } }, onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onAllowRule = { answer(it, allow = true, action = InboxWords.ALLOW_RULE_ACTION) }, onNotNow = { answer(it, allow = false) },
+        onDeclineWith = { card, note -> answer(card, allow = false, note = note) }, onOpenRequestFile = { card, path, name -> openPath(card, path, name) },
         onSandboxGrantAnswer = ::answerSandboxGrant,
         onDetails = { c -> _state.update { it.copy(details = c) } }, onClear = { clear(listOf(it)) },
         onClearAll = { clear(_state.value.shownUpdates) }, onUndo = ::undo, onDismissLine = { queue.latest()?.let { queue.expire(it) }; _state.update { it.copy(line = null) } },
         onBannerNotNow = { NotifAccess.snooze(getApplication()); refreshBanner() },
         onKeepGoing = ::keepGoing, onAllowedDone = { _state.update { it.copy(allowed = null) } },
         onAskSignOut = { c -> _state.update { it.copy(askSignOut = c, signOutError = null) } }, onSignOutConfirm = ::signOut,
-        onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
+        onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
         onAskAnswer = ::answerAsk, onAskNotNow = ::putOffAsk, onApproveLowRisk = ::approveLowRisk, onFileHandoffs = ::fileHandoffs,
         onSecretFulfill = { id, values -> client.fulfillSecret(id, values) }, onSecretCancel = { id -> client.cancelSecret(id) }, onSecretResolved = ::secretResolved,
@@ -227,7 +228,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // What waited at the last read shows at once; the read below replaces it.
         InboxCache.load(app)?.let { kept ->
-            _state.update { it.copy(needs = inboxLists(kept.items, emptyList()).needs, ownerOnlyCount = kept.needsOwnerOnly) }
+            _state.update { it.copy(needs = inboxLists(kept.items, emptyList()).needs, ownerOnlyCount = kept.needsOwnerOnly, sectioned = kept.sectioned) }
         }
         // The socket says when something waiting moved, so a card shows with its notice. The timer is the fallback: with no
         // socket it reads every beat, with one only once a minute has passed without a read.
@@ -293,7 +294,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             if (frozen || !reads.lands(turn)) return@coroutineScope
             val leaving = queue.pending + answered.ids
             val shown = needs.filter { n -> !leaving.containsAll(n.ids) }
-            _state.update { it.copy(loaded = true, offline = false, needs = shown, updates = waiting.updates.filter { u -> !leaving.containsAll(u.ids) }, details = it.details?.let { d -> shown.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
+            _state.update { it.copy(loaded = true, offline = false, needs = shown, updates = waiting.updates.filter { u -> !leaving.containsAll(u.ids) }, details = it.details?.let { d -> shown.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, sectioned = pending.sectioned, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
             val history = historyRead.await()
             if (frozen) return@coroutineScope
             val starters = if (needs.any { it.kind == CardKind.SandboxGrant }) {
@@ -400,8 +401,10 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Fetches the item's file to the app's cache with the owner's own sign-in and hands it to the app that opens that kind of file. */
     private fun openFile(card: InboxCard) {
-        val path = card.file ?: return
-        val name = card.fileName ?: return
+        openPath(card, card.file ?: return, card.fileName ?: return)
+    }
+
+    private fun openPath(card: InboxCard, path: String, name: String) {
         viewModelScope.launch {
             val app = getApplication<Application>()
             val failed = { _state.update { it.copy(line = InboxLine(app.getString(R.string.chat_file_link_missing))) } }
@@ -414,19 +417,14 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                     android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
                         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
-                actions.onRead(card)
+                // Opening what a request would send is not reading the request.
+                if (path == card.file) actions.onRead(card)
             } catch (e: HqUnavailable) {
                 failed()
             } catch (e: android.content.ActivityNotFoundException) {
                 failed()
             }
         }
-    }
-
-    /** Marks outside-text replies in [threadId] up to [through] as reviewed, then refreshes notifications. */
-    suspend fun markThreadReviewed(threadId: String, through: String) {
-        client.markThreadReviewed(threadId, through)
-        readAgain()
     }
 
     /**
@@ -546,7 +544,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun answer(card: InboxCard, allow: Boolean, action: String? = null) = submitAnswer(card, leavesAtOnce = true) {
+    private fun answer(card: InboxCard, allow: Boolean, action: String? = null, note: String? = null) = submitAnswer(card, leavesAtOnce = true) {
         if (card.dialog != null) {
             // The server answers the dialog it read, and refuses one that moved on (409, handled by submitAnswer).
             client.answerDialog(card.id, if (allow) "approve" else "decline")
@@ -555,7 +553,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             // A helper is answered in its own terminal first, and only if its screen still shows the dialog this card quoted.
             if (card.kind == CardKind.HelperAsks && card.sessionId != null && !answerHelper(card, if (allow) "enter" else "esc")) return@submitAnswer
-            client.answerNotification(card.id, action ?: InboxWords.actionFor(card.kind, allow))
+            client.answerNotification(card.id, action ?: InboxWords.actionFor(card.kind, allow), note = note)
         }
         val spoken = allow && card.kind == CardKind.Approval && card.quote != null && card.threadId != null
         // The card leaves now, not after the refresh below has read the lists again: that read is several requests one after another.

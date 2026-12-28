@@ -3,6 +3,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_db::Database;
+use hq_db::sections::SectionIndex;
 use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::future::Future;
@@ -25,6 +26,8 @@ pub struct VaultSearchTool {
     /// The embedder and the model label its vectors are stored under. Without one, hybrid and
     /// semantic searches are keyword searches.
     query_embedder: Option<(QueryEmbedder, String)>,
+    /// Where keyword search answers from once it is built.
+    sections: Option<SectionIndex>,
 }
 
 impl VaultSearchTool {
@@ -32,7 +35,13 @@ impl VaultSearchTool {
         Self {
             db,
             query_embedder: None,
+            sections: None,
         }
+    }
+
+    pub fn with_sections(mut self, sections: SectionIndex) -> Self {
+        self.sections = Some(sections);
+        self
     }
 
     pub fn with_query_embedder(mut self, embedder: Option<(QueryEmbedder, String)>) -> Self {
@@ -102,12 +111,14 @@ impl HqTool for VaultSearchTool {
         json!({
             "type": "object",
             "properties": {
-                "query": { "type": "string", "description": "Search query (omit or ignore when mode is \"recent\")" },
+                "query": { "type": "string", "description": "Omit when mode is \"recent\"" },
                 "mode": { "type": "string", "enum": ["hybrid", "keyword", "semantic", "recent"], "description": "Search mode (default: hybrid). \"recent\" lists the most recently-touched notes, no query needed.", "default": "hybrid" },
-                "sort_by": { "type": "string", "enum": ["relevance", "recency"], "description": "Result ordering (default: relevance)", "default": "relevance" },
+                "sort_by": { "type": "string", "enum": ["relevance", "recency"], "description": "Default: relevance", "default": "relevance" },
                 "limit": { "type": "integer", "description": "Max results (default 20)", "default": 20 },
-                "notebook": { "type": "string", "description": "Optional notebook filter (e.g. Projects)" },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tag filters. `saved-item` finds what the owner saved from elsewhere: shared links and Keep notes" }
+                "offset": { "type": "integer", "description": "recent mode" },
+                "include_superseded": { "type": "boolean" },
+                "notebook": { "type": "string", "description": "e.g. Projects" },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "Tag filters. `saved-item` finds what the owner saved from elsewhere: shared links and Keep notes" }
             },
             "required": []
         })
@@ -137,6 +148,12 @@ impl HqTool for VaultSearchTool {
             .unwrap_or("relevance")
             .to_string();
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+        let offset = match mode {
+            "recent" => args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+            _ => 0,
+        };
+        // The rows up to the end of this page, and one more to know whether there is a next.
+        let wanted = offset.saturating_add(limit).saturating_add(1);
         let notebook_filter = args
             .get("notebook")
             .and_then(|v| v.as_str())
@@ -148,76 +165,127 @@ impl HqTool for VaultSearchTool {
 
         // Both filters run after the search, so they need a deeper pool to fill the limit.
         let fetch = if tag_filters.is_empty() && notebook_filter.is_none() {
-            limit * 2
+            wanted.saturating_mul(2)
         } else {
-            limit
+            wanted
                 .saturating_mul(TAG_FILTER_DEPTH)
-                .min(TAG_FILTER_MAX_FETCH)
+                .min(TAG_FILTER_MAX_FETCH.max(wanted))
         };
         let query_vector = self.query_vector(&query, mode).await;
         let db = self.db.clone();
         let mode_owned = mode.to_string();
         let query_owned = query.clone();
         let sort_by_owned = sort_by.clone();
+        let include_superseded = args
+            .get("include_superseded")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let index = self.sections.clone().map(|index| {
+            if include_superseded {
+                index.with_replaced()
+            } else {
+                index
+            }
+        });
 
-        let (results, mtimes): (
-            Vec<hq_core::types::SearchResult>,
-            std::collections::HashMap<String, i64>,
-        ) = tokio::task::spawn_blocking(move || {
-            db.with_conn(|conn| {
-                let mut results = match mode_owned.as_str() {
-                    "recent" => hq_db::search::recent_notes(conn, fetch)?,
-                    "keyword" => hq_db::search::keyword_search(conn, &query_owned, fetch)?,
-                    _ => {
-                        let vector = query_vector
-                            .as_ref()
-                            .map(|(v, model)| (v.as_slice(), model.as_str()));
-                        match vector {
-                            Some((vector, model)) if mode_owned == "semantic" => {
-                                hq_db::search::semantic_search(conn, vector, model, fetch)?
+        let (results, mtimes, has_more, sections, writers, said) =
+            tokio::task::spawn_blocking(move || {
+                db.with_conn(|conn| {
+                    let by_section = match (mode_owned.as_str(), &index) {
+                        ("hybrid" | "keyword", Some(index)) => section_search(
+                            index,
+                            conn,
+                            &query_owned,
+                            query_vector
+                                .as_ref()
+                                .filter(|_| mode_owned == "hybrid")
+                                .map(|(v, model)| (v.as_slice(), model.as_str())),
+                            fetch,
+                        )
+                        .unwrap_or_else(|e| {
+                            tracing::warn!(error = %e, "vault_search: section index unreadable");
+                            None
+                        }),
+                        _ => None,
+                    };
+                    let (found_by_section, sections, said) = match by_section {
+                        Some((results, sections, said)) => (Some(results), Some(sections), said),
+                        None => (None, None, StateSaid::default()),
+                    };
+                    let mut results = match mode_owned.as_str() {
+                        _ if found_by_section.is_some() => found_by_section.unwrap_or_default(),
+                        "recent" => hq_db::search::recent_notes(conn, fetch)?,
+                        "keyword" => hq_db::search::keyword_search(conn, &query_owned, fetch)?,
+                        _ => {
+                            let vector = query_vector
+                                .as_ref()
+                                .map(|(v, model)| (v.as_slice(), model.as_str()));
+                            match vector {
+                                Some((vector, model)) if mode_owned == "semantic" => {
+                                    hq_db::search::semantic_search(conn, vector, model, fetch)?
+                                }
+                                // Without a query vector, "semantic" falls back to keywords.
+                                _ => {
+                                    hq_db::search::hybrid_search(conn, &query_owned, vector, fetch)?
+                                }
                             }
-                            // Without a query vector, "semantic" falls back to keywords.
-                            _ => hq_db::search::hybrid_search(conn, &query_owned, vector, fetch)?,
                         }
-                    }
-                };
+                    };
 
-                results.retain(|r| {
-                    if let Some(ref nb) = notebook_filter
-                        && r.notebook.to_lowercase() != *nb
-                    {
-                        return false;
-                    }
-                    if !tag_filters.is_empty() {
-                        let has_tag = tag_filters
-                            .iter()
-                            .any(|t| r.tags.iter().any(|rt| rt.eq_ignore_ascii_case(t)));
-                        if !has_tag {
+                    results.retain(|r| {
+                        if let Some(ref nb) = notebook_filter
+                            && r.notebook.to_lowercase() != *nb
+                        {
                             return false;
                         }
-                    }
-                    true
-                });
-
-                let mut mtimes = std::collections::HashMap::new();
-                for r in &results {
-                    if let Ok(Some(m)) = hq_db::vault_cache::get_mtime(conn, &r.note_path) {
-                        mtimes.insert(r.note_path.clone(), m);
-                    }
-                }
-
-                if sort_by_owned == "recency" {
-                    results.sort_by_key(|r| {
-                        std::cmp::Reverse(mtimes.get(&r.note_path).copied().unwrap_or(0))
+                        if !tag_filters.is_empty() {
+                            let has_tag = tag_filters
+                                .iter()
+                                .any(|t| r.tags.iter().any(|rt| rt.eq_ignore_ascii_case(t)));
+                            if !has_tag {
+                                return false;
+                            }
+                        }
+                        true
                     });
-                }
-                results.truncate(limit);
 
-                Ok((results, mtimes))
+                    let mut mtimes = std::collections::HashMap::new();
+                    for r in &results {
+                        if let Ok(Some(m)) = hq_db::vault_cache::get_mtime(conn, &r.note_path) {
+                            mtimes.insert(r.note_path.clone(), m);
+                        }
+                    }
+
+                    if sort_by_owned == "recency" {
+                        results.sort_by_key(|r| {
+                            std::cmp::Reverse(mtimes.get(&r.note_path).copied().unwrap_or(0))
+                        });
+                    }
+                    let has_more = results.len() > offset.saturating_add(limit);
+                    results.drain(..offset.min(results.len()));
+                    results.truncate(limit);
+
+                    let writers = match (&index, &sections) {
+                        (Some(index), Some(_)) => {
+                            index.writers(conn, results.iter().map(|r| r.note_path.as_str()))
+                        }
+                        _ => Default::default(),
+                    };
+                    Ok((results, mtimes, has_more, sections, writers, said))
+                })
             })
-        })
-        .await??;
+            .await??;
 
+        let recent = mode == "recent";
+        // Judged over the hits shown, so a filtered search does not borrow another's strength.
+        let strength = sections.as_ref().map(|by_path| {
+            let shown: Vec<_> = results
+                .iter()
+                .take(3)
+                .filter_map(|r| by_path.get(&r.note_path).cloned())
+                .collect();
+            hq_db::sections::strength(&shown)
+        });
         let now = chrono::Utc::now().timestamp();
         let result_values: Vec<Value> = results
             .into_iter()
@@ -225,56 +293,129 @@ impl HqTool for VaultSearchTool {
                 let last_touched = mtimes
                     .get(&r.note_path)
                     .map(|mtime| humanize_age(now, *mtime));
+                // A list of recent notes is read for what changed, and a page of forty must fit one
+                // reply, so it carries no preview and no score.
                 let mut hit = json!({
                     "path": r.note_path,
                     "title": r.title,
-                    "notebook": r.notebook,
-                    "relevance": (r.relevance * 100.0).round() / 100.0,
-                    "match_type": format!("{:?}", r.match_type),
                     "last_touched": last_touched,
                 });
-                // Left out when empty: a key with nothing in it costs tokens on every hit.
-                if !r.snippet.is_empty() {
-                    hit["snippet"] = json!(r.snippet);
-                }
-                let tags = few_tags(&r.tags);
-                if !tags.is_empty() {
-                    hit["tags"] = json!(tags);
-                }
-                // A hit has no text to read, so only what the name and the date say can be told
-                // here (a model's insight note, a dated snapshot, a long-untouched note); the
-                // full check runs when the note is read.
-                if let Some(secs) = mtimes.get(&r.note_path)
-                    && let Some(modified_at) = chrono::DateTime::from_timestamp(*secs, 0)
-                {
-                    let facts = hq_memory::note_freshness::NoteFacts {
-                        path: &r.note_path,
-                        title: &r.title,
-                        content: "",
-                        modified_at,
-                        status: None,
-                        superseded_by: None,
-                    };
-                    if let Some(marks) = hq_memory::note_freshness::assess(
-                        &facts,
-                        &[],
-                        chrono::Utc::now().date_naive(),
-                    ) && let Some(obj) = hit.as_object_mut()
-                    {
-                        obj.insert("freshness".into(), marks.to_json());
+                if !recent {
+                    hit["notebook"] = json!(r.notebook);
+                    hit["relevance"] = json!((r.relevance * 100.0).round() / 100.0);
+                    hit["match_type"] = json!(format!("{:?}", r.match_type));
+                    // Left out when empty: a key with nothing in it costs tokens on every hit.
+                    if !r.snippet.is_empty() {
+                        hit["snippet"] = json!(r.snippet);
                     }
+                    let tags = few_tags(&r.tags);
+                    if !tags.is_empty() {
+                        hit["tags"] = json!(tags);
+                    }
+                }
+                // Where in the note to read, when a section of it matched.
+                if let Some(found) = sections.as_ref().and_then(|s| s.get(&r.note_path)) {
+                    if !found.heading.is_empty() {
+                        hit["section"] = json!(found.heading);
+                    }
+                    if found.start_line > 0 {
+                        hit["lines"] = json!(format!("{}-{}", found.start_line, found.end_line));
+                    }
+                }
+                if let Some(state) = said.marks.about(&r.note_path) {
+                    hit["state"] = state;
+                }
+                if let Some(by) = writers.get(&r.note_path) {
+                    hit["by"] = json!(by);
+                }
+                if let Some(at) = mtimes
+                    .get(&r.note_path)
+                    .and_then(|secs| chrono::DateTime::from_timestamp(*secs, 0))
+                    && let Some(mark) = freshness_mark(&r.note_path, &r.title, at)
+                {
+                    hit["freshness"] = mark;
                 }
                 hit
             })
             .collect();
 
         let mut found = json!({ "results": result_values, "count": result_values.len() });
+        if let Some(strength) = strength {
+            found["match"] = json!(strength.as_str());
+        }
+        if !said.held_back.is_empty() {
+            found["held_back"] = json!(format!(
+                "{} replaced note(s) left out; include_superseded: true shows them.",
+                said.held_back.len()
+            ));
+        }
+        if recent {
+            found["offset"] = json!(offset);
+            found["has_more"] = json!(has_more);
+            if has_more {
+                found["next_offset"] = json!(offset + result_values.len());
+            }
+        }
         if no_query {
             found["note"] =
                 json!("There was no `query`, so these are the most recently touched notes.");
         }
         Ok(found)
     }
+}
+
+type Sections = std::collections::HashMap<String, hq_db::sections::Hit>;
+
+/// What a search over sections found beside the hits: what the state lines say, and how many
+/// replaced notes were left out.
+#[derive(Default)]
+struct StateSaid {
+    marks: hq_db::sections::state::Marks,
+    held_back: Vec<(String, String)>,
+}
+
+/// Notes found through their sections, with each note's section, or `None` while the index is
+/// not built.
+fn section_search(
+    index: &SectionIndex,
+    conn: &rusqlite::Connection,
+    query: &str,
+    meaning: Option<(&[f32], &str)>,
+    limit: usize,
+) -> Result<Option<(Vec<hq_core::types::SearchResult>, Sections, StateSaid)>> {
+    let Some(answer) = index.answer(conn, query, meaning, limit)? else {
+        return Ok(None);
+    };
+    let by_path = answer
+        .hits
+        .into_iter()
+        .map(|h| (h.path.clone(), h))
+        .collect();
+    let said = StateSaid {
+        marks: answer.marks,
+        held_back: answer.held_back,
+    };
+    Ok(Some((answer.results, by_path, said)))
+}
+
+/// What a search hit can say about a note's age. A hit has no text to read, so only the name and
+/// the date are judged (a model's insight note, a dated snapshot, a long-untouched note); the full
+/// check runs when the note is read.
+pub(crate) fn freshness_mark(
+    path: &str,
+    title: &str,
+    modified_at: chrono::DateTime<chrono::Utc>,
+) -> Option<Value> {
+    let facts = hq_memory::note_freshness::NoteFacts {
+        path,
+        title,
+        content: "",
+        modified_at,
+        status: None,
+        superseded_by: None,
+    };
+    hq_memory::note_freshness::assess(&facts, &[], chrono::Utc::now().date_naive())
+        .map(|marks| marks.to_json())
 }
 
 /// Most tags one search hit shows. Some notes carry twenty or more, mostly repeats, which cost

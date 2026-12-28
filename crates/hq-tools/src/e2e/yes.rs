@@ -46,6 +46,10 @@ fn key(args: &Value) -> String {
         scripts_on(args),
         services_on(args),
         network_run(args),
+        records(args),
+        keeps(args),
+        uploads::names(args),
+        word(args, "play"),
         logins
     ])
     .to_string()

@@ -51,9 +51,11 @@ pub const FILE_TOOLS: &[&str] = &[
     "pdf_form",
     "pdf_sign",
     "web_fetch",
+    "e2e",
 ];
 
-/// The one folder a `web_fetch` result may name a file in: where it saves them.
+/// The one folder a `web_fetch` or `e2e` result may name a file in: where they save them, since both
+/// carry what a website sent.
 const DOWNLOADS_PREFIX: &str = "Exports/Downloads/";
 /// Longest fidelity sentence kept on a card.
 const MAX_FIDELITY_CHARS: usize = 300;
@@ -77,7 +79,7 @@ pub fn files_from_tool_result(vault: &Path, tool: &str, result: &str) -> Vec<Val
         .iter()
         .filter_map(|e| {
             let rel = e.get("path").and_then(Value::as_str)?;
-            let within = tool != "web_fetch" || rel.starts_with(DOWNLOADS_PREFIX);
+            let within = !matches!(tool, "web_fetch" | "e2e") || rel.starts_with(DOWNLOADS_PREFIX);
             (within && vault_file_is_shareable(vault, rel)).then(|| described(vault, rel, e))
         })
         .take(MAX_FILES_PER_REPLY)

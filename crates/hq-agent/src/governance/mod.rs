@@ -36,6 +36,7 @@ mod batch;
 mod bypass_corpus_tests;
 mod card_close;
 mod charter_cover;
+mod composed;
 mod egress;
 mod everyday_cover;
 mod fleet_s1;
@@ -44,6 +45,7 @@ mod governed_tool;
 mod injection;
 mod local_reads;
 mod markers;
+mod open_cover;
 mod owner_approval;
 mod owner_ask;
 pub mod park_raiser;
@@ -77,7 +79,7 @@ pub use taint::{
     AutoFixRoundTracker, INTERNAL_CI_FAILURE_SOURCE, INTERNAL_REVIEW_VERDICT_SOURCE,
     InternalRepoEvent, MAX_AUTO_FIX_ROUNDS, SOFT_SOURCE, TaintProvenance, TaintSink, TaintTracker,
     classify_source_provenance, is_hq_branch, is_own_computer_source, is_soft_source,
-    is_untrusted_source, source_gives_way,
+    is_untrusted_source, keep_worst_source, source_gives_way,
 };
 pub use tainted_calls::fetch_site;
 pub use trackers::{DenialTracker, RepeatCallTracker};
@@ -424,6 +426,10 @@ impl ToolGuardian {
         tools: Vec<Box<dyn AgentTool>>,
         live: LiveUserTurn,
     ) -> GovernedRegistry {
+        let offered = |name: &str| tools.iter().any(|t| t.name() == name);
+        if offered("web_search") && !offered("web_fetch") {
+            self.taint.close_pages();
+        }
         let mut registry = ToolRegistry::new();
         for tool in tools {
             if !live.is_live() && tool.requires_live_user_turn() {

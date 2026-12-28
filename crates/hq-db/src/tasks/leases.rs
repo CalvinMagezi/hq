@@ -17,7 +17,13 @@ pub const LEASE_TOKEN_PREFIX: &str = "hql_";
 pub const END_RELEASED: &str = "released";
 pub const END_EXPIRED: &str = "expired";
 pub const END_SUPERSEDED: &str = "superseded";
+/// The harness recorded on a lease taken and closed in one call, for work already done.
+pub const AFTER_THE_WORK_HARNESS: &str = "claimed-after";
 pub const END_SESSION_ENDED: &str = "session_ended";
+
+/// The `harness` of a row an agent filled in after the fact with its own figure. It is not
+/// measured, so it never counts as leased time.
+pub const REPORTED_HARNESS: &str = "self-reported";
 
 /// Longest label (actor, harness, host, cwd, branch, session ref) kept.
 const MAX_LABEL_CHARS: usize = 120;
@@ -41,13 +47,13 @@ macro_rules! outside_actor_sql {
 }
 
 /// The cut-off a lease's last heartbeat is compared with: `?1` for an outside agent, `?2` for
-/// everyone else.
+/// everyone else, or earlier for a lease that asked for a longer quiet time.
 macro_rules! silent_since_sql {
     () => {
         concat!(
-            "datetime('now', CASE WHEN ",
+            "MIN(datetime('now', CASE WHEN ",
             outside_actor_sql!(),
-            " THEN ?1 ELSE ?2 END)"
+            " THEN ?1 ELSE ?2 END), datetime('now', '-' || COALESCE(quiet_secs, 0) || ' seconds'))"
         )
     };
 }
@@ -95,6 +101,22 @@ pub struct WorkSession {
     pub end_reason: Option<String>,
     /// Seconds from start to the end, or to the last sign of life while live.
     pub active_seconds: i64,
+    /// The quiet time this claim asked for, if it asked for one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet_secs: Option<i64>,
+    /// When a live lease with a quiet time becomes free if nothing more is heard.
+    #[serde(
+        serialize_with = "crate::wire_time::utc_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub quiet_until: Option<String>,
+}
+
+impl WorkSession {
+    /// How long this lease lives without a heartbeat, given the configured lease time.
+    pub fn ttl(&self, ttl_secs: i64) -> i64 {
+        lease_ttl_for(&self.actor, ttl_secs).max(self.quiet_secs.unwrap_or(0))
+    }
 }
 
 /// What a claimer says about itself. Self-declared: the lease is attribution
@@ -123,7 +145,8 @@ const LEASE_COLS: &str = "id, task_id, actor, harness, external_session_ref, hos
      harness_session_id, started_at, last_heartbeat_at, ended_at, end_reason, \
      CAST(strftime('%s', COALESCE(ended_at, CASE WHEN harness_session_id IS NULL \
          THEN last_heartbeat_at ELSE datetime('now') END)) AS INTEGER) \
-       - CAST(strftime('%s', started_at) AS INTEGER)";
+       - CAST(strftime('%s', started_at) AS INTEGER), quiet_secs, \
+     CASE WHEN ended_at IS NULL THEN datetime(last_heartbeat_at, '+' || quiet_secs || ' seconds') END";
 
 fn row_to_lease(r: &rusqlite::Row) -> rusqlite::Result<WorkSession> {
     Ok(WorkSession {
@@ -141,6 +164,8 @@ fn row_to_lease(r: &rusqlite::Row) -> rusqlite::Result<WorkSession> {
         ended_at: r.get(11)?,
         end_reason: r.get(12)?,
         active_seconds: r.get::<_, Option<i64>>(13)?.unwrap_or(0).max(0),
+        quiet_secs: r.get(14)?,
+        quiet_until: r.get(15)?,
     })
 }
 
@@ -182,6 +207,15 @@ pub(super) fn is_invisible(c: char) -> bool {
     )
 }
 
+/// A claimer's harness label, never the one that marks a row as not measured.
+fn measured_harness(harness: &str) -> String {
+    let harness = clean_label(harness);
+    match harness == REPORTED_HARNESS {
+        true => String::new(),
+        false => harness,
+    }
+}
+
 /// Names a claimer may not take, because HQ writes under them: spawned sessions
 /// are `hs-...` and the supervisor comments as `harness-session`.
 fn is_reserved_actor(actor: &str) -> bool {
@@ -190,6 +224,7 @@ fn is_reserved_actor(actor: &str) -> bool {
         || lower == "harness-session"
         || lower == "unknown"
         || lower == WEB_ACTOR
+        || lower == super::rollup::ROLLUP_ACTOR
 }
 
 fn hash_token(token: &str) -> String {
@@ -405,8 +440,8 @@ fn resume_lease(conn: &Connection, old: &WorkSession, token: &str) -> Result<Wor
     )?;
     conn.execute(
         "INSERT INTO task_work_sessions \
-         (id, task_id, actor, harness, external_session_ref, host, cwd, branch, token_hash) \
-         SELECT ?1, task_id, actor, harness, external_session_ref, host, cwd, branch, ?2 \
+         (id, task_id, actor, harness, external_session_ref, host, cwd, branch, token_hash, quiet_secs) \
+         SELECT ?1, task_id, actor, harness, external_session_ref, host, cwd, branch, ?2, quiet_secs \
          FROM task_work_sessions WHERE id = ?3",
         params![id, hash_token(token), old.id],
     )?;
@@ -436,7 +471,12 @@ pub fn list_work_sessions(
     Ok(rows)
 }
 
-fn end_lease(conn: &Connection, id: &str, ended_at_sql: &str, reason: &str) -> Result<()> {
+pub(super) fn end_lease(
+    conn: &Connection,
+    id: &str,
+    ended_at_sql: &str,
+    reason: &str,
+) -> Result<()> {
     conn.execute(
         &format!(
             "UPDATE task_work_sessions SET ended_at = {ended_at_sql}, end_reason = ?1 WHERE id = ?2"
@@ -573,7 +613,13 @@ pub fn claim(
             );
         }
         expire_stale_leases(conn, ttl_secs)?;
-        for held in live_on_task(conn, &task.id)? {
+        let holders = live_on_task(conn, &task.id)?;
+        if holders.is_empty()
+            && let Some(why) = super::rollup::parent_claim_refusal(conn, &task)?
+        {
+            anyhow::bail!(why);
+        }
+        for held in holders {
             if !same_holder(&held, who, &actor) && !takeover {
                 anyhow::bail!(held_message(&task, &held));
             }
@@ -591,7 +637,7 @@ pub fn claim(
                 id,
                 task.id,
                 actor,
-                clean_label(who.harness),
+                measured_harness(who.harness),
                 clean_label(who.external_session_ref),
                 clean_label(who.host),
                 clean_label(who.cwd),
@@ -716,6 +762,43 @@ pub fn heartbeat_session(conn: &Connection, harness_session_id: &str) -> Result<
     })
 }
 
+/// Claims a free task and hands it over in one transaction, for a small job done before anyone
+/// claimed it. A held, complete or archived task is refused as `claim` refuses it. The lease
+/// counts no time: `worked_minutes` is the caller's own figure.
+pub fn claim_after_work(
+    conn: &Connection,
+    task_ref: &str,
+    who: &LeaseIdentity,
+    ttl_secs: i64,
+    status: &str,
+    summary: &str,
+    worked_minutes: Option<i64>,
+) -> Result<Released> {
+    expire_stale_leases(conn, ttl_secs)?;
+    in_write_tx(conn, |conn| {
+        let claimed = claim(conn, task_ref, who, ttl_secs, false)?;
+        let mut done = release(conn, &claimed.token, Some(status), summary, ttl_secs)?;
+        conn.execute(
+            "UPDATE task_work_sessions SET harness = ?1, ended_at = started_at, \
+             last_heartbeat_at = started_at WHERE id = ?2",
+            params![AFTER_THE_WORK_HARNESS, done.session.id],
+        )?;
+        if let Some(minutes) = worked_minutes {
+            record_reported(conn, &done.task.id, &done.session.actor, minutes)?;
+        }
+        add_comment(
+            conn,
+            &done.task.id,
+            &done.session.actor,
+            "Claimed after the work.",
+            None,
+        )?;
+        done.session = lease_by_id(conn, &done.session.id)?
+            .ok_or_else(|| anyhow::anyhow!("lease vanished while releasing"))?;
+        Ok(done)
+    })
+}
+
 /// [`release`] for a spawned session's own open lease, found by the session id HQ proved.
 pub fn release_session(
     conn: &Connection,
@@ -748,7 +831,7 @@ fn release_lease(
                 let silent: bool = conn.query_row(
                     "SELECT harness_session_id IS NULL AND last_heartbeat_at < datetime('now', ?2) \
                      FROM task_work_sessions WHERE id = ?1",
-                    params![lease.id, ttl_expr(lease_ttl_for(&lease.actor, ttl_secs))],
+                    params![lease.id, ttl_expr(lease.ttl(ttl_secs))],
                     |r| r.get(0),
                 )?;
                 let ended_at = if silent {
@@ -774,6 +857,11 @@ fn release_lease(
                 reason.unwrap_or("ended")
             ),
         };
+        // A claim is refused on a complete task, so one that is complete now was finished by
+        // someone else while this lease held it: a release must not reopen it.
+        let finished_elsewhere = status.is_some_and(|s| s != STATUS_COMPLETE)
+            && get_task(conn, &lease.task_id)?.is_some_and(|t| t.status == STATUS_COMPLETE);
+        let may_change_status = may_change_status && !finished_elsewhere;
         let ctx = WriteCtx {
             actor: Some(&lease.actor),
             work_session_id: Some(&lease.id),
@@ -818,7 +906,13 @@ fn release_lease(
             conn,
             &lease.task_id,
             &lease.actor,
-            &release_note(status, status_applied, verification_queued, summary),
+            &release_note(
+                status,
+                status_applied,
+                verification_queued,
+                finished_elsewhere,
+                summary,
+            ),
             None,
         )?;
         let session = conn.query_row(
@@ -852,12 +946,21 @@ fn first_line(summary: &str) -> String {
 
 /// The thread comment for a release: what HQ did, then the agent's own words
 /// quoted line by line so they cannot pass for HQ's.
-fn release_note(status: Option<&str>, applied: bool, queued: bool, summary: &str) -> String {
+fn release_note(
+    status: Option<&str>,
+    applied: bool,
+    queued: bool,
+    finished: bool,
+    summary: &str,
+) -> String {
     let head = match (status, applied) {
         (Some(s), true) if queued => format!(
             "Work lease released ({s}). Completion was requested; HQ completes it once it passes verification."
         ),
         (Some(s), true) => format!("Work lease released ({s})."),
+        (Some(s), false) if finished => format!(
+            "Work lease released. Status {s} was not applied: the task was already completed."
+        ),
         (Some(s), false) => format!(
             "Work lease released. Status {s} was not applied: the task moved on since this lease expired."
         ),
@@ -914,6 +1017,56 @@ pub fn open_for_session(
     Ok(id)
 }
 
+/// Whether someone other than the session `harness_session_id` holds an open lease on the task.
+pub fn held_by_other(conn: &Connection, task_id: &str, harness_session_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM task_work_sessions WHERE task_id = ?1 AND ended_at IS NULL \
+           AND harness_session_id IS NOT ?2)",
+        params![task_id, harness_session_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Records `actor`'s own figure for work it did on a task without holding a lease, replacing any
+/// figure it gave before. `false` when a lease already measured time on the task, which wins.
+pub fn record_reported(
+    conn: &Connection,
+    task_id: &str,
+    actor: &str,
+    minutes: i64,
+) -> Result<bool> {
+    let actor = clean_label(actor);
+    let measured: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM task_work_sessions WHERE task_id = ?1 AND harness <> ?2 \
+           AND COALESCE(ended_at, datetime('now')) > started_at)",
+        params![task_id, REPORTED_HARNESS],
+        |r| r.get(0),
+    )?;
+    if measured {
+        return Ok(false);
+    }
+    conn.execute(
+        "DELETE FROM task_work_sessions WHERE task_id = ?1 AND actor = ?2 AND harness = ?3",
+        params![task_id, actor, REPORTED_HARNESS],
+    )?;
+    conn.execute(
+        "INSERT INTO task_work_sessions \
+         (id, task_id, actor, harness, token_hash, started_at, last_heartbeat_at, ended_at, end_reason) \
+         VALUES (?1, ?2, ?3, ?4, ?5, datetime('now', ?6), datetime('now'), datetime('now'), ?7)",
+        params![
+            format!("ws-{}", uuid::Uuid::new_v4().simple()),
+            task_id,
+            actor,
+            REPORTED_HARNESS,
+            hash_token(&new_token()),
+            format!("-{minutes} minutes"),
+            END_RELEASED
+        ],
+    )?;
+    changed_outside_tx(conn);
+    Ok(true)
+}
+
 /// Ends every open lease of a spawned session. Returns how many it ended.
 pub fn close_for_session(
     conn: &Connection,
@@ -947,19 +1100,6 @@ pub fn list_recent_work_sessions(
         .query_map(params![format!("-{days} days")], row_to_lease)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
-}
-
-/// The tasks `actor` holds a live (not ended) lease on, each once. Who a call is comes from the
-/// transport, so a lease held under that actor is the caller's own.
-pub fn live_task_ids_for_actor(conn: &Connection, actor: &str) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT task_id FROM task_work_sessions \
-         WHERE actor = ?1 AND ended_at IS NULL ORDER BY task_id",
-    )?;
-    let ids = stmt
-        .query_map(params![actor], |r| r.get(0))?
-        .collect::<std::result::Result<Vec<String>, _>>()?;
-    Ok(ids)
 }
 
 /// The open lease a spawned session holds, if any.

@@ -85,7 +85,8 @@ version gets `protocol_mismatch`.
 | `host.lockdown` | optional `reason` | `{"lockdown"}`; stops every agent and refuses every start until `hq host unlock` (see Lockdown). There is no unlock method. |
 | `host.workspace` | none | `root` (the HQ folder, `~/Documents/HQ`, created if missing), `os`, `wsl`, `explorer_path` (the `\\wsl$\...` path on WSL2, else null) |
 | `desktop.look` | none | what the desktop app on this computer shows in its own terminals, read from its presence notes (`~/.hq/desktop/presence`): `app` (`running`, `stale` when no note is recent, `not_running` when there are none), `updated_secs_ago`, `agents_working`, `agents_waiting_for_you`, and per space its `name`, `folder`, `stale` and `panes` (`pane`, `folder`, `agent`, `state`, `for`, `for_secs`). Terminal titles are never included: a program sets its own title, so it is outside text. Read-only; allowed through the gate |
-| `desktop.term` | `{method, params}` | one call against the desktop app's own terminals' host (`~/.hq/desktop/terminals`, a different host from this one, so the owner's shells keep running without the helper sandbox and HQ's helpers keep it). Looks: `agent.list`, `agent.get`, `agent.read`, `agent.read_since`, `agent.pending`, `agent.wait`, `agent.head`, `agent.files`. Types: `agent.send_text`, `agent.paste`, `agent.prompt`, `agent.send_keys`, `agent.answer`. Anything else (start, stop, resume, remove, run) is `desk_refused`: a terminal is the owner's shell and HQ may talk into it, not make or close it. A lockdown on this host refuses the typing calls (`locked_down`). A typing call that reached the pane stamps `~/.hq/desktop/driven/<pane>.json` (a time only), which `desktop.look` reports as `hq_input_secs_ago` on that pane for an hour. Allowed through the gate; HQ's tools reach it as the host name `<host>:desk` |
+| `desktop.term` | `{method, params}` | one call against the desktop app's own terminals' host (`~/.hq/desktop/terminals`, a different host from this one, so the owner's shells keep running without the helper sandbox and HQ's helpers keep it). Looks: `agent.list`, `agent.get`, `agent.read`, `agent.read_since`, `agent.pending`, `agent.wait`, `agent.head`, `agent.files`. Types: `agent.send_text`, `agent.paste`, `agent.prompt`, `agent.send_keys`, `agent.answer`. Anything else (start, stop, resume, remove, run) is `desk_refused` here; opening one is `desktop.term_open`, below. A lockdown on this host refuses the typing calls (`locked_down`). A typing call that reached the pane stamps `~/.hq/desktop/driven/<pane>.json` (a time only), which `desktop.look` reports as `hq_input_secs_ago` on that pane for an hour. Allowed through the gate; HQ's tools reach it as the host name `<host>:desk` |
+| `desktop.term_open` | `name`, `cwd?`, `check?` | a new login shell of the owner's own, with no sandbox, in the desktop app's terminals host. `name` starts with `ag-`; at most 8 such panes. Leaves a note in `~/.hq/desktop/opened/` that the app turns into a tab. Refused under lockdown; fenced. With `check` it only says whether one could be opened, so no card is filed for one that cannot. Used only by `desk_terminal` after the owner's card (`docs/security/DESK_TERMINALS.md`) |
 | `desktop.mod_list`, `desktop.mod_put`, `desktop.mod_set`, `desktop.mod_undo`, `desktop.mod_remove` | `{}`, `{text, on?}`, `{id, on}`, `{id, digest}`, `{id}` | desktop mods (`docs/DESKTOP_MODS.md`) in `~/.hq/desktop/mods/`. `mod_put` checks the mod file text with the same checker the window uses and refuses a mod that is not whole with its problems (`bad_mod`), keeps the file it replaces for Undo, and with `on: true` records the owner's yes for exactly those bytes (the chat card they tapped); it returns the file's `digest`, its `standing` and what it does in sentences. `mod_undo` takes back that one put and only while the file still has the `digest`. A mod is data, never a script: it can only change colors and add buttons that type a listed command into one of the owner's terminals when the owner presses them. Allowed through the gate |
 | `host.dirs` | optional `path` (the HQ folder when absent) | `path`, `parent`, `dirs` (`name`, `path`), `truncated`; only folders inside the HQ folder, symlinks out of it refused |
 | `host.mkdir` | `name`, optional `parent` | `{"path"}`; one folder name (no slashes, colons, `~`, `$` or backticks), idempotent |
@@ -794,7 +795,8 @@ over with nothing to start it again.
 Without a sandbox program such a computer also needs `--allow-unsandboxed`, and a helper there
 starts only with `sandbox: "none"`: approved in HQ's own chat, or from your connector once you list
 the computer in `agent_host.unsandboxed.trusted_hosts` (see "Starting a helper unsandboxed" in
-`AGENT_SESSIONS.md`).
+`AGENT_SESSIONS.md`). To stop most cards for work there from your own chat as well, open the computer to HQ
+(`security/OPEN_COMPUTERS.md`).
 
 ### Reloading without stopping terminals
 
@@ -1085,9 +1087,9 @@ Needs you (`host_disk`, `crates/hq-tools/src/machines/disk.rs`): how low it is, 
 given back, whether the plan needs a download, and the words to ask HQ. It leaves when the machine is
 back above target. Nothing is removed until the owner says so and approves the card.
 
-**Limits, said plainly.** Docker images and Android SDK caches are not on the list yet
-(`docs/techdebt/host-clean-docker-and-sdk.md`). Nothing stops helpers from starting on a full disk
-yet (the placement score, `docs/techdebt/host-clean-placement-not-built.md`). Sizes count blocks and
+**Limits, said plainly.** Docker images and Android SDK caches are not on the list yet.
+Nothing stops helpers from starting on a full disk
+yet (the placement score). Sizes count blocks and
 stop after a time budget, so a very large folder shows "at least". The first release with
 `host.clean_*` must be installed on the computer once (`host_update`): an older host answers
 `unknown_method` and the tool says so.
@@ -1112,7 +1114,7 @@ stop after a time budget, so a very large folder shows "at least". The first rel
 
 `hq machines fix [host]` shows the same look on the computer itself. The host must be on a build that has `host.ops_*` (`host_update`); an older one answers `unknown_method` and the tool says so.
 
-**Limits, said plainly.** Walk-away and charters do not lift these cards yet (`docs/techdebt/host-fix-always-asks.md`). The Mac commands have not been run on a real Mac (`docs/techdebt/host-fix-not-run-on-a-mac.md`). Moving files between machines is not built.
+**Limits, said plainly.** Walk-away and charters do not lift these cards yet. The Mac commands have not been run on a real Mac (`docs/techdebt/host-fix-not-run-on-a-mac.md`). Moving files between machines is not built.
 
 ### Restore points: the way back from a command
 
@@ -1405,3 +1407,8 @@ only where the app is running or lately was).
   views are not part of "every host" for lockdown: they are the same computer, which the lockdown already
   covers.
 - A host older than this change answers `host_too_old` for `:desk`; `host_update` fixes it.
+
+**One yes per terminal.** `desk_terminal` (`list`, `take`, `start`, `read`, `type`, `keys`, `release`) is the
+other door to the same terminals: the owner approves a terminal once, and the agent then reads and types there
+with no further card. `start` opens a new terminal for it, shown as a tab of the desktop app. What that means,
+and how it ends, is in `docs/security/DESK_TERMINALS.md`.

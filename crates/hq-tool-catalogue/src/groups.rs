@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use hq_tool_api::registry::HqTool;
+use hq_tools::connected_work;
 use hq_tools::lockbox::door::Door;
 use hq_tools_coding::coding;
 use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
 use hq_tools_web::{imagegen, remote_mcp, web};
 
+use crate::hands::Hands;
 use crate::keeper::AtTheDoor;
 use crate::{Surface, Surfaces, ToolServices, ToolSpec};
 
@@ -55,6 +57,8 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("host", Surfaces::Both, host).db(),
     spec("night", Surfaces::Chat, night).db(),
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
+    // A connected app's own requests for the owner's yes.
+    spec("own_approvals", Surfaces::Mcp, own_approvals).db(),
     // Outside agents only: HQ's own chat has its own `run_steps` (`hq-agent`).
     spec("run_steps", Surfaces::Mcp, run_steps),
     spec("trace", Surfaces::Mcp, trace).db(),
@@ -65,8 +69,16 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("outside_screen", Surfaces::Mcp, outside_screen).db(),
     // Outside agents only: HQ's own chat runs commands with `host_run`.
     spec("work_pass", Surfaces::Mcp, work_pass).db(),
+    spec("desk_terminal", Surfaces::Chat, desk_terminal).db(),
+    spec(
+        "outside_desk_terminal",
+        Surfaces::Mcp,
+        outside_desk_terminal,
+    )
+    .db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("test_browser", Surfaces::Mcp, test_browser).db(),
+    spec("app_test", Surfaces::Both, app_test).db(),
     spec("lockbox_request", Surfaces::Mcp, lockbox_request).db(),
     spec("lockbox_from_file", Surfaces::Both, lockbox_from_file).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
@@ -123,7 +135,9 @@ fn vault(s: &ToolServices) -> Tools {
     {
         tools.retain(|t| t.name() != "context_packet");
         tools.push(Box::new(
-            hq_tools::vault::ContextPacketTool::new(vault, s.db.clone()).with_chat_thread(thread),
+            hq_tools::vault::ContextPacketTool::new(vault, s.db.clone())
+                .with_chat_thread(thread)
+                .with_query_embedder(hq_tools::vault::configured_query_embedder()),
         ));
     }
     tools
@@ -152,6 +166,18 @@ fn look_at_image(s: &ToolServices) -> Tools {
 /// and nothing outside the owner's own chat may drive their computer.
 fn computer_screen(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::computer_screen::ComputerScreenTool)]
+}
+
+fn desk_terminal(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::desk_terminal::DeskTerminalTool::chat(
+        s.db(),
+    ))]
+}
+
+fn outside_desk_terminal(s: &ToolServices) -> Tools {
+    vec![Box::new(
+        hq_tools::desk_terminal::DeskTerminalTool::outside(s.db()),
+    )]
 }
 
 fn work_pass(s: &ToolServices) -> Tools {
@@ -330,6 +356,15 @@ fn approvals_census(s: &ToolServices) -> Tools {
     )]
 }
 
+fn own_approvals(s: &ToolServices) -> Tools {
+    use hq_tools::own_approvals as own;
+    vec![
+        Box::new(own::ApprovalStatusTool::new(s.db())),
+        Box::new(own::ApprovalWithdrawTool::new(s.db())),
+        Box::new(own::ApprovalRunTool),
+    ]
+}
+
 /// What agents did, from the append-only ledger: over MCP, on the owner's full key.
 fn trace(s: &ToolServices) -> Tools {
     vec![
@@ -363,6 +398,14 @@ fn helper_browser(_: &ToolServices) -> Tools {
 /// A browser HQ runs for a test, for helpers and outside agents. HQ's own chat has `e2e`.
 fn test_browser(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::e2e::TestBrowserTool::new(s.db()))]
+}
+
+/// "Test this app": the shared list several testers of one app work from.
+fn app_test(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::app_test::AppTestTool::new(
+        s.db(),
+        s.vault_path.clone(),
+    ))]
 }
 
 /// A card for the owner to put a login or key in the Lockbox, for helpers and outside agents. HQ's
@@ -407,8 +450,13 @@ fn subagent_runs(s: &ToolServices) -> Tools {
     hq_tools::subagent_runs::create_subagent_run_tools(s.db(), origin)
 }
 
+/// `watch_create` and its pair run a model turn on a timer and answer a Telegram or Discord chat,
+/// so only those chats have them. Elsewhere they could only fail, and `watcher` answers.
 fn watches(s: &ToolServices) -> Tools {
-    hq_tools::background_turns::create_watch_tools(s.db(), watch_origin(s))
+    match watch_origin(s) {
+        Some(origin) => hq_tools::background_turns::create_watch_tools(s.db(), Some(origin)),
+        None => Vec::new(),
+    }
 }
 
 fn tasks(s: &ToolServices) -> Tools {
@@ -529,8 +577,11 @@ fn routines(s: &ToolServices) -> Tools {
 
 /// `watcher`: waits for a page, mail, a computer, a note or the phone, with no model call.
 fn watcher(s: &ToolServices) -> Tools {
-    let senses =
-        hq_tools::watcher::senses(std::sync::Arc::new(web::WatchReach), s.vault_path.clone());
+    let senses = hq_tools::watcher::senses(
+        std::sync::Arc::new(web::WatchReach),
+        crate::watch_apps(s.vault_path.clone()),
+        s.vault_path.clone(),
+    );
     hq_tools::watcher::create_watcher_tools(s.db(), senses, s.web_thread())
 }
 
@@ -545,7 +596,26 @@ fn remote_mcp_tools(s: &ToolServices) -> Tools {
         Door::Chat => None,
         door => Some(Arc::new(AtTheDoor(door))),
     };
-    remote_mcp::create_remote_mcp_tools(&remotes, config.governance.remote_mcp_ask, keeper)
+    for server in &remotes {
+        connected_work::set_vault(&server.name, &s.vault_path);
+    }
+    let around = Arc::new(Hands(connected_work::Around {
+        vault: s.vault_path.clone(),
+        db: s.db.clone(),
+    }));
+    let mut tools = remote_mcp::create_remote_mcp_tools(
+        &remotes,
+        config.governance.remote_mcp_ask,
+        keeper,
+        Some(around),
+    );
+    // Only where there is something connected, so an install without any carries no extra tool.
+    if !tools.is_empty()
+        && let Some(db) = s.db.clone()
+    {
+        tools.push(Box::new(connected_work::sent::SentLogTool { db }));
+    }
+    tools
 }
 
 /// `web_search`: SearxNG when configured, then the built-in keyless engines, then Brave. The chat
@@ -595,7 +665,12 @@ fn github(s: &ToolServices) -> Tools {
         .config
         .map(|c| c.github_write.repos.clone())
         .unwrap_or_default();
-    hq_tools::github::create_github_tools(&repos)
+    let mut tools = hq_tools::github::create_github_tools(&repos);
+    tools.push(Box::new(hq_tools::github::device_run::DeviceRunTool::new(
+        s.vault_path.clone(),
+        repos,
+    )));
+    tools
 }
 
 fn lockbox_door(s: &ToolServices) -> Door {
@@ -663,7 +738,12 @@ fn system_info(s: &ToolServices) -> Tools {
 }
 
 fn notify(s: &ToolServices) -> Tools {
-    hq_tools::notify::create_notify_tools(s.db(), s.vault_path.clone(), s.config)
+    let mut tools = hq_tools::notify::create_notify_tools(s.db(), s.vault_path.clone(), s.config);
+    tools.push(Box::new(hq_tools::send_to_devices::SendToDevicesTool::new(
+        s.db(),
+        lockbox_door(s),
+    )));
+    tools
 }
 
 fn wake(s: &ToolServices) -> Tools {

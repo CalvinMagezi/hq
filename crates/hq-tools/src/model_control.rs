@@ -20,8 +20,9 @@ pub use link::{
     apply as apply_copilot_link, choose_model, commit as commit_copilot_link,
     prepare as prepare_copilot_link, store_and_commit as store_and_commit_copilot_link,
 };
+pub mod chatgpt;
 mod picker;
-pub use picker::{Catalog, Lent, PickerList, load_catalog, picker_list};
+pub use picker::{Catalog, LONG_SUFFIX, Lent, PickerList, load_catalog, picker_list};
 
 pub fn create_model_tools() -> Vec<Box<dyn HqTool>> {
     vec![Box::new(CopilotModelsTool), Box::new(ModelSwitchTool)]
@@ -254,7 +255,9 @@ enum NeededWire {
 }
 
 /// A new backend for a catalog model, cloned from an existing Copilot-backed entry so it reuses that
-/// entry's endpoint and credential. `None` when the chain has no Copilot entry that can carry it.
+/// entry's endpoint and credential. A Claude model speaks Copilot's Messages wire, which only the
+/// native Copilot kind does: with no such entry yet, one is made from any other Copilot entry.
+/// `None` when the chain has no Copilot entry at all.
 fn backend_for_catalog_model(
     chain: &[BackendEntry],
     model: &CopilotModelInfo,
@@ -263,7 +266,8 @@ fn backend_for_catalog_model(
     let template = match wire {
         NeededWire::Messages => chain
             .iter()
-            .find(|b| b.kind == BackendKind::GithubCopilotApi && b.enabled),
+            .find(|b| b.kind == BackendKind::GithubCopilotApi && b.enabled)
+            .or_else(|| chain.iter().find(|b| is_copilot_backend(b) && b.enabled)),
         NeededWire::Responses | NeededWire::Chat => {
             let want = if wire == NeededWire::Responses {
                 WireApi::Responses
@@ -281,16 +285,26 @@ fn backend_for_catalog_model(
         }
     }?;
     let mut entry = template.clone();
-    let taken = chain.iter().any(|b| b.name == model.id);
-    entry.name = if taken {
-        format!("{}-copilot", model.id)
-    } else {
-        model.id.clone()
-    };
+    let taken = |name: &str| chain.iter().any(|b| b.name == name);
+    let mut name = model.id.clone();
+    if taken(&name) {
+        name = format!("{}-copilot", model.id);
+    }
+    let mut n = 2;
+    while taken(&name) {
+        name = format!("{}-copilot-{n}", model.id);
+        n += 1;
+    }
+    entry.name = name;
     entry.model = Some(model.id.clone());
     entry.effort = None;
     entry.enabled = true;
-    if entry.kind == BackendKind::OpenaiCompatible {
+    if wire == NeededWire::Messages {
+        entry.kind = BackendKind::GithubCopilotApi;
+        entry.endpoint = None;
+        entry.wire = WireApi::ChatCompletions;
+        entry.prompted_tools = false;
+    } else if entry.kind == BackendKind::OpenaiCompatible {
         entry.wire = if wire == NeededWire::Responses {
             WireApi::Responses
         } else {
@@ -516,11 +530,43 @@ pub struct SwitchOutcome {
     pub declared: Option<Value>,
 }
 
+/// The backend a name means. A pick from the Copilot list (`catalog` holds it) means Copilot,
+/// even when another service, such as the ChatGPT plan, serves a model of the same name.
+fn resolve_pick(
+    backends: &hq_core::config::BackendsConfig,
+    name: &str,
+    catalog: Option<&[CopilotModelInfo]>,
+) -> ModelResolution {
+    let found = resolve_model_arg(backends, name);
+    let listed = catalog.is_some_and(|c| c.iter().any(|m| m.id.eq_ignore_ascii_case(name)));
+    let ModelResolution::Backend(backend) = &found else {
+        return found;
+    };
+    let named = backends
+        .backends
+        .iter()
+        .any(|e| e.name.eq_ignore_ascii_case(name));
+    if !listed || named || backends.backend(backend).is_some_and(is_copilot_backend) {
+        return found;
+    }
+    let copilot = backends.backends.iter().find(|e| {
+        e.enabled
+            && is_copilot_backend(e)
+            && e.model
+                .as_deref()
+                .is_some_and(|m| m.eq_ignore_ascii_case(name))
+    });
+    match copilot {
+        Some(entry) => ModelResolution::Backend(entry.name.clone()),
+        None => ModelResolution::NoMatch(name.to_string()),
+    }
+}
+
 /// Two switches at once would each edit the same file from the same starting text.
 static SWITCH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Make `name` (a backend name or a model id) the primary backend, declaring a backend for a
-/// catalog model that has none. The one path the chat command, the `model_switch` tool and the
+/// Make `name` (a backend name, a model id, or a model id with [`LONG_SUFFIX`] for its long
+/// context size) the primary backend, declaring a backend for a catalog model that has none. The one path the chat command, the `model_switch` tool and the
 /// owner's settings routes share. `catalog` is a list the caller already holds, else it is read live.
 pub async fn switch_primary(
     name: &str,
@@ -538,7 +584,27 @@ pub async fn switch_primary(
         Some(front) => front.name.clone(),
         None => config.backends.primary.clone(),
     };
-    let resolution = resolve_model_arg(&config.backends, name);
+    let asked_long = name.trim().strip_suffix(LONG_SUFFIX);
+    let name = asked_long.unwrap_or(name).trim();
+    if asked_long.is_some()
+        && let Some(models) = catalog
+        && !models
+            .iter()
+            .any(|m| m.id.eq_ignore_ascii_case(name) && m.limits.long_prompt.is_some())
+    {
+        bail!("`{name}` has no long context size on this Copilot subscription.");
+    }
+    let resolution = match resolve_pick(&config.backends, name, catalog) {
+        // Switched off, but the catalog offers the model: declare a fresh entry for it.
+        ModelResolution::Backend(b)
+            if config.backends.backend(&b).is_some_and(|e| {
+                !e.enabled && is_copilot_backend(e) && e.model.as_deref() == Some(name)
+            }) =>
+        {
+            ModelResolution::NoMatch(name.to_string())
+        }
+        other => other,
+    };
     // A lent model has no entry in `config.yaml` (it is never written there), so picking it is
     // turning the lent models back on.
     if matches!(resolution, ModelResolution::NoMatch(_))
@@ -575,7 +641,44 @@ pub async fn switch_primary(
         }
     };
     let leaving_lent = lent.front.is_some();
+    // The context size is chosen by model: the long row turns it on, the model's plain row off.
+    let model_id = HqConfig::load_cached()
+        .unwrap_or_default()
+        .backends
+        .backend(&backend)
+        .and_then(|b| b.model.clone());
+    let want_long = model_id.as_deref().and_then(|id| {
+        if asked_long.is_some() {
+            Some(true)
+        } else {
+            id.eq_ignore_ascii_case(name).then_some(false)
+        }
+    });
+    let resized = match (want_long, model_id.as_deref()) {
+        (Some(on), Some(id)) => {
+            hq_core::config::long_context_on(&hq_core::config::long_context_path(), id) != on
+        }
+        _ => false,
+    };
+    let keep_size = |changed: bool| -> Result<()> {
+        if changed && let (Some(on), Some(id)) = (want_long, model_id.as_deref()) {
+            hq_core::config::set_long_context(&hq_core::config::long_context_path(), id, on)?;
+        }
+        Ok(())
+    };
     if backend == config.backends.primary && !leaving_lent {
+        keep_size(resized)?;
+        if resized {
+            return Ok(SwitchOutcome {
+                changed: true,
+                backend,
+                previous_primary: config.backends.primary.clone(),
+                previous_model: before.clone(),
+                model: model_id.clone(),
+                active_model: before,
+                declared,
+            });
+        }
         return Ok(SwitchOutcome {
             changed: false,
             backend,
@@ -598,6 +701,7 @@ pub async fn switch_primary(
     if leaving_lent {
         set_lent_off(&HqConfig::bridge_dir(), true)?;
     }
+    keep_size(resized)?;
     let after_config = HqConfig::load_cached().unwrap_or_default();
     let after = resolve_session_model(&after_config);
     // Let go of the local model that was in use, so a computer does not hold it for nobody.
@@ -634,10 +738,11 @@ pub async fn set_background(
     let config = HqConfig::load_cached().unwrap_or_default();
     let scope = scope.unwrap_or_else(|| config.backends.background_scope.clone());
     let mut declared = None;
-    let backend = match name.map(str::trim) {
+    // The size is a property of the model, set where the main model is picked.
+    let backend = match name.map(|n| n.trim().trim_end_matches(LONG_SUFFIX)) {
         None => config.backends.background.trim().to_string(),
         Some("") => String::new(),
-        Some(wanted) => match resolve_model_arg(&config.backends, wanted) {
+        Some(wanted) => match resolve_pick(&config.backends, wanted, catalog) {
             ModelResolution::Backend(b) => b,
             ModelResolution::NoMatch(_) => {
                 let entry = declare_from_catalog(&config, wanted, catalog).await?;
@@ -804,6 +909,37 @@ mod tests {
             &json!({"id": id, "supported_endpoints": endpoints, "capabilities": {"type": "chat"}}),
         )
         .unwrap()
+    }
+
+    /// The ChatGPT plan and Copilot can serve a model of the same name.
+    #[test]
+    fn a_pick_from_the_copilot_list_never_lands_on_the_plan() {
+        use hq_core::config::BackendsConfig;
+        let mut backends = chain();
+        let mut plan = backends[0].clone();
+        plan.name = "chatgpt".into();
+        plan.kind = BackendKind::ChatgptPlan;
+        plan.model = Some("gamma-3".into());
+        backends.insert(0, plan);
+        let mut config = BackendsConfig {
+            primary: "chatgpt".into(),
+            backends,
+            ..BackendsConfig::default()
+        };
+        let listed = [catalog_model("gamma-3", &["/responses"])];
+        let pick = |config: &BackendsConfig, name: &str| resolve_pick(config, name, Some(&listed));
+        // No Copilot entry serves it yet: one is declared, rather than taking the plan's.
+        assert!(matches!(
+            pick(&config, "gamma-3"),
+            ModelResolution::NoMatch(_)
+        ));
+        // The plan named by its own entry is still the plan.
+        assert!(matches!(pick(&config, "chatgpt"), ModelResolution::Backend(n) if n == "chatgpt"));
+        let mut copilot = config.backends[1].clone();
+        copilot.name = "gamma".into();
+        copilot.model = Some("gamma-3".into());
+        config.backends.push(copilot);
+        assert!(matches!(pick(&config, "gamma-3"), ModelResolution::Backend(n) if n == "gamma"));
     }
 
     #[test]
@@ -996,6 +1132,7 @@ mod tests {
                 error: None,
             },
             &picker::Lent::default(),
+            &[],
         );
         assert_eq!(list.active_backend, "opencode-go");
         assert!(list.chain.iter().any(|row| {
@@ -1024,6 +1161,91 @@ mod tests {
             "opencode-go"
         );
         assert_eq!(back.active_model, "deepseek-v4.1-flash");
+
+        // A seat signed in on a GPT model has only an OpenAI-shaped Copilot entry. A Claude model
+        // still switches: its native entry is made from that one.
+        std::fs::write(
+            &path,
+            concat!(
+                "default_model: x\n",
+                "backends:\n",
+                "  version: 1\n",
+                "  primary: copilot\n",
+                "  fallbacks: []\n",
+                "  backends:\n",
+                "  - name: copilot\n",
+                "    kind: openai-compatible\n",
+                "    endpoint: https://api.githubcopilot.com\n",
+                "    credential_env: COPILOT_GITHUB_TOKEN\n",
+                "    wire: responses\n",
+                "    model: gpt-6-luna\n",
+                "    enabled: true\n",
+                "  - name: claude-sonnet-5.5\n",
+                "    kind: github-copilot-api\n",
+                "    model: claude-sonnet-5.5\n",
+                "    enabled: false\n",
+            ),
+        )
+        .unwrap();
+        let sonnet = summarize_entry(&json!({
+            "id": "claude-sonnet-5.5",
+            "supported_endpoints": ["/v1/messages", "/chat/completions"],
+            "capabilities": {"type": "chat"},
+            "billing": {"token_prices": {
+                "default": {"max_prompt_tokens": 200_000},
+                "long_context": {"max_prompt_tokens": 936_000}
+            }}
+        }))
+        .unwrap();
+        let catalog = vec![sonnet];
+        let picked = switch_primary("claude-sonnet-5.5", Some(&catalog))
+            .await
+            .unwrap();
+        assert!(picked.changed);
+        assert_eq!(picked.backend, "claude-sonnet-5.5-copilot");
+        let cfg = HqConfig::load_cached().unwrap();
+        let entry = cfg.backends.backend(&picked.backend).unwrap();
+        assert_eq!(entry.kind, BackendKind::GithubCopilotApi);
+        assert_eq!(entry.endpoint, None);
+        assert_eq!(
+            entry.credential_env.as_deref(),
+            Some("COPILOT_GITHUB_TOKEN")
+        );
+
+        // The long row is the same entry with the long size on; the plain row turns it off.
+        let long_file = hq_core::config::long_context_path();
+        let long = switch_primary("claude-sonnet-5.5@long-context", Some(&catalog))
+            .await
+            .unwrap();
+        assert!(long.changed, "only the size changed");
+        assert_eq!(long.backend, picked.backend);
+        assert!(hq_core::config::long_context_on(
+            &long_file,
+            "claude-sonnet-5.5"
+        ));
+        let same = switch_primary("claude-sonnet-5.5@long-context", Some(&catalog))
+            .await
+            .unwrap();
+        assert!(!same.changed);
+        // Naming the backend keeps the size; naming the model picks the usual one.
+        let kept = switch_primary(&picked.backend, Some(&catalog))
+            .await
+            .unwrap();
+        assert!(!kept.changed);
+        let usual = switch_primary("claude-sonnet-5.5", Some(&catalog))
+            .await
+            .unwrap();
+        assert!(usual.changed);
+        assert!(!hq_core::config::long_context_on(
+            &long_file,
+            "claude-sonnet-5.5"
+        ));
+        assert!(
+            switch_primary("gpt-6-luna@long-context", Some(&catalog))
+                .await
+                .is_err(),
+            "a model with one size has no long row"
+        );
     }
 
     #[test]

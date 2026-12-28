@@ -154,14 +154,16 @@ pub(crate) fn write_system_file(vault_path: &Path, name: &str, content: &str) ->
 
 /// Read all system files and pinned notes into a `SystemContext`.
 pub fn get_system_context(vault_path: &Path) -> Result<SystemContext> {
-    get_system_context_keeping(vault_path, &|_, _| true)
+    get_system_context_keeping(vault_path, &|_, _| true, None)
 }
 
 /// Like [`get_system_context`], but a pinned note enters the context only when
-/// `keep(path, content)` says so (for example, only pins the owner made).
+/// `keep(path, content)` says so (for example, only pins the owner made). `notebook_pins` is
+/// what [`get_pinned_notes_report`] takes.
 pub fn get_system_context_keeping(
     vault_path: &Path,
     keep: &PinFilter<'_>,
+    notebook_pins: Option<&[String]>,
 ) -> Result<SystemContext> {
     // One file that cannot be read must not cost the chat the others.
     let read = |name: &str| {
@@ -180,7 +182,7 @@ pub fn get_system_context_keeping(
     let config = parse_config_table(&config_raw);
 
     // Scan for pinned notes
-    let (pinned_notes, pinned_scan) = get_pinned_notes_report(vault_path, keep)?;
+    let (pinned_notes, pinned_scan) = get_pinned_notes_report(vault_path, keep, notebook_pins)?;
 
     Ok(SystemContext {
         soul,
@@ -196,7 +198,12 @@ pub fn get_system_context_keeping(
 /// Directories scanned for pinned notes, relative to vault root. `_system/`
 /// is HQ's own natural home for a self-maintained pinned note (see
 /// FEATURE-REQUESTS.md FR-002), so it must be scanned like any other.
-const PINNED_SCAN_DIRS: &[&str] = &["Notebooks", "_system", "_plans", "_moc"];
+const PINNED_SCAN_DIRS: &[&str] = &[NOTEBOOKS, "_system", "_plans", "_moc"];
+
+const NOTEBOOKS: &str = "Notebooks";
+
+/// Pins that keep a place under [`PINNED_CAP`] however many notes are pinned ahead of them.
+const RESERVED_PINS: &[&str] = &["_system/PREFERENCES.md", "_system/STANDING_RULES.md"];
 
 /// Where HQ keeps every earlier version of its identity note (`hq_tools::identity_note`). A copy
 /// keeps `pinned: true`, so the scan walks past this folder.
@@ -218,18 +225,28 @@ pub fn pin_is_in_prompt_already(rel_path: &str) -> bool {
 /// Decides whether a pinned note (vault-relative path, raw content) is loaded.
 pub type PinFilter<'a> = dyn Fn(&str, &str) -> bool + 'a;
 
-/// Scan [`PINNED_SCAN_DIRS`] recursively for notes with `pinned: true`, in name order, at
-/// most 10 in total, and report which directories existed vs. were missing
-/// so a caller can surface the scan instead of silently returning nothing.
+/// Look in [`PINNED_SCAN_DIRS`] for notes with `pinned: true`, in name order, at most
+/// [`PINNED_CAP`] in total, and report which directories existed vs. were missing so a caller can
+/// surface the scan instead of silently returning nothing. [`RESERVED_PINS`] come first and are
+/// never crowded out.
 ///
-/// This is the one walk behind the pinned notes in HQ's context. The apps call it too, to mark
+/// `notebook_pins` are the paths the note index holds as pinned. With them, `Notebooks/` is not
+/// walked: only those files are read, and each must still pin itself. `None` (the index has not
+/// finished a first pass, or the caller has none) walks the folder.
+///
+/// This is the one list behind the pinned notes in HQ's context. The apps call it too, to mark
 /// which pins HQ reads, so what they show cannot differ from what the prompt loads.
 pub fn get_pinned_notes_report(
     vault_path: &Path,
     keep: &PinFilter<'_>,
+    notebook_pins: Option<&[String]>,
 ) -> Result<(Vec<Note>, PinnedScanReport)> {
     let mut pinned = Vec::new();
     let mut report = PinnedScanReport::default();
+
+    for rel in RESERVED_PINS {
+        read_pin(vault_path, rel, &mut pinned, keep);
+    }
 
     for dir_name in PINNED_SCAN_DIRS {
         // Once the cap is hit, stop entirely rather than keep marking later
@@ -245,10 +262,55 @@ pub fn get_pinned_notes_report(
             continue;
         }
         report.scanned.push((*dir_name).to_string());
-        collect_pinned(&dir, vault_path, &mut pinned, keep);
+        match notebook_pins {
+            Some(paths) if *dir_name == NOTEBOOKS => {
+                read_indexed_pins(vault_path, paths, &mut pinned, keep);
+            }
+            _ => collect_pinned(&dir, vault_path, &mut pinned, keep),
+        }
     }
 
     Ok((pinned, report))
+}
+
+/// The pins the index names under `Notebooks/`, in the order the walk would meet them.
+fn read_indexed_pins(
+    vault_root: &Path,
+    paths: &[String],
+    out: &mut Vec<Note>,
+    keep: &PinFilter<'_>,
+) {
+    let mut paths: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|p| {
+            let mut parts = p.split('/');
+            parts.next() == Some(NOTEBOOKS) && parts.all(|c| !c.starts_with('.'))
+        })
+        .collect();
+    paths.sort_by(|a, b| a.split('/').cmp(b.split('/')));
+    for rel in paths {
+        if out.len() >= PINNED_CAP {
+            return;
+        }
+        read_pin(vault_root, rel, out, keep);
+    }
+}
+
+/// Adds the note at `rel` if it is a plain file that pins itself and `keep` lets it through. The
+/// index may be a moment behind, so the file as it is now decides.
+fn read_pin(vault_root: &Path, rel: &str, out: &mut Vec<Note>, keep: &PinFilter<'_>) {
+    let path = vault_root.join(rel);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return;
+    };
+    if meta.is_file()
+        && let Some(raw) = read_if_pinned(&path, &meta)
+        && keep(rel, &raw)
+        && let Ok(note) = crate::notes::read_note(vault_root, rel)
+    {
+        out.push(note);
+    }
 }
 
 /// Collects the pinned notes under `dir` into `out` until it holds [`PINNED_CAP`], in name order
@@ -280,18 +342,10 @@ fn collect_pinned(dir: &Path, vault_root: &Path, out: &mut Vec<Note>, keep: &Pin
             if !hidden && rel != Path::new(HISTORY_DIR) {
                 collect_pinned(&path, vault_root, out, keep);
             }
-        } else if kind.is_file()
-            && path.extension().is_some_and(|ext| ext == "md")
-            && let Some(raw) = entry
-                .metadata()
-                .ok()
-                .and_then(|m| read_if_pinned(&path, &m))
-        {
-            let rel = rel.to_string_lossy().to_string();
-            if keep(&rel, &raw)
-                && let Ok(note) = crate::notes::read_note(vault_root, &rel)
-            {
-                out.push(note);
+        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "md") {
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            if !RESERVED_PINS.contains(&rel.as_str()) {
+                read_pin(vault_root, &rel, out, keep);
             }
         }
     }
@@ -408,6 +462,60 @@ mod tests {
     }
 
     #[test]
+    fn the_two_reserved_pins_are_never_crowded_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = |rel: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "---\npinned: true\n---\nbody\n").unwrap();
+        };
+        for i in 0..PINNED_CAP + 2 {
+            pin(&format!("Notebooks/n{i:02}.md"));
+        }
+        for rel in RESERVED_PINS {
+            pin(rel);
+        }
+        let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true, None).unwrap();
+        let paths: Vec<&str> = pinned.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(paths.len(), PINNED_CAP);
+        assert_eq!(&paths[..2], RESERVED_PINS);
+    }
+
+    #[test]
+    fn indexed_pins_match_the_walk_without_reading_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = |rel: &str, front: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!("---\n{front}\n---\nbody\n")).unwrap();
+        };
+        note("Notebooks/a/z.md", "pinned: true");
+        note("Notebooks/a b.md", "pinned: true");
+        note("Notebooks/unlisted.md", "pinned: true");
+        note("Notebooks/unpinned.md", "title: x");
+        let load = |indexed: Option<&[String]>| -> Vec<String> {
+            let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true, indexed).unwrap();
+            pinned.into_iter().map(|n| n.path).collect()
+        };
+        // An index a moment behind: it has a note that has since lost its pin, one that is gone,
+        // and does not have `unlisted.md` yet.
+        let indexed =
+            ["a b.md", "a/z.md", "unpinned.md", "gone.md"].map(|n| format!("Notebooks/{n}"));
+        assert_eq!(
+            load(Some(&indexed)),
+            ["Notebooks/a/z.md", "Notebooks/a b.md"]
+        );
+        assert_eq!(
+            load(None),
+            [
+                "Notebooks/a/z.md",
+                "Notebooks/a b.md",
+                "Notebooks/unlisted.md"
+            ]
+        );
+    }
+
+    #[test]
     fn pinned_note_in_system_dir_loads() {
         let dir = tempfile::tempdir().unwrap();
         let sys = dir.path().join("_system");
@@ -418,7 +526,7 @@ mod tests {
         )
         .unwrap();
 
-        let (pinned, report) = get_pinned_notes_report(dir.path(), &|_, _| true).unwrap();
+        let (pinned, report) = get_pinned_notes_report(dir.path(), &|_, _| true, None).unwrap();
         assert_eq!(pinned.len(), 1);
         assert!(report.scanned.contains(&"_system".to_string()));
     }
@@ -435,7 +543,7 @@ mod tests {
             std::fs::write(history.join(format!("{stamp}.md")), raw).unwrap();
         }
 
-        let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true).unwrap();
+        let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true, None).unwrap();
         let paths: Vec<&str> = pinned.iter().map(|n| n.path.as_str()).collect();
         assert_eq!(paths, ["_system/IDENTITY.md"]);
     }
@@ -457,7 +565,7 @@ mod tests {
         ] {
             std::fs::write(notebooks.join(name), raw).unwrap();
         }
-        let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true).unwrap();
+        let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true, None).unwrap();
         let mut paths: Vec<&str> = pinned.iter().map(|n| n.path.as_str()).collect();
         paths.sort_unstable();
         assert_eq!(paths, ["Notebooks/real.md", "Notebooks/yes.md"]);
@@ -495,7 +603,7 @@ mod tests {
                 .unwrap();
         };
         let pins = || {
-            get_pinned_notes_report(dir.path(), &|_, _| true)
+            get_pinned_notes_report(dir.path(), &|_, _| true, None)
                 .unwrap()
                 .0
                 .len()
@@ -541,7 +649,7 @@ mod tests {
             pin(&format!("Notebooks/n{i:02}.md"));
         }
         pin("Notebooks/Alpha/z.md");
-        let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true).unwrap();
+        let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true, None).unwrap();
         let paths: Vec<&str> = pinned.iter().map(|n| n.path.as_str()).collect();
         assert_eq!(paths[0], "Notebooks/Alpha/z.md");
         assert_eq!(paths[1], "Notebooks/n00.md");
@@ -565,7 +673,7 @@ mod tests {
         }
         std::fs::create_dir_all(dir.path().join("_system")).unwrap();
 
-        let (pinned, report) = get_pinned_notes_report(dir.path(), &|_, _| true).unwrap();
+        let (pinned, report) = get_pinned_notes_report(dir.path(), &|_, _| true, None).unwrap();
         assert_eq!(pinned.len(), 10);
         assert!(report.scanned.contains(&"Notebooks".to_string()));
         assert!(

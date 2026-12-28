@@ -163,11 +163,10 @@ impl HqTool for NotifyOwnerTool {
     }
 
     fn description(&self) -> &str {
-        "Send the owner a notification: it lands in the HQ web inbox and is pushed to every \
-         phone or browser that turned on push notifications, even with HQ closed. Use it when \
-         something finished, failed or needs the owner, not for progress chatter. Optional \
-         link opens a page of the web app (a path like /tasks). It never goes to a chat \
-         (Telegram or Discord). Rate-limited per hour."
+        "Send the owner a notification: the HQ web inbox, plus a push to every subscribed \
+         phone or browser, even with HQ closed (never Telegram or Discord). Use it when \
+         something finished, failed or needs the owner, not for progress chatter. \
+         Rate-limited per hour."
     }
 
     fn category(&self) -> &str {

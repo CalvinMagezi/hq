@@ -322,6 +322,8 @@ export interface TimeSummary {
   estimate_minutes: number | null
   leased_seconds: number
   lease_count: number
+  /** What agents said they spent on work no lease measured; not part of leased_seconds. */
+  reported_seconds: number
   live: boolean
   time_to_start_seconds: number | null
   cycle_seconds: number | null
@@ -373,6 +375,11 @@ export async function fetchTasksLinkedToClient(kind: LinkKind, ref: string): Pro
 /** Brings an archived task, and the sub-tasks archived with it, back. */
 export async function restoreTaskClient(id: string): Promise<TaskItem> {
   return readJson(await hqFetch(`/api/tasks/${encodeURIComponent(id)}/restore`, { method: 'POST' }))
+}
+
+/** Takes a task back from whoever holds it. The owner's call: agents have no way to do this. */
+export async function freeTaskClient(id: string): Promise<{ freed: number }> {
+  return readJson(await hqFetch(`/api/tasks/${encodeURIComponent(id)}/free`, { method: 'POST' }))
 }
 
 /** One task, archived or not, so a link to it always opens. */

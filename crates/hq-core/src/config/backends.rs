@@ -22,6 +22,9 @@ use super::default_true;
 /// Current schema version understood by this build.
 pub const BACKENDS_SCHEMA_VERSION: u32 = 1;
 
+/// Where a ChatGPT plan's requests go.
+pub const CHATGPT_API_BASE: &str = "https://api.openai.com/v1";
+
 fn default_backends_version() -> u32 {
     BACKENDS_SCHEMA_VERSION
 }
@@ -56,6 +59,11 @@ pub enum BackendKind {
     /// format at `api.githubcopilot.com`). Full streaming + tool-calling —
     /// unlike `GithubCopilotCli`, this is not a buffered subprocess shim.
     GithubCopilotApi,
+    /// The owner's ChatGPT plan, signed in with "Sign in with ChatGPT" (`hq chatgpt signin`, or
+    /// Connect ChatGPT on the phone and web). Served over OpenAI's public Responses API with the
+    /// sign-in's own tokens, so no key is configured. `endpoint` and `credential_env` are
+    /// ignored: the tokens only ever go to OpenAI.
+    ChatgptPlan,
 }
 
 impl BackendKind {
@@ -73,7 +81,9 @@ impl BackendKind {
             BackendKind::OpencodeGo => Some("OPENCODE_GO_API_KEY"),
             BackendKind::AnthropicCompatible => Some("ANTHROPIC_API_KEY"),
             BackendKind::OpenaiCompatible => Some("OPENAI_API_KEY"),
-            BackendKind::GithubCopilotCli | BackendKind::GithubCopilotApi => None,
+            BackendKind::GithubCopilotCli
+            | BackendKind::GithubCopilotApi
+            | BackendKind::ChatgptPlan => None,
         }
     }
 
@@ -90,6 +100,7 @@ impl BackendKind {
             BackendKind::OpencodeGo => Some("https://opencode.ai/inference/go/openai/v1"),
             BackendKind::AnthropicCompatible => Some("https://api.anthropic.com/v1"),
             BackendKind::GithubCopilotApi => Some("https://api.githubcopilot.com"),
+            BackendKind::ChatgptPlan => Some(CHATGPT_API_BASE),
             BackendKind::OpenaiCompatible | BackendKind::GithubCopilotCli => None,
         }
     }
@@ -181,8 +192,12 @@ impl BackendEntry {
             .then(|| format!("http://{host}"))
     }
 
-    /// Resolve the effective endpoint: explicit value, else the kind default.
+    /// Resolve the effective endpoint: explicit value, else the kind default. A ChatGPT plan
+    /// always answers from OpenAI, whatever the file says.
     pub fn resolved_endpoint(&self) -> Option<String> {
+        if self.kind == BackendKind::ChatgptPlan {
+            return self.kind.default_endpoint().map(str::to_string);
+        }
         self.endpoint
             .as_deref()
             .map(str::to_string)

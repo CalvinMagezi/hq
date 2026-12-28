@@ -165,8 +165,14 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::e2e::TOOL {
         return hq_tools::e2e::changes_computer(args);
     }
+    if tool == hq_tools::github::device_run::TOOL {
+        return hq_tools::github::device_run::asks_owner(args);
+    }
     if tool == hq_tools::phone_adb::TOOL {
         return hq_tools::phone_adb::changes_phone(args);
+    }
+    if tool == hq_tools::phone_hotspot::TOOL {
+        return hq_tools::phone_hotspot::switches(args);
     }
     if tool == hq_tools::browser::TOOL {
         return hq_tools::browser::needs_owner_card(args);
@@ -188,11 +194,12 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
             .is_some_and(|o| !o.trim().is_empty());
     }
     if category == hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY {
-        return hq_tools_web::remote_mcp::asks_owner(
-            hq_tools_web::remote_mcp::RemoteMcpCaller::Agent,
-            tool,
-            args,
-        );
+        return hq_tools::connected_work::has_files(args)
+            || hq_tools_web::remote_mcp::asks_owner(
+                hq_tools_web::remote_mcp::RemoteMcpCaller::Agent,
+                tool,
+                args,
+            );
     }
     zone_of(tool) != Zone::A
 }
@@ -240,6 +247,9 @@ pub struct OwnerApproval {
     /// HQ's own database could not be opened, so no card can reach the owner: every call that
     /// needs their yes is refused ([`Self::unreachable`]).
     unreachable: bool,
+    /// The opened computers a test stands in for the config file's.
+    #[cfg(test)]
+    pub(super) opened_for_test: std::sync::OnceLock<Vec<String>>,
 }
 
 /// What the model is told when a call needs the owner and HQ has no way to ask.
@@ -486,6 +496,8 @@ impl OwnerApproval {
             rules_off: false,
             pending_rule: Default::default(),
             unreachable: false,
+            #[cfg(test)]
+            opened_for_test: Default::default(),
         })
     }
 
@@ -500,6 +512,8 @@ impl OwnerApproval {
             rules_off: true,
             pending_rule: Default::default(),
             unreachable: true,
+            #[cfg(test)]
+            opened_for_test: Default::default(),
         }))
     }
 
@@ -513,6 +527,8 @@ impl OwnerApproval {
             rules_off: true,
             pending_rule: Default::default(),
             unreachable: self.unreachable,
+            #[cfg(test)]
+            opened_for_test: self.opened_for_test.clone(),
         })
     }
 
@@ -822,7 +838,7 @@ impl OwnerApproval {
         let held = without_runtime_keys(args);
         let shown = serde_json::to_string_pretty(&held).unwrap_or_default();
         let stored_chars = stored.map_or(0, |s| s.chars().count());
-        if shown.chars().count() + stored_chars > hq_tools::approval_note::card_limit(tool) {
+        if shown.chars().count() + stored_chars > hq_tools::request_view::card_limit(tool, &held) {
             return Err(format!(
                 "This {tool} call is too large for the owner to review in a message, so it cannot \
                  be approved. Split it into smaller calls."

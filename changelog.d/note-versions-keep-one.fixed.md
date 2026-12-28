@@ -1,0 +1,1 @@
+**A big vault no longer loses every earlier version.** The limit on kept note versions counted the notes as they are, so past 50 MB of notes there was nothing left to put back. It now counts only earlier text, and each note keeps at least one.

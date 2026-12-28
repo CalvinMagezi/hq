@@ -31,6 +31,10 @@ pub fn check_folder_name(name: &str) -> std::io::Result<&str> {
 /// Names of HQ's own terminals (`terminal.rs`). Reserved: an agent cannot be started under one.
 pub const TERMINAL_PREFIX: &str = "hqterm-";
 
+/// Names of the terminals an agent opened in the desktop app's own Terminals
+/// (`desktop.term_open`). The app's own panes are `t<number>`, so neither can take the other's.
+pub const DESK_OPENED_PREFIX: &str = "ag-";
+
 /// Whether a pane of this name is one of HQ's own terminals: the owner's shell, not a helper.
 pub fn is_terminal_name(name: &str) -> bool {
     name.starts_with(TERMINAL_PREFIX)

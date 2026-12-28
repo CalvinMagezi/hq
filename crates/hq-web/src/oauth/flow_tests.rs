@@ -122,6 +122,13 @@ fn app_and_db() -> (axum::Router, Arc<WsState>, tempfile::TempDir) {
 }
 
 fn app_and_db_consenting_at(consent: &str) -> (axum::Router, Arc<WsState>, tempfile::TempDir) {
+    app_with_web_token(consent, None)
+}
+
+fn app_with_web_token(
+    consent: &str,
+    web_token: Option<&str>,
+) -> (axum::Router, Arc<WsState>, tempfile::TempDir) {
     super::cimd::remember(super::cimd::ClientMetadata {
         client_id: CLIENT.into(),
         client_name: "Claude".into(),
@@ -146,9 +153,19 @@ fn app_and_db_consenting_at(consent: &str) -> (axum::Router, Arc<WsState>, tempf
     registry.register(Box::new(EchoArgs));
     registry.register(Box::new(EchoConfig));
     let vault = tempfile::TempDir::new().unwrap();
+    // A second handle on the database the state opens below.
+    let db = Arc::new(hq_db::Database::open(&vault.path().join("_data").join("vault.db")).unwrap());
+    registry.register(Box::new(hq_tools::own_approvals::ApprovalStatusTool::new(
+        db.clone(),
+    )));
+    registry.register(Box::new(
+        hq_tools::own_approvals::ApprovalWithdrawTool::new(db),
+    ));
+    registry.register(Box::new(hq_tools::own_approvals::ApprovalRunTool));
     let mut state =
         WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry));
     state.connector = Some(settings(consent));
+    state.web_auth_token = web_token.map(str::to_string);
     let state = Arc::new(state);
     let app = routes(axum::Router::new(), &state)
         .route("/mcp", axum::routing::post(crate::mcp_http::mcp_handler))
@@ -605,7 +622,7 @@ fn text_of(reply: &Value) -> String {
 /// The newest approval request for a call, as the owner's inbox holds it.
 fn newest_request(state_db: &hq_db::Database) -> hq_core::types::ValueItem {
     let mut items = hq_db::value_items::list_filtered(state_db, None, None, 50).unwrap();
-    items.retain(|i| i.source_task == "mcp-connector" && i.title.contains(" wants to run "));
+    items.retain(|i| i.source_task == "mcp-connector" && i.title.contains(" wants to "));
     items.into_iter().next().expect("an approval request")
 }
 
@@ -660,7 +677,7 @@ async fn a_call_that_cannot_run_is_refused_without_asking_the_owner() {
         "{reply}"
     );
     let asked = hq_db::value_items::list_filtered(&state.db, None, None, 50).unwrap();
-    assert!(asked.iter().all(|i| !i.title.contains(" wants to run ")));
+    assert!(asked.iter().all(|i| !i.title.contains(" wants to ")));
 }
 
 /// A connector's call for a computer that is off is not put to the owner, and a yes they gave
@@ -724,7 +741,7 @@ async fn a_risky_call_waits_through_hq_write_and_is_refused_through_hq_read() {
         hq_db::value_items::list_filtered(db, None, None, 50)
             .unwrap()
             .iter()
-            .all(|i| !i.title.contains(" wants to run ")),
+            .all(|i| !i.title.contains(" wants to ")),
         "hq_read asked the owner about a call that cannot run"
     );
 
@@ -959,7 +976,7 @@ async fn task_writes_never_wait_for_approval_on_any_grant() {
     let asked = hq_db::value_items::list_filtered(&state.db, None, None, 50)
         .unwrap()
         .into_iter()
-        .any(|i| i.title.contains(" wants to run "));
+        .any(|i| i.title.contains(" wants to "));
     assert!(!asked, "the owner was never asked");
 }
 
@@ -1122,7 +1139,7 @@ mod batch;
 
 #[cfg(unix)]
 mod level_tests;
-#[cfg(test)]
+mod own_requests;
 mod registry;
-
+mod rescope;
 mod tasks;

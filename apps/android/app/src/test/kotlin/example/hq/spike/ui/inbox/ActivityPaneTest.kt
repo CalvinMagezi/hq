@@ -1,7 +1,6 @@
 package example.hq.spike.ui.inbox
 
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -9,7 +8,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import example.hq.spike.ui.shell.LocalNeedsLayerOpen
 import example.hq.spike.ui.theme.HqTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -19,7 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Activity: the Updates | Done switch, what Done keeps, and the card that says what came in while the person was away. */
+/** The Inbox: its first screen (what needs the owner, what happened while they were away) and its history, Updates and Done. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w390dp-h1200dp-xxhdpi")
@@ -33,9 +31,11 @@ class ActivityPaneTest {
 
     private fun entry(id: String, expired: Boolean) = DoneEntry(id, "Entry $id", "2026-10-21T08:00:00Z", expired)
 
-    private fun show(ui: InboxUi, actions: InboxActions = InboxActions(), layerOpen: Boolean = true, onSeeAllowed: () -> Unit = {}) {
-        rule.setContent { HqTheme { CompositionLocalProvider(LocalNeedsLayerOpen provides layerOpen) { InboxScreen(ui, actions, onTakeLook = {}, onSeeAllowed = onSeeAllowed) } } }
+    private fun show(ui: InboxUi, actions: InboxActions = InboxActions(), onSeeAllowed: () -> Unit = {}) {
+        rule.setContent { HqTheme { InboxScreen(ui, actions, onTakeLook = {}, onSeeAllowed = onSeeAllowed) } }
     }
+
+    private fun count(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().size
 
     @Test fun doneLinksToEverythingThePersonAllowed() {
         var opened = 0
@@ -63,36 +63,24 @@ class ActivityPaneTest {
         assertEquals(0, rule.onAllNodesWithText("See everything you allowed").fetchSemanticsNodes().size)
     }
 
-    // ---------------------------------------------------------------- the tabs and the switch
-
-    @Test fun theLayerHasNeedsYouAndActivityWithTheUnreadCountOnActivity() {
-        show(InboxUi(loaded = true, tab = InboxTab.Updates, updates = listOf(update("a", false), update("b", true), update("c", false))))
-        rule.onNodeWithText("Needs you").assertIsDisplayed()
-        rule.onNodeWithText("Activity").assertIsDisplayed()
-        // Two of the three are unread: the count says 2 on Activity and on Updates under it, and never 3.
-        assertEquals(2, rule.onAllNodesWithText("2").fetchSemanticsNodes().size)
-        assertEquals(0, rule.onAllNodesWithText("3").fetchSemanticsNodes().size)
-    }
-
-    @Test fun theSwitchIsOnlyUnderActivity() {
-        show(InboxUi(loaded = true, tab = InboxTab.Needs))
-        assertEquals(0, rule.onAllNodesWithText("Done").fetchSemanticsNodes().size)
-        assertEquals(0, rule.onAllNodesWithText("Updates").fetchSemanticsNodes().size)
-    }
+    // ---------------------------------------------------------------- the history
 
     @Test fun theSwitchChoosesBetweenUpdatesAndDone() {
         val chosen = mutableListOf<InboxTab>()
         show(InboxUi(loaded = true, tab = InboxTab.Updates), InboxActions(onTab = { chosen += it }))
         rule.onNodeWithText("Updates").assertIsSelected()
         rule.onNodeWithText("Done").performClick()
-        assertEquals(listOf(InboxTab.Done), chosen)
+        rule.onNodeWithText("Earlier and history").performClick()
+        assertEquals(listOf(InboxTab.Done, InboxTab.Needs), chosen)
     }
 
-    @Test fun activityOpensOnUpdates() {
-        val chosen = mutableListOf<InboxTab>()
-        show(InboxUi(loaded = true, tab = InboxTab.Needs), InboxActions(onTab = { chosen += it }))
-        rule.onNodeWithText("Activity").performClick()
-        assertEquals(listOf(InboxTab.Updates), chosen)
+    @Test fun whatWaitsWithoutAskingIsFoldedInTheHistoryWithNoCount() {
+        val quiet = InboxCard("q", CardKind.Approval, "A held change", "b", "", "", CardIcon.Info, null, false, "Allow", null, "", "pending", section = "quiet")
+        show(InboxUi(loaded = true, tab = InboxTab.Updates, sectioned = true, needs = listOf(quiet)))
+        rule.onNodeWithText("Also waiting").assertIsDisplayed()
+        assertEquals(0, count("A held change"))
+        rule.onNodeWithText("Open").performClick()
+        rule.onNodeWithText("A held change").assertIsDisplayed()
     }
 
     // ---------------------------------------------------------------- updates
@@ -173,61 +161,65 @@ class ActivityPaneTest {
         rule.onNodeWithText("Restore").assertIsDisplayed()
     }
 
-    // ---------------------------------------------------------------- the card
+    // ---------------------------------------------------------------- the first screen
 
-    private fun showAway(ui: InboxUi, actions: InboxActions = InboxActions(), layerOpen: Boolean = false, onSeeAll: () -> Unit = {}) {
-        rule.setContent { HqTheme { CompositionLocalProvider(LocalNeedsLayerOpen provides layerOpen) { AwayCard(ui, actions, onSeeAll) } } }
+    private fun ask(id: String, kind: CardKind = CardKind.Approval, section: String? = "needs") =
+        InboxCard(id, kind, "Request $id", "b", "", "2026-10-21T08:00:00Z", CardIcon.Info, null, true, "Allow", null, "", "pending", section = section)
+
+    private fun result(id: String, title: String = "Result $id") = update(id, false, title).copy(section = "away")
+
+    @Test fun nothingWaitingSaysSoAndKeepsTheWayToTheHistory() {
+        val chosen = mutableListOf<InboxTab>()
+        show(InboxUi(loaded = true, sectioned = true), InboxActions(onTab = { chosen += it }))
+        rule.onNodeWithText("Nothing needs you").assertIsDisplayed()
+        assertEquals(0, count("While you were away"))
+        rule.onNodeWithText("Earlier and history").performClick()
+        assertEquals(listOf(InboxTab.Updates), chosen)
     }
 
-    private val five = (1..5).map { update("u$it", false, "Event $it") }
+    @Test fun finishedWorkWaitingForACheckIsNeverAskedForHere() {
+        show(InboxUi(loaded = true, sectioned = true, needs = listOf(ask("review", CardKind.TaskReview, section = null))))
+        rule.onNodeWithText("Nothing needs you").assertIsDisplayed()
+        assertEquals(0, count("Request review"))
+    }
 
-    @Test fun theCardSaysHowManyAndSince() {
-        showAway(InboxUi(loaded = true, updates = five))
+    @Test fun twoCardsShowWholeAndTheRestFold() {
+        show(InboxUi(loaded = true, sectioned = true, needs = (1..5).map { ask("a$it") }))
+        assertEquals(1, count("Request a2"))
+        assertEquals(0, count("Request a3"))
+        rule.onNodeWithText("3 more waiting for you").performClick()
+        assertEquals(1, count("Request a3"))
+    }
+
+    @Test fun whileYouWereAwayHoldsFiveLinesAndSaysSinceWhen() {
+        show(InboxUi(loaded = true, sectioned = true, updates = (1..7).map { result("u$it") }))
         rule.onNodeWithText("While you were away").assertIsDisplayed()
-        rule.onNodeWithText("5 updates since", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("Read").assertIsDisplayed()
+        rule.onNodeWithText("since", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Result u5").assertIsDisplayed()
+        assertEquals(0, count("Result u6"))
+        assertEquals(0, count("Mark all as read"))
     }
 
-    @Test fun readOpensThreeRowsAndAnAndNMore() {
-        showAway(InboxUi(loaded = true, updates = five))
-        rule.onNodeWithText("Read").performClick()
-        rule.onNodeWithText("Event 1").assertIsDisplayed()
-        rule.onNodeWithText("Event 3").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithText("Event 4").fetchSemanticsNodes().size)
-        rule.onNodeWithText("and 2 more").assertIsDisplayed()
-        rule.onNodeWithText("See all in Activity").assertIsDisplayed()
+    @Test fun anUpdateHqDidNotPickIsLeftToTheHistory() {
+        show(InboxUi(loaded = true, sectioned = true, updates = listOf(update("tip", false, "Skills improved"))))
+        assertEquals(0, count("Skills improved"))
+        assertEquals(0, count("While you were away"))
     }
 
-    @Test fun seeAllGoesToActivity() {
-        var went = 0
-        showAway(InboxUi(loaded = true, updates = five), onSeeAll = { went++ })
-        rule.onNodeWithText("Read").performClick()
-        rule.onNodeWithText("See all in Activity").performClick()
-        assertEquals(1, went)
+    @Test fun anOlderHqShowsWhatIsUnread() {
+        show(InboxUi(loaded = true, updates = listOf(update("a", false, "Unread one"), update("b", true, "Read one"))))
+        rule.onNodeWithText("Unread one").assertIsDisplayed()
+        assertEquals(0, count("Read one"))
     }
 
-    @Test fun markAllAsReadFromTheCardClosesIt() {
-        var read = 0
-        showAway(InboxUi(loaded = true, updates = five), InboxActions(onReadAll = { read++ }))
-        rule.onNodeWithText("Read").performClick()
-        rule.onNodeWithText("Mark all as read").performClick()
-        assertEquals(1, read)
-    }
-
-    @Test fun theCardIsNotThereWhenNothingIsUnread() {
-        showAway(InboxUi(loaded = true, updates = listOf(update("a", true))))
-        assertEquals(0, rule.onAllNodesWithText("While you were away").fetchSemanticsNodes().size)
-    }
-
-    @Test fun theCardStaysAwayWhileNeedsYouIsOpen() {
-        showAway(InboxUi(loaded = true, updates = five), layerOpen = true)
-        assertEquals(0, rule.onAllNodesWithText("While you were away").fetchSemanticsNodes().size)
-    }
-
-    @Test fun fewerThanThreeUnreadHaveNoAndNMore() {
-        showAway(InboxUi(loaded = true, updates = listOf(update("a", false, "Event a"), update("b", false, "Event b"))))
-        rule.onNodeWithText("Read").performClick()
-        rule.onNodeWithText("Event a").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithText("and 0 more", substring = true).fetchSemanticsNodes().size)
+    @Test fun leavingMarksTheAwayLinesSeen() {
+        val seen = mutableListOf<String>()
+        val here = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent { HqTheme { if (here.value) InboxScreen(InboxUi(loaded = true, sectioned = true, updates = listOf(result("u1"))), InboxActions(onRead = { seen += it.id }), onTakeLook = {}) } }
+        rule.waitForIdle()
+        assertEquals(emptyList<String>(), seen)
+        here.value = false
+        rule.waitForIdle()
+        assertEquals(listOf("u1"), seen)
     }
 }

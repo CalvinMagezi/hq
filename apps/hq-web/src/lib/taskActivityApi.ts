@@ -51,6 +51,7 @@ export interface ActivityLease {
   harness_session: string | null
   started_at: string
   last_heartbeat_at: string
+  quiet_until?: string | null
   ended_at: string | null
   end_reason: string | null
   live: boolean

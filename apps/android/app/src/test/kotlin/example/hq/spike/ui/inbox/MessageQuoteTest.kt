@@ -1,13 +1,11 @@
 package example.hq.spike.ui.inbox
 
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import example.hq.spike.ui.shell.LocalNeedsLayerOpen
 import example.hq.spike.ui.theme.HqTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -31,59 +29,34 @@ class MessageQuoteTest {
         assertEquals("On my way", MessageQuote("team", listOf("On my way"), more = false).shown)
     }
 
-    // ---------------------------------------------------------------- the card and the stub
+    // ---------------------------------------------------------------- the card
 
     private fun card(id: String = "a1", title: String = "Send a message to the supplier", sends: MessageQuote? = null) =
         InboxCard(id, CardKind.Approval, title, "HQ wants to run send_message", "", "2025-01-01T00:00:00Z", CardIcon.Info, null, true, "Allow", null, "", "pending", threadId = "th-1", sends = sends)
 
     private val quote = MessageQuote("supplier@example.com", listOf("Hi, can you confirm the delivery cost?", "Thank you."), more = false)
 
-    private fun showNeeds(cards: List<InboxCard>, layerOpen: Boolean, actions: InboxActions = InboxActions()) {
-        rule.setContent { HqTheme { CompositionLocalProvider(LocalNeedsLayerOpen provides layerOpen) { ChatNeeds(cards, InboxUi(loaded = true, needs = cards), actions) } } }
+    private fun showNeeds(cards: List<InboxCard>, actions: InboxActions = InboxActions()) {
+        rule.setContent { HqTheme { ChatNeeds(cards, InboxUi(loaded = true, needs = cards), actions) } }
     }
 
     @Test fun theCardQuotesTheMessageNotTheToolCall() {
-        showNeeds(listOf(card(sends = quote)), layerOpen = false)
+        showNeeds(listOf(card(sends = quote)))
         rule.onNodeWithText("To supplier@example.com").assertIsDisplayed()
         rule.onNodeWithText("“Hi, can you confirm the delivery cost?\nThank you.”").assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithText("HQ wants to run send_message").fetchSemanticsNodes().size)
     }
 
     @Test fun aCardWithNoMessageKeepsItsOwnWords() {
-        showNeeds(listOf(card()), layerOpen = false)
+        showNeeds(listOf(card()))
         rule.onNodeWithText("HQ wants to run send_message").assertIsDisplayed()
     }
 
     @Test fun inTheThreadTheRequestHasOneLiveAllowOnce() {
         var allowed = 0
-        showNeeds(listOf(card(sends = quote)), layerOpen = false, InboxActions(onAllow = { allowed++ }))
+        showNeeds(listOf(card(sends = quote)), InboxActions(onAllow = { allowed++ }))
         assertEquals(1, rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().size)
         rule.onNodeWithText("Allow once").performClick()
         assertEquals(1, allowed)
-    }
-
-    @Test fun whileNeedsYouIsOpenTheThreadShowsAStubAndNoSecondAllowOnce() {
-        showNeeds(listOf(card(sends = quote)), layerOpen = true)
-        rule.onNodeWithText("Waiting in Needs you").assertIsDisplayed()
-        rule.onNodeWithText("Send a message to the supplier").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().size)
-        assertEquals(0, rule.onAllNodesWithText("Decline").fetchSemanticsNodes().size)
-    }
-
-    @Test fun theLayerShowsTheLiveCardWhileTheThreadShowsTheStub() {
-        val cards = listOf(card(sends = quote))
-        rule.setContent {
-            HqTheme {
-                CompositionLocalProvider(LocalNeedsLayerOpen provides true) {
-                    androidx.compose.foundation.layout.Column {
-                        ChatNeeds(cards, InboxUi(loaded = true, needs = cards), InboxActions())
-                        InboxScreen(InboxUi(loaded = true, needs = cards), InboxActions(), onTakeLook = {})
-                    }
-                }
-            }
-        }
-        // The stub in the thread and the card in the layer: exactly one button to answer with on the screen.
-        assertEquals(1, rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().size)
-        assertEquals(1, rule.onAllNodesWithText("Waiting in Needs you").fetchSemanticsNodes().size)
     }
 }

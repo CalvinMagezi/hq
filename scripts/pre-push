@@ -16,6 +16,17 @@ fi
 if [ -z "${PERSONAL_DENYLIST:-}" ] && [ ! -s "${AGENT_HQ_DENYLIST:-$HOME/.config/agent-hq/denylist}" ]; then
     echo "pre-push: no private list on this machine, so names of people and companies are not checked." >&2
 fi
+# The wording of your own tasks (scripts/task-words.py). This push is read against the list as it is;
+# one a day old is written again in the background, for the next.
+task_words="${AGENT_HQ_TASK_WORDS:-$HOME/.config/agent-hq/task-words}"
+if [ ! -e "$task_words" ]; then
+    echo "pre-push: no list of task wording on this machine, so text copied from your HQ tasks is not checked (scripts/task-words.py)." >&2
+else
+    if [ -n "$(find "$task_words" -mtime +14)" ]; then
+        echo "pre-push: the list of task wording is over two weeks old. Run scripts/task-words.py write." >&2
+    fi
+    nohup python3 -I scripts/task-words.py write --if-old > /dev/null 2>&1 < /dev/null &
+fi
 blocked() {
     echo "Push blocked: $1" >&2
     echo "  Nothing has left this machine. Change the commits (git commit --amend, git rebase -i), then push again." >&2

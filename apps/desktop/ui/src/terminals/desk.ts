@@ -12,16 +12,15 @@ export const MAX_CHANGE_ROWS = 6
 
 export type PaneEdge = 'working' | 'waiting' | 'idle'
 
-/** The muted line under the floor name: how many terminals share the current tab, and the split keys
- * that actually exist in the Terminals menu. */
-export function floorLine(root: Node): string {
+/** The muted line under the floor name: how many terminals the floor has (`onFloor`, across its tabs; how
+ * the two on show lie when they are all there is), and the split keys that exist in the Terminals menu. */
+export function floorLine(root: Node, onFloor = panesOf(root).length): string {
   const count = panesOf(root).length
-  if (count <= 1) return `${tn('term_panes', 1)}. ${SPLIT_KEYS}`
-  let desks = tn('term_panes', count)
-  if (count === 2 && root.kind === 'split') {
+  let desks = tn('term_panes', Math.max(onFloor, 1))
+  if (onFloor === 2 && count === 2 && root.kind === 'split') {
     desks = root.dir === 'right' ? t('term_two_side') : t('term_two_stacked')
   }
-  return `${desks}. ${SPLIT_KEYS}, ${NEXT_PANE_KEY}`
+  return `${desks}. ${SPLIT_KEYS}${count > 1 ? `, ${NEXT_PANE_KEY}` : ''}`
 }
 
 /** Which state edge a pane header paints on its left. */
@@ -42,9 +41,10 @@ export interface PaneHeaderData {
 export function paneHeaderData(view: View, tab: Tab, paneId: string, rows: AgentRow[]): PaneHeaderData {
   const row = rows.find((r) => r.pane === paneId)
   const info = view.panes[paneId]
+  const floor = view.layout.spaces.find((s) => s.tabs.some((x) => x.id === tab.id))?.folder
   return {
     agent: info?.agent ?? null,
-    label: row ? row.label : tabLabel(tab, info),
+    label: row ? row.label : tabLabel(tab, info, floor),
     edge: paneEdge(info?.need),
   }
 }

@@ -51,7 +51,7 @@ child sub-agent can now be confined with `allowed_paths`.
   extensions pass; a YAML file with `{{` (a template) is not checked. The `hq-edge` machine hands
   the report to the coder and publishes again, at most twice (`max_syntax_fixes`), then blocks the
   session with the report. A tree-sitter grammar can reject valid code (known: Kotlin's one-line
-  `interface X { fun f(): T }`), see `docs/techdebt/syntax-gate-grammar-false-positives.md`.
+  `interface X { fun f(): T }`).
 - **Records the worker cannot touch.** The base commit and the commits pushed per branch live in
   `<hq dir>/github/<owner>/<repo>/` (`base.json`, `pushed.json`), which `governance::secrets`
     denies to every file tool. A worker can therefore neither point a push at another commit nor

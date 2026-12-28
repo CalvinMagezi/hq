@@ -1,5 +1,6 @@
 package example.hq.spike.ui.inbox
 
+import example.hq.spike.ui.shell.PhoneClock
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqClient.InboxItem
 import example.hq.spike.ui.chat.blocks.Plain
@@ -61,6 +62,12 @@ data class InboxCard(
     val deviceLabel: String? = null,
     /** Its topic is silenced: it waits in the list without counting on the badge. */
     val silenced: Boolean = false,
+    /** The request laid out to be read: an email as an email, anything else value by value. */
+    val request: example.hq.spike.data.RequestView? = null,
+    /** What became of a connection's request once answered. */
+    val outcome: String? = null,
+    /** HQ's word on where the Inbox shows it: see [InboxSections]. */
+    val section: String? = null,
     /** From HQ's `source_group`: `you`, `helpers` or `system`. Null from an HQ that does not say, which keeps the list as it was. */
     val group: String? = null,
     /** HQ's word that only the owner can decide it. Null when HQ does not say. */
@@ -167,6 +174,9 @@ object InboxWords {
 
     private const val DIGEST_SOURCE = "fleet-digest"
 
+    /** The source of the line that says text was sent from another device (`send_to_devices` in HQ). */
+    const val SENT_SOURCE = "sent_to_devices"
+
     /** The source of a reminder's ping (`REMINDER_SOURCE` in HQ): the owner set it for this time, so it is something to do, not news. */
     const val REMINDER_SOURCE = "reminder"
     private val RUN_TITLE = Regex("^HQ wants to run (\\S+)$")
@@ -181,6 +191,7 @@ object InboxWords {
             openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
             chat = item.chat, topic = item.chatTopic, hasChat = item.hasChat, notice = item.notice, ask = item.ask,
             blocks = item.waiting?.blocks ?: (c.kind in OLDER_BLOCKING),
+            section = item.section,
         )
     }
 
@@ -266,9 +277,11 @@ object InboxWords {
                             (hasTaintInfo && !tainted && full.length <= APPROVAL_BODY)
                         )
                 }
-                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, readFirst = item.approval?.readFirst, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = item.waiting?.let { w -> w.quoteLines.takeIf { it.isNotEmpty() }?.let { MessageQuote(w.quoteTo, it, w.quoteMore) } }, summary = summary, rule = item.approval?.rule, tainted = tainted, reach = item.reach)
+                // A closed card that leaves part of the request out never allows it.
+                val whole = item.request?.let { !RequestText.isCut(it) } ?: true
+                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, item.request?.who ?: whereOf(item, null), item.createdAt, CardIcon.Info, null, inline && whole, "Allow", item.link, item.request?.who ?: askedBy(item, null), item.state, fullBody = full, request = item.request, loses = item.approval?.loses == true, verb = item.approval?.verb, readFirst = item.approval?.readFirst, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = item.waiting?.let { w -> w.quoteLines.takeIf { it.isNotEmpty() }?.let { MessageQuote(w.quoteTo, it, w.quoteMore) } }, summary = summary, rule = item.approval?.rule, tainted = tainted, reach = item.reach)
             }
-            else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)
+            else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), item.outcome ?: Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, item.request?.who ?: askedBy(item, null), item.state, fullBody = item.outcome?.let { Plain.strip(item.description.trim()) }.orEmpty(), request = item.request, outcome = item.outcome)
         }
     }
 
@@ -397,7 +410,7 @@ object InboxWords {
 
     /** 14:02, in the phone's own time zone, for the end of an update row. */
     fun clock(createdAt: String, zone: ZoneId = ZoneId.systemDefault()): String =
-        parse(createdAt)?.atZone(zone)?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")).orEmpty()
+        parse(createdAt)?.atZone(zone)?.toLocalTime()?.let(PhoneClock::time).orEmpty()
 
     /** "Today", "Yesterday", or "Mon 19 Oct": the heading over a day of rows. */
     fun dayLabel(createdAt: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {

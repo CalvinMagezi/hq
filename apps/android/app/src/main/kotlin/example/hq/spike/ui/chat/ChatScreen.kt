@@ -7,6 +7,8 @@ import example.hq.spike.ui.shell.rememberAttentionKey
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
@@ -81,6 +84,9 @@ import example.hq.spike.ui.theme.Motion
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
 
+/** Set while a running job opened from Work is on screen: its steps are shown in place of the reply being written. */
+val LocalJobNow = compositionLocalOf<(@Composable () -> Unit)?> { null }
+
 /** The Chat v2 board of the design: chat name row, the conversation or the empty start, and the composer. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,11 +99,6 @@ fun ChatScreen(
     hasNeeds: Boolean = false,
     /** The composer's mic: dictates into the message box from the cursor (the selection's start and end), or opens the page that sets the speech model up. */
     onVoice: (Int, Int) -> Unit = { _, _ -> },
-    /** The "While you were away" card above the conversation, when updates came in unread. */
-    away: @Composable () -> Unit = {},
-    /** Calls POST /api/chat/threads/{id}/reviewed from the latest tainted reply. */
-    onMarkReviewed: (suspend (String, String) -> Unit)? = null,
-    onRefreshThread: () -> Unit = {},
 ) {
     val problemBar = ProblemBar.forState(status)
     // With the keyboard up the conversation has little room on a small phone: what HQ merely mentions waits, only an approval or an offer to answer stays.
@@ -120,7 +121,7 @@ fun ChatScreen(
                 BackHandler(enabled = state.pressed == null && state.used == null && !state.addOpen && state.picker == null && state.page == null && state.note == null && !state.sessions.open && state.export == null, onBack = actions.onBackToMain)
                 StreamBar(job, actions.onBackToMain)
             } else if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.fillMaxWidth())
-            // A topic's own chat is on the Topics tab: its bar names it and leads back to the list.
+            // A topic's own chat is on the Topics screen: its bar names it and leads back to the list.
             val topicChat = state.topics.chat
             if (topicChat != null && state.topics.page == null) {
                 BackHandler(enabled = state.pressed == null && state.used == null && !state.addOpen && state.picker == null && state.page == null && state.note == null && !state.sessions.open && state.export == null, onBack = actions.onBackToMain)
@@ -128,12 +129,11 @@ fun ChatScreen(
             }
             // One circle per helper that runs now; nothing is drawn while none does.
             HelperStoryRow(state.sessions, actions.onOpenSessions, onOpenTeam = actions.onOpenTeam)
-            away()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val topicPage = state.topics.page
                 // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
                 Box(if (topicPage != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null && !TopicThread.shows(state.topics.chatPast)) if (topicChat != null) EmptyTopicChat(state.topics.chatDetail, rememberBlockActions(state, actions), actions.onSay) { at -> actions.onOpenTopic(topicChat, at) } else EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions, onMarkReviewed, onRefreshThread) }
+                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null && !TopicThread.shows(state.topics.chatPast)) if (topicChat != null) EmptyTopicChat(state.topics.chatDetail, rememberBlockActions(state, actions), actions.onSay) { at -> actions.onOpenTopic(topicChat, at) } else EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions) }
                 }
                 if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
             }
@@ -201,9 +201,12 @@ private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): Bloc
     }
 }
 
-/** What sits over the whole shell, bars included: pages, the note sheet and the line at the bottom. */
+/**
+ * What sits over the whole shell, bars included: pages, the note sheet and the line at the bottom. [underPicture] is any
+ * other full page of the shell: it covers the chat's sheets, and a picture opened from it must still cover it.
+ */
 @Composable
-fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String) -> Unit = {}, onOpenInNotes: (String) -> Unit = {}) {
+fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String) -> Unit = {}, underPicture: @Composable () -> Unit = {}, onOpenInNotes: (String) -> Unit = {}) {
     val go = LocalGoTo.current
     val blocks = rememberBlockActions(state, actions)
     val pickers = rememberSystemPickers(actions.onFiles, actions.onNotice)
@@ -217,7 +220,8 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
             is Page.SelectText -> SelectTextPage(page.text, actions.onClosePage, blocks.takeIf { page.formatted })
             is Page.Chart -> ChartPage(page.spec, actions.onClosePage)
             is Page.Table -> TablePage(page, actions.onClosePage, blocks.onOpenNote) { actions.onNotice("Copied the table") }
-            null -> {}
+            // Drawn further down, over the note sheet it may have been opened from.
+            is Page.Picture, null -> {}
         }
         state.note?.let { sheet ->
             NoteSheetView(
@@ -250,6 +254,8 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
                 UsedSheet(ReplyUsages.of(m.tools), onOpenNote = { path -> actions.onCloseUsed(); actions.onOpenNote(path) }, onOpenPage = actions.onOpenLink, onClose = actions.onCloseUsed)
             }
         }
+        underPicture()
+        (state.page as? Page.Picture)?.let { PicturePage(it.source, actions.onClosePage, actions.onOpenFileOutside) }
         // A page, a sheet or the picker hides the bar, so a notice from here sits at the screen edge, not over the bar.
         val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null || state.topics.groupOpen != null || state.topics.fix != null || state.topics.choice != null
         androidx.compose.runtime.CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides coversBar) {
@@ -275,7 +281,7 @@ private fun EarlierBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewed: (suspend (String, String) -> Unit)? = null, onRefreshThread: () -> Unit = {}) {
+private fun Conversation(state: ChatUiState, actions: ChatActions) {
     // The list runs from the bottom, so the newest item is first and the failed card sits under a half-written reply.
     // A message waiting for a topic is drawn on that topic's page, not here.
     val waitingFirst = remember(state.messages) { state.messages.filter { it.queued && it.topic == null }.asReversed() }
@@ -288,8 +294,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
     val opened = remember { mutableStateMapOf<String, Boolean>() }
     val blocks = rememberBlockActions(state, actions)
     // What a row reads of the chat besides its message: the same object while the draft or the streamed words change, so a row is not drawn again for them.
-    val ctx = remember(shown, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread) {
-        MessageContext(shown, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread)
+    val ctx = remember(shown, state.editing, state.offline, state.running, state.threadId) {
+        MessageContext(shown, state.editing, state.offline, state.running, state.threadId)
     }
     // The rows below the newest message: those waiting on the phone, and a reply that failed or is being written.
     // An idle topic chat ends with what the owner may want to say next, until something is said.
@@ -355,6 +361,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
     // new, and [state] is new for every key typed: capturing it rebuilt every row on screen per letter.
     val failed = state.failed
     val live = state.live
+    val jobNow = LocalJobNow.current
     val helpers = state.sessions.sessions
     val foldingBusy = state.topics.away?.busy == true
     val topicIntro = state.topics.chat?.takeIf { !state.hasOlder }
@@ -373,7 +380,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
             // Messages waiting on the phone sit below a reply that is still being written: they go after it.
             items(waitingFirst, key = { it.id }, contentType = { Speaker.User }) { m -> PickableMessage(m.id, TopicPicks.pickable(m), foldPick, actions.topicEdits.onToggle) { MessageItem(m, ctx, actions, blocks) } }
             if (failed && live == null) item(key = "failed", contentType = "failed") { FailedCard(actions.onRetry) }
-            live?.let { item(key = "live", contentType = "live") { LiveReplyBubble(it, blocks) } }
+            if (jobNow != null) item(key = "job-now", contentType = "job-now") { jobNow() }
+            else live?.let { item(key = "live", contentType = "live") { LiveReplyBubble(it, blocks) } }
             if (starters.isNotEmpty()) item(key = "topic-starters", contentType = "topic-starters") { TopicStarterRow(starters, actions.onSay) }
             if (stillOpen.isNotEmpty()) item(key = "topic-open", contentType = "topic-open") { OpenWorkBeside(stillOpen, actions.onSay) }
             // A row is reused for a row of its own kind, so scrolling back through a long chat does not rebuild a reply as a day label.
@@ -443,15 +451,8 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
         } else {
             m.stream?.takeIf { !it.started }?.let { StreamFrom(it, actions.onOpenJob) }
             val quick = remember(ctx.messages, m) { if (saved) QuickReplies.stateOf(ctx.messages, m) else null }
-            val lastReplyId = remember(ctx.messages) { ctx.messages.lastOrNull { it.speaker == Speaker.Reply }?.id }
-            val newestRenderedId = remember(ctx.messages) { ctx.messages.lastOrNull { !it.id.startsWith("local-") && !it.sending && !it.queued }?.id }
             ReplyBubble(
                 m, blocks, onUsed = if (saved) actions.onUsed else null, quick = quick, onQuickReply = actions.onQuickReply, onQuickOther = actions.onQuickOther,
-                showReviewedButton = saved && !ctx.running && m.id == lastReplyId && !m.taint.isNullOrBlank() && newestRenderedId != null,
-                threadId = ctx.threadId,
-                through = newestRenderedId,
-                onMarkReviewed = ctx.onMarkReviewed,
-                onRefreshThread = ctx.onRefreshThread,
             )
             m.stream?.takeIf { it.started }?.let { StreamCard(it, actions.onOpenJob, actions.onStopJob, Modifier.align(Alignment.Start)) }
         }
@@ -495,13 +496,16 @@ private fun iconFor(group: String): ImageVector = when (group) {
 
 @Composable
 private fun EmptyChat(suggestions: List<Suggestion>, onPick: (String) -> Unit, choices: Boolean, onFewer: (String) -> Unit, onNever: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
+    // Sits on the composer. With the keyboard up or large text it no longer fits, so it scrolls, starting at the chips.
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
+    Column(Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Image(painterResource(R.drawable.hq_mark), null, Modifier.size(56.dp).alpha(0.8f), contentScale = ContentScale.Fit)
         Column {
             Text(stringResource(R.string.chat_what_would_you_like), style = HqType.H2, color = Mts.Ink)
             Text(stringResource(R.string.chat_hq_can_read_your), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(top = 4.dp))
         }
         suggestions.take(Suggestions.MAX).forEach { s -> SuggestionChip(iconFor(s.group), Suggestions.cap(s.label), s.id.takeIf { choices && it.isNotEmpty() }, onFewer, onNever) { onPick(s.text) } }
+    }
     }
 }
 

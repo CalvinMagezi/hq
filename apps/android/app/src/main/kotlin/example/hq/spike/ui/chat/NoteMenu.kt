@@ -3,18 +3,15 @@ package example.hq.spike.ui.chat
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,12 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -44,7 +39,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import example.hq.spike.R
 import example.hq.spike.ui.chat.blocks.Attachment
+import example.hq.spike.ui.chat.blocks.LocalShowPicture
 import example.hq.spike.ui.chat.blocks.NoteText
+import example.hq.spike.ui.chat.blocks.PictureSource
+import example.hq.spike.ui.chat.blocks.Pictures
 import example.hq.spike.ui.chat.blocks.rememberCopier
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
@@ -54,7 +52,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Scrim = Color.Black.copy(alpha = 0.62f)
 private val Small = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 private val MenuTop = 150.dp
 private val ExportTop = 70.dp
@@ -185,19 +182,10 @@ private fun FormatRow(format: ExportFormat, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Dialog(top: androidx.compose.ui.unit.Dp, onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    BackHandler(onBack = onDismiss)
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}))
-        Column(Modifier.padding(start = 24.dp, top = top, end = 24.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Mts.Surface200).padding(24.dp)) { content() }
-    }
-}
-
-@Composable
 private fun MakingDialog(state: ExportState.Making, actions: ExportActions) {
-    Dialog(DIALOG_TOP, actions.onClose) {
-        Text("Making your ${state.format.word}…", style = HqType.H2, color = Mts.Ink, modifier = Modifier.padding(bottom = 12.dp))
-        Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    example.hq.spike.ui.shell.Popup(onBack = actions.onClose) {
+        Text("Making your ${state.format.word}…", style = HqType.H2, color = Mts.Ink)
+        Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             example.hq.spike.ui.chat.Spinner(28)
             Text(
                 if (state.format == ExportFormat.Pdf) "HQ is laying out the pages. Large notes take a little longer." else "HQ is making the file. Large notes take a little longer.",
@@ -210,9 +198,9 @@ private fun MakingDialog(state: ExportState.Making, actions: ExportActions) {
 
 @Composable
 private fun FailedDialog(state: ExportState.Failed, actions: ExportActions) {
-    Dialog(DIALOG_TOP, actions.onClose) {
-        Text(stringResource(R.string.chat_could_not_export), style = HqType.H2, color = Mts.Ink, modifier = Modifier.padding(bottom = 12.dp))
-        Text(state.reason, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(bottom = 20.dp))
+    example.hq.spike.ui.shell.Popup(onBack = actions.onClose) {
+        Text(stringResource(R.string.chat_could_not_export), style = HqType.H2, color = Mts.Ink)
+        Text(state.reason, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(bottom = 8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             TextButton("Close", actions.onClose)
             Box(
@@ -222,8 +210,6 @@ private fun FailedDialog(state: ExportState.Failed, actions: ExportActions) {
         }
     }
 }
-
-private val DIALOG_TOP = 300.dp
 
 @Composable
 private fun TextButton(label: String, onClick: () -> Unit) {
@@ -246,6 +232,7 @@ private fun ReadySheet(state: ExportState.Ready, actions: ExportActions) {
         }
     }
     val kind = Attachment(state.name, "", state.mime, state.size)
+    val show = LocalShowPicture.current
     SheetFrame(actions.onClose, top = null, scrolls = true) {
         Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).background(Mts.Surface200, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { Icon(HqIcons.File, null, Modifier.size(26.dp), tint = Mts.Ink) }
@@ -257,7 +244,7 @@ private fun ReadySheet(state: ExportState.Ready, actions: ExportActions) {
         Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             WideButton(HqIcons.Share, "Share", primary = true) { shareFile(context, state, actions) }
             WideButton(HqIcons.Download, "Save to Files", primary = false) { save.launch(state.name) }
-            Box(Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).clickable(role = Role.Button) { viewFile(context, state, actions) }.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).clickable(role = Role.Button) { if (Pictures.isPicture(state.name)) show(PictureSource.OnPhone(state.file, state.name)) else viewFile(context, state, actions) }.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.notice_action_open), style = HqType.BodySmBold, color = Mts.BrandBlue)
             }
         }

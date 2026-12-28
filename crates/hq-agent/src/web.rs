@@ -49,13 +49,10 @@ impl AgentTool for WebSearchTool {
 
     fn description(&self) -> &str {
         concat!(
-            "Search the web for current information, no key needed (a built-in pool of general, ",
-            "news, science, image and code engines, merged and de-duplicated; a configured SearxNG ",
-            "instance is tried first, Brave Search API last). Use it for current documentation, ",
-            "error messages, package versions and anything that may have changed since training. ",
-            "Filters and paging depend on the backend; any filter it could not apply is listed in ",
-            "the output, as is the backend that answered. Returns titles, URLs, snippets and ",
-            "source metadata.",
+            "Search the web, no key needed (a configured SearxNG first, built-in engines, Brave ",
+            "last). Use it for docs, error messages, versions and anything that may have changed ",
+            "since training. Returns titles, URLs and snippets, and lists any filter it could not ",
+            "apply.",
         )
     }
 

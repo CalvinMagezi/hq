@@ -25,6 +25,8 @@ const LOOKS: &[&str] = &[
 ];
 /// Endings that say as much when the name has no verb: `user-info`.
 const LOOKS_AT: &[&str] = &["info", "status", "schema", "stats", "help"];
+/// What a look at a deed's own record ends with: `list_send_mail_details`.
+const RECORDS: &[&str] = &["details", "info", "status"];
 const TIDIES: &[&str] = &[
     "move",
     "mark",
@@ -123,6 +125,7 @@ const ACTS: &[&str] = &[
     "leave",
     "kick",
     "ban",
+    "deliver",
 ];
 /// Deeds that are things as often.
 const PERHAPS: &[&str] = &[
@@ -139,12 +142,14 @@ const PERHAPS: &[&str] = &[
     "book",
     "tweet",
     "broadcast",
+    "schedule",
 ];
 const RUNS: &[&str] = &["execute", "exec", "run", "call", "invoke", "perform"];
 const JOINS: &[&str] = &["and", "or", "then"];
 const LABELS: &[&str] = &["label", "tag", "star", "flag", "category"];
 /// What makes adding or changing it an act: others hear of it or see it, it lets somebody in, it sends
-/// the owner's mail on by itself, it goes live, or it costs money.
+/// or deletes the owner's things later by itself, it goes out with what the owner sends, it goes live,
+/// or it costs money.
 const REACHING: &[&str] = &[
     "comment",
     "message",
@@ -225,6 +230,20 @@ const REACHING: &[&str] = &[
     "owner",
     "public",
     "visibility",
+    // Runs later with nobody there.
+    "cleanup",
+    "retention",
+    "schedule",
+    "job",
+    "cron",
+    "trigger",
+    "workflow",
+    "automation",
+    "generator",
+    // Goes out on later mail, or changes what that mail shows.
+    "signature",
+    "display",
+    "trusted",
 ];
 /// The same for what is moved, marked or finished.
 const REACHING_TIDIED: &[&str] = &[
@@ -283,10 +302,29 @@ const PEOPLE_KEYS: &[&str] = &[
     "webhook",
     "forward",
 ];
-const SEND_SWITCHES: &[&str] = &["send", "publish", "notify", "forward", "broadcast"];
+/// A word of a key that makes a save go out, now or later.
+const SEND_SWITCHES: &[&str] = &[
+    "send",
+    "publish",
+    "published",
+    "notify",
+    "forward",
+    "broadcast",
+    "deliver",
+    "delivery",
+];
+/// What a `mode` or a `status` holds when saving it sends or publishes.
+const SENDING_VALUES: &[&str] = &[
+    "send",
+    "sent",
+    "publish",
+    "published",
+    "schedule",
+    "scheduled",
+];
 
 /// The words of a name, lower case: `ZohoMail_sendEmail` is zoho, mail, send, email.
-pub(super) fn words(name: &str) -> Vec<String> {
+pub fn words(name: &str) -> Vec<String> {
     let chars: Vec<char> = name.chars().take(200).collect();
     let mut out: Vec<String> = vec![String::new()];
     for (i, c) in chars.iter().enumerate() {
@@ -328,10 +366,27 @@ pub(super) fn is_about_people(key: &str) -> bool {
         || words.iter().any(|w| PEOPLE_KEYS.contains(&w.as_str()))
 }
 
+/// `send`, `isSendAndArchive`, `scheduleTime`: any word of the key, not only the first.
 pub(super) fn is_a_send_switch(key: &str) -> bool {
     words(key)
-        .first()
-        .is_some_and(|w| SEND_SWITCHES.contains(&w.as_str()))
+        .iter()
+        .any(|w| SEND_SWITCHES.contains(&w.as_str()) || w.starts_with("schedul"))
+}
+
+/// `mode: "sendReply"` or `post_status: "publish"`.
+pub(super) fn is_a_sending_value(key: &str, value: &str) -> bool {
+    words(key)
+        .last()
+        .is_some_and(|w| matches!(w.as_str(), "mode" | "status" | "state"))
+        && words(value)
+            .iter()
+            .any(|w| SENDING_VALUES.contains(&w.as_str()))
+}
+
+/// `draft` or `isDraft`, which publishes when it is false.
+pub(super) fn is_a_draft_switch(key: &str) -> bool {
+    let words = words(key);
+    words == ["draft"] || words == ["is", "draft"]
 }
 
 /// Whether a tool with this name is handed a query to run.
@@ -405,14 +460,23 @@ pub(super) fn says(name: &str) -> Says {
     };
     let first = verb(&words[at]).unwrap_or(Says::Nothing);
     let rest = &words[at + 1..];
+    // "filter_create": a name that ends with its verb says its thing just before it.
+    let things_at = match rest {
+        [] => &words[at.saturating_sub(1)..at],
+        _ => rest,
+    };
     let about = |things: &[&str]| {
-        rest.iter()
+        things_at
+            .iter()
             .any(|w| things.contains(&w.as_str()) || things.contains(&singular(w).as_str()))
     };
     // "search_and_send", "list_add_member", "draft_send": a deed later in the name counts.
     let joined = |j: usize| j > 0 && JOINS.contains(&rest[j - 1].as_str());
+    let of_a_record = first == Says::Looks
+        && matches!(words[at].as_str(), "get" | "list")
+        && rest.last().is_some_and(|w| RECORDS.contains(&w.as_str()));
     let deed_later = rest.iter().enumerate().any(|(j, w)| match verb(w) {
-        Some(Says::Acts) => true,
+        Some(Says::Acts) => !of_a_record || joined(j),
         Some(Says::Perhaps | Says::Runs) => joined(j),
         _ => false,
     });

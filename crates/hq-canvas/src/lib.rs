@@ -22,18 +22,21 @@ mod paint;
 mod parse;
 mod parts;
 mod render;
+mod solid;
 mod theme;
+mod tidy;
 mod widgets;
 
 pub use edit::{Edit, outline};
 pub use error::CanvasError;
 pub use lint::Finding;
 pub use model::{Canvas, Element};
-pub use parse::{normalize, parse};
+pub use parse::{normalize, parse, tidy};
 pub use parts::{Part, Replaced, parts, pin, replace_part};
 pub use render::{Format, Picture, RenderOptions};
 
-pub use edit::apply;
+pub use edit::{Applied, Place, apply, apply_noted, markup_of};
+pub use tidy::Tidied;
 
 /// The names [`Edit`] and `<icon name="…">` accept.
 pub fn icon_names() -> impl Iterator<Item = &'static str> {
@@ -47,6 +50,26 @@ pub const REFERENCE: &str = include_str!("../assets/REFERENCE.md");
 /// what may be read; `None` means the picture is not available, which the check reports.
 pub trait Assets {
     fn read(&self, src: &str) -> Option<Vec<u8>>;
+
+    /// The look `<canvas brand="name">` asks for. A brand's logo is read as `brand:name/light`
+    /// or `brand:name/dark`.
+    fn brand(&self, _name: &str) -> Option<Brand> {
+        None
+    }
+}
+
+/// What every board of one product shares. Colours are hex; what is unset keeps the theme's own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Brand {
+    pub accent: String,
+    /// The colours charts and map branches take after the accent.
+    pub others: Vec<String>,
+    pub bg: Option<String>,
+    pub surface: Option<String>,
+    pub text: Option<String>,
+    /// Corner radius of cards, buttons, inputs and pictures.
+    pub radius: Option<f32>,
+    pub dark: bool,
 }
 
 /// No pictures at all.
@@ -94,6 +117,23 @@ impl Board {
     pub fn elements(&self) -> &[Placed] {
         &self.scene.placed
     }
+
+    /// The first 3D model on the board, for a view that turns it: three corners to a triangle,
+    /// 28 bytes a corner (x, y, z, then the face's normal, as little-endian floats, then red,
+    /// green, blue, 255), centred and fitting a ball of radius 1.
+    pub fn mesh(&self) -> Option<Vec<u8>> {
+        self.scene.shapes.iter().find_map(|shape| match shape {
+            paint::Shape::Solid { solid, .. } => Some(solid::mesh_bytes(solid)),
+            _ => None,
+        })
+    }
+
+    pub fn has_model(&self) -> bool {
+        self.scene
+            .shapes
+            .iter()
+            .any(|shape| matches!(shape, paint::Shape::Solid { .. }))
+    }
 }
 
 /// A laid out canvas: every board placed on the plane, with what is wrong on it.
@@ -120,3 +160,7 @@ pub fn render(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_finish;
+#[cfg(test)]
+mod tests_phone;

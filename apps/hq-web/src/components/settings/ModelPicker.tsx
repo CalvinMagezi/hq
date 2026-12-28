@@ -1,11 +1,13 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { hasWebToken } from '~/lib/hqAuth'
-import { MODELS_QUERY_KEY, contextTokensLabel, fetchModels, pickBackground, pickModel, type BackgroundScope, type ModelList, type PickBackend, type PickModel } from '~/lib/modelApi'
+import { HqHttpError, hasWebToken } from '~/lib/hqAuth'
+import { MODELS_QUERY_KEY, contextTokensLabel, fetchModels, pickBackground, pickModel, pickPlanModel, type BackgroundScope, type ModelList, type PickBackend, type PickModel } from '~/lib/modelApi'
 import { t, type StringKey } from '~/strings'
 
 const MODEL = 'm:'
 const SERVICE = 'b:'
+const PLAN = 'p:'
+const COPILOT = 'GitHub Copilot'
 
 function modelLabel(m: PickModel): string {
   const context = contextTokensLabel(m)
@@ -13,13 +15,14 @@ function modelLabel(m: PickModel): string {
     context ? (context.kind === 'm' ? t('settings_model_context_m') : t('settings_model_context_k', { k: context.k })) : null,
     m.preview ? t('settings_model_preview') : null,
   ].filter(Boolean)
-  return detail.length ? `${m.name} · ${detail.join(' · ')}` : m.name
+  // The closed list shows one line, so each model names its service: two services can offer the same one.
+  return [m.name, ...detail, COPILOT].join(' · ')
 }
 
 const note = (key: StringKey) => <p className="a-muted a-body-sm">{t(key)}</p>
 
 function serviceLabel(b: PickBackend): string {
-  return [b.model ?? b.backend, b.host].filter(Boolean).join(' · ')
+  return [b.model ?? b.backend, b.service ?? b.host].filter(Boolean).join(' · ')
 }
 
 /**
@@ -34,27 +37,41 @@ export function ModelPicker() {
   const list = useQuery({ queryKey: MODELS_QUERY_KEY, queryFn: fetchModels, enabled: owner, retry: false, staleTime: 60_000 })
   const [line, setLine] = useState<string | null>(null)
   const pick = useMutation({
-    mutationFn: (choice: { target: string; name: string }) => pickModel(choice.target),
+    mutationFn: async (choice: { target: string; name: string; plan?: boolean }) => {
+      await (choice.plan ? pickPlanModel(choice.target) : pickModel(choice.target))
+    },
     onSuccess: (_, choice) => {
       setLine(t('settings_model_switched', { name: choice.name }))
       void client.invalidateQueries({ queryKey: ['settings'] })
       void client.invalidateQueries({ queryKey: MODELS_QUERY_KEY })
     },
-    onError: (_, choice) => setLine(t('settings_model_failed', { name: choice.name })),
+    onError: (error, choice) =>
+      setLine(
+        error instanceof HqHttpError && error.status === 400
+          ? t('settings_model_failed_why', { name: choice.name, reason: error.message })
+          : t('settings_model_failed', { name: choice.name }),
+      ),
   })
 
   if (!owner || list.isError) return note('settings_ai_cannot_change')
   const data = list.data
   if (!data) return note('settings_model_loading')
-  if (data.copilot.length === 0 && data.chain.length === 0) return note('settings_model_empty')
+  const plan = data.chatgpt ?? []
+  // The plan's models stand in for its own row among the other services.
+  const others = plan.length ? data.chain.filter((b) => !b.plan) : data.chain
+  if (data.copilot.length === 0 && data.chain.length === 0 && plan.length === 0) return note('settings_model_empty')
 
-  const activeModel = data.copilot.find((m) => m.active)
-  const activeService = activeModel ? undefined : data.chain.find((b) => b.active)
-  const value = activeModel ? MODEL + activeModel.id : activeService ? SERVICE + activeService.backend : ''
+  const activePlan = plan.find((m) => m.active)
+  const activeModel = activePlan ? undefined : data.copilot.find((m) => m.active)
+  const activeService = activePlan || activeModel ? undefined : others.find((b) => b.active)
+  const value = activePlan ? PLAN + activePlan.id : activeModel ? MODEL + activeModel.id : activeService ? SERVICE + activeService.backend : ''
 
   const onChange = (next: string) => {
     setLine(null)
-    if (next.startsWith(MODEL)) {
+    if (next.startsWith(PLAN)) {
+      const m = plan.find((x) => x.id === next.slice(PLAN.length))
+      if (m) pick.mutate({ target: m.id, name: m.name, plan: true })
+    } else if (next.startsWith(MODEL)) {
       const m = data.copilot.find((x) => x.id === next.slice(MODEL.length))
       if (m) pick.mutate({ target: m.id, name: m.name })
     } else if (next.startsWith(SERVICE)) {
@@ -70,6 +87,15 @@ export function ModelPicker() {
       </label>
       <select id={id} className="a-input" value={value} disabled={pick.isPending} onChange={(e) => onChange(e.target.value)}>
         {value === '' && <option value="">{data.active_model}</option>}
+        {plan.length > 0 && (
+          <optgroup label={t('settings_model_chatgpt_label')}>
+            {plan.map((m) => (
+              <option key={m.id} value={PLAN + m.id}>
+                {`${m.name} · ${t('chatgpt_title')}`}
+              </option>
+            ))}
+          </optgroup>
+        )}
         {data.copilot.length > 0 && (
           <optgroup label={t('settings_model_copilot_label')}>
             {data.copilot.map((m) => (
@@ -79,9 +105,9 @@ export function ModelPicker() {
             ))}
           </optgroup>
         )}
-        {data.chain.length > 0 && (
+        {others.length > 0 && (
           <optgroup label={t('settings_model_other_label')}>
-            {data.chain.map((b) => (
+            {others.map((b) => (
               <option key={b.backend} value={SERVICE + b.backend}>
                 {serviceLabel(b)}
               </option>

@@ -8,18 +8,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The bar has Vault, Chat and Topics; Inbox, Tasks and Helpers open from the pill or a link; a chat shows only its own requests. */
+/** The bar has Vault, Chat, Work and Inbox; Topics opens from Work; Tasks and Helpers open from a link or Settings; a chat shows only its own requests. */
 class BarPlacesTest {
     private fun card(id: String, kind: CardKind, threadId: String?) =
         InboxCard(id, kind, "t", "b", "", "", CardIcon.Info, null, true, "Allow", null, "", "pending", threadId = threadId)
 
-    @Test fun theBarHasVaultChatThenTopics() {
-        assertEquals(listOf(Place.Notes, Place.Chat, Place.Topics), Place.bar)
+    @Test fun theBarHasVaultChatWorkThenInbox() {
+        assertEquals(listOf(Place.Notes, Place.Chat, Place.Work, Place.Inbox), Place.bar)
     }
 
-    @Test fun inboxIsNoLongerOnTheBarButItsLinkStillOpensIt() {
-        assertTrue(Place.Inbox !in Place.bar)
+    @Test fun theInboxLinkOpensIt() {
         assertEquals(Place.Inbox, Links.parse("hq://inbox")!!.place)
+        assertEquals(Place.Work, Links.parse("hq://work")!!.place)
         assertEquals(LinkTarget(Place.Inbox, id = "val_1"), Links.parse("hq://inbox/val_1"))
     }
 

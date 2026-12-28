@@ -400,6 +400,12 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (!sent) mutableUi.update { it.copy(line = PairingWords.FOLLOW_NOT_SENT, lineIsError = true) }
     }
 
+    /** Let [peer] switch this phone's hotspot, or stop letting it. Its own switch: it changes something here. */
+    fun letItSwitchHotspot(peer: BridgePeer, allow: Boolean) {
+        val sent = BridgeSupervisor.allowHotspot(peer.id, allow)
+        if (!sent) mutableUi.update { it.copy(line = PairingWords.FOLLOW_NOT_SENT, lineIsError = true) }
+    }
+
     fun askRemove(peer: BridgePeer?) = mutableUi.update { it.copy(askRemove = peer, removeError = null) }
 
     fun confirmRemove() {

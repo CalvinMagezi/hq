@@ -185,6 +185,29 @@ pub fn ledger_windows(conn: &Connection, provider: &str, now: i64) -> Result<Led
     })
 }
 
+/// Tokens sent to and read from one provider over the current UTC periods.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize)]
+pub struct LedgerTokens {
+    pub today: i64,
+    pub week: i64,
+}
+
+pub fn ledger_tokens(conn: &Connection, provider: &str, now: i64) -> Result<LedgerTokens> {
+    let [(_, day), (_, week), _] = utc_period_starts(now);
+    let since = |from: i64| -> Result<i64> {
+        Ok(conn.query_row(
+            "SELECT COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)
+             FROM task_outcomes WHERE provider = ?1 AND recorded_at >= ?2 AND recorded_at <= ?3",
+            rusqlite::params![provider, from, now],
+            |row| row.get(0),
+        )?)
+    };
+    Ok(LedgerTokens {
+        today: since(day)?,
+        week: since(week)?,
+    })
+}
+
 /// Start and end (exclusive) of the UTC period containing `now`.
 pub fn period_bounds(period: BudgetPeriod, now: i64) -> (i64, i64) {
     let [(_, day), (_, week), (_, month)] = utc_period_starts(now);
@@ -395,6 +418,16 @@ mod tests {
         o.cost_source = source.into();
         o.origin = origin.into();
         insert(conn, &o).unwrap();
+    }
+
+    #[test]
+    fn tokens_are_counted_for_one_provider_in_today_and_this_week() {
+        let conn = db();
+        put(&conn, NOW, "table", "chat", 0.0, 0);
+        put(&conn, NOW - 8 * SECS_PER_DAY, "table", "chat", 0.0, 0);
+        let used = ledger_tokens(&conn, "openrouter", NOW).unwrap();
+        assert_eq!((used.today, used.week), (1010, 1010));
+        assert_eq!(ledger_tokens(&conn, "chatgpt", NOW).unwrap().week, 0);
     }
 
     #[test]

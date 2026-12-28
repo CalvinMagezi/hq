@@ -49,7 +49,7 @@ these are set aside while walk-away is on. They are the injection defence, and l
 silently (`tainted_calls.rs`, `injection_eval.rs`, `owner_attestation.rs`):
 
 - a call to a remote MCP server, typing into a running coding agent, a phone change, a calendar or
-  device change, opening an address the chat composed in your browser
+  device change, opening in your browser an address HQ wrote that is long or may hold something private
 - a web fetch or search that carries text the model composed after outside text, or a read of a
   project secret
 - a settings change (model, config, a job card, a charter, a topic move) after outside text

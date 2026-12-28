@@ -24,6 +24,7 @@
 
 mod read;
 mod runner;
+pub(crate) use read::{Screen as PhoneScreen, screen as phone_screen};
 #[cfg(test)]
 mod script_tests;
 #[cfg(test)]
@@ -606,7 +607,10 @@ impl Engine {
                 "HQ could not tell which app is on the screen, so it took no screenshot. Open an ordinary app and ask again.",
             );
         }
-        if packages.iter().any(|p| allow::screen_denied(p)) {
+        if packages
+            .iter()
+            .any(|p| allow::screen_denied(p) || allow::owner_keeps_out(&self.dir, p))
+        {
             return fail(
                 "screen_denied",
                 "The app on the screen is one HQ never looks at (a bank, wallet, password manager, the lock screen, a launcher, or HQ itself), so it took no screenshot.",

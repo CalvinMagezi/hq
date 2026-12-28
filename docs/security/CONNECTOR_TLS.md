@@ -164,8 +164,7 @@ restart. Renewal starts two thirds of the way through the certificate's life, so
 certificate for the same name. A restart serves the saved certificate at once, drops one that has
 expired, and remembers the failure count (even after the wait is over) and the wait. A wait more
 than seven days ahead of the clock was set by a clock that has been corrected, or by a damaged
-file, and is ignored. ARI (RFC 9773) is not used yet
-(`TECHDEBT.md`).
+file, and is ignored. ARI (RFC 9773) is not used yet.
 
 **Tests.** `cargo test -p hq-web --lib tls::` runs the whole flow against an in-process ACME
 server (`tests/test_ca.rs`). It is not Pebble: it is a test double that checks every request's
@@ -245,7 +244,7 @@ TCP listener for it; the pairing work should point the same assertions at the re
   applies. A flood of silent connections can fill the hello and web slots for as long as it
   lasts; only the forwarder can tell the flood from clients.
 - **A finalized order whose download times out** makes a new order and key next time, spending
-  one of the five certificates a week (`TECHDEBT.md`).
+  one of the five certificates a week.
 - **The consent page on the public name.** Not served here. `authorize_url` may be plain http on
   `127.0.0.1`, `[::1]` or `localhost` (no other http origin parses), for a browser on the same
   device; the request's `Host` must equal that authority exactly, so the public name, another

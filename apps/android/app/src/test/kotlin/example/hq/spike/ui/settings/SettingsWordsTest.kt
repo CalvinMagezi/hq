@@ -239,15 +239,17 @@ class SettingsWordsTest {
         assertEquals("Saved · restart needed", SettingsWords.appCard(testWords(), saved, "telegram", "Telegram").line)
     }
 
-    @Test fun homeIsTwoShortGroupsInTheBoardsOrder() {
+    @Test fun homeIsThreeShortGroupsInTheBoardsOrder() {
         val phone = listOf(HomeRow(SettingsPage.Background, "background", "Background work", "On"))
         val groups = SettingsWords.home(testWords(), SettingsSnapshot(settings = settings), now, phone)
-        assertEquals(listOf("", ""), groups.map { it.title })
+        assertEquals(listOf("", "", ""), groups.map { it.title })
         assertEquals(listOf(SettingsPage.Devices, SettingsPage.Keys, SettingsPage.Update), groups[0].rows.map { it.page })
-        assertEquals(listOf(SettingsPage.Privacy, SettingsPage.Background, SettingsPage.Safety, SettingsPage.About, SettingsPage.Technical), groups[1].rows.map { it.page })
-        assertEquals("What HQ may do", groups[1].rows[2].title)
-        assertEquals("Read only", groups[1].rows[2].status)
-        assertEquals("On", groups[1].rows[1].status)
+        assertEquals(listOf("Computer screens", "Send to devices", "Lockbox"), groups[1].rows.map { it.title })
+        assertEquals(listOf(SCREENS_ROW, SEND_ROW, LOCKBOX_ROW), groups[1].rows.map { it.key })
+        assertEquals(listOf(SettingsPage.Privacy, SettingsPage.Background, SettingsPage.Safety, SettingsPage.About, SettingsPage.Technical), groups[2].rows.map { it.page })
+        assertEquals("What HQ may do", groups[2].rows[2].title)
+        assertEquals("Read only", groups[2].rows[2].status)
+        assertEquals("On", groups[2].rows[1].status)
     }
 
     @Test fun permissionsAndPrivacyCountsThePhonePagesThatWantALook() {

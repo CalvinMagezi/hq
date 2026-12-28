@@ -306,6 +306,9 @@ public class HubService extends Service {
             new Thread(() -> example.hq.spike.bridge.DeviceFactsWatch.watch(getApplicationContext(), () -> gen == generation.get()), "device-facts").start();
             new Thread(() -> example.hq.spike.bridge.DeviceAppsWatch.watch(getApplicationContext(), () -> gen == generation.get()), "device-apps").start();
             example.hq.spike.watches.Watches.start(getApplicationContext());
+            // Does nothing until the owner has turned it on (Permissions and privacy, Power cuts).
+            example.hq.spike.hotspot.PowerCutHotspot.INSTANCE.start(getApplicationContext());
+            new Thread(() -> example.hq.spike.hotspot.HotspotAsk.watch(getApplicationContext(), () -> gen == generation.get()), "hotspot-ask").start();
         }
         registerLockReceiver();
         // Does nothing until the owner has turned paired devices on (the pairing screen).
@@ -315,7 +318,7 @@ public class HubService extends Service {
 
     private android.content.BroadcastReceiver lockReceiver;
 
-    /** The phone locking and unlocking reach only a receiver registered while the service runs. */
+    /** The screen coming on and the phone locking and unlocking reach only a receiver registered while the service runs. */
     private void registerLockReceiver() {
         if (lockReceiver != null) return;
         lockReceiver = new android.content.BroadcastReceiver() {
@@ -325,11 +328,16 @@ public class HubService extends Service {
                 Context app = context.getApplicationContext();
                 if (Intent.ACTION_SCREEN_OFF.equals(action)) new Thread(() -> Alerts.onLocked(app), "alerts-lock").start();
                 else if (Intent.ACTION_USER_PRESENT.equals(action)) new Thread(() -> Alerts.refresh(app), "alerts-unlock").start();
+                // The home screen is about to be looked at: read HQ now, while the owner is still unlocking.
+                if (!Intent.ACTION_SCREEN_OFF.equals(action)) example.hq.spike.home.HqStateFeed.launcherAsked();
             }
         };
         android.content.IntentFilter filter = new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_USER_PRESENT);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(lockReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        // Exported, because the unlock comes from the system's lock screen app, which a private receiver never hears.
+        // All three are broadcasts only Android may send.
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(lockReceiver, filter, Context.RECEIVER_EXPORTED);
         else registerReceiver(lockReceiver, filter);
     }
 
@@ -609,6 +617,7 @@ public class HubService extends Service {
         example.hq.spike.WorkWake.poke();
         example.hq.spike.bridge.DeviceFactsWatch.wake();
         example.hq.spike.bridge.DeviceAppsWatch.wake();
+        example.hq.spike.hotspot.HotspotAsk.wake();
         example.hq.spike.watches.Watches.stop();
         if (lockReceiver != null) {
             unregisterReceiver(lockReceiver);

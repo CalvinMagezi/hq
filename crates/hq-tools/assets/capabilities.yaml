@@ -208,6 +208,13 @@
   tools: [host_run]
   needs: [model, helpers]
 
+- id: test-an-app
+  group: work
+  says: Test your web app and report real bugs
+  example: Test my web app and list the bugs
+  tools: [app_test]
+  needs: [model, helpers]
+
 - id: merge-pull-requests
   group: work
   says: Merge the pull requests you approve
@@ -257,3 +264,11 @@
   example: Save this routine as a skill
   tools: [skill_manage]
   needs: [model]
+
+- id: device-run
+  group: work
+  says: Try your app on iPhone or Windows
+  example: How does my site look on an iPhone?
+  tools: [device_run]
+  needs: [model]
+  offer: false

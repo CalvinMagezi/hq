@@ -5,6 +5,7 @@ import example.hq.spike.ui.shell.AttentionOrInline
 import example.hq.spike.ui.shell.SnackbarRow
 import example.hq.spike.ui.shell.rememberAttentionKey
 import example.hq.spike.R
+import example.hq.spike.ui.firstrun.ChatgptPanel
 import example.hq.spike.ui.firstrun.CopilotPanel
 import example.hq.spike.ui.firstrun.CopilotWords
 import example.hq.spike.ui.firstrun.FirstRunWords
@@ -69,6 +70,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -133,6 +135,7 @@ private val BAR_HEIGHT = 8.dp
 private const val DISABLED_ALPHA = 0.5f
 internal const val SCRIM_ALPHA = 0.62f
 internal val VALUE_MAX = 180.dp
+private const val STACK_AT = 1.3f
 private val KEY_COLUMN = 120.dp
 
 internal fun icon(key: String): ImageVector = when (key) {
@@ -156,7 +159,9 @@ internal fun icon(key: String): ImageVector = when (key) {
     GITHUB_ROW -> HqIcons.Code
     SUGGESTS_ROW -> HqIcons.Spark
     MEMORY_ROW -> HqIcons.Notes
-    LOCKBOX_ROW -> HqIcons.Lock
+    LOCKBOX_ROW -> HqIcons.Vault
+    SCREENS_ROW -> HqIcons.Monitor
+    SEND_ROW -> HqIcons.Send
     TOPICS_ROW -> HqIcons.Topic
     WORK_TASKS_ROW -> HqIcons.Tasks
     REMINDERS_ROW -> HqIcons.Clock
@@ -418,10 +423,18 @@ internal fun NavRow(row: HomeRow, first: Boolean, onClick: () -> Unit) {
 private fun Fact(row: FactRow, first: Boolean, onOpen: (SettingsPage) -> Unit = {}, modifier: Modifier = Modifier) {
     if (!first) Divider()
     val tap = row.opens?.let { page -> Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onOpen(page) } } ?: Modifier
+    // With large text a value beside its title leaves the title a column one word wide, so it goes underneath.
+    val stacked = LocalDensity.current.fontScale >= STACK_AT
+    val value: @Composable (Modifier) -> Unit = { m ->
+        if (row.value.isNotBlank()) Text(row.value, style = HqType.BodySm, color = if (row.good) Mts.BrandGreen else Mts.InkMuted, textAlign = if (stacked) TextAlign.Start else TextAlign.End, modifier = m)
+    }
     Column(Modifier.fillMaxWidth().then(modifier).then(tap).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(row.title, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
-            if (row.value.isNotBlank()) Text(row.value, style = HqType.BodySm, color = if (row.good) Mts.BrandGreen else Mts.InkMuted, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = VALUE_MAX))
+            Column(Modifier.weight(1f)) {
+                Text(row.title, style = HqType.BodyBold, color = Mts.Ink)
+                if (stacked) value(Modifier)
+            }
+            if (!stacked) value(Modifier.widthIn(max = VALUE_MAX))
             if (row.opens != null) Icon(HqIcons.ChevronRight, null, Modifier.size(20.dp), tint = Mts.InkMuted)
         }
         row.text?.let { Text(it, style = SmallText, color = Mts.InkMuted) }
@@ -568,6 +581,15 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
     val index = remember(w) { SettingsIndex.build(w) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    // The Screen page is the web app's, so its row opens that rather than a Settings page.
+    val openWeb = LocalOpenWeb.current
+    val openRow = { key: String ->
+        when (key) {
+            SCREENS_ROW -> openWeb(WebPage.Screen)
+            SEND_ROW -> openWeb(WebPage.Send)
+            else -> actions.onPhoneRow(key)
+        }
+    }
     Page {
         SettingsSearchField(ui.searchQuery, actions.onSearchQuery)
         if (ui.searchQuery.isNotBlank()) {
@@ -592,7 +614,7 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
                             keyboard?.hide()
                             focusManager.clearFocus()
                             if (entry.page != null) { SettingsRoutes.PARENT[entry.page]?.let(actions.onPage); actions.onPageSection(entry.page, entry.sectionKey) }
-                            else actions.onPhoneRow(entry.rowKey)
+                            else openRow(entry.rowKey)
                         }
                     }
                 }
@@ -610,7 +632,7 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
             g.lead?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 4.dp)) }
             Box(Modifier.padding(top = if (gi == 0) 8.dp else 16.dp)) {
                 Group {
-                    g.rows.forEachIndexed { i, r -> NavRow(r, i == 0) { if (r.page != null) actions.onPage(r.page) else actions.onPhoneRow(r.key) } }
+                    g.rows.forEachIndexed { i, r -> NavRow(r, i == 0) { if (r.page != null) actions.onPage(r.page) else openRow(r.key) } }
                 }
             }
             g.note?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp)) }
@@ -663,7 +685,6 @@ private fun Safety(ui: SettingsUi, actions: SettingsActions) {
                 else Facts(rows, actions.onPage, scroller) { if (it.opens == SettingsPage.Origins) ScrollTarget.SafetyAllowedAddresses else null }
             }
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) AccessRow { actions.onPage(SettingsPage.Access) }
-            if (ui.safetyTab == SettingsWords.SafetyTab.Safety) LockboxRow { actions.onPage(SettingsPage.Lockbox) }
             val openWeb = LocalOpenWeb.current
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) ActivityRow { openWeb(WebPage.Activity) }
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) DoesByItselfRows(actions.onPage)
@@ -705,6 +726,7 @@ private fun HelperPolicy(current: SettingsWords.HelperPolicy?) {
 @Composable
 private fun ModelPickRow(actions: SettingsActions, current: String? = null) {
     var connecting by remember { mutableStateOf(false) }
+    var chatgpt by remember { mutableStateOf(false) }
     Group(spaced = true) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = actions.onModelOpen).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -719,10 +741,28 @@ private fun ModelPickRow(actions: SettingsActions, current: String? = null) {
             Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
         }
         Divider()
+        // The owner's ChatGPT plan: the same panel as first run.
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { chatgpt = true }.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.chatgpt_title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
+            Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+        }
+        Divider()
         // A GitHub Copilot seat, personal or an organization's, connected in a few taps: the same panel as first run.
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { connecting = true }.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(CopilotWords.ENTRY, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
             Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+        }
+    }
+    if (chatgpt) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { chatgpt = false }) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Mts.Surface000).verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(stringResource(R.string.chatgpt_title), style = HqType.BodyBold, color = Mts.Ink)
+                Text(stringResource(R.string.chatgpt_line), style = HqType.BodySm, color = Mts.InkMuted)
+                ChatgptPanel(onDone = { chatgpt = false }, onBack = { chatgpt = false })
+            }
         }
     }
     if (connecting) {
@@ -751,7 +791,7 @@ private fun Keys(ui: SettingsUi, actions: SettingsActions) {
         // HQ's part of the page needs HQ; the keys on this phone do not, so they show whatever HQ says.
         if (SettingsWords.KeysPart.Hq in SettingsWords.keysParts(s) && s != null) {
             Label(stringResource(R.string.settings_label_model), Modifier.sectionTarget(scroller, ScrollTarget.KeysModel))
-            val using = SettingsWords.activeModel(w, s)
+            val using = SettingsWords.usingLine(w, ui.snap)
             val localOnly = FactRow(w.s(R.string.settings_local_only), SettingsWords.onOff(w, s.optJSONObject("model")?.optBoolean("local_only") == true))
             Facts(if (actions.live) listOf(localOnly) else listOf(FactRow(w.s(R.string.settings_which_ai_uses), using), localOnly))
             if (actions.live) ModelPickRow(actions, using)
@@ -1003,8 +1043,6 @@ private fun Devices(ui: SettingsUi, actions: SettingsActions) {
     Page {
         // Pairing does not need the web app to be up, so its rows come before the check for it.
         PairRows()
-        val openWeb = LocalOpenWeb.current
-        ScreenRow { openWeb(WebPage.Screen) }
         AccountRows(ui, actions)
         serverRow(example.hq.spike.ui.shell.rememberWords(), androidx.compose.ui.platform.LocalContext.current)?.let { Box(Modifier.padding(top = 12.dp)) { Facts(listOf(FactRow(it.title, it.status))) } }
         val d = ui.snap.devices

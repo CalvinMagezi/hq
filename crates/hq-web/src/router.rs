@@ -176,6 +176,27 @@ fn note_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
 fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
         .route("/api/settings", get(settings_api::settings_handler))
+        .route("/api/chatgpt", get(chatgpt_signin_api::status_handler))
+        .route(
+            "/api/chatgpt/signin",
+            post(chatgpt_signin_api::start_handler).delete(chatgpt_signin_api::cancel_handler),
+        )
+        .route(
+            "/api/chatgpt/signin/callback",
+            post(chatgpt_signin_api::callback_handler),
+        )
+        .route(
+            "/api/chatgpt/signout",
+            post(chatgpt_signin_api::signout_handler),
+        )
+        .route(
+            "/api/chatgpt/settings",
+            post(chatgpt_signin_api::settings_handler),
+        )
+        .route(
+            "/api/chatgpt/models",
+            get(chatgpt_signin_api::models_handler),
+        )
         .route(
             "/api/copilot/signin",
             get(copilot_signin_api::status_handler)
@@ -310,6 +331,7 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/threads/{thread_id}/messages",
             get(threads_api::get_thread_messages_handler),
         )
+        .route("/api/work", get(work_api::list_handler))
         .route(
             "/api/topics/config",
             get(topics_api::config_handler).put(topics_api::set_config_handler),
@@ -405,12 +427,6 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route(
             "/api/threads/{thread_id}/send-now",
             axum::routing::post(threads_api::send_now_thread_handler),
-        )
-        // The owner's "I checked this, it is safe": marks the tainted replies in view as reviewed.
-        // No tool or MCP path reaches it (`tests/reviewed_stays_with_the_owner.rs`).
-        .route(
-            "/api/chat/threads/{thread_id}/reviewed",
-            post(chat_reviewed_api::reviewed_handler),
         )
         // Owner only: cuts a pasted secret out of every stored copy (never takes the secret).
         .route(
@@ -587,6 +603,10 @@ fn task_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             axum::routing::post(tasks_api::restore_task_handler),
         )
         .route("/api/tasks/linked", get(tasks_api::tasks_linked_to_handler))
+        .route(
+            "/api/tasks/{id}/free",
+            axum::routing::post(task_claims_api::free_task_handler),
+        )
         // Folders the owner approved for connector and handoff-key sessions. Owner only.
         .route("/api/sandbox-grants", get(sandbox_grants_api::list_handler))
         .route(
@@ -808,6 +828,18 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/screen/{host}/unlock",
             post(screen_api::unlock_handler),
         )
+        .route(
+            "/api/screen/{host}/phone",
+            post(screen_api::add_phone_handler),
+        )
+        .route(
+            "/api/screen/{host}/phone/restore",
+            post(screen_api::restore_phone_handler),
+        )
+        .route(
+            "/api/screen/{host}/keep-out",
+            post(screen_api::keep_out_handler),
+        )
         .route("/api/workbench/hosts", get(workbench_api::hosts_handler))
         .route(
             "/api/workbench/lockdown",
@@ -843,6 +875,8 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/talk/{id}/lines", post(talk_api::lines_handler))
         .route("/api/talk/{id}/look", post(talk_api::look_handler))
         .route("/api/talk/{id}/hand", post(talk_api::hand_handler))
+        .route("/api/talk/{id}/change", post(talk_api::change_handler))
+        .route("/api/talk/{id}/stop", post(talk_api::stop_handler))
         .route("/api/talk/{id}/news", post(talk_api::news_handler))
         .route("/api/talk/{id}/end", post(talk_api::end_handler))
         // HQ beside a desk: one read-only turn, never typed into the desk. Owner-only; Lite does not serve it.
@@ -970,6 +1004,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
 
     let lockbox = google_connect_api::routes(lockbox_api::routes(Router::new()));
     let lockbox = lockbox_sign_in_api::routes(lockbox);
+    let lockbox = sent_api::routes(lockbox);
     let finance = finance_api::routes(tool_connect_api::routes(lockbox));
     let router = device_actions_api::routes(oauth::routes(finance, &state));
     let router = watcher_api::routes(router);
@@ -1094,6 +1129,10 @@ pub(crate) async fn not_found_json() -> axum::response::Response {
 /// each, and through a phone's link those add up to seconds.
 const IMMUTABLE_ASSET: &str = "public, max-age=31536000, immutable";
 
+/// The fonts keep their names from release to release and never change under them, so a browser
+/// holds one for a month without asking.
+const KEPT_FONT: &str = "public, max-age=2592000";
+
 /// The PWA shell and its service worker must revalidate on every load, or an
 /// installed app keeps running an old build after a deploy. Hashed `/assets/` files are the
 /// opposite: they are kept for good (a missing one is a 404 and is never kept).
@@ -1103,6 +1142,7 @@ pub(crate) async fn no_cache_shell(
 ) -> axum::response::Response {
     let is_sw = req.uri().path() == "/sw.js";
     let is_asset = req.uri().path().starts_with("/assets/");
+    let is_font = req.uri().path().starts_with("/fonts/");
     let mut res = next.run(req).await;
     if is_asset && res.status().is_success() {
         res.headers_mut().insert(
@@ -1111,11 +1151,20 @@ pub(crate) async fn no_cache_shell(
         );
         return res;
     }
-    let is_html = res
+    let kind = res
         .headers()
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/html"));
+        .unwrap_or_default();
+    // A font that is not there comes back as the shell, which must not be kept as one.
+    if is_font && kind.starts_with("font/") {
+        res.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static(KEPT_FONT),
+        );
+        return res;
+    }
+    let is_html = kind.starts_with("text/html");
     if is_sw || is_html {
         res.headers_mut().insert(
             axum::http::header::CACHE_CONTROL,

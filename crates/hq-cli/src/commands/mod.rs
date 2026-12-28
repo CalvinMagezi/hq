@@ -4,6 +4,7 @@ pub mod approvals;
 pub mod audit;
 pub mod browser_login;
 pub mod chat;
+pub mod chatgpt;
 pub mod chrome;
 pub mod chrome_bridge;
 pub mod clean;
@@ -16,6 +17,8 @@ pub mod daemon;
 pub mod decide;
 pub mod decisions;
 pub mod doctor;
+#[cfg(unix)]
+pub mod doctor_screen;
 pub mod e2e_worker;
 pub mod edge;
 pub mod egress;
@@ -30,6 +33,8 @@ pub mod host_hello;
 pub mod host_install;
 #[cfg(unix)]
 pub mod host_update;
+#[cfg(unix)]
+mod host_windows_screen;
 pub mod inbox;
 pub mod machines;
 pub mod model_probe;
@@ -110,6 +115,7 @@ pub mod restart;
 pub mod search;
 #[cfg(unix)]
 pub mod self_apply;
+pub mod send;
 pub mod space;
 pub mod storage_doctor;
 pub mod web;
@@ -155,6 +161,7 @@ pub mod vault;
 pub mod vault_freshness;
 pub mod vault_health;
 pub mod vault_import;
+pub mod vault_score;
 pub mod verify;
 
 /// A moment on this machine's own clock, the way every command prints one.

@@ -1,0 +1,1 @@
+**Switching to a Claude model on Copilot works again.** HQ could refuse a Claude model with "Nothing changed" when the only Copilot service it had set up was for another kind of model, or was switched off. It now sets one up from the sign-in it already has, and when a switch is refused the phone and web say why.

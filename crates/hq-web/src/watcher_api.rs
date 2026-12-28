@@ -34,6 +34,8 @@ const BUSY_RETRY: Duration = Duration::from_secs(30);
 
 pub(crate) fn routes(router: axum::Router<Arc<WsState>>) -> axum::Router<Arc<WsState>> {
     router
+        .route("/api/watching", get(watching))
+        .route("/api/watching/{source}/{id}/stop", post(stop_running))
         .route("/api/watches", get(list))
         .route("/api/watches/{id}/arm", post(arm))
         .route("/api/watches/{id}/fired", post(fired))
@@ -68,6 +70,24 @@ fn done(changed: anyhow::Result<bool>, id: &str, state: &Arc<WsState>) -> Respon
             }
             Json(json!({ "ok": ok })).into_response()
         }
+        Err(e) => failed(e),
+    }
+}
+
+/// Everything HQ is running in the background, for the Work screen.
+async fn watching(State(state): State<Arc<WsState>>) -> Response {
+    match hq_tools::watcher::running::running(&state.db, now()) {
+        Ok(items) => Json(json!({ "items": items })).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+async fn stop_running(
+    State(state): State<Arc<WsState>>,
+    Path((source, id)): Path<(String, String)>,
+) -> Response {
+    match hq_tools::watcher::running::stop(&state.db, &source, &id, now()) {
+        Ok(ok) => Json(json!({ "ok": ok })).into_response(),
         Err(e) => failed(e),
     }
 }

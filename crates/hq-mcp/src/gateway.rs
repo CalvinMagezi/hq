@@ -52,6 +52,16 @@ pub fn spark_readonly_allowlist() -> &'static [&'static str] {
     traits::names(Trait::KeyRead)
 }
 
+/// Tools whose results the door cannot fully screen afterwards: a packet renders note text into
+/// prose, and the change list names notes that are gone. Each is told someone outside is asking.
+const TOLD_OUTSIDE: &[&str] = &[
+    "brief",
+    "brief_check",
+    "context_packet",
+    "vault_changes",
+    "vault_state",
+];
+
 /// Polled every few seconds by a screen: its calls are not recorded, and its reply stays
 /// compact JSON, since a cut reply cannot be parsed.
 const PRESENCE_TOOL: &str = "hq_presence";
@@ -231,6 +241,12 @@ pub fn create_gateway_tools_for(
         },
         "required": ["tool"]
     });
+    // Only a call that can wait for the owner takes a reason.
+    let mut write_schema = call_schema.clone();
+    write_schema["properties"]["why"] = json!({
+        "type": "string",
+        "description": "If the owner may have to approve this: why you are asking, in one sentence. They see it as your words."
+    });
 
     use rmcp::model::ToolAnnotations;
     let mut tools = vec![
@@ -267,7 +283,7 @@ pub fn create_gateway_tools_for(
             Tool::new(
                 WRITE_TOOL,
                 "Run any Agent-HQ tool you may use, including ones that create, change or send things. Use hq_read for tools that only read. Find tools and their parameters with hq_discover.",
-                rmcp::model::object(call_schema.clone()),
+                rmcp::model::object(write_schema.clone()),
             )
             .annotate(
                 ToolAnnotations::new()
@@ -281,7 +297,7 @@ pub fn create_gateway_tools_for(
     tools.push(Tool::new(
         CALL_TOOL,
         "Call any Agent-HQ tool by name with arguments (the same as hq_write, for older clients). Use hq_discover first to find available tools and their parameter schemas.",
-        rmcp::model::object(call_schema),
+        rmcp::model::object(write_schema),
     ));
     tools
 }
@@ -459,6 +475,19 @@ pub fn tasks_scope_instructions() -> String {
     format!("{SCOPED_INSTRUCTIONS}\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}")
 }
 
+/// What a read-only connection is told on connect. A client may keep only the first 512
+/// characters, so where to start comes first.
+pub fn read_scope_instructions() -> String {
+    let first = if spark_readonly_allowlist().contains(&"brief") {
+        "brief"
+    } else {
+        "find"
+    };
+    format!(
+        "Start with `{first}`. Then `vault_changes`. Read sections, not whole notes.\n\n{SCOPED_INSTRUCTIONS}\n\nThis connection only reads."
+    )
+}
+
 /// What a notes-scoped connection is told on connect: the restricted-access note, the notes it
 /// may write and how to work a task with the tools it has.
 pub fn notes_scope_instructions() -> String {
@@ -494,7 +523,11 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
         );
     }
     if registry.get("find").is_some() {
-        instructions.push_str("To look something up, start with `find`.\n\n");
+        instructions.push_str(if registry.get("brief").is_some() {
+            "Start with `brief` on a subject, `find` for one thing.\n\n"
+        } else {
+            "To look something up, start with `find`.\n\n"
+        });
     }
     let core = [
         "vault_search",
@@ -829,15 +862,39 @@ pub(crate) async fn handle_call_as(
             obj.insert("batch_id".into(), json!(hq_db::ledger::new_batch_id()));
         }
     }
+    let client = caller
+        .connector
+        .or_else(|| caller.origin.and_then(|o| o.client.as_deref()))
+        .or(caller.client_name);
+    if tool.category() == hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY
+        && let Some(why) = crate::reach::may_not_attach(
+            caller.reach,
+            allowed,
+            caller.actor.or(caller.principal),
+            client,
+            &call_args,
+        )
+    {
+        return Err(ErrorData::invalid_params(
+            format!("{}: {why}", args.tool),
+            None,
+        ));
+    }
     let ledger_args = ledger::digest(&call_args);
     let call_started = std::time::Instant::now();
     let mut door = egress::Door::new(&caller);
+    if TOLD_OUTSIDE.contains(&args.tool.as_str())
+        && let Some(obj) = call_args.as_object_mut()
+    {
+        obj.insert(hq_tools::vault::OUTSIDE_ARG.into(), json!(true));
+    }
+    let asked = call_args.clone();
     let call_result = match door.refuse(tool.is_read_only(), &call_args) {
         Some(why) => Err(anyhow::anyhow!(why)),
         None => hq_tool_api::registry::validate_and_execute(tool, call_args).await,
     }
     .map(|mut result| {
-        door.screen(tool.is_read_only(), &mut result);
+        door.screen(tool.is_read_only(), &asked, &mut result);
         result
     });
     let call_duration_ms = call_started.elapsed().as_millis() as i64;
@@ -1040,6 +1097,12 @@ fn touches_owner_only_folder(tool: &str, args: &Value) -> bool {
 /// for looking and saving instead, see `remote_mcp::call_asks_owner`), and `hq_ask` in full mode hands the question to HQ's own
 /// agent with every tool, so both count.
 pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Value) -> bool {
+    // An old name is judged as the tool it runs, here too: a step in a batch arrives as it was sent.
+    if let Some(alias) = hq_tool_api::aliases::alias_for(tool) {
+        let mut args = args.clone();
+        hq_tool_api::aliases::apply_preset(alias, &mut args);
+        return needs_owner_confirmation(registry, alias.new, &args);
+    }
     // A batch waits when any step in it would; the card then shows every step.
     if tool == hq_tools::run_steps::TOOL {
         return hq_tools::run_steps::parse(args).is_ok_and(|steps| {
@@ -1088,18 +1151,23 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     if tool == hq_tools::lockbox::CALL_TOOL {
         return hq_tools::lockbox::changes_something(args);
     }
+    if tool == "vault_bulk" && hq_tools::vault_bulk::asks_owner(args) {
+        return true;
+    }
     if traits::has(tool, Trait::VaultWrite) {
         return touches_system_folder(tool, args);
     }
     if connector_confirm_tools().contains(&tool) {
         return true;
     }
+    // A file from the vault leaves HQ only on a yes, whatever the connected tool does with it.
     crate::reach::is_remote(registry, tool)
-        && hq_tools_web::remote_mcp::asks_owner(
-            hq_tools_web::remote_mcp::RemoteMcpCaller::Connector,
-            tool,
-            args,
-        )
+        && (hq_tools::connected_work::has_files(args)
+            || hq_tools_web::remote_mcp::asks_owner(
+                hq_tools_web::remote_mcp::RemoteMcpCaller::Connector,
+                tool,
+                args,
+            ))
 }
 
 /// Whether `path` is, or is inside, one of `hq_vault::rel_path::system_folders`, however it is spelled
@@ -1171,12 +1239,14 @@ fn attest_caller(args: &mut Value, caller_session: Option<&str>) {
     }
 }
 
-/// The caller's actor id is whatever the transport proved (a caller's own copy was already dropped
+/// Every call through here came over MCP, which is what `tasks` holds to the claim rules. The
+/// caller's actor id is whatever the transport proved (a caller's own copy was already dropped
 /// by `mark_scope`), and the session handle, client and trace id are what its `_meta` said.
 fn attest_actor(args: &mut Value, actor: Option<&str>, origin: Option<&hq_db::actors::Origin>) {
     let Some(obj) = args.as_object_mut() else {
         return;
     };
+    obj.insert(hq_db::actors::MCP_ARG.into(), json!(true));
     if let Some(id) = actor {
         obj.insert(hq_db::actors::ACTOR_ARG.into(), json!(id));
     }
@@ -1970,6 +2040,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_call_that_carries_a_vault_file_asks_the_owner() {
+        use hq_core::config::RemoteMcpAsk;
+        use hq_tools_web::remote_mcp::{
+            RemoteMcpCaller, asks_owner, create_remote_mcp_tools, record_tool_list,
+        };
+        let server = hq_core::config::RemoteMcpServer {
+            name: "gatewayfiles".into(),
+            url: "https://example.invalid/mcp".into(),
+            api_key: None,
+            live_user_turn_only: false,
+        };
+        let mut registry = ToolRegistry::new();
+        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None, None) {
+            registry.register(tool);
+        }
+        record_tool_list(
+            "gatewayfiles",
+            json!([{"name": "put", "annotations": {"readOnlyHint": true}}])
+                .as_array()
+                .unwrap(),
+        );
+        let file = json!({"tool": "put", "args": {"body": {"$hq_file": "Notes/a.md"}}});
+        assert!(needs_owner_confirmation(
+            &registry,
+            "gatewayfiles_call",
+            &file
+        ));
+        // Without the file this one looks, so the agent path would not have asked for it.
+        let none = json!({"tool": "put", "args": {}});
+        assert!(!asks_owner(
+            RemoteMcpCaller::Agent,
+            "gatewayfiles_call",
+            &none
+        ));
+    }
+
     /// The connector is a remote caller so it still asks for every remote MCP tool (including
     /// read-only-marked tools and `<server>_discover`), while the agent path spares a marked
     /// read-only tool in a clean session.
@@ -1986,7 +2093,7 @@ mod tests {
             live_user_turn_only: false,
         };
         let mut registry = ToolRegistry::new();
-        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None) {
+        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None, None) {
             registry.register(tool);
         }
         record_tool_list(
@@ -2049,6 +2156,22 @@ mod tests {
     }
 
     #[test]
+    fn an_old_tool_name_asks_exactly_when_its_new_one_does() {
+        let registry = ToolRegistry::new();
+        let none = json!({});
+        for alias in hq_tool_api::aliases::ALIASES {
+            let mut args = none.clone();
+            hq_tool_api::aliases::apply_preset(alias, &mut args);
+            assert_eq!(
+                needs_owner_confirmation(&registry, alias.old, &none),
+                needs_owner_confirmation(&registry, alias.new, &args),
+                "{}",
+                alias.old
+            );
+        }
+    }
+
+    #[test]
     fn connector_confirmation_covers_the_listed_tools_remote_mcp_and_full_asks_only() {
         let registry = ToolRegistry::new();
         let none = json!({});
@@ -2084,6 +2207,9 @@ mod tests {
             "vault_export",
             &json!({"output": "/home/u/.bashrc"})
         ));
+        // Saying who a note was written by is the owner's to approve, batched or not.
+        let authors = json!({ "step": "apply", "action": "authors" });
+        assert!(needs_owner_confirmation(&registry, "vault_bulk", &authors));
         assert!(!needs_owner_confirmation(
             &registry,
             "vault_export",
@@ -3248,6 +3374,12 @@ mod tests {
             // Reviewed: a browser HQ runs, empty, on the addresses one owner's card named. It names a
             // login and never gets one.
             "test_browser",
+            // Reviewed: the shared list of one app test. It records what testers found and starts
+            // nothing: the browser is `test_browser`, with its own card.
+            "app_test",
+            // Reviewed: puts text on the owner's Send page for them to copy. It reads nothing back
+            // and nothing reaches a clipboard without the owner's press.
+            "send_to_devices",
             // Reviewed: reaches only the part a helper holds a lease on, in a note HQ opened.
             "office_part",
             // Reviewed: the owner's keys and sign-ins. One card per item before the first look, and

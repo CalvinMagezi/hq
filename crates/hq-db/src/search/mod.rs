@@ -23,7 +23,7 @@ use rusqlite::Connection;
 use hq_core::types::{MatchType, SearchResult, SearchStats};
 
 /// Extract notebook name from a relative note path (e.g. "Notebooks/Projects/foo.md" -> "Projects").
-fn notebook_from_path(path: &str) -> String {
+pub(crate) fn notebook_from_path(path: &str) -> String {
     let parts: Vec<&str> = path.split('/').collect();
     if parts.len() > 1 {
         parts[1].to_string()

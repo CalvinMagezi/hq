@@ -1,5 +1,4 @@
-import { HqHttpError, hqJson } from './hqAuth'
-import { t } from '~/strings'
+import { hqJson } from './hqAuth'
 import type { AskMeta } from './askApi'
 import type { TopicRef } from './topicRef'
 import type { Waiting } from './waiting'
@@ -17,10 +16,48 @@ interface NotificationMetadata {
   dialog?: NotificationDialog
   /** The tool call the request would run, as the server recorded it. */
   approval?: ApprovalQuote
+  /** The same request laid out to be read, when HQ kept the call behind the card. */
+  request?: RequestView
+  /** What became of a connection's request once answered, in a sentence. */
+  outcome?: string
   /** Set on the item a new sign-in leaves: the device that signed in. */
   sign_in?: { device_id: string }
   /** A structured question HQ asks (`ask_owner`); such an item never carries `approval`. */
   ask?: AskMeta
+}
+
+export interface RequestMail {
+  kind: 'send' | 'reply' | 'forward' | 'draft'
+  from?: string
+  to: string[]
+  cc: string[]
+  bcc: string[]
+  subject?: string
+  /** The whole message as text. */
+  body: string
+  /** It was formatted (HTML) and `body` is its words. */
+  formatted: boolean
+  /** Files the call names that the mail service holds. */
+  attachments: string[]
+  original?: { id: string; from?: string; subject?: string }
+  quotes_original: boolean
+  adds_signature: boolean
+  send_at?: string
+  also: { label: string; value: string }[]
+}
+
+/** A request laid out to be read (`hq_tools::request_view`). */
+export interface RequestView {
+  does: string
+  /** The connection asking; absent for HQ itself. */
+  who?: string
+  mail?: RequestMail
+  rows?: { label: string; value: string }[]
+  /** Files HQ itself says go with it; one with a path can be opened. */
+  files?: { name: string; path?: string; bytes?: number }[]
+  notes?: string[]
+  /** The asking agent's own reason. */
+  why?: string
 }
 
 /** What a request would run, and whether allowing it loses something (a delete, an overwrite). */
@@ -92,6 +129,8 @@ export interface NotificationItem {
   topic?: string
   /** Its topic is silenced: listed, but no notification and no count on the badge. */
   silenced?: boolean
+  /** Where the Inbox draws it, decided by HQ: stopped on the owner, a result to glance at, or open but silent. */
+  section?: 'needs' | 'away' | 'quiet'
   /** Only the owner can decide it (a sign-in, a connector, a block that would lose work). Absent from an older HQ. */
   owner_only?: boolean
   /** Who it is from: `you`, `helpers` or `system`. Absent from an older HQ. */
@@ -178,6 +217,8 @@ export function unsilenceTopic(topic: SilenceTopic | 'all'): Promise<Silences> {
 }
 
 interface NotificationsResponse {
+  /** How many results wait under While you were away. */
+  away_count?: number
   notifications: NotificationItem[]
   unread_count: number
   pending_approvals_count: number
@@ -207,6 +248,8 @@ export interface NotificationActionOpts {
   minutes?: number
   /** Snooze until this time, in epoch seconds. Wins over `minutes`. */
   until?: number
+  /** With a no to a connection's request: why, for it to read. */
+  note?: string
   /** Where the answer came from, when it is not HQ's own card: HQ checks the answer against what that place was offered. */
   from?: Exclude<ReachPlace, 'app'>
 }
@@ -216,7 +259,7 @@ export function executeNotificationAction(
   action: 'approve' | 'allow_task' | 'allow_repo' | 'allow_login_repo' | 'allow_starter' | 'reject' | 'dismiss' | 'done' | 'snooze' | string,
   opts?: NotificationActionOpts
 ): Promise<{ success: boolean; new_state: string; message: string }> {
-  const body = { action, ...(opts?.starter ? { starter: opts.starter } : {}), ...(opts?.minutes ? { minutes: opts.minutes } : {}), ...(opts?.until ? { until: opts.until } : {}), ...(opts?.from ? { from: opts.from } : {}) }
+  const body = { action, ...(opts?.starter ? { starter: opts.starter } : {}), ...(opts?.minutes ? { minutes: opts.minutes } : {}), ...(opts?.until ? { until: opts.until } : {}), ...(opts?.from ? { from: opts.from } : {}), ...(opts?.note ? { note: opts.note } : {}) }
   return hqJson(`/api/notifications/${encodeURIComponent(id)}/action`, 'POST', body)
 }
 
@@ -276,47 +319,6 @@ export function inInboxTab(item: Pick<NotificationItem, 'state' | 'kind'>, tab: 
   if (tab === 'resolved') return item.state !== 'pending'
   if (item.state !== 'pending') return false
   return tab === 'pending' ? item.kind === 'action_needed' : item.kind !== 'action_needed'
-}
-
-const HTTP_CONFLICT = 409
-
-export type ThreadRefresh = () => Promise<void> | void
-
-export type ReviewedSafeOutcome =
-  | { kind: 'ok' }
-  | { kind: 'changed'; message: string }
-  | { kind: 'error'; message: string }
-
-/** Marks outside-text replies in this chat up to `through` (the newest rendered message id) as reviewed by the owner. */
-export function markThreadReviewed(threadId: string, through: string): Promise<{ reviewed: number }> {
-  return hqJson(`/api/chat/threads/${encodeURIComponent(threadId)}/reviewed`, 'POST', { through })
-}
-
-/** Runs one reviewed-safe submission: on 409 refreshes the thread and tells the owner the chat changed. */
-export async function submitReviewedSafe(
-  threadId: string,
-  through: string,
-  deps: {
-    mark?: (threadId: string, through: string) => Promise<{ reviewed: number }>
-    refresh?: (threadId: string) => Promise<void> | void
-  } = {},
-): Promise<ReviewedSafeOutcome> {
-  const mark = deps.mark ?? markThreadReviewed
-  const refresh = deps.refresh
-  try {
-    await mark(threadId, through)
-    return { kind: 'ok' }
-  } catch (e) {
-    if (e instanceof HqHttpError && e.status === HTTP_CONFLICT) {
-      try {
-        await refresh?.(threadId)
-      } catch {
-        // Still tell the owner the chat changed even if the refresh fails.
-      }
-      return { kind: 'changed', message: t('chat_reviewed_changed') }
-    }
-    return { kind: 'error', message: e instanceof Error ? e.message : t('notice_action_try_again') }
-  }
 }
 
 export function clearableUpdateIds(items: NotificationItem[]): string[] {

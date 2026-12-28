@@ -24,10 +24,10 @@ fn a_pane_with_claude_in_it_reads_as_working_and_a_plain_one_does_not() {
 
     // A program named `claude`, so the process list shows one in the tree: a shell started under
     // that name. (Not a copy or a link of `sleep`, which may be a multi-call program that refuses
-    // an unknown name.)
+    // an unknown name. It stays a shell: with one command, macOS runs `sleep` in its place.)
     let screen =
         "printf '\\342\\217\\265\\342\\217\\265 bypass permissions \\302\\267 esc to interrupt\\n'";
-    let with_agent = format!("{screen}; (exec -a claude /bin/sh -c 'sleep 60'); true");
+    let with_agent = format!("{screen}; (exec -a claude /bin/sh -c 'sleep 60; true'); true");
 
     let mut layout = Layout::default();
     let agent_pane = layout

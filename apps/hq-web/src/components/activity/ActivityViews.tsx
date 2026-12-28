@@ -1,8 +1,8 @@
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
-import type { Activity, AgentKey, Connection, Reach, Thing, When, Working } from '~/lib/agentActivityApi'
+import type { Activity, AgentKey, Reach, Thing, When, Working } from '~/lib/agentActivityApi'
 import { WHENS } from '~/lib/agentActivityApi'
-import { SCOPE_CHOICES, type GrantScope } from '~/lib/connectorApi'
+import { scopeTitle } from '~/components/ScopeChoices'
+import { Connections, type ConnectionsProps } from './Connections'
 import { clockTime, daysAgo, relTime, weekday } from '~/lib/time'
 import { t, tn, type StringKey } from '~/strings'
 import { chipName, didLines, rowName } from './words'
@@ -138,11 +138,6 @@ export function DoneView({ when, onWhen, who, onWho, data, nowMs }: DoneViewProp
   )
 }
 
-const scopeTitle = (scope: GrantScope) => {
-  const found = SCOPE_CHOICES.find((s) => s.id === scope)
-  return found ? t(found.title) : scope
-}
-
 const used = (at: string | null, nowMs: number) => (at ? t('act_last_used', { when: relTime(at, nowMs) }) : t('act_never_used'))
 
 export interface ReachViewProps {
@@ -150,12 +145,11 @@ export interface ReachViewProps {
   nowMs: number
   busy: string | null
   onPause: (key: AgentKey) => void
-  onDisconnect: (connection: Connection) => void
+  connections: Omit<ConnectionsProps, 'connections' | 'nowMs' | 'busy'>
 }
 
 /** "Who can get in": every key and connection, with the one control each has. */
-export function ReachView({ reach, nowMs, busy, onPause, onDisconnect }: ReachViewProps) {
-  const [sure, setSure] = useState<string | null>(null)
+export function ReachView({ reach, nowMs, busy, onPause, connections }: ReachViewProps) {
   return (
     <div className="flex flex-col gap-4">
       <section aria-labelledby="activity-keys" className="flex flex-col gap-2">
@@ -183,40 +177,7 @@ export function ReachView({ reach, nowMs, busy, onPause, onDisconnect }: ReachVi
           </ul>
         )}
       </section>
-      <section aria-labelledby="activity-connections" className="flex flex-col gap-2">
-        <h3 id="activity-connections" className="a-label">
-          {t('act_connections_title')}
-        </h3>
-        {reach.connections.length === 0 ? (
-          <p className="a-body-sm a-muted">{t('act_connections_none')}</p>
-        ) : (
-          <ul className="a-card l-lines">
-            {reach.connections.map((c) => (
-              <li key={c.id} className="l-pad flex flex-wrap items-center gap-3" data-testid="activity-connection">
-                <div className="min-w-0 flex-1">
-                  <b className="block a-body">{c.name}</b>
-                  <span className="block a-cap a-muted">{[scopeTitle(c.can), used(c.last_used_at, nowMs)].join(' · ')}</span>
-                  {sure === c.id && <span className="block a-cap a-warn-t">{t('act_disconnect_note')}</span>}
-                </div>
-                {sure === c.id ? (
-                  <span className="flex gap-2">
-                    <button type="button" className="a-btn quiet compact" onClick={() => setSure(null)}>
-                      {t('act_keep')}
-                    </button>
-                    <button type="button" className="a-btn quiet danger compact" disabled={busy !== null} aria-busy={busy === c.id || undefined} onClick={() => onDisconnect(c)}>
-                      {t('act_disconnect_sure')}
-                    </button>
-                  </span>
-                ) : (
-                  <button type="button" className="a-btn quiet danger compact" disabled={busy !== null} onClick={() => setSure(c.id)}>
-                    {t('act_disconnect')}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <Connections {...connections} connections={reach.connections} nowMs={nowMs} busy={busy} />
     </div>
   )
 }

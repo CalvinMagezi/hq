@@ -1282,7 +1282,7 @@ async fn envelope_subscriber_receives_correlated_run_lifecycle() {
     )));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn read_only_tools_execute_concurrently_not_serialized_on_the_registry_lock() {
     // Two blocking read-only tools must run in parallel. If `execute_tool`
     // held the global registry mutex across the await, the second tool could
@@ -1316,7 +1316,8 @@ async fn read_only_tools_execute_concurrently_not_serialized_on_the_registry_loc
         },
     ];
 
-    let started = std::time::Instant::now();
+    // The paused clock moves only when every task is waiting, so a busy runner adds no time.
+    let started = tokio::time::Instant::now();
     let results = agent.execute_tools_parallel(&calls).await;
     let elapsed = started.elapsed();
 
@@ -1396,7 +1397,7 @@ async fn write_then_read_preserves_execution_order() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn contiguous_reads_parallelize_around_a_write_barrier() {
     // `[read_a, read_b, write, read_c]`: the two leading reads form a
     // contiguous group and run concurrently; the write is a barrier; and the
@@ -1458,7 +1459,8 @@ async fn contiguous_reads_parallelize_around_a_write_barrier() {
         },
     ];
 
-    let started = std::time::Instant::now();
+    // The paused clock moves only when every task is waiting, so a busy runner adds no time.
+    let started = tokio::time::Instant::now();
     let results = agent.execute_tools_parallel(&calls).await;
     let elapsed = started.elapsed();
 
@@ -2659,6 +2661,44 @@ async fn recalled_memories_go_in_the_turn_note_just_before_the_message_and_not_t
         Some("stable prompt"),
         "the cached system prompt is untouched"
     );
+}
+
+struct ScriptedLookup {
+    untrusted: bool,
+}
+
+#[async_trait::async_trait]
+impl crate::session::TurnLookup for ScriptedLookup {
+    async fn look(
+        &self,
+        _message: &str,
+        _gate: Option<Arc<hq_tools::egress_gate::Gate>>,
+    ) -> Option<crate::session::Looked> {
+        Some(crate::session::Looked {
+            block: "[Notebooks/kiln.md lines 3-5] Firing\nFridays.".to_string(),
+            untrusted: self.untrusted,
+        })
+    }
+}
+
+#[tokio::test]
+async fn looked_up_sections_join_the_turn_note_and_others_words_taint_the_chat() {
+    for untrusted in [false, true] {
+        let provider = Arc::new(MockProvider::new(
+            vec![BufferedReply::Complete("ok".to_string())],
+            vec![],
+        ));
+        let mut agent = session(provider.clone(), vec![]);
+        let taint = crate::governance::TaintTracker::new();
+        agent.set_taint(taint.clone());
+        agent.set_turn_lookup(Arc::new(ScriptedLookup { untrusted }));
+
+        agent.prompt("when is the kiln fired?").await.unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        assert!(notes_in(&requests)[0].contains("Notebooks/kiln.md lines 3-5"));
+        assert_eq!(taint.is_tainted(), untrusted);
+    }
 }
 
 #[tokio::test]

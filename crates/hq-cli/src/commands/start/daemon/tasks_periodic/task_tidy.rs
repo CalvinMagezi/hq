@@ -59,6 +59,9 @@ fn apply(conn: &Connection, rules: &TidyConfig, keep: &[String], ttl: i64) -> Re
         t::STATUS_READY_FOR_REVIEW,
         t::ROLLED_UP_COMMENT,
     )?;
+    for parent in &parents {
+        t::leave_parent_to_owner(conn, &parent.task_id)?;
+    }
     t::park_long_waits(conn, rules.waiting_park_days)?;
     let quiet = t::quiet_to_dos(conn, rules.shelve_after_days, keep, ttl)?;
     t::shelve_quiet(conn, &quiet, t::QUIET_REASON)?;

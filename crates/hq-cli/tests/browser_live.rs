@@ -59,6 +59,9 @@ fn agent_page() -> String {
 <button disabled>Send</button>
 <a href="/agent/two">Next page</a>
 <button onclick="d.showModal()">Open dialog</button>
+<form onsubmit="event.preventDefault(); sent.textContent += 'form sent;'"><label>Find <input></label></form>
+<p id="sent"></p>
+<script>addEventListener('keydown', (e) => {{ if (e.metaKey && e.key === 'k') sent.textContent += 'palette opened;'; }})</script>
 <dialog id="d" aria-label="Share"><button onclick="d.close()">Done</button></dialog>
 {rows}"#
     ))
@@ -367,6 +370,8 @@ async fn drive(dir: &Path) {
         tokio::time::sleep(Duration::from_millis(500)).await;
     };
 
+    drive_names(&mut chat, &hosts).await;
+
     let listed = chat.ok(json!({ "action": "credential_list" })).await;
     assert_eq!(listed["logins"][0]["name"], "fixture");
 
@@ -662,6 +667,48 @@ fn assert_picture(shot: &Value) {
     assert!(shot["width"].as_u64().unwrap() <= 1280);
 }
 
+/// The connected profile is called what Chrome calls it, found in Chrome's own files, and
+/// `hq chrome status` says so from the command line.
+async fn drive_names(chat: &mut Chat, hosts: &Path) {
+    // Chrome writes its list of profiles a little after it starts.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let profile = loop {
+        let out = chat.ok(json!({ "action": "profiles" })).await;
+        let first = out["profiles"][0].clone();
+        if first["chrome_profile"].is_string() {
+            break first;
+        }
+        assert!(Instant::now() < deadline, "no Chrome name: {out}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    let name = profile["chrome_profile"].as_str().unwrap().to_string();
+    eprintln!(
+        "Chrome calls this profile {name:?} ({})",
+        profile["chrome_dir"]
+    );
+    assert_eq!(
+        profile["label"],
+        name.as_str(),
+        "no name of the owner's yet"
+    );
+    assert_eq!(profile["chrome_dir"], "Default");
+    let by_name = chat
+        .ok(json!({ "action": "tabs", "profile": name.to_uppercase() }))
+        .await;
+    assert!(by_name["tab_count"].as_u64() > Some(0), "{by_name}");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_hq"))
+        .args(["chrome", "status", "--hosts-dir"])
+        .arg(hosts)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&status.stdout);
+    eprintln!("--- hq chrome status ---\n{said}---");
+    assert!(said.contains("Native host: registered"), "{said}");
+    assert!(said.contains("Connected now (1):"), "{said}");
+    assert!(said.contains(&format!("  {name}: ")), "{said}");
+}
+
 /// What an agent meets on an ordinary page, through the real extension.
 async fn drive_agent_page(chat: &mut Chat, base: &str) {
     let opened = chat
@@ -682,6 +729,18 @@ async fn drive_agent_page(chat: &mut Chat, base: &str) {
     chat.ok(act(json!({ "kind": "uncheck", "ref": wifi })))
         .await;
     assert!(chat.look(tab).await.contains("\"Wifi\" (unchecked)"));
+    // A shortcut reaches the page's own handler, and Enter sends the form once.
+    let find = ref_on(&seen, "textbox \"Find\"");
+    let keys = chat
+        .ok(json!({ "action": "act_batch", "tab_id": tab, "steps": [
+            { "kind": "press", "ref": find, "key": "Meta+k" },
+            { "kind": "press", "ref": find, "key": "Enter" },
+        ] }))
+        .await;
+    assert_eq!(keys["ok"], true, "{keys}");
+    let after = chat.look(tab).await;
+    assert!(after.contains("palette opened;form sent;"), "{after}");
+    assert_eq!(after.matches("form sent").count(), 1, "{after}");
     let off = chat.ok(act(json!({ "kind": "click", "ref": send }))).await;
     assert_eq!(off["error"]["code"], "disabled", "{off}");
 
@@ -858,6 +917,7 @@ async fn a_saved_login_signs_in_to_a_real_browser_and_never_comes_back() {
         .env("HQ_CONFIG_PATH", &config)
         .env("HQ_HOST_DIR", home.join("host"))
         .env("HQ_CHROME_BRIDGE_SOCK", home.join("bridge.sock"))
+        .env("HQ_CHROME_DATA_DIR", dir.path().join("chrome-profile"))
         .env(hq_host::NO_GATE_ENV, "1")
         .status()
         .unwrap();

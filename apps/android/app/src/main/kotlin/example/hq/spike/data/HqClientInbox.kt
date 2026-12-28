@@ -30,6 +30,7 @@ internal fun inboxList(text: String): HqClient.InboxList {
         if (o.has("needs_you_owner_only")) o.optInt("needs_you_owner_only") else null,
         if (o.has("needs_you_helpers")) o.optInt("needs_you_helpers") else null,
         o.optInt("expired_count", 0),
+        sectioned = o.has("away_count"),
     )
 }
 
@@ -52,6 +53,9 @@ internal fun inboxItem(n: JSONObject): HqClient.InboxItem {
         ask = AskFacts.parse(meta),
         reach = ReachFacts.parse(n.optJSONObject("reach")),
         waiting = WaitingFacts.parse(n.optJSONObject("waiting")),
+        section = n.optStringOrNull("section"),
+        request = requestView(meta),
+        outcome = meta?.optStringOrNull("outcome"),
     )
 }
 
@@ -65,7 +69,7 @@ suspend fun HqClient.markRead(id: String) { postJson("/api/notifications/${java.
 suspend fun HqClient.clearDone() { postJson("/api/notifications/clear-done") }
 
 /** Records the owner's answer: approve, allow_task, allow_repo, allow_starter, reject or dismiss. */
-suspend fun HqClient.answerNotification(id: String, action: String, starter: String? = null, minutes: Long? = null, until: Long? = null, from: String? = null) {
+suspend fun HqClient.answerNotification(id: String, action: String, starter: String? = null, minutes: Long? = null, until: Long? = null, from: String? = null, note: String? = null) {
     val body = JSONObject().put("action", action)
     // Where the answer came from, so HQ checks it against what that place was offered. Sent only for an item HQ judged.
     if (!from.isNullOrBlank()) body.put("from", from)
@@ -73,6 +77,8 @@ suspend fun HqClient.answerNotification(id: String, action: String, starter: Str
     // A reminder's Snooze: when it rings again. `until` (epoch seconds) wins over `minutes`.
     if (minutes != null) body.put("minutes", minutes)
     if (until != null) body.put("until", until)
+    // With a no to a connection's request: why, for it to read.
+    if (!note.isNullOrBlank()) body.put("note", note)
     send(authed("/api/notifications/${java.net.URLEncoder.encode(id, "UTF-8")}/action").post(json(body)).build()) { }
 }
 
@@ -88,16 +94,6 @@ suspend fun HqClient.answerDialog(id: String, choice: String) {
 suspend fun HqClient.sendSessionKeys(sessionId: String, keys: List<String>) {
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(sessionId, "UTF-8")}/send").post(JSONObject().put("keys", JSONArray(keys)).toString().toRequestBody("application/json".toMediaType())).build()) { }
 }
-
-/** Marks outside-text replies in [threadId] up to [through] as reviewed by the owner; returns how many were cleared. */
-suspend fun HqClient.markThreadReviewed(threadId: String, through: String): Int =
-    send(
-        authed("/api/chat/threads/${java.net.URLEncoder.encode(threadId, "UTF-8")}/reviewed")
-            .post(json(JSONObject().put("through", through)))
-            .build(),
-    ) { text ->
-        JSONObject(text).optInt("reviewed", 0)
-    }
 
 /** The longest a "Not now" waits before HQ asks again, in minutes: the server's own default. */
 const val ASK_SNOOZE_MINUTES = 240

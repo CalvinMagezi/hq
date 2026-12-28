@@ -230,10 +230,13 @@ pub struct SessionBuilder {
     inherited_taint: Option<String>,
     seen_urls_thread: Option<String>,
     on_taint: Option<crate::governance::TaintSink>,
+    on_read: Option<crate::governance::TaintSink>,
     /// Nobody is there to approve a call; see [`Self::unattended`].
     unattended: bool,
     /// The owner's answer to a parked request started this turn: it can ask, but nobody typed it.
     resumed_by_answer: bool,
+    /// HQ wrote this turn's prompt; see [`Self::hq_prompted`].
+    hq_prompted: bool,
     /// Tools of the calls the owner approved that a turn their answer started may list although
     /// the table withholds them (`resume_allows`).
     resume_allows: Vec<String>,
@@ -296,8 +299,10 @@ impl SessionBuilder {
             inherited_taint: None,
             seen_urls_thread: None,
             on_taint: None,
+            on_read: None,
             unattended: false,
             resumed_by_answer: false,
+            hq_prompted: false,
             resume_allows: Vec::new(),
             owner_words: Vec::new(),
             seen_words: Vec::new(),
@@ -545,6 +550,14 @@ impl SessionBuilder {
         self
     }
 
+    /// Called with the source each time this session (or a sub-agent sharing its tracker) takes in
+    /// outside text itself, not for a mark [`Self::inherited_taint`] carried in
+    /// ([`crate::governance::TaintTracker::on_read`]).
+    pub fn on_read(mut self, hook: crate::governance::TaintSink) -> Self {
+        self.on_read = Some(hook);
+        self
+    }
+
     /// Mark a turn nobody is there to approve (a watch firing, a turn the web driver or a
     /// follow-up started). Once it reads outside text, it runs nothing that needs the owner.
     pub fn unattended(mut self, unattended: bool) -> Self {
@@ -564,6 +577,12 @@ impl SessionBuilder {
     /// from a turn nobody typed applies (`TaintTracker::is_not_typed`, `Provenance::Automated`).
     pub fn resumed_by_answer(mut self, resumed: bool) -> Self {
         self.resumed_by_answer = resumed;
+        self
+    }
+
+    /// Mark a turn whose prompt HQ wrote, so its task writes are held to the claim rules.
+    pub fn hq_prompted(mut self, prompted: bool) -> Self {
+        self.hq_prompted = prompted;
         self
     }
 
@@ -631,7 +650,14 @@ impl SessionBuilder {
     /// Points the provider and the session's model at the backend that serves `model`. Without a
     /// `backends:` chain the legacy router resolves the name itself, so only the model is set.
     fn pin_to(&mut self, model: &str) -> Result<()> {
-        let registry = crate::backend::registry::BackendRegistry::from_config(&self.config);
+        let turn = provider::TurnKind::of(
+            &self.session_config_override.clone().unwrap_or_default(),
+            self.subagent_depth,
+        );
+        let registry = crate::backend::registry::BackendRegistry::for_turn(
+            &self.config,
+            turn != provider::TurnKind::Live,
+        );
         self.pin_with(model, registry)
     }
 
@@ -710,6 +736,7 @@ impl SessionBuilder {
         // One taint flag for this session and every sub-agent it spawns.
         let taint = start_taint(
             self.on_taint.clone(),
+            self.on_read.clone(),
             self.untrusted_input.as_deref(),
             self.inherited_taint.as_deref(),
         );
@@ -724,6 +751,9 @@ impl SessionBuilder {
         }
         if self.resumed_by_answer {
             taint.set_resumed_by_answer();
+        }
+        if self.hq_prompted {
+            taint.set_hq_prompted();
         }
         if self
             .identity
@@ -751,6 +781,7 @@ impl SessionBuilder {
             &session_config,
             shared_db.clone(),
             &taint,
+            &session_id,
         ));
         tools.extend(std::mem::take(&mut self.extra_tools));
         let (governed_registry, preset) = self.govern_tools(
@@ -888,12 +919,16 @@ mod tests;
 /// starting mark.
 fn start_taint(
     on_taint: Option<crate::governance::TaintSink>,
+    on_read: Option<crate::governance::TaintSink>,
     untrusted_input: Option<&str>,
     inherited: Option<&str>,
 ) -> crate::governance::TaintTracker {
     let taint = crate::governance::TaintTracker::new();
     if let Some(hook) = on_taint {
         taint.on_first_mark(Box::new(move |source| hook(source)));
+    }
+    if let Some(hook) = on_read {
+        taint.on_read(Box::new(move |source| hook(source)));
     }
     if let Some(source) = untrusted_input {
         taint.mark(source);

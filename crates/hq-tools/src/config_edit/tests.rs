@@ -321,6 +321,7 @@ fn the_only_host_settings_the_chat_may_change_are_the_listed_ones() {
             "agent_host.sandbox.strict_paths",
             "agent_host.sandbox.allow_domains",
             "agent_host.unsandboxed.trusted_hosts",
+            "agent_host.open_hosts",
             "agent_host.publish.merge.on_green",
             "agent_host.publish.repos",
         ]
@@ -342,6 +343,26 @@ fn trusting_a_computer_says_what_it_allows() {
     let config = HqConfig::load_from_path(&path).unwrap();
     assert!(!config.agent_host.unsandboxed.trusts("termux-box"));
     assert_eq!(forget_trusted_hosts_in(&path).unwrap(), 0);
+}
+
+#[test]
+fn opening_a_computer_says_what_stops_asking_and_it_can_be_taken_back() {
+    let (_dir, path) = file_with("theme: dark\n");
+    let key = "agent_host.open_hosts";
+    let card = describe_config(&json!({"action": "set", "key": key, "value": ["box"]})).unwrap();
+    assert!(card.contains("THIS STOPS MOST CARDS"), "{card}");
+    set(&path, key, json!(["box"])).unwrap();
+    set(
+        &path,
+        "agent_host.unsandboxed.trusted_hosts",
+        json!(["box"]),
+    )
+    .unwrap();
+    let config = HqConfig::load_from_path(&path).unwrap();
+    assert!(config.agent_host.is_open("box"));
+    assert_eq!(forget_trusted_hosts_in(&path).unwrap(), 2);
+    let config = HqConfig::load_from_path(&path).unwrap();
+    assert!(!config.agent_host.is_open("box"));
 }
 
 #[test]

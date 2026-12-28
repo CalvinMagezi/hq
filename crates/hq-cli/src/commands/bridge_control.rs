@@ -27,6 +27,8 @@ mod facts_pull;
 mod follow;
 #[path = "bridge_handover.rs"]
 mod handover;
+#[path = "bridge_hotspot.rs"]
+mod hotspot_pull;
 #[path = "bridge_watch.rs"]
 mod hubwatch;
 #[path = "bridge_moved.rs"]
@@ -196,6 +198,12 @@ enum Command {
         id: String,
         allow: bool,
     },
+    /// Let a paired device switch this phone's hotspot and ask how it stands, or stop
+    /// (`bridge_follow.rs`, service `hotspot`). Takes effect when the bridge restarts.
+    HotspotAllow {
+        id: String,
+        allow: bool,
+    },
     /// Show a paired hub's HQ here: its sign-in and a loopback port to its web app.
     FollowRequest {
         id: String,
@@ -354,6 +362,7 @@ where
     handover::register(&control);
     let facts_task = tokio::spawn(facts_pull::run(Arc::downgrade(&control)));
     let apps_task = tokio::spawn(apps_pull::run(Arc::downgrade(&control)));
+    let hotspot_task = tokio::spawn(hotspot_pull::run(Arc::downgrade(&control)));
     let moved_task = tokio::spawn(moved::run(Arc::downgrade(&control)));
     control
         .emit(json!({
@@ -392,6 +401,7 @@ where
     handover::unregister(&control);
     facts_task.abort();
     apps_task.abort();
+    hotspot_task.abort();
     moved_task.abort();
     control.stop_all();
     control.bridge.endpoint().close().await;
@@ -479,6 +489,7 @@ impl Control {
             Command::StandbyAllow { id, allow } => self.standby_allow(id, allow).await,
             Command::FactsAllow { id, allow } => self.facts_allow(id, allow).await,
             Command::AppsAllow { id, allow } => self.apps_allow(id, allow).await,
+            Command::HotspotAllow { id, allow } => self.hotspot_allow(id, allow).await,
             Command::FollowRequest { id, wait_secs } => self.follow_request(id, wait_secs),
             Command::FollowStop => self.follow_stop().await,
             Command::WarmPull { fresh } => self.warm_pull(fresh).await,

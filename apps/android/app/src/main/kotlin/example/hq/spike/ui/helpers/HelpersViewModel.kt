@@ -3,6 +3,7 @@ package example.hq.spike.ui.helpers
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import example.hq.spike.R
+import example.hq.spike.data.AFTER_RETURN_MS
 import example.hq.spike.ui.tasks.KeptDrafts
 import example.hq.spike.ui.shell.Words
 import androidx.lifecycle.viewModelScope
@@ -433,8 +434,13 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(githubError = w().s(R.string.github_no_browser)) }
     }
 
+    /** The Helpers place is on view. */
+    @Volatile var looking = false
+    private var ticks = 0
+
     init {
-        viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
+        // Each read asks every busy helper's computer for its screen, so away from the Helpers page it runs far less often.
+        viewModelScope.launch { pollWhileShown(POLL_MS, onReturnAfterMs = AFTER_RETURN_MS) { if (!frozen && (looking || _state.value.open != null || ticks++ % QUIET_EVERY == 0)) refresh() } }
         // An open diff card follows the live stream.
         viewModelScope.launch {
             HqServices.get(getApplication()).edgeProgress.sessions.collect { live ->
@@ -556,7 +562,12 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opens a helper from outside the list (an Inbox card): its own page, loading the list first when it does not have it yet. */
     fun openSession(id: String, diffFirst: Boolean = false, onMissing: () -> Unit = {}) {
-        if (_state.value.cards.any { it.id == id }) { open(id, diffFirst); return }
+        if (_state.value.cards.any { it.id == id }) {
+            open(id, diffFirst)
+            // Opened from somewhere else, the list may be some seconds old.
+            if (!looking && !frozen) viewModelScope.launch { refresh() }
+            return
+        }
         viewModelScope.launch {
             refresh()
             if (_state.value.cards.any { it.id == id }) open(id, diffFirst) else { say(w().s(R.string.helpers_not_in_list)); onMissing() }
@@ -884,6 +895,8 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         /** The one place a helper's page is typed in, as [KeptDrafts] names it. */
         const val DRAFT = ""
         const val POLL_MS = 8_000L
+        /** Away from the Helpers page, one read in this many beats. */
+        const val QUIET_EVERY = 5
         const val SCREEN_MS = 5_000L
         const val LANES_MS = 60_000L
         const val LINE_MS = 4_000L

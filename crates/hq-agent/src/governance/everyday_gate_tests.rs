@@ -444,3 +444,60 @@ async fn a_private_save_from_outside_text_needs_no_card_and_sharing_it_does() {
         assert!(told.contains(ASKED), "{argv:?}: {told}");
     }
 }
+
+/// What the owner was asked about on 2026-12-28, word for word but for the names: a GitHub read
+/// run from `/tmp`, and a line that removes two empty folders and then looks around. The line is
+/// sent back to be made as two calls, and neither of those raises a card.
+#[tokio::test]
+async fn a_github_read_from_a_scratch_folder_and_an_empty_folder_raise_no_card() {
+    const HQ: &str = "/Users/alice/Documents/HQ";
+    for tainted in [false, true] {
+        let (db, g) = chat(tainted);
+        for (cwd, argv) in [
+            (
+                "/tmp",
+                vec![
+                    "gh",
+                    "repo",
+                    "view",
+                    "acme/skills",
+                    "--json",
+                    "name,visibility,pushedAt,defaultBranchRef",
+                ],
+            ),
+            (
+                HQ,
+                vec![
+                    "rmdir",
+                    "/Users/alice/Documents/HQ/delta 2026-01-02 0900",
+                    "/Users/alice/Documents/HQ/meta 2026-01-02 0900",
+                ],
+            ),
+            (HQ, vec!["mkdir", "-p", "reports/2026"]),
+        ] {
+            let got = run(&g, on(cwd, &argv)).await;
+            let got = got.unwrap_or_else(|why| panic!("tainted {tainted}, {argv:?}: {why}"));
+            assert!(got[MARKER_ARG].is_string(), "{argv:?}");
+        }
+        let looks =
+            "ls -d /Users/alice/*/.git /Users/alice/Documents/*/.git 2>/dev/null | head -30";
+        let got = run(&g, on(HQ, &["sh", "-c", looks])).await.unwrap();
+        assert!(got[SEALED_ARG].is_string(), "{got}");
+        assert_eq!(cards(&db), 0);
+    }
+}
+
+/// Removing what holds something, or what a program reads meaning into, is still the owner's.
+#[tokio::test]
+async fn a_delete_or_a_hidden_folder_still_asks() {
+    const HQ: &str = "/Users/alice/Documents/HQ";
+    for argv in [
+        ["rm", "-rf", "delta"].to_vec(),
+        ["mkdir", ".claude"].to_vec(),
+        ["rmdir", "/Users/alice/Library/LaunchAgents"].to_vec(),
+    ] {
+        let (_db, g) = chat(true);
+        let told = run(&g, on(HQ, &argv)).await.unwrap_err();
+        assert!(told.contains(ASKED), "{argv:?}: {told}");
+    }
+}

@@ -55,9 +55,6 @@ pub(super) const PLANNING_AND_READ_TOOLS: &[&str] = &[
     "task_comment_add",
     "remind_create",
     "remind_list",
-    "watch_create",
-    "watch_list",
-    "watch_cancel",
     "web_fetch",
     "web_search",
     "read_file",
@@ -326,7 +323,6 @@ const SELF_MANAGEMENT_IN_CHAT: &[&str] = &[
     "task_lifecycle_set",
     "skill_manage",
     "slash_command_manage",
-    "watch_create",
     "host_add",
     "host_update",
     "helper_setup",
@@ -434,7 +430,7 @@ fn every_self_management_tool_in_chat_has_a_row() {
 }
 
 /// Tool names a row may name though no surface of this build lists them: the phone app answers the
-/// device actions, an in-process child agent has its own two, and the office and Google tools exist
+/// device actions, an in-process child agent has its own three, and the office and Google tools exist
 /// only in a build with their cargo feature.
 fn named_elsewhere(name: &str) -> Option<&'static str> {
     match name {
@@ -443,10 +439,12 @@ fn named_elsewhere(name: &str) -> Option<&'static str> {
         | "calendar_update_event"
         | "contacts_search" => Some("device action: the phone app answers it"),
         "document_outline" | "read_symbol" => Some("only an in-process child agent has it"),
+        "web_check" => Some("only a confined coder child has it"),
         n if n.starts_with("office_") && !cfg!(feature = "suite") => {
             Some("needs the suite feature")
         }
         "google_workspace" => Some("only the MCP server has it, and only with the gws feature"),
+        "sent_log" => Some("listed only where an app is connected"),
         _ => None,
     }
 }
@@ -509,6 +507,10 @@ async fn every_listed_tool_name() -> std::collections::BTreeSet<String> {
     for tools in [build_tools(&mcp), build_tools(&chat)] {
         names.extend(tools.iter().map(|t| t.name().to_string()));
     }
+    // Some tools need a chat to answer in, so only a relay chat lists them.
+    chat.chat.as_mut().unwrap().identity =
+        Some(hq_core::identity::RequestIdentity::from_telegram(1));
+    names.extend(build_tools(&chat).iter().map(|t| t.name().to_string()));
     names
 }
 

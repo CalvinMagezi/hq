@@ -197,21 +197,28 @@ impl Router {
 
     /// The vault's own note for this draft, or a new one. A note that exists is left as it is.
     fn note_for(&self, draft: &NoteDraft) -> Result<String> {
-        let typed = match self.existing_note(draft)? {
+        // Minutes drafted from captions exist nowhere else, so a note someone else wrote under
+        // the same name must not swallow them.
+        let drafted_here = draft
+            .frontmatter
+            .iter()
+            .any(|(key, value)| key == "source" && value == "captions");
+        let beside = match self.existing_note(draft)? {
             // The owner's own note is theirs: the source's notes go beside it.
-            Some(found) if self.typed_by_owner(&found) => Some(found),
+            Some(found) if self.typed_by_owner(&found) => Some((found, "Your own notes")),
+            Some(found) if drafted_here && !self.names(&found, &draft.source_ref) => {
+                Some((found, "Other notes of this meeting"))
+            }
             Some(found) => return Ok(found),
             None => None,
         };
         let mut name = file_name(&draft.title);
         let mut body = draft.body.clone();
-        if let Some(stem) = typed
-            .as_deref()
-            .and_then(|p| Path::new(p).file_stem())
-            .and_then(|s| s.to_str())
+        if let Some((path, label)) = &beside
+            && let Some(stem) = Path::new(path).file_stem().and_then(|s| s.to_str())
         {
             name.push_str(" (minutes)");
-            body.push_str(&format!("\nYour own notes: [[{stem}]]\n"));
+            body.push_str(&format!("\n{label}: [[{stem}]]\n"));
         }
         let mut path = format!("{}/{} - {name}.md", draft.folder, draft.date);
         let mut n = 2;
@@ -270,10 +277,7 @@ impl Router {
         let paths = self.vault.list_notes_recursive(&draft.folder)?;
         // A short id would match by chance.
         if draft.source_ref.len() >= 16 {
-            let names_it = paths.iter().find(|p| {
-                std::fs::read_to_string(self.vault.vault_path().join(p))
-                    .is_ok_and(|raw| raw.contains(&draft.source_ref))
-            });
+            let names_it = paths.iter().find(|p| self.names(p, &draft.source_ref));
             if let Some(found) = names_it {
                 return Ok(Some(found.clone()));
             }
@@ -287,6 +291,11 @@ impl Router {
                 .and_then(|stem| stem.strip_prefix(&prefix))
                 .is_some_and(|rest| normalise_title(rest) == title)
         }))
+    }
+
+    fn names(&self, path: &str, source_ref: &str) -> bool {
+        std::fs::read_to_string(self.vault.vault_path().join(path))
+            .is_ok_and(|raw| raw.contains(source_ref))
     }
 
     fn typed_by_owner(&self, path: &str) -> bool {

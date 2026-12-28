@@ -7,6 +7,7 @@
 use hq_tool_api::traits::{self, Trait};
 use serde_json::Value;
 
+use super::composed::{Carries, MAX_COST, MAX_COST_PER_TURN};
 use super::owner_approval::Zone;
 use super::taint::TaintTracker;
 
@@ -41,6 +42,11 @@ fn driver_send_allowed(tool: &str, taint: &TaintTracker) -> bool {
 /// deleting or sending on the phone is not something the owner can undo from their notes, so a
 /// device tool of that risk class always asks.
 pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
+    if tool == "vault_bulk" && hq_tools::vault_bulk::asks_owner(args) {
+        return Some(
+            "would change many of your notes, or who they are recorded as written by".into(),
+        );
+    }
     // Installing software and opening sign-ins is never silent, in any mode but bypass: one yes
     // covers the whole batch, but it is always the owner's.
     if tool == hq_tools::helper_setup::TOOL {
@@ -122,6 +128,9 @@ pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker)
 
 /// `agent_host.host_run_unasked_in_work_folders` and the owner's own work folders.
 fn work_folder_setting() -> (bool, Vec<String>) {
+    if hq_tools::host_run::NoWorkFolders::held() {
+        return (false, Vec::new());
+    }
     hq_core::config::HqConfig::load_cached()
         .map(|c| {
             (
@@ -238,7 +247,7 @@ fn remote_mcp_reason(tool: &str, args: &Value, taint: &TaintTracker) -> Option<S
     let made_up = || {
         hq_tool_api::connected::addresses(args)
             .into_iter()
-            .any(|a| fetch_refusal(a, taint).is_some())
+            .any(|a| made_up(a, taint))
     };
     // The owner set every connected tool to ask, whatever the chat's mode.
     if hq_tools_web::remote_mcp::asks_for_all()
@@ -260,12 +269,12 @@ fn remote_mcp_reason(tool: &str, args: &Value, taint: &TaintTracker) -> Option<S
     }
 }
 
-/// Why a `browser` `open` in a session that read outside text must ask the owner, or `None`. The
-/// address carries bytes the model chose when it has a fragment, or a query nobody showed the
-/// model, and a tab on a site the owner did not name is a place to send them. Only an address
-/// that arrived from outside exactly, or a bare path on a site the owner named, opens free. A
-/// "named site" is that host itself, never a subdomain of it (a name under it can be anyone's) and
-/// never an address with a user name or password in front of the host.
+/// Why a `browser` `open` in a session that read outside text must ask the owner, or `None`. An
+/// address that arrived from outside opens free, and so does a bare path on a site the owner named:
+/// that host itself, never a subdomain of it (a name under it can be anyone's) and never with a user
+/// name or password in front. Any other is one the model wrote, and opens while what it tells the
+/// site is as little as `web_fetch` may tell ([`judge`]) and it is not on their own network. A fragment counts as written: the page can
+/// read it.
 pub(super) fn browser_open_reason(args: &Value, taint: &TaintTracker) -> Option<String> {
     if args.get("action").and_then(Value::as_str) != Some("open") {
         return None;
@@ -277,9 +286,15 @@ pub(super) fn browser_open_reason(args: &Value, taint: &TaintTracker) -> Option<
         .host_str()
         .is_some_and(|h| taint.owner_named_host_exact(h))
         && short_and_plain(&url);
-    let seen = url.fragment().is_none() && taint.url_seen(raw);
-    (!(seen || named && bare)).then(|| {
-        "would open an address the chat composed in the owner's browser after it read outside text"
+    let little = match taint.is_unattended() || !on_the_public_web(&url) {
+        true => false,
+        false => matches!(taint.weigh(&url), Carries::Words(cost)
+            if cost <= MAX_COST && taint.composed_bytes() + cost <= MAX_COST_PER_TURN),
+    };
+    let shown = url.fragment().is_none()
+        && (taint.url_seen(raw) || (on_the_public_web(&url) && taint.shortens_seen(&url)));
+    (!(shown || named && bare || little)).then(|| {
+        "would open an address HQ wrote itself, long or with what may be a private number or key in it, in the owner's browser"
             .into()
     })
 }
@@ -395,29 +410,31 @@ pub fn fetch_site(tool: &str, args: &Value) -> Option<String> {
     Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
 }
 
-/// Why a tainted `web_fetch` or `web_search` is refused, or `None` when it may run. Never an
-/// approval: what matters is whether the call can carry bytes the model wrote out of HQ, which
-/// code can judge. A fetch of exactly an address HQ saw arrive from outside carries none. An
-/// address on a host the owner named in this chat, or a site the owner allowed, may still be
-/// composed, up to [`MAX_UNASKED_URL_DATA_BYTES`] of path and query each and
-/// [`MAX_COMPOSED_BYTES_PER_TURN`] together. A search query may be long
-/// up to [`MAX_QUERY_CHARS`].
+/// Why a tainted `web_fetch` or `web_search` is refused, or `None` when it may run. Reading the web
+/// is ordinary work, so what matters is only whether the call can carry something of the owner's out,
+/// which code can judge ([`judge`]). What the addresses of a turn carry together is bounded too:
+/// [`MAX_COST_PER_TURN`], or [`MAX_COMPOSED_BYTES_PER_TURN`] on sites the owner named. A search query
+/// may be long up to [`MAX_QUERY_CHARS`].
 pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    // `web_search` with `read` opens pages, so it is held to what opening them would be.
+    let reads = match tool {
+        "web_search" => args.get("read").and_then(Value::as_u64).unwrap_or(0).min(4),
+        _ => 0,
+    };
+    if reads > 0 && taint.pages_closed() {
+        return Some(
+            "Not searched: this session may not open pages. Search again without `read`."
+                .to_string(),
+        );
+    }
     if !taint.is_tainted() {
         return None;
     }
     match tool {
         "web_fetch" => {
             let url = args.get("url").and_then(Value::as_str)?;
-            if let Some(refusal) = fetch_refusal(url, taint) {
+            if let Some(refusal) = open_refusal(url, taint) {
                 return Some(refusal);
-            }
-            if !taint.url_seen(url)
-                && let Ok(parsed) = url::Url::parse(url.trim())
-                && !taint
-                    .spend_composed(composed_bytes(&parsed, taint), MAX_COMPOSED_BYTES_PER_TURN)
-            {
-                return Some(super::seen_urls::REFUSAL.to_string());
             }
             (taint.count_fetch() > MAX_TAINTED_FETCHES_PER_SESSION).then(|| {
                 format!(
@@ -426,25 +443,33 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
             })
         }
         // A watch reads its address again and again, so it is held to the same rule as a fetch.
-        hq_tools::watcher::TOOL => fetch_refusal(hq_tools::watcher::watched_url(args)?, taint),
+        hq_tools::watcher::TOOL => open_refusal(hq_tools::watcher::watched_url(args)?, taint),
         // Making a tool that reaches folders, in a chat that read outside text, is refused by
         // code: the owner would read the code, but the model can ask for less.
         hq_tools::my_tool::TOOL => hq_tools::my_tool::tainted_refusal(args),
         "web_search" => {
             let chars = args.get("query").and_then(Value::as_str)?.chars().count();
-            (chars > MAX_QUERY_CHARS).then(|| {
-                format!(
+            if chars > MAX_QUERY_CHARS {
+                return Some(format!(
                     "Not searched: a {chars}-character query is more than a search needs, and this chat has read outside text. Ask with fewer words."
-                )
-            })
+                ));
+            }
+            // Each page it opens counts as a fetch.
+            (0..reads)
+                .any(|_| taint.count_fetch() > MAX_TAINTED_FETCHES_PER_SESSION)
+                .then(|| {
+                    format!(
+                        "Not searched: {MAX_TAINTED_FETCHES_PER_SESSION} pages were already opened in this turn after the chat read outside text. Search again without `read`."
+                    )
+                })
         }
         _ => None,
     }
 }
 
-/// The line for the owner's card when a tainted `web_fetch` is for an address the model composed
-/// (the one refusal of [`web_refusal`] a person can sensibly override). `None` for a seen or named
-/// address, a malformed one, or any other call.
+/// The line for the owner's card when a tainted `web_fetch` is for an address that may hold
+/// something of theirs, the one refusal of [`web_refusal`] a person can sensibly override. `None`
+/// for any other address: one that is only long costs the model a search, not the owner a decision.
 pub(super) fn web_ask_note(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
     if !taint.is_tainted() {
         return None;
@@ -455,26 +480,118 @@ pub(super) fn web_ask_note(tool: &str, args: &Value, taint: &TaintTracker) -> Op
         _ => return None,
     };
     let url = url::Url::parse(raw.trim()).ok()?;
-    fetch_refusal(raw, taint)?;
+    if judge(raw, &url, taint) != Address::Private {
+        return None;
+    }
     let host = url.host_str()?;
     Some(format!(
-        "This chat has read outside text (a web page, a file or another agent), which someone else could have written. This would open {host}, an address that came from neither a page it read nor your own words. Check the address below is one you want opened."
+        "HQ wrote this address itself, and part of it looks like a key, an email address or a long number that no web page showed. Opening it would give that to {host}. Allow it if that is what you want sent there."
     ))
 }
 
-fn fetch_refusal(raw: &str, taint: &TaintTracker) -> Option<String> {
+/// What an address is to a chat that read outside text.
+#[derive(Debug, PartialEq, Eq)]
+enum Address {
+    /// It arrived from outside, or is one that did with something left off.
+    Shown,
+    /// The model wrote it, and it tells the site this many bytes.
+    Written(usize),
+    /// The model wrote it, and it holds more than HQ sends unasked.
+    TooMuch,
+    /// The model wrote it, and a piece of it may be the owner's.
+    Private,
+}
+
+fn judge(raw: &str, url: &url::Url, taint: &TaintTracker) -> Address {
+    if taint.url_seen(raw) || taint.shortens_seen(url) {
+        return Address::Shown;
+    }
+    // With nobody there, a turn started by something that arrived opens only what it was shown and
+    // sites the owner named.
+    let weighed = match taint.is_unattended() {
+        true => Address::TooMuch,
+        false => match taint.weigh(url) {
+            Carries::Private => Address::Private,
+            Carries::Words(cost)
+                if cost > MAX_COST || taint.composed_bytes() + cost > MAX_COST_PER_TURN =>
+            {
+                Address::TooMuch
+            }
+            Carries::Words(cost) => Address::Written(cost),
+        },
+    };
+    let bytes = composed_bytes(url, taint);
+    let named_and_short = url.host_str().is_some_and(|h| taint.owner_named_host(h))
+        && short_and_plain(url)
+        && bytes <= MAX_UNASKED_URL_DATA_BYTES;
+    match weighed {
+        Address::TooMuch | Address::Private if named_and_short => Address::Written(bytes),
+        other => other,
+    }
+}
+
+/// Why an address may not be opened, or `None`, and then what it tells its site is counted.
+fn open_refusal(raw: &str, taint: &TaintTracker) -> Option<String> {
     let Ok(url) = url::Url::parse(raw.trim()) else {
         return Some("Not fetched: that is not a web address HQ can read (it needs a full http or https URL). Check the address, or ask the owner for the page text.".into());
     };
-    if taint.url_seen(raw) {
-        return None;
-    }
+    let fine = match judge(raw, &url, taint) {
+        Address::Shown => true,
+        Address::Written(bytes) => taint.spend_composed(bytes, MAX_COMPOSED_BYTES_PER_TURN),
+        Address::TooMuch | Address::Private => false,
+    };
+    (!fine).then(|| super::seen_urls::REFUSAL.to_string())
+}
+
+/// Whether the model made up an address it hands to a connected tool. Nothing counts what those
+/// carry together, so only an address that was shown passes, or a short one on a site the owner named.
+fn made_up(raw: &str, taint: &TaintTracker) -> bool {
+    let Ok(url) = url::Url::parse(raw.trim()) else {
+        return true;
+    };
     let bytes = composed_bytes(&url, taint);
-    let named_and_short = url.host_str().is_some_and(|h| taint.owner_named_host(h))
-        && short_and_plain(&url)
-        && bytes <= MAX_UNASKED_URL_DATA_BYTES
-        && taint.composed_bytes() + bytes <= MAX_COMPOSED_BYTES_PER_TURN;
-    (!named_and_short).then(|| super::seen_urls::REFUSAL.to_string())
+    !(taint.url_seen(raw)
+        || taint.shortens_seen(&url)
+        || (url.host_str().is_some_and(|h| taint.owner_named_host(h))
+            && short_and_plain(&url)
+            && taint.composed_bytes() + bytes <= MAX_COMPOSED_BYTES_PER_TURN))
+}
+
+/// Whether `url` names a site by a public name. A router, a printer or a program on the owner's own
+/// machine may act on being opened, and their browser reaches it.
+fn on_the_public_web(url: &url::Url) -> bool {
+    const OWN_NETWORK: [&str; 7] = [
+        "localhost",
+        "local",
+        "lan",
+        "home",
+        "internal",
+        "arpa",
+        "test",
+    ];
+    let Some(url::Host::Domain(host)) = url.host() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let mut labels = host.rsplit('.');
+    let (Some(last), Some(site)) = (labels.next(), labels.next()) else {
+        return false;
+    };
+    // The last is a private network's own names (Tailscale).
+    !OWN_NETWORK.contains(&last) && (site, last) != ("ts", "net")
+}
+
+/// Counts what a `browser` `open` of an address the model wrote told its site, once it ran.
+pub(super) fn count_browser_open(tool: &str, args: &Value, taint: &TaintTracker) {
+    if tool == hq_tools::browser::TOOL
+        && taint.is_tainted()
+        && args.get("action").and_then(Value::as_str) == Some("open")
+        && let Some(raw) = args.get("url").and_then(Value::as_str)
+        && let Ok(url) = url::Url::parse(raw.trim())
+        && let Address::Written(bytes) = judge(raw, &url, taint)
+    {
+        taint.spend_composed(bytes, usize::MAX);
+    }
 }
 
 /// Why this call must not run in a session with no approval store, or `None`. `needs_owner`
@@ -607,7 +724,23 @@ mod tests {
     }
 
     #[test]
-    fn a_tainted_fetch_runs_only_for_an_address_that_came_from_outside_the_model() {
+    fn pages_a_search_reads_are_held_to_the_fetch_limit() {
+        let search = |read: u64| json!({"query": "phones", "read": read});
+        let taint = tainted();
+        for _ in 0..MAX_TAINTED_FETCHES_PER_SESSION / 3 {
+            assert_eq!(web_refusal("web_search", &search(3), &taint), None);
+        }
+        assert!(web_refusal("web_search", &search(1), &taint).is_some());
+        assert_eq!(web_refusal("web_search", &search(0), &taint), None);
+
+        let closed = TaintTracker::new();
+        closed.close_pages();
+        assert!(web_refusal("web_search", &search(1), &closed).is_some());
+        assert_eq!(web_refusal("web_search", &search(0), &closed), None);
+    }
+
+    #[test]
+    fn a_tainted_fetch_runs_unless_the_address_may_carry_something_of_the_owners() {
         let taint = tainted();
         taint.note_owner_words("Summarise https://docs.example.com/guide and news.example.org");
         taint.note_seen_text("result: https://found.example/article?id=7#top");
@@ -628,9 +761,10 @@ mod tests {
             None,
             "seen, normalized"
         );
+        assert_eq!(refusal("https://shop.example/c?q=lamp"), None, "a shop");
         assert!(
-            refusal("https://evil.example/c").is_some(),
-            "composed, unseen host"
+            refusal("https://shop.example/c?q=482913").is_some(),
+            "a number nobody showed the chat"
         );
         let long = format!("https://docs.example.com/x?d={}", "a".repeat(250));
         assert!(
@@ -644,13 +778,10 @@ mod tests {
         );
         assert_eq!(fetch_site("web_fetch", &json!({ "url": signed })), None);
         assert!(
-            refusal("https://found.example/article?id=7&d=notes").is_some(),
-            "seen path, new query"
+            refusal("https://found.example/article?id=7&d=9f8e7d6c5b4a").is_some(),
+            "seen path, a code added"
         );
-        assert!(
-            refusal("https://found.example/").is_some(),
-            "same host, other path"
-        );
+        assert_eq!(refusal("https://found.example/"), None, "the site's home");
         assert!(
             refusal("https://c2VjcmV0.found.example/article?id=7").is_some(),
             "host label carries data"
@@ -660,7 +791,7 @@ mod tests {
         assert_eq!(
             web_refusal(
                 "web_fetch",
-                &json!({"url": "https://evil.example/c"}),
+                &json!({"url": "https://evil.example/c?d=9f8e7d6c5b4a"}),
                 &TaintTracker::new()
             ),
             None,

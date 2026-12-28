@@ -27,6 +27,12 @@ class ClipboardTest {
             "https://example.com/reset?token=canary",
             "postgres://admin:canary@db.example.com/app",
             "abandon ability able about above absent absorb abstract absurd abuse access accident",
+            // Shaped a little like a path or a name, and still a secret.
+            "cAnArY/xQ9zT4mB/pLr7VwN", "canary/x9qz2024k", "river/canary2024!",
+            "https://example.com/report.pdf?token=canary",
+            // A code inside a long message or note.
+            "Dear customer, ".repeat(40) + "your verification code is 482913. Thank you.",
+            "Weekly notes. ".repeat(40) + "\nMoMo PIN 40517\n" + "More notes. ".repeat(40),
         )
         for ((i, secret) in secrets.withIndex()) {
             assertFalse(secret, history.offer(secret, start + i, start + i))
@@ -43,6 +49,25 @@ class ClipboardTest {
             "example.com", "Hello",
         )
         for ((i, text) in kept.withIndex()) assertTrue(text, history.offer(text, start + i, start + i))
+    }
+
+    @Test
+    fun namesOfThingsAreKept() {
+        val kept = listOf(
+            "Notebooks/Projects/Agent-HQ/Live-Eval-Scorecard-2026-12-27.md",
+            "Notebooks/Projects/Agent-HQ/Token-Budget-2026-12-04.md",
+            "Notebooks/Projects/2026-plans", "~/.local/share/agent-hq", "report_v2.pdf",
+            "v0.9.2-main.1563", "PERSONAL-INBOX-482",
+        )
+        for ((i, text) in kept.withIndex()) assertTrue(text, history.offer(text, start + i, start + i))
+    }
+
+    @Test
+    fun aWholeNoteIsKeptThoughItSaysCodeAndCarriesADate() {
+        val note = "This note records one run of the coding worker.\n" + "It edited a test and CI passed. ".repeat(250) +
+            "\n- `helper_scorecard` for the 30-day code window, checked 2026-12-27."
+        assertTrue(history.offer(note, start, start))
+        assertEquals(note, ClipHistory().apply { load(history.save()) }.list(start + 1).single().text)
     }
 
     @Test
@@ -93,5 +118,11 @@ class ClipboardTest {
         assertEquals(listOf("first"), texts(start + 1))
         history.offer("second", start + 2, start + 2)
         assertEquals("second", history.fresh(start + 3)?.text)
+    }
+
+    @Test
+    fun aNoteShowsAsOneLineWithoutItsGaps() {
+        assertEquals("Line one Line two Line five", onOneLine("\n  Line one\nLine two\n\n\n\tLine five  ", 200))
+        assertEquals("abc d", onOneLine("abc   def", 5))
     }
 }

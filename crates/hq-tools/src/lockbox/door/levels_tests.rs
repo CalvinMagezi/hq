@@ -145,3 +145,34 @@ fn a_computer_named_with_a_bracket_still_has_its_helper_permission_cleared() {
         assert!(!is_one_kind_of_helper(&agent(other)), "{other}");
     }
 }
+
+#[test]
+fn narrowing_a_connection_brings_down_what_it_was_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    grant(&db, "grant-1", "Claude", "full");
+    grant(&db, "grant-2", "Gemini", "agent");
+    let b = lockbox(dir.path());
+    let who = |id: &str| caller(&db, Some(&actors::grant(id))).unwrap();
+    let (claude, gemini) = (who("grant-1"), who("grant-2"));
+    let level =
+        |w: &Who| hq_lockbox::standing(&b.grants().unwrap(), w, "mail", b.now()).map(|g| g.access);
+    b.allow(claude.clone(), "mail", Access::Act, None).unwrap();
+    b.allow(gemini.clone(), "mail", Access::Act, None).unwrap();
+
+    // Raising, or moving between levels that can both act, takes nothing away.
+    assert_eq!(lower_to(&b, &claude, GrantScope::Notes).unwrap(), 0);
+    assert_eq!(level(&claude), Some(Access::Act));
+
+    assert_eq!(lower_to(&b, &claude, GrantScope::ReadOnly).unwrap(), 1);
+    assert_eq!(level(&claude), Some(Access::Read));
+    assert_eq!(level(&gemini), Some(Access::Act), "only the one narrowed");
+
+    assert_eq!(lower_to(&b, &claude, GrantScope::Tasks).unwrap(), 1);
+    assert_eq!(level(&claude), None, "tasks only uses nothing");
+
+    // Shut out stays shut out, whatever the connection may do.
+    b.allow(claude.clone(), "mail", Access::Off, None).unwrap();
+    assert_eq!(lower_to(&b, &claude, GrantScope::Tasks).unwrap(), 0);
+    assert_eq!(level(&claude), Some(Access::Off));
+}

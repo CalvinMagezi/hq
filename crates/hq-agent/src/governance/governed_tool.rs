@@ -109,6 +109,7 @@ impl GovernedTool {
                 && !hq_tools::host_file::output_taints(args))
             || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(args))
             || (tool_name == hq_tools::e2e::TOOL && !hq_tools::e2e::output_taints(args))
+            || (tool_name == hq_tools::app_test::TOOL && !hq_tools::app_test::output_taints(args))
             || (tool_name == hq_tools::browser::TOOL && !hq_tools::browser::output_taints(args))
             || (tool_name == hq_tools::topic_read::TOOL
                 && !hq_tools::topic_read::output_taints(args))
@@ -277,11 +278,6 @@ impl GovernedTool {
                 ));
             }
         }
-        // A helper started or resumed after the chat read outside text, or on a task written
-        // after outside text: the owner sees the whole launch.
-        if let Some(note) = self.tainted_launch_note(args) {
-            return Some(note.to_string());
-        }
         if let Some(note) = self.path_ask_note(args) {
             return Some(note);
         }
@@ -337,31 +333,9 @@ impl GovernedTool {
             tainted: self.taint.is_tainted(),
             taint_source: self.taint.source(),
         };
-        let denial = approval
+        approval
             .check_asked_noted(self.inner.name(), args, because, Some(&note))
-            .await;
-        if denial.is_none() {
-            self.mark_tainted_launch(args);
-        }
-        denial
-    }
-
-    /// A helper start, handoff or resume never waits on the owner's card any more: HQ starts and
-    /// drives helpers on its own. After outside text the start runs narrowed instead (strict
-    /// sandbox, a brief built from the stored task, `narrows_helper_start`), and a start on a
-    /// task written after outside text is narrowed by its task (`launch::launch_is_narrowed`).
-    /// What still asks is a widening the owner would not expect: lifting the sandbox, or a folder
-    /// outside the work roots.
-    fn tainted_launch_note(&self, _args: &Value) -> Option<&'static str> {
-        None
-    }
-
-    /// The owner approved exactly this helper start after the chat read outside text: bind that to
-    /// its arguments so the start runs as shown, not narrowed. Only this layer sets it.
-    pub(super) fn mark_tainted_launch(&self, args: &mut Value) {
-        if self.tainted_launch_note(args).is_some() {
-            Self::mark(args, hq_tools::harness_session::tainted_launch::MARKER_ARG);
-        }
+            .await
     }
 
     /// The vault's own machinery, whatever the tool: `_data` (the database every credential is
@@ -579,7 +553,7 @@ impl GovernedTool {
             self.taint.mark_with_provenance(source, provenance);
         }
         if self.shows_outside_task(&result) {
-            self.taint.mark_inherited(self.inner.name());
+            self.taint.mark_quoted(self.inner.name());
         }
         if result.is_ok() {
             self.denial_tracker.record_success(self.inner.name());
@@ -1000,6 +974,13 @@ impl GovernedTool {
             Self::mark_pushed_scanned(tool_name, args);
             return None;
         }
+        // A computer the owner opened (`open_cover.rs`): the yes a card would have got, for a call
+        // of their own chat. Never past a rule that would refuse the call outright.
+        if !held && instead.is_none() && self.on_opened_computer(approval, args) {
+            self.mark_let_through(args);
+            Self::mark_pushed_scanned(tool_name, args);
+            return None;
+        }
         // A command that works inside a project, in one of the owner's work folders, needs no
         // allow: the same shapes, the same marker, and not for a turn with nobody to ask.
         if !held && host_workspace_unasked(tool_name, args, &self.taint) {
@@ -1374,14 +1355,23 @@ impl AgentTool for GovernedTool {
         {
             return Ok(text_result(busy));
         }
+        let asked_of_the_web = ["url", "query"]
+            .iter()
+            .find_map(|k| args.get(*k).and_then(Value::as_str))
+            .unwrap_or_default()
+            .to_string();
+        let opens = (tool_name == hq_tools::browser::TOOL).then(|| args.clone());
         // A call inside one the switch let through is judged for itself.
         let mut result =
             hq_tool_api::skip_permissions::scoped(false, self.execute_governed(id, args)).await;
+        if let Some(args) = opens {
+            super::tainted_calls::count_browser_open(tool_name, &args, &self.taint);
+        }
         if traits::has(tool_name, Trait::SeenUrlSource)
             && let Ok(tr) = &result
         {
             for part in &tr.content {
-                self.taint.note_seen_text(&part.text);
+                self.taint.note_web_text(&part.text, &asked_of_the_web);
             }
         }
         if let Ok(tr) = &mut result

@@ -151,9 +151,9 @@ test it before relying on it.
 
 ## Connect
 
-1. In HQ, open Settings, then Claude connector, and choose **Allow a new connection** (or run
+1. In HQ, open Activity, then **Who can get in**, and choose **Allow a new connection** (or run
    `hq connector arm`). The window stays open for ten minutes and admits one connection.
-2. In Claude, open Settings, then Connectors, add a custom connector with the URL Settings shows,
+2. In Claude, open Settings, then Connectors, add a custom connector with the URL HQ shows,
    and press Connect. Claude detects the sign-in method on its own; leave its defaults.
 3. Your browser opens HQ's consent page. Check that the request arrived when you pressed Connect,
    pick what Claude may do, name the connection, and press Allow (Decline refuses it).
@@ -184,8 +184,8 @@ On top of the scope:
   the exact call to your chat (and the web inbox) with Approve and Dismiss. One approval runs that
   call once, with exactly those arguments. A client that takes MCP tasks gets a task back at once
   and fetches the result itself after you approve, so you do not have to tell it. Any other client
-  waits 40 seconds and is then told to call again after you approve. A request, and a dismissal,
-  lasts a day.
+  waits 40 seconds and is then told it has not run (see "What the app is told while it waits"). A
+  request, and a dismissal, lasts a day.
 - **Notes and tasks need no approval.** Claude can create, edit, move and trash notes, and
   create and update tasks (tags, assignees and all), without asking you. A deleted note goes to
   `_trash/` and stays there for 30 days. The exception is the vault's system folders: `skills/`,
@@ -216,6 +216,23 @@ Anthropic stores under its own terms. If your vault holds things that must not l
 Tasks or Read only, or do not connect. The three named profiles, what each tool list holds and
 how to move an existing connection to a narrower one are in `docs/security/CONNECTOR_PROFILES.md`.
 
+## What the app is told while it waits
+
+A call that waits answers that it has not run, with a request id and when the request lapses. A
+connection has three tools for its own requests, and no other connection's:
+
+| Tool | Does |
+|---|---|
+| `approval_status` | Says where each request stands: waiting, approved and not yet run, done, failed, declined, lapsed, withdrawn or set aside. Looking never raises a new card. With `wait_seconds` (up to 120) it holds until you answer, so you need not tell the app that you did. |
+| `approval_run` | Runs an approved call by its id, so nothing has to be typed again. It goes through the same checks as the call sent again: your yes is for that exact tool and those exact arguments, and is used once. |
+| `approval_withdraw` | Takes back a request that still waits. It cannot answer one or undo your answer. Cards taken back in the last ten minutes still count toward the limit of five waiting, so asking and withdrawing in a loop cannot keep buzzing you. |
+
+The app can say why it is asking (`why` beside the tool and arguments). The card shows it on its own
+line as the app's words, which HQ has not checked. It is not part of what you approve.
+
+When you say no, `POST /api/notifications/{id}/action` takes an optional `note` with `reject`, and
+the app is given your words.
+
 ## Protocol versions and tasks
 
 `/mcp` speaks the stateless 2026-07-28 protocol (`server/discover`, no `initialize`) and the older
@@ -234,8 +251,8 @@ If a client breaks on 2026-07-28, set `mcp_connector.older_protocol_only: true` 
 
 ## Manage connections
 
-- Settings, Claude connector: the connector URL, the window, connected clients (disconnect one),
-  **Disconnect all**, and recent calls.
+- Activity, **Who can get in** (web, Mac app and phone): every connected app and what it may do,
+  **Change access**, **Disconnect**, and **Allow a new connection**.
 - `hq connector status | arm [--minutes N] | disarm | grants [--all] | revoke <id> | off | log`,
   and `hq connector client add | list | remove` for apps other than Claude (next section).
 - `off` and **Disconnect all** revoke every connection, cancel approvals in flight and close the
@@ -251,6 +268,22 @@ Refresh tokens are signed with a key kept on the connection's own record, which 
 That is what lets a phone that takes over HQ from a recent copy accept a refresh token its predecessor
 issued after the copy, so a move does not make Claude ask to connect again. A connection made, or revoked,
 in the last 15 minutes before an unplanned move is the exception.
+
+### Changing what a connection may do
+
+In Activity, **Who can get in**, choose **Change access** on the app, pick a level and **Save**. The
+app keeps its tokens and does not connect again: its next call is judged by the new level. An app
+that keeps a list of tools from before may need a new chat to see the ones it gained.
+
+- Only the signed-in owner can do this (`POST /api/oauth/grants/{id}/scope`). An API key, the
+  connection's own token and an HQ with no web sign-in are refused, and HQ's own screen control may
+  not press it.
+- The request names the level the screen showed. If it moved since, nothing changes.
+- Lowering a level also lowers the Lockbox levels that connection had above it (all of them for
+  Tasks only), and takes back approval cards for tools it can no longer call. Raising it later does
+  not bring the Lockbox levels back.
+- It does not stop helpers the app already started, or commands already running. Use **Stop
+  everything** for that.
 
 ## Gemini, ChatGPT and other apps
 

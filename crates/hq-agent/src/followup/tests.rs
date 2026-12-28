@@ -168,12 +168,9 @@ fn daily_cap_defers_and_escalates_instead_of_looping() {
         .with_conn(|c| runs::events_for_run(c, "run-jjjjjj00"))
         .unwrap();
     assert_eq!(ev[0].status, runs::EVENT_PENDING);
-    let item = hq_db::value_items::find_active_by_dedup(
-        &db,
-        ValueKind::ActionNeeded,
-        "subagent-run-run-jjjjjj00",
-    )
-    .unwrap();
+    let item =
+        hq_db::value_items::find_active_by_dedup(&db, ValueKind::Fyi, "subagent-run-run-jjjjjj00")
+            .unwrap();
     assert!(item.is_some());
 }
 
@@ -204,12 +201,9 @@ fn exhausted_delivery_escalates_to_the_user() {
         };
         failed(&db, &f, "cannot start turn");
     }
-    let item = hq_db::value_items::find_active_by_dedup(
-        &db,
-        ValueKind::ActionNeeded,
-        "subagent-run-run-kkkkkk11",
-    )
-    .unwrap();
+    let item =
+        hq_db::value_items::find_active_by_dedup(&db, ValueKind::Fyi, "subagent-run-run-kkkkkk11")
+            .unwrap();
     assert!(item.is_some());
 }
 
@@ -297,13 +291,10 @@ fn a_refused_followup_is_not_retried_and_goes_to_the_owner() {
     let f = claim_followups(&db, &cfg(true), "web", "w").remove(0);
     refused(&db, &f, "the chat is a guest's");
     assert!(claim_followups(&db, &cfg(true), "web", "w").is_empty());
-    let item = hq_db::value_items::find_active_by_dedup(
-        &db,
-        ValueKind::ActionNeeded,
-        "subagent-run-run-rrrrrr11",
-    )
-    .unwrap()
-    .expect("the owner hears about it");
+    let item =
+        hq_db::value_items::find_active_by_dedup(&db, ValueKind::Fyi, "subagent-run-run-rrrrrr11")
+            .unwrap()
+            .expect("the owner hears about it");
     assert_eq!(item.body, ESCALATION_BODY);
 }
 
@@ -334,12 +325,8 @@ fn settle_minutes_ago(db: &Database, id: &str, accept: &str, minutes: i64) -> i6
 }
 
 fn escalation(db: &Database, id: &str) -> Option<ValueItem> {
-    hq_db::value_items::find_active_by_dedup(
-        db,
-        ValueKind::ActionNeeded,
-        &format!("subagent-run-{id}"),
-    )
-    .unwrap()
+    hq_db::value_items::find_active_by_dedup(db, ValueKind::Fyi, &format!("subagent-run-{id}"))
+        .unwrap()
 }
 
 #[test]

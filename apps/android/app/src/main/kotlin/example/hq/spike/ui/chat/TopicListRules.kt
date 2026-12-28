@@ -22,11 +22,8 @@ object TopicListRules {
     /** HQ answered in the topic's own chat since the owner last looked at it. */
     fun unread(t: Topic): Boolean = t.chat?.unread == true
 
-    /** How many topics have such an answer: the number on the Topics tab. */
+    /** How many topics have such an answer: said on the Topics row in Work. */
     fun unreadCount(topics: TopicsUi): Int = topics.chats.count(::unread)
-
-    /** A reply or a helper is at work in some topic: the dot on the Topics tab. */
-    fun anyRunning(topics: TopicsUi): Boolean = topics.chats.any(::running) || topics.list.topics.orEmpty().any(::running)
 
     private fun lastAt(t: Topic): String = maxOf(t.chat?.lastReplyAt.orEmpty(), t.lastActivityAt)
 

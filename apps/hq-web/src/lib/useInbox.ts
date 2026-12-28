@@ -30,6 +30,7 @@ import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'
 import { t, tn } from '~/strings'
 import { failureLine } from '~/lib/version'
 import type { InboxViewProps } from '~/components/notifications/InboxView'
+import { alsoWaitingOf, awayOf, needsOf } from '~/lib/inboxSections'
 import type { UpdateFilter } from '~/components/notifications/updateKind'
 import { globalSessionsApi } from '~/lib/sessionsApi'
 import { clearedDialogs, inBatches, pileOf, staleRequests } from '~/lib/catchUp'
@@ -45,7 +46,7 @@ import {
 const INBOX_EVENTS = ['inbox:change', 'notification:resolved', 'notification:restored'] as const
 
 export interface InboxControllerOptions {
-  /** Which list this is for: Needs you ('pending'), Updates ('all') or Done ('resolved'). */
+  /** Which list this is for: the first screen ('pending'), Updates ('all') or Done ('resolved'). */
   tab: InboxTab
   /** The item the address names, when the page has one open. A pane beside the chat has none. */
   linkedId?: string
@@ -53,7 +54,7 @@ export interface InboxControllerOptions {
   closeDetail?: () => void
   /** Sends a link inside HQ somewhere, for the detail's own links. */
   openLink?: (link: string) => void
-  /** The page's own tab switch; a pane chooses its tab itself. */
+  /** The page's own tab switch. */
   onTab?: (tab: InboxTab) => void
 }
 
@@ -69,8 +70,8 @@ export interface InboxController {
 }
 
 /**
- * What the Inbox and the pane beside the chat both do: load the list for a tab, keep it current while it is open,
- * and answer, clear, restore and silence. The page and the pane differ only in what they draw and where a link goes.
+ * What the Inbox does behind its view: load the list for a tab, keep it current while it is open, and answer,
+ * clear, restore and silence.
  */
 export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLink = () => undefined, onTab = () => undefined }: InboxControllerOptions): InboxController {
   const [filter, setFilter] = useState<UpdateFilter>('all')
@@ -92,7 +93,6 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
   const notifications = useHQStore((s) => s.notifications)
   const setNotifications = useHQStore((s) => s.setNotifications)
   const unreadCount = useHQStore((s) => s.unreadNotificationsCount)
-  const pendingApprovalsCount = useHQStore((s) => s.pendingApprovalsCount)
   const unreadUpdatesCount = useHQStore((s) => s.unreadUpdatesCount)
   const setNotificationCounts = useHQStore((s) => s.setNotificationCounts)
   const updateNotificationState = useHQStore((s) => s.updateNotificationState)
@@ -109,7 +109,7 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
       if (seq !== loadSeq.current) return
       setNotifications(res.notifications)
       // The Done list has nothing pending in it, so its counts would zero the badge.
-      if (!done) setNotificationCounts(res.unread_count, res.pending_approvals_count, res.unread_updates_count)
+      if (!done) setNotificationCounts(res.unread_count, res.pending_approvals_count, res.unread_updates_count, res.away_count)
       setChecked({ at: new Date(), done })
       setLoadFailed(false)
     } catch (e) {
@@ -222,11 +222,16 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
       .catch(failed)
 
   const matching = useMemo(() => {
+    // The first screen has no search box, so a search typed in the history does not narrow it.
+    if (tab === 'pending') return needsOf(notifications)
     const q = searchQuery.trim().toLowerCase()
+    // What needs the owner is on the first screen, so Updates does not list it a second time.
     return notifications.filter(
-      (item) => inInboxTab(item, tab) && (!q || item.title.toLowerCase().includes(q) || item.description.toLowerCase().includes(q)),
+      (item) => inInboxTab(item, tab) && !(tab === 'all' && item.section === 'needs') && (!q || item.title.toLowerCase().includes(q) || item.description.toLowerCase().includes(q)),
     )
   }, [notifications, tab, searchQuery])
+  const away = useMemo(() => awayOf(notifications), [notifications])
+  const alsoWaiting = useMemo(() => alsoWaitingOf(notifications), [notifications])
   // Updates that wait for later leave the list; a request never does, since an approval has no Later.
   const { waiting, rest } = useMemo(
     () => (tab === 'all' ? splitLater(matching, later, clock) : { waiting: [], rest: matching }),
@@ -250,13 +255,13 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
     writeLater(back)
   }
 
-  // The catch-up card sits in the helpers' row: past five waiting helper requests, the ones whose helper is done can be cleared together.
-  const helperSessions = useQuery({ queryKey: ['search', 'helpers'], queryFn: () => globalSessionsApi.list({}), enabled: tab === 'pending', staleTime: 30_000, retry: false })
+  // The catch-up card sits under Also waiting: past five waiting helper requests, the ones whose helper is done can be cleared together.
+  const helperSessions = useQuery({ queryKey: ['search', 'helpers'], queryFn: () => globalSessionsApi.list({}), enabled: tab === 'all', staleTime: 30_000, retry: false })
   const [clearing, setClearing] = useState(false)
-  const waitingHelperRequests = notifications.filter((n) => inInboxTab(n, 'pending') && n.state === 'pending' && isFleetHandled(n))
+  const waitingHelperRequests = useMemo(() => alsoWaiting.filter(isFleetHandled), [alsoWaiting])
   // Without an answer about the helpers nothing is called old, so nothing is offered for clearing by mistake.
   const stale = useMemo(() => (helperSessions.data ? staleRequests(waitingHelperRequests, helperSessions.data) : []), [waitingHelperRequests, helperSessions.data])
-  const pile = tab === 'pending' ? pileOf(waitingHelperRequests, stale) : null
+  const pile = tab === 'all' ? pileOf(waitingHelperRequests, stale) : null
   const items = rest
   const clearOld = async () => {
     setClearing(true)
@@ -293,14 +298,15 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
       .catch(failed)
 
   // Updates counts what is unread, whichever tab is open.
-  const updatesCount = tab === 'resolved' ? unreadUpdatesCount : notifications.filter((n) => inInboxTab(n, 'all')).length
+  const updatesCount = tab === 'resolved' ? unreadUpdatesCount : notifications.filter((n) => inInboxTab(n, 'all') && n.section !== 'needs').length
   const canClearAll = tab === 'all' && unreadCount > 0 && clearableUpdateIds(notifications).length > 0
 
   const view: InboxViewProps = {
     tab,
     onTab,
     items,
-    needsCount: pendingApprovalsCount,
+    away,
+    alsoWaiting,
     updatesCount,
     query: searchQuery,
     onQuery: setSearchQuery,

@@ -109,6 +109,15 @@ impl std::fmt::Display for NothingChanged {
 
 impl std::error::Error for NothingChanged {}
 
+/// What one publish did: the commit it added, and how much of the change the syntax gate parsed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pushed {
+    /// `None` when the branch already held these changes.
+    pub commit: Option<String>,
+    pub parsed: u64,
+    pub changed: u64,
+}
+
 pub struct Publish<'a> {
     pub workspace: &'a str,
     pub repo: &'a str,
@@ -157,7 +166,16 @@ pub trait Steps: Send + Sync {
     }
     /// Pushes `hq/<branch>` and opens or updates its pull request; returns the pull request URL.
     async fn publish(&self, p: Publish<'_>) -> Result<String>;
+    /// What the last publish of `workspace` did, when the backend knows.
+    fn pushed(&self, _workspace: &str) -> Option<Pushed> {
+        None
+    }
     async fn ci(&self, repo: &str, branch: &str) -> Result<Ci>;
+    /// The output of the formatter checks that failed on `branch`, as printed, for a repair
+    /// without a model. Empty when no formatter check failed.
+    async fn format_report(&self, _repo: &str, _branch: &str) -> Result<String> {
+        Ok(String::new())
+    }
     /// Slice 1's `ci_failure_tail`, as text.
     async fn ci_tail(&self, repo: &str, branch: &str) -> Result<String>;
 }
@@ -172,6 +190,8 @@ pub struct Limits {
     pub max_polls: u32,
     /// Times the coder is sent back to repair files the syntax gate refused, per publish.
     pub max_syntax_fixes: u32,
+    /// Formatter failures repaired from the check's own diff, apart from `max_fixes`.
+    pub max_format_fixes: u32,
     /// Pause between looks at whether HQ answered a scope-drift escalation.
     pub scope_poll: Duration,
     /// Looks made before the session blocks, nothing pushed, for want of an answer.
@@ -193,6 +213,7 @@ impl Default for Limits {
             poll: Duration::from_secs(30),
             max_polls: 120,
             max_syntax_fixes: 2,
+            max_format_fixes: 2,
             scope_poll: Duration::from_secs(5),
             scope_max_polls: 17_280,
         }
@@ -733,6 +754,9 @@ impl Machine {
         self.db
             .with_conn(move |c| hq_db::edge_sessions::record_pr(c, &id, &u))
             .map_err(fail)?;
+        if let Some(pushed) = self.steps.pushed(&self.session_id) {
+            super::report::record_push(&self.db, &self.session_id, &row, &pushed, stats.as_ref());
+        }
         let files = super::logs::files_touched(&self.session_id);
         let suffix = if files.is_empty() {
             String::new()
@@ -944,13 +968,6 @@ impl Machine {
                         Ci::Running => unreachable!("wait_ci loops while CI runs"),
                         Ci::Failed => {}
                     }
-                    let row = self.row().map_err(fail)?;
-                    if row.fix_attempts >= i64::from(self.limits.max_fixes) {
-                        return Err(Halt::Failed(format!(
-                            "CI still fails on {} after {} fix attempts",
-                            row.branch, row.fix_attempts
-                        )));
-                    }
                     stage = Stage::Diagnose;
                 }
                 Stage::Diagnose => {
@@ -959,6 +976,19 @@ impl Machine {
                         self.ensure_checkout(&cp).await?;
                     }
                     let row = self.row().map_err(fail)?;
+                    if self.repair_format(&row, &patches).await? {
+                        patches = self.snapshot(&baseline).await?;
+                        super::progress::emit_for_session(&self.db, &self.session_id);
+                        self.save_checkpoint(Phase::Publishing, attempt, &patches, &baseline)?;
+                        stage = Stage::Publish;
+                        continue;
+                    }
+                    if row.fix_attempts >= i64::from(self.limits.max_fixes) {
+                        return Err(Halt::Failed(format!(
+                            "CI still fails on {} after {} fix attempts",
+                            row.branch, row.fix_attempts
+                        )));
+                    }
                     self.enter(Phase::DiagnosingCi)?;
                     self.wait_if_offline(Phase::DiagnosingCi).await?;
                     let tail = self
@@ -976,9 +1006,14 @@ impl Machine {
                         .db
                         .with_conn(move |c| hq_db::edge_sessions::count_fix(c, &id))
                         .map_err(fail)? as u32;
+                    let failed = super::report::failed_checks(&tail);
+                    super::logs::append(
+                        &self.session_id,
+                        &format!("CI repair {attempt} of {}: {failed}", self.limits.max_fixes),
+                    );
                     self.event(
                         "fix_attempt",
-                        json!({ "attempt": attempt, "of": self.limits.max_fixes }),
+                        json!({ "attempt": attempt, "of": self.limits.max_fixes, "failed": failed }),
                     );
                     self.save_checkpoint(Phase::FixingCi, attempt, &patches, &baseline)?;
                     self.enter(Phase::FixingCi)?;
@@ -994,6 +1029,64 @@ impl Machine {
                 }
             }
         }
+    }
+
+    /// Applies the diff a failed formatter check printed, when it moves only layout in files this
+    /// session changed. `false` leaves the checkout as it was, for the coder to look at.
+    async fn repair_format(
+        &self,
+        row: &hq_db::edge_sessions::EdgeRow,
+        patches: &[FilePatch],
+    ) -> Step<bool> {
+        let done = super::report::format_fixes(&self.db, &self.session_id);
+        if done >= self.limits.max_format_fixes {
+            return Ok(false);
+        }
+        self.wait_if_offline(Phase::DiagnosingCi).await?;
+        let printed = match self.steps.format_report(&row.repo, &row.branch).await {
+            Ok(printed) => printed,
+            Err(e) => {
+                super::logs::append(
+                    &self.session_id,
+                    &format!("could not read the format check: {e:#}"),
+                );
+                return Ok(false);
+            }
+        };
+        let hunks = super::fmt_fix::parse(&printed);
+        if hunks.is_empty() {
+            return Ok(false);
+        }
+        let changed: Vec<String> = patches
+            .iter()
+            .filter(|p| matches!(p, FilePatch::Write { .. }))
+            .map(|p| p.path().to_string())
+            .collect();
+        let checkout = PathBuf::from(row.checkout_path.clone().unwrap_or_default());
+        let applied =
+            tokio::task::spawn_blocking(move || super::fmt_fix::apply(&checkout, &changed, &hunks))
+                .await
+                .map_err(|e| Halt::Failed(e.to_string()))?;
+        let files = match applied {
+            Ok(files) if !files.is_empty() => files,
+            Ok(_) => return Ok(false),
+            Err(e) => {
+                super::logs::append(
+                    &self.session_id,
+                    &format!("the format diff was not applied, the coder takes it: {e:#}"),
+                );
+                return Ok(false);
+            }
+        };
+        super::logs::append(
+            &self.session_id,
+            &format!(
+                "formatted {} from the check's own diff, no model used",
+                files.join(", ")
+            ),
+        );
+        self.event("format_fix", json!({ "files": files }));
+        Ok(true)
     }
 
     async fn wait_ci(&self) -> Step<Ci> {
@@ -1140,7 +1233,10 @@ impl Machine {
         self.event("ready_for_review", json!({ "pr": pr, "diff": diff }));
         super::progress::emit_for_session(&self.db, &self.session_id);
         self.set_task("ready_for_review", None);
-        self.comment(format!("Ready for review: {pr}\n{diff_line}Spend: {spend}"));
+        let history = super::report::History::read(&self.db, &self.session_id).lines();
+        self.comment(format!(
+            "Ready for review: {pr}\n{diff_line}{history}Spend: {spend}"
+        ));
         self.settle(registry::STATUS_EXITED);
     }
 
@@ -1207,8 +1303,9 @@ impl Machine {
             .take(hq_db::tasks::MAX_BLOCK_TEXT_CHARS)
             .collect();
         self.set_task("blocked", Some(&clipped));
+        let history = super::report::History::read(&self.db, &self.session_id).lines();
         self.comment(format!(
-            "Blocked: {reason}\nSpend: {spend}\nAsk the owner how to proceed, or retry once the cause is fixed."
+            "Blocked: {reason}\n{history}Spend: {spend}\nAsk the owner how to proceed, or retry once the cause is fixed."
         ));
         self.settle(registry::STATUS_EXITED);
     }
