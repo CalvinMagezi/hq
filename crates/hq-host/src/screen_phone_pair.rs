@@ -6,7 +6,8 @@
 //! to a port that stays the same until the phone restarts, and the host remembers it (`self`), so it
 //! keeps working when Wireless debugging turns itself off.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::Path;
 use std::time::Duration;
 
@@ -130,6 +131,80 @@ fn keep_self(
         ));
     }
     Ok(json!({ "serial": kept, "this_phone": true }))
+}
+
+/// Where Android puts Wireless debugging's port: somewhere new each time it is turned on.
+const PORTS: std::ops::RangeInclusive<u16> = 30000..=65535;
+
+/// Whether what listens on `port` of this computer is a phone's Wireless debugging: asked to
+/// connect, it answers by asking for TLS.
+fn is_wireless_adb(port: u16) -> bool {
+    let at = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let Ok(mut to) = TcpStream::connect_timeout(&at, Duration::from_millis(200)) else {
+        return false;
+    };
+    // A socket can reach itself on loopback when nothing listens there.
+    if to.local_addr().ok() == Some(at) {
+        return false;
+    }
+    let payload = b"host::\0";
+    let command = u32::from_le_bytes(*b"CNXN");
+    let sum: u32 = payload.iter().map(|b| u32::from(*b)).sum();
+    let header = [
+        command,
+        0x0100_0001,
+        0x0010_0000,
+        payload.len() as u32,
+        sum,
+        !command,
+    ];
+    let mut message: Vec<u8> = header.iter().flat_map(|w| w.to_le_bytes()).collect();
+    message.extend_from_slice(payload);
+    let mut answer = [0u8; 4];
+    to.set_read_timeout(Some(Duration::from_millis(500)))
+        .and_then(|()| to.write_all(&message))
+        .and_then(|()| to.read_exact(&mut answer))
+        .is_ok()
+        && &answer == b"STLS"
+}
+
+/// After the phone this host runs on restarts: finds Wireless debugging, which the owner has turned
+/// on at the phone, and moves `adb` back to the lasting port. The pairing from before still holds.
+pub(crate) fn restore(
+    adb: &dyn Adb,
+    params: &Value,
+    dir: &Path,
+    pause: &dyn Fn(Duration),
+) -> Result<Value, Fail> {
+    restore_among(adb, params, dir, pause, PORTS)
+}
+
+fn restore_among(
+    adb: &dyn Adb,
+    params: &Value,
+    dir: &Path,
+    pause: &dyn Fn(Duration),
+    ports: impl IntoIterator<Item = u16>,
+) -> Result<Value, Fail> {
+    if params.get("owner").and_then(Value::as_bool) != Some(true) {
+        return Err(("owner_only", "only the owner can restore a phone".into()));
+    }
+    let Some(kept) = crate::screen_phone::self_serial(dir) else {
+        return invalid("no phone was added to this computer by itself");
+    };
+    if connected(adb, &kept) && ready(adb, &kept) {
+        return Ok(json!({ "serial": kept, "this_phone": true }));
+    }
+    for port in ports.into_iter().filter(|p| is_wireless_adb(*p)) {
+        let serial = SocketAddr::from((Ipv4Addr::LOCALHOST, port)).to_string();
+        if connected(adb, &serial) && ready(adb, &serial) {
+            return keep_self(adb, &serial, dir, pause);
+        }
+    }
+    Err((
+        "phone_gone",
+        "on the phone, unlock it and turn on Wireless debugging in Developer options, then press Restore again. If it was on already, add the phone again with a pairing code".into(),
+    ))
 }
 
 pub(crate) fn pair(
@@ -299,5 +374,68 @@ mod tests {
         let (got, dir) = run(&phone, ask);
         assert_eq!(got.unwrap_err().0, "phone_unauthorized");
         assert!(dir.path().join("self").exists());
+    }
+
+    /// A listener that answers one connection with `reply`.
+    fn listener(reply: &'static [u8]) -> u16 {
+        let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = at.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in at.incoming().take(1).flatten() {
+                let mut stream = stream;
+                let mut asked = [0u8; 31];
+                if stream.read_exact(&mut asked).is_ok() && &asked[..4] == b"CNXN" {
+                    let _ = stream.write_all(reply);
+                }
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_restart_is_mended_by_finding_wireless_debugging() {
+        let owner = json!({"owner": true});
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("self"), "5555\n").unwrap();
+        // The lasting port does not answer until the phone has been moved back to it.
+        struct Restarted(Phone);
+        impl Adb for Restarted {
+            fn run(&self, args: &[&str]) -> Result<Vec<u8>, Fail> {
+                let moved = self.0.asked.borrow().iter().any(|a| a.contains("tcpip"));
+                if !moved && args == ["connect", "127.0.0.1:5555"] {
+                    return Ok("failed to connect".into());
+                }
+                self.0.run(args)
+            }
+        }
+        let phone = Restarted(Phone::default());
+        let other = listener(b"HTTP");
+        let wireless = listener(b"STLS");
+        let got = restore_among(&phone, &owner, dir.path(), &|_| {}, [other, wireless]);
+        assert_eq!(
+            got.unwrap(),
+            json!({"serial": "127.0.0.1:5555", "this_phone": true})
+        );
+        let asked = phone.0.asked.borrow();
+        assert_eq!(asked[0], format!("connect 127.0.0.1:{wireless}"));
+        assert_eq!(asked[2], format!("-s 127.0.0.1:{wireless} tcpip 5555"));
+    }
+
+    #[test]
+    fn a_restore_needs_the_owner_a_phone_added_before_and_wireless_debugging_on() {
+        let phone = Phone {
+            refuses: "connect",
+            ..Phone::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let go = |params: Value| {
+            restore_among(&phone, &params, dir.path(), &|_| {}, [])
+                .unwrap_err()
+                .0
+        };
+        assert_eq!(go(json!({})), "owner_only");
+        assert_eq!(go(json!({"owner": true})), "invalid");
+        std::fs::write(dir.path().join("self"), "5555\n").unwrap();
+        assert_eq!(go(json!({"owner": true})), "phone_gone");
     }
 }
