@@ -2776,6 +2776,22 @@ fn drive_on(db: &Arc<Database>, id: &str) {
         .unwrap();
 }
 
+#[test]
+fn only_the_chat_that_drives_a_running_helper_is_told_it_will_be_woken() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    drive_on(&db, "hs-woken");
+    seed_watched(&db, "hs-watched", Some(goal_text()));
+    assert!(wakes_chat(&db, Some(&chat()), "hs-woken"));
+    assert!(!wakes_chat(&db, Some(&chat()), "hs-watched"));
+    assert!(!wakes_chat(&db, None, "hs-woken"));
+    let other = WatchingChat {
+        thread: "th-2".into(),
+        ..chat()
+    };
+    assert!(!wakes_chat(&db, Some(&other), "hs-woken"));
+    assert!(!wakes_chat(&db, Some(&chat()), "hs-none"));
+}
+
 #[tokio::test]
 async fn every_launched_pane_carries_its_session_id_for_the_mcp_client() {
     let (dir, host) = fake_host(&[
