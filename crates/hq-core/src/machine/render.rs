@@ -107,8 +107,8 @@ pub fn render_markdown(p: &MachineProfile) -> String {
     out.push('\n');
     out.push_str(SHELL_LINE);
     out.push_str(
-        " Never claim a capability listed \
-         under **Missing** — install it first or say it is unavailable.\n",
+        " What is under **Missing** may be on another of the owner's computers \
+         (`host_run`): look before you say it is unavailable.\n",
     );
     out
 }
