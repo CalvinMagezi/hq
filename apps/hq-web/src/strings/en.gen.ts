@@ -3876,6 +3876,8 @@ export const en = {
   lockbox_connected_body: "Ask HQ to use it, or anyone you let in below.",
   lockbox_sign_in_short: "Sign in",
   lockbox_last_used: "Last used",
+  lockbox_uses_more: "Show {n} more",
+  lockbox_uses_fewer: "Show fewer",
   lockbox_not_used: "Not used yet",
   lockbox_disconnect: "Disconnect",
   lockbox_disconnect_yes: "Disconnect for good",
