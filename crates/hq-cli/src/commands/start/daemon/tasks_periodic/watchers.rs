@@ -1,6 +1,6 @@
 //! Watches (`watcher`): once a minute, look at the ones that are due and say what happened
 //! (`hq_tools::watcher::sweep`). One small query when nothing is watched. No model call; a look
-//! goes only to the site, computer or note the watch names.
+//! goes only to the site, computer, note or connected app the watch names.
 
 use anyhow::Result;
 use hq_db::Database;
@@ -21,6 +21,7 @@ pub async fn run_watchers(vault_path: &Path, db: &Database) -> Result<()> {
     let db = db.clone();
     let senses = hq_tools::watcher::senses(
         Arc::new(hq_tools_web::web::WatchReach),
+        hq_tool_catalogue::watch_apps(vault_path.to_path_buf()),
         vault_path.to_path_buf(),
     );
     // Detached, so one slow site never holds up the scheduler. What a watch says is keyed by

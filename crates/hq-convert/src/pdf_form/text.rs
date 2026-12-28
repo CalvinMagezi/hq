@@ -48,21 +48,49 @@ fn code(c: char) -> Option<u8> {
     Some(special)
 }
 
-/// A font HQ ships that has the letters Helvetica lacks. A plain one without serifs is taken first,
+/// Whether a font can be borrowed from: it has ŋ and is upright and regular.
+fn plain(face: &ttf_parser::Face<'_>) -> bool {
+    face.glyph_index('ŋ').is_some() && !face.is_bold() && !face.is_italic()
+}
+
+/// A font with the letters Helvetica lacks. A computer takes one HQ ships, without serifs if it can,
 /// so that a single borrowed letter does not stand out.
+#[cfg(not(target_os = "android"))]
+fn borrowed_face() -> Option<ttf_parser::Face<'static>> {
+    let faces = || typst_assets::fonts().filter_map(|data| ttf_parser::Face::parse(data, 0).ok());
+    faces()
+        .find(|f| plain(f) && f.is_monospaced())
+        .or_else(|| faces().find(|f| plain(f)))
+}
+
+/// A phone takes one of its own: the build leaves HQ's fonts out.
+#[cfg(target_os = "android")]
+fn borrowed_face() -> Option<ttf_parser::Face<'static>> {
+    face_in(std::path::Path::new("/system/fonts"))
+}
+
+/// Where Android keeps fonts that have these letters, the closest to Helvetica first.
+#[cfg(any(target_os = "android", test))]
+const PHONE_FONTS: &[&str] = &[
+    "Roboto-Regular.ttf",
+    "NotoSans-Regular.ttf",
+    "DroidSansMono.ttf",
+];
+
+/// The first of [`PHONE_FONTS`] in `dir` that can be borrowed from. Its bytes stay for as long as
+/// the program runs: it is read once.
+#[cfg(any(target_os = "android", test))]
+fn face_in(dir: &std::path::Path) -> Option<ttf_parser::Face<'static>> {
+    let data = PHONE_FONTS
+        .iter()
+        .filter_map(|name| std::fs::read(dir.join(name)).ok())
+        .find(|data| ttf_parser::Face::parse(data, 0).is_ok_and(|face| plain(&face)))?;
+    ttf_parser::Face::parse(Box::leak(data.into_boxed_slice()), 0).ok()
+}
+
 fn outline_face() -> Option<&'static ttf_parser::Face<'static>> {
     static FACE: OnceLock<Option<ttf_parser::Face<'static>>> = OnceLock::new();
-    FACE.get_or_init(|| {
-        let plain = |face: &ttf_parser::Face<'_>| {
-            face.glyph_index('ŋ').is_some() && !face.is_bold() && !face.is_italic()
-        };
-        let faces =
-            || typst_assets::fonts().filter_map(|data| ttf_parser::Face::parse(data, 0).ok());
-        faces()
-            .find(|f| plain(f) && f.is_monospaced())
-            .or_else(|| faces().find(|f| plain(f)))
-    })
-    .as_ref()
+    FACE.get_or_init(borrowed_face).as_ref()
 }
 
 /// Borrowed letters are drawn a little narrower, to sit with Helvetica's.
@@ -254,4 +282,26 @@ pub(super) fn wrap(text: &str, size: f32, room: f32) -> Vec<String> {
         lines.push(line);
     }
     lines
+}
+
+#[cfg(test)]
+mod phone_font_tests {
+    use super::*;
+
+    /// What a phone does: no fonts in the program, only a font folder.
+    #[test]
+    fn a_phone_borrows_from_its_own_fonts() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(face_in(dir.path()).is_none(), "an empty folder has none");
+
+        // A file that is no font is passed over for the next name.
+        std::fs::write(dir.path().join(PHONE_FONTS[0]), b"not a font").unwrap();
+        let data = typst_assets::fonts()
+            .find(|data| ttf_parser::Face::parse(data, 0).is_ok_and(|f| plain(&f)))
+            .unwrap();
+        std::fs::write(dir.path().join(PHONE_FONTS[2]), data).unwrap();
+
+        let face = face_in(dir.path()).unwrap();
+        assert!(face.glyph_index('ŋ').is_some());
+    }
 }

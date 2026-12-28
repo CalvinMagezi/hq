@@ -40,6 +40,23 @@ page built by its own scripts needs `scripts: true`. `test_browser`, for helpers
 still tests on your computers only. One thing differs from a computer: a lane is a process of the HQ
 app, so it can read the files the app can read if a flaw in the engine let a page take it over.
 
+## HQ's own coder looks at its pages (`web_check`)
+
+The coder HQ runs itself (`harness: "hq-edge"`), on a phone as anywhere else, can open a page from its
+checkout and try it before it publishes: fill a field, press a button, say what should be on screen,
+and hear about script errors and broken requests. Steps use the words of Ekyuma's check files
+(`click`, `fill`, `expect_text`, `expect_no_problems` and so on).
+
+The lane is sealed. The checkout's files are handed to the engine as the answers to its requests, so
+there is no server, no open port, no name lookup and no network, and no saved login can be named. It
+cannot reach anything the coder could not already read, so it asks you nothing. It is a tool of that
+coder only: chat, helpers and outside agents use `e2e` and `test_browser`.
+
+It works for pages that run as they are in the repository. A page that needs a build step (JSX,
+TypeScript, Sass) cannot be tried this way, and neither can a server's side of a form or an API. A
+file asked for with a query is found only when the query is written in the site's files. Code:
+`crates/hq-tools/src/e2e/checkout/`.
+
 ## Journeys: a tester that acts like a person
 
 A plain test checks the steps somebody already thought of. A journey gives the tester a goal and lets
@@ -203,6 +220,37 @@ forms, and tell me what is broken. Use Ekyuma."
 |  | The same test again the next day |
 
 It never types a password itself, never reaches your own Chrome, and cannot record runs.
+
+## Several agents on one run
+
+Whoever started a run can let another agent into the same browser: the same page, the same sign-in.
+
+1. The starter calls `share` with the `lane` and a `role`: `watch` (read only), `drive` (read, and act
+   when handed the wheel) or `take_over` (hold the wheel on arrival). HQ answers with an invite, good
+   once and for 30 minutes.
+2. The starter passes the lane, the computer and the invite to the other agent.
+3. That agent calls `test_browser` with `join`. **One card** asks you, naming both agents, the
+   addresses, the logins and what the newcomer may do. It is not covered by a yes to start the same
+   test, and it covers only that run.
+
+Then:
+
+- **One agent has the wheel.** It alone can open, act, sign in, wait or change the network. The others
+  can `look`, take a `screenshot` and read `log`, `problems` and `usage`. They get `not_your_turn`
+  for anything that would change the page.
+- `pass` with `to` (a name from `who`) hands the wheel on. The starter can take it back with `pass`
+  and no name, at any time.
+- `who` lists who is on the run, who has the wheel, and every change to the page under the name that
+  made it. Names and steps only: never typed text or page text. `finish` returns the same record and
+  keeps it as `who.json` beside the run's log.
+- `leave` steps off. The starter can remove another with `who`. A starter who has passed the wheel and
+  then leaves hands the run over: the other agent owns it and finishes it.
+- After somebody else has read the page, your next `changes` returns the whole page, so nothing is
+  missed.
+
+A run holds four agents. These are not shared: a run that records or plays a recording, one signed in
+with a login kept on the computer (use a Lockbox login), and one on a real phone. A run on the phone
+HQ lives on cannot be joined. The computer's host program must be new enough, or HQ says to update.
 
 ## On a real Android phone
 

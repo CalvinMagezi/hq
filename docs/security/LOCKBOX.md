@@ -153,6 +153,9 @@ or later in Settings, Lockbox (`POST /api/lockbox/permissions`). `crates/hq-lock
 | Act | also sends, shares and deletes, with a card for that exact call each time |
 
 - **A level the owner set wins.** With none set, the table above applies: the first use asks.
+- **A level can end**: after an hour, today or 7 days (`for_secs`, a minute to 31 days; not for Off). A
+  lasting level below it holds again afterwards. A lasting level that goes as far or further is dropped,
+  so "Look for an hour" means the hour. A yes on a card gives a lasting permission, as the card says.
 - **A connection that may only use notes and tasks can be given one tool on top** (`hq_mcp::reach`). It gets
   that tool and nothing else, and its other limits stay as they were.
 - **A call past the level** is refused with words that say how the owner can raise it. A save files one card,
@@ -363,6 +366,21 @@ the first version, and only on a link that passes the rule above.
 
 Every use, and every refusal, is one line with the time, who, which item and what for. A value is never
 in it. Without that line the item is not opened.
+
+- **What for** says what was done in plain words. A send names who it goes to ("Send an email to
+  amy@example.com"). What was in it is never written: no subject, body or file.
+- **With your yes** marks a call the owner approved on a card.
+- **Refused** says why: more than the owner allows, the owner shut it out, the owner said no, or it needs
+  a yes each time. One caller that keeps trying is written once per thing every 10 minutes, and 20 times
+  at most in that time, so it cannot push everything else off the screen.
+- **A call that ended in an error** gets a second line. The screen folds the two into one, and folds a
+  call made over and over into one line with a count.
+
+## Stopping one agent
+
+"Stop {agent}" in Settings, Lockbox sets every tool and key to Off for it, and takes back the cards it
+had waiting, approvals included. A level set on one item takes back the cards that asked for it. While an
+agent is Off for everything, a tool or key connected next starts Off for it too.
 
 ## Shutting it
 

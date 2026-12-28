@@ -141,8 +141,19 @@ Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer
 | Swipe | scroll |
 | Pinch with two fingers | zoom your view (nothing is sent) |
 
-Type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab, Escape,
-Backspace, copy, paste and the arrows.
+**On a phone or tablet** the picture takes the whole height and the controls sit under it:
+
+- **Keyboard** opens a typing box above your phone's keyboard, and closes in on the spot you last tapped so you can
+  read what you type. The send arrow types; Enter types and presses Enter.
+- **Cmd, Option, Ctrl and Shift** (Ctrl, Alt, Shift and Super off a Mac) stay held for the next click or key. Tap Cmd,
+  then type `l`, to send Command L.
+- **Fill** zooms the picture to the full height in one tap, and **Fit** takes it back. **Display** moves to the next
+  screen of a computer with more than one.
+- The **three dots** hold Unlock, copied text, Use less data and Check again.
+- While HQ is using the screen, a bar above the picture says what it is doing and has **Stop**.
+
+**With a mouse and keyboard**, type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab,
+Escape, Backspace, copy, paste and the arrows.
 
 ## From a computer
 
@@ -211,6 +222,36 @@ What this means:
 - After two tries that do not open it, HQ stops until you store the password again, so the account is not locked by retries.
 - Tried on one Mac so far, with macOS 27.2: it was locked, and Unlock on the phone opened it. Try it on yours before you
   rely on it. If macOS refuses typing on its lock screen, Unlock says it did not work.
+
+## Locked, on battery, about to sleep
+
+The Screen page and HQ's list of computers say when a computer is locked (Mac only), when it runs on its battery, and when
+it is about to sleep. HQ reads this before anything is asked of you, so you know what you are saying yes to. A line that is
+missing means the computer could not tell, not that all is well. "About to sleep" is worked out from the Mac's sleep
+settings and how long it has sat idle, and is not shown while something is holding it awake.
+
+Each unlock made from afar is recorded on the computer that was unlocked, with the time and the device that asked, and the
+Screen page lists the latest ones. An unlock that is not listed was someone at the keyboard. The record is in
+`~/.hq/screen-unlocks.json` there and keeps the last 50.
+
+## One app only
+
+HQ, or an agent, can ask for one app on a computer instead of the whole screen, such as just the browser. The approval
+card then names the app, and the yes opens that app and nothing else for its thirty minutes.
+
+- The picture is the app's front window, with its open menus and dialogs. Other apps, the desktop, the Dock or taskbar
+  and notifications are left out or black.
+- Reading by name lists only what that app shows.
+- A click has to land on the app and typing has to go to it. Shortcuts that switch app or open a launcher are refused.
+  HQ brings the app to the front when it has to. On a Mac it also opens the app if it has no window.
+- It hides other apps, not the app's own contents: a browser still shows its tab titles.
+- On a Mac the menu bar is outside it, so HQ uses keyboard shortcuts there.
+- Phones have no such limit yet.
+- While an agent holds only one app, a call that does not name the app is refused. HQ's own chat can still give the
+  app up and then look at the whole screen, which it may do without a card, as before.
+
+Tried on Linux. Not yet on a real Mac or Windows PC. A computer needs a release with this before it can do it; an older
+one refuses and shows nothing.
 
 ## By name
 

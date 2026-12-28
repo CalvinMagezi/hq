@@ -21,6 +21,7 @@ const LITE_API: &[&str] = &[
     "/api/tasks",
     // Watches the owner set up, and the phone's part in them. No model call.
     "/api/watches",
+    "/api/watching",
     // What the apps report about their own faults. Kept on this device, no model call.
     "/api/faults",
     "/api/spaces",

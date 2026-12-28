@@ -35,8 +35,11 @@ data class LockboxWho(val kind: String, val name: String = "") {
     }
 }
 
-/** How far somebody other than HQ and the owner may go with an item, until [until] in seconds when it ends by itself. */
-data class LockboxPermission(val who: LockboxWho, val item: String, val access: LockboxAccess, val until: Long? = null)
+/**
+ * How far somebody other than HQ and the owner may go with an item, until [until] in seconds when it ends by itself.
+ * [then] is the lasting level below one that ends, which holds again afterwards.
+ */
+data class LockboxPermission(val who: LockboxWho, val item: String, val access: LockboxAccess, val until: Long? = null, val then: LockboxAccess? = null)
 
 /** Somebody the owner can set a level for. */
 data class LockboxCaller(
@@ -45,6 +48,8 @@ data class LockboxCaller(
     val max: LockboxAccess,
     /** Where the owner said nothing its first use asks them. Otherwise it does not know the item. */
     val asks: Boolean,
+    /** The owner set it to Off for everything there is, so a tool connected next starts Off for it too. */
+    val shutOut: Boolean = false,
 ) {
     enum class Kind { Connection, Key, Helpers }
 }
@@ -151,8 +156,8 @@ suspend fun HqClient.takeBackLockbox(p: LockboxPermission): LockboxState =
     lockboxPost("permissions/remove", JSONObject().put("who", p.who.wire()).put("item", p.item))
 
 /** One caller's level for one item, or for every tool and key when no [item] is named. */
-suspend fun HqClient.setLockboxLevel(who: LockboxWho, access: LockboxAccess, item: String?): LockboxState =
-    lockboxPost("permissions", JSONObject().put("who", who.wire()).put("access", access.wire).apply { if (item != null) put("item", item) })
+suspend fun HqClient.setLockboxLevel(who: LockboxWho, access: LockboxAccess, item: String?, forSecs: Long? = null): LockboxState =
+    lockboxPost("permissions", JSONObject().put("who", who.wire()).put("access", access.wire).apply { if (item != null) put("item", item); if (forSecs != null) put("for_secs", forSecs) })
 
 /** Nothing picked is not sent, so HQ keeps to what it does for somebody nobody chose for. */
 private fun JSONObject.putAgents(agents: List<LockboxChosen>): JSONObject =
@@ -216,7 +221,7 @@ internal fun parseLockbox(text: String): LockboxState {
         trouble = o.optStringOrNull("trouble"),
         permissions = o.optJSONArray("permissions").objects().mapNotNull { p ->
             val who = LockboxWho.read(p.opt("who")) ?: return@mapNotNull null
-            LockboxPermission(who, p.optString("item", ""), access(p, "access") ?: return@mapNotNull null, if (p.isNull("until")) null else p.optLong("until"))
+            LockboxPermission(who, p.optString("item", ""), access(p, "access") ?: return@mapNotNull null, if (p.isNull("until")) null else p.optLong("until"), access(p, "then"))
         },
         uses = o.optJSONArray("uses").objects().map { u ->
             LockboxUse(u.optLong("at", 0), u.optString("who", ""), u.optString("item", ""), u.optString("what", ""), u.optBoolean("ok", false))
@@ -230,7 +235,7 @@ internal fun parseLockbox(text: String): LockboxState {
                 "helpers" -> LockboxCaller.Kind.Helpers
                 else -> LockboxCaller.Kind.Key
             }
-            LockboxCaller(who, c.optString("name", ""), kind, access(c, "max") ?: return@mapNotNull null, c.optBoolean("asks", false))
+            LockboxCaller(who, c.optString("name", ""), kind, access(c, "max") ?: return@mapNotNull null, c.optBoolean("asks", false), c.optBoolean("shut_out", false))
         },
     )
 }

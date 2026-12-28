@@ -2,6 +2,7 @@ package example.hq.spike.ui.settings
 
 import example.hq.spike.R
 import example.hq.spike.data.LockboxAccess
+import example.hq.spike.data.LockboxCaller
 import example.hq.spike.data.LockboxChosen
 import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxState
@@ -70,6 +71,14 @@ object LockboxFacts {
 
     /** Who used something, as HQ writes it in the list of uses. */
     fun usedAs(who: LockboxWho): String = if (who.kind == "helpers") "coding helpers" else who.name
+
+    /** When a level that ends does so: the time today, or the day and the time. */
+    fun endsAt(w: Words, box: LockboxState, caller: LockboxCaller, item: String, now: Instant): String? {
+        val until = LockboxLevels.ending(box, caller, item, now)?.until ?: return null
+        val at = Instant.ofEpochSecond(until)
+        val day = w.clockOrDay(at, now)
+        return if (day == w.clock(at)) day else "$day, ${w.clock(at)}"
+    }
 
     /** "GET api.example.com \u00b7 5 min ago", with "refused" before the time when HQ said no. */
     fun useLine(w: Words, u: LockboxUse, now: Instant): String =

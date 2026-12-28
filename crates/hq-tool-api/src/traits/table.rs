@@ -20,6 +20,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("approvals_census", &[ReadOnly]),
     ("hq_presence", &[KeyRead, KeyPresence, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("list_agents", &[ReadOnly]),
+    ("sent_log", &[UntrustedSource, ReadOnly]),
     ("load_agent", &[]),
     ("night_ready", &[]),
     ("subagent_run_cancel", &[]),
@@ -38,6 +39,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("run_steps", &[EagerPhone]),
     ("list_dir", &[ConnectorConfirm, ConfinedChild]),
     ("todo_write", &[ConfinedChild, ReadOnlyDenied]),
+    ("web_check", &[ConfinedChild]),
     // config
     ("config_edit", &[MarkedDenied, ZoneC, NoticeR3, OwnerAttested]),
     ("copilot_models", &[]),

@@ -1,12 +1,16 @@
 //! See and control the screen of the computer this runs on. The host answers these methods with
 //! it, for the owner's Screen page and for HQ's own chat:
 //!
-//! - `screen.status`: which displays there are, and what is missing to look or to act.
+//! - `screen.status`: which displays there are, what is missing to look or to act, and on a Mac
+//!   whether it is `locked` and how long it has sat idle. The host adds its power, how soon it
+//!   sleeps and who unlocked it.
 //! - `screen.look`: one still picture of one display, as a JPEG. A caller that sends back the
 //!   `etag` it already has gets `unchanged` and no picture, so a still screen costs nothing.
 //! - `screen.ui`: what is on the display by name (buttons, links, fields, words), where the
 //!   platform can say (macOS, Android), or the lines of text read off its picture (Linux with
 //!   `tesseract`, `ocr`).
+//! - `screen.app_look`, `screen.app_ui`, `screen.app_act`: the same three for one app's windows
+//!   only (`only`).
 //! - `screen.clipboard`: what was last copied there, for the owner to take to their own device.
 //! - `screen.unlock`: types the password the owner stored on a Mac into its lock screen
 //!   (`unlock`). `screen.unlock_set` and `screen.unlock_forget` are local only.
@@ -26,6 +30,7 @@ mod elements;
 mod link;
 mod live;
 mod ocr;
+mod only;
 mod phone;
 mod phone_ui;
 mod picture;
@@ -131,6 +136,26 @@ pub(crate) trait Screen {
     /// ([`private`]). A screen that cannot say lists none.
     fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {
         Ok(Vec::new())
+    }
+    /// A picture of that window alone, whatever is over it, where the screen can take one.
+    fn capture_window(&mut self, _window: &private::Window) -> Option<Result<RgbImage, Fail>> {
+        None
+    }
+    /// Brings `app` to the front: its `window`, or with none, by opening it.
+    fn bring(&mut self, _app: &str, _window: Option<&private::Window>) -> Result<(), Fail> {
+        Err((
+            "unsupported",
+            "HQ cannot bring an app to the front on this kind of screen".into(),
+        ))
+    }
+    /// What that process has on screen by name, where the screen can ask it alone.
+    fn app_elements(&mut self, _pid: u32) -> Option<Result<Vec<Element>, Fail>> {
+        None
+    }
+    /// How long since anyone (or HQ) last moved the pointer or pressed a key, where the system
+    /// says. The host works out from it how soon the computer will sleep.
+    fn idle_secs(&mut self) -> Option<u64> {
+        None
     }
     /// The lock of this computer, where HQ can open it with a stored password.
     fn lock(&mut self) -> Option<&'static dyn unlock::Lock> {

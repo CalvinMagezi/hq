@@ -18,8 +18,9 @@ use serde_json::{Value, json};
 use super::params::{self, ParamHeader};
 
 /// The most a server reply may be. A tool reply is cut far below this before a model
-/// sees it; the cap only keeps a hostile or broken server from filling memory.
-pub(super) const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+/// sees it; the cap only keeps a hostile or broken server from filling memory. An email with a
+/// few phone photos in it is well over ten megabytes.
+pub(super) const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 /// Pages of a listing that are read.
 const MAX_PAGES: usize = 20;
 /// Tool names in one hint: enough for a server that lists a few and runs the rest through them.

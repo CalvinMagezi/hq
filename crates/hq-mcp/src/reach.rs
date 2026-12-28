@@ -3,8 +3,12 @@
 //! owner lets a caller use brings its tools, and one they shut it out of takes them away. Nothing else of
 //! the profile changes, and the rules that go by profile keep reading the list alone.
 
+use hq_core::config::{HqConfig, agent_audience};
 use hq_db::Database;
+use hq_tool_api::connected::CALL_TOOL_SUFFIX;
 use hq_tool_api::registry::ToolRegistry;
+use hq_tools::connected_work;
+use hq_tools::egress_gate::{self, Screen, Screened};
 use hq_tools::lockbox::door::BY_LEVEL_ARG;
 use hq_tools::lockbox::door::levels::{self, Level};
 use hq_tools_web::remote_mcp;
@@ -43,6 +47,10 @@ impl Reach {
                 Level::Unsaid => {}
                 Level::Off => out.closed.extend(tools),
             }
+        }
+        // Whoever may use a connected tool may read what was already done with it.
+        if out.opened.iter().any(|t| t.ends_with(CALL_TOOL_SUFFIX)) {
+            out.opened.push(connected_work::sent::TOOL.into());
         }
         if google.contains(&Level::Given) {
             out.opened.push(hq_tools::google::TOOL.into());
@@ -94,11 +102,18 @@ impl Reach {
         let mut names: Vec<&str> = self.opened.iter().map(String::as_str).collect();
         names.sort_unstable();
         names.dedup();
+        let attach = if names.iter().any(|n| n.ends_with(CALL_TOOL_SUFFIX)) {
+            " To attach a vault file, write {\"$hq_file\": \"<vault path>\"} where the tool wants the \
+             file in base64. Other agents use these tools too: read `sent_log` before you send or \
+             answer anything."
+        } else {
+            ""
+        };
         (!names.is_empty()).then(|| {
             format!(
                 "You may use the owner's own tools through HQ: {}. HQ signs in itself: never ask for a key or \
                  a password. A `_discover` tool lists what its `_call` tool takes. Run a `_call` that only \
-                 looks through `hq_read`.",
+                 looks through `hq_read`.{attach}",
                 names.join(", ")
             )
         })
@@ -124,6 +139,72 @@ pub fn is_remote(registry: &ToolRegistry, tool: &str) -> bool {
         .is_some_and(|t| t.category() == remote_mcp::REMOTE_MCP_CATEGORY)
 }
 
+/// Why this caller may not attach the vault files a connected call names (`$hq_file`). Naming a
+/// file sends its bytes out, so it takes the same right as reading it by that path: `vault_read`
+/// and the folder rules. Asked before the owner is, and before the file is read.
+pub fn may_not_attach(
+    reach: Option<&Reach>,
+    allowed: Option<&[&str]>,
+    actor: Option<&str>,
+    client: Option<&str>,
+    args: &Value,
+) -> Option<String> {
+    let named = match connected_work::files::refs(args.get("args")?) {
+        Ok(named) if named.is_empty() => return None,
+        Ok(named) => named,
+        Err(e) => return Some(format!("{e}.")),
+    };
+    let may_read = match reach {
+        Some(reach) => reach.has(allowed, READS_NOTES),
+        None => allowed.is_none_or(|a| a.contains(&READS_NOTES)),
+    };
+    if !may_read {
+        return Some("This key cannot read the vault, so it cannot attach a file from it.".into());
+    }
+    let rules = egress_gate::current_rules();
+    let audience = agent_audience(actor, client);
+    let vault = HqConfig::load_cached().ok().map(|c| c.vault_path.clone());
+    let screen = Screen {
+        rules: &rules,
+        audience: &audience,
+        vault_root: vault.as_deref(),
+    };
+    named.iter().find_map(|file| {
+        // The rules go by where the file is, not only by how the call spells it.
+        let led = vault
+            .as_deref()
+            .and_then(|v| connected_work::files::locate(v, &file.path).ok())
+            .map(|(_, path)| path);
+        [Some(file.path.clone()), led]
+            .into_iter()
+            .flatten()
+            .find_map(|path| screen.refuse_args(&json!({ "path": path }), &mut Screened::default()))
+    })
+}
+
+const READS_NOTES: &str = "vault_read";
+
+/// What a call to one of the owner's tools is in the Lockbox's record, in the words the tool itself
+/// writes when it runs.
+fn record_words(tool: &str, args: &Value) -> String {
+    let words = match tool {
+        hq_tools::google::TOOL => hq_tools::google::record_words(args),
+        hq_tools::lockbox::CALL_TOOL => hq_tools::lockbox::record_words(args),
+        _ => hq_tool_api::connected::record(tool, args),
+    };
+    words.unwrap_or_else(|| tool.to_string())
+}
+
+/// Writes in the Lockbox's record that the owner said no to the card for this call. Nothing for a call
+/// that uses none of their sign-ins or keys.
+pub fn note_declined(db: &Database, actor: &str, tool: &str, args: &Value) {
+    let item =
+        remote_mcp::item_of(tool).or_else(|| levels::wants(tool, args).map(|(item, _)| item));
+    if let Some(item) = item {
+        levels::note_declined(db, actor, &item, &record_words(tool, args));
+    }
+}
+
 /// Why a call that would wait for the owner is refused without asking them: it goes further than the level
 /// they set for this caller.
 pub fn too_far(db: &Database, actor: &str, tool: &str, args: &Value) -> Option<String> {
@@ -132,6 +213,7 @@ pub fn too_far(db: &Database, actor: &str, tool: &str, args: &Value) -> Option<S
         None => levels::wants(tool, args)?,
     };
     let why = levels::refusal(db, actor, &item, needs)?;
+    levels::note_too_far(db, actor, &item, &record_words(tool, args));
     Some(
         if remote_mcp::item_of(tool).is_some() && !remote_mcp::is_listed(tool) {
             format!(

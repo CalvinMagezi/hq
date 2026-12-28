@@ -76,9 +76,9 @@ fn looking_waits_for_the_owners_yes_and_the_yes_is_that_callers_alone() {
 
     assert!(value_items::approve_by_id(&db, id).unwrap());
     got_through(call(&db, CLAUDE, &look("to click through a sign-in")));
-    assert!(live(CLAUDE, phone_app::HOST));
+    assert!(live(CLAUDE, phone_app::HOST, ""));
     // Neither HQ's own chat nor another caller rides on it.
-    assert!(!live(OWN, phone_app::HOST));
+    assert!(!live(OWN, phone_app::HOST, ""));
     let out = call(&db, OTHER, &look("me too")).unwrap();
     assert_eq!(out["status"], "waiting_for_owner");
     // The next call needs no reason and no card.
@@ -101,10 +101,10 @@ fn looking_waits_for_the_owners_yes_and_the_yes_is_that_callers_alone() {
     assert_eq!(out["status"], "waiting_for_owner");
 
     // Stopping ends the caller's own control and nobody else's.
-    open(OTHER, phone_app::HOST);
+    open(OTHER, phone_app::HOST, "");
     call(&db, CLAUDE, &json!({"action": "stop"})).unwrap();
-    assert!(!live(CLAUDE, phone_app::HOST));
-    assert!(live(OTHER, phone_app::HOST));
+    assert!(!live(CLAUDE, phone_app::HOST, ""));
+    assert!(live(OTHER, phone_app::HOST, ""));
 }
 
 #[test]

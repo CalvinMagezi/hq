@@ -862,6 +862,24 @@ pub(crate) async fn handle_call_as(
             obj.insert("batch_id".into(), json!(hq_db::ledger::new_batch_id()));
         }
     }
+    let client = caller
+        .connector
+        .or_else(|| caller.origin.and_then(|o| o.client.as_deref()))
+        .or(caller.client_name);
+    if tool.category() == hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY
+        && let Some(why) = crate::reach::may_not_attach(
+            caller.reach,
+            allowed,
+            caller.actor.or(caller.principal),
+            client,
+            &call_args,
+        )
+    {
+        return Err(ErrorData::invalid_params(
+            format!("{}: {why}", args.tool),
+            None,
+        ));
+    }
     let ledger_args = ledger::digest(&call_args);
     let call_started = std::time::Instant::now();
     let mut door = egress::Door::new(&caller);
@@ -1133,18 +1151,23 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     if tool == hq_tools::lockbox::CALL_TOOL {
         return hq_tools::lockbox::changes_something(args);
     }
+    if tool == "vault_bulk" && hq_tools::vault_bulk::asks_owner(args) {
+        return true;
+    }
     if traits::has(tool, Trait::VaultWrite) {
         return touches_system_folder(tool, args);
     }
     if connector_confirm_tools().contains(&tool) {
         return true;
     }
+    // A file from the vault leaves HQ only on a yes, whatever the connected tool does with it.
     crate::reach::is_remote(registry, tool)
-        && hq_tools_web::remote_mcp::asks_owner(
-            hq_tools_web::remote_mcp::RemoteMcpCaller::Connector,
-            tool,
-            args,
-        )
+        && (hq_tools::connected_work::has_files(args)
+            || hq_tools_web::remote_mcp::asks_owner(
+                hq_tools_web::remote_mcp::RemoteMcpCaller::Connector,
+                tool,
+                args,
+            ))
 }
 
 /// Whether `path` is, or is inside, one of `hq_vault::rel_path::system_folders`, however it is spelled
@@ -2017,6 +2040,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_call_that_carries_a_vault_file_asks_the_owner() {
+        use hq_core::config::RemoteMcpAsk;
+        use hq_tools_web::remote_mcp::{
+            RemoteMcpCaller, asks_owner, create_remote_mcp_tools, record_tool_list,
+        };
+        let server = hq_core::config::RemoteMcpServer {
+            name: "gatewayfiles".into(),
+            url: "https://example.invalid/mcp".into(),
+            api_key: None,
+            live_user_turn_only: false,
+        };
+        let mut registry = ToolRegistry::new();
+        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None, None) {
+            registry.register(tool);
+        }
+        record_tool_list(
+            "gatewayfiles",
+            json!([{"name": "put", "annotations": {"readOnlyHint": true}}])
+                .as_array()
+                .unwrap(),
+        );
+        let file = json!({"tool": "put", "args": {"body": {"$hq_file": "Notes/a.md"}}});
+        assert!(needs_owner_confirmation(
+            &registry,
+            "gatewayfiles_call",
+            &file
+        ));
+        // Without the file this one looks, so the agent path would not have asked for it.
+        let none = json!({"tool": "put", "args": {}});
+        assert!(!asks_owner(
+            RemoteMcpCaller::Agent,
+            "gatewayfiles_call",
+            &none
+        ));
+    }
+
     /// The connector is a remote caller so it still asks for every remote MCP tool (including
     /// read-only-marked tools and `<server>_discover`), while the agent path spares a marked
     /// read-only tool in a clean session.
@@ -2033,7 +2093,7 @@ mod tests {
             live_user_turn_only: false,
         };
         let mut registry = ToolRegistry::new();
-        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None) {
+        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None, None) {
             registry.register(tool);
         }
         record_tool_list(
@@ -2147,6 +2207,9 @@ mod tests {
             "vault_export",
             &json!({"output": "/home/u/.bashrc"})
         ));
+        // Saying who a note was written by is the owner's to approve, batched or not.
+        let authors = json!({ "step": "apply", "action": "authors" });
+        assert!(needs_owner_confirmation(&registry, "vault_bulk", &authors));
         assert!(!needs_owner_confirmation(
             &registry,
             "vault_export",

@@ -194,11 +194,12 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
             .is_some_and(|o| !o.trim().is_empty());
     }
     if category == hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY {
-        return hq_tools_web::remote_mcp::asks_owner(
-            hq_tools_web::remote_mcp::RemoteMcpCaller::Agent,
-            tool,
-            args,
-        );
+        return hq_tools::connected_work::has_files(args)
+            || hq_tools_web::remote_mcp::asks_owner(
+                hq_tools_web::remote_mcp::RemoteMcpCaller::Agent,
+                tool,
+                args,
+            );
     }
     zone_of(tool) != Zone::A
 }
@@ -837,7 +838,7 @@ impl OwnerApproval {
         let held = without_runtime_keys(args);
         let shown = serde_json::to_string_pretty(&held).unwrap_or_default();
         let stored_chars = stored.map_or(0, |s| s.chars().count());
-        if shown.chars().count() + stored_chars > hq_tools::approval_note::card_limit(tool) {
+        if shown.chars().count() + stored_chars > hq_tools::request_view::card_limit(tool, &held) {
             return Err(format!(
                 "This {tool} call is too large for the owner to review in a message, so it cannot \
                  be approved. Split it into smaller calls."

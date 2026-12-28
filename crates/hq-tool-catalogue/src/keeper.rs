@@ -17,6 +17,9 @@ impl Keeper for AtTheDoor {
     async fn open(&self, item: &str, args: &Value, needs: Access, what: &str) -> Result<Opened> {
         let approved = owner_attestation::granted(args);
         if needs == Access::Act && !approved {
+            if let Ok(lockbox) = hq_lockbox::installed() {
+                self.0.refused_without_yes(&lockbox, args, item, what);
+            }
             bail!(
                 "{NOT_FROM_HERE} If this call only looks, list the server's tools first: HQ goes by what the server says of each."
             );

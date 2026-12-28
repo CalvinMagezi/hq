@@ -8,7 +8,7 @@ use hq_lockbox::{Access, Grant, Kind, Lockbox, Meta, Who};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Door, by_level, caller, shown};
+use super::{Door, by_level, caller, shown, why};
 
 /// What a level is called in front of a model and the owner.
 pub fn word(level: Access) -> &'static str {
@@ -55,6 +55,26 @@ pub fn refusal(db: &Database, actor: &str, item: &str, needs: Access) -> Option<
     let who = caller(db, Some(actor)).ok()?;
     let level = lockbox.standing(&who, &item.name).ok()??.access;
     (level == Access::Off || level < needs).then(|| too_far(&who, &item, level))
+}
+
+/// Writes in the record that a call was turned away by [`refusal`].
+pub fn note_too_far(db: &Database, actor: &str, item: &str, what: &str) {
+    let Ok(lockbox) = hq_lockbox::installed() else {
+        return;
+    };
+    let off = caller(db, Some(actor))
+        .ok()
+        .and_then(|who| lockbox.standing(&who, item).ok()?)
+        .is_some_and(|g| g.access == Access::Off);
+    let why = if off { why::SHUT_OUT } else { why::PAST_LEVEL };
+    super::note_refused(db, &lockbox, Some(actor), item, what, why);
+}
+
+/// Writes in the record that the owner said no to the card for this call.
+pub fn note_declined(db: &Database, actor: &str, item: &str, what: &str) {
+    if let Ok(lockbox) = hq_lockbox::installed() {
+        super::note_refused(db, &lockbox, Some(actor), item, what, why::SAID_NO);
+    }
 }
 
 /// The item a `google` or `lockbox_call` call uses, and how far it goes with it.
@@ -203,6 +223,52 @@ pub struct Caller {
     pub max: Access,
     /// Where the owner said nothing, its first use asks them. Otherwise it does not know the item.
     pub asks: bool,
+    /// The owner set it to Off for everything there is, so a tool connected next starts Off too.
+    pub shut_out: bool,
+}
+
+impl Caller {
+    /// Whether every one of `items` is Off for this caller.
+    pub fn is_shut_out(&self, grants: &[Grant], items: &[String], now: i64) -> bool {
+        !items.is_empty()
+            && items.iter().all(|item| {
+                hq_lockbox::standing(grants, &self.who, item, now)
+                    .is_some_and(|g| g.access == Access::Off)
+            })
+    }
+}
+
+/// Takes back the cards that ask whether `who` may use `item`: the owner has just said it in Settings,
+/// and a yes on the old card would count for nothing. Returns how many.
+pub fn withdraw_asked(db: &Database, who: &Who, item: &str) -> Result<usize> {
+    let mut closed = 0;
+    for card in hq_db::card_withdraw::open(db, &[super::KEY_PREFIX.to_string()])? {
+        let mut parts = card.dedup_key.split(super::KEY_SEP);
+        let (Some(asker), Some(of), Some(word)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let asker = asker.strip_prefix(super::KEY_PREFIX).unwrap_or(asker);
+        let theirs = match who {
+            Who::Helpers => is_one_kind_of_helper(&Who::Agent(asker.to_string())),
+            _ => asker == who.to_string(),
+        };
+        if theirs && of == item && matches!(word, "read" | "change") {
+            closed += hq_db::card_withdraw::withdraw_key(db, &card.dedup_key, ANSWERED)?;
+        }
+    }
+    Ok(closed)
+}
+
+/// Why such a card went, as Activity says it.
+pub const ANSWERED: &str = "you set it in Settings, Lockbox";
+
+/// The id of the connection the owner knows as `who`.
+pub fn connection_of(db: &Database, who: &Who) -> Result<Option<String>> {
+    let grants = db.with_conn(|c| hq_db::mcp_connector::list_grants(c, false, 0))?;
+    Ok(grants
+        .into_iter()
+        .map(|g| g.id)
+        .find(|id| caller(db, Some(&actors::grant(id))).is_ok_and(|w| w == *who)))
 }
 
 /// Everybody the owner can set a level for: the apps connected to HQ now, the agents with a key, and all
@@ -229,6 +295,7 @@ pub fn callers(db: &Database) -> Result<Vec<Caller>> {
             kind: CallerKind::Connection,
             max,
             asks,
+            shut_out: false,
         })
     });
     let keys = keys.iter().filter(|p| p.revoked_at.is_none());
@@ -244,6 +311,7 @@ pub fn callers(db: &Database) -> Result<Vec<Caller>> {
             kind: CallerKind::Key,
             max,
             asks,
+            shut_out: false,
         })
     });
     Ok(connections
@@ -254,6 +322,7 @@ pub fn callers(db: &Database) -> Result<Vec<Caller>> {
             kind: CallerKind::Helpers,
             max: Access::Change,
             asks: true,
+            shut_out: false,
         }])
         .collect())
 }

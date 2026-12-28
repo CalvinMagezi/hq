@@ -210,6 +210,18 @@ pub struct DataUse {
     pub today: Traffic,
     pub last_7_days: Traffic,
     pub this_month: Traffic,
+    /// How much of the above went on downloading new versions of HQ. `None` from an app that does
+    /// not count them apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<PeriodUse>,
+}
+
+/// One kind of traffic in the three periods of [`DataUse`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeriodUse {
+    pub today: Traffic,
+    pub last_7_days: Traffic,
+    pub this_month: Traffic,
 }
 
 impl Power {

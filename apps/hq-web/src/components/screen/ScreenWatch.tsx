@@ -1,10 +1,12 @@
 // While HQ or an agent is using a screen, a card opens on whatever page the owner is on: the live picture, what is being
 // done in words, where the last click landed, and Stop. It goes away when the screen has been left alone for a while.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { Eye, EyeOff } from 'lucide-react'
 import { useWS } from '~/context/WebSocketContext'
 import { useLiveScreen } from '~/components/screen/useLiveScreen'
+import { useWatchSlot } from '~/components/screen/watchSlot'
 import { failWords } from '~/lib/failWords'
 import { fetchScreenActivity, stopScreen, type WatchedScreen } from '~/lib/screenApi'
 import { THIS_PHONE } from '~/lib/screenTargets'
@@ -82,6 +84,7 @@ function Watching({ seen, onStopped }: { seen: WatchedScreen; onStopped: () => v
   const navigate = useNavigate()
   // The Screen page already shows the picture: the card there is the words and Stop.
   const onScreenPage = useRouterState({ select: (s) => s.location.pathname.startsWith('/screen') })
+  const slot = useWatchSlot()
 
   const stop = async () => {
     setFailure(null)
@@ -95,7 +98,7 @@ function Watching({ seen, onStopped }: { seen: WatchedScreen; onStopped: () => v
     }
   }
 
-  return (
+  const card = (
     <WatchCard
       seen={seen}
       picture={open && !onScreenPage ? <WatchPicture seen={seen} /> : null}
@@ -116,6 +119,7 @@ function Watching({ seen, onStopped }: { seen: WatchedScreen; onStopped: () => v
       }
     />
   )
+  return onScreenPage && slot ? createPortal(card, slot) : card
 }
 
 export function WatchCard({

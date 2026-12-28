@@ -42,6 +42,7 @@ pub(super) fn refusal(
             digest: hq_core::approval_key::args_digest(args),
             via_hq_call: true,
             through_read: false,
+            approved: Default::default(),
             why: None,
         };
         let on_its_own =
@@ -65,7 +66,10 @@ pub(super) fn title(label: &str, call: &Call) -> String {
         Ok(steps) if call.tool == run_steps::TOOL => {
             format!("{label} wants to run {} steps", steps.len())
         }
-        _ => format!("{label} wants to run {}", call.tool),
+        _ => match hq_tools::request_view::headline(&call.tool, &call.args) {
+            Some(does) => format!("{label} wants to {does}"),
+            None => format!("{label} wants to run {}", call.tool),
+        },
     }
 }
 

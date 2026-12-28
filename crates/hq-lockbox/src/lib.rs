@@ -32,5 +32,5 @@ pub use import::{Export, Found, LeftOut, read_export};
 pub use item::{Kind, Meta, NewItem, Secret, SendAs, check_name, field};
 pub use keys::{FileKey, KeySource, MasterKey, NoKey, OnceKey};
 pub use origin::parse_origin;
-pub use record::Use;
-pub use store::{Imported, Lockbox, Opened, install, installed};
+pub use record::{Use, folded};
+pub use store::{FAILED, Imported, Lockbox, Opened, install, installed};
