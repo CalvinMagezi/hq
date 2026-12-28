@@ -5,15 +5,19 @@
 //! These are the owner's routes. They sit behind the web credential, need the client header on
 //! anything that changes something (`origin`), and Lite does not serve them (`profile_gate`).
 
+use std::sync::Arc;
+
 use axum::{
-    Json,
-    extract::Path as AxumPath,
+    Extension, Json,
+    extract::{Path as AxumPath, State},
     response::{IntoResponse, Response},
 };
 use hq_tools::agent_host::{self, AgentHostError, Host};
 use hq_tools::phone_app;
 use serde_json::{Map, Value, json};
 
+use crate::WsState;
+use crate::auth::WebCredential;
 use crate::error::ApiError;
 
 const UNKNOWN_HOST: &str = "no such computer";
@@ -179,18 +183,43 @@ async fn forward(name: String, method: &'static str, params: Value, owner: bool)
 
 /// `POST /api/screen/{host}/clipboard`: what was last copied on that computer, for the owner.
 pub(crate) async fn clipboard_handler(AxumPath(name): AxumPath<String>) -> Response {
-    owners_alone(name, "screen.clipboard").await
+    owners_alone(name, "screen.clipboard", json!({})).await
 }
 
 /// `POST /api/screen/{host}/unlock`: type the password stored on that computer into its lock screen.
-pub(crate) async fn unlock_handler(AxumPath(name): AxumPath<String>) -> Response {
-    owners_alone(name, "screen.unlock").await
+/// The computer records who asked, so its own unlocks can be told from someone at its keyboard.
+pub(crate) async fn unlock_handler(
+    State(state): State<Arc<WsState>>,
+    credential: Option<Extension<WebCredential>>,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
+    let from = asked_from(&state, credential.as_ref().map(|c| &c.0));
+    owners_alone(name, "screen.unlock", json!({ "from": from })).await
+}
+
+/// The signed-in device as the owner named it.
+fn asked_from(state: &WsState, credential: Option<&WebCredential>) -> String {
+    match credential {
+        Some(WebCredential::Device(id)) => {
+            hq_db::web_auth::list(&state.db, chrono::Utc::now().timestamp())
+                .ok()
+                .and_then(|all| all.into_iter().find(|d| &d.id == id))
+                .map(|d| d.label)
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or_else(|| "a signed-in device".into())
+        }
+        // The HQ app on a phone signs in with the configured token.
+        _ if hq_tools::machines::on_phone_hub() => "the HQ phone app".into(),
+        Some(WebCredential::Configured) => "the first sign-in link".into(),
+        None => "this computer".into(),
+    }
 }
 
 /// A method the host does for the owner and nobody else, so not while HQ is at a screen.
-async fn owners_alone(name: String, method: &'static str) -> Response {
+async fn owners_alone(name: String, method: &'static str, mut params: Value) -> Response {
     let owner = !hq_tools::computer_screen::driving();
-    forward(name, method, json!({ "owner": owner }), owner).await
+    params["owner"] = json!(owner);
+    forward(name, method, params, owner).await
 }
 
 /// `GET /api/screen/activity`: the screens HQ or an agent is using now, the latest first, for the
@@ -213,7 +242,7 @@ pub(crate) async fn stop_handler(AxumPath(name): AxumPath<String>) -> Response {
 
 /// Tells open pages whenever what is being done on a screen changes. Nothing from the screen goes
 /// with it: a page asks [`activity_handler`].
-pub(crate) fn announce_activity(state: std::sync::Arc<crate::WsState>) {
+pub(crate) fn announce_activity(state: Arc<WsState>) {
     hq_tools::computer_screen::on_change(move || state.broadcast(r#"{"type":"screen:change"}"#));
 }
 

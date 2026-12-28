@@ -31,14 +31,21 @@ impl Conn {
                     ),
                 ));
             }
-            if method.starts_with("screen.phone_") {
-                return crate::screen_phone::call(method, params)
-                    .map_err(|(code, message)| body(code, message));
-            }
-            let mut answer =
-                hq_screen::call(method, params).map_err(|(code, message)| body(code, message))?;
-            if method == "screen.status" {
-                crate::screen_phone::add_to_status(&mut answer);
+            let answer = if method.starts_with("screen.phone_") {
+                crate::screen_phone::call(method, params)
+            } else {
+                hq_screen::call(method, params)
+            };
+            let mut answer = answer.map_err(|(code, message)| body(code, message))?;
+            match method {
+                "screen.status" => {
+                    crate::screen_state::add_to_status(&mut answer);
+                    crate::screen_phone::add_to_status(&mut answer);
+                }
+                "screen.unlock" | "screen.phone_unlock" => {
+                    crate::screen_state::note_unlock(params, &answer)
+                }
+                _ => {}
             }
             return Ok(answer);
         }
