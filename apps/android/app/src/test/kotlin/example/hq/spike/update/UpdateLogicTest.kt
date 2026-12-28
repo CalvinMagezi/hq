@@ -1,6 +1,7 @@
 package example.hq.spike.update
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -143,5 +144,15 @@ class UpdateLogicTest {
         assertTrue(UpdateLogic.sessionStale(t, t + UpdateLogic.SESSION_FRESH_MS))
         assertTrue(UpdateLogic.sessionStale(0, t))
         assertTrue(UpdateLogic.sessionStale(t, t - 1))
+    }
+
+    @Test fun aDroppedManifestFetchIsAskedAgain() {
+        val waits = ArrayList<Long>()
+        var left = 2
+        assertEquals("ok", UpdateLogic.retrying({ waits.add(it) }) { if (left-- > 0) throw java.io.IOException("drop") else "ok" })
+        assertEquals(listOf(1_500L, 4_000L), waits)
+        var asked = 0
+        assertThrows(java.io.IOException::class.java) { UpdateLogic.retrying<String>({}) { asked++; throw java.io.IOException("down") } }
+        assertEquals(3, asked)
     }
 }
