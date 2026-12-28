@@ -643,7 +643,8 @@ fn pending_text(db: &hq_db::Database, grant_id: &str, tool: &str, key: &str) -> 
         text.push_str(&away);
     }
     text.push_str(&format!(
-        " To see where it stands without asking again: hq_read {status}. Once approved, run it \
+        " To wait for their answer without asking again: hq_read {status} args \
+         {{\"id\": \"{id}\", \"wait_seconds\": 90}}. Once approved, run it \
          with hq_write {run} args {{\"id\": \"{id}\"}} (sending exactly the same tool and arguments \
          again also works; any change needs a new approval). If you no longer need it: \
          {withdraw}.{together}",

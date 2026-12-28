@@ -2,7 +2,7 @@
 // right click, a hold and move is a drag, a swipe scrolls, two fingers zoom and move the view.
 // No timers and no page: it is fed points with their times, so it can be tested.
 
-import type { ScreenAction, ScreenButton } from './screenApi'
+import type { ScreenAction, ScreenButton, ScreenModifier } from './screenApi'
 
 /** Where the picture is on the page right now, zoom and pan included. */
 export interface Box {
@@ -19,6 +19,8 @@ export interface Point {
   time: number
   mouse?: boolean
   button?: number
+  /** Keys held during a mouse press. */
+  mods?: ScreenModifier[]
 }
 
 export type Gesture =
@@ -141,7 +143,8 @@ export class Gestures {
     this.lastTap = button === 'left' ? { x: point.x, y: point.y, time: point.time, count } : null
     // A second tap lands where the first did, so the computer sees a double click.
     const where = again ? fraction(box, this.lastTap!.x, this.lastTap!.y) : start
-    return [{ kind: 'act', action: { type: 'click', ...where, button, ...(count > 1 ? { first: count } : {}) } }]
+    const mods = finger.start.mods?.length ? { mods: finger.start.mods } : {}
+    return [{ kind: 'act', action: { type: 'click', ...where, button, ...(count > 1 ? { first: count } : {}), ...mods } }]
   }
 
   cancel(id: number): void {
@@ -153,6 +156,8 @@ export class Gestures {
 /** Scrolls that follow one another at one place become one, so a swipe does not queue up. */
 export function addAction(queue: ScreenAction[], next: ScreenAction): ScreenAction[] {
   const last = queue[queue.length - 1]
+  // Only where the pointer is going matters.
+  if (next.type === 'move' && last?.type === 'move') return [...queue.slice(0, -1), next]
   if (next.type === 'scroll' && last?.type === 'scroll' && last.x === next.x && last.y === next.y) {
     return [...queue.slice(0, -1), { ...last, dx: last.dx + next.dx, dy: last.dy + next.dy }]
   }
@@ -195,6 +200,8 @@ export function keyAction(e: Pressed): ScreenAction | null {
   const named = NAMED_KEYS[e.key] ?? (/^F([1-9]|1[0-2])$/.test(e.key) ? e.key.toLowerCase() : null)
   if (named) return { type: 'key', key: named, mods }
   if ([...e.key].length !== 1) return null
+  // Cmd Space and the like are pressed as the space bar, not typed.
+  if (e.key === ' ' && (e.metaKey || e.ctrlKey)) return { type: 'key', key: 'space', mods }
   if (e.metaKey || e.ctrlKey) return { type: 'key', key: e.key.toLowerCase(), mods }
   // Shift and Option have already chosen the character.
   return { type: 'type', text: e.key }

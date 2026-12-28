@@ -20,6 +20,7 @@ export const PLACES: Place[] = [
   { view: 'terminals', label: t('term_floors'), title: t('term_spine_floors_hint'), icon: 'floor', kind: 'floors' },
   { view: 'web:/inbox', label: t('place_inbox'), title: t('term_spine_inbox_hint'), icon: 'approve', kind: 'room' },
   { view: 'fleet', label: t('term_map'), title: t('term_spine_map_hint'), icon: 'map', kind: 'room' },
+  { view: 'web:/screen', label: t('screen_title'), title: t('term_spine_screens_hint'), icon: 'computer', kind: 'room' },
   { view: 'web:/tasks', label: t('place_tasks'), title: t('term_spine_tasks_hint'), icon: 'ops', kind: 'room' },
   { view: 'web:/notes', label: t('term_vault'), title: t('term_spine_vault_hint'), icon: 'vault', kind: 'room' },
   { view: 'tests', label: t('term_test_lab'), title: t('term_spine_tests_hint'), icon: 'testlab', kind: 'room' },

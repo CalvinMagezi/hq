@@ -2125,6 +2125,7 @@
     <string name="hub_menu_vault">Vault</string>
     <string name="hub_menu_chat">Chat</string>
     <string name="hub_menu_inbox">Inbox</string>
+    <string name="hub_menu_screens">Screens</string>
     <string name="hub_menu_palette">Command palette</string>
     <string name="hub_menu_pane">Work pane</string>
     <string name="hub_menu_reload">Reload</string>
@@ -3375,6 +3376,7 @@
     <string name="palette_go_vault">Go to the Vault</string>
     <string name="palette_go_chat">Go to Chat</string>
     <string name="palette_go_inbox">Go to Inbox</string>
+    <string name="palette_go_screens">Go to Screens</string>
     <string name="palette_go_settings">Go to Settings</string>
     <string name="palette_preview_label">Preview</string>
     <string name="palette_preview_none">Nothing to preview.</string>
@@ -7205,6 +7207,7 @@
     <string name="term_spine_floors_hint">Your folders and the helpers working in them</string>
     <string name="term_spine_inbox_hint">Everything waiting for your answer (Option Cmd 3)</string>
     <string name="term_spine_map_hint">Every helper on this computer</string>
+    <string name="term_spine_screens_hint">See and use your computers\' screens (Option Cmd 4)</string>
     <string name="term_spine_tasks_hint">The tasks HQ and its helpers are working through</string>
     <string name="term_spine_vault_hint">Notes and topics (Option Cmd 1)</string>
     <string name="term_spine_tests_hint">Browser test runs on this computer</string>
@@ -7297,6 +7300,17 @@
     <string name="screen_help_touch">Tap to click. Hold for a right click, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom, and move two fingers to look around. Cmd, Ctrl and Shift hold for the next click or key.</string>
     <string name="screen_help_phone">Tap to tap. Hold for a long press, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom.</string>
     <string name="screen_type_label">Type here</string>
+    <string name="screen_paste_mine">Type my clipboard</string>
+    <string name="screen_paste_empty">Your clipboard has no text.</string>
+    <string name="screen_paste_long">Your clipboard holds more than 4,000 characters, so nothing was typed.</string>
+    <string name="screen_paste_blocked">This page cannot read your clipboard. Paste into the box and press Type.</string>
+    <string name="screen_shortcut_switch_app">Switch app</string>
+    <string name="screen_shortcut_spotlight">Spotlight</string>
+    <string name="screen_shortcut_close">Close window</string>
+    <string name="screen_shortcut_quit">Quit app</string>
+    <string name="screen_shortcut_switch_window">Switch window</string>
+    <string name="screen_desk_click">Click the picture to use your mouse and keyboard on it. Pinch the trackpad to zoom.</string>
+    <string name="screen_desk_typing">Your keyboard now goes to the screen above. Click outside the picture to take it back.</string>
     <string name="screen_type_send">Type</string>
     <string name="screen_type_enter">Type and Enter</string>
     <string name="screen_state_locked">%1$s is locked.</string>
