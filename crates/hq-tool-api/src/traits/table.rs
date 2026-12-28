@@ -153,6 +153,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("history_restore", &[KeyRead, KeyHandoff, KeyNotes, UntrustedSource, EagerPhone, ReadOnly]),
     ("memory_entity_graph", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("send_to_topic", &[NoAskDenied, EagerPhone, ReadOnlyDenied]),
+    ("split_work", &[NoAskDenied, ReadOnlyDenied]),
     ("session_search", &[KeyRead, KeyHandoff, KeyNotes, UntrustedSource, EagerPhone, ReadOnly]),
     ("tool_output_read", &[UntrustedSource]),
     ("topic_manage", &[]),

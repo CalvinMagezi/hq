@@ -99,6 +99,15 @@ class StreamTest {
     }
 
     @Test
+    fun aJobHqSplitOffKeepsItsCardAsItMovesOn() {
+        val line = StreamMark("s1", "Price the tents", StreamStatus.Running, started = true)
+        val before = ChatUiState(threadId = "main", messages = listOf(UiMessage("h1", Speaker.Reply, "Split off to run beside this: Price the tents", stream = line)))
+        val ended = ChatReducer.apply(before, ChatEvent.StreamUpdate("main", "h1", StreamMark("s1", "Price the tents", StreamStatus.Done), null, null, null), emptySet())
+        assertEquals(StreamStatus.Done, ended.messages.single().stream?.status)
+        assertEquals(true, ended.messages.single().stream?.started)
+    }
+
+    @Test
     fun sendStartsAJobInTheMainChatUnlessSomethingThereAsksOrTheOwnerChoseToAdd() {
         val busy = ChatUiState(threadId = "main", live = LiveReply())
         assertTrue(busy.beside)

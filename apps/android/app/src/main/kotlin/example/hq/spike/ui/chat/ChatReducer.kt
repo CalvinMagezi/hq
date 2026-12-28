@@ -70,7 +70,8 @@ object ChatReducer {
     private fun streamUpdate(state: ChatUiState, e: ChatEvent.StreamUpdate): ChatUiState {
         if (state.job?.threadId == e.mark.threadId) return state.copy(job = e.mark)
         if (e.threadId == null || e.threadId != state.threadId) return state
-        var messages = state.messages.map { if (it.id == e.messageId) it.copy(stream = e.mark) else it }
+        // The frame does not say who started the job, the saved message does.
+        var messages = state.messages.map { if (it.id == e.messageId) it.copy(stream = e.mark.copy(started = it.stream?.started == true)) else it }
         e.userMessage?.let { saved ->
             val copy = UiMessage.saved(saved.id, Speaker.User, saved.content, createdAt = saved.createdAt, marks = Marks(saved.replyTo, saved.starredAt != null, saved.offRecord), stream = e.mark)
             messages = when {
@@ -80,7 +81,7 @@ object ChatReducer {
             }
         }
         e.reply?.let { r ->
-            if (messages.none { it.id == r.id }) messages = messages + UiMessage.saved(r.id, Speaker.Reply, r.content, r.tools, r.createdAt, replyFiles = r.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(r.replyTo, r.starredAt != null, r.offRecord), quickReplies = r.quickReplies, quickKind = r.quickKind, taint = r.taint, stream = e.mark)
+            if (messages.none { it.id == r.id }) messages = messages + UiMessage.saved(r.id, Speaker.Reply, r.content, r.tools, r.createdAt, replyFiles = r.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(r.replyTo, r.starredAt != null, r.offRecord), quickReplies = r.quickReplies, quickKind = r.quickKind, taint = r.taint, stream = r.stream ?: e.mark)
         }
         return state.copy(messages = messages)
     }

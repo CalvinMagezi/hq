@@ -542,6 +542,31 @@ fn only_a_typed_turn_in_the_main_chat_can_pass_work_to_a_topic() {
     }
 }
 
+#[test]
+fn only_a_typed_turn_in_the_main_chat_can_split_work() {
+    let dir = tempfile::tempdir().unwrap();
+    // Jobs beside the chat do not need Topics.
+    let config = rich_config(dir.path());
+    let mut services = chat_services(dir.path(), &config, None, Provenance::OwnerTyped);
+    let main = services
+        .db
+        .as_ref()
+        .unwrap()
+        .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+        .unwrap();
+    let mut listed = |thread: &str, provenance| {
+        let chat = services.chat.as_mut().unwrap();
+        chat.identity = Some(RequestIdentity::from_web_thread(thread, false, false));
+        chat.provenance = provenance;
+        names(&services).iter().any(|n| n == "split_work")
+    };
+    assert!(listed(&main, Provenance::OwnerTyped));
+    assert!(!listed("a-job-beside-it", Provenance::OwnerTyped));
+    for provenance in [Provenance::Automated, Provenance::Ask, Provenance::SubAgent] {
+        assert!(!listed(&main, provenance), "{provenance:?}");
+    }
+}
+
 /// A `\` at the end of a line that is itself escaped sends the model a backslash, a newline and the
 /// indent of the source, on every turn.
 #[test]

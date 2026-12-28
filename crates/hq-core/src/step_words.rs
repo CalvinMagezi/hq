@@ -110,6 +110,7 @@ fn plain(tool: &str) -> Option<&'static str> {
         "tool_output_read" => "earlier_result",
         "spawn_subagents" | "agent_delegate" => "helper_asked",
         "harness_session_spawn" => "helper_started",
+        "split_work" => "work_split",
         "list_agents" => "helper_checked",
         "bash" | "run_command" | "host_terminal" => "command_ran",
         "read_file" | "list_dir" | "find_files" | "grep" | "document_symbols"

@@ -441,7 +441,7 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
             )
             m.stream?.let { StreamCard(it, actions.onOpenJob, actions.onStopJob, Modifier.align(Alignment.End)) }
         } else {
-            m.stream?.let { StreamFrom(it, actions.onOpenJob) }
+            m.stream?.takeIf { !it.started }?.let { StreamFrom(it, actions.onOpenJob) }
             val quick = remember(ctx.messages, m) { if (saved) QuickReplies.stateOf(ctx.messages, m) else null }
             val lastReplyId = remember(ctx.messages) { ctx.messages.lastOrNull { it.speaker == Speaker.Reply }?.id }
             val newestRenderedId = remember(ctx.messages) { ctx.messages.lastOrNull { !it.id.startsWith("local-") && !it.sending && !it.queued }?.id }
@@ -453,6 +453,7 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
                 onMarkReviewed = ctx.onMarkReviewed,
                 onRefreshThread = ctx.onRefreshThread,
             )
+            m.stream?.takeIf { it.started }?.let { StreamCard(it, actions.onOpenJob, actions.onStopJob, Modifier.align(Alignment.Start)) }
         }
         MessageTime(m)
     }

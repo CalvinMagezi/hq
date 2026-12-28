@@ -225,6 +225,9 @@ fn tell(tx: &Sender<String>, stream: &Stream, status: &str, reply: Value) {
     );
 }
 
+/// A split that just ended and has something to come after it: the chat it belongs to, and what.
+pub(super) type Join = Option<(String, streams::Joined)>;
+
 /// Brings the main chat up to date after a reply in `thread_id` ended. Does nothing for a chat
 /// that is not an unfinished stream.
 pub(super) fn report(
@@ -233,7 +236,7 @@ pub(super) fn report(
     thread_id: &str,
     reply: Option<&ChatMessage>,
     end: End,
-) {
+) -> Join {
     let reported = db.with_conn(|c| {
         let Some(stream) = streams::of(c, thread_id)?.filter(Stream::open) else {
             return Ok(None);
@@ -264,13 +267,24 @@ pub(super) fn report(
             }
             _ => None,
         };
+        // A Stop is the owner's word to leave it: nothing is put together on the back of one.
+        let joined = match status {
+            streams::DONE | streams::FAILED => streams::join_split(&tx_guard, &stream)?,
+            _ => None,
+        };
         tx_guard.commit()?;
-        Ok(Some((stream, status, posted)))
+        Ok(Some((stream, status, posted, joined)))
     });
     match reported {
-        Ok(Some((stream, status, posted))) => tell(tx, &stream, status, json!(posted)),
-        Ok(None) => {}
-        Err(e) => tracing::warn!(thread_id, "work stream: no report: {e:#}"),
+        Ok(Some((stream, status, posted, joined))) => {
+            tell(tx, &stream, status, json!(posted));
+            joined.map(|j| (stream.home_thread, j))
+        }
+        Ok(None) => None,
+        Err(e) => {
+            tracing::warn!(thread_id, "work stream: no report: {e:#}");
+            None
+        }
     }
 }
 
@@ -343,7 +357,7 @@ fn idle(state: &WsState, quiet_before: Option<&str>) -> Vec<(String, Option<Chat
 
 /// Reports the streams whose helpers ended without another reply. Runs in the session driver's
 /// pass.
-pub(crate) async fn sweep(state: &WsState) {
+pub(crate) async fn sweep(state: &Arc<WsState>) {
     let before = (chrono::Utc::now() - chrono::Duration::seconds(SETTLED_SECS)).to_rfc3339();
     for (thread_id, reply) in idle(state, Some(&before)) {
         let busy = state
@@ -353,7 +367,11 @@ pub(crate) async fn sweep(state: &WsState) {
             .contains_key(&thread_id);
         if !busy && !super::waiting_for_owner(&state.db, &thread_id) {
             let end = End::Finished { waiting: false };
-            report(&state.db, &state.tx, &thread_id, reply.as_ref(), end);
+            if let Some((home, joined)) =
+                report(&state.db, &state.tx, &thread_id, reply.as_ref(), end)
+            {
+                super::split::join(state.clone(), home, joined);
+            }
         }
     }
 }

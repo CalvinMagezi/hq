@@ -42,6 +42,7 @@ internal val STEP_STRINGS: Map<String, StepRes> = mapOf(
     "chats_searched" to StepRes(R.string.step_chats_searched, R.string.live_step_chats_searched, emptyList()),
     "earlier_result" to StepRes(R.string.step_earlier_result, R.string.live_step_earlier_result, emptyList()),
     "helper_asked" to StepRes(R.string.step_helper_asked, R.string.live_step_helper_asked, emptyList()),
+    "work_split" to StepRes(R.string.step_work_split, R.string.live_step_work_split, emptyList()),
     "helper_one" to StepRes(R.string.step_helper_one, R.string.live_step_helper_one, listOf("name")),
     "helper_one_goal" to StepRes(R.string.step_helper_one_goal, R.string.live_step_helper_one_goal, listOf("name", "goal")),
     "helpers_many" to StepRes(R.string.step_helpers_many, R.string.live_step_helpers_many, listOf("n", "summary")),
