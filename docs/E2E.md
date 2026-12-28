@@ -179,12 +179,30 @@ A helper that has to wait for your answer is told when it comes, and carries on 
 sees and uses only the browsers it started. HQ's own chat sees them all and can stop them, and Stop
 everything ends every one.
 
-`test_browser` uses HQ's own light engine for a run with a login, as `e2e` does, and a real browser that
-starts empty for a run without one. The tester can ask for either with `engine`. On Ekyuma the page's
-scripts run, there is no phone screen and nothing loads from addresses off the card, and the card names
-the engine. A yes for one engine does not cover the other. Neither is your
+`test_browser` picks the engine as `e2e` does: HQ's own light engine, unless the run is as a phone, asks
+for `services: true`, or is a journey or a poor-connection test with no login, which use a real browser
+that starts empty. The tester can ask for either with `engine`. On Ekyuma the page's scripts run, there
+is no phone screen and nothing loads from addresses off the card, and the card names the engine. A yes
+for one engine does not cover the other. Neither is your
 own Chrome, which stays closed to helpers unless you lend them a site (`helper_browser`), and closed to
 outside agents.
+
+## From ChatGPT or Claude
+
+An agent that already reaches HQ through a connection needs nothing new installed or reconnected, as long
+as the connection was allowed as **Everything** or **Working helper**. Read only, Tasks only and Notes and
+tasks do not have `test_browser`: disconnect such a connection and connect it again with Working helper.
+
+Ask it, for example: "Using HQ's `test_browser`, test https://staging.example.com: open each page, try the
+forms, and tell me what is broken. Use Ekyuma."
+
+| It does this without asking you | It waits for your yes |
+|---|---|
+| Sees the names of saved logins and lists its own runs | Starting a test: the card names the agent, the computer, every address and every login |
+| Inside a run you allowed: opens, reads, pictures, clicks, fills, changes the connection, finishes | The same test on new addresses, with another login, on the other engine or on another computer |
+|  | The same test again the next day |
+
+It never types a password itself, never reaches your own Chrome, and cannot record runs.
 
 ## On a real Android phone
 
