@@ -13,6 +13,7 @@ import { withHeld } from '~/lib/screenKeys'
 import { clampView, fillZoom, FIT, fitSize, MAX_ZOOM, TOUCH_MAX_ZOOM, viewOn, type View } from '~/lib/screenView'
 import { keepSaver, megabytes, savedSaver } from '~/lib/screenLive'
 import { ScreenExtras } from '~/components/screen/ScreenExtras'
+import { ScreenStates } from '~/components/screen/ScreenStates'
 import { useLiveScreen } from '~/components/screen/useLiveScreen'
 import { screenTargets, THIS_PHONE, type ScreenTarget } from '~/lib/screenTargets'
 import { addAction, Gestures, HOLD_MS, keyAction, type Gesture, type Point } from '~/lib/screenGestures'
@@ -89,6 +90,11 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
       </p>
     ))
 
+  // Likewise its lock and battery: above the picture for that computer, the rest under More.
+  const onIt = (c: ScreenComputer) => Boolean(chosen) && c.host === chosen!.host && !chosen!.phone
+  const above = all.filter(onIt).map((c) => ({ ...c, unlocks: undefined }))
+  const below = all.map((c) => (onIt(c) ? { ...c, locked: undefined, power: undefined, sleeps_in_secs: undefined } : c))
+
   return (
     <Panes
       detailLabel={t('screen_title')}
@@ -116,14 +122,17 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
                 ))}
               </div>
             )}
-            {words([...mine])}
+            {touch ? words([...mine]) : null}
+            <ScreenStates computers={touch ? above : all} nameOf={nameOf} />
             {chosen && (
               <Remote
                 key={chosen.id}
                 target={chosen}
                 touch={touch}
+                onUnlocked={() => void screens.refetch()}
                 more={
                   <>
+                    <ScreenStates computers={below} nameOf={nameOf} />
                     {words(problems.filter((line) => !mine.has(line)))}
                     <button type="button" className="a-btn compact quiet" onClick={() => void screens.refetch()}>
                       {t('screen_check_again')}
@@ -141,7 +150,7 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
 }
 
 /** One screen: its picture, and what fingers, a mouse and keys do to it. */
-function Remote({ target, touch, more }: { target: ScreenTarget; touch: boolean; more: ReactNode }) {
+function Remote({ target, touch, more, onUnlocked }: { target: ScreenTarget; touch: boolean; more: ReactNode; onUnlocked: () => void }) {
   const { host, phone, displays, canAct } = target
   const [display, setDisplay] = useState<number | undefined>(undefined)
   const [saver, setSaver] = useState(savedSaver)
@@ -401,7 +410,7 @@ function Remote({ target, touch, more }: { target: ScreenTarget; touch: boolean;
     </div>
   )
   const extras = canAct && !phone && (
-    <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} canUnlock={target.canUnlock} onUnlocked={() => poke.current()} />
+    <ScreenExtras host={host} name={titleOf(target)} canCopy={target.canCopy} canUnlock={target.canUnlock} onUnlocked={() => { poke.current(); onUnlocked() }} />
   )
 
   return (

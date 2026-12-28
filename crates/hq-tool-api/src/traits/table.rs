@@ -38,6 +38,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("run_steps", &[EagerPhone]),
     ("list_dir", &[ConnectorConfirm, ConfinedChild]),
     ("todo_write", &[ConfinedChild, ReadOnlyDenied]),
+    ("web_check", &[ConfinedChild]),
     // config
     ("config_edit", &[MarkedDenied, ZoneC, NoticeR3, OwnerAttested]),
     ("copilot_models", &[]),

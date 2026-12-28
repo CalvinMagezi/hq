@@ -18,6 +18,7 @@ use crate::standing_allow::{ALLOW_FOLDER_ACTION, ALLOW_PATTERN_ACTION, ALLOW_RUL
 #[cfg(test)]
 use hq_db::notification_chat::web_chat_of;
 
+mod request;
 mod rows;
 pub(crate) mod sections;
 #[cfg(test)]
@@ -63,6 +64,12 @@ pub(crate) struct NotificationMetadata {
     /// For an owner approval: the call verbatim, and whether it loses something (N17).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) approval: Option<serde_json::Value>,
+    /// The same request laid out to be read: who asks, and an email as an email.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) request: Option<hq_tools::request_view::View>,
+    /// What became of a connection's request once answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) outcome: Option<String>,
     /// For a new sign-in: the device, so "Sign it out" signs out exactly that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sign_in: Option<serde_json::Value>,
@@ -557,6 +564,15 @@ fn notification_from_row(
                 .or_else(|| crate::notice_words::notice_for(approval.as_ref(), dialog.as_ref()))
         })
         .flatten();
+    let held: Option<String> = row.get(33)?;
+    let request = request::of(held.as_deref(), &description, approval.as_ref());
+    let outcome = request::outcome(
+        held.as_deref(),
+        &state_str,
+        row.get::<_, Option<String>>(34)?.as_deref(),
+        row.get::<_, Option<String>>(35)?.as_deref(),
+        row.get::<_, Option<String>>(36)?.as_deref(),
+    );
     let mut item = NotificationItem {
         id: format!("val_{id}"),
         kind,
@@ -576,6 +592,8 @@ fn notification_from_row(
                 .filter(|l| crate::web_push::is_app_path(l)),
             dialog,
             approval,
+            request,
+            outcome,
             sign_in,
             ask: ask.map(|a| a.card),
         },

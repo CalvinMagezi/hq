@@ -14,7 +14,7 @@ fn requests(db: &hq_db::Database) -> usize {
     hq_db::value_items::list_filtered(db, None, None, 50)
         .unwrap()
         .iter()
-        .filter(|i| i.source_task == "mcp-connector" && i.title.contains(" wants to run "))
+        .filter(|i| i.source_task == "mcp-connector" && i.title.contains(" wants to "))
         .count()
 }
 

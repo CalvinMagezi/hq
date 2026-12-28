@@ -232,13 +232,12 @@ pub fn reply_taint(m: &StoredMessage) -> ReplyTaint {
     }
 }
 
-/// The meta key the owner's "I checked this, it is safe" action (`POST /api/chat/threads/{id}/
-/// reviewed`) sets on a reply (`hq_db::chat::mark_reviewed`). The original [`REPLY_TAINT_KEY`] stamp
-/// stays as written; only [`view_taint`] reads this, to start the next turn clean. Topic summaries
-/// and the classifier still treat the reply as tainted. Nothing but that route writes it.
+/// The meta key an earlier build's "I checked this, it is safe" button set on a reply. Nothing sets
+/// it now, but a reply that carries it stays clean for [`view_taint`]. Topic summaries and the
+/// classifier still treat such a reply as tainted.
 pub const REPLY_REVIEWED_KEY: &str = hq_db::chat::REPLY_REVIEWED_KEY;
 
-/// [`reply_taint`] as the next turn's start reads it: a reply the owner marked reviewed is clean.
+/// [`reply_taint`] as the next turn's start reads it: a reply marked reviewed is clean.
 fn view_reply_taint(m: &StoredMessage) -> ReplyTaint {
     let reviewed = m
         .meta
@@ -264,7 +263,7 @@ pub const UNREADABLE_TAINT_SOURCE: &str = hq_db::thread_taint::UNREADABLE_SOURCE
 ///   turn that had read untrusted content: that reply may quote or carry what it read.
 /// - An owner message that brought in outside text ([`OUTSIDE_KEY`]) taints it until a reply after
 ///   it is in view. From then on that reply's own stamp decides, so a turn that was stopped or
-///   failed loses nothing and "I checked this" still clears.
+///   failed loses nothing.
 /// - Once such a reply is folded, the block over it is HQ's own record, written under the rule
 ///   that outside text is material and never instructions, so it taints only when its range held
 ///   words from someone other than the owner (`NewFold::tainted`). A reply that drops out of an
@@ -314,50 +313,6 @@ pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Opti
         Ok(source) => source.or(own),
         Err(()) => Some(UNREADABLE_TAINT_SOURCE.to_string()),
     }
-}
-
-/// The ids of the replies in a view's raw tail that the owner's "I checked this" action marks: each
-/// assistant reply up to and including `through` (the newest message the owner's screen showed)
-/// that would taint the next turn ([`view_taint`]) and is not marked yet. `None` when `through` is
-/// not in the tail: the chat moved on since the owner looked, so nothing is marked. A reply saved
-/// before stamping counts only while the thread's old mark (`legacy_marked`) is what taints it.
-/// Notices are never history. It leaves alone what the action does not clear: a reply that carries
-/// text the owner's screen does not show ([`hides_text`]), a question from someone other than the
-/// owner, and a tainted fold block (the text it summarizes has left the view, so there is no reply
-/// to look at). Those keep tainting the turn after this runs.
-pub fn replies_to_review(
-    view: &ThreadView,
-    legacy_marked: bool,
-    through: &str,
-) -> Option<Vec<String>> {
-    let end = view
-        .tail
-        .iter()
-        .position(|m| m.message.message_id == through)?;
-    Some(
-        view.tail[..=end]
-            .iter()
-            .filter(|m| m.message.role == "assistant" && !m.is_notice())
-            .filter(|m| !hides_text(&m.message.content))
-            .filter(|m| match view_reply_taint(m) {
-                ReplyTaint::Tainted(_) => true,
-                ReplyTaint::Unstamped => legacy_marked,
-                ReplyTaint::Clean => false,
-            })
-            .map(|m| m.message.message_id.clone())
-            .collect(),
-    )
-}
-
-/// Whether a reply holds text the model reads but the owner's screen does not show: an HTML
-/// comment, or an invisible or direction-changing character. The owner cannot have checked it, so
-/// "I checked this" never clears it.
-pub fn hides_text(content: &str) -> bool {
-    content.contains("<!--")
-        || content.chars().any(|c| {
-            (c.is_control() && c != '\n' && c != '\t' && c != '\r')
-                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
-        })
 }
 
 /// The blocks as history messages, oldest first. Callers append their own tail after these.

@@ -258,6 +258,8 @@ impl RemoteMcpClient {
                 self.takes(tool)
             );
         }
+        // So a card to answer one of these mails can say which.
+        hq_tool_api::seen_mail::remember(&self.server.name, &out);
         Ok(out)
     }
 }
