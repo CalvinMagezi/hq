@@ -12,7 +12,7 @@ use super::notice_prefs::{self, Prefs};
 use super::notices::{Notices, Round};
 use super::opened;
 use super::own_host::{self, Ensured, OwnHostError};
-use super::presence_out::PresenceOut;
+use super::presence_out::{PROGRAM_META, PresenceOut};
 use super::session::{SessionError, Sessions, ShellSpec, Sink};
 use super::watch::Watch;
 use super::{procs, store};
@@ -526,10 +526,17 @@ impl App {
         if changed {
             status = self.sessions.status();
         }
+        let mut programs = match roots.is_empty() {
+            true => BTreeMap::new(),
+            false => procs::programs(&self.process_list(), &roots),
+        };
         let now = Instant::now();
         let mut watch = self.watch.lock().unwrap();
         for a in &mut status.agents {
             a.agent = kinds.get(&a.name).map(|k| (*k).to_string());
+            if let Some(program) = programs.remove(&a.name).filter(|_| a.agent.is_none()) {
+                a.meta.insert(PROGRAM_META.into(), program);
+            }
             a.since_secs = watch.since(&a.name, a.need, a.quiet_secs, now);
         }
         (status.reachable, status.agents)
