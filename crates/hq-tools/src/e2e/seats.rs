@@ -43,14 +43,17 @@ fn too_old(computer: &str) -> String {
     )
 }
 
+/// What a host from before seats answers to an op it does not know.
+fn from_before_seats(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains("a lane takes")
+}
+
 /// One seat call. `Err` when the computer cannot do it; `Ok` holds its reply.
 fn send(ask: Ask, computer: &str, lane: &str, request: Value) -> Result<Value> {
-    let reply = ask("e2e.call", json!({ "lane": lane, "request": request }))?;
-    // A host from before seats knows no such op.
-    if reply["error"]["code"] == json!("bad_request") {
-        bail!(too_old(computer));
+    match ask("e2e.call", json!({ "lane": lane, "request": request })) {
+        Err(e) if from_before_seats(&e) => bail!(too_old(computer)),
+        reply => reply,
     }
-    Ok(reply)
 }
 
 /// `share`, `pass`, `leave` and `who`, for somebody already on the run.
@@ -107,20 +110,25 @@ pub(super) fn must_hold(ask: Ask, action: &str, lane: &str, own_walk: bool) -> R
     let reply = match reply {
         Ok(reply) => reply,
         Err(_) if action == "finish" && own_walk => return Ok(()),
+        // A host from before seats knows no `who`, and lists for a tester only what they started.
+        Err(e) if from_before_seats(&e) && listed(ask, lane)? => return Ok(()),
         Err(gone) => return Err(gone),
     };
-    // A host from before seats answers only the one who started the lane, and knows no `who`.
-    if reply["ok"] != json!(true) {
-        return Ok(());
-    }
-    let is = |key: &str| reply["result"][key] == json!(true);
-    if action == "finish" && !own_walk && !is("you_own_it") {
+    let not = |key: &str| reply["result"][key] == json!(false);
+    if action == "finish" && !own_walk && not("you_own_it") {
         bail!("only whoever started this run can finish it: `leave` it instead");
     }
-    if action == "replay" && !is("you_have_the_wheel") {
+    if action == "replay" && not("you_have_the_wheel") {
         bail!("a replay presses the page: ask for the wheel first");
     }
     Ok(())
+}
+
+fn listed(ask: Ask, lane: &str) -> Result<bool> {
+    let runs = ask("e2e.list", json!({}))?;
+    Ok(runs["lanes"]
+        .as_array()
+        .is_some_and(|all| all.iter().any(|l| l["id"] == json!(lane))))
 }
 
 /// What a host says of an invite, as the owner's card is built from it.

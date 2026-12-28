@@ -200,12 +200,14 @@ async function noteLastCommand(op, ok, code) {
 }
 
 async function popupState() {
-  const { profile_label } = await getProfileIdentity();
+  const { profile_id, profile_label } = await getProfileIdentity();
+  const { chrome_profile = null } = await chrome.storage.local.get("chrome_profile");
+  const madeUp = profile_label === `profile-${profile_id.slice(0, 8)}`;
   const { last_command = null } = await chrome.storage.session.get("last_command");
   return {
     paused: await isPaused(),
     connected: nativePort !== null,
-    profile_label,
+    profile_label: madeUp && chrome_profile ? chrome_profile : profile_label,
     last_command,
     meet: await meetPopupState(),
     version: chrome.runtime.getManifest().version,
@@ -842,9 +844,24 @@ async function cdpClickAt(target, x, y, kind, stillThere) {
   await cdp(target, "Input.dispatchMouseEvent", { type: "mouseReleased", ...button });
 }
 
-async function cdpKey(target, key) {
+// "Meta+K" and the like. Such a shortcut goes to the page as events, never through the debugger,
+// where the browser itself might act on it (close the tab, open a window).
+const SHORTCUT = /^((shift|alt|option)\+)*(control|ctrl|meta|cmd|command)\+./i;
+// The debugger's bits for the other keys that can be held down.
+const HELD_BITS = { alt: 1, option: 1, shift: 8 };
+
+async function cdpKey(target, combo) {
+  if (SHORTCUT.test(combo)) {
+    throw new CmdError("unsupported_trusted", "a shortcut has no trusted form; run it without trusted");
+  }
+  const parts = String(combo).split("+");
+  let modifiers = 0;
+  while (parts.length > 1 && Object.hasOwn(HELD_BITS, parts[0].toLowerCase())) {
+    modifiers |= HELD_BITS[parts.shift().toLowerCase()];
+  }
+  const key = parts.join("+");
   const code = KEY_CODES[key] ?? (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
-  const base = { key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
+  const base = { key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, modifiers };
   const text = key.length === 1 ? key : key === "Enter" ? "\r" : undefined;
   await cdp(target, "Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...base, text });
   await cdp(target, "Input.dispatchKeyEvent", { type: "keyUp", ...base });
@@ -1005,7 +1022,10 @@ async function actStep(tab, step, expectOrigin, sites) {
   if (watched) await armWatch(tab.id);
   let tier = "A";
   let res = null;
-  const direct = step.trusted === true || step.kind === "upload" || (await isCrossOriginFrame(tab, frameId));
+  const shortcut = step.kind === "press" && SHORTCUT.test(step.key ?? "");
+  const direct =
+    !shortcut &&
+    (step.trusted === true || step.kind === "upload" || (await isCrossOriginFrame(tab, frameId)));
   if (!direct) {
     res = await frameStep(tab.id, frameId, local);
     // Nothing more to ask of a page that is not answering.
@@ -1494,6 +1514,9 @@ async function handleNativeMessage(msg) {
 
   switch (msg.type) {
     case "hello_ack":
+      // What Chrome calls this profile, as the host read it. The popup shows it until the owner
+      // types a name of their own.
+      await chrome.storage.local.set({ chrome_profile: msg.chrome_profile ?? null });
       await setReconnectAttempt(0);
       await reloadIfStale(msg.expected_version);
       await meetFlush();

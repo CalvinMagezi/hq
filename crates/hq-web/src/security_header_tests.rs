@@ -422,6 +422,18 @@ async fn hashed_assets_are_kept_for_good_and_the_shell_is_not() {
 }
 
 #[tokio::test]
+async fn fonts_are_kept_and_a_missing_one_is_not() {
+    let (app, _v, web) = app_with_vault(&[]);
+    std::fs::create_dir_all(web.path().join("fonts")).unwrap();
+    std::fs::write(web.path().join("fonts/Sans.woff2"), "wOF2").unwrap();
+
+    let res = get(&app, "/fonts/Sans.woff2").await;
+    assert_eq!(res.headers()["cache-control"], "public, max-age=2592000");
+    let res = get(&app, "/fonts/gone.woff2").await;
+    assert_ne!(res.headers()["cache-control"], "public, max-age=2592000");
+}
+
+#[tokio::test]
 async fn a_brotli_file_beside_a_chunk_is_sent_as_is_to_a_browser_that_takes_it() {
     let (app, _v, web) = app_with_vault(&[]);
     std::fs::create_dir_all(web.path().join("assets")).unwrap();

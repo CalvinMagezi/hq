@@ -7,7 +7,7 @@ import type { Backend } from './api'
 import { crowded } from './crowd'
 import { createAskPanel } from './askhq'
 import { el as h } from './el'
-import { agentRows, agentsText, branchTip, listsKey, clock, distance, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, workingText, type AgentRow, type HelperRow } from './format'
+import { agentRows, agentsText, branchTip, listsKey, clock, distance, showsBranch, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, workingText, type AgentRow, type HelperRow } from './format'
 import { askText, drawTests, testRuns, type TestRun } from './browsertests'
 import { drawFleet, fleetOf, type FleetRow } from './fleet'
 import { AwayWatch, isShiftKey, type ShiftDesk } from './shift'
@@ -648,7 +648,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     stack.append(line)
     // The name keeps the first line to itself: everything else about the floor sits under it.
     const sub = h(doc, 'span', 'sub')
-    if (git?.branch) sub.append(icon(doc, 'branch', 11), h(doc, 'span', 'branch', git.branch))
+    if (git?.branch && showsBranch(git, !!shared)) sub.append(icon(doc, 'branch', 11), h(doc, 'span', 'branch', git.branch))
     const dist = distance(git)
     if (dist) sub.append(h(doc, 'span', 'dist', dist))
     // Only a hint: two agents in one folder is often on purpose. The tooltip says who.
@@ -753,7 +753,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (!menu.contains(e.target as Node)) menu.close()
   })
   // Captured: a terminal that has the keyboard (the usual case, the menu does not take it) swallows Escape before the
-  // page sees it. An open menu or the Shift report takes the key so it does not also reach the shell.
+  // page sees it. An open menu, or a panel over the terminals (Map, Test lab, the Shift report), takes the key so
+  // it closes and does not also reach a shell.
   const onEscapeKey = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return
     if (menu.isOpen) {
@@ -762,7 +763,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       menu.close()
       return
     }
-    if (tests && panel === 'shift' && !isTextField(e.target as Element | null)) {
+    // A dialog over the panel answers Escape itself.
+    if (tests && !endDialog.isOpen && !deskForm && !isTextField(e.target as Element | null)) {
       e.preventDefault()
       e.stopPropagation()
       closeTests()

@@ -18,20 +18,25 @@ fn host(dir: &Path, seats: bool) -> Host {
     }}});
     let seated =
         json!({"result": {"ok": true, "result": {"you_have_the_wheel": false, "seats": []}}});
-    let old = json!({"result": {"ok": false, "error": {"code": "bad_request", "message": "a lane takes open"}}});
+    let old =
+        json!({"error": {"code": "bad_request", "message": "a lane takes open, snapshot or diff"}});
     let text = format!(
         r#"#!/bin/sh
 [ "$1" = lane ] || {{ echo '{{"result":{{}}}}'; exit 0; }}
 printf '%s %s\n' "$2" "$3" >> '{}'
 [ "$2" = e2e.list ] && {{ echo '{{"result":{{"lanes":[],"max":8,"holders":true}}}}'; exit 0; }}
 case "$3" in
-  *'"op":"invite"'*) echo '{}';;
+  *'"op":"invite"'*) {};;
   *'"op":"join"'*) echo '{seated}';;
   *) echo '{seated}';;
 esac
 "#,
         dir.join("log").display(),
-        if seats { facts } else { old },
+        if seats {
+            format!("echo '{facts}'")
+        } else {
+            format!("echo '{old}' >&2; exit 1")
+        },
     );
     std::fs::write(&script, text).unwrap();
     #[cfg(unix)]
@@ -168,4 +173,17 @@ fn an_agent_with_no_seat_cannot_close_anothers_walk() {
     };
     assert!(must_hold(&owner, "finish", "l1-1", false).is_ok());
     assert!(must_hold(&owner, "replay", "l1-1", false).is_ok());
+}
+
+#[test]
+fn a_computer_from_before_seats_still_lets_the_starter_finish() {
+    use super::super::seats::must_hold;
+    let old = |method: &str, _: Value| -> anyhow::Result<Value> {
+        if method == "e2e.list" {
+            return Ok(json!({"lanes": [{"id": "l1-1"}]}));
+        }
+        anyhow::bail!("bad_request: a lane takes open, snapshot or diff")
+    };
+    assert!(must_hold(&old, "finish", "l1-1", false).is_ok());
+    assert!(must_hold(&old, "finish", "l2-2", false).is_err());
 }

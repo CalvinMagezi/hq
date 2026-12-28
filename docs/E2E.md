@@ -40,6 +40,23 @@ page built by its own scripts needs `scripts: true`. `test_browser`, for helpers
 still tests on your computers only. One thing differs from a computer: a lane is a process of the HQ
 app, so it can read the files the app can read if a flaw in the engine let a page take it over.
 
+## HQ's own coder looks at its pages (`web_check`)
+
+The coder HQ runs itself (`harness: "hq-edge"`), on a phone as anywhere else, can open a page from its
+checkout and try it before it publishes: fill a field, press a button, say what should be on screen,
+and hear about script errors and broken requests. Steps use the words of Ekyuma's check files
+(`click`, `fill`, `expect_text`, `expect_no_problems` and so on).
+
+The lane is sealed. The checkout's files are handed to the engine as the answers to its requests, so
+there is no server, no open port, no name lookup and no network, and no saved login can be named. It
+cannot reach anything the coder could not already read, so it asks you nothing. It is a tool of that
+coder only: chat, helpers and outside agents use `e2e` and `test_browser`.
+
+It works for pages that run as they are in the repository. A page that needs a build step (JSX,
+TypeScript, Sass) cannot be tried this way, and neither can a server's side of a form or an API. A
+file asked for with a query is found only when the query is written in the site's files. Code:
+`crates/hq-tools/src/e2e/checkout/`.
+
 ## Journeys: a tester that acts like a person
 
 A plain test checks the steps somebody already thought of. A journey gives the tester a goal and lets
@@ -179,12 +196,30 @@ A helper that has to wait for your answer is told when it comes, and carries on 
 sees and uses only the browsers it started. HQ's own chat sees them all and can stop them, and Stop
 everything ends every one.
 
-`test_browser` uses HQ's own light engine for a run with a login, as `e2e` does, and a real browser that
-starts empty for a run without one. The tester can ask for either with `engine`. On Ekyuma the page's
-scripts run, there is no phone screen and nothing loads from addresses off the card, and the card names
-the engine. A yes for one engine does not cover the other. Neither is your
+`test_browser` picks the engine as `e2e` does: HQ's own light engine, unless the run is as a phone, asks
+for `services: true`, or is a journey or a poor-connection test with no login, which use a real browser
+that starts empty. The tester can ask for either with `engine`. On Ekyuma the page's scripts run, there
+is no phone screen and nothing loads from addresses off the card, and the card names the engine. A yes
+for one engine does not cover the other. Neither is your
 own Chrome, which stays closed to helpers unless you lend them a site (`helper_browser`), and closed to
 outside agents.
+
+## From ChatGPT or Claude
+
+An agent that already reaches HQ through a connection needs nothing new installed or reconnected, as long
+as the connection was allowed as **Everything** or **Working helper**. Read only, Tasks only and Notes and
+tasks do not have `test_browser`: disconnect such a connection and connect it again with Working helper.
+
+Ask it, for example: "Using HQ's `test_browser`, test https://staging.example.com: open each page, try the
+forms, and tell me what is broken. Use Ekyuma."
+
+| It does this without asking you | It waits for your yes |
+|---|---|
+| Sees the names of saved logins and lists its own runs | Starting a test: the card names the agent, the computer, every address and every login |
+| Inside a run you allowed: opens, reads, pictures, clicks, fills, changes the connection, finishes | The same test on new addresses, with another login, on the other engine or on another computer |
+|  | The same test again the next day |
+
+It never types a password itself, never reaches your own Chrome, and cannot record runs.
 
 ## Several agents on one run
 

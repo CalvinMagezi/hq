@@ -434,7 +434,7 @@ fn every_self_management_tool_in_chat_has_a_row() {
 }
 
 /// Tool names a row may name though no surface of this build lists them: the phone app answers the
-/// device actions, an in-process child agent has its own two, and the office and Google tools exist
+/// device actions, an in-process child agent has its own three, and the office and Google tools exist
 /// only in a build with their cargo feature.
 fn named_elsewhere(name: &str) -> Option<&'static str> {
     match name {
@@ -443,6 +443,7 @@ fn named_elsewhere(name: &str) -> Option<&'static str> {
         | "calendar_update_event"
         | "contacts_search" => Some("device action: the phone app answers it"),
         "document_outline" | "read_symbol" => Some("only an in-process child agent has it"),
+        "web_check" => Some("only a confined coder child has it"),
         n if n.starts_with("office_") && !cfg!(feature = "suite") => {
             Some("needs the suite feature")
         }

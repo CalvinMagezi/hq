@@ -1,8 +1,10 @@
 // One Search: matching tasks, helpers and chats in this browser, the recent list, and the failure line
-// (docs/plans/ux-run/web/wave-4/04-search.md). Chats are matched from the thread list saved in this
-// browser: HQ has no chat search route.
+// (docs/plans/ux-run/web/wave-4/04-search.md). Chat titles are matched from the thread list saved in
+// this browser; what was said is found by HQ (`/api/threads/search`).
 
 import { t } from '~/strings'
+import { relTime } from './time'
+import type { MessageHit } from './threadSearchApi'
 import type { ConnectionState } from './connection'
 import type { SearchHit } from './vaultApi'
 import type { TaskItem } from './tasksApi'
@@ -49,6 +51,12 @@ export function matchHelpers(sessions: HarnessSession[], q: string): HarnessSess
 
 export function matchChats(threads: Thread[], q: string): Thread[] {
   return threads.filter((x) => x.status === 'active' && matches(q, x.title, x.lastMessagePreview))
+}
+
+/** A found message as a search row: who said it and when, over the words around the match. */
+export function messageRow(hit: MessageHit): { title: string; sub: string } {
+  const who = hit.role === 'user' ? t('search_msg_you') : t('search_msg_hq')
+  return { title: `${who} · ${relTime(hit.createdAt)}`, sub: hit.snippet.map((p) => p.text).join('') }
 }
 
 export interface FoundPart {

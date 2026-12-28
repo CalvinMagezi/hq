@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.TrafficStats
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +14,7 @@ import android.telephony.TelephonyManager
 import example.hq.spike.measure.Counters
 import example.hq.spike.measure.DataPurpose
 import example.hq.spike.ui.shell.Undo
+import example.hq.spike.update.UpdateLogic
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -72,6 +74,8 @@ class AndroidDownloadEnv(private val context: Context) : DownloadEnv {
             b.header("Range", "bytes=$from-")
             if (ifRange != null) b.header("If-Range", ifRange)
         }
+        // Android counts tagged connections apart, so HQ can say how much of its data went on its own new versions.
+        if (url.startsWith(UpdateLogic.APK_URL_PREFIX)) TrafficStats.setThreadStatsTag(UPDATES_TAG) else TrafficStats.clearThreadStatsTag()
         val response = http.newCall(b.build()).execute()
         val start = Regex("bytes (\\d+)-").find(response.header("Content-Range").orEmpty())?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         return Opened(response.code, start, response.header("ETag"), if (response.isSuccessful) response.body.byteStream() else null) { response.close() }
@@ -104,6 +108,9 @@ class AndroidDownloadEnv(private val context: Context) : DownloadEnv {
     }
 
     companion object {
+        /** Marks the sockets of an update download, so Android's counts can be read for them alone. */
+        const val UPDATES_TAG = 0x48510001
+
         fun dir(context: Context): File = File(context.applicationContext.noBackupFilesDir, "downloads").apply { mkdirs() }
     }
 }

@@ -19,7 +19,7 @@
 //! - A lane belongs to whoever opened it (`holder`), as HQ proved who that is. Nobody else can use it
 //!   unless they invite them: then one at a time acts and the others watch (`share.rs`).
 //! - The owner's chat may have a lane of our engine recorded, and play it again with no network
-//!   (`tape.rs`).
+//!   (`tape.rs`). HQ can also open a **sealed** lane, played from pages it hands over itself.
 //!
 //! The model never reaches this module by itself: `e2e` and `test_browser` (hq-tools) have the owner's
 //! yes before `e2e.open`, and the gate lists these four methods.
@@ -718,7 +718,11 @@ impl Lanes {
         let starting = json!({ "id": id, "engine": engine, "target": target, "state": "starting", "steps_done": 0, "started_at": now() });
         let _place = self.reserve(&id, &holder, starting)?;
         let extra = self.tape_args(tape.as_ref(), &id)?;
-        let (mut worker, mut hello) = self.start_worker(engine, &extra)?;
+        let first = self.start_worker(engine, &extra);
+        if matches!(tape, Some(Tape::Sealed(_))) {
+            self.unseal(&id);
+        }
+        let (mut worker, mut hello) = first?;
         if hello["error"] == json!(setup::NO_DRIVER) {
             worker.kill();
             self.fetch_driver()?;

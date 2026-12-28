@@ -27,7 +27,6 @@ mod batch_approve;
 mod brief_asks;
 mod briefs_api;
 mod chat_folders_api;
-mod chat_reviewed_api;
 mod chat_scrub_api;
 mod chat_uploads;
 mod chatgpt_signin_api;
