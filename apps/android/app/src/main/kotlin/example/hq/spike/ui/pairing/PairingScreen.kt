@@ -418,7 +418,7 @@ private fun ConnectorRow(vm: PairingViewModel, bridge: BridgeState) {
         Spacer(Modifier.height(8.dp))
         PillButton(PairingWords.FINISH_OPEN, primary = false, tag = "connector-finish") { vm.go(PairingScreen.Finish) }
         Label(PairingWords.CONNECTOR_CONNECTED)
-        if (on.grants.isEmpty()) Body(PairingWords.CONNECTOR_NONE_CONNECTED)
+        if (on.grants.isEmpty()) Body(PairingWords.CONNECTOR_NONE_CONNECTED) else Body(PairingWords.CONNECTOR_CHANGE)
         on.grants.forEach { g ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(PairingWords.grantLine(g, now), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f).testTag("grant-line"))

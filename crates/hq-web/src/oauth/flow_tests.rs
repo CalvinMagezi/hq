@@ -122,6 +122,13 @@ fn app_and_db() -> (axum::Router, Arc<WsState>, tempfile::TempDir) {
 }
 
 fn app_and_db_consenting_at(consent: &str) -> (axum::Router, Arc<WsState>, tempfile::TempDir) {
+    app_with_web_token(consent, None)
+}
+
+fn app_with_web_token(
+    consent: &str,
+    web_token: Option<&str>,
+) -> (axum::Router, Arc<WsState>, tempfile::TempDir) {
     super::cimd::remember(super::cimd::ClientMetadata {
         client_id: CLIENT.into(),
         client_name: "Claude".into(),
@@ -158,6 +165,7 @@ fn app_and_db_consenting_at(consent: &str) -> (axum::Router, Arc<WsState>, tempf
     let mut state =
         WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry));
     state.connector = Some(settings(consent));
+    state.web_auth_token = web_token.map(str::to_string);
     let state = Arc::new(state);
     let app = routes(axum::Router::new(), &state)
         .route("/mcp", axum::routing::post(crate::mcp_http::mcp_handler))
@@ -1133,4 +1141,5 @@ mod batch;
 mod level_tests;
 mod own_requests;
 mod registry;
+mod rescope;
 mod tasks;

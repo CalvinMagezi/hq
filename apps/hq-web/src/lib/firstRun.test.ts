@@ -101,7 +101,7 @@ describe('/connect (check 3, 6)', () => {
     expect(html).toContain('aria-checked="true"')
     expect(html.match(/border-color:var\(--ink\)/g)?.length).toBe(1)
   })
-  test('no text outside Technical details says connector, and Claude on the web is named', () => {
+  test('no text outside Technical details says connector, and the closed page says where to go', () => {
     const all = [
       renderToStaticMarkup(createElement(ConsentForm, consent)),
       t('connect_closed_title'),
@@ -110,8 +110,8 @@ describe('/connect (check 3, 6)', () => {
       ...(['none', 'loading', 'expired', 'signed_out'] as const).map((k) => renderToStaticMarkup(createElement(ConnectNotice, { kind: k }))),
     ].join(' ')
     expect(all.toLowerCase()).not.toContain('connector')
-    expect(all).toContain('Claude on the web')
-    expect(t('connect_closed_line')).toContain('Claude on the web')
+    expect(all).not.toContain('Claude on the web')
+    expect(t('connect_closed_line')).toContain('Who can get in')
   })
 })
 

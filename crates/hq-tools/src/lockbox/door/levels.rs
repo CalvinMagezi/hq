@@ -271,6 +271,25 @@ pub fn connection_of(db: &Database, who: &Who) -> Result<Option<String>> {
         .find(|id| caller(db, Some(&actors::grant(id))).is_ok_and(|w| w == *who)))
 }
 
+/// The furthest level a connection of `scope` can have, and whether its first use of an item asks
+/// the owner. `None` for one that may only work on tasks: it sits on a machine that is not the
+/// owner's, and uses nothing from the Lockbox.
+fn ceiling(scope: GrantScope) -> Option<(Access, bool)> {
+    match scope {
+        GrantScope::Tasks => None,
+        GrantScope::ReadOnly => Some((Access::Read, false)),
+        GrantScope::Notes => Some((Access::Act, false)),
+        GrantScope::Agent | GrantScope::Full => Some((Access::Act, true)),
+    }
+}
+
+/// Brings what the owner once gave `who` down to what a connection of `scope` may have, before its
+/// access is narrowed: a level left above it would keep opening that item's tools. Lines that shut
+/// it out stay. Returns how many lines changed.
+pub fn lower_to(lockbox: &Lockbox, who: &Who, scope: GrantScope) -> hq_lockbox::Result<usize> {
+    lockbox.narrow_grants(who, ceiling(scope).map(|(max, _)| max))
+}
+
 /// Everybody the owner can set a level for: the apps connected to HQ now, the agents with a key, and all
 /// coding helpers together.
 pub fn callers(db: &Database) -> Result<Vec<Caller>> {
@@ -282,13 +301,7 @@ pub fn callers(db: &Database) -> Result<Vec<Caller>> {
     })?;
     let connections = grants.iter().filter_map(|g| {
         let scope = GrantScope::parse(&g.grant_scope)?;
-        // One that may only work on tasks sits on a machine that is not the owner's.
-        let (max, asks) = match scope {
-            GrantScope::Tasks => return None,
-            GrantScope::ReadOnly => (Access::Read, false),
-            GrantScope::Notes => (Access::Act, false),
-            GrantScope::Agent | GrantScope::Full => (Access::Act, true),
-        };
+        let (max, asks) = ceiling(scope)?;
         Some(Caller {
             who: caller(db, Some(&actors::grant(&g.id))).ok()?,
             name: shown(&g.label),

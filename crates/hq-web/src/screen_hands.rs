@@ -79,6 +79,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "oauth", "connector", "arm"]
             | ["api", "oauth", "clients"]
             | ["api", "oauth", "requests", _, "approve"]
+            | ["api", "oauth", "grants", _, "scope"]
             | ["api", "auth", "device-code"]
             | ["api", "auth", "devices", _, "keep"]
             | ["api", "chat-apps", _]
