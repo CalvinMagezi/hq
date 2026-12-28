@@ -3,6 +3,7 @@
 pub mod actors;
 pub mod adoption;
 pub mod app_lock;
+pub mod app_tests;
 pub mod approval_decisions;
 pub mod approval_followup;
 pub mod approval_requests;

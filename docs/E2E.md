@@ -2,7 +2,7 @@
 audience: build
 order: 33
 summary: "Browser tests from chat: HQ, a helper or an outside agent tests one of your own web apps, signed in, and never sees a password."
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # Browser tests (`e2e` and `test_browser`)
@@ -85,6 +85,31 @@ it find its own way, then HQ says where the app got in the way. Ask in the main 
 Telling "nothing changed" needs the computer's host program to be as new as this feature. An older
 one still walks, and leaves that one signal out. A canvas, a picture or a colour that changes without
 any change to names or states reads as nothing: check the `screenshot` before filing it.
+
+## Testing a whole app with several agents
+
+Ask in the main chat, for example "test this app thoroughly at http://localhost:3000". HQ makes one
+shared test (`app_test`): the app split into areas, and one list of what was found. It starts no
+tester and opens no browser by itself. HQ's chat starts coding helpers the usual way, and HQ gives
+you one sentence to paste into ChatGPT, Claude or any other agent connected to your HQ.
+
+Each tester calls `next` and does what it is told:
+
+- **Explore** one area with `test_browser` (HQ's own chat uses `e2e`), including what a careless or
+  unlucky person does, and file each fault with its steps.
+- **Repeat** a fault another tester filed, in a new browser. A lone tester repeats its own.
+- **Wait or stop** when nothing is left for it, since others may still file faults to try.
+
+HQ folds the same fault filed twice into one, and asks a tester before filing one that looks like
+another. When every area is over and every fault has had a second try, or nobody has called for two
+hours, HQ saves the report under `Notebooks/Projects/App tests/` and raises one item on your own
+devices. It separates faults a second tester repeated from those seen once. "Repeated" is a tester's
+word: HQ does not check the fault itself, and two agents on the same connection count as one tester.
+The report is text agents wrote from what pages showed, so HQ treats it as untrusted.
+
+Each tester's browser still asks you as it always does (the table under "Who can run one"): testers
+of one kind on one computer share a yes, and ChatGPT asks separately from your helpers. To end a
+test early, say "stop the app test".
 
 ## A phone screen, and pictures
 
