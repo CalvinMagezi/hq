@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod by_action;
+
 /// One line of "What I did".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepWords {
@@ -110,15 +112,10 @@ fn plain(tool: &str) -> Option<&'static str> {
         "tool_output_read" => "earlier_result",
         "spawn_subagents" | "agent_delegate" => "helper_asked",
         "harness_session_spawn" => "helper_started",
-        "list_agents" => "helper_checked",
-        "host_fix" => "computer_fixed",
-        "host_clean" => "computer_cleaned",
-        "bash" | "run_command" | "host_terminal" => "command_ran",
+        "bash" | "run_command" => "command_ran",
         "read_file" | "list_dir" | "find_files" | "grep" | "document_symbols"
         | "workspace_symbols" | "goto_definition" | "find_references" | "hover" => "files_looked",
-        "write_file" | "edit_file" | "file_edit_batch" | "rollback_file" | "host_file" => {
-            "files_changed"
-        }
+        "write_file" | "edit_file" | "file_edit_batch" | "rollback_file" => "files_changed",
         "git_status" | "git_diff" | "git_log" | "github_read" | "github_clone" => "code_looked",
         "git_commit" | "git_pr" | "github_write" => "code_saved",
         "google_workspace" => "google_used",
@@ -143,7 +140,7 @@ const PREFIXES: [(&str, &str); 11] = [
     ("initiative_", "tasks_worked"),
     ("space_", "tasks_worked"),
     ("harness_session_", "helper_checked"),
-    ("host_", "helper_checked"),
+    ("host_", "computer_worked"),
     ("subagent_run_", "helper_checked"),
     ("git_", "code_worked"),
     ("github_", "code_worked"),
@@ -301,6 +298,9 @@ pub fn words(tool_name: &str, arguments: &Value) -> StepWords {
     if matches!(name, "spawn_subagents" | "agent_delegate")
         && let Some(line) = helper_line(name, args)
     {
+        return line;
+    }
+    if let Some(line) = by_action::words(name, args) {
         return line;
     }
     if let Some((with, without, slot)) = named(name) {

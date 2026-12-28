@@ -133,6 +133,7 @@ object PhoneWords {
     @androidx.annotation.StringRes
     fun channelLineRes(c: ChannelFacts, appOff: Boolean = false): Int = if (appOff || c.importance <= 0) R.string.channel_off_line else when (c.id) {
         AlertPoster.NEEDS -> R.string.channel_needs_line
+        AlertPoster.REPLIES -> R.string.channel_replies_line
         AlertPoster.UPDATES -> R.string.channel_updates_line
         AlertPoster.APP_UPDATES -> R.string.channel_app_updates_line
         AlertPoster.APP_BACK -> R.string.channel_app_back_line
@@ -143,6 +144,7 @@ object PhoneWords {
     @androidx.annotation.StringRes
     fun channelNameRes(id: String): Int = when (id) {
         AlertPoster.NEEDS -> R.string.channel_needs_name
+        AlertPoster.REPLIES -> R.string.channel_replies_name
         AlertPoster.UPDATES -> R.string.channel_updates_name
         AlertPoster.APP_UPDATES -> R.string.channel_app_updates_name
         AlertPoster.APP_BACK -> R.string.channel_app_back_name
