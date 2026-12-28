@@ -44,6 +44,21 @@ const DIALOG_LOOKS: u32 = 2;
 /// The coding tools a task can be handed to. Each takes an opening prompt and stays open after it.
 pub(super) const TOOLS: [&str; 4] = ["claude", "codex", "agy", "copilot"];
 
+/// The coding tool in a pane: `None` for a shell, empty when one runs and it has no name here. The
+/// app's own list of panes (`seen`) says it best, but leaves some panes out; for those a pane whose
+/// screen is being read for a state has a tool in it.
+pub(super) fn running(
+    seen: Option<(Option<String>, String)>,
+    kind: &str,
+    status: AgentStatus,
+) -> Option<String> {
+    match seen {
+        Some((agent, _)) => agent,
+        None if !kind.is_empty() => Some(kind.to_string()),
+        None => (status != AgentStatus::Unknown).then(String::new),
+    }
+}
+
 /// Whether what the desktop app calls `running` is `tool`: it may use a tool's longer name.
 fn same_tool(running: &str, tool: &str) -> bool {
     let running = match running {
@@ -259,13 +274,6 @@ impl Call<'_> {
         }
     }
 
-    /// Which coding tool runs in the pane now, as the desktop app sees it; `None` for a shell.
-    fn running_in(&self, computer: &str, pane: &str) -> Option<String> {
-        self.seen_by_the_app(computer)
-            .remove(pane)
-            .and_then(|(agent, _)| agent)
-    }
-
     /// Writes the task to the computer and starts the tool on it in `pane`, or hands it to the same
     /// tool already running there.
     fn hand_over(
@@ -337,8 +345,15 @@ impl Call<'_> {
             if info.status == AgentStatus::Blocked {
                 bail!("that terminal waits at a dialog. Answer it with action keys first.");
             }
-            let running = self.running_in(&computer, &pane);
-            if let Some(other) = running.as_deref().filter(|r| !same_tool(r, &asked.tool)) {
+            let running = running(
+                self.seen_by_the_app(&computer).remove(&pane),
+                &info.kind,
+                info.status,
+            );
+            if let Some(other) = running
+                .as_deref()
+                .filter(|r| !r.is_empty() && !same_tool(r, &asked.tool))
+            {
                 bail!(
                     "{other} runs in that terminal. Hand {other} the task, leave it with its own quit command first, or leave `pane` out to open another terminal."
                 );
@@ -478,6 +493,19 @@ impl Call<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_the_app_leaves_out_still_shows_a_tool_at_work() {
+        let shell = Some((None, "unknown".to_string()));
+        assert_eq!(running(shell, "", AgentStatus::Done), None);
+        let named = Some((Some("codex".to_string()), "working".to_string()));
+        assert_eq!(
+            running(named, "", AgentStatus::Unknown).as_deref(),
+            Some("codex")
+        );
+        assert_eq!(running(None, "", AgentStatus::Unknown), None);
+        assert_eq!(running(None, "", AgentStatus::Done).as_deref(), Some(""));
+    }
 
     #[test]
     fn a_prompt_cannot_end_its_own_quoting() {
