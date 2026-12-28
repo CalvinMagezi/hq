@@ -9,15 +9,15 @@
 
 use std::fmt::Write as _;
 
-use hq_suite_slides::{Card, Deck, Item, Layout, Picture, Run};
+use hq_suite_slides::brand::{Rect, is_dark};
+use hq_suite_slides::{Card, CardFrame, Deck, Item, Layout, Opening, Picture, Run};
 
-const DEFAULT_ACCENT: &str = "1F4E79";
 const RULE: &str = "D5DAE0";
 const MUTED: &str = "7F7F7F";
 const INK: &str = "1A1A1A";
 /// Type sizes tried for a card, as a share of the normal size. The first that fits one page wins.
 /// Says how many pages a Typst source and its files lay out to.
-pub type PageCounter = dyn Fn(&str, &[(String, Vec<u8>)]) -> Option<usize>;
+pub type PageCounter<'a> = dyn Fn(&str, &[(String, Vec<u8>)]) -> Option<usize> + 'a;
 /// Slide pictures, how many slides there are, and the layout's warnings.
 pub type SlidePngs = (Vec<Vec<u8>>, usize, Vec<String>);
 
@@ -34,6 +34,13 @@ pub struct SlidePages {
 }
 
 impl SlidePages {
+    /// [`SlidePages::warnings`], and what is missing from the deck's brand kit.
+    fn warnings_with(&self, deck: &Deck) -> Vec<String> {
+        let mut out = self.warnings();
+        out.extend(deck.brand.iter().flat_map(|b| b.gaps(true)));
+        out
+    }
+
     /// Sentences for `office_export` and `office_preview`.
     pub fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -120,6 +127,7 @@ fn weight(items: &[Item]) -> usize {
 
 struct Build<'a> {
     accent: String,
+    brand: Option<std::sync::Arc<hq_export::BrandLook>>,
     band: String,
     assets: Vec<(String, Vec<u8>)>,
     load: &'a dyn Fn(&str) -> Option<Picture>,
@@ -204,7 +212,7 @@ impl Build<'_> {
                     }
                 },
                 Item::Chart(chart) => {
-                    if let Some(svg) = chart.svg_in(&self.accent) {
+                    if let Some(svg) = chart.svg_for(&self.accent, self.brand.as_deref()) {
                         let name = self.asset("svg", svg.into_bytes());
                         let _ = writeln!(
                             out,
@@ -235,6 +243,7 @@ impl Build<'_> {
             .clone()
             .or_else(|| deck.look.background.clone());
         let ink = card.look.color.clone().or_else(|| deck.look.color.clone());
+        let dark = is_dark(bg.as_deref());
         let mut body = String::new();
         if matches!(card.layout, Layout::TwoColumn) && card.columns.len() == 2 {
             let (a, b) = (
@@ -259,14 +268,110 @@ impl Build<'_> {
             body = format!("#align(horizon)[{body}]\n");
         }
         let fill = bg.map_or(String::new(), |c| format!("fill: rgb(\"#{c}\"), "));
-        let color = ink.unwrap_or_else(|| INK.into());
+        let color = ink.clone().unwrap_or_else(|| INK.into());
+        let title = text(&card.title);
+        let (top, behind, title) = match &deck.brand {
+            None => (
+                96.0,
+                format!(
+                    "place(top + left, rect(width: 100%, height: 10pt, fill: rgb(\"#{accent}\")))"
+                ),
+                format!(
+                    "#card-title(rgb(\"#{}\"))[{title}]",
+                    ink.as_deref().unwrap_or(&accent)
+                ),
+            ),
+            Some(brand) => {
+                let logo = if dark { &brand.logo_dark } else { &brand.logo };
+                let frame = CardFrame::of(brand, logo.as_ref());
+                let mut behind = String::from("{\n");
+                if let (Some(at), Some(logo)) = (frame.logo, logo) {
+                    behind.push_str(&self.logo(logo, at));
+                }
+                if let (Some(at), Some(rule)) = (frame.rule, &brand.title_rule) {
+                    behind.push_str(&bar(at, rule));
+                }
+                behind.push('}');
+                let (x, y, w, h) = points(frame.title);
+                // Over the body, whose top left corner is at 64, 130.
+                let title = format!(
+                    "#brand-title(rgb(\"#{}\"), {:.1}pt, {:.1}pt, {:.1}pt, {:.1}pt, {}, {})[{title}]",
+                    ink.as_deref().unwrap_or(brand.title_color()),
+                    x + INSET - 64.0,
+                    y - BRAND_TOP,
+                    w - 2.0 * INSET,
+                    h,
+                    if brand.centered { "center" } else { "left" },
+                    if frame.title_at_foot {
+                        "bottom"
+                    } else {
+                        "horizon"
+                    },
+                );
+                (BRAND_TOP, behind, title)
+            }
+        };
         format!(
-            "#page({fill}margin: (left: 64pt, right: 64pt, top: 96pt, bottom: 52pt), background: place(top + left, rect(width: 100%, height: 10pt, fill: rgb(\"#{accent}\"))), footer: context {{ set text(size: 11pt, fill: rgb(\"#{MUTED}\")); align(right, counter(page).display()) }})[\n#set text(size: {size}pt, fill: rgb(\"#{color}\"))\n#card-title(rgb(\"#{accent}\"))[{}]\n{body}]\n",
-            text(&card.title)
+            "#page({fill}margin: (left: 64pt, right: 64pt, top: {top}pt, bottom: 52pt), background: {behind}, footer: context {{ set text(size: 11pt, fill: rgb(\"#{MUTED}\")); align(right, counter(page).display()) }})[\n#set text(size: {size}pt, fill: rgb(\"#{color}\"))\n{title}\n{body}]\n",
+        )
+    }
+
+    /// A logo put at its place on the page.
+    fn logo(&mut self, logo: &hq_export::Logo, at: Rect) -> String {
+        let kept = self.assets.iter().find(|(_, bytes)| *bytes == logo.png);
+        let name = match kept.map(|(name, _)| name.clone()) {
+            Some(name) => name,
+            None => self.asset("png", logo.png.clone()),
+        };
+        let (x, y, w, _) = points(at);
+        format!(
+            "place(top + left, dx: {x:.1}pt, dy: {y:.1}pt, image(\"{name}\", width: {w:.1}pt))\n"
+        )
+    }
+
+    /// The opening slide of a brand's deck, placed as the PowerPoint file places it.
+    fn brand_opening(&mut self, deck: &Deck, brand: &hq_export::BrandLook) -> String {
+        let accent = self.accent.clone();
+        let opening = Opening::of(brand, &accent);
+        let mut behind = String::from("{\n");
+        if let Some((logo, at)) = opening.logo {
+            behind.push_str(&self.logo(logo, at));
+        }
+        if let Some((at, color)) = opening.rule {
+            behind.push_str(&bar(at, color));
+        }
+        if let Some(at) = opening.foot {
+            behind.push_str(&bar(at, &accent));
+        }
+        behind.push('}');
+        let side = if brand.centered { "center" } else { "left" };
+        let fill = opening
+            .background
+            .map_or(String::new(), |c| format!("fill: rgb(\"#{c}\"), "));
+        let ink = if opening.background.is_some() {
+            "FFFFFF"
+        } else {
+            INK
+        };
+        let mut sub = String::new();
+        for line in &deck.subtitle {
+            let _ = writeln!(sub, "#block(below: 8pt)[{}]", runs(line));
+        }
+        format!(
+            "#page({fill}margin: (left: 55pt, right: 55pt, top: 0pt, bottom: 0pt), background: {behind})[\n#set text(fill: rgb(\"#{ink}\"))\n#place(top + left, dy: 130pt, block(width: 100%, height: 143pt)[#align({side} + bottom)[#opening-title(rgb(\"#{}\"))[{}]]])\n#place(top + left, dy: 306pt, block(width: 100%)[#set align({side})\n#text(size: 24pt)[{sub}]])]\n",
+            opening.title_color,
+            text(&deck.title)
         )
     }
 
     fn title_slide(&mut self, deck: &Deck) -> String {
+        if let Some(brand) = deck
+            .brand
+            .clone()
+            .filter(|_| deck.look.background.is_none() && deck.look.color.is_none())
+        {
+            return self.brand_opening(deck, &brand);
+        }
         let accent = self.accent.clone();
         let bg = deck
             .look
@@ -283,6 +388,23 @@ impl Build<'_> {
             text(&deck.title)
         )
     }
+}
+
+/// A brand's card: where the body starts, and the side inset of a title's box.
+const BRAND_TOP: f64 = 130.0;
+const INSET: f64 = 7.2;
+
+/// EMU as points.
+fn points((x, y, w, h): Rect) -> (f64, f64, f64, f64) {
+    let pt = |v: i64| v as f64 / 12_700.0;
+    (pt(x), pt(y), pt(w), pt(h))
+}
+
+fn bar(at: Rect, color: &str) -> String {
+    let (x, y, w, h) = points(at);
+    format!(
+        "place(top + left, dx: {x:.1}pt, dy: {y:.1}pt, rect(width: {w:.1}pt, height: {h:.1}pt, fill: rgb(\"#{color}\")))\n"
+    )
 }
 
 /// What a digit takes of the type size in the widest of the fonts a slide may get.
@@ -311,7 +433,7 @@ fn table(rows: &[Vec<String>], size: f64, accent: &str, band: &str) -> String {
         .map(|n| format!("{:.0}fr", *n as f64 * EM * font + 20.0))
         .collect();
     let mut out = format!(
-        "#block(below: {}pt)[#set text(size: {}pt)\n#table(columns: ({}), inset: (x: 10pt, y: 9pt), stroke: 0.5pt + rgb(\"#{RULE}\"), fill: (_, y) => if y == 0 {{ rgb(\"#{accent}\") }} else if calc.odd(y) {{ rgb(\"#{band}\") }} else {{ none }},\n",
+        "#block(below: {}pt)[#set text(size: {}pt)\n#table(columns: ({}), inset: (x: 10pt, y: 9pt), stroke: 0.5pt + rgb(\"#{RULE}\"), fill: (_, y) => if y == 0 {{ rgb(\"#{accent}\") }} else if calc.even(y) {{ rgb(\"#{band}\") }} else {{ none }},\n",
         size * 0.5,
         font,
         widths.join(", ")
@@ -353,27 +475,28 @@ fn table(rows: &[Vec<String>], size: f64, accent: &str, band: &str) -> String {
 }
 
 /// The title sits in the 64 pt above a card's content: one line at 34 pt, or two or three smaller.
-const PRELUDE: &str = "#let card-title(color, body) = context {\n  let at(size) = block(width: 832pt, text(size: size, weight: \"bold\", fill: color, body))\n  let size = (34pt, 28pt, 24pt, 22pt, 20pt, 17pt).find(s => measure(at(s)).height <= 48pt)\n  place(top + left, dy: -64pt, at(if size == none { 14pt } else { size }))\n}\n#set text(font: (\"Noto Sans\", \"DejaVu Sans\", \"Roboto\", \"Libertinus Serif\"), size: 24pt)\n#set page(width: 960pt, height: 540pt)\n#set par(leading: 0.6em)\n";
+const PRELUDE: &str = "#let card-title(color, body) = context {\n  let at(size) = block(width: 832pt, text(size: size, weight: \"bold\", fill: color, body))\n  let size = (34pt, 28pt, 24pt, 22pt, 20pt, 17pt).find(s => measure(at(s)).height <= 48pt)\n  place(top + left, dy: -64pt, at(if size == none { 14pt } else { size }))\n}\n#set text(font: (\"Noto Sans\", \"DejaVu Sans\", \"Roboto\", \"Libertinus Serif\"), size: 24pt)\n#let brand-title(color, dx, dy, w, h, side, foot, body) = context {\n  let at(size) = block(width: w, {\n    set par(leading: 0.25em)\n    text(size: size, weight: \"bold\", fill: color, bottom-edge: \"descender\", body)\n  })\n  let one = (32pt, 28pt).find(s => measure(at(s)).height <= s * 1.8)\n  let size = if one != none { one } else { (32pt, 28pt, 24pt, 21pt, 18pt).find(s => measure(at(s)).height <= h) }\n  place(top + left, dx: dx, dy: dy, block(width: w, height: h, align(side + foot, at(if size == none { 15pt } else { size }))))\n}\n#let opening-title(color, body) = context {\n  let at(size) = block(width: 850pt, {\n    set par(leading: 0.25em)\n    text(size: size, weight: \"bold\", fill: color, bottom-edge: \"descender\", body)\n  })\n  let size = (48pt, 42pt, 36pt, 30pt).find(s => measure(at(s)).height <= 143pt)\n  at(if size == none { 24pt } else { size })\n}\n#set page(width: 960pt, height: 540pt)\n#set par(leading: 0.6em)\n";
 
 /// Lays the deck out. `fits` says how many pages a Typst source makes (the caller supplies
 /// `hq_export::render::source_page_count`), which is how a card that overflows is found.
 pub fn layout(
     deck: &Deck,
     load: &dyn Fn(&str) -> Option<Picture>,
-    pages_of: &PageCounter,
+    pages_of: &PageCounter<'_>,
 ) -> SlidePages {
-    let accent = deck
-        .accent
-        .as_deref()
-        .and_then(hq_export::hex6)
-        .unwrap_or_else(|| DEFAULT_ACCENT.to_string());
     let mut b = Build {
-        band: hq_export::tint(&accent, 0.92),
-        accent,
+        band: deck.band_color(),
+        accent: deck.accent_color(),
+        brand: deck.brand.clone(),
         assets: Vec::new(),
         load,
         files: 0,
     };
+    let mut prelude = PRELUDE.to_string();
+    if let Some(font) = deck.brand.as_ref().and_then(|b| b.font.as_deref()) {
+        // The name holds letters, digits, spaces and hyphens only.
+        prelude = prelude.replacen("font: (", &format!("font: (\"{font}\", "), 1);
+    }
     let mut parts: Vec<String> = Vec::with_capacity(deck.cards.len());
     let (mut shrunk, mut overflowing) = (Vec::new(), Vec::new());
     // First pass at full size, measured as a whole: a deck that fits needs no more compiles.
@@ -381,12 +504,12 @@ pub fn layout(
         parts.push(b.slide(deck, card, SCALES[0]));
     }
     let title = b.title_slide(deck);
-    let assemble = |title: &str, parts: &[String]| format!("{PRELUDE}{title}{}", parts.concat());
+    let assemble = |title: &str, parts: &[String]| format!("{prelude}{title}{}", parts.concat());
     let whole = assemble(&title, &parts);
     if pages_of(&whole, &b.assets).is_some_and(|n| n > deck.cards.len() + 1) {
         for (i, card) in deck.cards.iter().enumerate() {
             let alone =
-                |part: &str, b: &Build<'_>| pages_of(&format!("{PRELUDE}{part}"), &b.assets);
+                |part: &str, b: &Build<'_>| pages_of(&format!("{prelude}{part}"), &b.assets);
             if alone(&parts[i], &b) == Some(1) || alone(&parts[i], &b).is_none() {
                 continue;
             }
@@ -415,16 +538,24 @@ pub fn layout(
     }
 }
 
+fn font_dirs(deck: &Deck) -> Vec<std::path::PathBuf> {
+    deck.brand
+        .as_ref()
+        .map(|b| b.font_dirs())
+        .unwrap_or_default()
+}
+
 /// The deck as a landscape PDF, one page per slide, and the warnings the layout found.
 pub fn pdf(
     deck: &Deck,
     load: &dyn Fn(&str) -> Option<Picture>,
 ) -> Result<(Vec<u8>, Vec<String>), hq_export::ExportError> {
+    let fonts = font_dirs(deck);
     let pages = layout(deck, load, &|s, a| {
-        hq_export::render::source_page_count(s, a).ok()
+        hq_export::render::source_page_count(s, a, &fonts).ok()
     });
-    let bytes = hq_export::render::source_pdf(&pages.source, &pages.assets)?;
-    Ok((bytes, pages.warnings()))
+    let bytes = hq_export::render::source_pdf(&pages.source, &pages.assets, &fonts)?;
+    Ok((bytes, pages.warnings_with(deck)))
 }
 
 /// The deck's slides as PNGs (at most `max_pages`), the slide count and the layout's warnings.
@@ -433,12 +564,13 @@ pub fn pngs(
     load: &dyn Fn(&str) -> Option<Picture>,
     max_pages: usize,
 ) -> Result<SlidePngs, hq_export::ExportError> {
+    let fonts = font_dirs(deck);
     let pages = layout(deck, load, &|s, a| {
-        hq_export::render::source_page_count(s, a).ok()
+        hq_export::render::source_page_count(s, a, &fonts).ok()
     });
     let (images, total) =
-        hq_export::render::source_pngs(&pages.source, &pages.assets, 1.2, max_pages)?;
-    Ok((images, total, pages.warnings()))
+        hq_export::render::source_pngs(&pages.source, &pages.assets, &fonts, 1.2, max_pages)?;
+    Ok((images, total, pages.warnings_with(deck)))
 }
 
 #[cfg(test)]
@@ -460,10 +592,10 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF"));
         assert!(warnings.is_empty(), "{warnings:?}");
         let pages = layout(&d, &no_pictures, &|s, a| {
-            hq_export::render::source_page_count(s, a).ok()
+            hq_export::render::source_page_count(s, a, &[]).ok()
         });
         assert_eq!(
-            hq_export::render::source_page_count(&pages.source, &pages.assets).unwrap(),
+            hq_export::render::source_page_count(&pages.source, &pages.assets, &[]).unwrap(),
             3
         );
     }
@@ -484,7 +616,7 @@ mod tests {
             "## Tight\n\n{bullets}\n## Hopeless\n\n{lots}\n## Fine\n\n- ok\n"
         ));
         let pages = layout(&d, &no_pictures, &|s, a| {
-            hq_export::render::source_page_count(s, a).ok()
+            hq_export::render::source_page_count(s, a, &[]).ok()
         });
         assert!(pages.shrunk.contains(&2), "{pages:?}");
         assert_eq!(pages.overflowing, vec![3]);
@@ -527,7 +659,7 @@ mod tests {
         // As many words as a title could hold still lay out on the one page.
         let d = deck(&format!("## {}\n\n- one\n", "word ".repeat(60)));
         let pages = layout(&d, &no_pictures, &|s, a| {
-            hq_export::render::source_page_count(s, a).ok()
+            hq_export::render::source_page_count(s, a, &[]).ok()
         });
         assert!(
             pages.shrunk.is_empty() && pages.overflowing.is_empty(),

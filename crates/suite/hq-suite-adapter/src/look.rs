@@ -88,6 +88,11 @@ pub fn render(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Looked> 
             (images, pages, Vec::new())
         }
     };
+    if kind != "slides"
+        && let Some(brand) = hq_export::BrandLook::of_note(vault, &text)?
+    {
+        warnings.extend(brand.gaps(true));
+    }
     if pages > images.len() {
         warnings.push(format!(
             "Only the first {} of {pages} pages are shown.",

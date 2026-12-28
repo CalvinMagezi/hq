@@ -23,6 +23,11 @@ pub fn to_html(doc: &Document, theme: &Theme, asset_root: Option<&std::path::Pat
     } else {
         format!("<footer>{}</footer>\n", escape(&theme.footer))
     };
+    let (brand_css, logo) = theme
+        .brand
+        .as_ref()
+        .map(|b| brand_parts(b))
+        .unwrap_or_default();
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -52,16 +57,44 @@ hr {{ border: 0; border-top: 1px solid #cfd3d7; margin: 1.5em 0; }}
 .callout > :last-child {{ margin-bottom: 0; }}
 footer {{ margin-top: 3rem; color: #777; font-size: .85em; }}
 @media print {{ body {{ margin: 0; max-width: none; }} }}
-</style>
+{brand_css}</style>
 </head>
 <body>
-<h1 class="title">{title}</h1>
+{logo}<h1 class="title">{title}</h1>
 {body}{footer}</body>
 </html>
 "#,
         title = escape(&doc.title),
         accent = theme.accent,
     )
+}
+
+/// The style rules and the logo a brand adds, both empty for a plain page.
+fn brand_parts(brand: &crate::brand_look::BrandLook) -> (String, String) {
+    let (side, line) = match (&brand.title_rule, brand.centered) {
+        (None, _) => ("", String::new()),
+        (Some(c), centered) => (
+            if centered { "auto" } else { "0" },
+            format!(
+                "h1.title::after {{ content: \"\"; display: block; width: 9rem; height: 2px; background: #{c}; margin: .5rem SIDE 0; }}\n"
+            ),
+        ),
+    };
+    let css = format!(
+        "h1.title {{ color: #{main}; border: 0; text-align: {align}; }}\n{line}th {{ background: var(--accent); color: #fff; }}\nth a {{ color: #fff; }}\nth, td {{ border-width: 1px 0; }}\ntbody tr:nth-child(even) {{ background: #{band}; }}\nimg.logo {{ max-width: 9rem; max-height: 3.4rem; }}\n",
+        main = brand.title_color(),
+        band = brand.band,
+        align = if brand.centered { "center" } else { "left" },
+        line = line.replace("SIDE", side),
+    );
+    let logo = brand.logo.as_ref().map_or_else(String::new, |l| {
+        format!(
+            "<img class=\"logo\" alt=\"{} logo\" src=\"data:image/png;base64,{}\">\n",
+            escape(&brand.name),
+            STANDARD.encode(&l.png)
+        )
+    });
+    (css, logo)
 }
 
 struct Writer {

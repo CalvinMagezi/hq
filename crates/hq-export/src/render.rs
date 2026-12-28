@@ -85,12 +85,38 @@ fn font_options(search: FontSearch, dirs: Vec<PathBuf>) -> TypstKitFontOptions {
     options
 }
 
+/// Brand fonts carried in the binary on every platform. See `fonts/poppins/README.md`.
+const BRAND_FONTS: [&[u8]; 4] = [
+    include_bytes!("../fonts/poppins/Poppins-Regular.ttf"),
+    include_bytes!("../fonts/poppins/Poppins-Italic.ttf"),
+    include_bytes!("../fonts/poppins/Poppins-Bold.ttf"),
+    include_bytes!("../fonts/poppins/Poppins-BoldItalic.ttf"),
+];
+
+/// Whether a PDF made here can use the font family `name`: it is built in, installed, or in
+/// `dirs`. Without it the text is drawn in the next font of the list, so a caller should say so.
+pub fn has_font(name: &str, dirs: &[PathBuf]) -> bool {
+    let source = format!("#set text(font: {})\nx", typst_markup::literal(name.trim()));
+    let engine = TypstEngine::builder()
+        .main_file(source.as_str())
+        .fonts(BRAND_FONTS)
+        .search_fonts_with(font_options(PLATFORM_FONTS, font_dirs(dirs)))
+        .build();
+    !engine
+        .compile::<PagedDocument>()
+        .warnings
+        .iter()
+        .any(|w| w.message.contains("unknown font family"))
+}
+
 fn compile(
     doc: &Document,
     opts: &RenderOptions,
     mode: PageMode,
 ) -> Result<PagedDocument, ExportError> {
-    let fonts = || font_options(PLATFORM_FONTS, font_dirs(&opts.font_dirs));
+    let mut dirs = opts.font_dirs.clone();
+    dirs.extend(opts.theme.brand.iter().flat_map(|b| b.font_dirs()));
+    let fonts = || font_options(PLATFORM_FONTS, font_dirs(&dirs));
     match compile_once(doc, opts, mode, opts.asset_root.as_deref(), fonts()) {
         Err(ExportError::Layout(msg)) if opts.asset_root.is_some() && msg.contains("image") => {
             // An attachment the engine cannot decode (corrupt, truncated, or a
@@ -118,6 +144,7 @@ fn compile_once(
         .collect();
     let engine = TypstEngine::builder()
         .main_file(markup.source.as_str())
+        .fonts(BRAND_FONTS)
         .search_fonts_with(fonts)
         .with_static_file_resolver(assets)
         .build();
@@ -173,10 +200,12 @@ pub fn png(doc: &Document, opts: &RenderOptions) -> Result<Vec<u8>, ExportError>
 }
 
 /// Typst source the caller wrote itself (a deck laid out as pages, say), compiled with the same
-/// fonts as a note. `assets` are the files the source names, such as `chart0.svg`.
+/// fonts as a note. `assets` are the files the source names, such as `chart0.svg`; `extra_fonts`
+/// are more folders to look for fonts in.
 fn compile_source(
     source: &str,
     assets: &[(String, Vec<u8>)],
+    extra_fonts: &[PathBuf],
 ) -> Result<PagedDocument, ExportError> {
     let files: Vec<(&str, &[u8])> = assets
         .iter()
@@ -184,7 +213,8 @@ fn compile_source(
         .collect();
     let engine = TypstEngine::builder()
         .main_file(source)
-        .search_fonts_with(font_options(PLATFORM_FONTS, font_dirs(&[])))
+        .fonts(BRAND_FONTS)
+        .search_fonts_with(font_options(PLATFORM_FONTS, font_dirs(extra_fonts)))
         .with_static_file_resolver(files)
         .build();
     engine
@@ -194,13 +224,21 @@ fn compile_source(
 }
 
 /// How many pages Typst source lays out to.
-pub fn source_page_count(source: &str, assets: &[(String, Vec<u8>)]) -> Result<usize, ExportError> {
-    Ok(compile_source(source, assets)?.pages().len())
+pub fn source_page_count(
+    source: &str,
+    assets: &[(String, Vec<u8>)],
+    extra_fonts: &[PathBuf],
+) -> Result<usize, ExportError> {
+    Ok(compile_source(source, assets, extra_fonts)?.pages().len())
 }
 
 /// Typst source as a PDF, one PDF page per laid-out page.
-pub fn source_pdf(source: &str, assets: &[(String, Vec<u8>)]) -> Result<Vec<u8>, ExportError> {
-    let compiled = compile_source(source, assets)?;
+pub fn source_pdf(
+    source: &str,
+    assets: &[(String, Vec<u8>)],
+    extra_fonts: &[PathBuf],
+) -> Result<Vec<u8>, ExportError> {
+    let compiled = compile_source(source, assets, extra_fonts)?;
     typst_pdf::pdf(&compiled, &Default::default()).map_err(|e| {
         let msgs: Vec<String> = e.iter().map(|d| d.message.to_string()).collect();
         ExportError::Render(msgs.join("; "))
@@ -211,10 +249,11 @@ pub fn source_pdf(source: &str, assets: &[(String, Vec<u8>)]) -> Result<Vec<u8>,
 pub fn source_pngs(
     source: &str,
     assets: &[(String, Vec<u8>)],
+    extra_fonts: &[PathBuf],
     pixels_per_pt: f64,
     max_pages: usize,
 ) -> Result<(Vec<Vec<u8>>, usize), ExportError> {
-    let compiled = compile_source(source, assets)?;
+    let compiled = compile_source(source, assets, extra_fonts)?;
     let total = compiled.pages().len();
     let pngs = compiled
         .pages()
@@ -247,18 +286,30 @@ pub fn pages_png(
 /// A drawable chart as a PNG, for writers that carry pictures but no drawing (Word, PowerPoint).
 /// `None` for a chart this crate cannot draw, or when the engine fails: the caller then writes the
 /// chart's table, so nothing is dropped. The picture is 960 pixels wide (twice a 480 pt page).
-pub fn chart_png(chart: &crate::chart::Chart, accent: &str) -> Option<Vec<u8>> {
-    let svg = chart.svg_in(accent)?;
+pub fn chart_png(
+    chart: &crate::chart::Chart,
+    accent: &str,
+    brand: Option<&crate::BrandLook>,
+) -> Option<Vec<u8>> {
+    let svg = chart.svg_for(accent, brand)?;
+    let fonts = brand.map(crate::BrandLook::font_dirs).unwrap_or_default();
     let source = "#set page(width: auto, height: auto, margin: 0pt, fill: white)\n#image(\"chart.svg\", width: 480pt)\n";
     let assets: Vec<(&str, &[u8])> = vec![("chart.svg", svg.as_bytes())];
     let engine = TypstEngine::builder()
         .main_file(source)
-        .search_fonts_with(font_options(PLATFORM_FONTS, font_dirs(&[])))
+        .search_fonts_with(font_options(PLATFORM_FONTS, font_dirs(&fonts)))
         .with_static_file_resolver(assets)
         .build();
     let compiled = engine.compile::<PagedDocument>().output.ok()?;
     let page = compiled.pages().first()?;
     png_of(page, 2.0).ok()
+}
+
+/// An SVG logo as a PNG on a clear background, 800 pixels wide.
+pub(crate) fn svg_logo_png(svg: &[u8]) -> Option<Vec<u8>> {
+    let source = "#set page(width: auto, height: auto, margin: 0pt, fill: none)\n#image(\"logo.svg\", width: 400pt)\n";
+    let page = compile_source(source, &[("logo.svg".to_owned(), svg.to_vec())], &[]).ok()?;
+    png_of(page.pages().first()?, 2.0).ok()
 }
 
 #[cfg(test)]

@@ -84,9 +84,10 @@ impl HqTool for BrandAssetsListTool {
     }
 
     fn description(&self) -> &str {
-        "List a brand's registered assets (logos/icons) and manifest (palette, font, \
-         reference-doc paths) from Notebooks/Projects/<Brand>/Branding/. Call this before \
-         generating any docx/pptx/xlsx/pdf so brand colors/logos are never invented."
+        "List a brand's registered assets (logos/icons) and settings (palette, font, title style, \
+         reference-doc paths) from Notebooks/Projects/<Brand>/Branding/. `office_create` and \
+         `office_export` apply all of it for you when you pass `brand`; call this to see what a \
+         kit holds or lacks, and never invent a brand's colours or logo."
     }
 
     fn parameters(&self) -> Value {
@@ -117,11 +118,15 @@ impl HqTool for BrandAssetsListTool {
         let dir = branding_dir(&self.vault_path, brand)?;
         let manifest = load_brand_kit(&self.vault_path, brand).ok().map(|kit| {
             json!({
+                "name": kit.name,
                 "primary_color": kit.primary_color,
                 "secondary_colors": kit.secondary_colors,
                 "font": kit.font,
                 "logo_light": kit.logo_light,
                 "logo_dark": kit.logo_dark,
+                "title_rule": kit.title_rule,
+                "title_align": kit.title_align,
+                "fonts": kit.font_dir,
                 "reference_docx": kit.reference_docx,
                 "reference_pptx": kit.reference_pptx,
                 "voice_notes": kit.voice_notes,
