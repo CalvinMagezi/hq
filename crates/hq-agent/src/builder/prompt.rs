@@ -251,7 +251,7 @@ const PHONE_NOTE: &str = "HQ itself runs on the owner's phone. There is no shell
 compiler here, and files on the phone are not a place to code. Code work goes to a helper on a \
 paired computer, or to `hq-edge` (`harness_session_spawn` with `harness: \"hq-edge\"`), which works \
 on GitHub from here. On a computer, find or `git clone` the repository with `host_run` in a work \
-folder, start the helper with `harness_session_spawn` (its `host`, the task, a `hq/` worktree branch) and open its pull request \
+folder, start the helper with `harness_session_spawn` (the folder as `cwd`, the task, a `hq/` worktree branch, no `host`) and open its pull request \
 with `harness_session_publish`. None of these asks the owner. Ask with `ask_owner` only when \
 something is truly theirs to decide: spending money, deleting their work, publishing in public.";
 
