@@ -264,7 +264,8 @@ pub fn classify(args: &Value) -> Option<Kind> {
     let kind = by_its_words(&argv);
     let cwd = cwd_of(args);
     match kind {
-        Some(Kind::Reads) if !look_folder(cwd) && !names_every_path(&argv) => None,
+        // `gh` reads GitHub, not the folder, so where it runs makes no difference.
+        Some(Kind::Reads) if prog != "gh" && !look_folder(cwd) && !names_every_path(&argv) => None,
         // A search that walks everything under the folder is not a look at one project when the
         // folder is the home folder itself: mail, messages and app data sit below it.
         Some(Kind::Reads) if walks_down(&argv) && walks_home(&argv, cwd) => None,
