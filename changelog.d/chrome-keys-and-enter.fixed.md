@@ -1,0 +1,1 @@
+**Keyboard steps in Chrome behave like a keyboard.** HQ can press shortcuts such as Cmd+K or Shift+Tab. Enter no longer sends a form a second time when the page already handled it, and no longer sends one from a box that takes several lines. Cmd+Enter and Ctrl+Enter ask you first, and copy and paste stay yours.

@@ -37,7 +37,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -403,15 +402,11 @@ private fun Entry(hint: String, value: String, enabled: Boolean, onChange: (Stri
 
 @Composable
 private fun SendBackDialog(d: TaskDetail, actions: TasksActions) {
-    BackHandler { actions.onPrompt(null) }
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)).clickable(onClick = { actions.onPrompt(null) }))
-        Column(Modifier.padding(start = 24.dp, top = 160.dp, end = 24.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Mts.Surface200).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.tasks_what_should_change), style = HqType.H2, color = Mts.Ink)
-            Text(stringResource(R.string.tasks_your_answer_goes_on), style = HqType.BodySm, color = Mts.InkMuted)
-            val shape = RoundedCornerShape(12.dp)
-            BasicTextField(d.draft, actions.onDraft, Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
-            MainButton(stringResource(R.string.tasks_send_back), enabled = d.draft.isNotBlank() && !d.busy, onClick = actions.onSendBack)
-        }
+    example.hq.spike.ui.shell.Popup(onBack = { actions.onPrompt(null) }, onOutside = { actions.onPrompt(null) }) {
+        Text(stringResource(R.string.tasks_what_should_change), style = HqType.H2, color = Mts.Ink)
+        Text(stringResource(R.string.tasks_your_answer_goes_on), style = HqType.BodySm, color = Mts.InkMuted)
+        val shape = RoundedCornerShape(12.dp)
+        BasicTextField(d.draft, actions.onDraft, Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
+        MainButton(stringResource(R.string.tasks_send_back), enabled = d.draft.isNotBlank() && !d.busy, onClick = actions.onSendBack)
     }
 }

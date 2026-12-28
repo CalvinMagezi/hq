@@ -54,7 +54,7 @@ mod tests;
 
 pub use action::{Action, Button, Key, Modifier};
 pub use app::{AppLink, call_app};
-pub use elements::{Element, Named};
+pub use elements::{Element, Named, plain_name};
 use image::RgbImage;
 pub use link::{Answer, LinkFile, ensure_link_file, read_link_file, run_helper};
 pub use phone::{Adb, AdbProgram, Guard, call_phone, phones};
@@ -139,6 +139,10 @@ pub(crate) trait Screen {
     /// Reads the words off a picture of this screen, where it cannot say what is on it by name:
     /// `tesseract`'s table and how much the picture was enlarged for it ([`ocr`]).
     fn read_picture(&mut self, _picture: &RgbImage) -> Option<Result<(String, u32), Fail>> {
+        None
+    }
+    /// The app the last [`Screen::elements`] read, on a screen that reads one app at a time.
+    fn front_app(&self) -> Option<&str> {
         None
     }
     /// What is on the display by name. Screens that cannot tell say so.

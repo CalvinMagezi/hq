@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use hq_screen::plain_name;
 use image::RgbImage;
 use serde_json::Value;
 
@@ -16,6 +17,9 @@ const MOST: u64 = 60;
 pub(super) const MOST_TOTAL: u64 = 90;
 /// Between two readings of the screen.
 pub(super) const EVERY: Duration = Duration::from_millis(1000);
+/// A screen that cannot be read this many times running is not going to be: one app switching to
+/// another, or a browser busy loading a page, fails a read or two and then answers.
+const MOST_UNREAD: usize = 5;
 /// Under this share of pixels changed, two pictures show the same screen: a blinking cursor moves
 /// less than this, a spinner or a loading bar more.
 const SAME: f64 = 0.0002;
@@ -107,23 +111,18 @@ pub(super) fn words(wait: &Wait) -> String {
     }
 }
 
-fn plain(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-}
-
 /// Whether any row of a `screen.ui` list says `wanted`, in its name or in what it holds.
 fn shows(list: &Value, wanted: &str, role: Option<&str>) -> bool {
-    let wanted = plain(wanted);
+    let wanted = plain_name(wanted);
     list["elements"].as_array().is_some_and(|rows| {
         rows.iter()
             .filter(|row| role.is_none_or(|r| row["role"] == r))
             .any(|row| {
-                ["name", "value"]
-                    .iter()
-                    .any(|k| row[*k].as_str().is_some_and(|t| plain(t).contains(&wanted)))
+                ["name", "value"].iter().any(|k| {
+                    row[*k]
+                        .as_str()
+                        .is_some_and(|t| plain_name(t).contains(&wanted))
+                })
             })
     })
 }
@@ -147,6 +146,8 @@ pub(super) fn until(wait: &Wait, probe: &mut dyn Probe) -> Result<Option<String>
     let mut spent = Duration::ZERO;
     let mut last: Option<RgbImage> = None;
     let mut matched = 0;
+    let mut unread = 0;
+    let mut answered = false;
     loop {
         if let Some(why) = probe.stopped() {
             return Ok(Some(why));
@@ -158,11 +159,26 @@ pub(super) fn until(wait: &Wait, probe: &mut dyn Probe) -> Result<Option<String>
                 }
             }
             Until::Words { name, role, gone } => {
-                let list = probe
-                    .names()
-                    .context("cannot wait for words there, use `still: true`")?;
-                // Gone is only believed twice running: a page's list can come back short once.
-                matched = if shows(&list, name, role.as_deref()) != *gone {
+                let seen = match probe.names() {
+                    Ok(list) => {
+                        unread = 0;
+                        answered = true;
+                        Some(shows(&list, name, role.as_deref()))
+                    }
+                    Err(why) => {
+                        unread += 1;
+                        // A screen that never answered before the time is up is reported as
+                        // such; one that did is reported for what it did not show.
+                        if unread >= MOST_UNREAD || !answered && spent + EVERY >= wait.limit {
+                            return Err(why)
+                                .context("cannot wait for words there, use `still: true`");
+                        }
+                        None
+                    }
+                };
+                // A read that failed says nothing either way. Gone is only believed twice
+                // running: a page's list can come back short once.
+                matched = if seen.is_some_and(|there| there != *gone) {
                     matched + 1
                 } else {
                     0
@@ -222,6 +238,8 @@ mod tests {
         lists: Vec<Value>,
         pictures: Vec<u8>,
         stop_after: Option<usize>,
+        /// Reads, from the first, that fail.
+        unread: usize,
         asked: usize,
         paused: Duration,
     }
@@ -236,6 +254,7 @@ mod tests {
         fn names(&mut self) -> Result<Value> {
             let list = Self::next(&self.lists, self.asked);
             self.asked += 1;
+            anyhow::ensure!(self.asked > self.unread, "no app is in front");
             Ok(list)
         }
         fn picture(&mut self) -> Result<RgbImage> {
@@ -310,6 +329,36 @@ mod tests {
         );
         assert_eq!(why.unwrap().unwrap(), "\"Done\" had not appeared after 3 s");
         assert!(fake.paused <= Duration::from_secs(4));
+    }
+
+    #[test]
+    fn a_read_that_fails_is_tried_again_and_is_not_taken_for_gone() {
+        let mut fake = Fake {
+            lists: vec![list(&["Inbox"])],
+            unread: 2,
+            ..Fake::default()
+        };
+        let step = json!({"type": "wait", "name": "Inbox"});
+        assert_eq!(until(&wait(step), &mut fake).unwrap(), None);
+        assert_eq!(fake.asked, 3);
+
+        let mut fake = Fake {
+            lists: vec![list(&[])],
+            unread: 2,
+            ..Fake::default()
+        };
+        let step = json!({"type": "wait", "name": "Spinner", "gone": true});
+        assert_eq!(until(&wait(step), &mut fake).unwrap(), None);
+        assert_eq!(fake.asked, 4);
+
+        let mut fake = Fake {
+            lists: vec![list(&[])],
+            unread: 99,
+            ..Fake::default()
+        };
+        let why = until(&wait(json!({"type": "wait", "name": "x"})), &mut fake).unwrap_err();
+        assert!(format!("{why:#}").contains("still: true"), "{why:#}");
+        assert_eq!(fake.asked, MOST_UNREAD);
     }
 
     #[test]
