@@ -19,6 +19,21 @@ const MAX_STEM_CHARS: usize = 60;
 /// The most read from a host for one file, in base64 characters, whatever it says it holds.
 const MAX_HELD: u64 = 16 * 1024 * 1024;
 
+/// The tool's schema with the words that branching and keeping files take. They are added here
+/// because one `json!` can only hold so many.
+pub(super) fn with_parameters(mut schema: Value) -> Value {
+    let words = json!({
+        "branch": { "type": "string", "description": "Any action on a run: do it in this branch, a name fork returned." },
+        "count": { "type": "integer", "description": "fork: how many branches (default 1, at most 8)." },
+        "keep_files": { "type": "boolean", "description": "start: ekyuma may save downloads and PDFs in the vault." },
+        "file": { "type": "integer", "description": "download: the file's number." }
+    });
+    if let (Some(all), Value::Object(more)) = (schema["properties"].as_object_mut(), words) {
+        all.extend(more);
+    }
+    schema
+}
+
 /// The ending for a file, from its own first bytes. What the site called it is believed only for
 /// kinds of text, and never for one HQ would read as a note or a browser as a page.
 fn ending(bytes: &[u8], claimed: &str) -> &'static str {

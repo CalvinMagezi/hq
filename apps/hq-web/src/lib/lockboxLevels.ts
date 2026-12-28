@@ -1,6 +1,7 @@
 // Who may go how far with what in the Lockbox, worked out from what HQ answered. HQ itself decides; this
 // only says it on the screen (docs/security/LOCKBOX.md, "Levels").
 
+import { clockTime, dayAndTime, daysAgo, displayZone, zoneParts } from './time'
 import { isKey, isLogin, siteName, type Access, type Chosen, type KnownTool, type Lockbox, type LockboxCaller, type LockboxItem, type LockboxPermission, type LockboxWho } from './lockboxApi'
 
 export const LEVELS: readonly Access[] = ['off', 'read', 'change', 'act']
@@ -24,6 +25,42 @@ export const unsaid = (caller: LockboxCaller): Shown => (caller.asks ? 'unset' :
 
 export const levelOf = (box: Lockbox, caller: LockboxCaller, item: string, nowMs: number): Shown =>
   box.permissions.find((p) => p.item === item && same(p.who, caller.who) && holds(p, nowMs))?.access ?? unsaid(caller)
+
+/** The permission that counts now, when it is one that ends. */
+export const endingOf = (box: Lockbox, caller: LockboxCaller, item: string, nowMs: number): LockboxPermission | undefined => {
+  const now = box.permissions.find((p) => p.item === item && same(p.who, caller.who) && holds(p, nowMs))
+  return now?.until === undefined ? undefined : now
+}
+
+/** When the level in force ends, as a screen says it: the time today, or the day and the time. */
+export const endsAt = (box: Lockbox, caller: LockboxCaller, item: string, nowMs: number): string | undefined => {
+  const until = endingOf(box, caller, item, nowMs)?.until
+  if (until === undefined) return undefined
+  const ms = until * 1000
+  return daysAgo(ms, nowMs) === 0 ? clockTime(ms) : dayAndTime(ms, nowMs)
+}
+
+/** How long a level the owner picks lasts. */
+export type Lasts = 'always' | 'hour' | 'today' | 'week'
+
+/** The same as seconds from now, for HQ to count from its own clock. Today ends at midnight where the owner is. */
+export const secondsFor = (lasts: Lasts, nowMs: number, zone: string = displayZone()): number | undefined => {
+  if (lasts === 'always') return undefined
+  if (lasts === 'hour') return 3600
+  if (lasts === 'week') return 7 * 86_400
+  const { hour, minute, second } = zoneParts(nowMs, zone)
+  return Math.max(60, 86_400 - (hour * 3600 + minute * 60 + second))
+}
+
+/**
+ * What is left when a level with an end is over: the lasting one below it if there was one, else what
+ * holds when the owner said nothing. HQ keeps nothing that goes as far as the level that ends.
+ */
+export const afterEnd = (box: Lockbox, caller: LockboxCaller, item: string, picked: Access, nowMs: number): Shown => {
+  const ending = endingOf(box, caller, item, nowMs)
+  const lasting = ending ? ending.then : box.permissions.find((p) => p.item === item && same(p.who, caller.who) && holds(p, nowMs))?.access
+  return lasting !== undefined && LEVELS.indexOf(lasting) < LEVELS.indexOf(picked) ? lasting : unsaid(caller)
+}
 
 /** Those who may use an item with no further question. */
 export const usersOf = (box: Lockbox, item: string, nowMs: number): LockboxCaller[] =>

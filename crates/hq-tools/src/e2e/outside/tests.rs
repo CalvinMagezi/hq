@@ -292,6 +292,13 @@ async fn a_lanes_computer_is_remembered_until_it_ends() {
     tool.run(host.clone(), start("lark")).await.unwrap();
     let key = (actors::agent_key("lark"), "l1-1".to_string());
     assert_eq!(lanes().get(&key).map(String::as_str), Some("macbook"));
+    let branch = from(
+        "lark",
+        json!({"action": "finish", "lane": "l1-1", "branch": "b1"}),
+    );
+    let closed = tool.run(host.clone(), branch).await.unwrap();
+    assert_eq!(closed["closed_branch"], "b1", "{closed}");
+    assert!(lanes().get(&key).is_some(), "the run goes on");
     let done = from("lark", json!({"action": "finish", "lane": "l1-1"}));
     tool.run(host, done).await.unwrap();
     assert!(lanes().get(&key).is_none());

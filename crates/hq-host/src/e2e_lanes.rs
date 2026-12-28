@@ -16,7 +16,8 @@
 //!
 //! - A lane may run on an Android phone plugged into this computer instead (`phone`): in a browser app
 //!   kept for tests, never the owner's Chrome.
-//! - A lane belongs to whoever opened it (`holder`), as HQ proved who that is. Nobody else can use it.
+//! - A lane belongs to whoever opened it (`holder`), as HQ proved who that is. Nobody else can use it
+//!   unless they invite them: then one at a time acts and the others watch (`share.rs`).
 //! - The owner's chat may have a lane of our engine recorded, and play it again with no network
 //!   (`tape.rs`). HQ can also open a **sealed** lane, played from pages it hands over itself.
 //!
@@ -36,8 +37,10 @@ use std::time::{Duration, Instant};
 mod files;
 mod phone;
 mod setup;
+mod share;
 mod tape;
 
+use share::Seats;
 use tape::Tape;
 
 type Failure = (&'static str, String);
@@ -227,8 +230,12 @@ impl Worker {
 /// counted, listed and stopped like any other.
 struct Lane {
     id: String,
-    /// Who opened it: nobody else can use, close or see it.
+    /// Whose it is: only they, and whoever they invite, can use or see it.
     holder: String,
+    seats: Seats,
+    /// What the run may reach and do, as the owner's card said it: what an invited agent needs the
+    /// owner's yes to.
+    run: Value,
     worker: Arc<Worker>,
     /// Calls that are on their way to the worker or waiting for it.
     busy: usize,
@@ -271,18 +278,31 @@ impl Drop for Place<'_> {
     }
 }
 
-/// The lane `p` names, when it is the caller's. HQ's own chat may also end (`any`) a lane somebody
-/// else holds.
+/// The lane `p` names, when the caller has a seat on it. With `end` it is to be closed, which only
+/// its owner may do, and HQ's own chat for any lane.
 fn find<'a>(
     map: &'a mut HashMap<String, Lane>,
     p: &Value,
-    any: bool,
+    end: bool,
 ) -> Result<&'a mut Lane, Failure> {
     let id = p["lane"].as_str().unwrap_or("");
     let holder = holder_of(p);
-    map.get_mut(id)
-        .filter(|l| l.holder == holder || (any && holder == HQ))
-        .ok_or_else(no_lane)
+    let lane = map.get_mut(id).ok_or_else(no_lane)?;
+    let allowed = if end {
+        lane.holder == holder || holder == HQ
+    } else {
+        lane.seats.has(holder)
+    };
+    if allowed {
+        Ok(lane)
+    } else if lane.seats.has(holder) {
+        Err((
+            "not_yours",
+            "only whoever started this run can finish it: `leave` it instead".into(),
+        ))
+    } else {
+        Err(no_lane())
+    }
 }
 
 fn no_lane() -> Failure {
@@ -378,7 +398,23 @@ impl Lanes {
         }
     }
 
+    /// Writes who did what beside a shared run's trace, however the run ends.
+    fn keep_who(&self, lane: &Lane) -> Option<Value> {
+        if !lane.seats.shared() {
+            return None;
+        }
+        let who = json!(lane.seats.did());
+        let dir = self.browser.join("runs").join(&lane.id);
+        let kept = std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(dir.join("who.json"), who.to_string()));
+        if let Err(e) = kept {
+            eprintln!("hq host: who did what on {} was not kept: {e}", lane.id);
+        }
+        Some(who)
+    }
+
     fn ended(&self, mut lane: Lane, state: &str) {
+        self.keep_who(&lane);
         lane.kill();
         lane.set("state", json!(state));
         lane.set("ended_at", json!(now()));
@@ -663,6 +699,7 @@ impl Lanes {
         // Old recordings go whenever a run starts, asked for or not.
         self.recordings();
         let mut profiles = Vec::new();
+        let mut kept_login = false;
         for name in p
             .get("profiles")
             .and_then(Value::as_array)
@@ -679,7 +716,10 @@ impl Lanes {
                         format!("there is no login named {name} to use"),
                     ));
                 }
-                None => self.profile(name)?,
+                None => {
+                    kept_login = true;
+                    self.profile(name)?
+                }
             });
         }
         let id = {
@@ -751,9 +791,24 @@ impl Lanes {
         meta.insert("data_limit_kb".into(), json!(data_limit));
         meta.insert("data_kb".into(), Value::Null);
         meta.insert("keep_files".into(), json!(keep_files));
+        let private = if tape.is_some() {
+            Some("a recorded or replayed run is for the owner's own chat and is not shared")
+        } else if kept_login {
+            Some(
+                "this run uses a login kept on this computer for the owner's own chat: start one with a Lockbox login to share it",
+            )
+        } else if on_phone.is_some() {
+            Some("a run on a real phone is not shared")
+        } else {
+            None
+        };
+        let name = p["name"].as_str().filter(|n| !n.is_empty());
+        let name = name.unwrap_or(if holder == HQ { "HQ" } else { "the starter" });
         let mut lane = Lane {
             id: id.clone(),
             holder: holder.clone(),
+            seats: Seats::new(&holder, name, private),
+            run: Value::Null,
             worker: Arc::new(worker),
             busy: 0,
             last_used: Instant::now(),
@@ -772,6 +827,13 @@ impl Lanes {
         // A data limit is about a poor connection too: it needs the data counted, and on Chromium
         // the app's own copy of itself.
         let link = network.or(data_limit.map(|_| "online"));
+        lane.run = json!({
+            "engine": engine,
+            "addresses": allow,
+            "services": engine == "chromium" && on("services"),
+            "network": link.is_some(),
+            "profiles": p.get("profiles").cloned().unwrap_or_else(|| json!([])),
+        });
         // Our own engine refuses a request with words it does not know.
         if engine == "chromium" {
             policy["services"] = json!(on("services"));
@@ -851,6 +913,9 @@ impl Lanes {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        if share::OPS.contains(&op.as_str()) {
+            return self.seats_call(p, &op);
+        }
         let Ok(branch) = files::branch_of(&request) else {
             return Err(("bad_request", "branch is a name that fork answered".into()));
         };
@@ -886,10 +951,19 @@ impl Lanes {
         if let Some(o) = clean.as_object_mut() {
             o.remove("id");
         }
+        let holder = holder_of(p).to_string();
+        // Only the seat with the wheel changes the page. Scrolling to an element does too.
+        let scrolls = op == "screenshot" && clean.get("reference").is_some();
+        let as_op = if scrolls { "act" } else { op.as_str() };
         if op == "piece" {
             let worker = {
                 let mut map = self.lock();
                 let lane = find(&mut map, p, false)?;
+                if let Some(why) = lane.seats.refusal(&holder, &op) {
+                    return Ok(
+                        json!({ "ok": false, "error": { "code": "not_your_turn", "message": why } }),
+                    );
+                }
                 lane.last_used = Instant::now();
                 Arc::clone(&lane.worker)
             };
@@ -908,8 +982,6 @@ impl Lanes {
                 files::cannot(&op, branched, &lane.meta),
             )
         };
-        // Our own engine has no way to scroll to an element, and would refuse the word.
-        let scrolls = op == "screenshot" && clean.get("reference").is_some();
         // What one engine can do and the other cannot is said here, before its worker is asked.
         let cannot = if scrolls && ours {
             Some("an ekyuma run cannot scroll to an element: ask without reference")
@@ -927,8 +999,34 @@ impl Lanes {
         // A second call to a busy lane waits its turn here. The pipes are let go only once the
         // lane's record is up to date, so a close that was waiting reads it whole.
         let mut pipes = held(&worker.pipes);
-        if !self.lock().contains_key(&id) {
-            return Err(no_lane());
+        // Looked at in turn order: the wheel may have passed, or the seat gone, while this waited.
+        let (whole, watching) = {
+            let mut map = self.lock();
+            let lane = match find(&mut map, p, false) {
+                Ok(lane) => lane,
+                Err(gone) => {
+                    if let Some(lane) = map.get_mut(&id) {
+                        lane.busy = lane.busy.saturating_sub(1);
+                    }
+                    return Err(gone);
+                }
+            };
+            if let Some(why) = lane.seats.refusal(&holder, as_op) {
+                lane.busy = lane.busy.saturating_sub(1);
+                return Ok(
+                    json!({ "ok": false, "error": { "code": "not_your_turn", "message": why } }),
+                );
+            }
+            // `changes` counts from the last read by anyone, so after somebody else's it would miss
+            // things: the whole page is read instead.
+            let read = matches!(op.as_str(), "snapshot" | "diff");
+            let other = read && lane.seats.read_after_another(&holder);
+            // Settled now: the wheel may pass while the worker is busy with this very step.
+            let watching = lane.seats.refusal(&holder, "act").is_some();
+            (other && op == "diff", watching)
+        };
+        if whole {
+            clean["op"] = json!("snapshot");
         }
         let result = match cannot.or(unfit) {
             Some(message) => {
@@ -949,6 +1047,12 @@ impl Lanes {
                     // the trunk's.
                     if !branched {
                         count_data(&mut lane.meta, &mut reply);
+                    }
+                    if whole && reply["ok"] == json!(true) {
+                        reply["result"]["whole_page"] = json!(true);
+                    }
+                    if watching {
+                        reply["watching"] = json!(true);
                     }
                     let done = lane.meta["steps_done"].as_u64().unwrap_or(0) + 1;
                     lane.set("steps_done", json!(done));
@@ -974,6 +1078,15 @@ impl Lanes {
                         other => other.to_string(),
                     };
                     lane.set("step", json!(short(&step)));
+                    if matches!(op.as_str(), "open" | "act" | "sign_in" | "wait" | "network") {
+                        let failed = if reply["ok"] == json!(true) {
+                            ""
+                        } else {
+                            " (failed)"
+                        };
+                        lane.seats
+                            .record(&holder, &format!("{}{failed}", short(&step)));
+                    }
                     self.write_meta(&lane.meta);
                 }
                 Ok(reply)
@@ -1026,10 +1139,13 @@ impl Lanes {
                 lane.meta["steps_done"].clone(),
                 lane.meta["data_kb"].clone(),
             );
+            let who = self.keep_who(&lane);
             self.ended(lane, state);
-            return Ok(
-                json!({ "closed": id, "state": state, "steps": steps, "trace": null, "data_kb": data_kb }),
-            );
+            let mut out = json!({ "closed": id, "state": state, "steps": steps, "trace": null, "data_kb": data_kb });
+            if let Some(who) = who {
+                out["did"] = json!(who);
+            }
+            return Ok(out);
         }
         let mut pipes = held(&worker.pipes);
         let mut lane = self.lock().remove(&id).ok_or_else(no_lane)?;
@@ -1046,6 +1162,7 @@ impl Lanes {
         if let Ok(mut last) = pipes.ask(&json!({ "op": "close" })) {
             count_data(&mut lane.meta, &mut last);
         }
+        let who = self.keep_who(&lane);
         lane.set("trace", trace.clone());
         let steps = lane.meta["steps_done"].clone();
         let (data_kb, limit) = (
@@ -1059,6 +1176,9 @@ impl Lanes {
         }
         self.ended(lane, state);
         let mut out = json!({ "closed": id, "state": state, "steps": steps, "trace": trace, "data_kb": data_kb });
+        if let Some(who) = who {
+            out["did"] = json!(who);
+        }
         if over {
             out["over_data_limit"] = json!(true);
             out["data_limit_kb"] = limit;
@@ -1076,7 +1196,7 @@ impl Lanes {
         let map = self.lock();
         let mut lanes: Vec<Value> = map
             .values()
-            .filter(|l| holder == HQ || l.holder == holder)
+            .filter(|l| holder == HQ || l.seats.has(holder))
             .map(|l| Value::Object(l.meta.clone()))
             .chain(
                 opening

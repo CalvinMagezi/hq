@@ -56,9 +56,9 @@ export const LEVEL_WORD: Record<Shown, StringKey> = {
 export const LEVEL_TONE: Record<Shown, string> = { off: 'lb-off', read: 'lb-look', change: 'lb-save', act: 'lb-act', unset: 'lb-off' }
 
 /** One agent's level for one tool, and the way to change it. */
-export function LevelChip({ level, who, name, disabled, onPress }: { level: Shown; who: string; name: string; disabled: boolean; onPress: () => void }) {
+export function LevelChip({ level, who, name, disabled, until, onPress }: { level: Shown; who: string; name: string; disabled: boolean; until?: string; onPress: () => void }) {
   const Icon = LEVEL_ICON[level]
-  const word = t(LEVEL_WORD[level])
+  const word = until ? t('lockbox_level_until', { level: t(LEVEL_WORD[level]), when: until }) : t(LEVEL_WORD[level])
   return (
     <button type="button" className={`lb-level ${LEVEL_TONE[level]}`} disabled={disabled} aria-label={t('lockbox_level_change_one', { who, name, level: word })} onClick={onPress}>
       <Icon className="a-ic" aria-hidden="true" />

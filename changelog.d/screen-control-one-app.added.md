@@ -1,0 +1,1 @@
+**Screen control can be limited to one app.** HQ, or an agent you allow, can ask for just the browser or just one program on a computer: the approval card names it, the picture shows that app's window and nothing else, and clicks and typing cannot reach other apps. Other windows, the desktop and notifications stay out of sight. Computers need this release before they can do it.

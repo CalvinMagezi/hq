@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use hq_core::watch::{ComputerWhen, PageWhen, Spec, WatchWeb};
+use hq_core::watch::{ComputerWhen, PageWhen, Spec, WatchApps, WatchWeb};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -24,6 +24,7 @@ pub struct Senses {
     pub web: Arc<dyn WatchWeb>,
     pub vault: std::path::PathBuf,
     pub resolve: Resolve,
+    pub apps: Arc<dyn WatchApps>,
 }
 
 /// Lines of one page that are compared.
@@ -158,6 +159,14 @@ pub fn look(spec: &Spec, state: &mut State, senses: &Senses) -> Result<Seen, Str
         ),
         Spec::Site { url } => Ok(site(senses.web.site(url)?, state)),
         Spec::Mail { query, host } => Ok(mail(mail_ids(senses, host.as_deref(), query)?, state)),
+        Spec::Connected {
+            server,
+            tool,
+            input,
+        } => {
+            let answer = senses.apps.read(server, tool, input)?;
+            Ok(listed_news(item_ids(&answer)?, state))
+        }
         Spec::Computer { host, when } => {
             let computer = (senses.resolve)(Some(host)).map_err(|e| e.to_string())?;
             Ok(reachable(computer.version().is_ok(), *when, state))
@@ -386,23 +395,86 @@ fn mail_ids(senses: &Senses, host: Option<&str>, query: &str) -> Result<Vec<Stri
         .collect())
 }
 
-fn mail(ids: Vec<String>, state: &mut State) -> Seen {
+/// Keys that name one item of a list.
+const ID_KEYS: &[&str] = &["messageId", "message_id", "id", "uid", "ticketId", "key"];
+
+/// The ids of the items in any list in `answer`. A connected app's answer has no one shape, so an
+/// item is an object in a list with one of [`ID_KEYS`]; headers are skipped, and an answer with no
+/// list at all cannot be watched.
+fn item_ids(answer: &Value) -> Result<Vec<String>, String> {
+    fn walk(v: &Value, ids: &mut Vec<String>, lists: &mut usize) {
+        match v {
+            Value::Array(items) => {
+                *lists += 1;
+                for item in items {
+                    let id = ID_KEYS.iter().find_map(|k| match item.get(*k) {
+                        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+                        Some(Value::Number(n)) => Some(n.to_string()),
+                        _ => None,
+                    });
+                    if let Some(id) = id {
+                        ids.push(id);
+                    }
+                    walk(item, ids, lists);
+                }
+            }
+            Value::Object(fields) => {
+                for (name, v) in fields {
+                    if name != "headers" {
+                        walk(v, ids, lists);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let code = answer
+        .pointer("/data/status/code")
+        .or_else(|| answer.pointer("/status/code"))
+        .and_then(Value::as_i64);
+    if answer["status"] == "failure" || code.is_some_and(|c| c >= 400) {
+        let said: String = answer.to_string().chars().take(300).collect();
+        return Err(format!("the app refused the call: {said}"));
+    }
+    let (mut ids, mut lists) = (Vec::new(), 0);
+    walk(answer, &mut ids, &mut lists);
+    ids.truncate(MAX_MAIL_IDS);
+    // Gmail leaves the list out when nothing matches.
+    if lists == 0 && answer.get("resultSizeEstimate").is_none() {
+        return Err(
+            "the answer holds no list of items to compare: use the call that lists them".into(),
+        );
+    }
+    Ok(ids)
+}
+
+/// Ids not seen before. The first look only takes note.
+fn fresh(ids: Vec<String>, state: &mut State) -> usize {
     let Some(known) = state.mail.as_mut() else {
         state.mail = Some(ids);
-        return Seen::default();
+        return 0;
     };
     let new: Vec<String> = ids.into_iter().filter(|i| !known.contains(i)).collect();
-    if new.is_empty() {
-        return Seen::default();
-    }
     let n = new.len();
     known.splice(0..0, new);
     known.truncate(MAX_MAIL_IDS);
-    fired(if n == 1 {
-        "a new message matches".to_string()
-    } else {
-        format!("{n} new messages match")
-    })
+    n
+}
+
+fn listed_news(ids: Vec<String>, state: &mut State) -> Seen {
+    match fresh(ids, state) {
+        0 => Seen::default(),
+        1 => fired("something new is there"),
+        n => fired(format!("{n} new things are there")),
+    }
+}
+
+fn mail(ids: Vec<String>, state: &mut State) -> Seen {
+    match fresh(ids, state) {
+        0 => Seen::default(),
+        1 => fired("a new message matches"),
+        n => fired(format!("{n} new messages match")),
+    }
 }
 
 /// Files that hold one now and did not, or hold more than they did. The first look has to come to the

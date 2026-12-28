@@ -47,6 +47,8 @@ export interface LockboxPermission {
   item: string
   access: Access
   until?: number
+  /** For one that ends, the lasting level below it, which holds again afterwards. */
+  then?: Access
 }
 
 export interface LockboxUse {
@@ -173,7 +175,7 @@ export const lockboxApi = {
   connectTool: (s: ToolSignIn) => hqJson<{ url: string | null }>('/api/lockbox/tools/connect', 'POST', s).then((r) => r.url ?? TOOL_OPEN),
   finishTool: (address: string) => hqJson<Lockbox>('/api/lockbox/tools/finish', 'POST', { address }),
   /** One caller's level for one item, or for every tool and key when no item is named. */
-  setLevel: (who: LockboxWho, access: Access, item?: string) => hqJson<Lockbox>('/api/lockbox/permissions', 'POST', { who, access, item }),
+  setLevel: (who: LockboxWho, access: Access, item?: string, forSecs?: number) => hqJson<Lockbox>('/api/lockbox/permissions', 'POST', { who, access, item, for_secs: forSecs }),
   disallow: (p: LockboxPermission) => hqJson<Lockbox>('/api/lockbox/permissions/remove', 'POST', { who: p.who, item: p.item }),
 }
 
