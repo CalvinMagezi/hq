@@ -74,7 +74,7 @@ pub fn session_lane_family(lane: &str, cfg: &HqConfig) -> String {
 /// The model a lane is set to start on: its own profile's, else (when `backend`, for Copilot) the
 /// configured Copilot backend's.
 fn active_model(lane: &str, cfg: &HqConfig, backend: bool) -> Option<String> {
-    let name = crate::harness_alias::canonical_name(lane.trim());
+    let name = hq_core::harness_alias::canonical_name(lane.trim());
     let set = |m: &Option<String>| {
         m.as_ref()
             .filter(|m| {
@@ -114,7 +114,7 @@ fn lane_family_with(
     declared: &BTreeMap<String, String>,
     active_model: &dyn Fn(&str) -> Option<String>,
 ) -> String {
-    let name = crate::harness_alias::canonical_name(lane.trim());
+    let name = hq_core::harness_alias::canonical_name(lane.trim());
     if let Some(f) = declared.get(name).filter(|f| !f.trim().is_empty()) {
         return family_of(f);
     }

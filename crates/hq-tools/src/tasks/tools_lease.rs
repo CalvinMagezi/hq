@@ -1175,8 +1175,8 @@ impl HqTool for TaskReleaseTool {
         if asked_for_status && !done.status_applied {
             add_warning(
                 &mut out,
-                "Your lease had expired and the task has moved on, so its status was left as it is. \
-                 Your summary is on the task thread."
+                "The task's status was left as it is: it was already completed, or it moved on \
+                 after your lease expired. Your summary is on the task thread."
                     .to_string(),
             );
         }

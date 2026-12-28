@@ -112,7 +112,7 @@ pub(super) fn preferred_lane(
         return None;
     }
     let same = |a: &str, b: &str| {
-        crate::harness_alias::canonical_name(a) == crate::harness_alias::canonical_name(b)
+        hq_core::harness_alias::canonical_name(a) == hq_core::harness_alias::canonical_name(b)
     };
     let found = used
         .role

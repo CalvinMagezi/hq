@@ -52,8 +52,6 @@ impl GovernedTool {
         if let Some(marker) = marker {
             Self::mark(args, marker);
         }
-        // The same for a helper started after the chat read outside text.
-        self.mark_tainted_launch(args);
         // Only now does the settings tool get the secret that lets it write. No other path sets it.
         if hq_tools::owner_attestation::attested_tools().contains(&tool_name)
             && let Some(map) = args.as_object_mut()

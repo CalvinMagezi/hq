@@ -80,9 +80,6 @@ pub struct BashSettings {
     pub network: bool,
     /// Extra writable roots (vault, working dir) on top of HOME, cwd and tmp.
     pub writable_paths: Vec<PathBuf>,
-    /// Leave only scratch space writable: no HOME, cwd or extra roots. Used by
-    /// sessions that may look at the machine but never change it.
-    pub read_only: bool,
     /// The session's vault: its `_data` is hidden and the folders HQ loads are read-only.
     pub vault: Option<PathBuf>,
     /// A folder allow for this one command: the shell may write only here (and to scratch space),
@@ -105,7 +102,6 @@ impl BashSettings {
             sandbox: config.sandbox,
             network: config.network,
             writable_paths,
-            read_only: false,
             vault: None,
             confined_to: None,
             free: false,
@@ -114,10 +110,10 @@ impl BashSettings {
 
     /// These settings for one command run while Skip permissions is on: it may write anywhere, use
     /// the owner's own logins and the devices plugged in. HQ's own keys, sockets, database and
-    /// binary stay shut, and a look-only or folder-bound shell stays as it is.
+    /// binary stay shut, and a folder-bound shell stays as it is.
     pub fn free(&self) -> Self {
         Self {
-            free: !self.read_only && self.confined_to.is_none(),
+            free: self.confined_to.is_none(),
             ..self.clone()
         }
     }
@@ -139,24 +135,11 @@ impl BashSettings {
         self.vault = Some(vault.to_path_buf());
         self
     }
-
-    /// Investigation-only shell: always sandboxed (a missing backend refuses
-    /// the command), no network, nothing durable writable.
-    pub fn read_only(config: &BashConfig) -> Self {
-        Self {
-            sandbox: BashSandboxMode::Required,
-            network: false,
-            read_only: true,
-            ..Self::from_config(config, Vec::new())
-        }
-    }
 }
 
 /// Everything a sandbox backend needs, gathered once per command.
 #[derive(Debug, Clone)]
 pub struct SandboxContext {
-    /// Investigation-only: also closes local IPC and the programs that start other apps.
-    pub read_only: bool,
     pub cwd: PathBuf,
     pub writable: Vec<PathBuf>,
     pub masked_files: Vec<PathBuf>,
@@ -187,7 +170,7 @@ impl SandboxContext {
             }
         } else if settings.free {
             writable.push(PathBuf::from("/"));
-        } else if !settings.read_only {
+        } else {
             writable.extend(home.iter().cloned());
             writable.push(cwd.clone());
             writable.extend(settings.writable_paths.iter().cloned());
@@ -215,7 +198,6 @@ impl SandboxContext {
             kept.retain(|p| !owners(p));
         }
         Self {
-            read_only: settings.read_only,
             cwd,
             writable: existing_canonical(writable),
             masked_files: existing_canonical(masked),
@@ -835,43 +817,8 @@ pub fn seatbelt_profile(ctx: &SandboxContext) -> String {
     if !ctx.network {
         profile.push_str("(deny network-outbound (remote ip))");
     }
-    if ctx.read_only {
-        // Unix sockets (launchd, ssh-agent, docker) stay open under the rule above.
-        profile.push_str("(deny network*)");
-        let programs: Vec<String> = READ_ONLY_DENIED_PROGRAMS
-            .iter()
-            .map(|p| format!("(literal \"{p}\")"))
-            .collect();
-        profile.push_str(&format!("(deny process-exec {})", programs.join(" ")));
-        // A copied launcher in scratch space would dodge the list above, so nothing writable may be run.
-        let scratch: Vec<String> = ctx
-            .writable
-            .iter()
-            .map(|p| format!("(subpath {})", sbpl_string(p)))
-            .chain(
-                MACOS_SCRATCH_ROOTS
-                    .iter()
-                    .map(|p| format!("(subpath \"{p}\")")),
-            )
-            .collect();
-        profile.push_str(&format!("(deny process-exec {})", scratch.join(" ")));
-    }
     profile
 }
-
-/// Programs that start other apps or change another process's settings, which a read-only shell has no use for.
-const READ_ONLY_DENIED_PROGRAMS: &[&str] = &[
-    "/bin/launchctl",
-    "/usr/bin/launchctl",
-    "/usr/bin/open",
-    "/usr/bin/osascript",
-    "/usr/bin/defaults",
-    "/usr/bin/security",
-    "/usr/bin/screencapture",
-    "/usr/bin/say",
-    "/usr/bin/shortcuts",
-    "/usr/bin/automator",
-];
 
 fn sbpl_string(path: &Path) -> String {
     let raw = path.to_string_lossy();

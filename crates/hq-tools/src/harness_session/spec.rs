@@ -313,7 +313,7 @@ pub fn category_in(cfg: &AgentHostConfig, name: &str) -> Option<HarnessCategory>
     resolve_in(cfg, name).ok().map(|h| h.spec.category)
 }
 
-pub use crate::harness_alias::canonical_name;
+pub use hq_core::harness_alias::canonical_name;
 
 pub fn spec_for(harness: &str) -> Option<&'static HarnessSessionSpec> {
     let name = canonical_name(harness);

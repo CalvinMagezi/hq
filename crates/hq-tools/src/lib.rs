@@ -10,7 +10,6 @@ pub mod agents;
 pub mod ask;
 pub mod background_turns;
 pub mod briefs;
-pub mod harness_alias;
 pub mod lane_gate;
 pub mod lane_pace;
 pub mod lane_quotas;

@@ -153,9 +153,8 @@ normal and the `BypassPermissions` paths.
      starts driving. A helper started after outside text runs narrowed (strict sandbox, brief from
      the stored task) with no card; lifting the sandbox and folders outside the work roots still ask.
    - `harness_session_spawn`, `work_intake` and `harness_session_resume`, which start
-     or bring back a helper. They no longer put a card in front of the owner (the tainted-launch
-     card of earlier versions is retired, `governed_tool::tainted_launch_note` returns `None`).
-     Once the chat has read outside text, or when the call works on a task whose text was written
+     or bring back a helper. Outside text alone does not put a card in front of the owner (the
+     tainted-launch card of earlier versions is retired). Once the chat has read outside text, or when the call works on a task whose text was written
      after outside text (`origin_tainted`, in a clean chat too), the start runs narrowed: the
      model's prompt is dropped for the task's stored text, a task is required, the strict sandbox
      is forced and a harness that cannot be isolated is refused (`harness_session::narrow`,
