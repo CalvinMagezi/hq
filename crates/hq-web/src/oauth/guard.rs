@@ -46,6 +46,8 @@ const APPROVAL_POLL: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(1)
 };
+/// The outcome of a call the owner said no to.
+const DECLINED: &str = "declined";
 /// Arguments longer than this are not shown in a chat message, so such a call is refused
 /// rather than approved from a cut view.
 pub(crate) const SOURCE: &str = "mcp-connector";
@@ -111,6 +113,9 @@ pub(crate) async fn connector_call(
     let approved = match confirmation(state, grant, actor, &call, allowed, reach, takes_tasks).await
     {
         Err(Held::Stopped(stop)) => {
+            if stop.outcome == DECLINED {
+                hq_mcp::reach::note_declined(&state.db, actor, &call.tool, &call.args);
+            }
             log(&state.db, &grant.grant_id, &call, stop.outcome);
             return tool_text(id, stop.is_error, &stop.text);
         }
@@ -358,6 +363,11 @@ impl From<Stop> for Held {
     fn from(stop: Stop) -> Self {
         Self::Stopped(stop)
     }
+}
+
+/// What the key of every approval of one connection's calls to `tool` begins with.
+pub(crate) fn approval_prefix(grant_id: &str, tool: &str) -> String {
+    format!("{}{tool}:", requests::key_prefix(grant_id))
 }
 
 /// `Ok` when the call may run now, with the approval's key when one was spent on it; otherwise
@@ -657,7 +667,7 @@ fn declined(db: &hq_db::Database, grant_id: &str, key: &str) -> Stop {
         text.push_str(&format!(" They wrote: \"{note}\""));
     }
     Stop {
-        outcome: "declined",
+        outcome: DECLINED,
         is_error: true,
         text,
     }
