@@ -86,10 +86,10 @@ impl Role {
 
     /// The model this role runs on `lane`, if it names one.
     pub fn model_for(&self, lane: &str) -> Option<&str> {
-        let want = crate::harness_alias::canonical_name(lane);
+        let want = hq_core::harness_alias::canonical_name(lane);
         self.models
             .iter()
-            .find(|(k, _)| crate::harness_alias::canonical_name(k) == want)
+            .find(|(k, _)| hq_core::harness_alias::canonical_name(k) == want)
             .map(|(_, v)| v.as_str())
     }
 }

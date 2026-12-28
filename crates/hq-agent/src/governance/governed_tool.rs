@@ -278,11 +278,6 @@ impl GovernedTool {
                 ));
             }
         }
-        // A helper started or resumed after the chat read outside text, or on a task written
-        // after outside text: the owner sees the whole launch.
-        if let Some(note) = self.tainted_launch_note(args) {
-            return Some(note.to_string());
-        }
         if let Some(note) = self.path_ask_note(args) {
             return Some(note);
         }
@@ -338,31 +333,9 @@ impl GovernedTool {
             tainted: self.taint.is_tainted(),
             taint_source: self.taint.source(),
         };
-        let denial = approval
+        approval
             .check_asked_noted(self.inner.name(), args, because, Some(&note))
-            .await;
-        if denial.is_none() {
-            self.mark_tainted_launch(args);
-        }
-        denial
-    }
-
-    /// A helper start, handoff or resume never waits on the owner's card any more: HQ starts and
-    /// drives helpers on its own. After outside text the start runs narrowed instead (strict
-    /// sandbox, a brief built from the stored task, `narrows_helper_start`), and a start on a
-    /// task written after outside text is narrowed by its task (`launch::launch_is_narrowed`).
-    /// What still asks is a widening the owner would not expect: lifting the sandbox, or a folder
-    /// outside the work roots.
-    fn tainted_launch_note(&self, _args: &Value) -> Option<&'static str> {
-        None
-    }
-
-    /// The owner approved exactly this helper start after the chat read outside text: bind that to
-    /// its arguments so the start runs as shown, not narrowed. Only this layer sets it.
-    pub(super) fn mark_tainted_launch(&self, args: &mut Value) {
-        if self.tainted_launch_note(args).is_some() {
-            Self::mark(args, hq_tools::harness_session::tainted_launch::MARKER_ARG);
-        }
+            .await
     }
 
     /// The vault's own machinery, whatever the tool: `_data` (the database every credential is

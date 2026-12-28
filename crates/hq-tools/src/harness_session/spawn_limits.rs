@@ -330,11 +330,11 @@ fn lane_refusal(
         return Ok(None);
     };
     // Sessions are stored under the name they were asked for, so both names of a lane count.
-    let canon = crate::harness_alias::canonical_name(harness);
+    let canon = hq_core::harness_alias::canonical_name(harness);
     let live = db
         .with_conn(registry::count_active_unparented_by_harness)?
         .iter()
-        .filter(|(name, _)| crate::harness_alias::canonical_name(name) == canon)
+        .filter(|(name, _)| hq_core::harness_alias::canonical_name(name) == canon)
         .map(|(_, n)| n)
         .sum::<i64>()
         + in_flight as i64;
