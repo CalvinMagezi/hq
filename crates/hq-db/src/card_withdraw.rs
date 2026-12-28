@@ -150,6 +150,14 @@ pub fn withdraw_key(db: &Database, dedup_key: &str, why: &str) -> Result<usize> 
     })
 }
 
+/// Whether an `expired_reason` says the card was taken back.
+pub(crate) fn is_withdrawn_reason(reason: &str) -> bool {
+    reason
+        .strip_prefix(HQ_REASON_PREFIX)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .is_some_and(|rest| rest.starts_with(RULE))
+}
+
 /// Whether HQ itself took this card back.
 pub fn was_withdrawn(db: &Database, item_id: &str) -> Result<bool> {
     db.with_conn(|c| {

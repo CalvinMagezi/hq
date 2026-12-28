@@ -14,6 +14,9 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("team_roster", &[KeySession, KeyDesktopSession, OwnToolNoAsk, ReadOnly]),
     ("team_template", &[KeySession, OwnToolNoAsk]),
     // agents
+    ("approval_run", &[]),
+    ("approval_status", &[ReadOnly]),
+    ("approval_withdraw", &[]),
     ("approvals_census", &[ReadOnly]),
     ("hq_presence", &[KeyRead, KeyPresence, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("list_agents", &[ReadOnly]),

@@ -100,6 +100,7 @@ pub(crate) async fn approve_low_risk_handler(
             continue;
         }
         let one = NotificationActionRequest {
+            note: None,
             action: "approve".into(),
             starter: None,
             minutes: None,

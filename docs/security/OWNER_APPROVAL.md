@@ -70,7 +70,7 @@ A call to a remote MCP server (`<name>_call`) is judged by `hq_tool_api::connect
 |------|----------------|-------------------------|
 | Looks | get, list, search, read, a service's own list of tools | runs |
 | Saves | folders, labels, moving, archiving, drafts, the owner's own tasks and pages | runs |
-| Acts | sending, sharing, commenting, inviting, deleting (to the trash too), forwarding rules, accounts, keys, spending, and whatever HQ cannot tell | asks |
+| Acts | sending, sharing, commenting, inviting, deleting (to the trash too), forwarding rules, accounts, keys, spending, anything that sends or deletes later by itself, and whatever HQ cannot tell | asks |
 
 1. **The tool's name is read first.** Services often leave the label out, and some set it wrong: a
    `sendEmail` labelled read-only still asks, and a `listTools` with no label runs.
@@ -79,7 +79,11 @@ A call to a remote MCP server (`<name>_call`) is judged by `hq_tool_api::connect
    HQ knows and no label asks.
 3. **Then the arguments.** A tool that runs another (`executeTools`, `hq_call`) goes as far as the tool
    named inside it. An `action` or `method` that deletes, a person named in a save (an assignee, a guest,
-   "@sam"), `send: true` and SQL that changes something all ask.
+   "@sam"), and SQL that changes something all ask. So does a save that goes out, now or later:
+   `send: true`, a schedule (`isSchedule`, `scheduleTime`), `status: "publish"` or `draft: false`.
+4. **What a save leaves behind.** Clean-up jobs, schedules, workflows and report generators keep
+   working with nobody there, and a signature or a display name goes out on later mail. Adding or
+   changing one asks.
 
 Whether a page or a project is already shared with others cannot be told from a call, so a save there runs.
 

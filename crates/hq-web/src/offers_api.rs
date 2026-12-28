@@ -407,6 +407,7 @@ mod tests {
 
     async fn item_action(state: &Arc<WsState>, id: &str, action: &str) -> StatusCode {
         let body = crate::notifications_api::NotificationActionRequest {
+            note: None,
             action: action.to_string(),
             starter: None,
             minutes: None,
