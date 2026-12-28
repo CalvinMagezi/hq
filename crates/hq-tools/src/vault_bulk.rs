@@ -933,13 +933,11 @@ impl HqTool for VaultBulkTool {
     fn description(&self) -> &str {
         "Trash, move, archive, restore, tag or set front matter on up to 500 notes in two steps. \
          step=preview picks them (paths, or folder/tag/quiet_days) and returns plan_id, plan_hash \
-         and the list; nothing changes. step=apply runs that plan once: pass plan_id, plan_hash and \
-         action. A note changed since the preview is skipped and reported; the rest run. step=undo \
-         takes the whole batch back, for 30 days. Trashed notes stay in the trash, never deleted. \
-         action=authors gives notes back the writer the old auto-tagger lost, where a kept version \
-         proves it; no text changes. action=annotate adds a summary, answers and a status line a note \
-         lacks, from ```yaml lists of {path, summary, answers, status} in the from= notes; with no \
-         from it names the notes to draft for."
+         and the list. step=apply runs that plan once: pass plan_id, plan_hash and action. A note \
+         changed since is skipped. step=undo takes the batch back, for 30 days. Trash is never \
+         emptied. action=authors restores writers the old auto-tagger lost. action=annotate adds a \
+         note's missing summary, answers and status from ```yaml {path, summary, answers, status} \
+         lists in the from= notes; no from names the notes to draft for."
     }
     fn parameters(&self) -> Value {
         json!({
