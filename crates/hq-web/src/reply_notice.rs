@@ -4,9 +4,12 @@
 //! buzzed the phone while the owner read the answer on the laptop, and it buzzed once for each
 //! turn HQ ran to drive a helper. One place decides now:
 //!
-//! * Only a reply to the owner counts: a turn the owner started, or one HQ ended by asking them
-//!   something (`needs`). A helper's finished turn, a driver turn that only steered a session, a
-//!   sub-agent notice and a guard notice are chat history, never an alert.
+//! * Only a reply to the owner counts: a turn the owner started, one that carries their work on
+//!   after a wait (an approval they gave, a background run or a computer coming back), or one HQ
+//!   ended by asking them something (`needs`). A helper's finished turn, a driver turn that only
+//!   steered a session, a sub-agent notice and a guard notice are chat history, never an alert.
+//! * A turn that ends with a card waiting is left to the card's own alert. While Skip permissions
+//!   is on those cards are silent, so the reply itself alerts.
 //! * Any device that says it is showing the chat (`presence`, a heartbeat while it is) means the
 //!   owner is looking: nothing alerts anywhere.
 //! * Otherwise the replies of a short window fold into one notice, and notices come at most once a
@@ -44,11 +47,12 @@ pub(crate) struct Reply {
     pub(crate) thread_id: Option<String>,
     /// HQ ended by asking the owner something, so this is a need and not news.
     pub(crate) needs: bool,
+    /// The turn ended with an approval card waiting, which may have its own alert.
+    pub(crate) held: bool,
 }
 
 /// Reads a broadcast frame. `Some` only for a turn that ended in a reply meant for the owner:
-/// not stopped by them, not waiting on an approval (that has its own item and its own alert), and
-/// marked `for_owner` or `needs_owner` by the server that sent it.
+/// not stopped by them, and marked `for_owner` or `needs_owner` by the server that sent it.
 pub(crate) fn reply_in(frame: &str) -> Option<Reply> {
     // Every text delta passes through here; the cheap test first.
     let stream = frame.contains(r#""type":"stream_update""#);
@@ -64,10 +68,11 @@ pub(crate) fn reply_in(frame: &str) -> Option<Reply> {
                 .and_then(|t| t.as_str())
                 .map(str::to_string),
             needs: false,
+            held: false,
         });
     }
     let flag = |key: &str| v.get(key).and_then(|x| x.as_bool()).unwrap_or(false);
-    if flag("stopped") || flag("waiting_for_owner") {
+    if flag("stopped") {
         return None;
     }
     let (for_owner, needs) = (flag("for_owner"), flag("needs_owner"));
@@ -80,6 +85,7 @@ pub(crate) fn reply_in(frame: &str) -> Option<Reply> {
             .and_then(|t| t.as_str())
             .map(str::to_string),
         needs,
+        held: flag("waiting_for_owner"),
     })
 }
 
@@ -255,7 +261,17 @@ pub(crate) fn spawn(state: Arc<WsState>) {
     });
 }
 
+/// Whether a card that is waiting will not ring by itself (`web_push::skip_permissions_holds`),
+/// so the reply that left it there is the only thing that can tell the owner.
+fn cards_are_silent(state: &WsState) -> bool {
+    hq_db::skip_permissions::is_on(&state.db, chrono::Utc::now().timestamp())
+}
+
 fn schedule(state: &Arc<WsState>, reply: &Reply) {
+    // One alert, not two: a waiting card says what HQ needs better than "HQ replied" does.
+    if reply.held && !cards_are_silent(state) {
+        return;
+    }
     let Some(wait) = state.reply_notices.note(reply, Instant::now()) else {
         return;
     };
@@ -315,6 +331,7 @@ mod tests {
         Reply {
             thread_id: Some("main".into()),
             needs,
+            held: false,
         }
     }
 
@@ -326,9 +343,14 @@ mod tests {
         // A helper's turn, a notice and an old server's bare frame are chat history.
         assert!(reply_in(&end(r#","for_owner":false"#)).is_none());
         assert!(reply_in(&end("")).is_none());
-        // The owner stopped it, or it waits on an approval that raises its own alert.
+        // The owner stopped it.
         assert!(reply_in(&end(r#","for_owner":true,"stopped":true"#)).is_none());
-        assert!(reply_in(&end(r#","for_owner":true,"waiting_for_owner":true"#)).is_none());
+        // A card is waiting: kept, and marked so the card's own alert can stand in for it.
+        assert!(
+            reply_in(&end(r#","for_owner":true,"waiting_for_owner":true"#))
+                .unwrap()
+                .held
+        );
         assert!(reply_in(r#"{"type":"text_delta","for_owner":true}"#).is_none());
         assert!(reply_in("not json, but turn_end").is_none());
     }
@@ -494,6 +516,32 @@ mod tests {
         assert!(frames(&mut rx).iter().all(|f| f["type"] != "reply_notice"));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_that_leaves_a_card_waiting_alerts_only_when_cards_are_silent() {
+        let state = test_state();
+        spawn(state.clone());
+        let mut rx = state.tx.subscribe();
+        let held =
+            r#"{"type":"turn_end","thread_id":"main","for_owner":true,"waiting_for_owner":true}"#;
+        let notices = |rx: &mut tokio::sync::broadcast::Receiver<String>| {
+            frames(rx)
+                .into_iter()
+                .filter(|f| f["type"] == "reply_notice")
+                .count()
+        };
+
+        // The card has its own alert, so the reply adds none.
+        state.broadcast(held);
+        tokio::time::sleep(COALESCE + Duration::from_secs(1)).await;
+        assert_eq!(notices(&mut rx), 0);
+
+        // With Skip permissions on the card is silent: the reply is what reaches the owner.
+        hq_db::skip_permissions::turn_on(&state.db, None, chrono::Utc::now().timestamp()).unwrap();
+        state.broadcast(held);
+        tokio::time::sleep(COALESCE + Duration::from_secs(1)).await;
+        assert_eq!(notices(&mut rx), 1);
+    }
+
     #[test]
     fn a_device_that_leaves_a_chat_has_seen_it_up_to_then() {
         let n = ReplyNotices::default();
@@ -523,6 +571,7 @@ mod tests {
         let from = |thread: &str| Reply {
             thread_id: Some(thread.into()),
             needs: false,
+            held: false,
         };
         let t0 = Instant::now();
         let n = ReplyNotices::default();
