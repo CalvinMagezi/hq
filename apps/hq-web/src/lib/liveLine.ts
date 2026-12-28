@@ -20,11 +20,22 @@ export function liveSentence(steps: StepLike[]): StepWords | null {
   return running ? wordsFor(running) : null
 }
 
-const HELPER_TOOLS = new Set(['spawn_subagents', 'agent_delegate', 'harness_session_spawn'])
+/** Helpers that answer inside this reply. One started on a computer reports later, so it is not one. */
+const HELPER_TOOLS = new Set(['spawn_subagents', 'agent_delegate'])
+
+/** The step keys (step_words.rs) that begin like this are about one thing, so the pause after them can say so. */
+const AFTER: Array<[StringKey, string[]]> = [
+  ['chat_live_after_web', ['web_', 'browser_']],
+  ['chat_live_after_notes', ['note']],
+  ['chat_live_after_computer', ['command_', 'program_', 'terminal_', 'computer', 'screen_', 'job_']],
+  ['chat_live_after_files', ['file_', 'files_', 'code_', 'document_', 'gdoc_', 'form_']],
+  ['chat_live_after_tasks', ['task']],
+  ['chat_live_after_mail', ['mail_']],
+]
 
 /**
  * What the line says when no step is running: HQ is waiting on the model, which is never idle time.
- * It names the phase, the steps done so far and the helpers that have reported back.
+ * It names what the last step was about and how many steps are done.
  */
 export function idleLine(
   steps: StepLike[],
@@ -35,9 +46,13 @@ export function idleLine(
   if (runningHelpers > 0) return { plural: 'chat_live_helpers_working', count: runningHelpers }
   const done = steps.filter((s) => s.status === 'done')
   if (done.length === 0) return { key: 'chat_live_reading' }
-  const helpers = done.filter((s) => HELPER_TOOLS.has(unwrapArgs(s.toolName, s.inputArgs)[0])).length
-  if (helpers > 0) return { key: 'chat_live_after_helpers', params: { n: String(done.length) } }
-  return { key: 'chat_live_next_step', params: { n: String(done.length) } }
+  const n = String(done.length)
+  const last = done[done.length - 1]
+  const [tool, args] = unwrapArgs(last.toolName, last.inputArgs)
+  if (HELPER_TOOLS.has(tool) && args?.blocking !== false) return { key: 'chat_live_after_helpers', params: { n } }
+  const key = wordsFor(last).key
+  const after = AFTER.find(([, starts]) => starts.some((start) => key.startsWith(start)))
+  return { key: after?.[0] ?? 'chat_live_next_step', params: { n } }
 }
 
 /** Whole seconds a turn has run; never negative, so a clock set back does not show "-3 s". */
