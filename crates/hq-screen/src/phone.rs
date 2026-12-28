@@ -194,9 +194,14 @@ pub fn call_phone(
         "screen.phone_act" => "screen.act",
         other => return Err(("unknown_method", format!("no method {other:?}"))),
     };
+    // Woken once a request. A wait that woke it again and again would light a phone that was
+    // locked while the wait was running.
+    let mut woken = false;
     live::waiting(method, params, || {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-        run::call(&mut Phone::new(adb, serial, guard), method, params)
+        let mut phone = Phone::new(adb, serial, guard);
+        phone.woken = std::mem::replace(&mut woken, true);
+        run::call(&mut phone, method, params)
     })
 }
 
@@ -262,6 +267,8 @@ pub(crate) struct Phone<'a> {
     /// A finger that is down: where it went down, and with which button.
     press: Option<((i32, i32), Button)>,
     mods: Vec<Modifier>,
+    /// This request already woke the display.
+    woken: bool,
 }
 
 /// `text` as one word of the phone's shell.
@@ -297,6 +304,7 @@ impl<'a> Phone<'a> {
             size: None,
             press: None,
             mods: Vec::new(),
+            woken: false,
         }
     }
 
@@ -476,6 +484,7 @@ impl Screen for Phone<'_> {
             Key::HomeScreen => 3,
             Key::Recents => 187,
             Key::Wake => 224,
+            Key::Lock => 223,
             Key::Backspace => 67,
             Key::Delete => 112,
             Key::Space => 62,
@@ -509,7 +518,9 @@ impl Screen for Phone<'_> {
 
     fn wake(&mut self) {
         // A dark screen pictures black. A locked phone stays locked.
-        let _ = self.keyevent(224);
+        if !self.woken {
+            let _ = self.keyevent(224);
+        }
     }
 
     fn may(&mut self, action: Option<&Action>) -> Result<(), Fail> {

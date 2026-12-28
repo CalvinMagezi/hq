@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { failWords } from '~/lib/failWords'
-import { addPhone, type ScreenComputer } from '~/lib/screenApi'
+import { addPhone, keepHqOut, restorePhone, type ScreenComputer } from '~/lib/screenApi'
 import { t } from '~/strings'
 
 /** Joining a computer to a phone over Wi-Fi, from what the phone's Wireless debugging screen shows. */
@@ -69,4 +69,58 @@ export function AddPhone({ computers, nameOf, onAdded }: { computers: ScreenComp
       </form>
     </details>
   )
+}
+
+/** A button that says, under it, how it went. */
+function Told({ label, busyLabel, help, run }: { label: string; busyLabel: string; help?: string; run(): Promise<string> }) {
+  const [busy, setBusy] = useState(false)
+  const [words, setWords] = useState<string | null>(null)
+  const press = async () => {
+    setBusy(true)
+    setWords(null)
+    try {
+      setWords(await run())
+    } catch (failed) {
+      setWords(failWords(failed))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="hq-screen-told">
+      {help && <p className="hq-screen-note a-body-sm">{help}</p>}
+      <button type="button" className="a-btn compact secondary" disabled={busy} onClick={() => void press()}>
+        {busy ? busyLabel : label}
+      </button>
+      {words && (
+        <p className="hq-screen-note a-body-sm" role="status">
+          {words}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** One tap for each computer that lost the phone it runs on. */
+export function RestorePhones({ computers, nameOf, onRestored }: { computers: ScreenComputer[]; nameOf: (host: string) => string; onRestored: () => void }) {
+  return computers
+    .filter((c) => c.restore)
+    .map((c) => (
+      <Told
+        key={c.host}
+        label={t('screen_restore_phone')}
+        busyLabel={t('screen_restore_phone_busy')}
+        help={t('screen_restore_phone_help', { name: nameOf(c.host) })}
+        run={async () => {
+          await restorePhone(c.host)
+          onRestored()
+          return t('screen_restore_phone_done')
+        }}
+      />
+    ))
+}
+
+/** Adding the app in front on a phone to the ones HQ does not look at or touch. */
+export function KeepOut({ host, phone }: { host: string; phone: string }) {
+  return <Told key={`${host}/${phone}`} label={t('screen_keep_out')} busyLabel={t('screen_keep_out')} run={async () => t('screen_keep_out_done', { app: (await keepHqOut(host, phone)).app })} />
 }

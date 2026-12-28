@@ -115,7 +115,7 @@ fn key_name(key: Key) -> Option<&'static str> {
         Key::PageUp => "pageup",
         Key::PageDown => "pagedown",
         Key::Tab => "tab",
-        Key::Space | Key::Char(_) | Key::Function(_) => return None,
+        Key::Space | Key::Lock | Key::Char(_) | Key::Function(_) => return None,
     })
 }
 

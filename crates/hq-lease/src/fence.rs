@@ -34,6 +34,8 @@ pub fn is_fenced_method(method: &str) -> bool {
             | "screen.phone_act"
             | "screen.phone_unlock"
             | "screen.phone_pair"
+            | "screen.phone_restore"
+            | "screen.phone_keep_out"
     ) || (method.starts_with("phone.") && method != "phone.status")
 }
 

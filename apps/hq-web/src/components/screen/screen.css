@@ -32,6 +32,7 @@
 .hq-watch-before{display:block;color:var(--ink-muted)}
 .hq-watch-buttons{display:flex;gap:8px}
 .hq-watch-buttons .a-btn{flex:1;min-height:44px;justify-content:center}
+.hq-screen-told{display:flex;flex:none;flex-direction:column;align-items:flex-start;gap:8px}
 .hq-screen-add{flex:none}
 .hq-screen-add summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 .hq-screen-add form{display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:420px}
