@@ -103,8 +103,9 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "suite", "confirm" | "offload"]
             // A click here is a click on another screen, without HQ's own card for that one.
             | ["api", "screen", _, "act"]
-            // What was copied there, and opening a locked computer, are the owner's alone.
-            | ["api", "screen", _, "clipboard" | "unlock"]
+            // What was copied there, opening a locked computer and adding a phone are the owner's
+            // alone.
+            | ["api", "screen", _, "clipboard" | "unlock" | "phone"]
     )
 }
 
