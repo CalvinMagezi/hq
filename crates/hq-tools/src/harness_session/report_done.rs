@@ -61,6 +61,11 @@ pub(super) fn told(args: &Value) -> Result<Told> {
             summary,
             artifacts: strings(args, "artifacts"),
             unsure: bounded(args, "unsure", MAX_UNSURE_CHARS, MAX_UNSURE),
+            checked: one_line(
+                args.get("checked").and_then(Value::as_str).unwrap_or(""),
+                super::proof::MAX_CHECKED_CHARS,
+            ),
+            untried: false,
         },
         not_saved: strings(args, "not_saved"),
     })
@@ -82,10 +87,22 @@ pub(super) fn done_note(report: &DoneReport) -> String {
         )
     };
     let unsure = unsure_line(report).map_or_else(String::new, |l| format!("\n{l}"));
+    let tried = tried_line(report).map_or_else(String::new, |l| format!("\n{l}"));
     format!(
-        "The helper's own words: \"{}\"\n{outputs}{unsure}",
+        "The helper's own words: \"{}\"\n{outputs}{tried}{unsure}",
         report.summary
     )
+}
+
+/// What the report says about trying the change; `None` when there was nothing to say.
+pub(super) fn tried_line(report: &DoneReport) -> Option<String> {
+    if !report.checked.is_empty() {
+        Some(format!("How it says it tried it: \"{}\"", report.checked))
+    } else {
+        report
+            .untried
+            .then(|| "It changed files and did not say how it tried them.".to_string())
+    }
 }
 
 /// The choices the helper said it is not sure about, as one line; `None` when it listed none.
@@ -125,6 +142,10 @@ impl HqTool for ReportDoneTool {
                     "items": { "type": "string" },
                     "description": "Up to three choices you made that you are not confident about, one short plain sentence each, with the alternative. Leave empty if none: do not pad."
                 },
+                "checked": {
+                    "type": "string",
+                    "description": "If you changed files: what you ran or opened to try the change and what you saw, or why it cannot be tried here."
+                },
                 "not_saved": {
                     "type": "array",
                     "items": { "type": "string" },
@@ -158,7 +179,7 @@ impl HqTool for ReportDoneTool {
         let Some(session) = super::caller_session(&args).map(str::to_string) else {
             bail!("only a session HQ launched can report that it is done");
         };
-        let told = told(&args)?;
+        let mut told = told(&args)?;
         let db = self.db.clone();
         tokio::task::spawn_blocking(move || -> Result<Value> {
             let row = super::control::get_row(&db, &session)?;
@@ -177,6 +198,14 @@ impl HqTool for ReportDoneTool {
                     "task": link.as_ref().map(|l| l.display_id.clone()),
                     "next": "Because part of your result was not saved, HQ has been told you are blocked, not done. Put the full text in a task comment if you can, then end your turn; HQ resumes you when the way to save it is open.",
                 }));
+            }
+            // Asked before the fold, so work is folded once, with its account.
+            if let Ok(host) = crate::agent_host::host(Some(&row.host)) {
+                match super::proof::look(&db, &*host, &row, &told.report.checked) {
+                    super::proof::Proof::Ask(answer) => return Ok(answer),
+                    super::proof::Proof::Untried => told.report.untried = true,
+                    super::proof::Proof::Fine => {}
+                }
             }
             // A member of a team that folds into one branch is not done until its commits are on
             // it: a conflict or uncommitted work sends it back to work.
