@@ -4,7 +4,8 @@
 //! The switch is for the owner's own work: every command, on every computer and phone HQ can reach,
 //! runs as written. Two short lists are left, and [`judge`] is the only place that reads them:
 //!
-//! - [`ALWAYS_HELD`]: money, and messages to other people in the owner's name.
+//! - [`ALWAYS_HELD`]: money, messages to other people in the owner's name, and deleting a calendar
+//!   event.
 //! - [`HELD_AFTER_OUTSIDE_TEXT`]: once the chat has read a stranger's page or mail, also sending
 //!   keys out, deletes outside a project and changes to HQ's own security.
 //!
@@ -23,9 +24,10 @@ use hq_tool_api::util::arg_str;
 
 pub use crate::skip_rules::{ALWAYS_HELD, HELD_AFTER_OUTSIDE_TEXT, Step, Verdict, still_waits};
 use crate::skip_rules::{
-    CHAT_HOSTS, Lines, PAYMENT_HOSTS, WIPE_REFUSAL, pays, screen_typed, writes_to_people,
+    CHAT_HOSTS, Lines, PAYMENT_HOSTS, WIPE_REFUSAL, deletes_events, pays, screen_typed,
+    writes_to_people,
 };
-use crate::{google, lockbox};
+use crate::{github_user, google, lockbox};
 
 /// Judges one call the switch covers. `outside_text`: the chat has read something a stranger could
 /// have written. `vault`: the vault's folder on this device.
@@ -43,6 +45,7 @@ pub fn judge(
     let held = |step: &Step| match step {
         Step::Money => spends(tool, remote_mcp, args, &lines),
         Step::Message => messages(tool, remote_mcp, args, &lines),
+        Step::CalendarDelete => deletes_from_calendar(tool, remote_mcp, args, &lines),
         Step::KeysOut => sends_keys(tool, remote_mcp, args, &lines),
         Step::DeleteOutside => deletes_outside(tool, args, &lines),
         Step::HqSecurity => changes_hq(tool, args, &lines),
@@ -209,9 +212,46 @@ fn messages(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
         || app_sends(remote_mcp, args)
         || key_reaches(tool, args, CHAT_HOSTS, REACHES_PEOPLE)
         || tool == google::TOOL && google::reaches_people(args)
+        || tool == google::save::TOOL && google::save::needs_owner(args)
+        || tool == github_user::api_tool::TOOL && github_user::api_tool::reaches_people(args)
         || crate::device_actions::reaches_someone(tool)
         || screen_step(tool, args, "send")
         || writes_to_people(lines)
+}
+
+/// Whether this takes an event off a calendar: the phone's, Google's, a connected app's, one
+/// reached with a saved key, or one a command names.
+fn deletes_from_calendar(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
+    tool == crate::calendar::DELETE_TOOL_NAME
+        || tool == google::TOOL && google::deletes_from_calendar(args)
+        || app_deletes_event(remote_mcp, args)
+        || tool == lockbox::CALL_TOOL
+            && lockbox::change(args).is_some_and(|c| {
+                let place = c.place.to_ascii_lowercase();
+                c.deletes
+                    && (place.contains("calendar")
+                        || place.contains("graph.microsoft.com") && place.contains("/events"))
+            })
+        || deletes_events(lines)
+}
+
+/// Whether a tool this call to a connected app runs removes an event, by its name.
+fn app_deletes_event(remote_mcp: bool, args: &Value) -> bool {
+    const REMOVES: &[&str] = &["delete", "remove", "cancel", "trash", "clear"];
+    const EVENTS: &[&str] = &[
+        "event",
+        "events",
+        "calendar",
+        "calendars",
+        "appointment",
+        "appointments",
+    ];
+    remote_mcp
+        && connected::tools_run(args).into_iter().any(|tool| {
+            let words = name_words(tool);
+            let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+            !connected::reads_or_drafts_name(tool) && has(REMOVES) && has(EVENTS)
+        })
 }
 
 /// Programs that can carry something off the computer.
@@ -307,6 +347,8 @@ fn sends_keys(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool
                 | "github_write"
                 | lockbox::CALL_TOOL
                 | google::TOOL
+                | google::save::TOOL
+                | github_user::api_tool::TOOL
         )
     {
         return looks_like_credential(&args.to_string());
@@ -414,6 +456,9 @@ fn deletes_outside(tool: &str, args: &Value, lines: &Lines) -> bool {
     }
     if tool == google::TOOL {
         return google::deletes_for_good(args);
+    }
+    if tool == github_user::api_tool::TOOL {
+        return github_user::api_tool::deletes_for_good(args);
     }
     if tool == crate::phone_adb::TOOL {
         return arg_str(args, "action") == "uninstall";

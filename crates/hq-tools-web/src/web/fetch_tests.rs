@@ -221,6 +221,11 @@ async fn a_js_shell_jina_cannot_render_is_reported_as_empty() {
         page.notes
     );
     assert!(
+        page.notes.iter().any(|n| n.contains("`test_browser`")),
+        "it says how to read it anyway: {:?}",
+        page.notes
+    );
+    assert!(
         page.notes.iter().any(|n| n.contains("no text")),
         "{:?}",
         page.notes
@@ -655,5 +660,44 @@ async fn a_picture_is_saved_and_what_only_says_it_is_one_is_not() {
     assert!(
         fetch(&server, "/img/logo.png").await.is_err(),
         "no folder, no picture"
+    );
+}
+
+#[test]
+fn find_keeps_the_part_of_a_long_page_that_holds_the_words() {
+    let filler = "Cause list entry, mention, before the registrar in chambers.\n".repeat(400);
+    let content = format!("{filler}Example Holdings v Doe, hearing.\n{filler}");
+    let total = content.len();
+    let mut page = FetchedPage {
+        url: "https://example.com/list.pdf".into(),
+        final_url: "https://example.com/list.pdf".into(),
+        content_type: "application/pdf".into(),
+        method: METHOD_PDF_TEXT,
+        content,
+        total_chars: total,
+        truncated: false,
+        notes: Vec::new(),
+        saved: None,
+    };
+    page.keep_matching("Holdings", 2_000);
+    assert!(
+        page.content.contains("Example Holdings v Doe"),
+        "{}",
+        page.content
+    );
+    assert!(page.content.len() < 2_100, "{}", page.content.len());
+    assert!(
+        page.notes[0].starts_with("showing 1 of 1 parts"),
+        "{:?}",
+        page.notes
+    );
+    assert!(page.how_to_read_the_rest().is_none());
+
+    page.keep_matching("zeppelin", 2_000);
+    assert!(page.content.is_empty());
+    assert!(
+        page.notes[1].starts_with("none of the words"),
+        "{:?}",
+        page.notes
     );
 }

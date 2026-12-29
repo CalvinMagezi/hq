@@ -43,8 +43,8 @@ pub struct OpenRouterProvider {
     http: reqwest::Client,
     api_key: String,
     api_base: String,
-    /// Reasoning effort forwarded as `thinking: {"effort": ...}` on endpoints
-    /// that support it (Kimi K3: low|high|max). None = server default.
+    /// How hard to think, where the endpoint takes it: `thinking.effort` on Kimi,
+    /// `reasoning.effort` on the Responses API. None = server default.
     thinking_effort: Option<String>,
     /// Speak the Responses API (`/responses`) instead of chat completions.
     responses_api: bool,
@@ -674,3 +674,6 @@ mod stalled_stream_tests {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod reasoning_tests;

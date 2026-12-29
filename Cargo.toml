@@ -4,6 +4,7 @@ members = [
     "crates/hq-cli",
     "crates/hq-canvas",
     "crates/hq-tools-canvas",
+    "crates/hq-apkpatch",
     "crates/hq-gate",
     "crates/hq-lease",
     "crates/hq-talk",
@@ -142,7 +143,7 @@ hq-convert = { path = "crates/hq-convert" }
 hq-export = { path = "crates/hq-export" }
 
 # HTML processing
-html2text = "0.14"
+html2text = "0.17.5"
 scraper = "0.27"
 
 # Utilities
@@ -202,6 +203,7 @@ hq-web = { path = "crates/hq-web" }
 
 hq-memory = { path = "crates/hq-memory" }
 hq-update = { path = "crates/hq-update" }
+hq-apkpatch = { path = "crates/hq-apkpatch" }
 hq-backup = { path = "crates/hq-backup" }
 hq-finance = { path = "crates/hq-finance" }
 hq-books = { path = "crates/hq-books" }

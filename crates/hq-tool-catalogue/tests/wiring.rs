@@ -355,7 +355,7 @@ fn every_tool_type_in_the_source_is_in_the_catalogue() {
             continue;
         }
         // Types behind a cargo feature this test run did not turn on.
-        if (file.contains("hq-tools-office") && !cfg!(feature = "suite"))
+        if ((file.contains("hq-tools-office") || ty == "DriveSaveTool") && !cfg!(feature = "suite"))
             || (ty == "GoogleWorkspaceTool" && !cfg!(feature = "gws"))
         {
             continue;
@@ -549,6 +549,31 @@ fn only_a_typed_turn_in_the_main_chat_can_pass_work_to_a_topic() {
     }
 }
 
+#[test]
+fn only_a_typed_turn_in_the_main_chat_can_split_work() {
+    let dir = tempfile::tempdir().unwrap();
+    // Jobs beside the chat do not need Topics.
+    let config = rich_config(dir.path());
+    let mut services = chat_services(dir.path(), &config, None, Provenance::OwnerTyped);
+    let main = services
+        .db
+        .as_ref()
+        .unwrap()
+        .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+        .unwrap();
+    let mut listed = |thread: &str, provenance| {
+        let chat = services.chat.as_mut().unwrap();
+        chat.identity = Some(RequestIdentity::from_web_thread(thread, false, false));
+        chat.provenance = provenance;
+        names(&services).iter().any(|n| n == "split_work")
+    };
+    assert!(listed(&main, Provenance::OwnerTyped));
+    assert!(!listed("a-job-beside-it", Provenance::OwnerTyped));
+    for provenance in [Provenance::Automated, Provenance::Ask, Provenance::SubAgent] {
+        assert!(!listed(&main, provenance), "{provenance:?}");
+    }
+}
+
 /// A `\` at the end of a line that is itself escaped sends the model a backslash, a newline and the
 /// indent of the source, on every turn.
 #[test]
@@ -639,4 +664,51 @@ async fn a_connected_tool_is_guarded_over_mcp() {
         said.starts_with(hq_tools::lockbox::door::NOT_FROM_HERE),
         "{said}"
     );
+}
+
+/// Asks about a screen, a phone or a board must reach the tool that does it. HQ's chat names at
+/// most three tools on its own (`tool_hint`), so the right one has to be among them.
+#[test]
+fn a_device_ask_finds_the_device_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mut chat = build_tools(&chat_services(
+        dir.path(),
+        &config,
+        None,
+        Provenance::OwnerTyped,
+    ));
+    chat.sort_by(|a, b| a.name().cmp(b.name()));
+    let docs = chat_rank_docs(&chat);
+    let cases = [
+        (
+            "open the app on my phone and tap the settings button",
+            "computer_screen",
+        ),
+        ("tap allow on my Note", "computer_screen"),
+        (
+            "click the permission dialog on my laptop",
+            "computer_screen",
+        ),
+        ("take a screenshot of my phone", "computer_screen"),
+        ("what is on my laptop screen right now", "computer_screen"),
+        ("is my ESP32 board plugged in", "device_state"),
+        ("check the battery on the air", "device_state"),
+        ("flash the esp32 firmware", "host_run"),
+        ("read the serial log from the board", "host_terminal"),
+        ("change the brightness on my phone", "phone_adb"),
+        ("send this file to my laptop", "host_file"),
+    ];
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|(query, expected)| {
+            let top: Vec<&str> = rank(&docs, query, 3)
+                .iter()
+                .map(|&i| docs[i].name)
+                .collect();
+            (!top.contains(expected))
+                .then(|| format!("{query:?}: expected {expected}, got {top:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }

@@ -33,6 +33,7 @@ mod ocr;
 mod only;
 mod permissions;
 mod phone;
+mod phone_memory;
 mod phone_ui;
 mod picture;
 mod private;
@@ -228,6 +229,15 @@ fn open() -> Result<run::Unsupported, Fail> {
 /// One call at a time, so two callers never interleave their clicks and keys.
 static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The turn a call takes. The owner's own look takes none: it only reads, and their tap must not
+/// wait for a picture that is still on its way. HQ's looks take one, so nothing changes what is in
+/// front between the check of which app that is and its picture.
+fn turn(method: &str, params: &Value) -> Option<std::sync::MutexGuard<'static, ()>> {
+    let owners_look =
+        method == "screen.look" && params.get("owner").and_then(Value::as_bool) == Some(true);
+    (!owners_look).then(|| TURN.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// Keeps a computer that can be unlocked from afar reachable. The host calls it as it starts.
 pub fn hold_reachable() {
     #[cfg(target_os = "macos")]
@@ -277,7 +287,7 @@ pub fn call(method: &str, params: &Value) -> Result<Value, Fail> {
 }
 
 fn call_once(method: &str, params: &Value) -> Result<Value, Fail> {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = turn(method, params);
     match open() {
         Ok(mut screen) => run::call(&mut screen, method, params),
         Err((code, message)) if method == "screen.status" => Ok(json!({

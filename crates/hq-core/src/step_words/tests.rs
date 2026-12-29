@@ -60,6 +60,10 @@ fn a_tool_no_table_names_falls_back_by_family_then_to_its_own_name() {
         said("helper_checked", &[])
     );
     assert_eq!(
+        line("host_something_new", json!({})),
+        said("computer_worked", &[])
+    );
+    assert_eq!(
         line("system_clock", json!({})),
         said("used", &[("tool", "system clock")])
     );
@@ -140,6 +144,114 @@ fn saved_steps_get_words_once() {
     assert_eq!(steps[2]["step"], json!({"key": "kept"}));
 }
 
+#[test]
+fn a_command_on_a_computer_is_not_a_helper() {
+    let on_laptop = |argv: Value| line("host_run", json!({"host": "laptop", "argv": argv}));
+    let to = |action: &str| said("command_to_on", &[("action", action), ("host", "laptop")]);
+    assert_eq!(
+        on_laptop(json!(["/usr/bin/cargo", "test"])),
+        to("run the tests")
+    );
+    // A shell line is read into what it does, and an argument is never shown.
+    assert_eq!(
+        on_laptop(json!(["sh", "-c", "cat notes.txt"])),
+        to("read a file")
+    );
+    assert_eq!(
+        line("host_run", json!({"argv": ["cat", "notes.txt"]})),
+        said("command_to", &[("action", "read a file")])
+    );
+    // What cannot be read through gets no phrase.
+    assert_eq!(
+        on_laptop(json!(["frobnicate", "--all"])),
+        said(
+            "program_on",
+            &[("program", "frobnicate"), ("host", "laptop")]
+        )
+    );
+    assert_eq!(
+        on_laptop(json!(["sh", "-c", "eval \"$X\""])),
+        said("command_on", &[("host", "laptop")])
+    );
+    assert_eq!(line("host_run", Value::Null), said("command_ran", &[]));
+}
+
+#[test]
+fn a_line_follows_the_action_and_names_the_computer() {
+    assert_eq!(
+        line("host_terminal", json!({"action": "open", "host": "laptop"})),
+        said("terminal_opened_on", &[("host", "laptop")])
+    );
+    assert_eq!(
+        line(
+            "desk_terminal",
+            json!({"action": "read", "host": "laptop:desk"})
+        ),
+        said("terminal_read_on", &[("host", "laptop")])
+    );
+    assert_eq!(
+        line(
+            "desk_terminal",
+            json!({"action": "delegate", "tool": "codex", "host": "laptop"})
+        ),
+        said("job_given_on", &[("name", "codex"), ("host", "laptop")])
+    );
+    assert_eq!(
+        line("host_overview", json!({"host": "all"})),
+        said("computers_looked", &[])
+    );
+    assert_eq!(
+        line("google", json!({"method": "gmail.users.messages.list"})),
+        said("mail_read", &[])
+    );
+    assert_eq!(
+        line("google", json!({"method": "drive.files.update"})),
+        said("drive_worked", &[])
+    );
+    assert_eq!(
+        line("github", json!({"path": "repos/o/r/pulls"})),
+        said("github_looked", &[])
+    );
+    assert_eq!(
+        line(
+            "github",
+            json!({"method": "POST", "path": "repos/o/r/issues"})
+        ),
+        said("github_changed", &[])
+    );
+    assert_eq!(
+        line("hq_zoho_call", json!({})),
+        said("app_used", &[("app", "Zoho")])
+    );
+    assert_eq!(
+        line(
+            "browser",
+            json!({"action": "open", "url": "https://www.example.com/a"})
+        ),
+        said("browser_opened", &[("site", "example.com")])
+    );
+}
+
+#[test]
+fn checking_on_a_helper_is_only_said_of_one_that_was_named() {
+    assert_eq!(
+        line("harness_session_status", json!({"session_id": "s1"})),
+        said("helper_checked", &[])
+    );
+    for tool in [
+        "harness_session_status",
+        "harness_session_list",
+        "harness_fleet_status",
+        "subagent_run_list",
+    ] {
+        assert_eq!(line(tool, json!({})), said("helpers_listed", &[]), "{tool}");
+    }
+    assert_eq!(
+        line("list_agents", json!({})),
+        said("helpers_available", &[])
+    );
+}
+
 /// The tables above and the catalogue the clients draw from must not drift apart.
 #[test]
 fn every_key_has_a_done_and_a_running_sentence() {
@@ -157,6 +269,11 @@ fn every_key_has_a_done_and_a_running_sentence() {
         keys.extend(plain(tool).map(str::to_string));
     }
     keys.extend(PREFIXES.iter().map(|(_, k)| k.to_string()));
+    for (_, _, on, without) in by_action::ON_COMPUTER {
+        keys.extend([on.to_string(), without.to_string()]);
+    }
+    keys.extend(by_action::BY_ACTION.iter().map(|(_, _, k)| k.to_string()));
+    keys.extend(by_action::OTHER_KEYS.iter().map(|k| k.to_string()));
     keys.extend(["helper_one", "helper_one_goal", "helpers_many", "used"].map(str::to_string));
     keys.sort();
     keys.dedup();

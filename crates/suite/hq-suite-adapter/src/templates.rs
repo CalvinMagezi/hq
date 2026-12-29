@@ -1,7 +1,8 @@
 //! Starter notes for the things people here keep on a phone: an invoice, a stock list, a savings
-//! group's ledger, a school fees tracker, a sales dashboard and a board deck. Money is in UGX. Each
-//! is an ordinary hqmd note with a little invented sample data to overwrite, so it opens as a working
-//! sheet, deck or dashboard (formulas, tiles and charts included) the first time.
+//! group's ledger, a school fees tracker and a sales dashboard. Money is in UGX. Each is an ordinary
+//! hqmd note with a little invented sample data to overwrite, so it opens as a working sheet or
+//! dashboard (formulas, tiles and charts included) the first time. Documents and decks are in
+//! [`written`].
 
 use std::path::Path;
 
@@ -9,15 +10,31 @@ use anyhow::{Result, bail};
 
 use crate::author::write_note;
 
-/// What `office_create` offers by name.
-pub const NAMES: &[&str] = &[
+pub mod written;
+
+/// The ones with figures, by name.
+const SHEETS: &[&str] = &[
     "invoice",
     "stock",
     "savings-group",
     "school-fees",
     "sales-dashboard",
-    "board-deck",
 ];
+
+/// What `office_create` offers by name: the written ones, the sheets, then those a company in this
+/// vault keeps for itself.
+pub fn names(vault: &Path) -> Vec<String> {
+    let mut out: Vec<String> = written::names()
+        .chain(SHEETS.iter().copied())
+        .map(str::to_string)
+        .collect();
+    for (name, _) in written::own_names(vault) {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
 
 /// A template: the `suite_kind` it makes and the text after the title heading.
 struct Template {
@@ -47,15 +64,11 @@ fn find(name: &str) -> Option<Template> {
             kind: "dashboard",
             body: SALES,
         },
-        "board-deck" => Template {
-            kind: "slides",
-            body: DECK,
-        },
         _ => return None,
     })
 }
 
-/// Makes a note from the named template and returns its vault-relative path.
+/// Makes a sheet or dashboard from the named template and returns its vault-relative path.
 pub fn create(vault: &Path, name: &str, title: &str, folder: Option<&str>) -> Result<String> {
     let title = title.trim();
     if title.is_empty() {
@@ -64,7 +77,7 @@ pub fn create(vault: &Path, name: &str, title: &str, folder: Option<&str>) -> Re
     let Some(t) = find(name) else {
         bail!(
             "`{name}` is not a template; use one of: {}",
-            NAMES.join(", ")
+            names(vault).join(", ")
         );
     };
     write_note(
@@ -148,27 +161,6 @@ const SALES: &str = "A small dashboard over the sales table below. Change a numb
 ```
 ";
 
-const DECK: &str = "A short deck to edit.
-
-## Where we are
-
-- Revenue this quarter: add the number
-- What went well
-- What did not
-
-## What we plan
-
-1. Next step one
-2. Next step two
-3. Next step three
-<!-- notes: Say who does what and by when. -->
-
-## What we need from you
-
-- A decision on the first item
-- An introduction or a resource
-";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,7 +173,7 @@ mod tests {
 
     #[test]
     fn every_template_makes_a_valid_note_of_its_kind_and_never_replaces_one() {
-        for name in NAMES {
+        for name in SHEETS {
             let (d, rel) = made(name);
             let text = std::fs::read_to_string(d.path().join(&rel)).unwrap();
             assert!(text.starts_with("---\ntitle: "), "{name}");
@@ -203,7 +195,9 @@ mod tests {
         ] {
             let (d, rel) = made(name);
             let text = std::fs::read_to_string(d.path().join(&rel)).unwrap();
-            let (bytes, line) = crate::author::sheet_bytes(&text, "xlsx").unwrap().unwrap();
+            let (bytes, line) = crate::author::sheet_bytes(d.path(), &text, "xlsx")
+                .unwrap()
+                .unwrap();
             assert!(bytes.len() > 500, "{name}");
             assert!(!line.contains("saved as text"), "{name}: {line}");
         }

@@ -6,7 +6,6 @@ use anyhow::{Result, bail};
 use serde_yaml::{Mapping, Value};
 
 use crate::skill_audit::{archive_current, rollback};
-use crate::skill_model::parse::parse_skill;
 use crate::skill_model::validate::Severity;
 use crate::skill_model::validate::hint_problem;
 use crate::skill_model::validate::validate_skill;
@@ -20,6 +19,13 @@ pub const REVIEWER: &str = "skill-review";
 pub const MANAGED_KEY: &str = "managed";
 /// A patch may not grow a body past this; existing larger bodies may still shrink.
 pub const MAX_PATCHED_BODY_CHARS: usize = 20_000;
+/// One added rule; longer is a paragraph, which a small model reads badly.
+pub const MAX_ADDED_LINE_CHARS: usize = 300;
+/// Adding lines stops here; a fuller skill has to be tidied with a patch instead.
+pub const MAX_ADDED_BODY_CHARS: usize = 8_000;
+/// Share of an added line's words an existing line must already have to count as saying it.
+const ALREADY_SAID_SHARE: f64 = 0.9;
+const DEFAULT_SECTION: &str = "Notes";
 const SKILL_FILE: &str = "SKILL.md";
 const FENCE: &str = "---";
 
@@ -28,6 +34,9 @@ const FENCE: &str = "---";
 pub struct SkillEdit<'a> {
     /// Replace `old` with `new` in the body; `old` must occur exactly once.
     pub patch: Option<(&'a str, &'a str)>,
+    /// Append one bullet, `(section, line)`, under that heading; the heading is made if missing.
+    /// Needs no quoting of the old text and changes no existing line.
+    pub add: Option<(&'a str, &'a str)>,
     pub add_hints: &'a [String],
     /// `Some(true)` sets `managed: true`, `Some(false)` removes the key.
     pub managed: Option<bool>,
@@ -88,6 +97,107 @@ fn patch_body(body: &str, old: &str, new: &str) -> Result<String> {
     Ok(patched)
 }
 
+/// `(level, title)` of a markdown heading line.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let level = line.bytes().take_while(|b| *b == b'#').count();
+    let title = line.get(level..)?.strip_prefix(' ')?;
+    (level > 0).then_some((level, title.trim()))
+}
+
+fn words(line: &str) -> std::collections::HashSet<String> {
+    line.split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| w.len() > 2 && !matches!(w.as_str(), "the" | "and" | "for"))
+        .collect()
+}
+
+fn already_says(body: &str, line: &str) -> bool {
+    let wanted = words(line);
+    !wanted.is_empty()
+        && body.lines().any(|have| {
+            let shared = wanted.intersection(&words(have)).count();
+            shared as f64 >= wanted.len() as f64 * ALREADY_SAID_SHARE
+        })
+}
+
+/// `body` with one bullet added at the end of `section`.
+fn add_line(body: &str, section: &str, line: &str) -> Result<String> {
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = line
+        .strip_prefix("- ")
+        .or_else(|| line.strip_prefix("* "))
+        .unwrap_or(&line);
+    if line.is_empty() {
+        bail!("the line to add is empty");
+    }
+    if line.len() > MAX_ADDED_LINE_CHARS {
+        bail!("the line to add is over {MAX_ADDED_LINE_CHARS} chars; write one short rule");
+    }
+    if already_says(body, line) {
+        bail!("the skill already says this");
+    }
+    let section = section.trim().trim_start_matches('#').trim();
+    let section = if section.is_empty() || section.contains('\n') {
+        DEFAULT_SECTION
+    } else {
+        section
+    };
+
+    let mut lines: Vec<String> = body.lines().map(str::to_string).collect();
+    let mut fenced = false;
+    let mut found: Option<usize> = None;
+    let mut end = lines.len();
+    let mut level = 0;
+    for (i, l) in lines.iter().enumerate() {
+        if l.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        let Some((depth, title)) = heading(l).filter(|_| !fenced) else {
+            continue;
+        };
+        if found.is_none() && title.eq_ignore_ascii_case(section) {
+            found = Some(i);
+            level = depth;
+        } else if found.is_some() && depth <= level {
+            end = i;
+            break;
+        }
+    }
+    match found {
+        Some(start) => {
+            let last = (start..end)
+                .rev()
+                .find(|i| !lines[*i].trim().is_empty())
+                .unwrap_or(start);
+            let mut at = last + 1;
+            if last == start {
+                lines.insert(at, String::new());
+                at += 1;
+            }
+            lines.insert(at, format!("- {line}"));
+        }
+        None => {
+            while lines.last().is_some_and(|l| l.trim().is_empty()) {
+                lines.pop();
+            }
+            lines.extend([
+                String::new(),
+                format!("## {section}"),
+                String::new(),
+                format!("- {line}"),
+            ]);
+        }
+    }
+    let mut out = lines.join("\n");
+    if body.ends_with('\n') {
+        out.push('\n');
+    }
+    if out.len() > MAX_ADDED_BODY_CHARS {
+        bail!("the skill is full ({MAX_ADDED_BODY_CHARS} chars); tidy it with a patch first");
+    }
+    Ok(out)
+}
+
 /// Adds usable, new hints; turns on auto-loading so they can fire.
 fn add_hints(fm: &mut Mapping, wanted: &[String], has_summary: bool) -> Vec<String> {
     let mut hints: Vec<Value> = match fm.get("hints") {
@@ -134,11 +244,21 @@ fn bump_version(fm: &mut Mapping) -> u32 {
 /// Compute the edited SKILL.md text without writing it.
 pub fn edited_text(skills_dir: &Path, name: &str, edit: &SkillEdit) -> Result<Edited> {
     let raw = read_live(skills_dir, name)?;
-    let (mut fm, body) = split_frontmatter(&raw)?;
-    let body = match edit.patch {
+    edited_from(skills_dir, name, &raw, edit)
+}
+
+/// The same edit applied to `raw`, a text of skill `name` other than the live one (a staged
+/// proposal).
+pub fn edited_from(skills_dir: &Path, name: &str, raw: &str, edit: &SkillEdit) -> Result<Edited> {
+    validate_skill_name(name)?;
+    let (mut fm, body) = split_frontmatter(raw)?;
+    let mut body = match edit.patch {
         Some((old, new)) => patch_body(body, old, new)?,
         None => body.to_string(),
     };
+    if let Some((section, line)) = edit.add {
+        body = add_line(&body, section, line)?;
+    }
     let has_summary = skills_dir.join(name).join("SUMMARY.md").is_file();
     let hints_added = add_hints(&mut fm, edit.add_hints, has_summary);
     match edit.managed {
@@ -150,11 +270,14 @@ pub fn edited_text(skills_dir: &Path, name: &str, edit: &SkillEdit) -> Result<Ed
         }
         None => {}
     }
-    let content_changed = edit.patch.is_some() || !hints_added.is_empty();
+    let content_changed = edit.patch.is_some() || edit.add.is_some() || !hints_added.is_empty();
     let version = if content_changed {
         bump_version(&mut fm)
     } else {
-        parse_skill(skills_dir, name).map_or(1, |s| s.provenance.version)
+        fm.get("provenance")
+            .and_then(|p| p.get("version"))
+            .and_then(Value::as_u64)
+            .unwrap_or(1) as u32
     };
     let text = format!("{FENCE}\n{}{FENCE}\n{body}", serde_yaml::to_string(&fm)?);
     if text == raw {
@@ -165,6 +288,18 @@ pub fn edited_text(skills_dir: &Path, name: &str, edit: &SkillEdit) -> Result<Ed
         version,
         hints_added,
     })
+}
+
+/// Takes a skill out of the catalog and out of auto-loading without deleting it: `load_skill`
+/// still finds it by name, and reverting the skill brings it back.
+pub fn set_aside(skills_dir: &Path, name: &str, on: &str) -> Result<String> {
+    let raw = read_live(skills_dir, name)?;
+    let (mut fm, body) = split_frontmatter(&raw)?;
+    fm.insert("bundleOnly".into(), Value::Bool(true));
+    fm.insert("retired".into(), Value::String(on.to_string()));
+    let text = format!("{FENCE}\n{}{FENCE}\n{body}", serde_yaml::to_string(&fm)?);
+    write_live(skills_dir, name, &text)?;
+    Ok(text)
 }
 
 fn error_messages(skills_dir: &Path, name: &str) -> Vec<String> {
@@ -213,6 +348,7 @@ pub fn edit_skill(skills_dir: &Path, name: &str, edit: &SkillEdit) -> Result<Edi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skill_model::parse::parse_skill;
 
     const FIXTURE: &str = r#"---
 name: gws-docs-workflow

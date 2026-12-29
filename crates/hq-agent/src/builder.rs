@@ -817,8 +817,12 @@ impl SessionBuilder {
         // A read-only session cannot write a plan, so it is not told to.
         let plans_in_hq = self.permission_mode != PermissionMode::DontAsk
             && prompt::plans_in_hq(&governed_registry.names().collect(), self.subagent_depth);
+        let plan_notes = plans_in_hq
+            && self.system_prompt.is_none()
+            && session_config.agent_name == hq_db::adoption::OWNER_AGENT;
         let sent = governed_registry.active_definitions();
         let reads_code = prompt::reads_code(sent.iter().map(|d| d.name.as_str()));
+        let draws = governed_registry.names().any(|n| n == "canvas");
         let weak_catalog = matches!(self.session_profile, SessionProfile::Weak)
             .then(|| governed_registry.catalog_block_by_category())
             .filter(|b| !b.is_empty());
@@ -836,6 +840,9 @@ impl SessionBuilder {
         );
         session.session_id = session_id;
         session.set_taint(taint);
+        if let Some(computers) = self.second_route_computers(&shared_db) {
+            session.set_second_route(computers);
+        }
         session.set_egress_gate(self.egress_gate.clone());
 
         // Explicit root backend: when the versioned `backends` chain is
@@ -861,6 +868,14 @@ impl SessionBuilder {
         session.set_drop_tool_output(self.config.context_fold.drop_tool_output);
         session.set_read_script(self.config.agent.read_script);
         session.set_stable_tools(self.config.context_fold.stable_tools);
+        session.set_plan_notes(plan_notes);
+        session.set_show_notes(
+            draws
+                && self.is_owner_chat()
+                && self.permission_mode != PermissionMode::DontAsk
+                && self.system_prompt.is_none()
+                && session_config.agent_name == hq_db::adoption::OWNER_AGENT,
+        );
 
         self.apply_system_prompt(
             &mut session,
@@ -873,6 +888,7 @@ impl SessionBuilder {
                 capability_block,
                 plans_in_hq,
                 reads_code,
+                draws,
                 context_window: session_config.context_window,
                 identity: hq_core::config::runtime_identity_block(&self.config),
             },
@@ -910,6 +926,8 @@ impl SessionBuilder {
 mod cache_prefix_tests;
 #[cfg(test)]
 mod compat_tests;
+#[cfg(test)]
+mod routing_asks;
 #[cfg(all(test, feature = "suite"))]
 mod scenarios;
 #[cfg(test)]

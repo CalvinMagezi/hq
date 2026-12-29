@@ -260,6 +260,26 @@ pub fn count_invocations(conn: &Connection, skill_name: &str) -> Result<u32> {
     Ok(count)
 }
 
+/// Whether any load on record is at least `days` old: without that, "not loaded in `days`" only
+/// means the records do not go back that far.
+pub fn records_older_than(conn: &Connection, days: u32) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM skill_invocations WHERE loaded_at <= datetime('now', ?1))",
+        params![format!("-{days} days")],
+        |row| row.get(0),
+    )?)
+}
+
+/// Whether `skill_name` was loaded in the last `days`.
+pub fn loaded_within(conn: &Connection, skill_name: &str, days: u32) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM skill_invocations
+                        WHERE skill_name = ?1 AND loaded_at > datetime('now', ?2))",
+        params![skill_name, format!("-{days} days")],
+        |row| row.get(0),
+    )?)
+}
+
 /// Aggregate outcome score (mean of non-null scores) for a given skill.
 ///
 /// Includes the scores of invocations whose raw rows have aged out into the monthly roll-ups.

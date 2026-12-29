@@ -769,8 +769,8 @@ impl FakeAdb {
         let asked = self.asked.borrow();
         asked
             .iter()
+            .map(|l| l.replace("input keyevent 224 >/dev/null 2>&1; ", ""))
             .filter_map(|l| l.strip_prefix("-s S1 shell input ").map(str::to_string))
-            .filter(|l| l != "keyevent 224")
             .collect()
     }
 }
@@ -928,7 +928,58 @@ fn a_waiting_look_wakes_a_phone_once() {
     let asked = adb.asked.borrow();
     let count = |end: &str| asked.iter().filter(|l| l.ends_with(end)).count();
     assert!(count("screencap -p") > 1, "{asked:?}");
-    assert_eq!(count("keyevent 224"), 1, "{asked:?}");
+    let woken = asked.iter().filter(|l| l.contains("keyevent 224")).count();
+    assert_eq!(woken, 1, "{asked:?}");
+}
+
+/// A phone whose `screencap | gzip` answers, with the dots of a small grey screen.
+#[derive(Default)]
+struct PackingAdb(std::cell::RefCell<Vec<String>>);
+
+impl Adb for PackingAdb {
+    fn run(&self, args: &[&str]) -> Result<Vec<u8>, Fail> {
+        let line = args.join(" ");
+        self.0.borrow_mut().push(line.clone());
+        Ok(if line.ends_with("window displays") {
+            b"cur=108x240".to_vec()
+        } else if line.ends_with("screencap 2>/dev/null | gzip -1") {
+            let mut raw: Vec<u8> = [108u32, 240, 1, 1]
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect();
+            raw.extend([90u8, 90, 90, 255].repeat(108 * 240));
+            let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            std::io::Write::write_all(&mut packed, &raw).expect("packs");
+            packed.finish().expect("packs")
+        } else if line.ends_with("screencap -p") {
+            let mut png = std::io::Cursor::new(Vec::new());
+            RgbImage::from_pixel(108, 240, image::Rgb([90, 90, 90]))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("a small png");
+            png.into_inner()
+        } else {
+            Vec::new()
+        })
+    }
+}
+
+#[test]
+fn a_phones_packed_dots_are_its_picture_and_a_tap_then_goes_in_one_trip() {
+    // A serial of its own: what is remembered of a phone lasts as long as the program.
+    let adb = PackingAdb::default();
+    let shot = call_phone(&adb, "PACKED1", "screen.phone_look", &json!({}), None).unwrap();
+    assert_eq!(
+        (shot["width"].as_u64(), shot["height"].as_u64()),
+        (Some(108), Some(240))
+    );
+    assert!(!adb.0.borrow().iter().any(|l| l.ends_with("screencap -p")));
+    adb.0.borrow_mut().clear();
+    let tap = json!({"owner": true, "actions": [{"type": "click", "x": 0.5, "y": 0.5}]});
+    call_phone(&adb, "PACKED1", "screen.phone_act", &tap, None).unwrap();
+    assert_eq!(
+        *adb.0.borrow(),
+        ["-s PACKED1 shell input keyevent 224 >/dev/null 2>&1; input tap 54 120"]
+    );
 }
 
 /// Stands in for the HQ app on a phone: keeps what it was asked.

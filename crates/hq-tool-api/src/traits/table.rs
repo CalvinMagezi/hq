@@ -143,6 +143,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("computer_screen", &[KeyAgent, KeySession, UntrustedSource, OwnerAttested]),
     // Full scope only: it asks on a card of its own, and runs nothing wider than a helper would.
     ("work_pass", &[UntrustedSource]),
+    ("full_pass", &[KeyAgent, UntrustedSource]),
     ("desk_terminal", &[UntrustedSource]),
     ("phone_adb", &[OwnerAttested]),
     ("phone_hotspot", &[OwnerAttested]),
@@ -162,6 +163,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("history_restore", &[KeyRead, KeyHandoff, KeyNotes, UntrustedSource, EagerPhone, ReadOnly]),
     ("memory_entity_graph", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("send_to_topic", &[NoAskDenied, EagerPhone, ReadOnlyDenied]),
+    ("split_work", &[NoAskDenied, ReadOnlyDenied]),
     ("session_search", &[KeyRead, KeyHandoff, KeyNotes, UntrustedSource, EagerPhone, ReadOnly]),
     ("tool_output_read", &[UntrustedSource]),
     ("topic_manage", &[]),
@@ -175,6 +177,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // office
     ("canvas", &[KeyAgent, VaultWrite]),
     ("canvas_look", &[KeyAgent, UntrustedSource]),
+    ("drive_save", &[Outward, OwnerAttested]),
     ("office_check", &[UntrustedSource]),
     ("office_create", &[]),
     ("office_edit", &[]),
@@ -301,6 +304,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("web_fetch", &[UntrustedSource, SeenUrlSource, NoticeR1, EagerPhone]),
     ("web_search", &[UntrustedSource, SeenUrlSource, EagerPhone, CapabilityFloor]),
     // lockbox
+    ("github", &[KeyAgent, KeySession, OwnToolNoAsk, UntrustedSource, Outward, OwnerAttested]),
     ("google", &[KeyAgent, KeySession, OwnToolNoAsk, UntrustedSource, Outward, OwnerAttested]),
     ("lockbox", &[KeyAgent, KeySession, OwnToolNoAsk]),
     ("lockbox_call", &[KeyAgent, KeySession, OwnToolNoAsk, UntrustedSource, Outward, OwnerAttested]),

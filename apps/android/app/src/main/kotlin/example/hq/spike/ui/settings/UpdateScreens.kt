@@ -81,7 +81,7 @@ internal fun UpdateCard(ui: SettingsUi, actions: SettingsActions) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(stringResource(R.string.upd_card_title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
-        Text(if (m.size > 0) w.s(R.string.upd_card_body, m.version, DownloadWords.size(w, m.size)) else w.s(R.string.upd_card_body_no_size, m.version), style = HqType.BodySm, color = Mts.Ink)
+        Text(if (m.size > 0) w.s(R.string.upd_card_body, m.version, DownloadWords.size(w, Updater.downloadSize(m))) else w.s(R.string.upd_card_body_no_size, m.version), style = HqType.BodySm, color = Mts.Ink)
         CardButton(stringResource(R.string.upd_card_see), true) { actions.onPage(SettingsPage.Update) }
         if (ui.backup.saveCopyOn) CardButton(stringResource(R.string.upd_card_save_copy), false) { actions.onPage(SettingsPage.About) }
     }

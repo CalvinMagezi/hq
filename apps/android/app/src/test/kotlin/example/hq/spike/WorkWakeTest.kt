@@ -52,6 +52,19 @@ class WorkWakeTest {
         assertEquals("a renewal does not restart the stretch", t0, next.hold.since)
     }
 
+    @Test fun aReplyBeingWrittenKeepsThePhoneAwakeWithNoHelpers() {
+        val replying = Work(helpers = 0, edge = 0, turns = 1)
+        val first = WorkWakeRules.step(Hold.None, replying, t0)
+        assertEquals(Action.Acquire, first.action)
+        assertEquals(Action.Release, WorkWakeRules.step(first.hold, none, t0 + 60_000).action)
+    }
+
+    @Test fun aReplyStartingOrEndingIsNoticed() {
+        assertTrue(WorkWakeRules.turnMoved("""{"thread_id":"t1","type":"turn_start"}"""))
+        assertTrue(WorkWakeRules.turnMoved("""{"thread_id":"t1","type":"turn_end"}"""))
+        assertFalse(WorkWakeRules.turnMoved("""{"text":"\"type\":\"turn_start\"","type":"text_delta"}"""))
+    }
+
     @Test fun theLockGoesWhenTheWorkEnds() {
         val held = WorkWakeRules.step(Hold.None, busy, t0).hold
         val end = WorkWakeRules.step(held, none, t0 + 60_000)

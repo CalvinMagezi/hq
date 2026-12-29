@@ -306,9 +306,12 @@ impl Call {
     fn of(body: &Value) -> Self {
         let params = &body["params"];
         let outer = params["name"].as_str().unwrap_or_default();
-        let via_hq_call = hq_mcp::gateway::runs_a_tool(outer);
+        // `hq_show` is a call of one tool under its own name, and is judged as that call.
+        let shown = (outer == hq_mcp::show::SHOW_TOOL)
+            .then(|| Value::Object(hq_mcp::show::call_args(params["arguments"].as_object())));
+        let via_hq_call = shown.is_some() || hq_mcp::gateway::runs_a_tool(outer);
         let (tool, args) = if via_hq_call {
-            let inner = &params["arguments"];
+            let inner = shown.as_ref().unwrap_or(&params["arguments"]);
             let args = match &inner["args"] {
                 Value::Null => json!({}),
                 a => a.clone(),

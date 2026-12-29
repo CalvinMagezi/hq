@@ -95,11 +95,42 @@ delete mail.
 | The same in a folder or file others can open | yes |
 | Sending, sharing, inviting, deleting, and every method not listed in `google/care.rs` | yes |
 
+`drive_save` (HQ's own chat only, `google/save.rs`) saves a finished document in one step: it makes a
+Google Doc and a PDF from the note (Google Slides and a PDF for a deck, an Excel file for a sheet) and puts
+them in "HQ documents", in a folder per company that HQ made itself. The note keeps the ids
+(`drive_id`, `drive_pdf_id`, `drive_link`, `drive_saved`), so the next save is a new version behind the
+same links. It goes through the same checks as `google`: a file others can open changes only on the
+owner's card, which covers the files the call names and no others. A document somebody edited in Google
+since the last save is not written over unless the owner says so.
+
 HQ asks Google whether a file or folder is shared before each unasked save. What makes Google fetch an
 address (a picture by link, a formula) also asks, since an address can carry text out.
 
 While **Skip permissions** is on, only what reaches somebody else waits: sending, sharing, inviting,
 forwarding, commenting. Once the chat has read text from outside, deleting for good waits too.
+
+### GitHub
+
+Settings, Lockbox, **GitHub** connects the owner's own account. There is nothing to type or register.
+The first time, GitHub shows three pages: make the owner's private HQ App, install it (on all
+repositories, or the ones picked), and sign in. After that, signing in again is one press. The browser
+comes back to HQ on the machine that runs it.
+
+What is kept is one item: the pass GitHub gave HQ to act as the owner, which HQ renews, and the App's own
+key. Switching it off, shutting the Lockbox or removing it cuts HQ off. A sign-in by any account other than
+the App's owner is not kept. The App stays on GitHub until the owner deletes it there.
+
+The `github` tool makes any call of GitHub's REST or GraphQL API, on any machine, with no `gh` and no
+checkout. `github_read` and `github_clone` use the same sign-in. `lockbox_call` refuses this item.
+
+Looking at anything runs at once. **Every change asks the owner first**, whatever it is and wherever it
+goes: an issue or a comment in a private repository as much as a merge or a delete. A call from outside
+HQ's own chat that changes something is refused unless the owner approved that call. While **Skip
+permissions** is on, only what reaches somebody else waits, and deleting for good once the chat has read
+text from outside.
+
+Code: `crates/hq-tools/src/github/connect.rs` (the browser steps) and `crates/hq-tools/src/github_user/`
+(`account.rs` the item, `api_tool.rs` the tool and what asks).
 
 ### Remote MCP servers
 

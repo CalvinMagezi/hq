@@ -840,6 +840,24 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/screen/{host}/keep-out",
             post(screen_api::keep_out_handler),
         )
+        // A live terminal on the owner's computers. A shell, so owner-only like the screen.
+        .route("/api/terminals", get(terminals_api::list_handler))
+        .route(
+            "/api/terminals/{host}/view",
+            post(terminals_api::view_handler),
+        )
+        .route(
+            "/api/terminals/{host}/input",
+            post(terminals_api::input_handler),
+        )
+        .route(
+            "/api/terminals/{host}/resize",
+            post(terminals_api::resize_handler),
+        )
+        .route(
+            "/api/terminals/{host}/open",
+            post(terminals_api::open_handler),
+        )
         .route("/api/workbench/hosts", get(workbench_api::hosts_handler))
         .route(
             "/api/workbench/lockdown",
@@ -864,10 +882,15 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/walk-away/extend", post(walk_away_api::extend_handler))
         .route("/api/walk-away/stop", post(walk_away_api::stop_handler))
         // A live spoken talk: its record, look ups and the work handed over in it. Owner-only; Lite
-        // does not serve it, and nothing here answers a request that waits for the owner.
+        // does not serve it, and nothing here says yes to a request that waits for the owner.
         .route("/api/talk", post(talk_api::start_handler))
         // The same talk run here, for a phone that hears and speaks and has no model of its own.
         .route("/api/talk/live", get(talk_api::live_handler))
+        // Whether a provider's model may answer in a talk: the owner's own tap, never the chat's.
+        .route(
+            "/api/talk/settings",
+            get(talk_api::settings_handler).put(talk_api::change_settings_handler),
+        )
         .route(
             "/api/talk/{id}",
             get(talk_api::read_handler).delete(talk_api::forget_handler),
@@ -878,6 +901,10 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/talk/{id}/change", post(talk_api::change_handler))
         .route("/api/talk/{id}/stop", post(talk_api::stop_handler))
         .route("/api/talk/{id}/news", post(talk_api::news_handler))
+        .route("/api/talk/{id}/cards", post(talk_api::cards_handler))
+        .route("/api/talk/{id}/answer", post(talk_api::answer_handler))
+        .route("/api/talk/{id}/pick", post(talk_api::pick_handler))
+        .route("/api/talk/{id}/decline", post(talk_api::decline_handler))
         .route("/api/talk/{id}/end", post(talk_api::end_handler))
         // HQ beside a desk: one read-only turn, never typed into the desk. Owner-only; Lite does not serve it.
         .route("/api/desks/ask", post(desks_ask::ask_handler))
@@ -1020,6 +1047,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     let router = match github_connect_api::flow_for(&state) {
         Some(flow) => router
             .merge(github_connect_api::browser_routes(flow.clone()))
+            .merge(github_connect_api::lockbox_routes(flow.clone()))
             .merge(github_connect_api::owner_routes(flow).route_layer(
                 axum::middleware::from_fn_with_state(
                     state.clone(),

@@ -203,6 +203,16 @@ pub(super) async fn build_measurement_session_with(
     profile: SessionProfile,
     adjust: impl FnOnce(&mut HqConfig),
 ) -> AgentSession {
+    build_session_for(profile, false, adjust).await
+}
+
+/// The same session as the owner typing in their own chat (`live`), which is what the tools that
+/// refuse any other turn (the test browser, their own Chrome, their screens) are offered to.
+pub(super) async fn build_session_for(
+    profile: SessionProfile,
+    live: bool,
+    adjust: impl FnOnce(&mut HqConfig),
+) -> AgentSession {
     let dir = std::env::temp_dir().join(format!(
         "hq-builder-measure-{}",
         std::time::SystemTime::now()
@@ -225,6 +235,7 @@ pub(super) async fn build_measurement_session_with(
 
     let session_config = SessionConfig {
         model: "relay".to_string(),
+        is_live_user_turn: live,
         ..SessionConfig::default()
     };
 
@@ -688,15 +699,13 @@ async fn governed_tools_preserve_deferral_and_category() {
     assert_eq!(deferred, sorted, "deferred_catalog must be sorted by name");
 }
 
-/// End-to-end proof that `configure_native_hq_builder` — the actual function
-/// `run_native_hq` calls for both the Telegram relay and the HTTP proxy — keeps the request small
-/// for the exact failing message from the Task 6 incident ("Remember the code word plum42.",
-/// which overran a 12,000 tokens-per-minute limit) **without taking a tool away**. The schemas
-/// of the non-core tools are deferred behind `tool_search`; the old `SessionProfile::Weak`
-/// downgrade removed them, and a word like "note" cost the owner's chat its helper, host, task
-/// and settings tools.
+/// End-to-end proof that `configure_native_hq_builder`, the function `run_native_hq` calls for
+/// every chat surface, keeps the request small on a full profile **without taking a tool away**.
+/// The schemas of the non-core tools are deferred behind `tool_search`; the old
+/// `SessionProfile::Weak` downgrade removed them, and a word like "note" cost the owner's chat its
+/// helper, host, task and settings tools.
 #[tokio::test]
-async fn a_vault_shaped_message_defers_schemas_but_keeps_every_tool() {
+async fn every_message_defers_schemas_but_keeps_every_tool() {
     let dir = std::env::temp_dir().join(format!(
         "hq-native-hq-gate-test-{}",
         std::time::SystemTime::now()
@@ -712,38 +721,20 @@ async fn a_vault_shaped_message_defers_schemas_but_keeps_every_tool() {
         ..Default::default()
     };
 
-    let build_for_prompt = |prompt: &'static str| {
-        let config = config.clone();
-        let dir = dir.clone();
-        async move {
-            // A typed turn: `model_switch` needs a live user turn to be listed at all.
-            let builder = SessionBuilder::from_config(&config)
-                .working_dir(dir)
-                .session_config(SessionConfig {
-                    is_live_user_turn: true,
-                    ..SessionConfig::default()
-                });
-            let builder = crate::native_hq::configure_native_hq_builder(
-                builder,
-                &config,
-                prompt,
-                "base instructions".to_string(),
-            );
-            builder.build().await.expect("session should build")
-        }
-    };
+    // A typed turn: `model_switch` needs a live user turn to be listed at all.
+    let builder = SessionBuilder::from_config(&config)
+        .working_dir(dir)
+        .session_config(SessionConfig {
+            is_live_user_turn: true,
+            ..SessionConfig::default()
+        });
+    let session =
+        crate::native_hq::configure_native_hq_builder(builder, "base instructions".to_string())
+            .build()
+            .await
+            .expect("session should build");
 
-    let vault_session = build_for_prompt("Remember the code word plum42.").await;
-    let calendar_session = build_for_prompt("What's on my calendar tomorrow?").await;
-
-    let (vault_names, calendar_names) = (
-        vault_session.tool_names().await,
-        calendar_session.tool_names().await,
-    );
-    assert_eq!(
-        vault_names, calendar_names,
-        "the words of a message must never change which tools the chat has"
-    );
+    let names = session.tool_names().await;
     for kept in [
         "harness_session_spawn",
         "host_list",
@@ -752,88 +743,35 @@ async fn a_vault_shaped_message_defers_schemas_but_keeps_every_tool() {
         "task_lifecycle_set",
         "skill_manage",
     ] {
-        assert!(
-            vault_names.iter().any(|n| n == kept),
-            "a vault-shaped message lost {kept}"
-        );
+        assert!(names.iter().any(|n| n == kept), "the chat lost {kept}");
     }
 
-    let vault_sent = vault_session.active_tool_definitions().await.len();
-    let calendar_sent = calendar_session.active_tool_definitions().await.len();
+    let active = session.active_tool_definitions().await;
     assert!(
-        vault_sent <= 40,
-        "a vault-shaped message should ship only the core schemas — sent {vault_sent}"
+        active.len() <= 40,
+        "only the core schemas should be sent, not {}",
+        active.len()
     );
-    assert!(
-        calendar_sent > vault_sent,
-        "a non-vault message keeps the full schemas: vault={vault_sent} calendar={calendar_sent}"
-    );
-    let deferred = vault_session.deferred_tool_catalog().await;
+    // Coding still needs no search first.
+    // (`bash` too, where the machine has a sandbox to run it in.)
+    for core in ["read_file", "edit_file", "write_file"] {
+        assert!(
+            active.iter().any(|d| d.name == core),
+            "{core} is not sent; sent: {:?}; all: {names:?}",
+            active.iter().map(|d| &d.name).collect::<Vec<_>>()
+        );
+    }
+    let deferred = session.deferred_tool_catalog().await;
     for tool in [
         "harness_session_spawn",
         "task_lifecycle_set",
         "model_switch",
     ] {
         assert!(
-            deferred.iter().any(|(n, _)| n == tool)
-                || vault_session
-                    .active_tool_definitions()
-                    .await
-                    .iter()
-                    .any(|d| d.name == tool),
+            deferred.iter().any(|(n, _)| n == tool) || active.iter().any(|d| d.name == tool),
             "{tool} is neither sent nor findable through tool_search"
         );
     }
-}
-
-/// Task 6 review finding 2: `task_classifier::classify_task` checks
-/// `TaskType::Vault` triggers (bare "note", "notebook", "remember") before
-/// `TaskType::CodeEditing` triggers, so a real coding prompt like "Add a note
-/// explaining the recursion in fibonacci.rs" misclassifies as Vault. Before
-/// this fix, that misclassification would apply `SessionProfile::Weak` and
-/// strip `bash`/`edit`/`read`/`write` entirely — a hard failure for a coding
-/// task, not a degraded one. `configure_native_hq_builder` must skip the Weak
-/// downgrade when the prompt still carries an obvious code signal.
-#[tokio::test]
-async fn configure_native_hq_builder_keeps_full_tools_for_vault_misclassified_code_prompt() {
-    let dir = std::env::temp_dir().join(format!(
-        "hq-native-hq-vault-miscls-test-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let config = HqConfig {
-        openrouter_api_key: Some("test-key-no-network".to_string()),
-        vault_path: dir.clone(),
-        local_only: false,
-        ..Default::default()
-    };
-
-    let prompt = "Add a note explaining the recursion in fibonacci.rs";
-    assert_eq!(
-        hq_tools::task_classifier::classify_task(prompt),
-        hq_tools::task_classifier::TaskType::Vault,
-        "prompt should misclassify as Vault via the bare word 'note' — this test \
-         is only meaningful if the primary classifier actually mis-fires here"
-    );
-
-    let builder = SessionBuilder::from_config(&config).working_dir(dir);
-    let builder = crate::native_hq::configure_native_hq_builder(
-        builder,
-        &config,
-        prompt,
-        "base instructions".to_string(),
-    );
-    let session = builder.build().await.expect("session should build");
-    assert!(
-        session.tool_count() > 20,
-        "a Vault-misclassified prompt with an obvious code signal (fibonacci.rs) \
-         must keep the full tool catalog so bash/edit/read/write stay available — \
-         got {} tools",
-        session.tool_count()
-    );
 }
 
 /// The skill catalog in every prompt says "use load_skill"; a session built
@@ -1112,6 +1050,7 @@ async fn every_capability_the_guidance_promises_is_reachable_on_a_phone() {
     .await;
     let registered = session.tool_names().await;
     let deferred = session.deferred_tool_catalog().await;
+    let loaded = session.loaded_tool_catalog().await;
     let is_deferred = |t: &str| deferred.iter().any(|(n, _)| n == t);
 
     let mut unreachable = Vec::new();
@@ -1127,7 +1066,7 @@ async fn every_capability_the_guidance_promises_is_reachable_on_a_phone() {
             continue;
         }
         // Deferred is fine only when the hint points at it, which needs it in the catalog.
-        let named = crate::tool_hint::likely_tools(&cap.example, &deferred);
+        let named = crate::tool_hint::likely_tools(&cap.example, &deferred, &loaded);
         if !cap.tools.iter().any(|t| named.contains(t)) {
             unreachable.push((
                 cap.id.to_string(),
@@ -1185,6 +1124,7 @@ async fn the_clear_needs_you_sentence_points_a_phone_at_its_tool() {
     })
     .await;
     let mut deferred = session.deferred_tool_catalog().await;
+    let loaded = session.loaded_tool_catalog().await;
     let db = Arc::new(hq_db::Database::open_memory().unwrap());
     for tool in hq_tools::inbox_clear::create_inbox_clear_tools(db, None) {
         deferred.push((
@@ -1198,7 +1138,7 @@ async fn the_clear_needs_you_sentence_points_a_phone_at_its_tool() {
         .iter()
         .find(|c| c.id == "clear-needs-you")
         .unwrap();
-    let named = crate::tool_hint::likely_tools(&cap.example, &deferred);
+    let named = crate::tool_hint::likely_tools(&cap.example, &deferred, &loaded);
     assert!(
         named.contains(&"inbox_clear".to_string()),
         "\"{}\" names {named:?}",
@@ -1216,18 +1156,20 @@ async fn a_phone_asking_for_a_code_change_is_pointed_at_a_helper() {
     })
     .await;
     let deferred = session.deferred_tool_catalog().await;
+    let loaded = session.loaded_tool_catalog().await;
     for ask in [
         "fix the typo on the footer of my website repo and open a pull request",
         "change the opening hours in my GitHub repo",
         "make a code change to my shop site repo on GitHub",
     ] {
-        let named = crate::tool_hint::likely_tools(ask, &deferred);
+        let named = crate::tool_hint::likely_tools(ask, &deferred, &loaded);
         assert!(
             named.iter().any(|n| n.starts_with("github_")),
             "\"{ask}\" names {named:?}"
         );
     }
-    let named = crate::tool_hint::likely_tools("send a helper to fix the failing test", &deferred);
+    let named =
+        crate::tool_hint::likely_tools("send a helper to fix the failing test", &deferred, &loaded);
     assert!(
         named.contains(&"harness_session_spawn".to_string()),
         "{named:?}"
@@ -1244,13 +1186,14 @@ async fn a_phone_asking_to_read_a_repo_through_is_pointed_at_the_clone_and_the_h
     })
     .await;
     let deferred = session.deferred_tool_catalog().await;
+    let loaded = session.loaded_tool_catalog().await;
     for ask in [
         "go through my CalvinMagezi/hq repo and give me a deep analysis of how it works",
         "clone the repo and read through the code",
         "review the codebase of my shop site on GitHub",
         "analyse the repo and tell me where the payments logic lives",
     ] {
-        let named = crate::tool_hint::likely_tools(ask, &deferred);
+        let named = crate::tool_hint::likely_tools(ask, &deferred, &loaded);
         assert!(
             named.contains(&"github_clone".to_string()),
             "\"{ask}\" names {named:?}"
@@ -1268,6 +1211,7 @@ async fn a_phone_asking_in_plain_words_is_pointed_at_the_tool_that_does_it() {
     })
     .await;
     let deferred = session.deferred_tool_catalog().await;
+    let loaded = session.loaded_tool_catalog().await;
     let asks: &[(&str, &[&str])] = &[
         ("make me a spreadsheet of my shop stock", &["office_create"]),
         ("put this in excel", &["office_create", "office_export"]),
@@ -1306,7 +1250,7 @@ async fn a_phone_asking_in_plain_words_is_pointed_at_the_tool_that_does_it() {
     let missed: Vec<String> = asks
         .iter()
         .filter_map(|(ask, wanted)| {
-            let named = crate::tool_hint::likely_tools(ask, &deferred);
+            let named = crate::tool_hint::likely_tools(ask, &deferred, &loaded);
             (!wanted.iter().any(|w| named.iter().any(|n| n == w)))
                 .then(|| format!("\"{ask}\" names {named:?}, wanted one of {wanted:?}"))
         })

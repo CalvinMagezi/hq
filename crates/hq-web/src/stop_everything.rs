@@ -15,7 +15,8 @@
 //! into pressing it. HQ can write the owner a chat line pointing at the button, not run it.
 //!
 //! The steps do not depend on each other: one that fails is reported and the rest still run. A
-//! helper that cannot be reached is named, not skipped silently.
+//! helper that cannot be reached is named, not skipped silently, and it and any background command
+//! there are stopped once that computer answers (the daemon's minute tick).
 
 use std::sync::Arc;
 
@@ -27,6 +28,7 @@ use axum::{
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
+use hq_tools::harness_session::owed_stops;
 use serde::Serialize;
 use serde_json::json;
 
@@ -86,6 +88,8 @@ pub struct Report {
     pub screens: usize,
     /// Passes outside agents held to run commands. Their commands close with the background runs.
     pub work_passes: usize,
+    /// Full passes outside agents held over whole computers. Their commands close the same way.
+    pub full_passes: usize,
     /// The owner's desktop terminals that agents were allowed to use, now theirs alone again.
     pub desk_terminals: usize,
     /// Keys and sign-ins in the Lockbox, which is now shut until the owner opens it.
@@ -124,6 +128,7 @@ impl Report {
             && self.phone_sessions == 0
             && self.screens == 0
             && self.work_passes == 0
+            && self.full_passes == 0
             && self.desk_terminals == 0
             && self.lockbox_items == 0
             && self.terminals_closed == 0
@@ -252,6 +257,12 @@ impl Report {
             done.push(match self.work_passes {
                 1 => "ended 1 agent's pass to run commands".to_string(),
                 n => format!("ended {n} passes agents held to run commands"),
+            });
+        }
+        if self.full_passes > 0 {
+            done.push(match self.full_passes {
+                1 => "ended 1 agent's full pass".to_string(),
+                n => format!("ended {n} full passes agents held"),
             });
         }
         if self.desk_terminals > 0 {
@@ -468,6 +479,10 @@ pub fn run(db: &Database) -> Report {
         r.work_passes = hq_tools::work_pass::end_all();
         Ok(())
     });
+    step(&mut report, "the full passes", |r| {
+        r.full_passes = hq_tools::full_pass::end_all(db)?;
+        Ok(())
+    });
 
     // While the grants still say which terminals HQ opened.
     step(&mut report, "the tasks in desktop terminals", |r| {
@@ -510,9 +525,16 @@ pub fn run(db: &Database) -> Report {
     });
     step(&mut report, "the running helpers", |r| {
         let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 1000))?;
+        // Written down first: one whose computer does not answer is stopped when it does.
+        owed_stops::record(db, &running, now)?;
         let (stopped, failed) = stop_all(&shared, running);
+        owed_stops::settle(db)?;
         r.helpers_stopped += stopped;
-        r.failed.extend(failed);
+        r.failed.extend(
+            failed
+                .into_iter()
+                .map(|why| format!("{why}; HQ stops it when its computer answers")),
+        );
         Ok(())
     });
     step(&mut report, "the background commands", |r| {

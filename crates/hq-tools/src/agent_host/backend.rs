@@ -101,6 +101,9 @@ pub struct CommandRun {
     /// `Some`: the strict helper sandbox with these additions and the logins hidden, whatever
     /// the host's configured profile is (`work_pass`). A host with no strict plan refuses.
     pub confine: Option<SandboxDelta>,
+    /// Seconds after which the host ends it by itself, so a command on a computer HQ can no longer
+    /// reach still ends (`work_pass`). A host too old to know this runs it without the limit.
+    pub max_life: Option<u64>,
 }
 
 /// One step of updating a host's own build (`host_update`). The host does the work and answers;
@@ -361,6 +364,19 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// One of the few calls the owner's Terminals page makes (`agent.follow`, `agent.send_text`,
+    /// `agent.resize`), on the computer or its desktop view. Only the built-in host can.
+    fn owner_terminal(
+        &self,
+        _method: &str,
+        _params: serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot show a terminal", self.name()),
+        })
+    }
+
     /// `desktop.term_open`: a new terminal of the owner's own in the desktop app's Terminals on this
     /// computer, for `desk_terminal`, once they said yes to it. `name` starts with
     /// `hq_host::DESK_OPENED_PREFIX`. Returns the folder it starts in. With `check`, nothing opens:
@@ -514,6 +530,18 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         Err(AgentHostError::Api {
             code: "unsupported".into(),
             message: format!("host '{}' cannot run a setup command", self.name()),
+        })
+    }
+
+    /// Gives a command started with [`CommandRun::max_life`] `secs` more from now. Stop calling
+    /// and the host ends it by itself.
+    fn keep(&self, _name: &str, _secs: u64) -> Result<(), AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!(
+                "host '{}' cannot hold a command to a time limit",
+                self.name()
+            ),
         })
     }
 
@@ -987,6 +1015,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn paste_enter(&self, target: &str, text: &str) -> Result<(), AgentHostError> {
         (**self).paste_enter(target, text)
+    }
+    fn keep(&self, name: &str, secs: u64) -> Result<(), AgentHostError> {
+        (**self).keep(name, secs)
     }
     fn owner_file(
         &self,

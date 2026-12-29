@@ -61,6 +61,17 @@ class Ears(app: Context) {
         }
     }
 
+    /** Runs [block] with the model but not the microphone, on the calling thread: writing out a recording. Dictation carries on beside it. */
+    fun <T> borrow(block: (OnlineRecognizer) -> T): T {
+        synchronized(use) { users++ }
+        try {
+            load()
+            return block(recognizer ?: throw IllegalStateException("recogniser did not load"))
+        } finally {
+            synchronized(use) { users-- }
+        }
+    }
+
     /** Gives the model's memory back. False, and nothing changes, while someone listens or it is loading. */
     fun unload(): Boolean = synchronized(use) {
         if (users > 0 || !loadLock.tryLock()) return false

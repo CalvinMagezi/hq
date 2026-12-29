@@ -33,6 +33,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             ["api", "budgets"]
                 // How often helpers ask is one of the preferences.
                 | ["api", "prefs"]
+                // Sends the words of a talk to a provider from then on.
+                | ["api", "talk", "settings"]
                 | ["api", "harness-sessions", _, "cap"]
         );
     }
@@ -47,6 +49,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "notifications", "approve-low-risk"]
             | ["api", "notifications", _, "action" | "answer"]
             | ["api", "asks", _, "answer"]
+            | ["api", "talk", _, "answer" | "pick" | "decline"]
             | ["api", "topics", "cards", _]
             | ["api", "offers", "answer"]
             | ["api", "suggestions", "now", "answer"]
@@ -72,6 +75,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "model", "background"]
             | ["api", "setup", "test" | "provider"]
             | ["api", "helper-setup", _, _]
+            // A shell on one of the owner's computers, and what is on it.
+            | ["api", "terminals", _, "view" | "input" | "resize" | "open"]
             | ["api", "harness-sessions"]
             | ["api", "harness-sessions", _, "send" | "answer" | "adopt" | "goal" | "resume"]
             | ["api", "agents", _, "resume"]
@@ -96,6 +101,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "lockbox", "logins", "import"]
             | ["api", "lockbox", "items", _, "on"]
             | ["api", "lockbox", "google", "connect" | "finish"]
+            | ["api", "lockbox", "github", "connect"]
             | ["api", "lockbox", "tools", "connect" | "finish"]
             | ["api", "lock", "unlock" | "pin" | "remove" | "reset"]
             | ["api", "lock", "reset", "challenge"]

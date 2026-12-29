@@ -23,8 +23,8 @@ Run `cargo test -p <crate>` and `cargo check` as you go. Do not run the whole wo
 ## 3. Gates, once, at the end
 
 1. `cargo fmt --all`
-2. `rtk proxy cargo clippy --workspace --all-targets -- -D warnings` (the `rtk` filters hide errors, so go through `rtk proxy`)
-3. `cargo test --workspace`. It stops at the first failing test binary, so read the totals across every suite, not the exit of the first one. A partial run is not green.
+2. `cargo clippy --workspace --all-targets -- -D warnings`. If `rtk` wraps your shell, run it as `rtk proxy cargo clippy ...`, because its filters hide errors.
+3. `cargo nextest run --workspace`, then `cargo test --workspace --doc`. Without nextest use `cargo test --workspace`, which stops at the first failing test binary and hides every crate after it. Read the totals: a partial run is not green.
 4. If you touched the web app: `cd apps/hq-web && bun install && bun run build`
 
 ## 4. Review your own diff before the PR

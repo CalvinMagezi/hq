@@ -427,6 +427,7 @@ fn run(
     let shown = argv.join(" ");
     let pane = pane_name(pass.until);
     let command = CommandRun {
+        max_life: Some(u64::try_from(pass.until - now).unwrap_or(0).max(1)),
         name: pane.clone(),
         argv,
         env: Vec::new(),

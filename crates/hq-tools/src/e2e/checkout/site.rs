@@ -4,7 +4,7 @@
 use super::ORIGIN;
 use anyhow::{Context, Result, bail};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use url::Url;
 
@@ -58,6 +58,56 @@ fn kind(path: &Path) -> Option<&'static str> {
     })
 }
 
+/// `file` as a path under `root` with `/` between its parts. `None` outside it, and for a hidden
+/// file or the vault's `_data`, which holds its database and keys.
+fn inside(root: &Path, file: &Path) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in file.strip_prefix(root).ok()?.components() {
+        let part = part.as_os_str().to_str()?;
+        if part.starts_with('.') || part.eq_ignore_ascii_case("_data") {
+            return None;
+        }
+        parts.push(part);
+    }
+    Some(parts.join("/"))
+}
+
+/// The words of a file that could be addresses: what is quoted or bracketed, whole and split at
+/// spaces, and what follows an `=` in an unquoted attribute.
+fn names(text: &str) -> impl Iterator<Item = &str> {
+    const AROUND: [char; 7] = ['"', '\'', '`', '(', ')', '<', '>'];
+    let whole = text.split(AROUND);
+    let parts = text.split(|c: char| {
+        AROUND.contains(&c) || c.is_whitespace() || matches!(c, ',' | ';' | '{' | '}')
+    });
+    let unquoted = parts.clone().filter_map(|w| {
+        let (before, after) = w.split_once('=')?;
+        (!before.contains('?')).then_some(after)
+    });
+    whole
+        .chain(parts)
+        .chain(unquoted)
+        .map(str::trim)
+        .filter(|w| !w.is_empty() && w.len() <= 300 && !w.contains('\n'))
+}
+
+/// The file under `root` that `word`, written in `from`, names. A folder names its `index.html`.
+fn linked(root: &Path, from: &Path, word: &str) -> Option<PathBuf> {
+    let url = match word.strip_prefix('/') {
+        Some(rest) if !rest.starts_with('/') => Url::from_directory_path(root).ok()?.join(rest),
+        _ => Url::from_file_path(from).ok()?.join(word),
+    }
+    .ok()?;
+    if url.scheme() != "file" {
+        return None;
+    }
+    let mut found = url.to_file_path().ok()?.canonicalize().ok()?;
+    if found.is_dir() {
+        found = found.join("index.html").canonicalize().ok()?;
+    }
+    (found.is_file() && found.starts_with(root)).then_some(found)
+}
+
 /// A path inside `checkout` named relative to it, with no way out: `..`, an absolute path and a
 /// link that leads elsewhere are refused.
 pub(super) fn folder(checkout: &Path, name: &str) -> Result<PathBuf> {
@@ -83,7 +133,7 @@ pub(super) fn folder(checkout: &Path, name: &str) -> Result<PathBuf> {
 }
 
 /// The address of `path` under the site's root, encoded as a browser would ask for it.
-fn address(path: &str) -> Option<String> {
+pub(super) fn address(path: &str) -> Option<String> {
     let mut url = Url::parse(ORIGIN).ok()?;
     url.path_segments_mut()
         .ok()?
@@ -148,21 +198,96 @@ impl Site {
                     continue;
                 };
                 if name == "index.html" {
-                    let dir = under.trim_end_matches('/');
-                    if let Some(slash) = address(&under) {
-                        site.aliases.insert(slash.clone(), at.clone());
-                        if !dir.is_empty()
-                            && let Some(bare) = address(dir)
-                        {
-                            site.folders.push((bare, slash));
-                        }
-                    }
+                    site.index(&under, &at);
                 }
                 site.files.insert(at, File { kind, bytes });
             }
         }
         if site.files.is_empty() {
             bail!("there is no page or script in that folder");
+        }
+        Ok(site)
+    }
+
+    /// Lets a folder's address answer as its `index.html`. `under` ends with `/`, or is empty.
+    fn index(&mut self, under: &str, at: &str) {
+        let dir = under.trim_end_matches('/');
+        if let Some(slash) = address(under) {
+            self.aliases.insert(slash.clone(), at.to_string());
+            if !dir.is_empty()
+                && let Some(bare) = address(dir)
+            {
+                self.folders.push((bare, slash));
+            }
+        }
+    }
+
+    /// Reads the page `page` of `root` and only the files its text names, and those theirs name.
+    /// For a page that may lie among other things: nothing is taken for being near it. `may` says
+    /// no to a file that must not be read, and hidden files and the vault's `_data` never are.
+    pub(super) fn named(root: &Path, page: &str, may: &dyn Fn(&Path) -> bool) -> Result<Self> {
+        let root = root.canonicalize().context("that folder is not there")?;
+        let first = root
+            .join(page)
+            .canonicalize()
+            .with_context(|| format!("there is no {page} there"))?;
+        let mut site = Site {
+            files: BTreeMap::new(),
+            folders: Vec::new(),
+            aliases: BTreeMap::new(),
+            left_out: Vec::new(),
+        };
+        let (mut looked, mut total) = (0usize, 0u64);
+        let mut seen = BTreeSet::from([first.clone()]);
+        let mut queue = vec![first.clone()];
+        while let Some(file) = queue.pop() {
+            let Some(path) = inside(&root, &file) else {
+                continue;
+            };
+            let (Some(kind), true) = (kind(&file), may(&file)) else {
+                continue;
+            };
+            let size = std::fs::metadata(&file).map_or(u64::MAX, |m| m.len());
+            if size > MAX_FILE {
+                site.left_out.push(path);
+                continue;
+            }
+            total += size;
+            if total > MAX_TOTAL || site.files.len() >= MAX_FILES {
+                bail!(
+                    "that page names more than a check can take ({} MB or {MAX_FILES} files)",
+                    MAX_TOTAL / 1024 / 1024
+                );
+            }
+            let bytes = std::fs::read(&file).with_context(|| format!("could not read {path}"))?;
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                for word in names(text) {
+                    looked += 1;
+                    if looked > MAX_ENTRIES {
+                        break;
+                    }
+                    // A script's address is read from the page, a style's from the style.
+                    for from in [&file, &first] {
+                        if let Some(found) = linked(&root, from, word)
+                            && seen.insert(found.clone())
+                        {
+                            queue.push(found);
+                        }
+                    }
+                }
+            }
+            let Some(at) = address(&path) else {
+                continue;
+            };
+            if let Some(under) = path.strip_suffix("index.html")
+                && (under.is_empty() || under.ends_with('/'))
+            {
+                site.index(under, &at);
+            }
+            site.files.insert(at, File { kind, bytes });
+        }
+        if site.files.is_empty() {
+            bail!("{page} is not a page HQ may read");
         }
         Ok(site)
     }

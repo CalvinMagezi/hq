@@ -435,11 +435,15 @@ impl TypedBlock {
             )),
             Err(e) => out.push(Problem::error(
                 "chart.bad_json",
-                format!("the chart body is not JSON: {e}"),
+                format!("the chart body is not JSON: {e}. Write one object, like {CHART_EXAMPLE}"),
             )),
         }
     }
 }
+
+/// A chart block's body, said back to a writer who guessed another shape.
+const CHART_EXAMPLE: &str =
+    r#"{"type":"bar","labels":["Sep","Oct"],"series":[{"name":"Tonnes","values":[11,14]}]}"#;
 
 fn table_code(e: &TableError) -> &'static str {
     match e {

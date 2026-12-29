@@ -151,6 +151,7 @@ pub(crate) fn era(headers: &HeaderMap, body: &Value, older_only: bool) -> Result
     }
     let named = match method {
         "tools/call" => body["params"]["name"].as_str(),
+        "resources/read" => body["params"]["uri"].as_str(),
         "tasks/get" | "tasks/update" | "tasks/cancel" => body["params"]["taskId"].as_str(),
         _ => None,
     };
@@ -185,7 +186,7 @@ pub(crate) fn tasks_not_declared(id: &Value) -> Reply {
 
 /// The `server/discover` result, before [`finish`] adds what every result carries.
 pub(crate) fn discover_result(instructions: Option<String>, tasks: bool) -> Value {
-    let mut capabilities = json!({"tools": {}});
+    let mut capabilities = json!({"tools": {}, "resources": {}});
     if tasks {
         capabilities["extensions"] = json!({TASKS_EXTENSION: {}});
     }
@@ -208,7 +209,14 @@ pub(crate) fn finish(method: &str, mut body: Json<Value>) -> Reply {
         if result.get("resultType").is_none_or(Value::is_null) {
             result.insert("resultType".into(), json!("complete"));
         }
-        if matches!(method, "server/discover" | "tools/list") {
+        if matches!(
+            method,
+            "server/discover"
+                | "tools/list"
+                | "resources/list"
+                | "resources/read"
+                | "resources/templates/list"
+        ) {
             result.insert("ttlMs".into(), json!(CACHE_TTL_MS));
             // What is listed depends on the caller's key.
             result.insert("cacheScope".into(), json!("private"));

@@ -55,7 +55,8 @@ async fn a_return_without_a_matching_state_is_refused() {
     assert!(flow.client.store().load().is_none());
 }
 
-const OWNER_ROUTES: [(&str, &str); 5] = [
+const OWNER_ROUTES: [(&str, &str); 6] = [
+    ("POST", "/api/lockbox/github/connect"),
     ("GET", "/api/github"),
     ("POST", "/api/github/connect"),
     ("POST", "/api/github/disconnect"),
@@ -107,6 +108,16 @@ async fn the_browser_routes_are_reachable_but_do_nothing_without_a_flow() {
     let (_vault, app) = guarded_app();
     assert!(!crate::auth::web_path_is_guarded(RETURN_PATH));
     let uri = format!("{RETURN_PATH}?state=made-up&code=abc");
+    let request = local("GET", &uri).body(Body::empty()).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_sign_in_nobody_began_is_refused() {
+    let (_vault, app) = guarded_app();
+    assert!(!crate::auth::web_path_is_guarded(SIGNED_IN_PATH));
+    let uri = format!("{SIGNED_IN_PATH}?state=made-up&code=abc");
     let request = local("GET", &uri).body(Body::empty()).unwrap();
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);

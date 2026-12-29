@@ -12,6 +12,8 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::text;
+use hq_convert::brand::BrandCue;
+use hq_suite_adapter::author::NoteStyle;
 use hq_tool_api::registry::HqTool;
 
 pub fn create_author_tools(
@@ -219,16 +221,35 @@ async fn export_snapshot(
     };
     let (v, text) = (vault.to_path_buf(), prepared.text);
     let look = hq_suite_adapter::look::page_look(&text, prepared.landscape);
-    let done = crate::file_work(move || {
-        hq_export::export_note_text_with(&v, &note, &text, fmt, None, &[], &look)
+    let (done, warnings) = crate::file_work(move || {
+        let done = hq_export::export_note_text_with(&v, &note, &text, fmt, None, &[], &look)?;
+        let brand = hq_export::BrandLook::of_note(&v, &text).ok().flatten();
+        let gaps = brand.map(|b| b.gaps(true)).unwrap_or_default();
+        Ok::<_, hq_export::ExportError>((done, gaps))
     })
     .await?
     .map_err(|e| anyhow::anyhow!("{format} export failed: {e}"))?;
     std::fs::write(dest, &done.output.bytes)?;
     Ok(hq_suite_adapter::author::Exported {
         fidelity: prepared.fidelity,
-        warnings: Vec::new(),
+        warnings,
     })
+}
+
+/// The `brand` parameter: the vault's own brands as an enum, `none` with them when `clearable`.
+/// Built per call, since a brand is a folder in the vault and not a list in the program.
+fn brand_param(vault: &Path, description: &str, clearable: bool) -> Value {
+    let mut known: Vec<String> = hq_convert::brand::discover_brands(vault)
+        .into_iter()
+        .map(|b| b.slug)
+        .collect();
+    if known.is_empty() {
+        return json!({ "type": "string", "description": "No brand kit in the vault yet: a brand is a `Notebooks/Projects/<Name>/Branding/` folder with a `brand-kit.md`." });
+    }
+    if clearable {
+        known.push(hq_suite_adapter::author::NO_BRAND.into());
+    }
+    json!({ "type": "string", "enum": known, "description": description })
 }
 
 /// `office_create`: a native sheet, document or deck note, written from structured content.
@@ -258,12 +279,10 @@ impl HqTool for OfficeCreateTool {
          cell starting with `=` is a formula, a blank cell stays blank) or `content` (Markdown, \
          for a document; for slides one `## heading` per slide). The note is the truth; call \
          `office_export` next to make the .xlsx, .docx or .pptx file the owner opens. Never \
-         write a deliverable anywhere else. To start from a ready-made note instead, give \
-         `template` (invoice, stock, savings-group, school-fees, sales-dashboard or board-deck) \
-         and a `title`; give `accent` (a colour like #0B6E4F) to put the owner's brand colour on \
-         the Word, Excel, PowerPoint and PDF files made from it. The templates hold sample rows \
-         and UGX prices for you or the owner to replace. For a dashboard, start from `sales-dashboard`: its tiles and charts follow the table and \
-         export to PDF and PNG. Do not hand-write an HTML page and save it with \
+         write a deliverable anywhere else. For a proposal, one-pager, letter or deck, give `template` \
+         and `title`, with the finished text as `content` or without it for an outline to fill; the \
+         other templates are sheets with sample rows to replace (`sales-dashboard` has tiles and \
+         charts, for PDF and PNG). Give `brand` for a company with a brand kit in the vault. Do not hand-write an HTML page and save it with \
          `vault_write_note`; only if the owner asks for a custom HTML page, make it one \
          self-contained document with inline style and markup (the viewer allows no outside \
          network, so no CDN scripts, fonts or images) as the only fenced html block in the \
@@ -276,11 +295,12 @@ impl HqTool for OfficeCreateTool {
             "required": ["title"],
             "properties": {
                 "kind": { "type": "string", "enum": ["sheet", "doc", "slides"], "description": "Needed unless `template` is given." },
-                "template": { "type": "string", "enum": hq_suite_adapter::templates::NAMES },
+                "template": { "type": "string", "enum": hq_suite_adapter::templates::names(&self.vault), "description": "The layout and sections to use. A company's own version is used when it has one." },
                 "title": { "type": "string" },
                 "folder": { "type": "string", "description": "Vault-relative folder, default Notebooks/Office." },
                 "content": { "type": "string", "description": "Markdown body for doc or slides." },
-                "accent": { "type": "string", "description": "A brand colour like #0B6E4F for the headings, table headers and bars of every file made from this note (Word, Excel, PowerPoint, PDF). Leave out for the house blue. Pick a dark colour: white text sits on it." },
+                "brand": brand_param(&self.vault, "The company this is for: its logo, colours, font and title style go on every file made from the note. Left out, a kit is used when the folder or title names it; `none` for the house look.", true),
+                "accent": { "type": "string", "description": "Only when the owner asks for a colour: a dark hex colour for the headings, table headers and bars of every file made from this note. Otherwise leave it out." },
                 "toc": { "type": "boolean", "description": "Word only: a table of contents after the title." },
                 "header": { "type": "string", "description": "Word only: text for the page header, such as the company name." },
                 "cover": { "type": ["string", "boolean"], "description": "Word and PDF: a cover page before the document. A string is the lines under the title, separated by `|` (for example `Prepared for Kampala schools | December 2026`); true is the title alone. For a proposal or report that leaves the building, not for a one page note." },
@@ -317,36 +337,51 @@ impl HqTool for OfficeCreateTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         use hq_suite_adapter::author::{Kind, SheetInput, create_note};
+        use hq_suite_adapter::tidy;
         let title = text(&args, "title")?.to_string();
         let folder = args
             .get("folder")
             .and_then(Value::as_str)
             .map(str::to_string);
+        let (style, brand) = self.style(&args).await?;
+        // A brand or colour the call chose needs no reminder of which kits there are.
+        let unbranded = brand_arg(&args).is_none() && args.get("accent").is_none();
         if let Some(name) = args.get("template").and_then(Value::as_str) {
+            if let Some(made) = self
+                .written(name, &title, folder.clone(), &args, &style, &brand)
+                .await?
+            {
+                return Ok(made);
+            }
             let vault = self.vault.clone();
             let name = name.to_string();
             let rel = crate::file_work(move || {
                 hq_suite_adapter::templates::create(&vault, &name, &title, folder.as_deref())
             })
             .await??;
-            self.apply_style(&rel, &args).await?;
+            self.apply_style(&rel, style).await?;
             if let Some(seam) = &self.seam {
                 seam.created(&rel, &args);
             }
-            return Ok(json!({
-                "note": rel,
-                "next": "Open the note and replace the sample rows. Call office_export to make the file the owner opens.",
-            }));
+            return Ok(self.made(
+                &rel,
+                brand,
+                unbranded,
+                "Open the note and replace the sample rows, then call office_export: it checks the note as it makes the file.",
+            ));
         }
-        let kind = Kind::parse(text(&args, "kind")?)?;
-        let content = args
-            .get("content")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let sheets: Vec<SheetInput> = match args.get("sheets") {
-            Some(v) => serde_json::from_value(v.clone()).context("`sheets` is not valid")?,
-            None => Vec::new(),
+        let mut sheets: Vec<SheetInput> = tidy::sheets_from(&args)?;
+        let kind = match args.get("kind").and_then(Value::as_str) {
+            Some(k) => Kind::parse(k)?,
+            None if !sheets.is_empty() => Kind::Sheet,
+            None => bail!("say which `kind`: sheet, doc or slides"),
         };
+        let mut tidied: Vec<String> = sheets.iter_mut().flat_map(tidy::sheet).collect();
+        let content = args.get("content").and_then(Value::as_str).map(|c| {
+            let (text, said) = tidy::markdown(kind, &title, c);
+            tidied.extend(said);
+            text
+        });
         let vault = self.vault.clone();
         let rel = crate::file_work(move || {
             create_note(
@@ -359,69 +394,280 @@ impl HqTool for OfficeCreateTool {
             )
         })
         .await??;
-        self.apply_style(&rel, &args).await?;
+        self.apply_style(&rel, style).await?;
         if let Some(seam) = &self.seam {
             seam.created(&rel, &args);
         }
-        Ok(json!({
-            "note": rel,
-            "next": "Call office_export with this note to make the file the owner opens.",
-        }))
+        let mut made = self.made(
+            &rel,
+            brand,
+            unbranded,
+            "Call office_export: it checks the note as it makes the file. Fix anything it lists and export again.",
+        );
+        if !tidied.is_empty() {
+            made["tidied"] = json!(tidied);
+        }
+        Ok(made)
     }
 }
 
 impl OfficeCreateTool {
-    /// Writes `accent`, `toc`, `header` and `cover` from the call into the note's frontmatter.
-    async fn apply_style(&self, rel: &str, args: &Value) -> Result<()> {
-        let style = hq_suite_adapter::author::NoteStyle {
+    /// The look the call asks for, checked before a note is written, so a brand that cannot be
+    /// used leaves no plain note behind. `None` when it asks for nothing. A call that names no
+    /// brand gets the kit its folder or title plainly points at (the second value says which and
+    /// why), so a company's document comes out as that company's without anyone asking.
+    async fn style(&self, args: &Value) -> Result<(Option<NoteStyle>, Option<(String, BrandCue)>)> {
+        let mut style = NoteStyle {
             accent: args
                 .get("accent")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            brand: brand_arg(args),
             toc: args.get("toc").and_then(Value::as_bool).unwrap_or(false),
             header: args
                 .get("header")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            layout: None,
             cover: match args.get("cover") {
                 Some(Value::String(s)) => Some(s.clone()),
                 Some(Value::Bool(true)) => Some(String::new()),
                 _ => None,
             },
         };
-        if style.accent.is_none() && !style.toc && style.header.is_none() && style.cover.is_none() {
-            return Ok(());
+        let folder = args.get("folder").and_then(Value::as_str).unwrap_or("");
+        let title = args.get("title").and_then(Value::as_str).unwrap_or("");
+        let (vault, folder, title) = (self.vault.clone(), folder.to_string(), title.to_string());
+        crate::file_work(move || {
+            let guessed = match style.brand {
+                None => hq_convert::brand::brand_for(&vault, &folder, &title),
+                Some(_) => None,
+            };
+            if let Some((slug, _)) = &guessed {
+                style.brand = Some(slug.clone());
+            }
+            if style == NoteStyle::default() {
+                return Ok((None, None));
+            }
+            hq_suite_adapter::author::check_style(&vault, &style).map(|_| (Some(style), guessed))
+        })
+        .await?
+    }
+
+    /// A proposal, one-pager, letter or deck, or a template a company keeps: the call's `content`
+    /// with the template's standard text put in, or an outline to fill. `None` for a sheet.
+    async fn written(
+        &self,
+        name: &str,
+        title: &str,
+        folder: Option<String>,
+        args: &Value,
+        style: &Option<NoteStyle>,
+        brand: &Option<(String, BrandCue)>,
+    ) -> Result<Option<Value>> {
+        use hq_suite_adapter::author::create_note;
+        use hq_suite_adapter::{templates::written, tidy};
+        let (vault, name_owned) = (self.vault.clone(), name.to_string());
+        let slug = style.as_ref().and_then(|s| s.brand.clone());
+        let Some(template) =
+            crate::file_work(move || written::load(&vault, &name_owned, slug.as_deref())).await??
+        else {
+            return Ok(None);
+        };
+        let kind = template.kind;
+        let mut tidied = Vec::new();
+        let filled = match args.get("content").and_then(Value::as_str) {
+            Some(c) if !c.trim().is_empty() => {
+                let (text, said) = tidy::markdown(kind, title, c);
+                tidied = said;
+                (template.fill(&text), true)
+            }
+            _ => (template.outline(), false),
+        };
+        let (filled, given) = filled;
+        let mut look = template.style.clone();
+        if let Some(asked) = style {
+            look.accent = asked.accent.clone();
+            look.brand = asked.brand.clone();
+            look.toc |= asked.toc;
+            look.header = asked.header.clone().or(look.header);
+            look.cover = asked.cover.clone().or(look.cover);
         }
-        let (vault, rel) = (self.vault.clone(), rel.to_string());
-        crate::file_work(move || hq_suite_adapter::author::style_note(&vault, &rel, &style)).await?
+        if args.get("cover") == Some(&Value::Bool(false)) {
+            look.cover = None;
+        }
+        let (vault, title, text) = (
+            self.vault.clone(),
+            title.to_string(),
+            filled.markdown.clone(),
+        );
+        let rel = crate::file_work(move || {
+            create_note(&vault, kind, &title, folder.as_deref(), Some(&text), &[])
+        })
+        .await??;
+        self.apply_style(&rel, Some(look)).await?;
+        if let Some(seam) = &self.seam {
+            seam.created(&rel, args);
+        }
+        let unbranded = brand_arg(args).is_none() && args.get("accent").is_none();
+        let next = if given {
+            "Call office_export: it checks the note as it makes the file. Fix anything it lists and export again."
+        } else {
+            "Write each part in `to_write` over its `_drafting_` line with office_edit, using only facts you have; remove a part you have nothing for. Then call office_export."
+        };
+        let mut made = self.made(&rel, brand.clone(), unbranded, next);
+        // A company's own guidance is a note in the vault, read as every note is.
+        let listed = |parts: &[(String, String)]| -> Value {
+            match &template.own_note {
+                Some(_) => json!(parts.iter().map(|(h, _)| h).collect::<Vec<_>>()),
+                None => parts
+                    .iter()
+                    .map(|(h, w)| json!({ "part": h, "write": w }))
+                    .collect(),
+            }
+        };
+        let names = |parts: &[(String, String)]| -> Vec<String> {
+            parts.iter().map(|(h, _)| h.clone()).collect()
+        };
+        if given {
+            if !filled.to_write.is_empty() {
+                made["not_in_content"] = json!(names(&filled.to_write));
+                made["not_in_content_why"] = json!(
+                    "The template has these parts and `content` did not. Add one with office_edit only if you have the facts for it."
+                );
+            }
+        } else {
+            made["to_write"] = listed(&filled.to_write);
+            if !filled.optional.is_empty() {
+                made["only_if_real"] = listed(&filled.optional);
+            }
+        }
+        if !filled.added.is_empty() {
+            made["standard_text"] = json!(filled.added);
+        }
+        if let Some(note) = &template.own_note {
+            made["template_note"] = json!(note);
+            if !given {
+                made["template_note_why"] = json!(
+                    "The company's own template: read it with vault_read for what goes in each part."
+                );
+            }
+        }
+        if !template.own_files.is_empty() {
+            made["own_files"] = json!(template.own_files);
+            made["own_files_why"] = json!(
+                "The company also has its own file for this. To keep that exact layout, change it with office_open (`look`, then `set`) instead."
+            );
+        }
+        if !tidied.is_empty() {
+            made["tidied"] = json!(tidied);
+        }
+        Ok(Some(made))
+    }
+
+    /// What `office_create` answers: the note, the brand it was given without being asked, and
+    /// the step that comes next (the check before the file, so it is not exported twice).
+    fn made(
+        &self,
+        rel: &str,
+        brand: Option<(String, BrandCue)>,
+        unbranded: bool,
+        next: &str,
+    ) -> Value {
+        let mut out = json!({ "note": rel, "next": next });
+        if let Some((slug, cue)) = brand {
+            out["brand"] = json!(slug);
+            out["brand_why"] = json!(format!(
+                "Its {slug} brand kit is on because {}. If it is not for them, pass `brand` `none` to office_export.",
+                cue.words()
+            ));
+        } else if unbranded {
+            let kits: Vec<String> = hq_convert::brand::discover_brands(&self.vault)
+                .into_iter()
+                .map(|b| b.slug)
+                .collect();
+            if !kits.is_empty() {
+                out["brand_kits"] = json!(kits);
+                out["brand_why"] = json!(
+                    "No brand kit is on. If this goes out for one of these companies, pass `brand` to office_export."
+                );
+            }
+        }
+        out
+    }
+
+    /// Writes the look into the note's frontmatter.
+    async fn apply_style(&self, rel: &str, style: Option<NoteStyle>) -> Result<()> {
+        let Some(style) = style else {
+            return Ok(());
+        };
+        write_style(&self.vault, rel, style).await
     }
 }
 
-/// Says on an export's result whether the note was checked as it stands, so a file is not passed
-/// on as finished on the strength of having been written. A note that is not an office note
-/// (`vault_export`'s kind of note) has nothing to check.
-fn add_check_state(vault: &Path, note: &str, out: &mut Value) {
-    let held = hq_tool_api::office_qa::unchecked(vault, [note]);
-    let Some(h) = held.first() else {
-        if hq_tool_api::office_qa::read(vault, note).is_some() {
-            out["checked"] = json!(true);
-        }
+fn brand_arg(args: &Value) -> Option<String> {
+    args.get("brand")
+        .and_then(Value::as_str)
+        .map(|b| b.trim().to_lowercase())
+        .filter(|b| !b.is_empty())
+}
+
+async fn write_style(vault: &Path, rel: &str, style: NoteStyle) -> Result<()> {
+    let (vault, rel) = (vault.to_path_buf(), rel.to_string());
+    crate::file_work(move || hq_suite_adapter::author::style_note(&vault, &rel, &style)).await?
+}
+
+/// Checks the note as part of exporting it, so a file is never passed on as finished on the
+/// strength of having been written, and no second call has to be remembered. The faults join the
+/// export's `warnings` and the receipt the handover asks for is kept. A note that is not an office
+/// note (`vault_export`'s kind of note) has nothing to check.
+async fn check_with_export(vault: &Path, note: &str, out: &mut Value) {
+    let office = std::fs::read_to_string(vault.join(note))
+        .is_ok_and(|t| hq_tool_api::office_qa::office_kind(&t).is_some());
+    if !office {
         return;
+    }
+    let report = match crate::check::run(vault, note).await {
+        Ok(report) => report,
+        Err(e) => {
+            out["checked"] = json!(false);
+            out["check_next"] = json!(format!(
+                "The note could not be checked ({e:#}). Say so to the owner; do not call the file finished."
+            ));
+            return;
+        }
     };
-    out["checked"] = json!(false);
-    out["check_next"] = json!(match &h.hold {
-        hq_tool_api::office_qa::Hold::Unchecked =>
-            "This note has not been checked. Call office_check on it, fix what it lists and look at the pages before you tell the owner the file is ready.".to_string(),
-        hq_tool_api::office_qa::Hold::Changed =>
-            "This note changed after its last check. Call office_check again before you tell the owner the file is ready.".to_string(),
-        hq_tool_api::office_qa::Hold::Faults(n) =>
-            format!("The last check of this note left {n} to fix. Fix what it lists and call office_check again before you tell the owner the file is ready."),
-    });
+    let mut warnings: Vec<Value> = out["warnings"].as_array().cloned().unwrap_or_default();
+    for issue in report["issues"].as_array().into_iter().flatten() {
+        if !warnings.contains(issue) {
+            warnings.push(issue.clone());
+        }
+    }
+    let verdict = report["verdict"].as_str().unwrap_or_default();
+    out["checked"] = json!(verdict == hq_tool_api::office_qa::PASS);
+    if verdict == hq_tool_api::office_qa::UNAVAILABLE {
+        out["check_next"] = json!(
+            "The pages could not be drawn, so only formulas and wording were checked. Say so; do not describe how it looks."
+        );
+    } else if !warnings.is_empty() {
+        out["check_next"] = json!(
+            "Fix what `warnings` lists in the note (office_edit), then export again. Do not tell the owner it is ready until then."
+        );
+    }
+    if !warnings.is_empty() {
+        out["warnings"] = Value::Array(warnings);
+    }
 }
 
 /// `office_export`: render a note as xlsx, csv, docx, pptx or pdf into `Exports/`.
 pub struct OfficeExportTool {
     vault: PathBuf,
+}
+
+impl OfficeExportTool {
+    pub fn new(vault: PathBuf) -> Self {
+        Self { vault }
+    }
 }
 
 #[async_trait]
@@ -443,10 +689,9 @@ impl HqTool for OfficeExportTool {
          `format` is xlsx or csv (a note with sheets), docx (a document), pptx (a deck), pdf (a deck is one landscape page per slide), or png (a dashboard as one picture; a deck, document or sheet as a picture per slide or page, to look at the layout or share it from a phone). \
          The file is saved under Exports/ in the vault and returned as a `files` entry the chat \
          shows as a card. The result's `fidelity` says in one line what was kept; repeat it to \
-         the owner. If it has `warnings` (a slide with too many bullets, a table too wide, a \
-         formula that errors), fix the note and export once more before sending. \
-         An xlsx, docx, pptx or pdf result also says `checked`: when it is false, run \
-         `office_check` on the note before you tell the owner the file is ready."
+         the owner. An xlsx, docx, pptx or pdf export also checks the note: if it has \
+         `warnings` (a total that does not add up, a formula that errors, a crowded slide), fix \
+         the note and export again before you send it. `checked` true means nothing was found."
     }
 
     fn parameters(&self) -> Value {
@@ -455,7 +700,8 @@ impl HqTool for OfficeExportTool {
             "required": ["path", "format"],
             "properties": {
                 "path": { "type": "string", "description": "The note, vault-relative." },
-                "format": { "type": "string", "enum": ["xlsx", "csv", "docx", "pptx", "pdf", "png"] }
+                "format": { "type": "string", "enum": ["xlsx", "csv", "docx", "pptx", "pdf", "png"] },
+                "brand": brand_param(&self.vault, "Only to change whose brand kit the note uses, from now on: a company's name, or `none` for the house look. Leave out to keep what the note says.", true)
             }
         })
     }
@@ -465,7 +711,7 @@ impl HqTool for OfficeExportTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
-        let path = text(&args, "path")?.to_string();
+        let path = super::note_path(&args)?;
         let format = text(&args, "format")?.to_string();
         // The apps' Export sheet calls export_to_exports too and may open any note of the owner's;
         // only the agent's tool refuses HQ's private folders (the finance ledger lives in _data).
@@ -474,9 +720,16 @@ impl HqTool for OfficeExportTool {
         if private.map_or(true, |hit| hit.is_some()) {
             bail!("'{path}' is in a folder HQ keeps private; open it in the app to export it");
         }
+        if let Some(brand) = brand_arg(&args) {
+            let style = NoteStyle {
+                brand: Some(brand),
+                ..NoteStyle::default()
+            };
+            write_style(&self.vault, &path, style).await?;
+        }
         let mut out = export_to_exports(&self.vault, &path, &format).await?;
         if matches!(format.as_str(), "xlsx" | "docx" | "pptx" | "pdf") {
-            add_check_state(&self.vault, &path, &mut out);
+            check_with_export(&self.vault, &path, &mut out).await;
         }
         Ok(out)
     }
@@ -556,32 +809,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_small_models_near_misses_still_make_a_right_file_and_wrong_sums_are_named() {
+        let vault = tempfile::tempdir().unwrap();
+        let (create, export) = author_tools(vault.path());
+        let made = create
+            .execute(json!({
+                "title": "Costs",
+                "columns": ["Item", "Cost (UGX)"],
+                "rows": [{"item": "Sand", "cost (ugx)": "1,200"}, {"item": "Lime", "cost (ugx)": "800"},
+                         {"item": "Total", "cost (ugx)": "2,500"}]
+            }))
+            .await
+            .unwrap();
+        assert!(
+            made["tidied"][0].as_str().unwrap().contains("ugx"),
+            "{made}"
+        );
+        let note = made["note"].as_str().unwrap();
+        let out = export
+            .execute(json!({"path": note, "format": "xlsx"}))
+            .await
+            .unwrap();
+        assert_eq!(out["checked"], false, "{out}");
+        assert!(out["warnings"].to_string().contains("2,000"), "{out}");
+
+        for (kind, content, expect) in [
+            (
+                "doc",
+                "## Price\n\n| Item | Cost |\n|---|---|\n| a | 10 |\n| b | 20 |\n| Total | 40 |",
+                "add to 30",
+            ),
+            (
+                "doc",
+                "## Price\n\n| Item | Cost |\n| a | 10 |",
+                "did not come out as a table",
+            ),
+            ("slides", "Just a line.", "no slides"),
+        ] {
+            let made = create
+                .execute(json!({"kind": kind, "title": expect, "content": content}))
+                .await
+                .unwrap();
+            let format = if kind == "doc" { "docx" } else { "pptx" };
+            let out = export
+                .execute(json!({"path": made["note"], "format": format}))
+                .await
+                .unwrap();
+            assert!(
+                out["warnings"].to_string().contains(expect),
+                "{expect}: {out}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn an_export_says_whether_the_note_was_checked_as_it_stands() {
         let vault = tempfile::tempdir().unwrap();
         let (create, export) = author_tools(vault.path());
         let made = create.execute(stock_args()).await.unwrap();
         let note = made["note"].as_str().unwrap().to_string();
 
-        let first = export
+        let out = export
             .execute(json!({"path": note, "format": "xlsx"}))
             .await
             .unwrap();
-        assert_eq!(first["checked"], false);
+        assert_eq!(out["checked"], true, "{out}");
+        assert!(out.get("check_next").is_none());
         assert!(
-            first["check_next"]
-                .as_str()
-                .unwrap()
-                .contains("office_check")
+            out.get(hq_tool_api::pictures::KEY).is_none(),
+            "no pictures ride along with an export"
         );
-
-        let checked = crate::check::run(vault.path(), &note).await.unwrap();
-        assert_eq!(checked["verdict"], "pass", "{checked}");
-        let again = export
-            .execute(json!({"path": note, "format": "xlsx"}))
-            .await
-            .unwrap();
-        assert_eq!(again["checked"], true);
-        assert!(again.get("check_next").is_none());
+        assert!(
+            hq_tool_api::office_qa::unchecked(vault.path(), [note.as_str()]).is_empty(),
+            "the handover finds the receipt"
+        );
 
         // A picture export is a look, not a deliverable: it carries no verdict.
         let png = export
@@ -934,7 +1235,7 @@ mod tests {
                 .is_err()
         );
         let bad_type = create
-            .execute(json!({"kind": "sheet", "title": "t", "sheets": [{"columns": [{"name": "a", "type": "money"}], "rows": []}]}))
+            .execute(json!({"kind": "sheet", "title": "t", "sheets": [{"columns": [{"name": "a", "type": "dollars"}], "rows": []}]}))
             .await
             .unwrap_err();
         assert!(bad_type.to_string().contains("column type"), "{bad_type}");
@@ -993,3 +1294,11 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "brand_tests.rs"]
+mod brand_tests;
+
+#[cfg(test)]
+#[path = "template_tests.rs"]
+mod template_tests;

@@ -44,12 +44,15 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("look_at_image", Surfaces::Chat, look_at_image),
     spec("pdf_form", Surfaces::Chat, pdf_form),
     spec("office", Surfaces::Both, office),
+    // HQ's own chat only: it reads the vault and saves with the owner's Google sign-in.
+    spec("drive_save", Surfaces::Chat, drive_save),
     spec("canvas", Surfaces::Both, canvas),
     spec("prose_lint", Surfaces::Both, prose_lint),
     spec("brand", Surfaces::Both, brand),
     // Sessions, hosts and helpers.
     spec("session_history", Surfaces::Both, session_history).db(),
     spec("topics", Surfaces::Chat, topics).db(),
+    spec("split_work", Surfaces::Chat, split_work).db(),
     spec("topic_read", Surfaces::Mcp, topic_read).db(),
     spec("self_update", Surfaces::Both, self_update).db(),
     spec("harness_session", Surfaces::Both, harness_session).db(),
@@ -68,6 +71,8 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("outside_screen", Surfaces::Mcp, outside_screen).db(),
     // Outside agents only: HQ's own chat runs commands with `host_run`.
     spec("work_pass", Surfaces::Mcp, work_pass).db(),
+    spec("full_pass", Surfaces::Chat, full_pass).db(),
+    spec("outside_full_pass", Surfaces::Mcp, outside_full_pass).db(),
     spec("desk_terminal", Surfaces::Chat, desk_terminal).db(),
     spec(
         "outside_desk_terminal",
@@ -179,6 +184,14 @@ fn outside_desk_terminal(s: &ToolServices) -> Tools {
     )]
 }
 
+fn full_pass(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::full_pass::FullPassTool::chat(s.db()))]
+}
+
+fn outside_full_pass(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::full_pass::FullPassTool::outside(s.db()))]
+}
+
 fn work_pass(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::work_pass::WorkPassTool::new(s.db()))]
 }
@@ -209,6 +222,23 @@ fn office(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
             hq_tools::provenance::office_seam(s.db.as_ref(), &s.vault_path),
         )
+    }
+    #[cfg(not(feature = "suite"))]
+    {
+        let _ = s;
+        Vec::new()
+    }
+}
+
+fn drive_save(s: &ToolServices) -> Tools {
+    #[cfg(feature = "suite")]
+    {
+        vec![Box::new(hq_tools::google::save::DriveSaveTool::new(
+            s.vault_path.clone(),
+            Box::new(hq_tools_office::author::OfficeExportTool::new(
+                s.vault_path.clone(),
+            )),
+        ))]
     }
     #[cfg(not(feature = "suite"))]
     {
@@ -277,8 +307,20 @@ fn topics(s: &ToolServices) -> Tools {
     tools
 }
 
+/// Jobs beside the chat are started only from a turn the owner typed in the main chat, so a job
+/// cannot split again.
+fn split_work(s: &ToolServices) -> Tools {
+    let Some(main) = typed_in_main(s, &s.db()) else {
+        return Vec::new();
+    };
+    vec![Box::new(hq_tools::split_work::SplitWorkTool::new(
+        main,
+        hq_tools::split_work::shared_starter_cell(),
+    ))]
+}
+
 /// The main chat's id, when this is a turn the owner typed there. A topic chat, a helper, a
-/// routine and another program's question do not pass work to a topic.
+/// routine and another program's question do not pass work to a topic or start a job.
 fn typed_in_main(s: &ToolServices, db: &hq_db::Database) -> Option<String> {
     let chat = s.chat.as_ref()?;
     if chat.provenance != hq_core::self_management::Provenance::OwnerTyped {
@@ -307,14 +349,30 @@ fn self_update(s: &ToolServices) -> Tools {
     }
 }
 
+/// Tools that answer only a session HQ launched: they read the caller from what the MCP gateway
+/// attests, which HQ's own chat never carries, so there every call is refused. A small model that
+/// is shown them calls them.
+const LAUNCHED_SESSION_ONLY: &[&str] = &[
+    "command_request",
+    "harness_session_pr_checks",
+    "harness_session_publish",
+    "harness_session_request_merge",
+    "report_blocked",
+    "report_done",
+    "report_review",
+    "sandbox_denials",
+    "sandbox_request",
+];
+
 fn harness_session(s: &ToolServices) -> Tools {
     let db = s.db();
     let chat = s
         .identity()
         .and_then(|identity| crate::chat::watching_chat(identity, &db));
-    let tools = hq_tools::harness_session::tools::create_harness_session_tools(db, chat);
+    let mut tools = hq_tools::harness_session::tools::create_harness_session_tools(db, chat);
     if s.surface == Surface::Chat {
         hq_tools::a2a::install_delegation();
+        tools.retain(|tool| !LAUNCHED_SESSION_ONLY.contains(&tool.name()));
     }
     tools
 }
@@ -674,6 +732,9 @@ fn lockbox(s: &ToolServices) -> Tools {
     vec![
         Box::new(hq_tools::google::GoogleTool::new(
             s.vault_path.clone(),
+            door.clone(),
+        )),
+        Box::new(hq_tools::github_user::api_tool::GithubTool::new(
             door.clone(),
         )),
         Box::new(hq_tools::lockbox::LockboxTool { door: door.clone() }),

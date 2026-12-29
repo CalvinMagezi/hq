@@ -95,6 +95,10 @@ export interface ApprovalQuote {
 export interface ApprovalSummaryRow {
   label: string
   value: string
+  /** A sentence from HQ, drawn as words and not as code. */
+  prose?: boolean
+  /** A long command that only reads: the closed card may shorten it, and opens to all of it. */
+  clip?: boolean
 }
 
 /** A blocked agent's dialog as the server read it (`metadata.dialog`). */

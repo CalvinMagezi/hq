@@ -1,3 +1,5 @@
+mod learning;
+
 use super::*;
 use hq_core::types::MessageRole;
 use hq_core::types::ValueState;
@@ -99,6 +101,7 @@ async fn review_with(
         session_id: "sess-1",
         write_approval,
         tainted,
+        notes: !write_approval,
     };
     review.run(&session(), &[], None, &llm(reply)).await
 }
@@ -240,7 +243,11 @@ async fn only_a_few_new_skills_are_made_a_day() {
     for n in 0..MAX_NEW_SKILLS_PER_DAY {
         let applied = review(
             dir.path(),
-            &ops(&[create_op(&format!("skill-{n}"), "# Steps\n\n1. Go.", &[])]),
+            &ops(&[create_op(
+                ["alpha", "bravo", "charlie"][n],
+                "# Steps\n\n1. Go.",
+                &[],
+            )]),
         )
         .await
         .unwrap();
@@ -902,6 +909,7 @@ async fn verdicts_score_only_recently_loaded_skills() {
         session_id: "sess-1",
         write_approval: false,
         tainted: false,
+        notes: false,
     };
     review
         .run(&session(), &loaded, Some(&db), &llm(reply))
@@ -941,6 +949,7 @@ async fn a_verdict_also_says_whether_the_skill_was_used() {
         session_id: "sess-1",
         write_approval: false,
         tainted: false,
+        notes: false,
     };
     review
         .run(&session(), &loaded, Some(&db), &llm(reply))
@@ -1030,7 +1039,7 @@ fn the_prompt_marks_managed_skills_and_how_each_was_loaded() {
             trigger: "auto_load".into(),
         },
     ];
-    let prompt = build_prompt(&skills_dir(dir.path()), &session(), &loaded, None);
+    let prompt = build_prompt(&skills_dir(dir.path()), &session(), &loaded, None, false);
     assert!(
         prompt.contains("- gws-sheets-workflow [managed]: Hand written. hints: google sheet"),
         "{prompt}"
@@ -1219,4 +1228,100 @@ fn a_request_goes_away_when_its_proposal_is_settled_elsewhere() {
     hq_tools::skills::approve_proposed_skill(&skills_dir(vault), "risky").unwrap();
     triage(vault, false, false).unwrap();
     assert!(notices(vault).is_empty(), "the request leaves the inbox");
+}
+
+fn note_op(title: &str) -> serde_json::Value {
+    serde_json::json!({
+        "op": "note", "title": title, "summary": "Point the pump timer at the grid relay.",
+        "content": "The pump timer reset every night because it ran off the inverter, which sleeps. Moving it to the grid relay keeps the schedule.",
+        "answers": ["why does the pump timer reset overnight"], "reason": "Found the cause."
+    })
+}
+
+fn wrote_note(tool: &str, args: serde_json::Value) -> Vec<ChatMessage> {
+    let mut turn = session();
+    turn.push(ChatMessage {
+        image_parts: Vec::new(),
+        role: MessageRole::Assistant,
+        content: String::new(),
+        tool_calls: vec![hq_core::types::ToolCall {
+            id: "1".into(),
+            name: tool.into(),
+            arguments: args,
+        }],
+        tool_call_id: None,
+        reasoning_content: None,
+    });
+    turn
+}
+
+#[tokio::test]
+async fn a_solved_problem_is_kept_as_a_note_beside_the_skill_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let reply = ops(&[note_op("Pump timer resets overnight")]);
+    let applied = review(dir.path(), &reply).await.unwrap();
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0].change, Change::Noted);
+    let path = applied[0].path.clone().unwrap();
+    assert_eq!(path, "Notebooks/Solutions/Pump timer resets overnight.md");
+    let text = std::fs::read_to_string(dir.path().join(&path)).unwrap();
+    assert!(text.contains("HQ from its own work"), "{text}");
+    // A note is not a skill: its own notice, no "Skills improved".
+    let notices = notices(dir.path());
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        notices[0].title,
+        "Kept how it was solved: Pump timer resets overnight"
+    );
+}
+
+#[tokio::test]
+async fn one_note_a_review_and_none_when_notes_are_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let reply = ops(&[
+        note_op("Pump timer resets overnight"),
+        note_op("Gate camera drops offline at noon"),
+    ]);
+    assert_eq!(review(dir.path(), &reply).await.unwrap().len(), 1);
+
+    let off = tempfile::tempdir().unwrap();
+    let applied = review_with(off.path(), &reply, true, false).await.unwrap();
+    assert!(applied.is_empty());
+    assert!(!off.path().join("Notebooks").exists());
+}
+
+#[test]
+fn a_turn_that_wrote_its_own_note_is_not_noted_again() {
+    assert!(!note::turn_wrote_one(&session()));
+    assert!(note::turn_wrote_one(&wrote_note(
+        "vault_note",
+        serde_json::json!({})
+    )));
+    assert!(note::turn_wrote_one(&wrote_note(
+        "hq_call",
+        serde_json::json!({"tool": "vault_write_note", "args": {}})
+    )));
+    assert!(!note::turn_wrote_one(&wrote_note(
+        "vault_read",
+        serde_json::json!({})
+    )));
+    // An earlier turn's note says nothing about this one.
+    let mut later = wrote_note("vault_note", serde_json::json!({}));
+    later.extend(session());
+    assert!(!note::turn_wrote_one(&later));
+}
+
+#[test]
+fn only_a_review_that_keeps_notes_gives_the_last_answer_room() {
+    let mut turn = wrote_note("web_search", serde_json::json!({}));
+    turn[1].content = "x".repeat(2_000);
+    let dir = tempfile::tempdir().unwrap();
+    let short = build_prompt(&skills_dir(dir.path()), &turn, &[], None, false);
+    let long = build_prompt(&skills_dir(dir.path()), &turn, &[], None, true);
+    assert!(
+        long.len() > short.len() + 1_000,
+        "{} {}",
+        long.len(),
+        short.len()
+    );
 }

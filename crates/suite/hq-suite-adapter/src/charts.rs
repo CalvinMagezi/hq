@@ -143,7 +143,9 @@ mod tests {
 
     #[test]
     fn the_export_carries_the_chart_and_says_what_it_left_out() {
-        let (bytes, line) = crate::author::sheet_bytes(NOTE, "xlsx").unwrap().unwrap();
+        let (bytes, line) = crate::author::sheet_bytes(std::path::Path::new("."), NOTE, "xlsx")
+            .unwrap()
+            .unwrap();
         let zip = std::io::Cursor::new(bytes);
         let mut z = zip::ZipArchive::new(zip).unwrap();
         assert!(z.by_name("xl/charts/chart1.xml").is_ok());

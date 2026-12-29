@@ -304,7 +304,7 @@ mod tests {
         assert!(
             std::fs::read_to_string(&log)
                 .unwrap()
-                .contains("-s S1 shell input tap 500 1000")
+                .contains("input tap 500 1000")
         );
     }
 

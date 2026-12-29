@@ -18,6 +18,11 @@ use super::{
 /// owner's words.
 pub(super) const SPLIT_OPEN: &str = "[HQ: the chat above is the main chat ";
 
+/// How the instructions of a job HQ split off open (`split_work`). HQ wrote them, so they never
+/// count as the owner's words.
+pub const PART_OPEN: &str = "[HQ: your part of the job above, split off to run beside it. Do only \
+this part, and answer with what the whole job needs from it.]";
+
 const SPLIT: &str = "[HQ: the chat above is the main chat as it was when this job was split off \
 to run beside it. Anything left unfinished there belongs to another reply: do not take it up \
 unless the owner asks for it here. Answer what follows.]";

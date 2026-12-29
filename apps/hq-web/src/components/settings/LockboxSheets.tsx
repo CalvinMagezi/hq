@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { Check } from 'lucide-react'
 import { Sheet } from '~/components/ui/Sheet'
 import { unixToMs } from '~/lib/connectorApi'
-import { isGoogle, isKey, isTool, siteName, whoName, type Access, type Lockbox, type LockboxCaller, type LockboxItem, type LockboxUse } from '~/lib/lockboxApi'
+import { isGitHub, isGoogle, isKey, isTool, siteName, whoName, type Access, type Lockbox, type LockboxCaller, type LockboxItem, type LockboxUse } from '~/lib/lockboxApi'
 import { afterEnd, companyOf, endsAt, levelOf, levelsFor, secondsFor, toolsOf, whoKey, type Lasts, type Shown } from '~/lib/lockboxLevels'
 import { dateByAge } from '~/lib/time'
 import { t, type StringKey } from '~/strings'
@@ -171,7 +171,7 @@ export function ToolSheet({ box, off, busy, error, nowMs, onClose, item, fresh, 
         ) : (
           <>
             <button type="button" className="a-btn quiet danger" disabled={off} onClick={() => setRemoving(true)}>{t(key ? 'lockbox_remove' : 'lockbox_disconnect')}</button>
-            {(isGoogle(item) || isTool(item)) && <button type="button" className="a-btn secondary" disabled={off} onClick={onAgain}>{t('lockbox_google_again')}</button>}
+            {(isGoogle(item) || isGitHub(item) || isTool(item)) && <button type="button" className="a-btn secondary" disabled={off} onClick={onAgain}>{t('lockbox_google_again')}</button>}
             <button type="button" className="a-btn secondary" disabled={off} onClick={() => onSwitch(!item.on)}>{t(item.on ? 'lockbox_switch_off' : 'lockbox_switch_on')}</button>
           </>
         )

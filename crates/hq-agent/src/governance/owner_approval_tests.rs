@@ -91,7 +91,7 @@ async fn a_request_is_headed_by_what_it_would_do_not_by_its_tool_name() {
         .await;
     assert_eq!(
         title_of(&db, "host_run"),
-        "HQ wants to run a command on laptop"
+        "HQ wants to push commits on laptop"
     );
     // A tool with no sentence of its own keeps the old headline, which the apps know how to word.
     approval.check("task_delete", &json!({"id": "t-1"})).await;

@@ -189,6 +189,9 @@ fn refused_text(text: &str) -> Option<String> {
                 .into(),
         );
     }
+    if let Some(why) = crate::host_run::recovery_words::refusal(&["sh", "-c", text]) {
+        return Some(why);
+    }
     let words = tokens(text);
     let has = |pair: [&str; 2]| words.windows(2).any(|w| w == pair);
     if words.iter().any(|w| w == "gh") && has(["pr", "merge"]) {

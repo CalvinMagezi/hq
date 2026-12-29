@@ -209,6 +209,11 @@ const RESERVED_PINS: &[&str] = &["_system/PREFERENCES.md", "_system/STANDING_RUL
 /// keeps `pinned: true`, so the scan walks past this folder.
 const HISTORY_DIR: &str = "_system/history";
 
+/// HQ's own records about itself. They are pinned so the owner finds them, not to be read on every
+/// turn: the identity note says it is in no prompt, and a capability list written once goes stale
+/// while the prompt's machine block is current.
+const RECORDS_FOR_THE_OWNER: &[&str] = &["_system/IDENTITY.md", "_system/CAPABILITIES.md"];
+
 /// The most pinned notes HQ loads into a chat's context.
 pub const PINNED_CAP: usize = 10;
 
@@ -344,7 +349,9 @@ fn collect_pinned(dir: &Path, vault_root: &Path, out: &mut Vec<Note>, keep: &Pin
             }
         } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "md") {
             let rel = rel.to_string_lossy().replace('\\', "/");
-            if !RESERVED_PINS.contains(&rel.as_str()) {
+            if !RESERVED_PINS.contains(&rel.as_str())
+                && !RECORDS_FOR_THE_OWNER.contains(&rel.as_str())
+            {
                 read_pin(vault_root, &rel, out, keep);
             }
         }
@@ -538,14 +545,17 @@ mod tests {
         let history = sys.join("history/identity");
         std::fs::create_dir_all(&history).unwrap();
         let raw = "---\ntitle: Who HQ is\npinned: true\n---\n\n# Who HQ is\n";
+        std::fs::write(sys.join("NOTE.md"), raw).unwrap();
+        // HQ's own records stay out, however they are pinned.
         std::fs::write(sys.join("IDENTITY.md"), raw).unwrap();
+        std::fs::write(sys.join("CAPABILITIES.md"), raw).unwrap();
         for stamp in ["20261205T080000Z-auto", "20261206T080000Z-auto"] {
             std::fs::write(history.join(format!("{stamp}.md")), raw).unwrap();
         }
 
         let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true, None).unwrap();
         let paths: Vec<&str> = pinned.iter().map(|n| n.path.as_str()).collect();
-        assert_eq!(paths, ["_system/IDENTITY.md"]);
+        assert_eq!(paths, ["_system/NOTE.md"]);
     }
 
     #[test]

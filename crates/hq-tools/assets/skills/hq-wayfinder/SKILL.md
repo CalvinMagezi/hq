@@ -52,7 +52,7 @@ Create the tasks you can specify now with one `task_create_many`, using `@key` i
 
 The frontier is the work takeable now: tasks in the initiative with `status` to_do and an empty `blocked_by`. `task_list` rows carry `blocked_by`, so list the initiative's tasks and filter client-side.
 
-`blocked_by` holds only blockers that are not complete (and not archived); a completed blocker drops out on its own. Checked in `crates/hq-db/src/tasks/rows.rs`: a dependency is listed in `depends_on` always, and in `blocked_by` only while its status is not complete. So "blocked_by is empty" and "every depends_on task is complete" are the same test. `depends_on` holds internal ids and `blocked_by` holds display ids, so do not compare the two lists directly. A complete task can still list an open blocker, which is normal.
+`blocked_by` holds only blockers that are not yet complete, so an empty `blocked_by` means the task is free to start. `depends_on` keeps every dependency, finished or not, as internal ids, while `blocked_by` uses display ids, so do not compare the two lists.
 
 Skip any frontier task another session has claimed. `task_claim` takes a lease, and that lease is the claim.
 
@@ -70,7 +70,7 @@ Other sessions may work the same map, so re-read before you write to the note.
 
 ## Research on cheap lanes
 
-Research tasks need no owner, so hand them to a cheap lane: `harness_session_spawn` an agent on pi or agy with `task_id` set to the research task and `purpose: research`. They resolve in parallel while you continue. Take the results back to the map the same way as any other resolution.
+Research tasks need no owner, so hand them to a cheap lane: call `harness_session_spawn` with `task_id` set to the research task, `purpose: research` and `weight: light`, and leave `harness` out so HQ picks an agent with room. They resolve in parallel while you continue. Take the results back to the map the same way as any other resolution.
 
 ## Refer by title
 

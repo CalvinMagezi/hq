@@ -1,0 +1,1 @@
+Phone updates download only what changed when they can, about 11 MB where the whole app is 77 MB (measured on one build pair). The whole app is still downloaded if a small update is missing or does not work. The first update that carries this is still a full download; the ones after it can be small.

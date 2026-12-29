@@ -223,3 +223,126 @@ async fn every_example_in_the_reference_draws_cleanly() {
         assert_eq!(out["findings"], json!([]), "example {i}: {out}");
     }
 }
+
+#[tokio::test]
+async fn a_drawing_is_shown_in_the_reply_and_a_fix_shows_the_fixed_one() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let out = canvas
+        .execute(json!({"action": "draw", "title": "Order", "markup":
+            r#"<flow><step id="a">Order comes in</step><step id="b">Pack it</step></flow>"#}))
+        .await
+        .unwrap();
+    let first = &out["files"][0];
+    assert_eq!(out["files"].as_array().unwrap().len(), 1, "{out}");
+    assert_eq!(first["shows"], true);
+    assert_eq!(first["note"], out["path"]);
+    let file = v.path().join(first["path"].as_str().unwrap());
+    let drawn = image::open(&file).unwrap();
+    // Sharp enough to zoom into, and never past the cap.
+    let long = drawn.width().max(drawn.height());
+    assert!((1200..=2000).contains(&long), "{long}");
+
+    let edited = canvas
+        .execute(json!({"action": "edit", "path": out["path"],
+            "changes": [{"op": "text", "id": "b", "text": "Send it"}]}))
+        .await
+        .unwrap();
+    let second = &edited["files"][0];
+    assert_ne!(
+        second["path"], first["path"],
+        "an earlier reply keeps its picture"
+    );
+    assert!(file.is_file());
+
+    let quiet = canvas
+        .execute(json!({"action": "edit", "path": out["path"], "show": false,
+            "changes": [{"op": "text", "id": "b", "text": "Deliver it"}]}))
+        .await
+        .unwrap();
+    assert!(quiet.get("files").is_none(), "{quiet}");
+}
+
+#[tokio::test]
+async fn a_large_design_is_shown_only_when_asked() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let boards: String = (1..=5)
+        .map(|n| format!(r#"<board name="Screen {n}"><text>Stock</text></board>"#))
+        .collect();
+    let draw =
+        json!({"action": "draw", "title": "App", "markup": format!("<canvas>{boards}</canvas>")});
+    let out = canvas.execute(draw).await.unwrap();
+    assert!(out.get("files").is_none(), "{out}");
+    let asked = canvas
+        .execute(json!({"action": "edit", "path": out["path"], "show": true,
+            "changes": [{"op": "set", "id": "canvas", "attrs": {"accent": "#0f766e"}}]}))
+        .await
+        .unwrap();
+    assert_eq!(asked["files"].as_array().unwrap().len(), 1, "{asked}");
+}
+
+/// The markup the model is handed with the tool must draw cleanly, and arrive whole.
+#[tokio::test]
+async fn the_quick_diagrams_handed_over_with_the_tool_draw() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let note = canvas.behavioral_prompt().unwrap();
+    assert!(
+        note.chars().count() <= 280,
+        "{} is cut",
+        note.chars().count()
+    );
+    for (from, to) in [("<flow>", "</flow>"), ("<mindmap>", "</mindmap>")] {
+        let markup = &note[note.find(from).unwrap()..note.find(to).unwrap() + to.len()];
+        let out = canvas
+            .execute(json!({"action": "draw", "title": "quick", "markup": markup}))
+            .await
+            .unwrap();
+        assert_eq!(out["findings"], json!([]), "{out}");
+        assert!(out.get("left_out").is_none(), "{out}");
+        assert_eq!(out["files"].as_array().unwrap().len(), 1, "{out}");
+    }
+}
+
+#[tokio::test]
+async fn a_model_exports_as_files_a_printer_and_a_viewer_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path();
+    let tools = create_canvas_tools(vault.to_path_buf(), None);
+    let canvas = &tools[0];
+    let drawn = canvas
+        .execute(json!({"action": "draw", "title": "Peg", "show": false,
+            "markup": r#"<model name="Peg"><part shape="cylinder" dia="8" h="30"/></model>"#}))
+        .await
+        .unwrap();
+    let rel = drawn["path"].as_str().unwrap().to_string();
+    for (format, mime) in [("stl", "model/stl"), ("glb", "model/gltf-binary")] {
+        let out = canvas
+            .execute(json!({"action": "export", "path": rel, "format": format, "board": "sheet"}))
+            .await
+            .unwrap();
+        let file = &out["files"][0];
+        assert_eq!(file["mime"], mime, "{out}");
+        assert_eq!(
+            file["model_size"], "8.0 wide, 30.0 high, 8.0 deep (mm)",
+            "{out}"
+        );
+        let path = file["path"].as_str().unwrap();
+        assert!(path.ends_with(&format!("Peg.{format}")), "{path}");
+        assert!(std::fs::metadata(vault.join(path)).unwrap().len() > 500);
+    }
+    let flat = canvas
+        .execute(json!({"action": "draw", "title": "Flat", "show": false,
+            "markup": "<canvas><board size=\"auto\"><text>Hi</text></board></canvas>"}))
+        .await
+        .unwrap();
+    let refused = canvas
+        .execute(json!({"action": "export", "path": flat["path"], "format": "stl"}))
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("no 3D <model>"),
+        "{refused:#}"
+    );
+}

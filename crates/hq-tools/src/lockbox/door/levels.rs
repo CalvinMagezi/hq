@@ -42,9 +42,11 @@ pub(crate) fn too_far(who: &Who, item: &Meta, level: Access) -> String {
     }
 }
 
-/// A sign-in to a tool with an MCP server, as against Google or a plain key.
+/// A sign-in to a tool with an MCP server, as against Google, GitHub or a plain key.
 pub fn is_tool(item: &Meta) -> bool {
-    item.kind == Kind::SignIn && !crate::google::sign_in::is_google(item)
+    item.kind == Kind::SignIn
+        && !crate::google::sign_in::is_google(item)
+        && !crate::github_user::account::is_github(item)
 }
 
 /// Why a call that would put a card in front of the owner is refused instead: it goes further with the
@@ -77,11 +79,12 @@ pub fn note_declined(db: &Database, actor: &str, item: &str, what: &str) {
     }
 }
 
-/// The item a `google` or `lockbox_call` call uses, and how far it goes with it.
+/// The item a `google`, `github` or `lockbox_call` call uses, and how far it goes with it.
 pub fn wants(tool: &str, args: &Value) -> Option<(String, Access)> {
     let lockbox = hq_lockbox::installed().ok()?;
     let (item, needs) = match tool {
         crate::google::TOOL => crate::google::wants(&lockbox, args)?,
+        crate::github_user::api_tool::TOOL => crate::github_user::api_tool::wants(&lockbox, args)?,
         crate::lockbox::CALL_TOOL => crate::lockbox::wants(&lockbox, args)?,
         _ => return None,
     };
@@ -107,6 +110,7 @@ pub enum Level {
 pub struct Named {
     pub name: String,
     pub google: bool,
+    pub github: bool,
     /// A plain key, for `lockbox_call`.
     pub key: bool,
 }
@@ -130,6 +134,7 @@ pub fn of_caller(db: &Database, actor: &str) -> Vec<(Named, Level)> {
                     };
                     let named = Named {
                         google: crate::google::sign_in::is_google(&m),
+                        github: crate::github_user::account::is_github(&m),
                         key: m.kind == Kind::ApiKey,
                         name: m.name,
                     };

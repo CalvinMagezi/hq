@@ -519,3 +519,40 @@ fn a_verifier_or_a_url_goal_gets_web_fetch() {
     )));
     assert!(!has_web(&ChildRequest::new("g", "refactor the parser")));
 }
+
+/// With the parent's search settings, a child looks things up as its parent does; a child kept
+/// to one folder still cannot leave it.
+#[test]
+fn a_child_can_search_the_web_unless_it_is_confined() {
+    use hq_core::types::SubagentType;
+
+    let provider: Arc<dyn LlmProvider> = Arc::new(DummyProvider);
+    let config = SessionConfig::default();
+    let root = [std::path::PathBuf::from("/tmp")];
+    let service = service_with_fleet().with_web_search(crate::agents::WebSearchSettings {
+        searxng_url: None,
+        brave_api_key: None,
+        native: true,
+    });
+    let web_tools = |req: &ChildRequest, confined: bool| -> Vec<String> {
+        service
+            .build_inprocess_tools(
+                &config,
+                &provider,
+                &root,
+                confined,
+                child_wants_web(req),
+                child_is_read_only(req),
+            )
+            .iter()
+            .map(|t| t.name().to_string())
+            .filter(|n| n.starts_with("web_"))
+            .collect()
+    };
+    let mut explorer = ChildRequest::new("e", "which lenders are licensed here");
+    explorer.agent_type = SubagentType::Explorer;
+    assert_eq!(web_tools(&explorer, false), ["web_search", "web_fetch"]);
+    let general = ChildRequest::new("g", "compare the two options");
+    assert_eq!(web_tools(&general, false), ["web_search", "web_fetch"]);
+    assert!(web_tools(&explorer, true).is_empty());
+}

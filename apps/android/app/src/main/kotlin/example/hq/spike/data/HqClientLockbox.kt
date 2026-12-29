@@ -13,11 +13,14 @@ data class LockboxItem(
 ) {
     val isGoogle: Boolean get() = signIn && GOOGLE_SITE in sites
 
+    val isGitHub: Boolean get() = signIn && name == "github" && GITHUB_SITE in sites
+
     /** A key the owner typed in for a tool. */
     val isKey: Boolean get() = !signIn && !login
 }
 
 private const val GOOGLE_SITE = "oauth2.googleapis.com"
+private const val GITHUB_SITE = "api.github.com"
 
 /** How far somebody may go with an item, least first (docs/security/LOCKBOX.md, "Levels"). */
 enum class LockboxAccess(val wire: String) { Off("off"), Look("read"), Save("change"), Act("act") }
@@ -107,6 +110,10 @@ suspend fun HqClient.connectGoogle(s: GoogleSignIn): String {
     s.from?.let { body.put("from", JSONObject().put("computer", it.computer).put("setup", it.setup)) }
     return send(authed("/api/lockbox/google/connect").post(json(body)).build()) { JSONObject(it).getString("url") }
 }
+
+/** The address the owner connects GitHub at, with how far each agent may go with it. */
+suspend fun HqClient.connectGitHub(agents: List<LockboxChosen>): String =
+    send(authed("/api/lockbox/github/connect").post(json(JSONObject().putAgents(agents))).build()) { JSONObject(it).getString("url") }
 
 /** On which computers the owner has a client. It says nothing of the client. */
 suspend fun HqClient.googleFound(): List<GooglePlace> = send(authed("/api/lockbox/google/found").build()) { parseGoogleFound(it) }

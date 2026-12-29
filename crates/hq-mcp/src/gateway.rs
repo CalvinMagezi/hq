@@ -299,6 +299,9 @@ pub fn create_gateway_tools_for(
         "Call any Agent-HQ tool by name with arguments (the same as hq_write, for older clients). Use hq_discover first to find available tools and their parameter schemas.",
         rmcp::model::object(write_schema),
     ));
+    if crate::show::available(registry, allowed, reach) {
+        tools.push(crate::show::tool());
+    }
     tools
 }
 
@@ -643,6 +646,14 @@ pub async fn dispatch_for(
             };
             handle_call_as(registry, arguments, db, allowed, caller).await
         }
+        crate::show::SHOW_TOOL => {
+            let args = crate::show::call_args(arguments);
+            let caller = Caller {
+                show: true,
+                ..caller
+            };
+            handle_call_as(registry, Some(&args), db, allowed, caller).await
+        }
         other => Err(ErrorData::invalid_params(
             format!("unknown tool: {other}. Use hq_discover, hq_read or hq_write."),
             None,
@@ -705,6 +716,9 @@ pub struct Caller<'a> {
     /// The call came in through `hq_read`: only tools that change nothing run (see
     /// [`Trait::ReadOnly`]). Set by [`dispatch_for`], never by a transport.
     pub read_only: bool,
+    /// The call came in as `hq_show`: the answer carries the model for a turning view. Set by
+    /// [`dispatch_for`], never by a transport.
+    pub show: bool,
 }
 
 /// What a call with no actor is logged as: the stdio server and old callers.
@@ -837,6 +851,12 @@ pub(crate) async fn handle_call_as(
     );
     attest_caller(&mut call_args, caller.session);
     attest_actor(&mut call_args, caller.actor, caller.origin);
+    // After the caller's own `_hq_` keys were taken out.
+    if caller.show
+        && let Some(obj) = call_args.as_object_mut()
+    {
+        obj.insert(crate::show::VIEW_KEY.into(), json!(true));
+    }
     if caller
         .reach
         .is_some_and(|r| r.only_by_level(allowed, &args.tool))
@@ -975,9 +995,23 @@ pub(crate) async fn handle_call_as(
         Ok(mut result) => {
             // A picture tool's files go back as pictures, so the agent sees them (`pictures`).
             let pictures = hq_tool_api::pictures::take(&args.tool, &mut result);
+            // Before the text is made: the triangles are for the page, not the model.
+            let view = if caller.show {
+                crate::show::lift(&mut result)
+            } else {
+                None
+            };
             let mut content = vec![ContentBlock::text(compact_output(result, &args.tool))];
             content.extend(picture_blocks(&pictures));
-            Ok(CallToolResult::success(content))
+            let (meta, still) = view.unzip();
+            content.extend(
+                still
+                    .flatten()
+                    .map(|data| ContentBlock::image(data, "image/png")),
+            );
+            let mut answer = CallToolResult::success(content);
+            answer.meta = meta;
+            Ok(answer)
         }
         Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(format!(
             "tool error: {}",
@@ -1147,6 +1181,9 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     // sends, shares, changes or deletes waits for them each time.
     if tool == hq_tools::google::TOOL {
         return hq_tools::google::needs_owner(args);
+    }
+    if tool == hq_tools::github_user::api_tool::TOOL {
+        return hq_tools::github_user::api_tool::needs_owner(args);
     }
     if tool == hq_tools::lockbox::CALL_TOOL {
         return hq_tools::lockbox::changes_something(args);
@@ -3384,6 +3421,7 @@ mod tests {
             "office_part",
             // Reviewed: the owner's keys and sign-ins. One card per item before the first look, and
             // every change is refused (`tests/lockbox_from_outside.rs`).
+            "github",
             "google",
             "lockbox",
             "lockbox_call",

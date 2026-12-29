@@ -172,7 +172,10 @@ async fn initialize_reports_server_identity_and_tools_capability() {
         result["serverInfo"],
         json!({"name": "agent-hq", "version": env!("CARGO_PKG_VERSION")})
     );
-    assert_eq!(result["capabilities"], json!({"tools": {}}));
+    assert_eq!(
+        result["capabilities"],
+        json!({"resources": {}, "tools": {}})
+    );
     assert!(
         result["instructions"]
             .as_str()

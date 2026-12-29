@@ -284,9 +284,20 @@ pub(crate) fn extrude(outline: &[Flat], holes: &[Vec<Flat>], depth: f32) -> Opti
         out.push([at(a, half), at(b, half), at(c, half)]);
         out.push([at(a, -half), at(c, -half), at(b, -half)]);
     }
-    // A hole's walls run the other way round, so that they look into the hole.
-    let mut walls = vec![outline.to_vec()];
-    walls.extend(holes.iter().map(|h| h.iter().rev().copied().collect()));
+    // The outline runs anticlockwise and a hole clockwise, however each was written, so that
+    // every wall looks away from the solid.
+    let turned = |l: &[Flat], anticlockwise: bool| {
+        let area: f32 = (0..l.len())
+            .map(|i| cross((0.0, 0.0), l[i], l[(i + 1) % l.len()]))
+            .sum();
+        let mut l = l.to_vec();
+        if (area > 0.0) != anticlockwise {
+            l.reverse();
+        }
+        l
+    };
+    let mut walls = vec![turned(outline, true)];
+    walls.extend(holes.iter().map(|h| turned(h, false)));
     for wall in walls {
         for i in 0..wall.len() {
             let (p, q) = (wall[i], wall[(i + 1) % wall.len()]);

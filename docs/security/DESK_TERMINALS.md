@@ -3,13 +3,30 @@
 `desk_terminal` lets an agent you connected with full access, or HQ's own chat, work in the terminals of
 the HQ desktop app on any of your computers: one you already have open, or a new one it asks to open.
 
+## Telling terminals apart
+
+Pane names (`t1`, `t2`) repeat from one computer to the next, so `list` gives each terminal an `id` with
+the computer in it, such as `laptop/t1`, and every other action takes that id in `pane`. For each one it
+says:
+
+- the computer, and whether its desktop app is open now (those come first);
+- the floor and the tab, with the tab's name if you gave it one;
+- what runs there: a coding tool and its state, another program by name (`npm`, `vim`, never its
+  arguments), or a plain shell;
+- the folder, the title, and whether access was given.
+
+It also counts each computer's floors and terminals, and marks a shell that is on no floor. The terminals
+host can keep such a shell, and you do not see it in the app. `find` narrows the list by words from any
+of those, and `take` accepts `find` in place of an id. It refuses when two terminals match, and names
+them.
+
 ## One yes per terminal
 
-- **Listing** them needs no yes. It shows the computer, the pane, the folder, what runs there and its
-  state where the app says, the title and whether access was given. `host_agents host=<computer>:desk` has always shown this.
+- **Listing** them needs no yes. It shows what is above and nothing from any screen.
 - **`take`** asks for one that is open. **`start`** asks to open a new one, in a folder you name, optionally
   running a first line such as `claude`. Each puts one card in front of you with the agent's name, the
-  computer, the folder, the first line word for word and the agent's own reason.
+  computer, the folder, the first line word for word and the agent's own reason. For `take` it also shows
+  the floor, the tab, what runs there and the title, and says when the terminal is on no floor.
 - After your yes the agent reads, types and presses keys in **that terminal** with no further card. Another
   terminal, or another agent, asks again. "Agent" means one connection to HQ: your claude.ai connector is one,
   so every session using it shares the yes.
@@ -64,8 +81,29 @@ A new terminal shows as a tab in the desktop app, where you can watch it, type i
 must have run once on that computer. Opening a new one needs a new enough HQ and app there; taking over
 one that is open works with any HQ that has the `:desk` view.
 
+## Your own terminals from a tablet or phone
+
+The web app's Terminals page (`/terminals`) shows a live terminal on any of your computers, a desktop
+tab or a background one, and takes your typing. This is you at the keyboard, so there is no card and no
+grant. It is a shell, and it is guarded as one:
+
+- it needs the web credential and the app's own request header, the same as screen control, which already
+  reaches a shell;
+- HQ Lite does not serve it, and it is refused while HQ is working a screen;
+- it is no tool. A test fails if an agent's code names `/api/terminals`;
+- nothing printed or typed is stored or logged by the hub. It passes through.
+
+A computer serves it with two gate methods: `agent.follow` (what was printed since the page last asked)
+and `agent.resize`, plus `agent.send_text`, which was already there. While you read a terminal it takes
+your screen's size, and gets its own back when you leave or put the tablet down. If the page is killed
+before it can give the size back, resizing the window on the computer does.
+
+The page is in `apps/hq-web/src/components/terminals/`, the routes in
+`crates/hq-web/src/terminals_api.rs`, the reading in `crates/hq-host/src/pane/follow.rs`.
+
 ## Where it lives
 
-`crates/hq-tools/src/desk_terminal.rs` and `desk_terminal/delegate.rs` (the tool), `crates/hq-db/src/desk_grants.rs` (who may use what),
+`crates/hq-tools/src/desk_terminal.rs`, `desk_terminal/rows.rs` (what is said of each terminal) and
+`desk_terminal/delegate.rs` (the tool), `crates/hq-db/src/desk_grants.rs` (who may use what),
 `crates/hq-web/src/stop_everything.rs`,
 `crates/hq-host/src/desk_term.rs` (`desktop.term_open`), `crates/hq-desktop/src/terminals/` (the tab).

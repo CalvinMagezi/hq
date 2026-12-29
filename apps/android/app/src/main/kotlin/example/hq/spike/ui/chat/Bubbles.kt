@@ -239,12 +239,9 @@ fun LiveReplyBubble(live: LiveReply, blocks: BlockActions) = ReplyFrame {
     val running = live.steps.lastOrNull { !it.done }?.line
     val line = running?.let { LiveWords.present(it) ?: it }
     val done = live.steps.count { it.done }
-    val idle = LiveWords.idle(live.text.isNotBlank(), done)
-    val headline = when {
-        line != null -> line.text()
-        idle == R.string.chat_live_next_step -> stringResource(idle, done)
-        else -> stringResource(idle)
-    }
+    val idle = LiveWords.idle(live.text.isNotBlank(), done, live.steps.lastOrNull { it.done }?.line)
+    // The lines with no number in them ignore it.
+    val headline = line?.text() ?: stringResource(idle, done)
     val hasSteps = live.steps.isNotEmpty()
     val expandedWords = stringResource(if (open) R.string.inbox_update_expanded else R.string.inbox_update_collapsed)
     Row(

@@ -48,9 +48,19 @@ struct Phone {
 
 impl Phone {
     fn call(state: &Arc<WsState>, bridge: &Path) -> Self {
+        Self::call_with(state, bridge, None)
+    }
+
+    fn call_with(state: &Arc<WsState>, bridge: &Path, cloud: Option<Cloud>) -> Self {
         let (say, said) = unbounded_channel();
         let (tell, told) = unbounded_channel();
-        tokio::spawn(serve(state.clone(), bridge.to_path_buf(), said, tell));
+        tokio::spawn(serve(
+            state.clone(),
+            bridge.to_path_buf(),
+            cloud,
+            said,
+            tell,
+        ));
         Self {
             say: Some(say),
             told,
@@ -143,4 +153,25 @@ async fn without_a_lent_model_there_is_no_talk_and_the_reason_is_told() {
     assert!(phone.next().await.is_none());
     let open = state.db.with_conn(talks::open).unwrap();
     assert!(open.is_empty(), "nothing was begun");
+}
+
+#[tokio::test]
+async fn a_providers_model_answers_only_when_no_computer_does_and_the_phone_is_told() {
+    let state = state();
+    let cloud = || super::super::cloud::tests::cloud(&state, "vendor", &[], &["From afar."]);
+    let dir = tempfile::tempdir().unwrap();
+    computer(dir.path(), "desk", Ok("From the desk."));
+    let mut phone = Phone::call_with(&state, dir.path(), Some(cloud()));
+    let on = phone.next().await.unwrap();
+    assert!(on["on"].is_string() && on.get("cloud").is_none(), "{on}");
+    phone.send(json!({"act":"end"}));
+    while phone.next().await.is_some() {}
+
+    let busy = tempfile::tempdir().unwrap();
+    computer(busy.path(), "desk", Err(No::Busy));
+    let mut phone = Phone::call_with(&state, busy.path(), Some(cloud()));
+    assert_eq!(phone.next().await.unwrap()["cloud"], json!("vendor"));
+    phone.send(json!({"event":"ready","microphone":"m","speaker":"s","earbuds":false}));
+    phone.send(json!({"event":"heard","turn":1,"text":"Where are you"}));
+    assert_eq!(phone.until("do", "say").await["text"], json!("From afar."));
 }

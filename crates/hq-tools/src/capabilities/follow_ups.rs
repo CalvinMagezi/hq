@@ -40,7 +40,7 @@ fn what_was_done(tools: &[String], file_kinds: &[&str]) -> Done {
         sheet: file_kinds.contains(&"sheet"),
         page: file_kinds
             .iter()
-            .any(|k| ["html", "doc", "pdf", "slides"].contains(k)),
+            .any(|k| ["page", "doc", "pdf", "slides"].contains(k)),
         note: called(&NOTE_TOOLS),
     }
 }
@@ -107,7 +107,7 @@ mod tests {
     fn research_that_built_a_sheet_gets_specific_steps() {
         let got = follow_ups(
             &tools(&["web_search", "spawn_subagents"]),
-            &["sheet", "html"],
+            &["sheet", "page"],
         );
         assert!((MIN_STEPS..=MAX_STEPS).contains(&got.len()), "{got:?}");
         assert_eq!(got[0].label, "Add more places or dates");

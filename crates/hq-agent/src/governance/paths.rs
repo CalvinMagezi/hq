@@ -18,6 +18,8 @@ pub(super) const PATH_TOOLS: &[&str] = &[
     "file_edit_batch",
     "rollback_file",
     "bash",
+    // Its `page` action reads the file at `path`.
+    hq_tools::e2e::TOOL,
 ];
 
 /// Expand each path to include both its literal form and its canonicalized
@@ -86,6 +88,7 @@ pub(super) fn path_args_for_tool(tool_name: &str) -> &[&str] {
         "read_file" | "document_outline" | "read_symbol" | "write_file" | "edit_file"
         | "rollback_file" => &["file_path"],
         "find_files" | "list_dir" | "grep" => &["path"],
+        hq_tools::e2e::TOOL => &["path"],
         _ => &[],
     }
 }

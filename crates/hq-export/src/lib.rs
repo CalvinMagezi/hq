@@ -8,14 +8,17 @@
 //! and a container.
 
 mod assets;
+pub mod brand_look;
 pub mod chart;
 mod code;
 pub mod doc;
 mod docx;
+mod docx_brand;
 pub mod error;
 mod formats;
 mod html;
 mod jira;
+pub mod layout;
 pub mod markdown;
 mod note;
 mod notebook;
@@ -24,12 +27,15 @@ mod svg;
 mod table_fit;
 mod tables;
 pub mod theme;
+mod typst_brand;
 mod typst_markup;
 mod util;
 
+pub use brand_look::{BrandLook, Logo};
 pub use doc::Document;
 pub use error::ExportError;
 pub use formats::{ExportOptions, Format, Output, export};
+pub use layout::Layout;
 pub use note::{
     NoteExport, PageLook, export_note, export_note_blocking, export_note_text,
     export_note_text_with, note_pages_png,

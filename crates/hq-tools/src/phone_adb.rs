@@ -47,6 +47,9 @@ const ACTIONS: [&str; 12] = [
     "screenshot",
 ];
 
+/// Said when a call asks for something outside this tool's list, so the job goes another way.
+const OTHER_ROUTE: &str = "For anything else on a phone, tap it on the screen with computer_screen (phone = its serial), or run the adb command with host_run, which the owner approves.";
+
 /// Seconds a session lasts, as the card says it (the host's own constant is the truth).
 const SESSION_MINUTES: u64 = list::SESSION_SECS / 60;
 
@@ -102,7 +105,7 @@ pub fn refusal(args: &Value) -> Option<String> {
     };
     if !ACTIONS.contains(&action.as_str()) {
         return Some(format!(
-            "unknown action '{action}': use {}",
+            "unknown action '{action}': use {}. {OTHER_ROUTE}",
             ACTIONS.join(", ")
         ));
     }
@@ -126,7 +129,9 @@ pub fn refusal(args: &Value) -> Option<String> {
     if action == "put_setting" && args.get("value").and_then(Value::as_i64).is_none() {
         return Some("put_setting takes `value` as a whole number.".into());
     }
-    list::check(&op_params(&action, args)).err()
+    list::check(&op_params(&action, args))
+        .err()
+        .map(|why| format!("{why}. {OTHER_ROUTE}"))
 }
 
 fn bullets(items: &[&str]) -> String {
@@ -224,9 +229,11 @@ fn no_phone(status: &Value, serial: &str) -> Option<String> {
     // The host's own words for how the phones stand (`describe` there), never the phone's.
     let words = status["in_words"].as_str().unwrap_or_default();
     (!ready).then(|| {
-        format!("No phone there is ready for this. {words}")
-            .trim_end()
-            .to_string()
+        let words = format!("No phone there is ready for this. {words}");
+        format!(
+            "{} device_state with host \"all\" and groups [\"attached\"] shows which computer has one.",
+            words.trim_end()
+        )
     })
 }
 
@@ -248,6 +255,13 @@ fn act(ask: Ask, action: &str, args: &Value) -> Result<Value> {
             let mut reply = ask("phone.start", params)?;
             reply["next"] = json!(
                 "The session is open. Ask for operations by name; it ends by itself, and the owner can stop it any time."
+            );
+            Ok(reply)
+        }
+        "screenshot" => {
+            let mut reply = ask("phone.run", op_params(action, args))?;
+            reply["next"] = json!(
+                "The picture stays on that computer. To see the screen yourself, use computer_screen look with this phone."
             );
             Ok(reply)
         }
@@ -306,6 +320,12 @@ impl HqTool for PhoneAdbTool {
     }
     fn description(&self) -> &str {
         "Change a few named things on the owner's plugged-in Android phone through adb from a connected computer. No shell. `start` opens a 15 minute session (the owner approves once on a card); it ends when the phone locks or unplugs. Then: grant_permission, app_op, allow_listener, allow_dnd, set_role, put_setting, screenshot (saved on the computer, never shown to you); install and uninstall ask again each time. Only HQ's own apps and a short list of settings. `status` lists phones. Name `host` when more than one computer is connected."
+    }
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Set HQ's own app up on a USB phone through adb: permissions, settings, install. \
+             default home launcher assistant brightness do not disturb stay awake usb debugging",
+        )
     }
     fn parameters(&self) -> Value {
         json!({

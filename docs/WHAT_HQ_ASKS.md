@@ -2,7 +2,7 @@
 audience: start
 order: 85
 summary: "When HQ stops to ask you, what it is asking, and how to answer without worrying."
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # What HQ asks you, and why
@@ -28,6 +28,7 @@ In plain words, HQ asks before it:
 - types into a terminal it keeps open on one of your computers (`host_terminal`), for work such as a shell on a plugged-in phone. The card shows the exact text, and you can allow typing in that one terminal for 8 hours. A line that deletes, sends something out, needs `sudo` or cannot be undone still asks, as far as HQ can tell from its words;
 - replaces a file on one of your computers, or puts one where programs and settings live (`host_file`). A new file in an ordinary folder of yours does not ask, unless the chat has just read text from outside your computers;
 - starts a coding helper in a chat that read outside text this turn, or with its sandbox lifted (a clean chat starts one with no card), or sends something to another machine or agent;
+- changes anything on GitHub with your GitHub connection (the `github` tool): an issue, a comment, a merge. Looking never asks. Pushes from your computers keep their own rule, under What does not wait;
 - changes HQ's own settings, or updates a computer while helpers are working there (HQ keeps your computers up to date by itself when nothing is);
 - commits to git on HQ's own server, or merges a pull request (`pr_merge` shows what GitHub reports about each pull request first);
 - sends an email, shares a file or changes something other people see through your other accounts, such as Google, or uses a tool from a connected server;
@@ -41,6 +42,9 @@ HQ looks before it asks: when a computer is off or locked, or a program is missi
 Commands on your computers sort themselves by what they can do, not by whether HQ has seen them before:
 
 - **Looking** never asks: files, git history, GitHub, your calendar, what a computer is and what runs on it. Several looks in one line do not ask either.
+- **Work HQ carries on by itself** (after a helper finishes, on a watch or a routine) looks, builds and tests with no question, as when you type. A cloud account (`gws`, `az`, `kubectl`, `vercel`), a push and anything that cannot be undone still wait for you.
+- **A script that only looks** is never your question: when HQ cannot read one (a loop over pull requests, say) it is told to run the commands one by one.
+- **A copy of a GitHub project** (`git clone`) into a new folder among your own files does not ask.
 - **Making a folder, or removing an empty one,** does not ask, among your own files and in `/tmp`. Nothing that was there can be lost. Hidden folders and your Mac's `Library` still ask.
 - **Reading the web** does not ask: a search, a page, a shop, a link HQ found or an address it knows, whatever the chat read before. HQ asks only when it wrote the address itself and a part of it looks like a key, an email address, a code or a long number that no page showed, because opening it would give that to the site.
 - **Work in a project** does not ask in your work folders (`agent_host.host_run_unasked_in_work_folders`): git, tags, builds, tests, scripts, installs, and making or cloning a new project folder there. HQ takes a restore point before it deletes, moves or resets anything, and does not run it if it cannot.

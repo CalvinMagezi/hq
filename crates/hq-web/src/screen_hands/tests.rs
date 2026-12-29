@@ -184,6 +184,8 @@ fn letting_something_in_is_stopped_and_taking_it_back_is_not() {
         ("post", "/api/skip-permissions"),
         ("delete", "/api/lockbox/items/{name}"),
         ("delete", "/api/talk/{id}"),
+        ("post", "/api/talk/{id}/answer"),
+        ("put", "/api/talk/settings"),
     ] {
         assert!(stopped(method, path), "{method} {path}");
         assert!(!is_a_yes(&Method::GET, path), "{path}");

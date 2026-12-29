@@ -28,6 +28,9 @@ object AppVisibility {
     /** The same fact as a flow, for loops that should run only while the screen is in front (see [example.hq.spike.data.pollWhileShown]). */
     val onScreen: StateFlow<Boolean> = shown
 
+    /** True while the Talk screen is in front: HQ's answers are spoken there, so no reply notice interrupts them. */
+    @Volatile var talking: Boolean = false
+
     /** What a presence frame calls the main chat. A topic's own chat goes by its thread id. */
     const val MAIN_CHAT = "main"
 

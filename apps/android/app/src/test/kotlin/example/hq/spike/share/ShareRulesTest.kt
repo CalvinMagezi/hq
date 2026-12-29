@@ -43,6 +43,24 @@ class ShareRulesTest {
         assertEquals("What is it?", ShareRules.fileMessage(" What is it? ", "Look at this."))
     }
 
+    @Test fun `recordings are told from other files`() {
+        assertTrue(ShareRules.isAudio("audio/ogg; codecs=opus", "PTT-1.opus"))
+        assertTrue(ShareRules.isAudio("audio/mp4", "memo"))
+        assertTrue(ShareRules.isAudio("application/ogg", "a.ogg"))
+        assertTrue(ShareRules.isAudio("application/octet-stream", "a.OPUS"))
+        assertTrue(ShareRules.isAudio("", "call.m4a"))
+        assertFalse(ShareRules.isAudio("application/pdf", "song.mp3"))
+        assertFalse(ShareRules.isAudio("application/octet-stream", "notes.bin"))
+        assertFalse(ShareRules.isAudio("video/mp4", "clip.mp4"))
+    }
+
+    @Test fun `a recording's words go quoted and named under the question`() {
+        val one = ShareRules.voiceMessage("What do they want?", listOf("memo.opus" to "Call me.\n\nBring the receipt."), "f") { "Words from $it:" }
+        assertEquals("What do they want?\n\nWords from memo.opus:\n> Call me.\n> \n> Bring the receipt.", one)
+        val two = ShareRules.voiceMessage(" ", listOf("a" to "one", "b" to "two"), "Here is a note.") { "$it:" }
+        assertEquals("Here is a note.\n\na:\n> one\n\nb:\n> two", two)
+    }
+
     @Test fun `a long selection is cut and says so`() {
         val long = "a".repeat(ShareRules.MAX_SELECTION_CHARS + 50)
         val m = ShareRules.selectionMessage("q", long, "f", "(cut)", "S:")
@@ -70,6 +88,16 @@ class ShareGateTest {
         org.junit.Assert.assertEquals(SendGate.Fix, ShareRules.gate(listOf(ready, SharedStatus.Failed)))
         org.junit.Assert.assertEquals(SendGate.Fix, ShareRules.gate(listOf(ready, SharedStatus.TooBig)))
         org.junit.Assert.assertEquals(SendGate.Fix, ShareRules.gate(listOf(SharedStatus.Empty)))
+    }
+
+    @org.junit.Test fun `a recording still being written out waits like an upload`() {
+        org.junit.Assert.assertEquals(SendGate.Uploading, ShareRules.gate(listOf(ready, SharedStatus.Listening)))
+    }
+
+    @org.junit.Test fun `a recording with no words yet is not left behind in silence`() {
+        for (s in listOf(SharedStatus.NeedsModel, SharedStatus.NoWords, SharedStatus.TooLong)) {
+            org.junit.Assert.assertEquals(SendGate.Fix, ShareRules.gate(listOf(ready, s)))
+        }
     }
 
     @org.junit.Test fun `no files has nothing to send`() {

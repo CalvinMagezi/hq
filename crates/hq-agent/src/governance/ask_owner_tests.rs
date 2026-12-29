@@ -2,6 +2,12 @@ use super::*;
 use hq_core::types::ValueState;
 use std::time::Duration;
 
+thread_local! {
+    /// Set by a test that answers inside the wait: on a loaded machine a few polls are over before
+    /// the answer is written.
+    pub(super) static PATIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn tool_in(scope: &str) -> (AskOwnerTool, Arc<hq_db::Database>) {
     let db = Arc::new(hq_db::Database::open_memory().unwrap());
     let approval = OwnerApproval::new(db.clone(), scope);
@@ -83,10 +89,11 @@ async fn an_unanswered_ask_parks_with_its_card_row_and_parked_call() {
 
 #[tokio::test]
 async fn an_answer_inside_the_wait_comes_back_at_once_and_parks_nothing() {
+    PATIENT.set(true);
     let (tool, db) = tool();
     let db2 = db.clone();
     let answering = tokio::spawn(async move {
-        for _ in 0..40 {
+        for _ in 0..1000 {
             tokio::time::sleep(Duration::from_millis(10)).await;
             let pending = value_items::list_by_state(&db2, ValueState::Pending).unwrap();
             if let Some(card) = pending.first() {

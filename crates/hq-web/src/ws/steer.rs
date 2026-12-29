@@ -14,6 +14,9 @@
 //! - A steer the session never took, because the reply ended first, starts an ordinary reply of
 //!   its own right after, so it is answered and never dropped. Stop keeps it in the chat
 //!   unanswered, the way a message sent after a stopped reply would sit.
+//! - A reply the owner did not type (a helper's wake, a routine, a passed-on prompt) has fewer
+//!   tools than theirs, so their words are never put into it: they wait, and get a reply of their
+//!   own as soon as it ends. Steering them in would have HQ answer "this turn cannot do that".
 //! - Only plain words steer. A message with files, an edit, an off-the-record message or one
 //!   with screen text or something shared from another app waits for the reply to end, as before:
 //!   a running turn has no way to start again as one that holds outside text.
@@ -43,6 +46,8 @@ struct Inner {
     /// Words accepted before the session had an inbox; they go in when it appears.
     early: Option<String>,
     pending: Vec<Pending>,
+    /// Accepted while a reply HQ started was running: never handed to it.
+    held: Vec<Pending>,
 }
 
 /// Where a running reply takes steers from. Lives in the reply's record, so every slot has one.
@@ -86,6 +91,13 @@ impl SteerPort {
         announce();
     }
 
+    /// Takes in a message the running reply must not read: it is sent again when that reply ends.
+    fn hold(&self, p: Pending, announce: impl FnOnce()) {
+        let mut inner = self.lock();
+        inner.held.push(p);
+        announce();
+    }
+
     /// The session took `text` (every waiting message, joined). Returns the messages it covered:
     /// the front of the waiting ones whose join is exactly that text, else all of them.
     fn take_applied(&self, text: &str) -> (Option<Arc<WsState>>, Vec<Pending>) {
@@ -110,7 +122,8 @@ impl SteerPort {
     fn take_all(&self) -> (Option<Arc<WsState>>, Vec<Pending>) {
         let mut inner = self.lock();
         inner.early = None;
-        let left = std::mem::take(&mut inner.pending);
+        let mut left = std::mem::take(&mut inner.pending);
+        left.append(&mut inner.held);
         (inner.state.as_ref().and_then(Weak::upgrade), left)
     }
 }
@@ -135,6 +148,15 @@ pub(super) fn bind(record: &SharedRecord, state: &Arc<WsState>) {
     port_of(record).lock().state = Some(Arc::downgrade(state));
 }
 
+/// The server the reply in `record` runs on, while it is up.
+pub(super) fn state_of(record: &SharedRecord) -> Option<Arc<WsState>> {
+    port_of(record)
+        .lock()
+        .state
+        .as_ref()
+        .and_then(Weak::upgrade)
+}
+
 /// Hands a steer directly to a running turn's existing session inbox (used by a chat steer).
 pub(super) fn inject(record: &SharedRecord, text: String) {
     let port = port_of(record);
@@ -152,19 +174,23 @@ pub(super) fn inject(record: &SharedRecord, text: String) {
 
 /// Whether a message is waiting for the session to take it. Send now acts only on one that is.
 pub(super) fn has_waiting(record: &SharedRecord) -> bool {
-    !port_of(record).lock().pending.is_empty()
+    waiting_count(record) > 0
 }
 
 pub(super) fn waiting_count(record: &SharedRecord) -> usize {
-    port_of(record).lock().pending.len()
+    let port = port_of(record);
+    let inner = port.lock();
+    inner.pending.len() + inner.held.len()
 }
 
 /// The messages waiting for the session to take them, as they would be saved.
 pub(super) fn waiting(record: &SharedRecord) -> Vec<super::journal::Waiting> {
-    port_of(record)
-        .lock()
+    let port = port_of(record);
+    let inner = port.lock();
+    inner
         .pending
         .iter()
+        .chain(&inner.held)
         .map(|p| super::journal::Waiting {
             text: super::request::stored_text(&p.req),
             meta: super::request::user_meta(&p.req),
@@ -173,6 +199,12 @@ pub(super) fn waiting(record: &SharedRecord) -> Vec<super::journal::Waiting> {
             claimed: p.claimed.clone(),
         })
         .collect()
+}
+
+/// Whether the reply is one HQ started, which runs with less than the owner's tools.
+fn started_by_hq(record: &SharedRecord) -> bool {
+    let record = record.lock().unwrap_or_else(|e| e.into_inner());
+    record.is_driver_turn() || record.is_dispatched()
 }
 
 /// What the session calls with its inbox, the moment it has one.
@@ -218,7 +250,13 @@ pub(super) fn try_steer(
         recorded_via: Some(req.via.into()),
     }
     .wire();
-    port.offer(Pending { req, claimed, text }, || state.broadcast(&frame));
+    let pending = Pending { req, claimed, text };
+    let announce = || state.broadcast(&frame);
+    if started_by_hq(&slot.record) {
+        port.hold(pending, announce);
+    } else {
+        port.offer(pending, announce);
+    }
     Ok(())
 }
 

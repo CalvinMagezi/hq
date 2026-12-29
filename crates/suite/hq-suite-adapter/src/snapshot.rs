@@ -379,7 +379,9 @@ mod tests {
             "{}",
             p.text
         );
-        let (csv, _) = crate::author::sheet_bytes(note, "csv").unwrap().unwrap();
+        let (csv, _) = crate::author::sheet_bytes(std::path::Path::new("."), note, "csv")
+            .unwrap()
+            .unwrap();
         let csv = String::from_utf8(csv).unwrap();
         assert!(csv.contains("2026-12-01,0772000001,0012,-4200\n"), "{csv}");
         assert!(csv.contains(",+256772000002,1,900\n"), "{csv}");

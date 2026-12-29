@@ -736,7 +736,7 @@ fn a_skill_about_a_computer_costs_a_catalog_line_only_where_that_computer_is_con
         &body,
     );
     let has =
-        |index: &SkillHintIndex, name: &str| index.catalog_block().contains(&format!("**{name}**"));
+        |index: &SkillHintIndex, name: &str| index.catalog_block().contains(&format!("- {name}:"));
 
     // The phone with no computer connected: only the plain skill is in the prompt.
     let phone = SkillHintIndex::build_for_hosts(dir.path(), &[]);
@@ -875,4 +875,116 @@ fn skill_lookup_tools_are_read_only_so_restricted_sessions_can_load_skills() {
     let dir = std::path::PathBuf::from("/tmp");
     assert!(super::LoadSkillTool::new(dir.clone()).is_read_only());
     assert!(super::ListSkillsTool::new(dir).is_read_only());
+}
+
+/// The catalog rides every model call, so a line is a name and a short description: no hint
+/// list, which grows each time the skill is rewritten.
+#[test]
+fn a_catalog_line_is_short_and_prints_no_hints() {
+    let dir = tempdir().unwrap();
+    let long = format!(
+        "Check {} before reporting it. A second sentence.",
+        "the result of the action and ".repeat(8)
+    );
+    write_skill(
+        dir.path(),
+        "verify-actions",
+        &format!("description: \"{long}\"\nhints:\n  - a whole sentence someone once typed\n"),
+        "# Body",
+    );
+
+    let catalog = SkillHintIndex::build(dir.path()).catalog_block();
+
+    let line = catalog
+        .lines()
+        .find(|l| l.starts_with("- verify-actions:"))
+        .expect("the skill has a line");
+    assert!(line.ends_with('…'), "{line}");
+    assert!(line.len() < 160, "{}: {line}", line.len());
+    assert!(!catalog.contains("someone once typed"), "{catalog}");
+}
+
+#[test]
+fn a_message_auto_loads_at_most_two_skills_and_the_closest_first() {
+    let dir = tempdir().unwrap();
+    for (name, hint) in [
+        ("aaa-loose", "report"),
+        ("bbb-loose", "weekly"),
+        ("zzz-exact", "weekly sales report"),
+    ] {
+        write_skill(
+            dir.path(),
+            name,
+            &format!(
+                "description: \"{name}\"\nautoLoad: true\nloadFull: true\nhints:\n  - {hint}\n"
+            ),
+            &format!("# Body of {name}"),
+        );
+    }
+    let index = SkillHintIndex::build(dir.path());
+
+    let (content, loaded) = index.matched_content("write the weekly sales report", None);
+
+    assert_eq!(loaded, ["zzz-exact", "aaa-loose"]);
+    assert!(content.contains("# Body of zzz-exact"), "{content}");
+    assert!(!content.contains("# Body of bbb-loose"), "{content}");
+}
+
+#[tokio::test]
+async fn list_skills_is_short_and_a_query_ranks_it() {
+    use hq_tool_api::registry::HqTool;
+    let dir = tempdir().unwrap();
+    write_skill(
+        dir.path(),
+        "invoice-pdf",
+        "description: \"Make an invoice PDF. Attach it to a draft.\"\nhints:\n  - invoice\n",
+        "# Body",
+    );
+    write_skill(
+        dir.path(),
+        "garden-notes",
+        "description: \"Keep the garden notes.\"\n",
+        "# Body",
+    );
+    let tool = super::ListSkillsTool::new(dir.path().to_path_buf());
+
+    let all = tool.execute(serde_json::json!({})).await.unwrap();
+    let asked = tool
+        .execute(serde_json::json!({ "query": "I need an invoice for the order" }))
+        .await
+        .unwrap();
+
+    let row = |v: &serde_json::Value, name: &str| {
+        v["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .cloned()
+    };
+    let invoice = row(&all, "invoice-pdf").expect("listed");
+    assert_eq!(invoice["description"], "Make an invoice PDF");
+    assert!(invoice.get("hints").is_none(), "{invoice}");
+    assert!(row(&asked, "invoice-pdf").is_some(), "{asked}");
+    assert!(row(&asked, "garden-notes").is_none(), "{asked}");
+}
+
+#[tokio::test]
+async fn a_wrong_skill_name_is_answered_with_the_near_ones() {
+    use hq_tool_api::registry::HqTool;
+    let dir = tempdir().unwrap();
+    write_skill(
+        dir.path(),
+        "invoice-pdf",
+        "description: \"Make an invoice PDF.\"\nhints:\n  - invoice\n",
+        "# Body",
+    );
+    let tool = super::LoadSkillTool::new(dir.path().to_path_buf());
+
+    let reply = tool
+        .execute(serde_json::json!({ "name": "create-invoice" }))
+        .await
+        .unwrap();
+
+    assert_eq!(reply["did_you_mean"], serde_json::json!(["invoice-pdf"]));
 }

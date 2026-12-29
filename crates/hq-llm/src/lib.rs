@@ -30,6 +30,7 @@ pub mod provider;
 mod provider_error;
 pub mod provider_usage;
 pub mod ratelimit;
+mod reasoning_replay;
 pub mod reconcile;
 pub mod responses;
 pub mod router;

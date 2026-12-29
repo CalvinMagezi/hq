@@ -28,6 +28,7 @@ const GATE_SOURCES: &[&str] = &[
     "helper-setup",
     "work-pass",
     "desk-terminal",
+    "full-pass",
 ];
 
 /// The gate a request is, from the producer that raised it and, for an exact-call approval, the
@@ -46,7 +47,7 @@ pub fn gate_of(source: &str, tool: Option<&str>) -> Option<Gate> {
         "session-publish" => Gate::Publish,
         "device-sign-in" | "mcp-connector" => Gate::Login,
         "sandbox-grants" | "session-folders" | "helper-setup" | "screen-control" | "work-pass"
-        | "desk-terminal" => Gate::Access,
+        | "desk-terminal" | "full-pass" => Gate::Access,
         "session-command" => Gate::Command,
         "job-envelope" => Gate::Card,
         _ => return None,

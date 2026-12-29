@@ -23,6 +23,9 @@ const REPO_HASH_BYTES: usize = 8;
 pub struct PanePresence {
     pub pane: String,
     pub tab: String,
+    /// The name the owner gave the tab, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_name: Option<String>,
     /// The folder the pane's shell is in now.
     pub cwd: String,
     /// The agent kind found in the pane (`claude`, `codex`), or `None` for a plain shell.
@@ -34,6 +37,9 @@ pub struct PanePresence {
     /// What a blocked pane's dialog is about (`command`, `question`), never its text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks: Option<String>,
+    /// The program a plain shell is running (`npm`, `vim`), its name only; `None` at a prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -505,6 +511,8 @@ mod tests {
 
     fn pane(id: &str, agent: Option<&str>, state: &str, cwd: &str) -> PanePresence {
         PanePresence {
+            program: None,
+            tab_name: None,
             asks: None,
             pane: id.into(),
             tab: "t1".into(),

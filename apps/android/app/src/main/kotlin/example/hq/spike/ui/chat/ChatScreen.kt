@@ -449,11 +449,12 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
             )
             m.stream?.let { StreamCard(it, actions.onOpenJob, actions.onStopJob, Modifier.align(Alignment.End)) }
         } else {
-            m.stream?.let { StreamFrom(it, actions.onOpenJob) }
+            m.stream?.takeIf { !it.started }?.let { StreamFrom(it, actions.onOpenJob) }
             val quick = remember(ctx.messages, m) { if (saved) QuickReplies.stateOf(ctx.messages, m) else null }
             ReplyBubble(
                 m, blocks, onUsed = if (saved) actions.onUsed else null, quick = quick, onQuickReply = actions.onQuickReply, onQuickOther = actions.onQuickOther,
             )
+            m.stream?.takeIf { it.started }?.let { StreamCard(it, actions.onOpenJob, actions.onStopJob, Modifier.align(Alignment.Start)) }
         }
         MessageTime(m)
     }

@@ -2,7 +2,7 @@
 audience: owner
 order: 83
 summary: "What HQ believes it is, can do, is doing and has learned, in one note you can read, with its history."
-updated: 2026-12-05
+updated: 2026-12-28
 ---
 
 # The identity note

@@ -13,6 +13,7 @@ pub(crate) fn sample(root: &str) -> Value {
             "get": {"httpMethod": "GET", "path": "files/{fileId}", "parameters": {"fileId": id}},
             "delete": {"httpMethod": "DELETE", "path": "files/{fileId}", "parameters": {"fileId": id}},
             "update": {"httpMethod": "PATCH", "path": "files/{fileId}", "request": {},
+                "mediaUpload": {"protocols": {"simple": {"path": "/upload/drive/v3/files/{fileId}"}}},
                 "parameters": {"fileId": id, "addParents": q}},
             "create": {"httpMethod": "POST", "path": "files", "request": {},
                 "mediaUpload": {"protocols": {"simple": {"path": "/upload/drive/v3/files"}}}}
