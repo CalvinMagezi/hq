@@ -367,6 +367,7 @@ pub fn use_lease(conn: &Connection, token: &str, ttl_secs: i64) -> Result<WorkSe
         let lease = lease_for_token(conn, token)?.ok_or_else(|| {
             anyhow::anyhow!("unknown lease token; claim the task with task_claim")
         })?;
+        crate::goals::write_refusal(conn, &lease.task_id)?;
         match (&lease.ended_at, lease.end_reason.as_deref()) {
             (None, _) => refresh_lease(conn, lease),
             (Some(_), Some(END_EXPIRED)) if lease.harness_session_id.is_none() => {
@@ -589,6 +590,9 @@ pub fn claim(
         let task =
             get_task(conn, task_ref)?.ok_or_else(|| anyhow::anyhow!("no task '{task_ref}'"))?;
         hold::refuse_if_held(&task)?;
+        if let Some(why) = crate::goals::claim_refusal(conn, &task.id)? {
+            anyhow::bail!(why);
+        }
         if task.archived_at.is_some() {
             anyhow::bail!(
                 "task {} is archived; restore it before claiming it",
@@ -660,6 +664,7 @@ pub fn claim(
         }
         stamp_start_date(conn, &task)?;
         surface(conn, &task.id)?;
+        crate::goals::on_claim(conn, &task.id)?;
         let mut started = claimed_comment(who, &actor);
         if let Some((holder, seen)) = taken_from {
             started.push_str(&format!(" Takes over from {holder}, last seen {seen} UTC."));
@@ -737,6 +742,7 @@ pub fn release(
     in_write_tx(conn, |conn| {
         let lease =
             lease_for_token(conn, token)?.ok_or_else(|| anyhow::anyhow!("unknown lease token"))?;
+        crate::goals::write_refusal(conn, &lease.task_id)?;
         release_lease(conn, lease, status, summary, ttl_secs)
     })
 }
@@ -749,6 +755,7 @@ pub fn heartbeat_session(conn: &Connection, harness_session_id: &str) -> Result<
         let lease = lease_for_session(conn, harness_session_id)?.ok_or_else(|| {
             anyhow::anyhow!("this session holds no work lease (it may have released it already)")
         })?;
+        crate::goals::write_refusal(conn, &lease.task_id)?;
         conn.execute(
             "UPDATE task_work_sessions SET last_heartbeat_at = datetime('now') WHERE id = ?1",
             params![lease.id],
@@ -811,6 +818,7 @@ pub fn release_session(
         let lease = lease_for_session(conn, harness_session_id)?.ok_or_else(|| {
             anyhow::anyhow!("this session holds no work lease (it may have released it already)")
         })?;
+        crate::goals::write_refusal(conn, &lease.task_id)?;
         release_lease(conn, lease, status, summary, ttl_secs)
     })
 }

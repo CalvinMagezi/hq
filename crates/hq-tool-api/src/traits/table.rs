@@ -217,6 +217,11 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("system_info", &[]),
     // tasks
     ("epic_plan", &[]),
+    ("goal_control", &[]),
+    ("goal_get", &[KeyRead, KeyHandoff, KeyTasks, KeyNotes, KeyAgent, KeySession, OwnToolNoAsk, ReadOnly]),
+    ("goal_list", &[KeyRead, KeyHandoff, KeyTasks, KeyNotes, KeyAgent, OwnToolNoAsk, ReadOnly]),
+    ("goal_post", &[KeyHandoff, KeyTasks, KeyNotes, KeyAgent, KeySession, OwnToolNoAsk]),
+    ("goal_propose", &[]),
     ("folder_create", &[KeyTasks, KeyNotes, KeyAgent]),
     ("folder_list", &[KeyTasks, KeyNotes, KeyAgent]),
     ("initiative_create", &[KeyTasks, KeyNotes, KeyAgent]),

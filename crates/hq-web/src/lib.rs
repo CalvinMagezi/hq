@@ -46,6 +46,7 @@ mod fetch_sites_api;
 mod finance_api;
 pub mod github_connect_api;
 pub mod gmail_ingest;
+mod goal_asks;
 pub(crate) mod google_connect_api;
 mod handoff_api;
 mod helper_runs_api;

@@ -36,6 +36,7 @@
 # desk_terminal files its own owner card, once per terminal and agent, before anything is read, typed or opened (the owner's choice, 2026-12-28); Stop everything takes every grant back (`hq_tools::desk_terminal`, docs/security/DESK_TERMINAL.md). A zone would ask on every call.
 # approval_run and approval_withdraw act only on the caller's own requests: running goes back through the same gate with the yes the owner already gave, spent once, and never files a second card; withdrawing takes away a card that is still waiting (`hq_tools::own_approvals`).
 # send_to_devices only puts text on the owner's Send page: the owner reads it there and presses Copy, nothing is read back, and each sender has at most ten waiting (`hq_tools::send_to_devices`).
+# goal_propose only stores a draft and raises the goal card; goal_control only narrows or steers, from the owner's own chat; goal_post only adds a line to a goal's board. None starts, widens or reopens a goal: that is the owner's tap on a card (`hq_tools::goals::answers`).
 agent_delegate
 app_test
 approval_run
@@ -59,6 +60,9 @@ full_pass
 generate_image
 github_clone
 github
+goal_control
+goal_post
+goal_propose
 google
 handoff
 harness_session_answer

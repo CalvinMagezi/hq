@@ -1096,6 +1096,8 @@ impl GovernedTool {
             hq_tools::browser::SESSION_ARG
         } else if tool == hq_tools::job_card::TOOL
             || tool == hq_tools::charter::TOOL
+            // A goal keeps the chat that set it, so the interview's questions can be counted.
+            || tool == "goal_propose"
             || tool == "harness_session_spawn"
         {
             hq_tools::harness_session::job_card::SCOPE_ARG

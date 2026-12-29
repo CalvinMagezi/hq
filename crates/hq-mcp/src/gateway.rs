@@ -1828,10 +1828,12 @@ mod tests {
         for name in tasks_allowlist() {
             assert!(
                 *name == "work_board"
-                    || ["task_", "folder_", "initiative_", "space_"]
+                    // A goal's steps are tasks: reading the goal and posting on its board are
+                    // part of working one.
+                    || ["task_", "folder_", "initiative_", "space_", "goal_"]
                         .iter()
                         .any(|p| name.starts_with(p)),
-                "{name} is not a task, folder, initiative or space tool"
+                "{name} is not a task, folder, initiative, space or goal tool"
             );
         }
         // Archiving, restoring, purging, writing links and reading who is routed where stay
@@ -3422,6 +3424,10 @@ mod tests {
             // Reviewed: the owner's keys and sign-ins. One card per item before the first look, and
             // every change is refused (`tests/lockbox_from_outside.rs`).
             "github",
+            // Reviewed: reads one goal and posts evidence on its board. Starting, widening and
+            // closing a goal are the owner's taps.
+            "goal_get",
+            "goal_post",
             "google",
             "lockbox",
             "lockbox_call",

@@ -122,6 +122,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("handoff", Surfaces::Both, handoff).db(),
     spec("inbox_clear", Surfaces::Both, inbox_clear).db(),
     spec("epic_plan", Surfaces::Both, epic_plan).db(),
+    spec("goals", Surfaces::Both, goals).db(),
     spec("identity_note", Surfaces::Mcp, identity_note).db(),
     spec("reminders", Surfaces::Both, reminders).db(),
     spec("shortcuts", Surfaces::Both, shortcuts).db(),
@@ -810,6 +811,11 @@ fn inbox_clear(s: &ToolServices) -> Tools {
 /// "Build me X" as one plan: an initiative with slices, acceptance and waits. It starts nothing.
 fn epic_plan(s: &ToolServices) -> Tools {
     hq_tools::epic_plan::create_epic_plan_tools(s.db())
+}
+
+/// The owner's goals: proposed here, started only by the owner's tap on the card.
+fn goals(s: &ToolServices) -> Tools {
+    hq_tools::goals::create_goal_tools(s.db(), s.vault_path.clone())
 }
 
 fn identity_note(s: &ToolServices) -> Tools {
