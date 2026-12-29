@@ -1081,6 +1081,7 @@ impl Conn {
                 spec.scrollback_rows = p.scrollback_rows.unwrap_or(spec.scrollback_rows);
                 spec.sandbox = p.sandbox;
                 spec.idle_ttl = p.idle_ttl_secs.map(Duration::from_secs);
+                spec.max_life = p.max_life_secs.map(Duration::from_secs);
                 spec.transport = Transport::parse(p.transport.as_deref()).map_err(host_err)?;
                 spec.model = p.model;
                 spec.meta = crate::spawn_params::clean_meta(p.meta).map_err(host_err)?;
@@ -1254,6 +1255,27 @@ impl Conn {
                 Ok(json!({
                     "lines": lines, "skipped": skipped, "screen": screen,
                     "next": read.next, "reset": read.reset,
+                }))
+            }
+            // Raw bytes for a viewer that draws the terminal itself (`pane/follow.rs`): the
+            // owner's, so nothing is redacted, as in `agent.attach`.
+            "agent.follow" => {
+                use base64::Engine as _;
+                let p: FollowParams = parse(params)?;
+                let have = crate::pane::Have {
+                    stream: p.stream,
+                    from: p.from,
+                    size: p.rows.zip(p.cols),
+                };
+                let wait = Duration::from_millis(p.wait_ms.unwrap_or(0).min(MAX_FOLLOW_MS));
+                let f = host.follow(&p.name, have, wait).map_err(host_err)?;
+                let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+                Ok(json!({
+                    "stream": f.stream, "next": f.next, "rows": f.rows, "cols": f.cols,
+                    "paint": f.paint.map(|p| json!({
+                        "scrollback": b64(&p.scrollback), "screen": b64(&p.screen),
+                    })),
+                    "output": b64(&f.output), "exit": f.exit,
                 }))
             }
             "agent.send_text" => {

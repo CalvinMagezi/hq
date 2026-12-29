@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod command;
 mod desk_terminals;
 mod private_link;
 mod reply;
@@ -352,50 +353,6 @@ impl NativeBackend {
         self.send(method, params, timeout)
     }
 
-    fn send(
-        &self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Result<Value, AgentHostError> {
-        let (method, params) = if self.desk_name.is_some() {
-            (
-                "desktop.term",
-                json!({ "method": method, "params": params }),
-            )
-        } else {
-            (method, params)
-        };
-        let params = super::hub_term::stamp(method, params)?;
-        let reply = match &self.link {
-            Link::Local(dir) => {
-                let mut client = Client::connect(dir).map_err(|e| self.error(e))?;
-                client.set_timeout(Some(timeout));
-                client.call(method, params).map_err(|e| self.error(e))
-            }
-            Link::Remote {
-                name,
-                transport,
-                ssh_program,
-            } => self.call_remote(transport, ssh_program, name, method, params, timeout),
-        };
-        match (&self.desk_name, reply) {
-            (Some(name), Err(AgentHostError::Api { code, .. }))
-                if code == "unknown_method" || code == "gate_denied" =>
-            {
-                Err(AgentHostError::Api {
-                    code: "host_too_old".into(),
-                    message: format!(
-                        "the host on {} is older than looking into the desktop app's terminals; \
-                         update it (host_update) and try again",
-                        name.trim_end_matches(super::DESK_SUFFIX)
-                    ),
-                })
-            }
-            (_, reply) => reply,
-        }
-    }
-
     /// Whether this is the machine's own host or a remote reached with the real
     /// `ssh`, as opposed to a test's temporary directory or stand-in program.
     fn is_real_host(&self) -> bool {
@@ -686,28 +643,7 @@ impl HostBackend for NativeBackend {
     }
 
     fn run_command(&self, run: &super::backend::CommandRun) -> Result<(), AgentHostError> {
-        let env: serde_json::Map<String, Value> = run
-            .env
-            .iter()
-            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-            .collect();
-        let meta: serde_json::Map<String, Value> = run
-            .meta
-            .iter()
-            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-            .collect();
-        // No agent kind, so the host reads no state from it; the sandbox is the one every
-        // agent on this host starts under. `meta` is left out when empty, for older hosts.
-        let sandbox = self.command_sandbox(run)?;
-        let mut params = json!({
-            "name": run.name, "argv": run.argv,
-            "cwd": run.cwd.as_deref().unwrap_or(SETUP_CWD), "agent": null,
-            "env": env, "sandbox": sandbox,
-        });
-        if !meta.is_empty() {
-            params["meta"] = Value::Object(meta);
-        }
-        self.call("agent.spawn", params).map(|_| ())
+        self.spawn_command(run)
     }
 
     fn realpaths(&self, paths: &[String]) -> Option<super::backend::RealPaths> {
@@ -746,6 +682,10 @@ impl HostBackend for NativeBackend {
 
     fn workspace(&self) -> Result<Value, AgentHostError> {
         self.call("host.workspace", json!({}))
+    }
+
+    fn owner_terminal(&self, method: &str, params: Value) -> Result<Value, AgentHostError> {
+        self.call_owner_terminal(method, params)
     }
 
     fn desk(&self) -> Result<Value, AgentHostError> {

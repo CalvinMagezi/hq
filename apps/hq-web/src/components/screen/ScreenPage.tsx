@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { LoadFailed } from '~/components/ui/LoadFailed'
 import { PaneHead, Panes } from '~/components/ui/Panes'
@@ -104,14 +105,22 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
   const locked = all.find((c) => c.locked === true && onIt(c) && c.unlock !== true && c.platform === 'macos')
   const setUpUnlock = locked && words([t('screen_unlock_setup_technical', { name: nameOf(locked.host) })])
 
+  // The phone app's own bar already says which page this is and has Reload, so there is no head row.
+  const inApp = touch && readEmbedFlag()
+  const terminals = (
+    <Link to="/terminals" className="a-btn compact quiet">
+      {t('terminals_title')}
+    </Link>
+  )
+
   return (
     <Panes
       detailLabel={t('screen_title')}
       detail={
         <>
-          {/* The phone app's own bar already says which page this is and has Reload. */}
-          {!(touch && readEmbedFlag()) && (
+          {!inApp && (
             <PaneHead title={t('screen_title')}>
+              {terminals}
               <button type="button" className="a-btn quiet compact" onClick={() => void screens.refetch()}>
                 {t('screen_check_again')}
               </button>
@@ -148,11 +157,13 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
                     <button type="button" className="a-btn compact quiet" onClick={() => void screens.refetch()}>
                       {t('screen_check_again')}
                     </button>
+                    {inApp && terminals}
                     {touch && <AddPhone computers={all} nameOf={nameOf} onAdded={screens.refetch} />}
                   </>
                 }
               />
             )}
+            {inApp && !chosen && terminals}
             {!(touch && chosen) && words(problems)}
             {!(touch && chosen) && <AddPhone computers={all} nameOf={nameOf} onAdded={screens.refetch} />}
           </div>

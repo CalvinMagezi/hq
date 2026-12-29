@@ -297,6 +297,19 @@ pub fn deletes_for_good(call: &Call) -> bool {
     matches!(last, "delete" | "batchDelete" | "emptyTrash" | "clear")
 }
 
+/// Whether a call takes an event off a calendar, or empties or removes a whole calendar.
+pub fn deletes_from_calendar(call: &Call) -> bool {
+    match call.method.as_str() {
+        "calendar.events.delete" | "calendar.calendars.delete" | "calendar.calendars.clear" => true,
+        // Marking an event cancelled deletes it.
+        "calendar.events.patch" | "calendar.events.update" => call
+            .body
+            .as_ref()
+            .is_some_and(|b| b["status"] == "cancelled"),
+        _ => false,
+    }
+}
+
 /// Whether a call changes a file that is there already.
 pub fn edits_a_file(call: &Call) -> bool {
     matches!(

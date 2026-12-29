@@ -37,7 +37,7 @@ pub(super) fn of(held: Option<&str>, description: &str, approval: Option<&Value>
     }
     let approval = approval?;
     let tool = approval.get("tool")?.as_str()?;
-    let view = request_view::mail_of(tool, approval.get("args")?)?;
+    let view = request_view::laid_out(tool, approval.get("args")?)?;
     let stored: Vec<&str> = description
         .lines()
         .filter(|l| l.starts_with("Attachment:") || l.starts_with("Already done:"))

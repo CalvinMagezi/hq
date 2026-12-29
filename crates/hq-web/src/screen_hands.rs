@@ -72,6 +72,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "model", "background"]
             | ["api", "setup", "test" | "provider"]
             | ["api", "helper-setup", _, _]
+            // A shell on one of the owner's computers, and what is on it.
+            | ["api", "terminals", _, "view" | "input" | "resize" | "open"]
             | ["api", "harness-sessions"]
             | ["api", "harness-sessions", _, "send" | "answer" | "adopt" | "goal" | "resume"]
             | ["api", "agents", _, "resume"]

@@ -38,6 +38,9 @@ caller without that card, or from a process where `driving()` cannot hold the ow
   HQ drives, and HQ's chat tool never calls them. `screen.unlock_set` and `screen.unlock_forget` are not in the gate, so
   a password is stored only on the machine itself. `unlock.rs` types it only while the system says the screen is locked
   and stops after two failures; `mac_lock.rs` keeps it in the Keychain. Never return, log or echo it.
+- A trip to a phone costs more than what it asks for, over Wi-Fi most of all: send a new command through `Phone::run`,
+  which carries the wake with it, and keep what rarely changes in `phone_memory.rs` (screen size, and which of PNG or
+  packed dots is quicker on that phone). The owner's own look takes no turn, so their tap never waits for a picture.
 - The live view (`live.rs`): a `screen.look` with `patches` answers with the squares that changed since `since`,
   and `wait_ms` holds it until something does. The last pictures sent are kept in memory for a minute to compare
   with. The wait must stay well under `SCREEN_CALL_TIMEOUT`, and it never holds `TURN`.

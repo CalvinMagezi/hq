@@ -34,6 +34,7 @@ export const ROUTE_TABLE: RouteRow[] = [
   { web: '/activity', phone: 'hq://web/activity', replaces: [] },
   { web: '/screen', phone: 'hq://web/screen', replaces: [] },
   { web: '/send', phone: 'hq://web/send', replaces: [] },
+  { web: '/terminals', phone: null, replaces: [] },
   { web: '/helpers', phone: 'hq://helpers', replaces: ['/sessions'] },
   { web: '/helpers/:id', phone: 'hq://helpers/{id}', replaces: ['/sessions?id={id}'] },
   { web: '/inbox', phone: 'hq://inbox', replaces: ['/notifications'] },

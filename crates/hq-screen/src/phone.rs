@@ -12,7 +12,8 @@ use image::RgbImage;
 use serde_json::{Value, json};
 
 use crate::action::{Action, Button, Key, Modifier};
-use crate::{Display, Element, Fail, Screen, TURN, live, phone_ui, run};
+use crate::phone_memory::{self, Way};
+use crate::{Display, Element, Fail, Screen, live, phone_ui, run};
 
 /// How `adb` is run. The real one is [`AdbProgram`]; tests put a fake in its place.
 pub trait Adb {
@@ -51,6 +52,10 @@ const KEYBOARD_MILLIS: u64 = 400;
 const MAX_CLEARED: usize = 500;
 /// Deleted from a password field, which does not say how much it holds.
 const UNKNOWN_HELD: usize = 64;
+/// Wakes the screen at the head of the next command, so waking is not a trip of its own.
+const WAKE: &str = "input keyevent 224 >/dev/null 2>&1; ";
+/// How long a dark screen gets to light before it is pictured again.
+const LIGHTS_MILLIS: u64 = 400;
 
 /// The `adb` program on this computer.
 pub struct AdbProgram(pub PathBuf);
@@ -198,7 +203,7 @@ pub fn call_phone(
     // locked while the wait was running.
     let mut woken = false;
     live::waiting(method, params, || {
-        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = crate::turn(method, params);
         let mut phone = Phone::new(adb, serial, guard);
         phone.woken = std::mem::replace(&mut woken, true);
         run::call(&mut phone, method, params)
@@ -269,6 +274,8 @@ pub(crate) struct Phone<'a> {
     mods: Vec<Modifier>,
     /// This request already woke the display.
     woken: bool,
+    /// The wake that goes with the next command.
+    wake_due: bool,
 }
 
 /// `text` as one word of the phone's shell.
@@ -305,17 +312,60 @@ impl<'a> Phone<'a> {
             press: None,
             mods: Vec::new(),
             woken: false,
+            wake_due: false,
         }
     }
 
-    fn shell(&self, command: &str) -> Result<String, Fail> {
-        let out = self.adb.run(&["-s", self.serial, "shell", command])?;
+    /// Runs `command` on the phone, with the wake in front of it when one is due.
+    fn run(&mut self, verb: &str, command: &str) -> Result<Vec<u8>, Fail> {
+        let wake = if std::mem::take(&mut self.wake_due) {
+            WAKE
+        } else {
+            ""
+        };
+        let command = format!("{wake}{command}");
+        self.adb.run(&["-s", self.serial, verb, &command])
+    }
+
+    fn shell(&mut self, command: &str) -> Result<String, Fail> {
+        let out = self.run("shell", command)?;
         Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    fn png(&mut self) -> Result<RgbImage, Fail> {
+        let png = self.run("exec-out", "screencap -p")?;
+        image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .map(|i| i.to_rgb8())
+            .map_err(|_| ("capture_failed", "the phone sent no picture".into()))
+    }
+
+    /// The picture, taken the way that has been quicker on this phone.
+    fn pictured(&mut self) -> Result<RgbImage, Fail> {
+        let way = phone_memory::way(self.serial);
+        let started = Instant::now();
+        let image = match way {
+            Way::Png => self.png()?,
+            Way::Packed => {
+                let packed = self.run("exec-out", "screencap 2>/dev/null | gzip -1")?;
+                match phone_memory::unpacked(&packed) {
+                    Some(image) => image,
+                    None => {
+                        // Only a phone that then gives a PNG is one that cannot do this.
+                        let image = self.png()?;
+                        phone_memory::png_only(self.serial);
+                        return Ok(image);
+                    }
+                }
+            }
+        };
+        phone_memory::took(self.serial, way, started.elapsed());
+        Ok(image)
     }
 
     /// The screen as it is turned now, which is what `input` and `screencap` both use.
     fn size(&mut self) -> Result<(u32, u32), Fail> {
-        if let Some(size) = self.size {
+        if let Some(size) = self.size.or_else(|| phone_memory::size(self.serial)) {
+            self.size = Some(size);
             return Ok(size);
         }
         let windows = self.shell("dumpsys window displays")?;
@@ -336,10 +386,11 @@ impl<'a> Phone<'a> {
                 ))?,
         };
         self.size = Some(size);
+        phone_memory::keep_size(self.serial, size);
         Ok(size)
     }
 
-    fn gesture(&self, gesture: Gesture) -> Result<(), Fail> {
+    fn gesture(&mut self, gesture: Gesture) -> Result<(), Fail> {
         let command = match gesture {
             Gesture::Tap((x, y)) => format!("input tap {x} {y}"),
             // A long press is a swipe that goes nowhere.
@@ -354,7 +405,7 @@ impl<'a> Phone<'a> {
         self.shell(&command).map(drop)
     }
 
-    fn keyevent(&self, code: u32) -> Result<(), Fail> {
+    fn keyevent(&mut self, code: u32) -> Result<(), Fail> {
         self.shell(&format!("input keyevent {code}")).map(drop)
     }
 }
@@ -381,23 +432,19 @@ impl Screen for Phone<'_> {
     }
 
     fn capture(&mut self, _: &Display) -> Result<RgbImage, Fail> {
-        let png = self
-            .adb
-            .run(&["-s", self.serial, "exec-out", "screencap", "-p"])?;
-        image::load_from_memory_with_format(&png, image::ImageFormat::Png)
-            .map(|i| i.to_rgb8())
-            .map_err(|_| ("capture_failed", "the phone sent no picture".into()))
+        // The wake is still to go: it runs right before the picture, which may then be too soon.
+        let waking = self.wake_due;
+        let mut image = self.pictured()?;
+        if waking && image.as_raw().iter().all(|v| *v == 0) {
+            self.pause(LIGHTS_MILLIS);
+            image = self.pictured()?;
+        }
+        phone_memory::pictured(self.serial, image.dimensions());
+        Ok(image)
     }
 
     fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
-        let dump = self.adb.run(&[
-            "-s",
-            self.serial,
-            "exec-out",
-            "uiautomator",
-            "dump",
-            "/dev/tty",
-        ])?;
+        let dump = self.run("exec-out", "uiautomator dump /dev/tty")?;
         let dump = String::from_utf8_lossy(&dump);
         if !dump.contains("<hierarchy") {
             return Err((
@@ -518,9 +565,7 @@ impl Screen for Phone<'_> {
 
     fn wake(&mut self) {
         // A dark screen pictures black. A locked phone stays locked.
-        if !self.woken {
-            let _ = self.keyevent(224);
-        }
+        self.wake_due = !self.woken;
     }
 
     fn may(&mut self, action: Option<&Action>) -> Result<(), Fail> {

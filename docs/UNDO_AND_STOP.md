@@ -52,6 +52,8 @@ terminal). One press, and HQ:
 
 There is no list of things to keep: anything HQ needs again asks you again. A step that fails (a
 computer that does not answer) is named and the rest still run, and one Inbox line says what it did.
+A helper or background command on a computer that did not answer is not forgotten: HQ stops it as
+soon as that computer answers, and says so. Terminals there are not tried again.
 
 No model can press it. The route sits behind your own sign-in, and a test fails if any tool HQ's model
 can call ever names it. HQ can tell you where the button is.

@@ -116,7 +116,7 @@ pub(super) struct Row {
 }
 
 impl Row {
-    fn new(computer: &str, info: &AgentInfo, floors: &Floors) -> Self {
+    pub(super) fn new(computer: &str, info: &AgentInfo, floors: &Floors) -> Self {
         let seen = floors.panes.get(&info.pane_id).cloned();
         let on_a_floor = match &seen {
             Some(_) => Some(true),

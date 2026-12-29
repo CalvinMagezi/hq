@@ -38,6 +38,7 @@ use crate::computer_screen::{name_of, one_line};
 use crate::host_terminal::{asks_for_password, clip, new_output, wait_quiet};
 use crate::spawned_marker::spawned_session;
 
+pub mod owner;
 mod rows;
 
 pub const TOOL: &str = "desk_terminal";

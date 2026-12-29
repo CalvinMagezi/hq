@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 mod mail;
+mod skills;
 
 pub use mail::{Kind, Mail};
 
@@ -149,6 +150,8 @@ pub fn card_limit(tool: &str, args: &Value) -> usize {
     let limit = crate::approval_note::card_limit(tool);
     if mail_of(tool, args).is_some() {
         limit.max(MAIL_CARD_CHARS)
+    } else if crate::skill_batch::is_batch(tool, args) {
+        limit.max(crate::skill_batch::CARD_CHARS)
     } else {
         limit
     }
@@ -157,7 +160,7 @@ pub fn card_limit(tool: &str, args: &Value) -> usize {
 /// What the asking connection wants to do, to follow its name in the card's title: "send an email
 /// in Zoho". `None` for a call with no plainer words than the tool's name.
 pub fn headline(tool: &str, args: &Value) -> Option<String> {
-    if let Some(view) = mail_of(tool, args) {
+    if let Some(view) = laid_out(tool, args) {
         return Some(view.does);
     }
     connected::server_of(tool)?;
@@ -176,9 +179,19 @@ pub fn mail_of(tool: &str, args: &Value) -> Option<View> {
     })
 }
 
-/// The layout of any call. An email is laid out as one; anything else is listed value by value.
+/// The layout of a call that has one of its own: an email, or a list of skill changes.
+pub fn laid_out(tool: &str, args: &Value) -> Option<View> {
+    mail_of(tool, args).or_else(|| {
+        crate::skill_batch::is_batch(tool, args)
+            .then(|| skills::view(args))
+            .flatten()
+    })
+}
+
+/// The layout of any call. One with a layout of its own gets it; anything else is listed value by
+/// value.
 pub fn of(tool: &str, args: &Value) -> View {
-    if let Some(view) = mail_of(tool, args) {
+    if let Some(view) = laid_out(tool, args) {
         return view;
     }
     let facts = connected::shown(tool, args).map(|c| c.facts);

@@ -739,7 +739,10 @@ names it. HQ may tell the owner where the button is. One caveat: the chat `bash`
 when that shell can open the HQ database. It can only reduce what HQ may do, never widen it.
 
 Each step is independent: one that fails (a computer that does not answer) is named in the result
-and the rest still run. The Inbox line it leaves has counts only, never a path or a command. Not
+and the rest still run. A helper or a background command that could not be reached is written down
+(`helper_stops_owed`, `host_jobs.stop_asked_at`) and the daemon's minute tick tries it until it
+goes through, then says so. Terminals, desktop app terminals, browser permissions and leftover
+programs there are not tried again (`docs/techdebt/stop-owes-only-helpers-and-runs.md`). The Inbox line it leaves has counts only, never a path or a command. Not
 covered on purpose: a computer's own lockdown (`host_lockdown`, which also refuses new starts until
 someone unlocks it at that machine; use Stop every helper for that), the claude.ai connector's
 grants, and the sites HQ may fetch.
