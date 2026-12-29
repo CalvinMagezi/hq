@@ -35,6 +35,9 @@ struct Hq {
     stop_says: Mutex<Option<Stopped>>,
     closed: Mutex<Option<Summary>>,
     news: tokio::sync::Mutex<Option<UnboundedReceiver<News>>>,
+    waits: tokio::sync::Mutex<Option<UnboundedReceiver<Vec<Card>>>>,
+    /// What went to HQ about cards: the card, and the words, the option or "declined".
+    settled: Mutex<Vec<(String, String)>>,
     away: std::sync::atomic::AtomicBool,
 }
 
@@ -87,6 +90,36 @@ impl Desk for Hq {
             None => std::future::pending().await,
         }
     }
+    async fn waiting(&self) -> Result<Vec<Card>> {
+        match self.waits.lock().await.as_mut() {
+            Some(waits) => match waits.recv().await {
+                Some(cards) => Ok(cards),
+                None => std::future::pending().await,
+            },
+            None => std::future::pending().await,
+        }
+    }
+    async fn answer(&self, card: &str, line: u64) -> Result<()> {
+        let saved = self.saved.lock().unwrap();
+        let line = saved.iter().find(|l| l.n == line).expect("saved first");
+        assert_eq!(line.who, Who::Owner);
+        let mut settled = self.settled.lock().unwrap();
+        settled.push((card.into(), line.text.clone()));
+        Ok(())
+    }
+    async fn pick(&self, card: &str, option: &str) -> Result<()> {
+        let mut settled = self.settled.lock().unwrap();
+        settled.push((card.into(), option.into()));
+        Ok(())
+    }
+    async fn decline(&self, card: &str) -> Result<()> {
+        if card == "stuck" {
+            anyhow::bail!("it does not go");
+        }
+        let mut settled = self.settled.lock().unwrap();
+        settled.push((card.into(), "declined".into()));
+        Ok(())
+    }
     async fn close(&self, summary: Summary) -> Result<()> {
         *self.closed.lock().unwrap() = Some(summary);
         Ok(())
@@ -100,6 +133,7 @@ struct Room {
     hq: Arc<Hq>,
     model: Arc<Scripted>,
     news: UnboundedSender<News>,
+    waits: UnboundedSender<Vec<Card>>,
     talk: JoinHandle<Ended>,
 }
 
@@ -109,8 +143,10 @@ fn room(answers: &[&'static str]) -> Room {
         ..Default::default()
     });
     let (news, incoming) = unbounded_channel();
+    let (waits, waiting) = unbounded_channel();
     let hq = Arc::new(Hq {
         news: tokio::sync::Mutex::new(Some(incoming)),
+        waits: tokio::sync::Mutex::new(Some(waiting)),
         ..Default::default()
     });
     let (say, inputs) = unbounded_channel();
@@ -136,6 +172,7 @@ fn room(answers: &[&'static str]) -> Room {
         hq,
         model,
         news,
+        waits,
         talk,
     }
 }
@@ -267,6 +304,30 @@ async fn work_is_handed_over_in_the_persons_own_words_and_told_when_done() {
             .content
             .contains("cheapest over five years")
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn news_is_told_even_when_the_model_finds_no_words_for_it() {
+    for (came, told) in [
+        (Came::Done, "The second quote is cheapest, by 2.5 million."),
+        (
+            Came::Failed,
+            "What you asked for didn't work. The chat says why.",
+        ),
+    ] {
+        let mut room = room(&["HAND\nI'm on it.", "LOOK: solar quotes"]);
+        room.heard(1, "Compare the three solar quotes.");
+        room.hear_out().await;
+        let news = News {
+            job: "job-1".into(),
+            came,
+            words: "Compare the three solar quotes.".into(),
+            text: "The second quote is cheapest, by 2.5 million. It needs less power.".into(),
+        };
+        room.news.send(news).unwrap();
+        assert_eq!(room.hear_out().await, told);
+        room.end().await;
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -541,4 +602,280 @@ async fn the_card_says_what_was_decided() {
     let summary = hq.closed.lock().unwrap().clone().unwrap();
     assert_eq!(summary.decided, ["Go with the second quote."]);
     assert_eq!(summary.open, ["Who fits it?"]);
+}
+
+fn question(id: &str, text: &str, labels: &[&str], new: bool) -> Card {
+    Card {
+        id: id.into(),
+        title: "A question".into(),
+        about: text.into(),
+        question: Some(crate::cards::Question {
+            text: text.into(),
+            options: labels
+                .iter()
+                .enumerate()
+                .map(|(i, l)| crate::cards::Choice {
+                    id: format!("o{i}"),
+                    label: l.to_string(),
+                    recommended: false,
+                })
+                .collect(),
+        }),
+        declines: true,
+        new,
+    }
+}
+
+fn needs_tap(id: &str, title: &str, new: bool) -> Card {
+    Card {
+        id: id.into(),
+        title: title.into(),
+        about: "the details".into(),
+        question: None,
+        declines: true,
+        new,
+    }
+}
+
+fn plumber(new: bool) -> Card {
+    question(
+        "q1",
+        "Which day for the plumber?",
+        &["Thursday", "Friday"],
+        new,
+    )
+}
+
+fn settled(hq: &Hq) -> Vec<(String, String)> {
+    hq.settled.lock().unwrap().clone()
+}
+
+fn pair(card: &str, what: &str) -> (String, String) {
+    (card.into(), what.into())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_that_comes_up_is_asked_and_the_spoken_answer_needs_no_model() {
+    let mut room = room(&[]);
+    room.waits.send(vec![plumber(true)]).unwrap();
+    assert_eq!(
+        room.hear_out().await,
+        "I have a question for you. Which day for the plumber? Thursday or Friday?"
+    );
+    room.until(|s| matches!(s, Shown::Waiting { named, .. } if *named == ["q1"]))
+        .await;
+    room.heard(1, "Thursday, please.");
+    let (reply, said) = room.reply().await;
+    assert_eq!(said, ["Okay: Thursday."]);
+    // Until they hear what HQ understood, nothing goes.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(settled(&room.hq).is_empty());
+    room.voice(Event::Sounding { reply, waits: None });
+    room.voice(Event::Spoken { reply });
+    room.until(|s| matches!(s, Shown::Waiting { cards, .. } if cards.is_empty()))
+        .await;
+    assert_eq!(settled(&room.hq), [pair("q1", "Thursday, please.")]);
+    // An answer cannot be taken back, and no older work is stopped in its place.
+    room.heard(2, "Scratch that.");
+    room.hear_out().await;
+    assert!(room.hear_out().await.starts_with("That has already gone"));
+    let (_, hq, model) = room.end().await;
+    assert!(hq.stopped.lock().unwrap().is_empty());
+    // Only the summary was asked of the model, without what the card said.
+    let asked = model.asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert!(!asked[0][1].content.contains("plumber"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_in_other_words_is_noticed_by_the_model_and_goes_as_said() {
+    let mut room = room(&["It takes an hour or so.", "ANSWER: Friday\nI'll tell it."]);
+    room.waits.send(vec![plumber(true)]).unwrap();
+    room.hear_out().await;
+    room.heard(1, "How long does he need?");
+    room.hear_out().await;
+    assert!(settled(&room.hq).is_empty());
+    room.heard(2, "Thursday, but only after lunch.");
+    // Not in the model's words, which may promise what HQ was not told.
+    assert_eq!(room.hear_out().await, "Okay, I'll pass that on.");
+    room.until(|s| matches!(s, Shown::Waiting { cards, .. } if cards.is_empty()))
+        .await;
+    let (_, hq, model) = room.end().await;
+    assert_eq!(
+        settled(&hq),
+        [pair("q1", "Thursday, but only after lunch.")]
+    );
+    assert!(hq.handed.lock().unwrap().is_empty());
+    let asked = model.asked.lock().unwrap();
+    assert!(asked[1][0].content.contains("\n\nANSWER\n"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_that_was_not_heard_is_read_out_again_and_not_answered() {
+    let mut room = room(&[]);
+    room.waits.send(vec![plumber(true)]).unwrap();
+    let first = room.hear_out().await;
+    room.heard(1, "Hold on, I didn't hear that.");
+    assert_eq!(room.hear_out().await, first);
+    room.heard(2, "Friday");
+    room.hear_out().await;
+    room.until(|s| matches!(s, Shown::Waiting { cards, .. } if cards.is_empty()))
+        .await;
+    let (_, hq, _) = room.end().await;
+    assert_eq!(settled(&hq), [pair("q1", "Friday")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_yes_to_a_card_that_needs_a_tap_does_nothing() {
+    let mut room = room(&["That one needs your tap."]);
+    room.waits
+        .send(vec![needs_tap("a1", "Merge pull requests", true)])
+        .unwrap();
+    assert_eq!(
+        room.hear_out().await,
+        "One thing needs your tap: merge pull requests. It's on your screen."
+    );
+    room.heard(1, "Yes, go ahead and approve it.");
+    assert!(room.hear_out().await.contains("needs your tap in HQ"));
+    room.heard(2, "Yes");
+    room.hear_out().await;
+    let (_, hq, _) = room.end().await;
+    assert!(settled(&hq).is_empty());
+    assert!(hq.handed.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_hq_named_can_be_turned_down() {
+    for no in ["Decline that.", "No.", "Cancel that."] {
+        let mut room = room(&[]);
+        room.waits
+            .send(vec![needs_tap("a1", "Merge pull requests", true)])
+            .unwrap();
+        room.hear_out().await;
+        // It works off the record too: none of their words go anywhere.
+        room.act(Act::OffRecord { on: true });
+        room.heard(1, no);
+        assert_eq!(room.hear_out().await, "Okay, I'll turn that down.", "{no}");
+        room.until(|s| matches!(s, Shown::Waiting { cards, .. } if cards.is_empty()))
+            .await;
+        let (_, hq, _) = room.end().await;
+        assert_eq!(settled(&hq), [pair("a1", "declined")]);
+        assert!(hq.stopped.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn turning_down_with_two_named_or_a_card_that_does_not_go_is_told() {
+    let mut room = room(&[]);
+    let two = vec![
+        needs_tap("stuck", "Delete a note", true),
+        needs_tap("a2", "Set up a watch", true),
+    ];
+    room.waits.send(two).unwrap();
+    assert!(
+        room.hear_out()
+            .await
+            .contains("delete a note and set up a watch")
+    );
+    room.heard(1, "Decline it");
+    assert!(room.hear_out().await.starts_with("There is more than one."));
+    room.act(Act::Decline {
+        card: "stuck".into(),
+    });
+    assert!(room.hear_out().await.starts_with("That didn't reach HQ."));
+    let (_, hq, _) = room.end().await;
+    assert!(settled(&hq).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waited_before_is_named_only_when_asked_and_then_one_after_another() {
+    let mut room = room(&["Hello."]);
+    let old = vec![
+        needs_tap("a1", "Delete a note", false),
+        plumber(false),
+        question("q2", "Shall I archive the old list?", &["Yes", "No"], false),
+    ];
+    room.waits.send(old).unwrap();
+    room.until(|s| matches!(s, Shown::Waiting { .. })).await;
+    room.heard(1, "Hello");
+    assert_eq!(room.hear_out().await, "Hello.");
+    room.heard(2, "What's waiting for me?");
+    assert_eq!(
+        room.hear_out().await,
+        "One thing needs your tap: delete a note. It's on your screen. I have a question for you. \
+         Which day for the plumber? Thursday or Friday?"
+    );
+    room.heard(3, "Friday");
+    room.hear_out().await;
+    assert_eq!(
+        room.hear_out().await,
+        "I have a question for you. Shall I archive the old list?"
+    );
+    room.heard(4, "Not now.");
+    assert_eq!(room.hear_out().await, "Okay, it stays in HQ.");
+    let (_, hq, _) = room.end().await;
+    assert_eq!(settled(&hq), [pair("q1", "Friday")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn off_the_record_a_question_is_not_answered() {
+    let mut room = room(&[]);
+    room.waits.send(vec![plumber(true)]).unwrap();
+    room.hear_out().await;
+    room.act(Act::OffRecord { on: true });
+    room.heard(1, "Friday");
+    assert!(room.hear_out().await.starts_with("We're off the record"));
+    // A press is an answer by itself.
+    room.act(Act::Pick {
+        card: "q1".into(),
+        option: "o1".into(),
+    });
+    room.until(|s| matches!(s, Shown::Waiting { cards, .. } if cards.is_empty()))
+        .await;
+    let (_, hq, _) = room.end().await;
+    assert_eq!(settled(&hq), [pair("q1", "o1")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bare_yes_after_something_else_was_said_does_not_answer_an_older_question() {
+    let mut room = room(&["Sunny. Shall I look for the week?", "All week."]);
+    room.waits
+        .send(vec![question(
+            "q2",
+            "Shall I archive the old list?",
+            &["Yes", "No"],
+            true,
+        )])
+        .unwrap();
+    room.hear_out().await;
+    room.heard(1, "How is the weather?");
+    room.hear_out().await;
+    room.heard(2, "Yes");
+    assert_eq!(room.hear_out().await, "All week.");
+    let (_, hq, _) = room.end().await;
+    assert!(settled(&hq).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_of_handed_work_is_named_once() {
+    let mut room = room(&["HAND\nI'm on it."]);
+    room.waits.send(vec![]).unwrap();
+    room.until(|s| matches!(s, Shown::Waiting { .. })).await;
+    room.heard(1, "Merge the two that are ready.");
+    room.hear_out().await;
+    room.news
+        .send(News {
+            job: "job-1".into(),
+            came: Came::NeedsTap,
+            words: String::new(),
+            text: String::new(),
+        })
+        .unwrap();
+    room.waits
+        .send(vec![needs_tap("a1", "Merge pull requests", true)])
+        .unwrap();
+    assert!(room.hear_out().await.contains("merge pull requests"));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(room.voice.try_recv().is_err());
+    room.end().await;
 }

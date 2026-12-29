@@ -33,6 +33,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             ["api", "budgets"]
                 // How often helpers ask is one of the preferences.
                 | ["api", "prefs"]
+                // Sends the words of a talk to a provider from then on.
+                | ["api", "talk", "settings"]
                 | ["api", "harness-sessions", _, "cap"]
         );
     }
@@ -47,6 +49,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "notifications", "approve-low-risk"]
             | ["api", "notifications", _, "action" | "answer"]
             | ["api", "asks", _, "answer"]
+            | ["api", "talk", _, "answer" | "pick" | "decline"]
             | ["api", "topics", "cards", _]
             | ["api", "offers", "answer"]
             | ["api", "suggestions", "now", "answer"]

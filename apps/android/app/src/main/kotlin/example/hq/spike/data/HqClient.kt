@@ -9,6 +9,7 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import example.hq.spike.Loopback
 import example.hq.spike.ServerProof
 import example.hq.spike.finance.FinanceReview
+import example.hq.spike.talk.TalkAway
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -525,6 +526,12 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     suspend fun forgetTalk(id: String) {
         send(authed("/api/talk/${java.net.URLEncoder.encode(id, "UTF-8")}").delete().build()) { }
     }
+
+    /** Whether a provider's model may answer in a talk while no computer lends one. */
+    suspend fun talkAway(): TalkAway = send(authed("/api/talk/settings").build()) { TalkAway.of(JSONObject(it)) }
+
+    suspend fun setTalkAway(on: Boolean? = null, model: String? = null): TalkAway =
+        TalkAway.of(putJson("/api/talk/settings", JSONObject().apply { on?.let { put("cloud", it) }; model?.let { put("model", it) } }))
 
     /** The server wants this header on requests that change a helper, setup or a credential; sending it on every request is harmless. */
     internal fun authed(path: String) = Request.Builder().url(base + path).header("Authorization", "Bearer ${bearerToken()}").header("X-HQ-Client", "android")

@@ -6,10 +6,11 @@
 //! Nothing the person says is acted on until HQ's answer to it is heard: until then they may go on,
 //! and then it was not the end of what they had to say.
 
+use crate::cards::Card;
 use crate::front::{self, Message, Piece, Reader, Role, Summary};
 use crate::timing::Timing;
 use crate::wire::{Command, Event, Listening, OWN_REPLIES_FROM, Trouble, Waits};
-use crate::words::{Order, has_words, order};
+use crate::words::{Order, has_words, order, ready};
 use anyhow::Result;
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -34,8 +35,9 @@ pub trait FrontModel: Send + Sync {
     }
 }
 
-/// HQ's own side of the talk: its record, what it knows, and the work it takes on. There is nothing
-/// here that answers something waiting for the person's yes, and there must not be.
+/// HQ's own side of the talk: its record, what it knows, the work it takes on and what waits there.
+/// There is nothing here that says yes for the person, and there must not be: a question of HQ's can
+/// be answered, and a request can only be turned down.
 #[async_trait]
 pub trait Desk: Send + Sync {
     /// Saves lines of the talk. A line that is already saved is left as it is.
@@ -51,6 +53,15 @@ pub trait Desk: Send + Sync {
     async fn change(&self, job: &str, line: u64) -> Result<Job>;
     /// Waits for something to tell about handed work.
     async fn news(&self) -> Result<Vec<News>>;
+    /// Waits until what waits for the person is not what it last was, and gives all of it.
+    async fn waiting(&self) -> Result<Vec<Card>>;
+    /// Answers the question `card` with what the person said in line `line`, in their own words as
+    /// saved. HQ refuses it for anything that is not a question a spoken answer counts for.
+    async fn answer(&self, card: &str, line: u64) -> Result<()>;
+    /// Answers the question `card` with the option the person pressed.
+    async fn pick(&self, card: &str, option: &str) -> Result<()>;
+    /// Turns `card` down.
+    async fn decline(&self, card: &str) -> Result<()>;
     /// Closes the record and leaves the card in the chat.
     async fn close(&self, summary: Summary) -> Result<()>;
 }
@@ -117,11 +128,28 @@ pub struct News {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
-    Type { text: String },
+    Type {
+        text: String,
+    },
     Quiet,
-    Mute { on: bool },
-    OffRecord { on: bool },
-    Listening { how: Listening },
+    Mute {
+        on: bool,
+    },
+    OffRecord {
+        on: bool,
+    },
+    Listening {
+        how: Listening,
+    },
+    /// An option of a question that waits was pressed.
+    Pick {
+        card: String,
+        option: String,
+    },
+    /// Decline was pressed on something that waits.
+    Decline {
+        card: String,
+    },
     End,
 }
 
@@ -180,6 +208,12 @@ pub enum Shown {
     /// The person had this work stopped.
     Dropped {
         job: String,
+    },
+    /// What waits in HQ for the person, and which of it HQ named last.
+    Waiting {
+        cards: Vec<Card>,
+        #[serde(default)]
+        named: Vec<String>,
     },
     Muted {
         on: bool,
@@ -252,6 +286,10 @@ const LET_ME_LOOK: &str = "Let me look.";
 const ON_IT: &str = "I'm on it. I'll tell you when it's ready.";
 const PASSING_ON: &str = "Okay, I'll pass that on.";
 const NO_ANSWER: &str = "I didn't manage an answer. Say it again, or type it.";
+const NEWS_GOOD: &str = "What you asked for is ready. It's in the chat.";
+const NEWS_BAD: &str = "What you asked for didn't work. The chat says why.";
+/// A first sentence longer than this is not one to listen to.
+const NEWS_ALOUD: usize = 200;
 const NOT_FOUND: &str = "I can't reach HQ to look that up right now.";
 const NOT_HANDED: &str = "I couldn't pass that on. Please ask again in the chat.";
 const OFF_RECORD: &str =
@@ -291,8 +329,19 @@ enum Back {
     Change {
         reply: u64,
     },
+    Answer {
+        reply: u64,
+    },
     /// Nothing when there was nothing to stop.
     Stopped(Result<Option<(String, Stopped)>>),
+    /// What they wanted back was an answer, which HQ already has.
+    TooLate,
+    /// An answer or a no to a card went to HQ, or did not.
+    Settled {
+        card: String,
+        went: Result<()>,
+    },
+    Waiting(Vec<Card>),
     Over {
         reply: u64,
         slip: Option<Slip>,
@@ -312,14 +361,22 @@ enum Errand {
     Change(u64),
     /// Stop the work last handed over.
     Stop,
+    /// Answer a question with what line `.1` says.
+    Answer(String, u64),
+    /// Answer a question with an option.
+    Pick(String, String),
+    Decline(String),
 }
 
 /// What is asked of HQ once the person has heard the answer to it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Do {
     Hand,
     Change,
     Stop,
+    /// Their words are the answer to this question.
+    Answer(String),
+    Decline(String),
 }
 
 /// Something HQ brings up by itself.
@@ -328,6 +385,8 @@ enum Tell {
     News(News),
     /// A line that is said as it stands.
     Line(String),
+    /// Name these of what waits, those that still do.
+    Cards(Vec<String>),
 }
 
 /// The answer being made or heard.
@@ -343,6 +402,8 @@ struct Answer {
     /// The person's line, once it is saved.
     line: Option<u64>,
     news: Option<Tell>,
+    /// It names cards.
+    names: Option<Names>,
     /// The person is speaking, so it is only shown.
     silent: bool,
     task: Option<JoinHandle<()>>,
@@ -373,6 +434,10 @@ struct Talk {
     found: VecDeque<(String, String)>,
     jobs: Vec<Job>,
     news: VecDeque<Tell>,
+    cards: Naming,
+    /// Lines that read a card out. Somebody else may have put its words there, so what a talk came
+    /// to is not made from them.
+    read_out: Vec<u64>,
     answer: Option<Answer>,
     own: u64,
     off_record: bool,
@@ -396,6 +461,7 @@ pub async fn run(
     let (errands, todo) = unbounded_channel();
     let clerk = tokio::spawn(clerk(desk.clone(), todo, back.clone()));
     let listener = tokio::spawn(listen(desk.clone(), back.clone()));
+    let watcher = tokio::spawn(watch(desk.clone(), back.clone()));
     let now = Instant::now();
     let mut talk = Talk {
         setup,
@@ -412,6 +478,8 @@ pub async fn run(
         found: VecDeque::new(),
         jobs: Vec::new(),
         news: VecDeque::new(),
+        cards: Naming::default(),
+        read_out: Vec::new(),
         answer: None,
         own: OWN_REPLIES_FROM,
         off_record: false,
@@ -448,6 +516,7 @@ pub async fn run(
         }
     };
     listener.abort();
+    watcher.abort();
     talk.end(clerk, failed).await
 }
 
@@ -460,14 +529,17 @@ async fn clerk(
     let mut unsaved: Vec<Line> = Vec::new();
     // The work a correction or "scratch that" is about.
     let mut last: Option<String> = None;
+    // The last thing that went to HQ was an answer, which cannot be taken back.
+    let mut answered = false;
     while let Some(errand) = todo.recv().await {
-        let (mut hand, mut change) = (None, false);
+        let (mut hand, mut change, mut settle) = (None, false, None);
         let stop = matches!(errand, Errand::Stop);
         match errand {
             Errand::Keep(lines) => unsaved.extend(lines),
             Errand::Hand(line) => hand = Some(line),
             Errand::Change(line) => (hand, change) = (Some(line), true),
             Errand::Stop => {}
+            settling => settle = Some(settling),
         }
         if !unsaved.is_empty() {
             match timeout(SAVE_WITHIN, desk.keep(unsaved.clone())).await {
@@ -490,6 +562,7 @@ async fn clerk(
             } else {
                 Err(anyhow::anyhow!("the words were not saved"))
             };
+            answered = false;
             match &job {
                 Ok(job) => last = Some(job.id.clone()),
                 // What was to be handed over is not at work, so it is not what comes next.
@@ -498,7 +571,33 @@ async fn clerk(
             }
             let _ = back.send(Back::Handed { job });
         }
-        if stop {
+        if let Some(settling) = settle {
+            let (card, went) = match settling {
+                Errand::Answer(card, _) if !unsaved.is_empty() => {
+                    (card, Err(anyhow::anyhow!("the words were not saved")))
+                }
+                Errand::Answer(card, line) => {
+                    let went = within(desk.answer(&card, line)).await;
+                    (card, went)
+                }
+                Errand::Pick(card, option) => {
+                    let went = within(desk.pick(&card, &option)).await;
+                    (card, went)
+                }
+                Errand::Decline(card) => {
+                    let went = within(desk.decline(&card)).await;
+                    (card, went)
+                }
+                _ => continue,
+            };
+            if went.is_ok() {
+                (last, answered) = (None, true);
+            }
+            let _ = back.send(Back::Settled { card, went });
+        }
+        if stop && answered {
+            let _ = back.send(Back::TooLate);
+        } else if stop {
             let stopped = match &last {
                 Some(job) => within(desk.stop(job))
                     .await
@@ -532,6 +631,23 @@ async fn listen(desk: Arc<dyn Desk>, back: UnboundedSender<Back>) {
             }
             Err(e) => {
                 tracing::debug!(error = %e, "no news of handed work");
+                tokio::time::sleep(NEWS_AGAIN).await;
+            }
+        }
+    }
+}
+
+/// Hears what waits for the person. An HQ that cannot tell is asked again only after a while.
+async fn watch(desk: Arc<dyn Desk>, back: UnboundedSender<Back>) {
+    loop {
+        match desk.waiting().await {
+            Ok(cards) => {
+                if back.send(Back::Waiting(cards)).is_err() {
+                    return;
+                }
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "what waits is not known");
                 tokio::time::sleep(NEWS_AGAIN).await;
             }
         }
@@ -603,7 +719,13 @@ impl Talk {
             })
             .cloned()
             .collect();
-        recent.push(front::told(&self.setup.known, &found, &working));
+        recent.push(front::told(
+            &self.setup.known,
+            &found,
+            &working,
+            self.cards.waiting(),
+            self.cards.asked(),
+        ));
         recent.reverse();
         recent
     }
@@ -719,7 +841,11 @@ impl Talk {
             .as_ref()
             .is_some_and(|a| !a.heard && a.asked.is_some());
         self.let_go();
-        match order(&text) {
+        let order = order(&text);
+        if self.about_cards(reply, &text, order) {
+            return false;
+        }
+        match order {
             Some(Order::Quiet) => {
                 let _ = self.voice.send(Command::Hush);
                 self.shown(Shown::Partial {
@@ -754,7 +880,8 @@ impl Talk {
                 self.leaving = true;
                 return false;
             }
-            None => {}
+            // With nothing named these are words like any other.
+            Some(Order::Decline | Order::Later | Order::Waiting | Order::Again) | None => {}
         }
         let mut messages = self.messages();
         messages.push(Message::new(Role::User, text.clone()));
@@ -773,6 +900,7 @@ impl Talk {
             then: None,
             line: None,
             news,
+            names: None,
             silent: false,
             task: None,
         });
@@ -781,14 +909,21 @@ impl Talk {
 
     /// Has the front voice write reply `reply`.
     fn write(&mut self, reply: u64, messages: Vec<Message>, looks: usize) {
+        self.write_or(reply, messages, looks, NO_ANSWER.to_string());
+    }
+
+    fn write_or(&mut self, reply: u64, messages: Vec<Message>, looks: usize, instead: String) {
         let task = tokio::spawn(write(
             self.model.clone(),
             self.desk.clone(),
             self.back.clone(),
             reply,
             messages,
-            looks,
-            self.setup.timing.first_part_chars,
+            How {
+                looks,
+                first_part_chars: self.setup.timing.first_part_chars,
+                instead,
+            },
         ));
         if let Some(answer) = &mut self.answer {
             answer.task = Some(task);
@@ -817,6 +952,7 @@ impl Talk {
             answer.then.take(),
             answer.written.clone(),
         );
+        let names = answer.names.clone();
         self.state(State::Speaking);
         let line = asked.map(|text| {
             self.history.push(Message::new(Role::User, text.clone()));
@@ -826,6 +962,11 @@ impl Talk {
             answer.line = line;
         }
         self.shown(Shown::Saying { text: written });
+        let about_cards = names.is_some();
+        self.cards.heard(names, line.is_some());
+        if about_cards {
+            self.show_waiting();
+        }
         if let Some(then) = then {
             self.ask_hq(reply, then);
         }
@@ -852,7 +993,10 @@ impl Talk {
                 content.push_str(" [They cut in here.]");
             }
             self.history.push(Message::new(Role::Assistant, content));
-            self.save(Who::Hq, &said);
+            let line = self.save(Who::Hq, &said);
+            if answer.names.is_some() {
+                self.read_out.push(line);
+            }
         }
     }
 
@@ -865,12 +1009,14 @@ impl Talk {
             answer.then = Some(then);
             return;
         }
-        // Stopping sends none of their words, so it also works off the record.
+        // Stopping and turning down send none of their words, so they also work off the record.
         let errand = match (then, answer.line.filter(|_| !self.off_record)) {
             (Do::Stop, _) => Errand::Stop,
+            (Do::Decline(card), _) => Errand::Decline(card),
+            (Do::Answer(card), Some(line)) => Errand::Answer(card, line),
             (Do::Hand, Some(line)) => Errand::Hand(line),
             (Do::Change, Some(line)) => Errand::Change(line),
-            (Do::Hand | Do::Change, None) => return,
+            (Do::Hand | Do::Change | Do::Answer(_), None) => return,
         };
         let _ = self.errands.send(errand);
     }
@@ -925,11 +1071,11 @@ impl Talk {
                     self.found.pop_front();
                 }
             }
-            back @ (Back::Hand { reply } | Back::Change { reply }) => {
-                let then = if matches!(back, Back::Change { .. }) {
-                    Do::Change
-                } else {
-                    Do::Hand
+            back @ (Back::Hand { reply } | Back::Change { reply } | Back::Answer { reply }) => {
+                let then = match back {
+                    Back::Change { .. } => Do::Change,
+                    Back::Answer { .. } => self.answer_by_front(),
+                    _ => Do::Hand,
                 };
                 if self.off_record && self.is_answering(reply) {
                     self.say(reply, OFF_RECORD);
@@ -944,6 +1090,11 @@ impl Talk {
                 }
             }
             Back::Stopped(stopped) => self.stopped(stopped),
+            Back::TooLate => self
+                .news
+                .push_back(Tell::Line(session_cards::TOO_LATE.to_string())),
+            Back::Settled { card, went } => self.settled(card, went),
+            Back::Waiting(cards) => self.waiting(cards),
             Back::Over { reply, slip } => {
                 if let Some(note) = slip {
                     self.shown(Shown::Note { note });
@@ -973,6 +1124,10 @@ impl Talk {
                     if item.came != Came::NeedsTap {
                         self.jobs.retain(|j| j.id != item.job);
                     }
+                    // HQ names the request itself, which says more than that there is one.
+                    if item.came == Came::NeedsTap && self.cards.all.is_some() {
+                        continue;
+                    }
                     self.news.push_back(Tell::News(item));
                 }
             }
@@ -986,13 +1141,29 @@ impl Talk {
         let Some(news) = self.news.pop_front() else {
             return;
         };
+        let named = match &news {
+            Tell::Cards(ids) => match self.name(ids) {
+                Some(named) => Some(named),
+                // They were answered in the meantime.
+                None => return,
+            },
+            _ => None,
+        };
         self.own += 1;
         let reply = self.own;
         self.begin(reply, None, Some(news.clone()));
+        if let Some((line, names)) = named {
+            if let Some(answer) = &mut self.answer {
+                answer.names = Some(names);
+            }
+            self.say(reply, &line);
+            self.over(reply);
+            return;
+        }
         let fixed = match &news {
             Tell::Line(line) => Some(line.as_str()),
             Tell::News(news) if news.came == Came::NeedsTap => Some(NEEDS_TAP),
-            Tell::News(_) => None,
+            Tell::News(_) | Tell::Cards(_) => None,
         };
         if let Some(text) = fixed {
             self.say(reply, text);
@@ -1011,7 +1182,8 @@ impl Talk {
             &result,
             news.came == Came::Done,
         ));
-        self.write(reply, messages, 0);
+        let instead = in_place_of_news(&result, news.came == Came::Done);
+        self.write_or(reply, messages, 0, instead);
     }
 
     fn act(&mut self, act: Act) -> bool {
@@ -1040,6 +1212,10 @@ impl Talk {
             Act::Listening { how } => {
                 let _ = self.voice.send(Command::Listening { how });
             }
+            Act::Pick { card, option } => {
+                self.pressed(&card.clone(), Errand::Pick(card, option));
+            }
+            Act::Decline { card } => self.pressed(&card.clone(), Errand::Decline(card)),
             Act::End => return true,
         }
         false
@@ -1061,6 +1237,7 @@ impl Talk {
             self.answered(None);
         }
         self.answer = None;
+        let read_out = std::mem::take(&mut self.read_out);
         let (kept, desk, model) = (
             std::mem::take(&mut self.kept),
             self.desk.clone(),
@@ -1073,7 +1250,7 @@ impl Talk {
             clerk.abort();
             Ended::Nothing
         } else {
-            let (unsaved, summary) = tokio::join!(clerk, sum_up(model, &kept));
+            let (unsaved, summary) = tokio::join!(clerk, sum_up(model, &kept, &read_out));
             let unsaved = unsaved.unwrap_or_else(|_| kept.clone());
             let close = async {
                 if !unsaved.is_empty() {
@@ -1098,6 +1275,29 @@ impl Talk {
     }
 }
 
+/// What one answer may do.
+struct How {
+    /// How often it may look something up.
+    looks: usize,
+    first_part_chars: usize,
+    /// Said when the model writes nothing that can be.
+    instead: String,
+}
+
+/// What is said about work that is over when the front voice finds no words for it. HQ is asked to
+/// begin its answer with the one thing to say aloud, so that is it.
+fn in_place_of_news(result: &str, well: bool) -> String {
+    if !well {
+        return NEWS_BAD.to_string();
+    }
+    let line = result.lines().find(|l| has_words(l)).unwrap_or_default();
+    let end = ready(line, false, 0).unwrap_or(line.len());
+    match line[..end].trim() {
+        first if has_words(first) && first.chars().count() <= NEWS_ALOUD => first.to_string(),
+        _ => NEWS_GOOD.to_string(),
+    }
+}
+
 /// Writes one answer: says its parts as they come, looks things up in between, and tells when the
 /// work is to be handed over.
 async fn write(
@@ -1106,9 +1306,13 @@ async fn write(
     back: UnboundedSender<Back>,
     reply: u64,
     mut messages: Vec<Message>,
-    looks: usize,
-    first_part_chars: usize,
+    how: How,
 ) {
+    let How {
+        looks,
+        first_part_chars,
+        instead,
+    } = how;
     let tell = |b: Back| {
         let _ = back.send(b);
     };
@@ -1117,7 +1321,7 @@ async fn write(
         text: text.to_string(),
     };
     let (mut said, mut handed, mut slip) = (false, false, None);
-    let mut changed = false;
+    let (mut changed, mut answered) = (false, false);
     for round in 0..=looks {
         // Only the very first part may stop at a comma.
         let mut reader = Reader::new(if said { usize::MAX } else { first_part_chars });
@@ -1150,11 +1354,15 @@ async fn write(
                         (handed, changed) = (true, true);
                         tell(Back::Change { reply });
                     }
-                    Piece::Hand | Piece::Change => {}
+                    Piece::Answer if !handed => {
+                        (handed, changed, answered) = (true, true, true);
+                        tell(Back::Answer { reply });
+                    }
+                    Piece::Hand | Piece::Change | Piece::Answer => {}
                     Piece::Look(words) => look = Some(words),
                 }
             }
-            if over || look.is_some() {
+            if over || answered || look.is_some() {
                 break;
             }
         }
@@ -1188,12 +1396,12 @@ async fn write(
         tell(part(if changed { PASSING_ON } else { ON_IT }));
     } else if !said {
         slip = Some(Slip::NoAnswer);
-        tell(part(NO_ANSWER));
+        tell(part(&instead));
     }
     tell(Back::Over { reply, slip });
 }
 
-async fn sum_up(model: Arc<dyn FrontModel>, kept: &[Line]) -> Summary {
+async fn sum_up(model: Arc<dyn FrontModel>, kept: &[Line], read_out: &[u64]) -> Summary {
     // Hardly anything can have been decided in one line and its answer.
     if kept.iter().filter(|l| l.who == Who::Owner).count() < 2 {
         return Summary::default();
@@ -1205,6 +1413,9 @@ async fn sum_up(model: Arc<dyn FrontModel>, kept: &[Line]) -> Summary {
                 Who::Owner => "Owner",
                 Who::Hq => "HQ",
             };
+            if read_out.contains(&l.n) {
+                return format!("{who}: (named something that was waiting for them)");
+            }
             format!("{who}: {}", l.text)
         })
         .collect();
@@ -1223,6 +1434,10 @@ async fn sum_up(model: Arc<dyn FrontModel>, kept: &[Line]) -> Summary {
         _ => Summary::default(),
     }
 }
+
+#[path = "session_cards.rs"]
+mod session_cards;
+use session_cards::{Names, Naming};
 
 #[cfg(test)]
 #[path = "session_tests.rs"]

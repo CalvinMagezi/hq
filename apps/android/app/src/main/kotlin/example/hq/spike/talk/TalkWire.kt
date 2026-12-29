@@ -43,14 +43,16 @@ object TalkAct {
     fun quiet() = act("quiet")
     fun mute(on: Boolean) = act("mute").put("on", on)
     fun offRecord(on: Boolean) = act("off_record").put("on", on)
+    fun pick(card: String, option: String) = act("pick").put("card", card).put("option", option)
+    fun decline(card: String) = act("decline").put("card", card)
     fun end() = act("end")
     private fun act(name: String) = JSONObject().put("act", name)
 }
 
 /** One line from HQ. */
 sealed interface TalkLine {
-    /** The talk [id] has begun. */
-    data class On(val id: String) : TalkLine
+    /** The talk [id] has begun. With [cloud] a model of that provider's answers. */
+    data class On(val id: String, val cloud: String? = null) : TalkLine
     /** There is no talk, and why. */
     data class No(val why: String) : TalkLine
     data class Do(val command: TalkCommand) : TalkLine
@@ -88,7 +90,7 @@ object TalkWire {
     fun read(line: String): TalkLine? {
         val o = try { JSONObject(line) } catch (e: JSONException) { return null }
         return when {
-            o.has("on") && !o.has("show") && !o.has("do") -> TalkLine.On(o.optString("on"))
+            o.has("on") && !o.has("show") && !o.has("do") -> TalkLine.On(o.optString("on"), o.optString("cloud").ifEmpty { null })
             o.has("no") -> TalkLine.No(o.optString("no"))
             o.has("show") -> TalkLine.Show(o)
             else -> command(o)?.let { TalkLine.Do(it) }

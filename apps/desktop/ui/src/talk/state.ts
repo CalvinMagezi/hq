@@ -1,5 +1,5 @@
 // One talk as the window shows it, built from what the app tells. No DOM here.
-import type { Came, Ended, Shown, Slip } from './types'
+import type { Came, Card, Ended, Shown, Slip } from './types'
 
 export interface Job {
   id: string
@@ -25,6 +25,10 @@ export interface Talk {
   saying: string
   looking: string
   jobs: Job[]
+  /** What waits for the person and came up in this talk. */
+  cards: Card[]
+  /** Those that waited before and were not named. */
+  older: number
   slip: Slip | null
   how: Ended | null
 }
@@ -41,6 +45,8 @@ export function newTalk(): Talk {
     saying: '',
     looking: '',
     jobs: [],
+    cards: [],
+    older: 0,
     slip: null,
     how: null,
   }
@@ -74,6 +80,10 @@ export function apply(talk: Talk, shown: Shown): Talk {
       return { ...talk, jobs: talk.jobs.filter((j) => j.id !== shown.job) }
     case 'news':
       return { ...talk, jobs: talk.jobs.map((j) => (j.id === shown.job ? { ...j, came: shown.came } : j)) }
+    case 'waiting': {
+      const cards = shown.cards.filter((c) => c.new || shown.named.includes(c.id))
+      return { ...talk, cards, older: shown.cards.length - cards.length }
+    }
     case 'muted':
       return { ...talk, muted: shown.on, level: 0 }
     case 'off_record':

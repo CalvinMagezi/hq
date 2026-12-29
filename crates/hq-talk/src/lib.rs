@@ -9,9 +9,11 @@
 //! - [`words`]: what is said aloud, and how early the first part of it can go.
 //! - [`wire`]: the lines between the program that hears and speaks and the one that thinks.
 //! - [`front`]: what the quick front voice is told, and the two things it can ask for.
+//! - [`cards`]: what waits in HQ for the person, and which answer a few spoken words are.
 //! - `session`: the talk, behind [`session::FrontModel`] and [`session::Desk`].
 //! - `loan`: a model on another computer, lent for the length of one talk.
 
+pub mod cards;
 pub mod front;
 #[cfg(feature = "session")]
 pub mod loan;

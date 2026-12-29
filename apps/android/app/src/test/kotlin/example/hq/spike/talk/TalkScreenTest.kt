@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import example.hq.spike.R
 import example.hq.spike.testing.testWords
 import example.hq.spike.ui.theme.HqTheme
 import org.json.JSONObject
@@ -28,9 +29,11 @@ class TalkScreenTest {
     private val sent = ArrayList<JSONObject>()
     private var started = 0
     private var ended = 0
+    private val opened = ArrayList<String?>()
+    private val asked = ArrayList<Any>()
 
     private fun show(state: TalkState, setup: TalkSetup = TalkSetup(emptyList()), note: String? = null) =
-        rule.setContent { HqTheme { TalkScreen(state, setup, note, TalkActions(onStart = { started++ }, onEnd = { ended++ }, onAct = { sent += it })) } }
+        rule.setContent { HqTheme { TalkScreen(state, setup, note, TalkActions(onStart = { started++ }, onEnd = { ended++ }, onAct = { sent += it }, onWaiting = { opened += it }, onAway = { asked += it }, onAwayModel = { asked += it })) } }
 
     @Test fun withoutTheVoiceTheDownloadTakesThePlaceOfStart() {
         val missing = TalkParts(ApplicationProvider.getApplicationContext()).missing()
@@ -58,6 +61,37 @@ class TalkScreenTest {
         assertEquals(1, ended)
     }
 
+    private val plumber = TalkCard("val_2", "A question to answer", "", "Which day suits the plumber?", listOf("a" to "Thursday", "b" to "Friday"), true)
+    private val merge = TalkCard("val_1", "Merge pull requests", "Merge two", null, emptyList(), true)
+
+    @Test fun aQuestionIsAnsweredHere() {
+        show(TalkState(TalkPhase.On, cards = listOf(plumber, merge), older = 2))
+        rule.onNodeWithText("Which day suits the plumber?").assertIsDisplayed()
+        rule.onNodeWithText("Friday").performScrollTo().performClick()
+        rule.onNodeWithText("Dismiss").performScrollTo().performClick()
+        assertEquals(listOf("val_2 b", "val_2 "), sent.map { it.getString("card") + " " + it.optString("option") })
+        rule.onNodeWithText("3 more wait in HQ").performScrollTo().performClick()
+        assertEquals(listOf<String?>(null), opened)
+    }
+
+    @Test fun aRequestIsAllowedOnlyOnItsOwnCard() {
+        show(TalkState(TalkPhase.On, cards = listOf(merge)))
+        rule.onNodeWithText("Allow", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Decline").performScrollTo().performClick()
+        assertEquals("val_1", sent.single().getString("card"))
+        rule.onNodeWithText(testWords().s(R.string.approval_banner_review)).performScrollTo().performClick()
+        assertEquals(listOf<String?>("val_1"), opened)
+    }
+
+    @Test fun whatWaitsNeverTakesTheWordsOrTheButtonsAway() {
+        val job = TalkJob("1", "compare the solar quotes and tell me which is the cheapest over ten years", "needs_tap")
+        show(TalkState(TalkPhase.On, cloud = "vendor", lines = listOf(TalkSaid(false, "One thing waits.")), jobs = listOf(job), cards = listOf(plumber.copy(question = "Which of these days suits the plumber best? ".repeat(6)), merge), older = 1))
+        rule.onNodeWithText("One thing waits.").assertIsDisplayed()
+        rule.onNodeWithText("Mute").assertIsDisplayed().performClick()
+        rule.onNodeWithText("End").assertIsDisplayed().performClick()
+        assertEquals(1, ended)
+    }
+
     @Test fun whileHqSpeaksItCanBeStopped() {
         show(TalkState(TalkPhase.On, mood = TalkMood.Speaking, saying = "It closes at six"))
         rule.onNodeWithText("Stop speaking").performClick()
@@ -69,6 +103,28 @@ class TalkScreenTest {
         rule.onNodeWithText("Think with this Mac", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Try again").assertIsDisplayed()
         rule.onNodeWithText("Nothing was saved").assertDoesNotExist()
+    }
+
+    @Test fun aTalkWithoutAComputerIsOneTapAwayAndSaysWhoGetsTheWords() {
+        val away = TalkAway.of(JSONObject("""{"cloud":false,"model":"a","models":[{"id":"a","model":"small-1","who":"vendor"},{"id":"b","model":"large-1","who":"other"}]}"""))
+        show(TalkState(TalkPhase.Over, how = "no:busy"), TalkSetup(emptyList(), away = away))
+        rule.onNodeWithText("go to vendor", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("large-1").assertDoesNotExist()
+        rule.onNodeWithText("Think online").performScrollTo().performClick()
+        assertEquals(listOf<Any>(true), asked)
+    }
+
+    @Test fun whoAnswersInsteadCanBePicked() {
+        val models = listOf(TalkModel("a", "small-1", "vendor"), TalkModel("b", "large-1", "other"))
+        show(TalkState(), TalkSetup(emptyList(), away = TalkAway(true, "b", models)))
+        rule.onNodeWithText("go to other", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("small-1").performScrollTo().performClick()
+        assertEquals(listOf<Any>("a"), asked)
+    }
+
+    @Test fun aTalkThatThinksOnlineSaysSoAllTheTime() {
+        show(TalkState(TalkPhase.On, cloud = "vendor"))
+        rule.onNodeWithText("Thinking online. Your words go to vendor.").assertIsDisplayed()
     }
 
     @Test fun everyWayATalkEndsHasWords() {

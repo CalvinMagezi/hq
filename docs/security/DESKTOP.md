@@ -445,8 +445,11 @@ Shift Space or from the app menu. Its key is registered like the desk bar's and 
   was talked into something by what it read cannot write the request. The
   lines before it go along so HQ knows what was meant, but what HQ itself said after reading
   something from outside is left out of them.
-- **A spoken yes is not an approval.** No route of `/api/talk` can answer a request, a test reads the
-  code for it, and "yes, approve it" gets the answer that it needs your tap. Work handed over in a talk asks
+- **A spoken yes is not an approval.** No route of `/api/talk` can allow a request, a test reads the
+  code for it, and "yes, approve it" gets the answer that it needs your tap. A request can be turned
+  down by voice. A question of HQ's can be answered by voice when it comes from the main chat, has one
+  part and one choice, and is rated easy to undo; the server matches the owner's saved line to a
+  choice, and the model has no say in which (`docs/LIVE_TALK.md`, "What a spoken word may settle"). Work handed over in a talk asks
   for the same approvals as work typed in the chat.
 - **Off the record** lines never leave the app's memory, and nothing can be handed over from them.
 - **Lending the model to the phone is a switch, off at first** ("Talks on your phone" in the talk
@@ -455,3 +458,8 @@ Shift Space or from the app menu. Its key is registered like the desk bar's and 
   and nothing else: it does not pick the model, list others, or reach Ollama
   (`hq_talk::loan`). The app keeps nothing of what it is asked. Turning it off ends a talk under way
   that uses it. This is apart from `bridge.share_model`, which it neither needs nor turns on.
+- **A provider's model in a talk is a switch of its own, off at first** (`talk.cloud`, on the phone's
+  talk screen). `config_edit` does not list it, so no chat and no approval card can turn it on. It is
+  used only when no computer lends a model, by one provider and never the next in the chain, and the
+  screen names that provider throughout. Words go, never sound. Notes pass `egress.rules` for that
+  provider and are recorded like the chat's; private notes are left out (`talk_api/cloud.rs`).

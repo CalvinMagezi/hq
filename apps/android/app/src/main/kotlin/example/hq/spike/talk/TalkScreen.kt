@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,11 +66,14 @@ import example.hq.spike.ui.theme.Mts
 import java.util.Locale
 
 /** What the screen shows before a talk. [missing] is null while the phone is being looked at. */
-data class TalkSetup(val missing: List<Item>?, val download: DlState = DlState.Ready, val voice: Int = 0, val usual: TalkUsual.Usual? = null, val micOff: Boolean = false)
+data class TalkSetup(val missing: List<Item>?, val download: DlState = DlState.Ready, val voice: Int = 0, val usual: TalkUsual.Usual? = null, val micOff: Boolean = false, /** Null while HQ has not said, or is too old to. */ val away: TalkAway? = null)
 
 class TalkActions(
     val onClose: () -> Unit = {}, val onStart: () -> Unit = {}, val onOp: (Item, Op) -> Unit = { _, _ -> }, val onVoice: (Int) -> Unit = {},
-    val onAct: (org.json.JSONObject) -> Unit = {}, val onEnd: () -> Unit = {}, val onOpenChat: () -> Unit = {}, val onWaiting: () -> Unit = {},
+    /** Lets a provider's model answer or not, or picks which. */
+    val onAway: (Boolean) -> Unit = {}, val onAwayModel: (String) -> Unit = {},
+    val onAct: (org.json.JSONObject) -> Unit = {}, val onEnd: () -> Unit = {}, val onOpenChat: () -> Unit = {}, /** Shows the card with this id, or whatever waits, over the talk, which goes on. */
+    val onWaiting: (String?) -> Unit = {},
     val onForget: () -> Unit = {}, val onCopy: () -> Unit = {}, val onAppInfo: () -> Unit = {},
 )
 
@@ -134,6 +138,9 @@ object TalkWords {
         else -> if (s.how?.startsWith(TalkSession.NO) == true) w.s(R.string.talk_phone_no_lender) else null
     }
 
+    /** It never began for want of a model, which the owner can change on the spot. */
+    val NO_MODEL = listOf("no_lender", "busy", "no_model", "version").map { TalkSession.NO + it }
+
     fun usual(w: Words, u: TalkUsual.Usual): String = w.s(R.string.talk_usual, seconds(u.half), seconds(u.most))
 
     private fun seconds(ms: Long) = String.format(Locale.ROOT, "%.1f", ms / 1000.0)
@@ -185,20 +192,47 @@ private fun ColumnScope.Before(w: Words, setup: TalkSetup, act: TalkActions) {
 @Composable
 private fun Choices(w: Words, setup: TalkSetup, act: TalkActions) {
     Text(w.s(R.string.talk_voice), style = HqType.Group, color = Mts.InkMuted)
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface100)) {
-        for ((i, name) in listOf(R.string.talk_voice_one, R.string.talk_voice_two).withIndex()) {
-            val voice = Talks.VOICES[i]
-            val on = setup.voice == voice
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Mts.Surface200 else Color.Transparent)
-                    .selectable(on, role = Role.RadioButton) { act.onVoice(voice) },
-                contentAlignment = Alignment.Center,
-            ) { Text(w.s(name), style = if (on) HqType.BodyBold else HqType.Body, color = if (on) Mts.Ink else Mts.InkMuted) }
-        }
-    }
+    OneOf(listOf(w.s(R.string.talk_voice_one), w.s(R.string.talk_voice_two)), Talks.VOICES.indexOf(setup.voice)) { act.onVoice(Talks.VOICES[it]) }
+    setup.away?.let { Away(w, it, act) }
     Text(w.s(R.string.talk_phone_cut_in), style = HqType.BodySm, color = Mts.InkMuted)
     Text(w.s(R.string.talk_mic_note) + " " + w.s(R.string.talk_phone_leave), style = HqType.BodySm, color = Mts.InkMuted)
     setup.usual?.let { Text(TalkWords.usual(w, it), style = HqType.BodySm, color = Mts.InkMuted) }
+}
+
+@Composable
+private fun OneOf(names: List<String>, at: Int, onPick: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface100)) {
+        for ((i, name) in names.withIndex()) {
+            val on = i == at
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Mts.Surface200 else Color.Transparent)
+                    .selectable(on, role = Role.RadioButton) { onPick(i) }.padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(name, style = if (on) HqType.BodyBold else HqType.Body, color = if (on) Mts.Ink else Mts.InkMuted, textAlign = TextAlign.Center) }
+        }
+    }
+}
+
+/** Who answers while no computer lends its model. Off, there is no talk then. */
+@Composable
+private fun Away(w: Words, away: TalkAway, act: TalkActions) {
+    val now = away.now ?: return
+    Text(w.s(R.string.talk_away), style = HqType.Group, color = Mts.InkMuted)
+    OneOf(listOf(w.s(R.string.talk_lend_off), w.s(R.string.talk_away_on)), if (away.on) 1 else 0) { act.onAway(it == 1) }
+    if (away.on && away.models.size > 1) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface100)) {
+        for (model in away.models) {
+            val on = model.id == now.id
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).background(if (on) Mts.Surface200 else Color.Transparent)
+                    .selectable(on, role = Role.RadioButton) { act.onAwayModel(model.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(model.model, style = if (on) HqType.BodyBold else HqType.Body, color = if (on) Mts.Ink else Mts.InkMuted)
+                Text(model.who, style = HqType.BodySm, color = Mts.InkMuted)
+            }
+        }
+    }
+    Text(w.s(R.string.talk_away_note, now.who), style = HqType.BodySm, color = Mts.InkMuted)
 }
 
 @Composable
@@ -221,8 +255,9 @@ private fun ColumnScope.During(w: Words, s: TalkState, act: TalkActions) {
 
 @Composable
 private fun Doing(w: Words, s: TalkState, act: TalkActions) {
-    Orb(s, s.phase == TalkPhase.On)
+    Orb(s, s.phase == TalkPhase.On, if (s.cards.isEmpty()) ORB else SMALL_ORB)
     Text(TalkWords.now(w, s), Modifier.padding(top = 8.dp, bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = HqType.BodyBold, color = Mts.Ink)
+    s.cloud?.let { Text(w.s(R.string.talk_away_now, it), Modifier.padding(bottom = 8.dp), style = HqType.BodySm, color = Mts.Amber, textAlign = TextAlign.Center) }
     Pill(w.s(if (s.offRecord) R.string.talk_off_record_on else R.string.talk_off_record), s.phase == TalkPhase.On, on = s.offRecord) { act.onAct(TalkAct.offRecord(!s.offRecord)) }
 }
 
@@ -230,7 +265,11 @@ private fun Doing(w: Words, s: TalkState, act: TalkActions) {
 private fun ColumnScope.Talked(w: Words, s: TalkState, act: TalkActions) {
     Lines(w, s, Modifier.weight(1f))
     s.slip?.let { TalkWords.slip(w, it) }?.let { Text(it, Modifier.fillMaxWidth(), style = HqType.BodySm, color = Mts.Amber) }
-    for (job in s.jobs.takeLast(JOBS_SHOWN)) Job(w, job, act.onWaiting)
+    // In its own space, which scrolls, so that it never takes the place of the words or of the buttons.
+    Column(Modifier.weight(WAITING_SHARE, fill = false).verticalScroll(rememberScrollState())) {
+        for (job in s.jobs.takeLast(if (s.cards.isEmpty()) JOBS_SHOWN else 1)) Job(w, job) { act.onWaiting(null) }
+        if (s.phase == TalkPhase.On) Waiting(w, s, act)
+    }
     TypeInstead(w, s.phase == TalkPhase.On) { act.onAct(TalkAct.type(it)) }
 }
 
@@ -246,6 +285,28 @@ private fun Job(w: Words, job: TalkJob, onWaiting: () -> Unit) {
     else Row(card, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { words(Modifier.weight(1f)); came() }
 }
 
+/** What waits for the owner. A question is answered here; a request opens as its own card, where the yes is given. */
+@Composable
+private fun Waiting(w: Words, s: TalkState, act: TalkActions) {
+    for (card in s.cards.take(CARDS_SHOWN)) Column(
+        Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).border(1.dp, Mts.Amber, RoundedCornerShape(12.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(card.question ?: card.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        if (card.question == null && card.about.isNotEmpty()) Text(card.about, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((id, label) in card.options) Pill(label, true) { act.onAct(TalkAct.pick(card.id, id)) }
+            if (card.question == null) Pill(w.s(R.string.approval_banner_review), true) { act.onWaiting(card.id) }
+            if (card.declines) Pill(w.s(if (card.question == null) R.string.notice_action_decline else R.string.talk_card_dismiss), true) { act.onAct(TalkAct.decline(card.id)) }
+        }
+    }
+    val more = s.older + (s.cards.size - CARDS_SHOWN).coerceAtLeast(0)
+    if (more > 0) Text(
+        w.n(R.plurals.talk_waiting_older, more, more.toString()), Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { act.onWaiting(null) }.padding(vertical = 14.dp),
+        style = HqType.BodySmBold, color = Mts.BrandBlue,
+    )
+}
+
 @Composable
 private fun Buttons(w: Words, s: TalkState, act: TalkActions) {
     val live = s.phase == TalkPhase.On
@@ -259,7 +320,7 @@ private fun Buttons(w: Words, s: TalkState, act: TalkActions) {
 
 /** What HQ is doing, as a round shape that grows with the person's voice. The words under it say the same. */
 @Composable
-private fun Orb(s: TalkState, live: Boolean) {
+private fun Orb(s: TalkState, live: Boolean, size: Int) {
     val loud = if (live && s.mood == TalkMood.Listening && !s.muted) s.level / 100f else 0f
     val grown by animateFloatAsState(QUIET_ORB + (1 - QUIET_ORB) * loud)
     val color = when {
@@ -268,9 +329,9 @@ private fun Orb(s: TalkState, live: Boolean) {
         s.mood == TalkMood.Thinking -> Mts.BrandIndigo
         else -> Mts.BrandBlue
     }
-    Box(Modifier.padding(top = 8.dp).size(ORB.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(ORB.dp).graphicsLayer { scaleX = grown; scaleY = grown }.background(color.copy(alpha = 0.25f), CircleShape))
-        Box(Modifier.size((ORB * QUIET_ORB).dp).background(color, CircleShape))
+    Box(Modifier.padding(top = 8.dp).size(size.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size.dp).graphicsLayer { scaleX = grown; scaleY = grown }.background(color.copy(alpha = 0.25f), CircleShape))
+        Box(Modifier.size((size * QUIET_ORB).dp).background(color, CircleShape))
     }
 }
 
@@ -319,6 +380,7 @@ private fun ColumnScope.After(w: Words, s: TalkState, setup: TalkSetup, note: St
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (s.how?.startsWith(TalkSession.NO) != true) Text(TalkWords.over(w, s), Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite }, style = HqType.H2, color = Mts.Ink)
         TalkWords.why(w, s)?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = HqType.Body, color = Mts.Ink) }
+        if (s.how in TalkWords.NO_MODEL) setup.away?.let { Away(w, it, act) }
         note?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = HqType.BodySm, color = Mts.InkMuted) }
         for (line in s.lines) Said(line.owner, line.text, false)
         setup.usual?.let { Text(TalkWords.usual(w, it), style = HqType.BodySm, color = Mts.InkMuted) }
@@ -356,9 +418,15 @@ private fun Pill(label: String, enabled: Boolean, on: Boolean = false, danger: B
 }
 
 private const val ORB = 96
+/** While something waits, which needs the room more. */
+private const val SMALL_ORB = 48
 /** Under this height, and wider than high, the talk is in two columns. */
 private const val SHORT = 420
 private const val STACK_FONT_SCALE = 1.5f
 /** The size of the shape while nobody speaks, as a share of the whole. */
 private const val QUIET_ORB = 0.6f
 private const val JOBS_SHOWN = 3
+/** One at a time, the one just named or read out first. The rest are a tap away. */
+private const val CARDS_SHOWN = 1
+/** Of the room for the words and what waits, the most that what waits may have, against 1 for the words. */
+private const val WAITING_SHARE = 1.8f

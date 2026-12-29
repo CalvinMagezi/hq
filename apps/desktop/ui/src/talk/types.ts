@@ -29,6 +29,16 @@ export interface Status {
 
 export type Ended = { how: 'saved' } | { how: 'nothing' } | { how: 'not_saved' } | { how: 'failed'; why: Trouble }
 
+/** Something in HQ that waits for the person. With a `question` its options can be pressed here. */
+export interface Card {
+  id: string
+  title: string
+  about: string
+  question: { text: string; options: { id: string; label: string }[] } | null
+  declines: boolean
+  new: boolean
+}
+
 export type Shown =
   | { show: 'ready'; microphone: string; speaker: string; earbuds: boolean }
   | { show: 'state'; state: 'listening' | 'thinking' | 'speaking' }
@@ -40,6 +50,7 @@ export type Shown =
   | { show: 'handed'; job: { id: string; words: string } }
   | { show: 'news'; job: string; came: Came }
   | { show: 'dropped'; job: string }
+  | { show: 'waiting'; cards: Card[]; named: string[] }
   | { show: 'muted'; on: boolean }
   | { show: 'off_record'; on: boolean }
   | { show: 'waited'; waits: Record<string, number> }
@@ -54,6 +65,8 @@ export type Act =
   | { act: 'quiet' }
   | { act: 'mute'; on: boolean }
   | { act: 'off_record'; on: boolean }
+  | { act: 'pick'; card: string; option: string }
+  | { act: 'decline'; card: string }
   | { act: 'end' }
 
 /** What the page asks of the app. */
