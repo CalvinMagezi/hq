@@ -116,19 +116,7 @@ impl Call {
             "" => "index.html",
             p => p,
         };
-        let list = match args.get("steps") {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Array(all)) => all.clone(),
-            Some(_) => bail!("steps is a list"),
-        };
-        if list.len() > steps::MAX_STEPS {
-            bail!("at most {} steps in one check", steps::MAX_STEPS);
-        }
-        let mut parsed = Vec::new();
-        for (n, step) in list.into_iter().enumerate() {
-            let verb = steps::verb(&step).map_err(|why| anyhow!("step {}: {why}", n + 1))?;
-            parsed.push((verb, step));
-        }
+        let parsed = steps::read(args.get("steps")).map_err(|why| anyhow!(why))?;
         Ok(Self {
             page: address(page)?,
             root: word("root").to_string(),
@@ -153,6 +141,11 @@ fn address(path: &str) -> Result<String> {
 fn check(checkout: &Path, lanes: &LaneCalls, call: &Call) -> Result<Value> {
     let folder = site::folder(checkout, &call.root)?;
     tried(site::Site::read(&folder)?, lanes, call)
+}
+
+/// What is wrong with `args`' steps, found without opening anything.
+pub(super) fn steps_mistake(args: &Value) -> Option<String> {
+    steps::read(args.get("steps")).err()
 }
 
 /// The same sealed run for one page file of `root` (`e2e`'s `page`): only what the page names is

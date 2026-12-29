@@ -109,6 +109,7 @@ post /api/suite/sinks/check
 post /api/suite/undo
 post /api/system/restart
 post /api/talk
+post /api/talk/{id}/cards
 post /api/talk/{id}/change
 post /api/talk/{id}/end
 post /api/talk/{id}/hand

@@ -2,7 +2,7 @@
 //! path with the real engine is `crates/hq-cli/tests/page_check.rs`.
 
 use super::site::{Site, folder};
-use super::steps::{Page, verb};
+use super::steps::{Page, read, verb};
 use super::*;
 use std::sync::Mutex;
 
@@ -120,6 +120,36 @@ fn a_step_is_one_verb_with_what_it_needs() {
     ] {
         assert!(verb(&bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn words_written_inside_the_thing_are_moved_beside_it() {
+    let steps = json!([
+        { "fill": { "name": "Eggs", "text": "2" } },
+        { "select": { "name": "Size", "option": "L" } },
+        { "set": { "name": "Gift", "checked": true } },
+        { "expect": { "name": "Total", "value": "800" } },
+        { "fill": { "name": "Milk", "text": "9" }, "text": "1" },
+    ]);
+    let read = read(Some(&steps)).unwrap();
+    assert_eq!(
+        read[0].1,
+        json!({ "fill": { "name": "Eggs" }, "text": "2" })
+    );
+    assert_eq!(read[1].1["option"], "L");
+    assert_eq!(read[2].1["checked"], true);
+    // Left inside, the value would not be looked at and the step would pass whatever it was.
+    assert_eq!(read[3].1["value"], "800");
+    assert_eq!(read[4].1["text"], "1", "what is already beside it wins");
+    let other = json!([{ "fill": { "label": "Eggs", "value": "2" } }]);
+    assert_eq!(
+        read_one(&other),
+        json!({ "fill": { "name": "Eggs" }, "text": "2" })
+    );
+}
+
+fn read_one(steps: &Value) -> Value {
+    read(Some(steps)).unwrap().remove(0).1
 }
 
 const SEEN: &str = r#"page "Cart" https://checkout.invalid/ [epoch 1]
@@ -314,6 +344,18 @@ fn a_page_file_is_tried_only_from_hqs_own_chat() {
         bad[key] = json!(value);
         assert!(refusal(&bad).is_some(), "{key}={value}");
     }
+    // A step that could not run is refused here, before the card, and says the right shape.
+    let mut steps = chat.clone();
+    steps["steps"] = json!([{ "fill": { "name": "Eggs", "text": "2" } }]);
+    assert_eq!(refusal(&steps), None);
+    steps["steps"] = json!([{ "expect_text": "800" }, { "fill": { "name": "Eggs" } }]);
+    let why = refusal(&steps).unwrap();
+    assert!(
+        why.starts_with("step 2: fill needs `text`, like {"),
+        "{why}"
+    );
+    steps["steps"] = json!("fill Eggs");
+    assert_eq!(refusal(&steps).as_deref(), Some("steps is a list"));
     // A start pointed at a file is told what to use instead.
     let start = json!({ "action": "start", "target": "/tmp/a.html", "title": "t" });
     assert!(refusal(&start).unwrap().contains("`page`"));
