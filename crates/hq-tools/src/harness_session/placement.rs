@@ -6,8 +6,8 @@
 //!
 //! 1. **Hard filters.** A computer that cannot take the work is passed over, with the reason: it
 //!    is not set up as a helper host, it did not answer its last look, no usable agent is on it,
-//!    it may not hold the folder, its disk is under the need, its memory is under critical
-//!    pressure, or its battery is low and off a charger.
+//!    it cannot seal a helper off, it does not hold the folder, its disk is under the need, its
+//!    memory is under critical pressure, or its battery is low and off a charger.
 //! 2. **A soft score** over what is left: the owner's own pick (preferred for the repository,
 //!    priority, the default computer), then headroom (disk, memory, load), power, a metered link,
 //!    heat and how many helpers already run there.
@@ -37,9 +37,12 @@ pub struct Need {
     /// heavy work by [`Need::new`]).
     pub min_free_gib: f64,
     pub weight: Weight,
-    /// The start names a folder, so only a computer known to hold it (or the default one, which
-    /// falls back to its own folder) is taken.
+    /// The start names a folder, so only a computer that holds it is taken. The default one is
+    /// taken too when it cannot be asked, or when none holds the folder: it then falls back to a
+    /// folder of its own.
     pub folder: bool,
+    /// The helper starts sealed off, so a computer with no sandbox program cannot take it.
+    pub sealed: bool,
 }
 
 impl Need {
@@ -49,6 +52,7 @@ impl Need {
             min_free_gib: base_gib * factor,
             weight,
             folder,
+            sealed: false,
         }
     }
 }
@@ -63,13 +67,34 @@ pub enum Seen {
     Silent,
 }
 
-/// Whether a computer is known to hold the start's folder.
+/// Whether a computer can work in the start's folder (`placement_folder`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Holds {
     Yes,
     No,
-    /// A remote host cannot be asked.
+    /// Its copy lacks the commit the work starts from, or cannot be compared.
+    Behind,
+    /// It has a copy, but a start in the folder itself may need files only the first one has.
+    NeedsWorktree,
+    /// The caller may not start there without asking the owner.
+    NotAllowed,
+    /// The computer could not be asked.
     Unknown,
+}
+
+impl Holds {
+    fn why_not(self) -> &'static str {
+        match self {
+            Holds::Yes => "",
+            Holds::No => "that folder is not on it",
+            Holds::Behind => "its copy of that folder is behind or differs",
+            Holds::NeedsWorktree => "moving a folder's work there needs a worktree",
+            Holds::NotAllowed => {
+                "that folder is not allowed there yet, name that computer as host to ask the owner"
+            }
+            Holds::Unknown => "not known to hold that folder",
+        }
+    }
 }
 
 /// Whether the agent the start needs is usable there.
@@ -150,8 +175,9 @@ pub fn wait_message(reasons: &[(String, String)]) -> String {
     )
 }
 
-/// Why `c` cannot take the work at all, or `None` when it can.
-fn blocked(c: &Candidate, need: &Need) -> Option<String> {
+/// Why `c` cannot take the work at all, or `None` when it can. `held` says some computer is known
+/// to hold the start's folder.
+fn blocked(c: &Candidate, need: &Need, held: bool) -> Option<String> {
     if !c.roles.is_empty() && !c.roles.iter().any(|r| r == "helper_host") {
         return Some("not set up as a helper host".into());
     }
@@ -161,12 +187,14 @@ fn blocked(c: &Candidate, need: &Need) -> Option<String> {
     if let LaneFit::Unusable(why) = &c.lane {
         return Some(why.clone());
     }
-    if need.folder && !c.is_default && !c.preferred && c.holds != Holds::Yes {
-        return Some(if c.holds == Holds::No {
-            "that folder is not on it".into()
-        } else {
-            "not known to hold that folder".into()
-        });
+    // What a computer has installed does not go stale the way its free disk does.
+    if need.sealed && c.facts.as_ref().and_then(|f| f.sandbox) == Some(false) {
+        return Some("it has no sandbox program, so a helper cannot start there".into());
+    }
+    // The usual computer is passed over only when it is known not to do and another does.
+    let usual = c.is_default && (c.holds == Holds::Unknown || !held);
+    if need.folder && !c.preferred && !usual && c.holds != Holds::Yes {
+        return Some(c.holds.why_not().into());
     }
     let facts = c.fresh()?;
     if let Some(free) = facts.best_free_gib()
@@ -277,8 +305,9 @@ fn score(c: &Candidate, need: &Need) -> (i32, Vec<String>) {
 pub fn place(candidates: &[Candidate], need: &Need) -> Verdict {
     let mut passed: Vec<(String, String)> = Vec::new();
     let mut fits: Vec<(i32, &Candidate, Vec<String>)> = Vec::new();
+    let held = candidates.iter().any(|c| c.holds == Holds::Yes);
     for c in candidates {
-        match blocked(c, need) {
+        match blocked(c, need, held) {
             Some(why) => passed.push((c.name.clone(), why)),
             None => {
                 let (pts, said) = score(c, need);

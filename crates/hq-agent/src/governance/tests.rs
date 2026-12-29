@@ -3875,3 +3875,44 @@ fn a_find_that_names_a_task_from_outside_text_marks_the_chat() {
     assert!(found(&id));
     assert!(!found("SITE-999"));
 }
+
+/// A job split off reads nothing of the turn that wrote its instructions, so the runtime hands on
+/// what that turn had read. The model cannot say it for itself, in either direction.
+#[tokio::test]
+async fn a_split_carries_what_the_turn_read_and_never_the_models_word_for_it() {
+    let arg = hq_tools::split_work::TAINT_ARG;
+    for mode in [PermissionMode::Default, PermissionMode::BypassPermissions] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode, Some(&db));
+        let forged = serde_json::json!({"parts": [], arg: "nothing"});
+        let seen: Value =
+            serde_json::from_str(&run_echo(&guardian, "split_work", &forged).await).unwrap();
+        assert!(seen.get(arg).is_none(), "{seen}");
+        guardian.taint().mark("web_fetch");
+        let seen: Value =
+            serde_json::from_str(&run_echo(&guardian, "split_work", &forged).await).unwrap();
+        assert_eq!(seen[arg], "web_fetch", "{seen}");
+    }
+}
+
+/// Two chats share one screen. The second is turned back before the call reaches the tool.
+#[tokio::test]
+async fn two_chats_do_not_click_one_screen_at_once() {
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let chat = |scope: &str| {
+        let mut guardian = guardian_for(PermissionMode::BypassPermissions, None);
+        guardian.set_job_scope(Some(scope.to_string()));
+        guardian.set_owner_approval(Some(OwnerApproval::new(db.clone(), scope)));
+        guardian
+    };
+    let (one, two) = (chat("web:hands-one"), chat("web:hands-two"));
+    let click = serde_json::json!({"action": "act", "host": "hands-gate-desk"});
+    let busy = |text: &str| text.contains("another job beside this chat is using");
+    assert!(!busy(&run_echo(&one, "computer_screen", &click).await));
+    assert!(busy(&run_echo(&two, "computer_screen", &click).await));
+    let look = serde_json::json!({"action": "look", "host": "hands-gate-desk"});
+    assert!(!busy(&run_echo(&two, "computer_screen", &look).await));
+    hq_tools::hands::release("web:hands-one");
+    assert!(!busy(&run_echo(&two, "computer_screen", &click).await));
+    hq_tools::hands::release("web:hands-two");
+}

@@ -210,6 +210,7 @@ pub fn owners_own_words(content: &str) -> Option<&str> {
         UNTRUSTED_OPEN,
         PASSED_ON_OPEN,
         super::streams::SPLIT_OPEN,
+        super::streams::PART_OPEN,
         super::topic_elsewhere::OPEN,
     ];
     if not_theirs.iter().any(|open| content.starts_with(open)) {

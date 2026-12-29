@@ -528,6 +528,7 @@ impl GovernedTool {
             return Ok(text_result(why));
         }
         super::batch::mark_ran();
+        crate::session::second_route::got_past();
         self.close_answered_card(&args, self.narrows_helper_start(&args));
         let warning = self.track_read_before_write(&args);
         let taint_source = self.taint_source_of_run(&args);
@@ -589,6 +590,8 @@ impl GovernedTool {
             tool = self.inner.name(),
             error_code, "tool validation failed"
         );
+        // A badly made call, not a refusal.
+        crate::session::second_route::got_past();
         Some(text_result(format!(
             "Validation error (code {error_code}): {message}"
         )))
@@ -1134,8 +1137,15 @@ impl GovernedTool {
             map.remove(hq_tools::owner_attestation::APPROVED_ARG);
             // The chat a job card belongs to is the runtime's word, set below and never the model's.
             map.remove(hq_tools::harness_session::job_card::SCOPE_ARG);
+            map.remove(hq_tools::split_work::TAINT_ARG);
         }
         self.set_job_scope(&mut args);
+        // A job split off reads nothing of this turn, so what this turn read goes with its words.
+        if tool_name == hq_tools::split_work::TOOL
+            && let (Some(source), Some(map)) = (self.taint.source(), args.as_object_mut())
+        {
+            map.insert(hq_tools::split_work::TAINT_ARG.into(), source.into());
+        }
 
         // The owner's Skip permissions switch (`skip_permissions.rs`).
         if let Some(approval) = self.skipping() {
@@ -1233,6 +1243,7 @@ impl GovernedTool {
         if tool_name == hq_tools::browser::TOOL
             && let Err(why) = hq_tools::browser::pin_target(&mut args).await
         {
+            crate::session::second_route::got_past();
             return Ok(text_result(why.to_string()));
         }
 
@@ -1357,6 +1368,13 @@ impl AgentTool for GovernedTool {
         let tool_name = self.inner.name();
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);
+        // Jobs beside the chat run at once, and only one of them may click a screen or drive the
+        // browser at a time.
+        if let Some(chat) = self.job_scope.as_deref()
+            && let Err(busy) = hq_tools::hands::take(tool_name, &args, chat)
+        {
+            return Ok(text_result(busy));
+        }
         let asked_of_the_web = ["url", "query"]
             .iter()
             .find_map(|k| args.get(*k).and_then(Value::as_str))
@@ -1364,8 +1382,13 @@ impl AgentTool for GovernedTool {
             .to_string();
         let opens = (tool_name == hq_tools::browser::TOOL).then(|| args.clone());
         // A call inside one the switch let through is judged for itself.
-        let mut result =
-            hq_tool_api::skip_permissions::scoped(false, self.execute_governed(id, args)).await;
+        let asked = args.clone();
+        let mut result = crate::session::second_route::gated(
+            tool_name,
+            &asked,
+            hq_tool_api::skip_permissions::scoped(false, self.execute_governed(id, args)),
+        )
+        .await;
         if let Some(args) = opens {
             super::tainted_calls::count_browser_open(tool_name, &args, &self.taint);
         }

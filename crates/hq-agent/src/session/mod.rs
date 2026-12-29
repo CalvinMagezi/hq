@@ -14,6 +14,7 @@ mod read_script;
 mod repeats;
 pub mod routing;
 mod run_steps;
+pub(crate) mod second_route;
 mod skills;
 mod steered_reply;
 mod stream;
@@ -288,6 +289,9 @@ pub struct AgentSession {
     pub(super) turn_recall: Option<Arc<dyn TurnRecall>>,
     /// Looks in the vault for every prompt, when this session is the owner's own chat.
     pub(super) turn_lookup: Option<Arc<dyn TurnLookup>>,
+    /// Whether a big ask gets the "plan it first" note (`crate::plan_note`): the owner's own
+    /// sessions that keep plans, never a sub-agent's.
+    pub(crate) plan_notes: bool,
     /// The tools the last "tools that may fit" line named, so a later load of one of them can be
     /// counted as the hint being followed. Never sent anywhere.
     pub(super) last_hinted: Vec<String>,
@@ -328,6 +332,9 @@ pub struct AgentSession {
     /// text an outsider could have written. `None` (a session not built by `SessionBuilder`)
     /// counts as tainted.
     pub(super) taint: Option<crate::governance::TaintTracker>,
+    /// The owner's own chat: a reply that gives up is asked for another route once
+    /// (`second_route.rs`). Holds the computers that were up.
+    pub(super) second_route: Option<Vec<String>>,
     /// The folder rules the governed tools obey, so memory capture can skip what they cover.
     pub(super) egress_gate: Option<std::sync::Arc<hq_tools::egress_gate::Gate>>,
     /// Wall-clock start time; set when the session is created.
@@ -393,6 +400,7 @@ impl AgentSession {
             catalog_in_note: false,
             turn_recall: None,
             turn_lookup: None,
+            plan_notes: false,
             last_hinted: Vec::new(),
             last_resolved_model: None,
             turn_backend: String::new(),
@@ -409,6 +417,7 @@ impl AgentSession {
             read_script: false,
             stable_tools: false,
             taint: None,
+            second_route: None,
             egress_gate: None,
             start_time: Instant::now(),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -455,6 +464,11 @@ impl AgentSession {
     /// Share the governed tools' taint tracker with the session's own hooks.
     pub fn set_taint(&mut self, taint: crate::governance::TaintTracker) {
         self.taint = Some(taint);
+    }
+
+    /// Turn on the second try for a reply that gives up. `computers` are those up now.
+    pub fn set_second_route(&mut self, computers: Vec<String>) {
+        self.second_route = Some(computers);
     }
 
     pub fn set_vault_path(&mut self, path: std::path::PathBuf) {
@@ -610,6 +624,11 @@ impl AgentSession {
         self.set_turn_context(note);
     }
 
+    /// Give a big ask the "plan it first" note; see the `plan_notes` field.
+    pub fn set_plan_notes(&mut self, on: bool) {
+        self.plan_notes = on;
+    }
+
     /// Keep the deferred-tool list out of the system message; see the `catalog_in_note` field.
     pub fn set_catalog_in_note(&mut self, on: bool) {
         self.catalog_in_note = on;
@@ -634,6 +653,7 @@ impl AgentSession {
                 m.role == hq_core::types::MessageRole::User
                     && !m.content.starts_with(hq_core::types::TURN_CONTEXT_HEADER)
                     && !hq_core::types::is_context_meter_message(m)
+                    && !m.content.starts_with("[HQ]")
             })
             .map(|m| m.content.clone())
     }

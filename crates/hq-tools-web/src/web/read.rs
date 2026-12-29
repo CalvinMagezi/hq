@@ -54,20 +54,51 @@ fn attach(result: &mut SearchResult, query: &str, page: Result<String, String>) 
     }
 }
 
+/// A line cut into pieces of at most [`BLOCK_CHARS`] bytes, at spaces where it has them, so a
+/// word far along a long paragraph is still found.
+fn pieces(mut line: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if line.is_empty() {
+            return None;
+        }
+        let mut end = line.floor_char_boundary(BLOCK_CHARS);
+        if end < line.len()
+            && let Some(space) = line[..end].rfind(' ').filter(|space| *space > 0)
+        {
+            end = space;
+        }
+        let (piece, rest) = line.split_at(end);
+        line = rest.trim_start();
+        Some(piece)
+    })
+}
+
+/// The parts of a page that hold the words looked for.
+pub(super) struct Matching {
+    pub(super) text: String,
+    /// Parts that hold one of the words, and how many of them are in `text`.
+    pub(super) matched: usize,
+    pub(super) shown: usize,
+}
+
 /// The blocks of `text` that name the most of the query's words, in page order, within `max` bytes.
 /// A page that names none of them gives its opening.
 pub(super) fn matching_parts(query: &str, text: &str, max: usize) -> String {
+    matching(query, text, max).text
+}
+
+pub(super) fn matching(query: &str, text: &str, max: usize) -> Matching {
     let mut blocks: Vec<String> = Vec::new();
     let mut block = String::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    for line in lines.flat_map(pieces) {
         if !block.is_empty() && block.len() + line.len() > BLOCK_CHARS {
             blocks.push(std::mem::take(&mut block));
         }
         if !block.is_empty() {
             block.push('\n');
         }
-        let end = line.floor_char_boundary(BLOCK_CHARS);
-        block.push_str(&line[..end]);
+        block.push_str(line);
     }
     if !block.is_empty() {
         blocks.push(block);
@@ -85,7 +116,8 @@ pub(super) fn matching_parts(query: &str, text: &str, max: usize) -> String {
         .map(|(i, b)| (score(b), i))
         .collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let any_match = ranked.first().is_some_and(|(s, _)| *s > 0);
+    let matched = ranked.iter().filter(|(s, _)| *s > 0).count();
+    let any_match = matched > 0;
 
     let mut chosen = Vec::new();
     let mut used = 0;
@@ -99,6 +131,7 @@ pub(super) fn matching_parts(query: &str, text: &str, max: usize) -> String {
         }
     }
     chosen.sort_unstable();
+    let shown = if any_match { chosen.len() } else { 0 };
     let mut out = String::new();
     let mut last = None;
     for i in chosen {
@@ -108,7 +141,11 @@ pub(super) fn matching_parts(query: &str, text: &str, max: usize) -> String {
         out.push_str(&blocks[i]);
         last = Some(i);
     }
-    out
+    Matching {
+        text: out,
+        matched,
+        shown,
+    }
 }
 
 #[cfg(test)]
@@ -140,7 +177,15 @@ mod tests {
     fn a_very_long_line_is_cut_on_a_character_boundary() {
         let line = "é".repeat(5_000);
         let got = matching_parts("é", &line, 600);
-        assert!(!got.is_empty() && got.len() <= BLOCK_CHARS);
+        assert!(!got.is_empty() && got.len() <= 610, "{}", got.len());
+    }
+
+    #[test]
+    fn a_word_far_along_a_long_paragraph_is_found() {
+        let mut line = "the court sat in the morning and heard several matters. ".repeat(40);
+        line.push_str("Example Holdings v Doe was heard at noon.");
+        let got = matching_parts("Holdings", &line, 600);
+        assert!(got.contains("Example Holdings v Doe"), "{got}");
     }
 
     #[test]

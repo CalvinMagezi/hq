@@ -2,7 +2,7 @@
 audience: owner
 order: 150
 summary: "How HQ searches the web and reads pages, and what it sends out."
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Web search and page reading
@@ -93,6 +93,10 @@ URL to it. PDFs use their text layer, and scanned PDFs use `pdftoppm` and `tesse
 when installed. Measured on 64 real pages, the native path returned a useful page for
 78%; most of the rest were sites that refuse non-browser clients, not pages that need
 JavaScript (`docs/plans/agent-browser-stage0.md`).
+
+With `find: "words"` it looks through the whole page or PDF and returns only the parts that hold those
+words, so one entry deep in a long document can be read without the rest. If none of the words are
+there, it says so.
 
 With `save: true` it keeps the file itself in the vault (any type, up to 50 MB) and returns its
 path; see "Saving a file" in `docs/security/WEB_FETCH.md`.

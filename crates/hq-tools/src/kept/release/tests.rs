@@ -163,6 +163,24 @@ fn a_bug_is_fixed_after_two_quiet_days_one_of_them_on_a_newer_build() {
 }
 
 #[test]
+fn a_phone_app_freeze_is_told_as_a_freeze() {
+    let db = db();
+    let freeze = Report {
+        kind: "app_crash".into(),
+        what: "App froze for over a second".into(),
+        place: "ChatView.kt:88".into(),
+        screen: String::new(),
+    };
+    record(&db, &freeze, "main.7", NOW).unwrap();
+    pass(&db, "main.7", NOW + 60).unwrap();
+    let body = &items(&db)[0].body;
+    assert!(
+        body.contains("The phone app froze once: ChatView.kt:88, first on main.7."),
+        "{body}"
+    );
+}
+
+#[test]
 fn a_route_twice_as_slow_as_the_week_before_is_told_and_the_old_speed_is_what_counts() {
     let db = db();
     route(&db, NOW - 3 * DAY, 100, 200, 0);

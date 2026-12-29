@@ -38,7 +38,7 @@ object UpdateNotices {
     fun found(c: Context, m: ChannelManifest, kind: Kind) {
         val w = Words.of(c)
         val body = if (kind == Kind.Found) {
-            w.s(R.string.upd_n_found_body, m.version, DownloadWords.size(w, m.size))
+            w.s(R.string.upd_n_found_body, m.version, DownloadWords.size(w, Updater.downloadSize(m)))
         } else {
             w.s(R.string.upd_n_remind_body, m.version)
         }

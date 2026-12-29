@@ -35,6 +35,9 @@ a layout takes a few milliseconds and a phone board draws in well under 100 ms.
   searchable, versioned by Undo and editable as text like any note.
 - Exports go to `Exports/<month>/`, the pictures looked at to `Exports/Checks/<name>/`.
 - The web app shows a canvas note's boards under "See the pages".
+- `draw` and `edit` put a PNG of the canvas in the reply (`show`, on for up to four boards), so a
+  diagram takes one call. A later picture of the same note replaces it. The web chat is told to
+  draw unasked when a picture is easier to follow than words.
 
 "Infinite canvas" means an unlimited plane of named boards: boards are laid side by side or
 placed by hand, and the whole plane can be exported as one picture.

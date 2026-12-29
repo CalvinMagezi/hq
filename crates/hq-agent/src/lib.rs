@@ -18,6 +18,7 @@ pub mod governance;
 pub(crate) mod middleware_runtime;
 pub mod native_hq;
 pub(crate) mod outcome_sink;
+pub(crate) mod plan_note;
 pub use outcome_sink::dropped_outcomes;
 #[cfg(any(test, feature = "test-util"))]
 pub mod scripted_turn;

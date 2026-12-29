@@ -59,14 +59,20 @@ pub fn create_harness_session_tools(
             chat: chat.clone(),
         }),
         Box::new(HarnessSessionListTool { db: db.clone() }),
-        Box::new(HarnessSessionStatusTool { db: db.clone() }),
+        Box::new(HarnessSessionStatusTool {
+            db: db.clone(),
+            chat: chat.clone(),
+        }),
         Box::new(crate::harness_session::fleet::HarnessFleetStatusTool { db: db.clone() }),
         Box::new(HarnessSessionLogsTool { db: db.clone() }),
         Box::new(HarnessSessionSendTool {
             db: db.clone(),
             chat: chat.clone(),
         }),
-        Box::new(HarnessSessionWaitTool { db: db.clone() }),
+        Box::new(HarnessSessionWaitTool {
+            db: db.clone(),
+            chat: chat.clone(),
+        }),
         Box::new(HarnessSessionPendingTool { db: db.clone() }),
         Box::new(crate::harness_session::events::HarnessSessionEventsTool {
             db: db.clone(),
@@ -91,7 +97,10 @@ pub fn create_harness_session_tools(
         Box::new(crate::harness_session::sandbox_denials::SandboxDenialsTool { db: db.clone() }),
         Box::new(crate::harness_session::report_blocked::ReportBlockedTool { db: db.clone() }),
         Box::new(crate::harness_session::command_request::CommandRequestTool { db: db.clone() }),
-        Box::new(crate::harness_session::report_done::ReportDoneTool { db: db.clone() }),
+        Box::new(crate::harness_session::report_done::ReportDoneTool {
+            db: db.clone(),
+            vault: None,
+        }),
         Box::new(crate::harness_session::report_review::ReportReviewTool { db: db.clone() }),
         Box::new(crate::trail_marks::TrailMarksTool { db: db.clone() }),
         Box::new(crate::harness_session::merge::HarnessSessionRequestMergeTool { db: db.clone() }),

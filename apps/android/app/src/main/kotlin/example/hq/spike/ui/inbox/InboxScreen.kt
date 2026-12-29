@@ -252,8 +252,10 @@ internal fun SummaryBox(rows: List<example.hq.spike.data.HqClient.SummaryRow>, l
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(row.label, style = SmallText, color = Mts.InkMuted)
                 // Sentences read as words; paths, commands and values keep a fixed-width face so nothing is misread.
-                val style = if (row.label in PROSE_ROWS) HqType.BodySm else HqType.BodySm.copy(fontFamily = FontFamily.Monospace)
-                Text(row.value, style = style, color = Mts.Ink)
+                val style = if (row.prose || row.label in PROSE_ROWS) HqType.BodySm else HqType.BodySm.copy(fontFamily = FontFamily.Monospace)
+                // [limit] is set on a closed card only; the details page shows every row whole.
+                val lines = if (row.clip && limit != Int.MAX_VALUE) CLIPPED_LINES else Int.MAX_VALUE
+                Text(row.value, style = style, color = Mts.Ink, maxLines = lines, overflow = TextOverflow.Ellipsis)
             }
         }
         if (rows.size > limit) Text(stringResource(R.string.approval_more_facts, rows.size - limit), style = SmallText, color = Mts.InkMuted)
@@ -272,6 +274,9 @@ internal fun ReadFirstNote(card: InboxCard) {
 
 /** A closed card shows this many facts; the rest are on the details page. */
 internal const val CARD_FACTS = 3
+
+/** The lines of a long command HQ said a closed card may shorten. */
+private const val CLIPPED_LINES = 4
 
 private val PROSE_ROWS = setOf("Helper", "Goal", "Mode", "Task")
 
@@ -671,6 +676,8 @@ internal fun DoneList(entries: List<DoneEntry>, actions: InboxActions, restoring
 private fun UpdatesFeed(ui: InboxUi, actions: InboxActions, filter: UpdateFilter, onTakeLook: (InboxCard) -> Unit) {
     val rows = UpdateKinds.shown(ui.shownUpdates, filter)
     var waitingOpen by rememberSaveable { mutableStateOf(false) }
+    // Grouped once per list and per day, not on every redraw: each row's time has to be read to know its day.
+    val groups = remember(rows, java.time.LocalDate.now()) { rows.groupBy { InboxWords.dayLabel(it.createdAt) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         if (filter == UpdateFilter.All && ui.alsoWaiting.isNotEmpty()) item(key = "also-waiting") { AlsoWaiting(ui, actions, onTakeLook, waitingOpen) { waitingOpen = !waitingOpen } }
         // Mark all and Clear all act on every update, whichever chip is on, so they show while there is any update at all.
@@ -683,7 +690,6 @@ private fun UpdatesFeed(ui: InboxUi, actions: InboxActions, filter: UpdateFilter
         }
         if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.inbox_tab_offline_line), actions.onRefresh) }
         else if (rows.isEmpty() && ui.loaded) item { Text(stringResource(R.string.inbox_no_updates), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
-        val groups = rows.groupBy { InboxWords.dayLabel(it.createdAt) }
         groups.forEach { (label, group) ->
             item(key = "g-$label") { Text(label.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.asHeading().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp)) }
             items(group, key = { it.id }) { UpdateRow(it, actions) }

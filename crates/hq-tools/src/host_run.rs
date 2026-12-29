@@ -50,6 +50,7 @@ pub mod everyday;
 mod folders;
 pub mod jobs;
 mod new_project;
+mod next_route;
 pub mod outbound;
 pub mod own_repo;
 mod owner_wait;
@@ -861,6 +862,9 @@ fn run_as(host: &Host, args: &Value, free: bool, sealing: Sealing) -> Result<Val
             }
         ),
     });
+    if !ok && let Some(next) = next_route::next_route(&done.stdout, &done.stderr, done.timed_out) {
+        outcome["next"] = json!(next);
+    }
     if wall.is_some() && names_browser_data(&argv) {
         outcome["wall_note"] = json!(BROWSER_DATA_NOTE.trim_start());
     }
@@ -912,7 +916,9 @@ impl HqTool for HostRunTool {
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some("Run a command on your laptop")
+        Some(
+            "Run a command on your laptop. flash firmware board esptool arduino platformio adb usb",
+        )
     }
 
     fn description(&self) -> &str {

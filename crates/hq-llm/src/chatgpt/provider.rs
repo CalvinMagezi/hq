@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use hq_core::types::{ChatMessage, MessageRole, ToolCall};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{Failure, Plan};
 use crate::provider::{
@@ -29,6 +30,29 @@ pub fn limit_reached() -> bool {
 
 /// The group HQ's tools are sent in.
 const NAMESPACE: &str = "hq";
+
+/// How much of the instructions names the cache: the part that stays the same from turn to turn.
+const CACHE_KEY_CHARS: usize = 4_000;
+
+/// Sent on requests that begin the same way, so they reach a server that has that beginning
+/// cached and it is not read again at full price. A hash, so it says nothing by itself, and well
+/// under the 64 characters the route takes. The chat, a helper and a summary each open
+/// differently and so get their own.
+fn cache_key(body: &Value) -> String {
+    let start: String = body["instructions"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(CACHE_KEY_CHARS)
+        .collect();
+    let digest = Sha256::new()
+        .chain_update(body["model"].as_str().unwrap_or_default())
+        .chain_update([0])
+        .chain_update(start)
+        .finalize();
+    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    format!("hq-{hex}")
+}
 
 #[derive(Clone, Default)]
 pub struct ChatgptProvider {
@@ -56,6 +80,7 @@ impl ChatgptProvider {
         if let Some(effort) = &self.effort {
             body["reasoning"] = json!({ "effort": effort });
         }
+        body["prompt_cache_key"] = json!(cache_key(&body));
         if !grouped {
             return body;
         }
@@ -82,11 +107,15 @@ impl ChatgptProvider {
             let token = super::access_token(&self.plan, stale.as_deref())
                 .await
                 .map_err(llm_error)?;
-            let builder = crate::http::chat_client()
+            let mut builder = crate::http::chat_client()
                 .post(format!("{}/responses", self.plan.endpoints.api))
                 .bearer_auth(&token)
                 .header("Accept", "text/event-stream")
                 .json(body);
+            // Codex names its conversation this way too, and the plan's cache follows it.
+            if let Some(key) = body["prompt_cache_key"].as_str() {
+                builder = builder.header("session-id", key);
+            }
             let resp =
                 crate::stream::send(builder, Some(crate::http::STREAM_START_TIMEOUT)).await?;
             crate::ratelimit::observe(&self.plan.endpoints.api, resp.headers());
@@ -109,14 +138,35 @@ impl ChatgptProvider {
 
     /// One attempt at a reply.
     async fn open(&self, request: &ChatRequest) -> Result<ChunkStream> {
-        let resp = match self.post(&self.body(request, true)).await {
+        let mut body = self.body(request, true);
+        let mut answer = self.post(&body).await;
+        // A route that stops taking the cache name still answers without it.
+        if let Err(LlmError::Refused {
+            status: 400,
+            message,
+        }) = &answer
+            && message.contains("prompt_cache_key")
+        {
+            tracing::warn!("ChatGPT refused the cache key ({message}), sending without it");
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("prompt_cache_key");
+            }
+            answer = self.post(&body).await;
+        }
+        let resp = match answer {
             // Should the route stop taking groups, the plain tool list is the other form.
             Err(LlmError::Refused {
                 status: 400,
                 message,
             }) if !request.tools.is_empty() && message.contains("namespace") => {
                 tracing::warn!("ChatGPT refused grouped tools ({message}), sending them flat");
-                self.post(&self.body(request, false)).await?
+                let mut flat = self.body(request, false);
+                if body.get("prompt_cache_key").is_none()
+                    && let Some(fields) = flat.as_object_mut()
+                {
+                    fields.remove("prompt_cache_key");
+                }
+                self.post(&flat).await?
             }
             answer => answer?,
         };

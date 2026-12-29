@@ -306,3 +306,61 @@ class LargeDownloadTest {
         assertEquals(DlState.Done(0), d.state.value)
     }
 }
+
+class PatchDownloadTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val patch = ByteArray(1000) { (it % 7).toByte() }
+    private val sha = MessageDigest.getInstance("SHA-256").digest(patch).joinToString("") { "%02x".format(it) }
+    private val item = Item(
+        "a", "AgentHQ 1", "https://example.com/a.patch", patch.size.toLong(), sha, DataPurpose.AppUpdates, 9000, "a.apk.patch",
+        makes = Rebuilt("com.example.app", "a.apk", 5000, "f".repeat(64)),
+    )
+
+    private inner class Env(val works: Boolean) : DownloadEnv {
+        var finished = 0
+        override fun now() = 0L
+        override fun net() = NetKind.Free
+        override fun askAnyNetwork() = false
+        override fun freeBytes() = Long.MAX_VALUE
+        override fun sleep(ms: Long) {}
+        override fun undoMs() = 0L
+        override fun open(url: String, from: Long, ifRange: String?) = Opened(200, 0, null, ByteArrayInputStream(patch))
+        override fun count(purpose: DataPurpose, paid: Boolean, bytes: Long) {}
+        override fun rememberWifi(paid: Boolean) {}
+        override fun later(delayMs: Long, run: () -> Unit) {}
+        override fun spawn(run: () -> Unit) = run()
+        override fun finish(item: Item, patch: File): Boolean {
+            finished++
+            assertEquals(1000L, patch.length())
+            if (works) File(tmp.root, item.makes!!.dest).writeText("rebuilt")
+            return works
+        }
+    }
+
+    @Test fun aCheckedPatchIsTurnedIntoTheFileAndLeavesNothingElse() {
+        val env = Env(works = true)
+        val d = LargeDownload(item, tmp.root, env)
+        d.request()
+        assertEquals(DlState.Done(0), d.state.value)
+        assertEquals(1, env.finished)
+        assertEquals(listOf("a.apk"), tmp.root.list()!!.toList())
+    }
+
+    @Test fun aPatchThatDoesNotWorkIsAMismatch() {
+        val d = LargeDownload(item, tmp.root, Env(works = false))
+        d.request()
+        assertEquals(DlState.Mismatch, d.state.value)
+        assertEquals(emptyList<String>(), tmp.root.list()!!.toList())
+    }
+
+    @Test fun whatAPatchMakesSurvivesARestart() {
+        val env = Env(works = true)
+        val meta = File(tmp.root, "a.apk.patch.json")
+        val waiting = object : DownloadEnv by env {
+            override fun spawn(run: () -> Unit) {}
+        }
+        LargeDownload(item, tmp.root, waiting).request()
+        assertEquals(item, LargeDownload.readItem(meta))
+    }
+}

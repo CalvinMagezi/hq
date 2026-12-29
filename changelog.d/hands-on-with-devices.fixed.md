@@ -1,0 +1,1 @@
+**HQ finds the right tool for a screen, a phone or a board.** Asking it to tap something on a phone, look at your laptop screen or check a plugged-in board now leads to the tool that does it, and a command that hits a sign-in page, a live-terminal prompt, a missing board or a macOS permission says which way to go next.

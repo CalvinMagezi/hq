@@ -7,6 +7,7 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
 | What | Path |
 |------|------|
 | Agent session | `crates/hq-agent/src/session/mod.rs` |
+| Another route before a run gives up (owner's web chat: a reply that opens on "I couldn't" is asked once more, never past a refusal or a waiting card; `Holds` is what the gate held back) and waiting out a model call that fails mid-run | `crates/hq-agent/src/session/second_route.rs`, wired in `session/loop.rs` and `governance/governed_tool.rs` |
 | Context meter (append-only `[meter]` line after tool steps when the loop will call the model again; `agent.context_meter`, default on) | `crates/hq-agent/src/session/meter.rs`, `CONTEXT_METER_PREFIX` and `is_context_meter_message` in `crates/hq-core/src/types/mod.rs` |
 | `read_script` (a read-only Rhai script that chains reads in one model call; `agent.read_script`, default on, changeable from chat). Every `tool(..)` call in it goes through `run_registered_tool`, so the governed rules apply; callable tools are `hq_tools::read_runs::is_read_tool` that also say `is_read_only`. Measured by `hq_db::read_runs` (`hq usage turns`) | `crates/hq-agent/src/session/read_script.rs` |
 | Sub-agent dispatch | `crates/hq-agent/src/agents/service.rs`, `crates/hq-agent/src/agents/tool.rs` |
@@ -45,6 +46,10 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   prompt or the tool list (the cached prefix). Keep it that way; a hint that depended on what the
   person had used would break `docs/security/ADOPTION_DATA.md`. Shown and followed hints are
   counted in `hq_db::tool_routing`.
+- **Plan note**: `crates/hq-agent/src/plan_note.rs` adds a few lines to the same per-turn note when
+  the owner typed an ask with more than one step (decided from the message alone). A quick ask gets
+  nothing. It names only tools the session has, never asks for an approval and never goes in the
+  system prompt. Only the owner's own planning sessions get it, never a sub-agent or an HQ-started turn.
 - **Tool pictures.** A tool on `hq_tool_api::pictures::TOOLS` (today `look_at_image`, `office_check`, `host_file`, `canvas_look`, `office_part` and `computer_screen`) returns files
   under `_hq_pictures`; `HqToolAdapter` turns them into `ToolResultContent::image`, the session stashes
   them by call id (`session/tool_pictures.rs`) and `process_tool_results` puts them on the `Tool`
