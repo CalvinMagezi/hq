@@ -32,6 +32,7 @@ fn check(tool: &str, args: &Value) -> Check {
         Verdict::Hold(step) => Check::Ask(match step {
             Step::Money => "spends money",
             Step::Message => "reaches other people in your name",
+            Step::CalendarDelete => "deletes a calendar event",
             Step::KeysOut => "could send a key or a login off the computer",
             Step::DeleteOutside => "deletes something outside a project",
             Step::HqSecurity => "touches HQ's own files or what starts by itself",
@@ -123,6 +124,7 @@ mod tests {
             &["adb", "shell", "input", "tap", "1", "2"],
             &["cat", "~/.hq/config.yaml"],
             &["rm", "-rf", "/var/lib/thing"],
+            &["gws", "calendar", "events", "delete"],
         ] {
             let got = command("/home/alice/code/app", &argv(words));
             assert!(matches!(got, Check::Ask(_)), "{words:?}: {got:?}");

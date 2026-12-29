@@ -44,6 +44,7 @@ One yes for exactly that command or line, once:
 
 - paying;
 - writing to other people;
+- deleting a calendar event;
 - merging a pull request, or pushing to a `main` or `master` branch;
 - deleting outside a project;
 - sending a key or a login off the computer;
