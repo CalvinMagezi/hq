@@ -1,0 +1,1 @@
+**HQ's backup can go into your Kibiina circle.** Add `--circle` to `hq backup pull` on the computer that copies the backup from your phone, and your other devices hold a sealed copy too. HQ also knows how to help you publish a page it made from your own devices.
