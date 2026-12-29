@@ -774,6 +774,22 @@ impl GovernedTool {
         }
     }
 
+    /// A turn HQ started to carry the work on (a helper finished, a watch fired, a routine) asks
+    /// for no more than a typed one does: project work that can be put back, and a command that
+    /// runs where it can only look. Reads are marked by `mark_unasked_probe`.
+    fn runs_in_hqs_own_turn(&self, args: &mut Value) -> bool {
+        if !self.taint.is_unattended() {
+            return false;
+        }
+        if host_workspace_unasked(self.inner.name(), args, &self.taint) {
+            Self::mark_host_run(args);
+            Self::mark_pushed_scanned(self.inner.name(), args);
+            return true;
+        }
+        self.everyday_kind(args)
+            || (!host_probe_unasked(self.inner.name(), args, &self.taint) && self.runs_sealed(args))
+    }
+
     /// The push tripwire: from now on this chat's `git push` of an `hq/` branch asks.
     fn trip_push(&self, source: &str) {
         self.taint.set_cloud_use();
@@ -872,7 +888,7 @@ impl GovernedTool {
         }
         let Some(approval) = self.owner_approval.as_ref() else {
             // A turn HQ started itself acts under the chat's charter too (`charter_cover.rs`).
-            if self.unattended_charter_cover(args).await {
+            if self.unattended_charter_cover(args).await || self.runs_in_hqs_own_turn(args) {
                 return None;
             }
             let denial = self.unasked_denial(args).await;

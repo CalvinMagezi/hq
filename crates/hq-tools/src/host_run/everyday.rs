@@ -31,6 +31,8 @@
 
 use serde_json::{Value, json};
 
+mod split;
+
 use super::probe::{at_home, look_folder, sensitive_name, system_folder};
 use super::{folders, jobs, plain_look, private_save, walk_away, words};
 
@@ -315,6 +317,9 @@ fn folders_apart(args: &Value) -> Option<String> {
 /// service: that step has its login, and needs no card, as a call of its own. Said to the model
 /// instead of a card, so the owner is not asked about a pipe.
 pub fn as_its_own_call(args: &Value) -> Option<String> {
+    if let Some(how) = split::script_of_reads(args) {
+        return Some(how);
+    }
     if full_access(args) {
         return None;
     }
