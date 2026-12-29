@@ -18,6 +18,63 @@ const OTHERS: [&str; 8] = [
     "expect_no_problems",
 ];
 
+/// What a step takes beside its verb. Models often write it inside the thing instead, as in
+/// `{"fill": {"name": "Eggs", "text": "2"}}`.
+const BESIDE: [&str; 7] = [
+    "text", "option", "key", "checked", "value", "count", "disabled",
+];
+
+/// Every step with its verb, or what is wrong with the first that cannot be run. Both the check
+/// made before the owner is asked and the run read the steps here.
+pub(super) fn read(steps: Option<&Value>) -> Result<Vec<(&'static str, Value)>, String> {
+    let list = match steps {
+        None | Some(Value::Null) => &[][..],
+        Some(Value::Array(all)) => all,
+        Some(_) => return Err("steps is a list".into()),
+    };
+    if list.len() > MAX_STEPS {
+        return Err(format!("at most {MAX_STEPS} steps in one check"));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(n, step)| {
+            let mut step = step.clone();
+            lift(&mut step);
+            let verb = verb(&step).map_err(|why| format!("step {}: {why}", n + 1))?;
+            Ok((verb, step))
+        })
+        .collect()
+}
+
+/// Reads the other shapes models write. What was put inside the thing is moved beside the verb:
+/// left inside it would be ignored, and an `expect` with its `value` there would pass without
+/// looking at the value. `label` is a thing's name, and `value` is what a `fill` types.
+fn lift(step: &mut Value) {
+    let Some(object) = step.as_object_mut() else {
+        return;
+    };
+    let mut found = Vec::new();
+    for verb in ACTS.iter().chain(["expect", "expect_gone"].iter()) {
+        if let Some(thing) = object.get_mut(*verb).and_then(Value::as_object_mut) {
+            found.extend(BESIDE.iter().filter_map(|k| thing.remove_entry(*k)));
+            if !thing.contains_key("name")
+                && let Some(label) = thing.remove("label")
+            {
+                thing.insert("name".into(), label);
+            }
+        }
+    }
+    for (key, value) in found {
+        object.entry(key).or_insert(value);
+    }
+    if object.contains_key("fill")
+        && !object.contains_key("text")
+        && let Some(value) = object.remove("value")
+    {
+        object.insert("text".into(), value);
+    }
+}
+
 /// The verb of a step, or why the step cannot be run.
 pub(super) fn verb(step: &Value) -> Result<&'static str, String> {
     let Some(object) = step.as_object() else {
@@ -36,17 +93,30 @@ pub(super) fn verb(step: &Value) -> Result<&'static str, String> {
             OTHERS.join(", ")
         ));
     };
+    let text = Value::is_string as fn(&Value) -> bool;
     let needs = match verb {
-        "fill" => Some(("text", Value::is_string as fn(&Value) -> bool)),
-        "select" => Some(("option", Value::is_string as fn(&Value) -> bool)),
-        "press" => Some(("key", Value::is_string as fn(&Value) -> bool)),
-        "set" => Some(("checked", Value::is_boolean as fn(&Value) -> bool)),
+        "fill" => Some(("text", text, r#"{"fill": {"name": "Eggs"}, "text": "2"}"#)),
+        "select" => Some((
+            "option",
+            text,
+            r#"{"select": {"name": "Size"}, "option": "L"}"#,
+        )),
+        "press" => Some((
+            "key",
+            text,
+            r#"{"press": {"name": "Search"}, "key": "Enter"}"#,
+        )),
+        "set" => Some((
+            "checked",
+            Value::is_boolean as fn(&Value) -> bool,
+            r#"{"set": {"name": "Gift"}, "checked": true}"#,
+        )),
         _ => None,
     };
-    if let Some((key, ok)) = needs
+    if let Some((key, ok, like)) = needs
         && !object.get(key).is_some_and(ok)
     {
-        return Err(format!("{verb} needs `{key}`"));
+        return Err(format!("{verb} needs `{key}`, like {like}"));
     }
     let arg = &object[verb];
     let right = match verb {
