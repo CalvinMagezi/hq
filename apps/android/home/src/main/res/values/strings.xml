@@ -41,7 +41,7 @@
   <string name="setting_all">All settings</string>
   <string name="search_ask_hq">Ask HQ: %1$s</string>
   <string name="search_task_running">In progress</string>
-  <string name="search_approval_pending">Needs approval</string>
+  <string name="search_waiting_for_you">Waiting for you</string>
   <string name="page_indicator">Page %1$d of %2$d</string>
   <plurals name="approvals_needed">
     <item quantity="one">%d needs you</item>

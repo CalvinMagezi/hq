@@ -248,7 +248,7 @@ private fun DrawerSearchResults(
                 val status = when (row.destination) {
                     HqDestination.CHAT -> row.agentState?.label
                     HqDestination.TASKS -> R.string.search_task_running
-                    HqDestination.INBOX -> R.string.search_approval_pending
+                    HqDestination.INBOX -> R.string.search_waiting_for_you
                 }
                 SearchRow(row.title, row.taskTitle, status?.let { stringResource(it) }) { openRow(row) }
             }
