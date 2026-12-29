@@ -13,6 +13,7 @@
 
 mod hold;
 mod note;
+mod quality;
 mod triage;
 
 pub use hold::{Answer, HOLD_SOURCE, answer_hold};
@@ -28,12 +29,11 @@ use hq_core::redact::redact_secrets;
 use hq_core::types::{ChatMessage, SessionResult, ValueItem, ValueKind};
 use hq_db::skill_invocations::{InvocationTrigger, RecentSkill, Used};
 use hq_tools::skill_audit::{AuditEntry, Disposition, append_audit, audit_all, audit_history};
-use hq_tools::skill_edit::{SkillEdit, edited_text, is_managed, write_live};
+use hq_tools::skill_edit::{SkillEdit, edited_from, edited_text, is_managed, write_live};
 use hq_tools::skill_model::parse::SkillDefinition;
 use hq_tools::skill_model::parse::SkillProvenance;
 use hq_tools::skill_model::parse::list_skills;
 use hq_tools::skill_model::parse::parse_skill;
-use hq_tools::skill_model::validate::hint_problem;
 use hq_tools::skills::{
     added_text, blocks_adoption, holds_for_review, render_skill, security_flags, widening,
     write_proposal_text,
@@ -50,7 +50,9 @@ pub const LIGHT_MIN_TOOL_CALLS: u32 = 2;
 /// How far back a loaded skill still counts as "in play" for a review.
 pub const RECENT_SKILL_HOURS: u32 = 6;
 const MAX_RECENT_SKILLS: u32 = 5;
-const LIGHT_REVIEW_GAP: Duration = Duration::from_secs(5 * 60);
+/// A later review still reads the earlier messages, so a correction is not lost by waiting, and
+/// each review is a model call of its own.
+const LIGHT_REVIEW_GAP: Duration = Duration::from_secs(20 * 60);
 /// `value_items.source_task` for the FYI; the value bus keeps it web-only.
 pub const VALUE_SOURCE: &str = "skill_review";
 /// `skill_invocations.outcome_source` for scores taken from how the session ended. Weak
@@ -70,9 +72,10 @@ const MAX_CHANGES_PER_SKILL_PER_DAY: usize = 3;
 const MAX_NEW_SKILLS_PER_DAY: usize = 3;
 /// How much of what a change adds the owner sees when it waits for them.
 const EXCERPT_CHARS: usize = 400;
-const MAX_CREATE_HINTS: usize = 6;
 const TRANSCRIPT_LOOKBACK: usize = 40;
 const MAX_MESSAGE_CHARS: usize = 600;
+/// The owner's own words carry the corrections, so they are cut least.
+const MAX_OWNER_MESSAGE_CHARS: usize = 1_500;
 const MAX_LOADED_SKILL_CHARS: usize = 6_000;
 const MAX_SKILL_CHARS: usize = 8_000;
 const MAX_DESCRIPTION_CHARS: usize = 120;
@@ -86,37 +89,38 @@ const HELD_APPROVAL_ON: &str =
 const NOTE_OUTSIDE: &str =
     "note: the session read content from outside; the change was screened on its own text";
 
-const SYSTEM: &str = "You maintain an AI agent's skill library: markdown procedures the agent \
-loads before similar tasks. Skills improve through use, and you are how. Read the session and the \
-skills loaded recently, then record what the next run should do differently.\n\n\
-Be active. Most sessions that did real work should produce at least one small improvement; a \
-review that changes nothing after the owner corrected something is a missed lesson. Signals, \
-strongest first: the owner corrected the work or was unhappy with a delivered document, sheet or \
-other output (formatting, layout, tone, structure); a loaded skill was wrong, incomplete or missing \
-a step (patch it now); friction, retries or errors before something worked; a new technique that \
-worked reliably; a preference the owner stated.\n\n\
-Owner output preferences go in a `## Preferences` section of the skill for that domain (sheet \
-column widths belong in the sheets workflow skill). Add the section if it is missing.\n\n\
-Prefer, in order: patch a [managed] skill loaded recently; patch another [managed] skill that \
-covers the domain; create one new class-level skill (general and reusable, with no names, ids, \
-file names or dates from this session). Skills not marked [managed] are read-only: put lessons \
-about them in the managed skill for that domain, or create one. Never write a skill about a single \
-tool call or a one-off fact. Keep patches small: change the few lines that matter, never rewrite a \
-skill. A patch's `old` must be copied exactly from the skill body and appear there once; to append, \
-quote the last line of a section as `old` and repeat it at the start of `new`.\n\n\
+const SYSTEM: &str = "You maintain an AI agent's skill library: short markdown procedures the \
+agent loads before similar tasks. A small model follows them, so every rule must be plain and \
+usable on its own. Read the session and the skills loaded recently, then record only what a later \
+run should do differently.\n\n\
+Change something when the session taught something, strongest first: the owner corrected the work \
+or was unhappy with a delivered document, sheet or other output (formatting, layout, tone, \
+structure); a loaded skill was wrong or missing a step; something failed before it worked; the \
+owner stated a preference. An empty ops list is the right answer when the skills already cover it \
+or the lesson is ordinary good sense, such as checking results.\n\n\
+Write each rule as one action on one line, under 200 characters, in the imperative, naming the \
+exact tool or setting. No paragraphs, and no names, ids, file names or dates from this session.\n\n\
+Prefer, in order: add a line to a [managed] skill loaded recently; add one to another [managed] \
+skill that covers the domain; create one new class-level skill only when none covers it. Owner \
+output preferences go in section `Preferences` of the skill for that domain (sheet column widths \
+belong in the sheets skill). Use patch only to correct a line that is wrong: `old` is copied \
+exactly from the skill body and appears there once. Skills not marked [managed] are read-only: \
+put lessons about them in the managed skill for that domain. Never write a skill about a single \
+tool call or a one-off fact.\n\n\
 Recently loaded skills may belong to earlier messages; change one only when this session bears \
 on it.\n\n\
-A skill loaded via load_skill was picked by the model because no hint matched. If the owner's \
-wording should have found it, add hints: 2 to 6 lowercase phrases the owner actually used, never \
-single common words.\n\n\
+A skill loaded via load_skill was picked by the model because no hint matched. If the same kind \
+of request will come again, add 1 to 3 hints: phrases of 2 to 4 words that a differently worded \
+request would also contain, never a whole sentence, a name or one-off wording. A skill that \
+already lists 8 hints takes no more.\n\n\
 Reply with one JSON object and nothing else, at most 3 ops:\n\
 {\"ops\":[\
-{\"op\":\"patch\",\"name\":\"skill\",\"old\":\"exact body text\",\"new\":\"replacement\",\"reason\":\"one sentence for the owner\"},\
+{\"op\":\"add\",\"name\":\"skill\",\"section\":\"heading to add under\",\"line\":\"one rule\",\"reason\":\"one sentence for the owner\"},\
+{\"op\":\"patch\",\"name\":\"skill\",\"old\":\"exact body text\",\"new\":\"replacement\",\"reason\":\"...\"},\
 {\"op\":\"create\",\"name\":\"kebab-case-name\",\"description\":\"under 120 chars, when to use it\",\
-\"hints\":[\"phrase\"],\"content\":\"markdown body\",\"reason\":\"...\"},\
+\"hints\":[\"phrase\"],\"content\":\"title, then numbered steps of one line each\",\"reason\":\"...\"},\
 {\"op\":\"hints\",\"name\":\"skill\",\"add\":[\"phrase\"],\"reason\":\"...\"}],\
-\"verdicts\":{\"<each recently loaded skill>\":\"helped|hurt|unused\"}}\n\
-Use an empty ops list only when there is truly nothing to learn.";
+\"verdicts\":{\"<each recently loaded skill>\":\"helped|hurt|unused\"}}";
 
 #[derive(Debug, Default, Deserialize)]
 struct Reply {
@@ -133,6 +137,14 @@ struct Reply {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Op {
+    Add {
+        name: String,
+        #[serde(default)]
+        section: String,
+        line: String,
+        #[serde(default)]
+        reason: String,
+    },
     Patch {
         name: String,
         old: String,
@@ -186,6 +198,12 @@ pub struct Applied {
     pub sha: String,
     /// Where a solution note was written; `None` for a skill change.
     pub path: Option<String>,
+}
+
+/// A staged change nobody has answered yet.
+struct Pending {
+    text: String,
+    entry: AuditEntry,
 }
 
 /// What `commit` did with a change.
@@ -365,7 +383,21 @@ impl Review<'_> {
                 };
                 self.edit(&name, &edit, reason, Change::Patched)
             }
+            Op::Add {
+                name,
+                section,
+                line,
+                reason,
+            } => {
+                let line = redact_secrets(&line);
+                let edit = SkillEdit {
+                    add: Some((&section, &line)),
+                    ..Default::default()
+                };
+                self.edit(&name, &edit, reason, Change::Patched)
+            }
             Op::Hints { name, add, reason } => {
+                let add = quality::learnable_hints(&self.skills_dir(), &name, &add)?;
                 let edit = SkillEdit {
                     add_hints: &add,
                     ..Default::default()
@@ -397,15 +429,86 @@ impl Review<'_> {
         // line it is anchored on.
         let added = added_text(Some(&before), &edited.text);
         let flags = self.screen(name, &added, &reason)?;
-        let done = self.commit(
-            name,
-            &edited.text,
-            edited.version,
-            &reason,
-            flags,
-            Some(&before),
-        )?;
+        let pending = self.pending(name);
+        // Both wait: put the new change on top of the one already waiting, so staging it does
+        // not replace that one and lose what it learned.
+        let waits = !self
+            .hold_reasons(Some(&before), &edited.text, &flags)
+            .is_empty()
+            || !hq_tools::skill_model::fixtures::candidate_failures(
+                &skills_dir,
+                name,
+                &edited.text,
+            )
+            .is_empty();
+        let stacked = pending
+            .as_ref()
+            .filter(|_| waits)
+            .and_then(|p| edited_from(&skills_dir, name, &p.text, edit).ok());
+        let (text, version) = stacked
+            .map(|s| (s.text, s.version))
+            .unwrap_or((edited.text, edited.version));
+        let done = self.commit(name, &text, version, &reason, flags, Some(&before))?;
+        if let Some(pending) = pending.filter(|_| !done.held) {
+            self.rebase(name, edit, &pending);
+        }
         Ok(applied(name, change, reason, done))
+    }
+
+    /// The change to `name` this review staged earlier and nobody has answered, if the live
+    /// skill has not moved past it.
+    fn pending(&self, name: &str) -> Option<Pending> {
+        let skills_dir = self.skills_dir();
+        let root = skills_dir.join("_proposed");
+        let text = std::fs::read_to_string(root.join(name).join("SKILL.md")).ok()?;
+        let sha = text_sha(&text);
+        let entry = audit_history(&skills_dir, name)
+            .into_iter()
+            .rev()
+            .find(|e| e.sha256 == sha && e.run_id.is_some())?;
+        let newer = parse_skill(&root, name)?.provenance.version
+            > parse_skill(&skills_dir, name)?.provenance.version;
+        (entry.disposition == Disposition::Held && newer).then_some(Pending { text, entry })
+    }
+
+    /// A change just went live under a waiting one. Carry it into the waiting text too, or
+    /// approving that would take it back out, and ask again with the text as it now is.
+    fn rebase(&self, name: &str, edit: &SkillEdit, pending: &Pending) {
+        let skills_dir = self.skills_dir();
+        let done = edited_from(&skills_dir, name, &pending.text, edit).and_then(|next| {
+            write_proposal_text(&skills_dir, name, &next.text)?;
+            let entry = &pending.entry;
+            self.audit(
+                name,
+                next.version,
+                &next.text,
+                Disposition::Held,
+                &entry.reason,
+                &entry.flags,
+            )?;
+            let live = std::fs::read_to_string(skills_dir.join(name).join("SKILL.md"))?;
+            Ok(Committed {
+                held: true,
+                why_held: entry
+                    .flags
+                    .iter()
+                    .filter_map(|f| f.strip_prefix("held: ").map(str::to_string))
+                    .collect(),
+                flags: entry.flags.clone(),
+                excerpt: clip(
+                    &redact_secrets(&added_text(Some(&live), &next.text)),
+                    EXCERPT_CHARS,
+                ),
+                sha: text_sha(&next.text),
+            })
+        });
+        match done {
+            Ok(done) => {
+                let again = applied(name, Change::Patched, pending.entry.reason.clone(), done);
+                hold::ask(self.vault_path, &[&again]);
+            }
+            Err(e) => tracing::warn!(%e, skill = %name, "a waiting change could not be rebased"),
+        }
     }
 
     fn create(
@@ -426,6 +529,9 @@ impl Review<'_> {
         }
         if parse_skill(&self.skills_dir(), name).is_some() {
             bail!("skill {name:?} already exists; refusing to overwrite on create");
+        }
+        if let Some(other) = quality::near_duplicate(&self.skills_dir(), name, description) {
+            bail!("skill {name:?} repeats {other:?}; add to that one instead");
         }
         if created_today(&self.skills_dir()) >= MAX_NEW_SKILLS_PER_DAY {
             bail!("already made {MAX_NEW_SKILLS_PER_DAY} new skills today; {name:?} skipped");
@@ -553,12 +659,7 @@ fn new_skill(
     content: &str,
     session_id: &str,
 ) -> SkillDefinition {
-    let mut kept: Vec<String> = Vec::new();
-    for hint in hints.iter().map(|h| h.trim().to_lowercase()) {
-        if hint_problem(&hint).is_none() && !kept.contains(&hint) && kept.len() < MAX_CREATE_HINTS {
-            kept.push(hint);
-        }
-    }
+    let kept = quality::reusable(hints, quality::MAX_SKILL_HINTS);
     SkillDefinition {
         name: name.to_string(),
         description: redact_secrets(description.trim()),
@@ -651,7 +752,7 @@ fn build_prompt(
     db: Option<&hq_db::Database>,
     roomy_answer: bool,
 ) -> String {
-    let catalog = catalog(skills_dir, db);
+    let catalog = catalog(skills_dir, db, loaded);
     let bodies = loaded_bodies(skills_dir, loaded);
     format!(
         "## Skill library (weakest first)\n{}\n## Skills loaded recently\n{}\n## Session (most recent last)\n{}",
@@ -669,14 +770,17 @@ fn build_prompt(
     )
 }
 
-fn catalog(skills_dir: &Path, db: Option<&hq_db::Database>) -> String {
+/// One line a skill. Hints are listed only for the skills in play: they are the bulk of a
+/// large library, and the review adds hints only to a skill it can see was loaded.
+fn catalog(skills_dir: &Path, db: Option<&hq_db::Database>, loaded: &[RecentSkill]) -> String {
     let mut rows: Vec<(bool, String)> = list_skills(skills_dir)
         .iter()
         .map(|m| {
             let (count, mean) = db.map_or((0, None), |db| usage(db, &m.name));
             let managed = is_managed(skills_dir, &m.name);
             let tag = if managed { " [managed]" } else { "" };
-            let hints = if managed && !m.hints.is_empty() {
+            let in_play = loaded.iter().any(|l| l.skill_name == m.name);
+            let hints = if managed && in_play && !m.hints.is_empty() {
                 format!(" hints: {}", m.hints.join(", "))
             } else {
                 String::new()
@@ -733,23 +837,24 @@ fn loaded_bodies(skills_dir: &Path, loaded: &[RecentSkill]) -> String {
 
 /// Redacted before truncation, so a cut can only land inside a placeholder.
 fn transcript(messages: &[ChatMessage], roomy_answer: bool) -> String {
-    let start = messages.len().saturating_sub(TRANSCRIPT_LOOKBACK);
-    let answer = roomy_answer
-        .then(|| {
-            messages
-                .iter()
-                .rposition(|m| m.role == hq_core::types::MessageRole::Assistant)
-        })
-        .flatten();
-    messages
+    use hq_core::types::MessageRole;
+    // The system prompt is HQ's own text: nothing to learn from, and paid for every time.
+    let said: Vec<&ChatMessage> = messages
         .iter()
+        .filter(|m| m.role != MessageRole::System)
+        .collect();
+    let start = said.len().saturating_sub(TRANSCRIPT_LOOKBACK);
+    let answer = roomy_answer
+        .then(|| said.iter().rposition(|m| m.role == MessageRole::Assistant))
+        .flatten();
+    said.iter()
         .enumerate()
         .skip(start)
         .map(|(i, m)| {
-            let max = if answer == Some(i) {
-                note::FINAL_ANSWER_CHARS
-            } else {
-                MAX_MESSAGE_CHARS
+            let max = match m.role {
+                _ if answer == Some(i) => note::FINAL_ANSWER_CHARS,
+                MessageRole::User => MAX_OWNER_MESSAGE_CHARS,
+                _ => MAX_MESSAGE_CHARS,
             };
             let role = format!("{:?}", m.role).to_lowercase();
             let calls: Vec<&str> = m.tool_calls.iter().map(|t| t.name.as_str()).collect();
