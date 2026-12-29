@@ -76,6 +76,21 @@ async fn a_reply_that_gives_up_is_asked_for_another_route_once() {
 }
 
 #[tokio::test]
+async fn a_reply_that_only_says_what_it_will_do_is_carried_through() {
+    let steps = vec![
+        says("Let me check the session on air."),
+        looks(),
+        says("It is running."),
+    ];
+    let (result, requests) = run(steps, Some(vec!["air"])).await;
+
+    let text = result.unwrap().text().to_string();
+    assert!(text.ends_with("It is running."), "{text}");
+    assert_eq!(requests.len(), 3);
+    assert!(last_note(&requests[1]).contains("a step you have not taken"));
+}
+
+#[tokio::test]
 async fn a_session_that_is_not_the_owners_chat_ends_as_before() {
     let steps = vec![looks(), says("I couldn't find that session.")];
     let (result, requests) = run(steps, None).await;

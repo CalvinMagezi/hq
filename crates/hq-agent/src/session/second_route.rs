@@ -6,6 +6,9 @@
 //! could not be done, the model is asked once to take a route it has not tried, or to say what it
 //! tried.
 //!
+//! The other early ending it reads for is a reply that closes on a step it has not taken, "Let me
+//! check that now.": nothing happens after a reply, so the owner would have to say "go ahead".
+//!
 //! A refusal is not a dead end to get round. The run is left to end as it was when a call in it
 //! did not get past the gate (a rule refused it, or it waits on or was declined by the owner), or
 //! when the owner was already asked something.
@@ -36,6 +39,43 @@ const OPENING_CHARS: usize = 500;
 
 /// Tools that put something to the owner. After one, what is left is the owner's to decide.
 const ASKS_THE_OWNER: [&str; 3] = ["ask_owner", "owner_ask", "sign_in_wait"];
+
+/// Tools that leave something running or timed, so a reply that says what comes later can be true.
+const CARRIES_ON: [&str; 10] = [
+    "harness_session_spawn",
+    "harness_session_send",
+    "harness_session_watch",
+    "spawn_subagents",
+    "split_work",
+    "job_card",
+    "pr_watch",
+    "routine",
+    "watcher",
+    "remind_create",
+];
+
+/// Ways a reply announces its next step.
+const ANNOUNCES: [&str; 5] = [
+    "let me ",
+    "i'll ",
+    "i will ",
+    "i'm going to ",
+    "i am going to ",
+];
+
+/// What the announced step has to start with to be work, not talk ("I'll keep it short").
+const STEPS: [&str; 30] = [
+    "add", "build", "check", "compare", "compile", "create", "dig", "draft", "draw", "export",
+    "fetch", "find", "fix", "gather", "look", "make", "open", "pull", "read", "research", "review",
+    "run", "save", "search", "start", "test", "try", "update", "verify", "write",
+];
+
+/// Words that put the step off until something else happens, which is the owner's to decide or a
+/// later time's to bring.
+const PUT_OFF: [&str; 14] = [
+    "after", "approve", "if", "later", "once", "then", "tomorrow", "tonight", "unless", "until",
+    "when", "whenever", "yes", "soon",
+];
 
 tokio::task_local! {
     static HOLDS: Arc<Holds>;
@@ -94,6 +134,7 @@ pub(super) struct Attempt {
     asked_again: bool,
     called: bool,
     owner_asked: bool,
+    carries_on: bool,
     computers_used: BTreeSet<String>,
     /// New tries of the model call since the last one that worked.
     pub(super) waited: usize,
@@ -106,6 +147,7 @@ impl Attempt {
         self.answer = None;
         for call in calls {
             self.owner_asked |= ASKS_THE_OWNER.contains(&call.name.as_str());
+            self.carries_on |= carries_on(call);
             if let Some(host) = call.arguments.get("host").and_then(Value::as_str) {
                 self.computers_used.insert(host.to_string());
             }
@@ -115,16 +157,19 @@ impl Attempt {
     /// What to tell the model when `reply` should not be the end of the run yet. `computers` are
     /// the ones that were up.
     pub(super) fn ask_again(&mut self, reply: &str, computers: &[String]) -> Option<String> {
-        if self.asked_again
-            || !self.called
-            || self.owner_asked
-            || self.holds.any()
-            || !gives_up(reply)
-        {
+        if self.asked_again || self.owner_asked || self.holds.any() {
+            return None;
+        }
+        let gave_up = self.called && gives_up(reply);
+        let stopped_short = !gave_up && !self.carries_on && stops_short(reply);
+        if !gave_up && !stopped_short {
             return None;
         }
         self.asked_again = true;
         self.answer = Some(reply.to_string());
+        if stopped_short {
+            return Some(STOPPED_SHORT.to_string());
+        }
         let mut note = String::from(
             "[HQ] Before that answer is final: it says something could not be done. If a route is \
              still untried, take it now without asking: another computer, the owner's own sign-ins \
@@ -157,6 +202,65 @@ impl Attempt {
             other => other,
         }
     }
+}
+
+const STOPPED_SHORT: &str = "[HQ] Your reply ends on a step you have not taken, and nothing happens \
+    after a reply. Take it now, then answer with the result. If it is already done or waits on the \
+    owner, say which in a sentence. Do not mention this note.";
+
+/// A call that leaves work running or timed. `run_steps` carries its calls in its arguments.
+fn carries_on(call: &ToolCall) -> bool {
+    if CARRIES_ON.contains(&call.name.as_str()) {
+        return true;
+    }
+    call.name == "run_steps" && {
+        let steps = call.arguments.to_string();
+        CARRIES_ON.iter().any(|tool| steps.contains(tool))
+    }
+}
+
+/// Whether the reply's last sentence announces work: "Now I'll build the page." Buttons under the
+/// reply are not part of it.
+fn stops_short(reply: &str) -> bool {
+    let Some(line) = reply
+        .lines()
+        .rev()
+        .map(|line| {
+            line.replace(['*', '_', '`'], "")
+                .replace('’', "'")
+                .trim()
+                .to_lowercase()
+        })
+        .find(|line| !line.is_empty() && !line.starts_with("quick replies:"))
+    else {
+        return false;
+    };
+    if line.ends_with('?') {
+        return false;
+    }
+    let sentence = line
+        .trim_end_matches(['.', '!', ':', '…'])
+        .split(". ")
+        .flat_map(|s| s.split("! "))
+        .last()
+        .unwrap_or_default();
+    let mut rest = sentence;
+    for lead in ["okay, ", "ok, ", "first, ", "next, ", "now, ", "now "] {
+        rest = rest.strip_prefix(lead).unwrap_or(rest);
+    }
+    let Some(step) = ANNOUNCES.iter().find_map(|a| rest.strip_prefix(a)) else {
+        return false;
+    };
+    let mut words = step
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| {
+            !w.is_empty()
+                && !matches!(
+                    *w,
+                    "now" | "quickly" | "also" | "first" | "go" | "ahead" | "and"
+                )
+        });
+    words.next().is_some_and(|verb| STEPS.contains(&verb)) && !words.any(|w| PUT_OFF.contains(&w))
 }
 
 /// Whether the reply opens by saying that HQ could not do something.
