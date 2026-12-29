@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use hq_talk::cards::Card;
 use hq_talk::front::Summary;
+use hq_talk::plan::Plan;
 use hq_talk::session::{Came, Desk, Job, Line, News, Stopped};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -233,6 +234,23 @@ impl Desk for HubDesk {
     async fn decline(&self, card: &str) -> Result<()> {
         let body = json!({ "card": card });
         self.post("decline", &body, ANSWER_WITHIN).await.map(|_| ())
+    }
+
+    async fn note(&self, plan: &Plan) -> Result<()> {
+        self.post("plan", &json!({ "plan": plan }), ANSWER_WITHIN)
+            .await
+            .map(|_| ())
+    }
+
+    async fn earlier(&self, words: &str) -> Result<Option<Plan>> {
+        #[derive(Deserialize)]
+        struct Found {
+            plan: Option<Plan>,
+        }
+        let found: Found = self
+            .ask("earlier", json!({ "words": words }), ANSWER_WITHIN)
+            .await?;
+        Ok(found.plan)
     }
 
     async fn close(&self, summary: Summary) -> Result<()> {

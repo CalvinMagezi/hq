@@ -33,11 +33,13 @@
       <header class="talk-top">
         <span class="talk-orb" aria-hidden="true"><i></i></span>
         <b id="state" role="status"></b>
+        <button type="button" id="planning" class="a-chip" aria-pressed="false" data-t="talk_plan"></button>
         <button type="button" id="off-record" class="a-chip" aria-pressed="false" data-t="talk_off_record"></button>
       </header>
       <p id="off-note" class="talk-off" data-t="talk_off_record_on" hidden></p>
       <div id="jobs" class="talk-jobs"></div>
       <div id="cards" class="talk-cards" role="group" data-t-label="talk_waiting"></div>
+      <div id="plan" class="talk-plan" role="group" tabindex="0" data-t-label="talk_plan_show"></div>
       <div id="words" class="talk-words" tabindex="0"></div>
       <p id="slip" class="talk-slip" role="status"></p>
       <form id="type" class="talk-type">

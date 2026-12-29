@@ -39,6 +39,15 @@ export interface Card {
   new: boolean
 }
 
+/** The notes of a plan being thought through. */
+export interface Plan {
+  about: string
+  goal: string
+  decided: string[]
+  steps: string[]
+  open: string[]
+}
+
 export type Shown =
   | { show: 'ready'; microphone: string; speaker: string; earbuds: boolean }
   | { show: 'state'; state: 'listening' | 'thinking' | 'speaking' }
@@ -53,6 +62,7 @@ export type Shown =
   | { show: 'waiting'; cards: Card[]; named: string[] }
   | { show: 'muted'; on: boolean }
   | { show: 'off_record'; on: boolean }
+  | { show: 'plan'; on: boolean; plan: Plan }
   | { show: 'waited'; waits: Record<string, number> }
   | { show: 'note'; note: Slip }
   | { show: 'closing' }
@@ -67,6 +77,7 @@ export type Act =
   | { act: 'off_record'; on: boolean }
   | { act: 'pick'; card: string; option: string }
   | { act: 'decline'; card: string }
+  | { act: 'plan'; on: boolean }
   | { act: 'end' }
 
 /** What the page asks of the app. */

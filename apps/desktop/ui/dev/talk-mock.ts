@@ -70,6 +70,28 @@ const scenes: Record<string, [Status, Shown[]]> = {
       { show: 'saying', text: 'I have a question for you. Which day suits the plumber? Thursday morning or Friday at two?' },
     ],
   ],
+  plan: [
+    ready,
+    [
+      { show: 'ready', microphone: 'm', speaker: 's', earbuds: true },
+      { show: 'line', n: 1, who: 'owner', text: "Let's plan the reading corner. Children have nowhere quiet to read after school." },
+      { show: 'line', n: 2, who: 'hq', text: 'Then quiet matters more than size. I would take the back wall, away from the door. How much may it cost?' },
+      { show: 'line', n: 3, who: 'owner', text: 'Three hundred thousand. First we measure the room, then we buy the wood.' },
+      {
+        show: 'plan',
+        on: true,
+        plan: {
+          about: 'Reading corner',
+          goal: 'Children have nowhere quiet to read after school.',
+          decided: ['Two shelves and a carpet, by the back wall.', 'It costs at most three hundred thousand shillings.'],
+          steps: ['Measure the room.', 'Buy the wood.'],
+          open: ['Who paints it?'],
+        },
+      },
+      { show: 'state', state: 'speaking' },
+      { show: 'saying', text: 'Good, that keeps you from buying twice. Who paints it?' },
+    ],
+  ],
   listening: [
     ready,
     [

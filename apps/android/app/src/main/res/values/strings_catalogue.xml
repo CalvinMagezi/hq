@@ -7894,6 +7894,15 @@
     <string name="talk_end">End</string>
     <string name="talk_off_record">Off the record</string>
     <string name="talk_off_record_on">Off the record: nothing is saved</string>
+    <string name="talk_plan">Plan together</string>
+    <string name="talk_plan_on">Planning together</string>
+    <string name="talk_plan_empty">HQ keeps the plan here while you talk. It ends up as a note in your vault.</string>
+    <string name="talk_plan_decided">Decided</string>
+    <string name="talk_plan_steps">Steps</string>
+    <string name="talk_plan_open">Still open</string>
+    <string name="talk_plan_count">Decided %1$s, steps %2$s, open %3$s</string>
+    <string name="talk_plan_show">Show the plan</string>
+    <string name="talk_plan_hide">Back to the words</string>
     <string name="talk_type">Type instead</string>
     <string name="talk_send">Send</string>
     <string name="talk_you">You</string>

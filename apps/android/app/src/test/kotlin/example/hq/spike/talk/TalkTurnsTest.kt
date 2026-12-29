@@ -62,6 +62,15 @@ class TalkTurnsTest {
         assertEquals("the first half is kept", listOf("pump and goodbye"), quiet(900).heard())
     }
 
+    @Test fun somebodyWhoThinksAloudGetsLongerAfterEverySentence() {
+        turns.patient = true
+        say("which", "pump", "is", "cheaper?")
+        assertTrue("it may not be all", quiet(850).heard().isEmpty())
+        say("goodbye")
+        assertTrue(quiet(1_400).heard().isEmpty())
+        assertEquals(listOf("which pump is cheaper? goodbye"), quiet(400).heard())
+    }
+
     @Test fun goingOnBeforeAnAnswerIsHeardJoinsTheWords() {
         say("pump")
         assertEquals(listOf("pump"), quiet(900).heard())
