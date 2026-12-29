@@ -10,7 +10,8 @@ use crate::machines::THIS_DEVICE_ID;
 pub(super) const HERE: &str = THIS_DEVICE_ID;
 
 /// What the model hears when a test has nowhere to run on a phone hub.
-pub(super) const HINT: &str = "Or run it on this phone, with no computer: pass `host: this-device` (HQ's own engine only; add `scripts: true` for a page built by its scripts).";
+pub(super) const HINT: &str =
+    "Or run it on this phone, with no computer: pass `host: this-device` (HQ's own engine only).";
 
 /// Whether this HQ can run lanes itself.
 pub(super) fn offered() -> bool {
