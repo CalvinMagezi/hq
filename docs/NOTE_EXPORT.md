@@ -124,6 +124,9 @@ logo_light: Assets/logo.png        # for white pages: PNG, JPEG, WebP or SVG
 logo_dark: Assets/logo-white.png   # for dark slides, optional
 title_rule: "#D9A441"              # a short line under titles, optional
 title_align: center                # left when left out
+contact:                           # optional: up to six short lines
+  - 1 Example Road, Kampala
+  - hello@example.com
 ```
 
 - White text is never put on a colour too pale to carry it: the first secondary colour that is dark
@@ -134,6 +137,42 @@ title_align: center                # left when left out
   `Branding/Fonts/`. Word, PowerPoint and Google files name the font and use the reader's own copy.
 - A kit with no readable logo, or a font this device does not have, is named in the export's warnings.
 - An Excel file takes the brand's colours only.
+- `contact` is printed at the head of a letter, at the foot of a one-pager and at the bottom of a cover.
+
+### Templates
+
+`office_create` takes a `template`: `proposal`, `one-pager`, `letter` or `deck`, besides the sheets
+(`invoice`, `stock` and so on). With `content`, HQ keeps the text as written and adds the template's
+standard parts (a proposal's signature table) where they belong. Without it, the note is an outline
+to fill. A letter has the letterhead on its first page and no title or page number there, and the
+check refuses a one-pager that runs to a second page.
+
+A company's own version is a note, `Branding/Templates/<name>.md` in its project folder, and it is used
+instead of the built-in one of that name whenever the company's brand is on the document. A note with
+another name is a template of its own. Write it as the document should look:
+
+```markdown
+---
+suite_kind: doc
+suite_cover: "{month}"
+---
+
+## Price
+
+<!-- also: Fees, Budget -->
+<!-- write: A table with a Total row, tax not included. -->
+
+## Payment terms
+
+Half on signing, half on delivery.
+```
+
+- Text under a heading is standard text: it goes into every document, unless the content has that
+  part already. A comment `write:` says what belongs there, `optional:` marks a part to leave out when there
+  is nothing real for it, and `also:` lists other headings that mean the same part.
+- `{date}`, `{month}` and `{year}` become today's.
+- A `.docx` or `.pptx` with the template's name beside the notes is not merged. The result names it,
+  so that HQ can change a copy of that file instead when the exact layout matters.
 
 ## Older PDF engines
 

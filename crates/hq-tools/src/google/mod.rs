@@ -182,6 +182,11 @@ pub fn deletes_for_good(args: &Value) -> bool {
     Call::parse(args).is_ok_and(|c| care::deletes_for_good(&c))
 }
 
+/// Whether a call deletes from a calendar, which waits even with Skip permissions on.
+pub fn deletes_from_calendar(args: &Value) -> bool {
+    Call::parse(args).is_ok_and(|c| care::deletes_from_calendar(&c))
+}
+
 /// The headline of that card.
 pub fn title(args: &Value) -> &'static str {
     care::in_words(&arg_str(args, "method"))

@@ -166,6 +166,7 @@ const ALLOWED: &[&str] = &[
     "agent.send_keys",
     "agent.resize",
     "agent.wait",
+    "agent.keep",
     "agent.kill",
     "agent.remove",
     "agent.awaiting",

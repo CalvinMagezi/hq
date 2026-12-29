@@ -54,3 +54,70 @@ fn a_brand_that_cannot_be_read_stops_the_export_instead_of_making_a_plain_file()
         "{error}"
     );
 }
+
+/// Every header, footer and body part of a Word file, by name.
+fn word_parts(docx: Vec<u8>) -> Vec<(String, String)> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(docx)).unwrap();
+    (0..zip.len())
+        .filter_map(|i| {
+            let mut f = zip.by_index(i).unwrap();
+            let name = f.name().unwrap().to_string();
+            let wanted = ["word/header", "word/footer", "word/document"];
+            wanted.iter().any(|w| name.starts_with(w)).then(|| {
+                let mut s = String::new();
+                f.read_to_string(&mut s).unwrap();
+                (name, s)
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn a_letter_has_its_letterhead_on_the_first_page_and_no_title_or_number_there() {
+    let vault = vault();
+    let kit = vault
+        .path()
+        .join("Notebooks/Projects/Northwind/Branding/brand.yaml");
+    let yaml = std::fs::read_to_string(&kit).unwrap();
+    std::fs::write(&kit, yaml + "contact:\n  - 1 Example Road\n").unwrap();
+    let raw = NOTE.replace(
+        "Words.",
+        "The Head\nExample School\n\nYours faithfully,\n\nA. Sample",
+    );
+    let look = hq_export::PageLook {
+        layout: hq_export::Layout::Letter,
+        ..Default::default()
+    };
+    for (raw, branded) in [
+        (raw.clone(), true),
+        (raw.replace("suite_brand", "x"), false),
+    ] {
+        let made = hq_export::export_note_text_with(
+            vault.path(),
+            &vault.path().join("Notebooks/Plan.md"),
+            &raw,
+            Format::Docx,
+            None,
+            &[],
+            &look,
+        )
+        .unwrap();
+        let parts = word_parts(made.output.bytes);
+        let body = &parts.iter().find(|p| p.0 == "word/document.xml").unwrap().1;
+        assert!(body.contains("<w:titlePg"), "{body}");
+        assert!(!body.contains(">Plan<"), "no title: {body}");
+        assert!(body.contains("<w:br"), "line breaks are kept: {body}");
+        let heads = parts.iter().filter(|p| p.0.starts_with("word/header"));
+        assert_eq!(
+            heads.filter(|p| p.1.contains("1 Example Road")).count(),
+            usize::from(branded)
+        );
+        let feet: Vec<_> = parts
+            .iter()
+            .filter(|p| p.0.starts_with("word/footer"))
+            .collect();
+        let numbered = feet.iter().filter(|p| p.1.contains("PAGE")).count();
+        assert_eq!((feet.len(), numbered), (2, 1), "{feet:?}");
+    }
+}

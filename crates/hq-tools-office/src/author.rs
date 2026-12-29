@@ -279,12 +279,10 @@ impl HqTool for OfficeCreateTool {
          cell starting with `=` is a formula, a blank cell stays blank) or `content` (Markdown, \
          for a document; for slides one `## heading` per slide). The note is the truth; call \
          `office_export` next to make the .xlsx, .docx or .pptx file the owner opens. Never \
-         write a deliverable anywhere else. To start from a ready-made note instead, give \
-         `template` (invoice, stock, savings-group, school-fees, sales-dashboard or board-deck) \
-         and a `title`. Give `brand` for a company that has a brand kit in the vault, or `accent` `accent` only when the owner \
-         names a colour. The templates hold sample rows \
-         and UGX prices for you or the owner to replace. For a dashboard, start from `sales-dashboard`: its tiles and charts follow the table and \
-         export to PDF and PNG. Do not hand-write an HTML page and save it with \
+         write a deliverable anywhere else. For a proposal, one-pager, letter or deck, give `template` \
+         and `title`, with the finished text as `content` or without it for an outline to fill; the \
+         other templates are sheets with sample rows to replace (`sales-dashboard` has tiles and \
+         charts, for PDF and PNG). Give `brand` for a company with a brand kit in the vault. Do not hand-write an HTML page and save it with \
          `vault_write_note`; only if the owner asks for a custom HTML page, make it one \
          self-contained document with inline style and markup (the viewer allows no outside \
          network, so no CDN scripts, fonts or images) as the only fenced html block in the \
@@ -297,7 +295,7 @@ impl HqTool for OfficeCreateTool {
             "required": ["title"],
             "properties": {
                 "kind": { "type": "string", "enum": ["sheet", "doc", "slides"], "description": "Needed unless `template` is given." },
-                "template": { "type": "string", "enum": hq_suite_adapter::templates::NAMES },
+                "template": { "type": "string", "enum": hq_suite_adapter::templates::names(&self.vault), "description": "The layout and sections to use. A company's own version is used when it has one." },
                 "title": { "type": "string" },
                 "folder": { "type": "string", "description": "Vault-relative folder, default Notebooks/Office." },
                 "content": { "type": "string", "description": "Markdown body for doc or slides." },
@@ -349,6 +347,12 @@ impl HqTool for OfficeCreateTool {
         // A brand or colour the call chose needs no reminder of which kits there are.
         let unbranded = brand_arg(&args).is_none() && args.get("accent").is_none();
         if let Some(name) = args.get("template").and_then(Value::as_str) {
+            if let Some(made) = self
+                .written(name, &title, folder.clone(), &args, &style, &brand)
+                .await?
+            {
+                return Ok(made);
+            }
             let vault = self.vault.clone();
             let name = name.to_string();
             let rel = crate::file_work(move || {
@@ -424,6 +428,7 @@ impl OfficeCreateTool {
                 .get("header")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            layout: None,
             cover: match args.get("cover") {
                 Some(Value::String(s)) => Some(s.clone()),
                 Some(Value::Bool(true)) => Some(String::new()),
@@ -447,6 +452,117 @@ impl OfficeCreateTool {
             hq_suite_adapter::author::check_style(&vault, &style).map(|_| (Some(style), guessed))
         })
         .await?
+    }
+
+    /// A proposal, one-pager, letter or deck, or a template a company keeps: the call's `content`
+    /// with the template's standard text put in, or an outline to fill. `None` for a sheet.
+    async fn written(
+        &self,
+        name: &str,
+        title: &str,
+        folder: Option<String>,
+        args: &Value,
+        style: &Option<NoteStyle>,
+        brand: &Option<(String, BrandCue)>,
+    ) -> Result<Option<Value>> {
+        use hq_suite_adapter::author::create_note;
+        use hq_suite_adapter::{templates::written, tidy};
+        let (vault, name_owned) = (self.vault.clone(), name.to_string());
+        let slug = style.as_ref().and_then(|s| s.brand.clone());
+        let Some(template) =
+            crate::file_work(move || written::load(&vault, &name_owned, slug.as_deref())).await??
+        else {
+            return Ok(None);
+        };
+        let kind = template.kind;
+        let mut tidied = Vec::new();
+        let filled = match args.get("content").and_then(Value::as_str) {
+            Some(c) if !c.trim().is_empty() => {
+                let (text, said) = tidy::markdown(kind, title, c);
+                tidied = said;
+                (template.fill(&text), true)
+            }
+            _ => (template.outline(), false),
+        };
+        let (filled, given) = filled;
+        let mut look = template.style.clone();
+        if let Some(asked) = style {
+            look.accent = asked.accent.clone();
+            look.brand = asked.brand.clone();
+            look.toc |= asked.toc;
+            look.header = asked.header.clone().or(look.header);
+            look.cover = asked.cover.clone().or(look.cover);
+        }
+        if args.get("cover") == Some(&Value::Bool(false)) {
+            look.cover = None;
+        }
+        let (vault, title, text) = (
+            self.vault.clone(),
+            title.to_string(),
+            filled.markdown.clone(),
+        );
+        let rel = crate::file_work(move || {
+            create_note(&vault, kind, &title, folder.as_deref(), Some(&text), &[])
+        })
+        .await??;
+        self.apply_style(&rel, Some(look)).await?;
+        if let Some(seam) = &self.seam {
+            seam.created(&rel, args);
+        }
+        let unbranded = brand_arg(args).is_none() && args.get("accent").is_none();
+        let next = if given {
+            "Call office_export: it checks the note as it makes the file. Fix anything it lists and export again."
+        } else {
+            "Write each part in `to_write` over its `_drafting_` line with office_edit, using only facts you have; remove a part you have nothing for. Then call office_export."
+        };
+        let mut made = self.made(&rel, brand.clone(), unbranded, next);
+        // A company's own guidance is a note in the vault, read as every note is.
+        let listed = |parts: &[(String, String)]| -> Value {
+            match &template.own_note {
+                Some(_) => json!(parts.iter().map(|(h, _)| h).collect::<Vec<_>>()),
+                None => parts
+                    .iter()
+                    .map(|(h, w)| json!({ "part": h, "write": w }))
+                    .collect(),
+            }
+        };
+        let names = |parts: &[(String, String)]| -> Vec<String> {
+            parts.iter().map(|(h, _)| h.clone()).collect()
+        };
+        if given {
+            if !filled.to_write.is_empty() {
+                made["not_in_content"] = json!(names(&filled.to_write));
+                made["not_in_content_why"] = json!(
+                    "The template has these parts and `content` did not. Add one with office_edit only if you have the facts for it."
+                );
+            }
+        } else {
+            made["to_write"] = listed(&filled.to_write);
+            if !filled.optional.is_empty() {
+                made["only_if_real"] = listed(&filled.optional);
+            }
+        }
+        if !filled.added.is_empty() {
+            made["standard_text"] = json!(filled.added);
+        }
+        if let Some(note) = &template.own_note {
+            made["template_note"] = json!(note);
+            if !given {
+                made["template_note_why"] = json!(
+                    "The company's own template: read it with vault_read for what goes in each part."
+                );
+            }
+        }
+        if !template.own_files.is_empty() {
+            made["own_files"] = json!(template.own_files);
+            made["own_files_why"] = json!(
+                "The company also has its own file for this. To keep that exact layout, change it with office_open (`look`, then `set`) instead."
+            );
+        }
+        if !tidied.is_empty() {
+            made["tidied"] = json!(tidied);
+        }
+        Ok(Some(made))
     }
 
     /// What `office_create` answers: the note, the brand it was given without being asked, and
@@ -1176,3 +1292,7 @@ mod tests {
 #[cfg(test)]
 #[path = "brand_tests.rs"]
 mod brand_tests;
+
+#[cfg(test)]
+#[path = "template_tests.rs"]
+mod template_tests;

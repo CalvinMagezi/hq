@@ -533,6 +533,18 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// Gives a command started with [`CommandRun::max_life`] `secs` more from now. Stop calling
+    /// and the host ends it by itself.
+    fn keep(&self, _name: &str, _secs: u64) -> Result<(), AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!(
+                "host '{}' cannot hold a command to a time limit",
+                self.name()
+            ),
+        })
+    }
+
     /// How busy the host is now. None when the host cannot say (an older host, or one out of reach).
     fn load(&self) -> Option<HostLoad> {
         None
@@ -1003,6 +1015,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn paste_enter(&self, target: &str, text: &str) -> Result<(), AgentHostError> {
         (**self).paste_enter(target, text)
+    }
+    fn keep(&self, name: &str, secs: u64) -> Result<(), AgentHostError> {
+        (**self).keep(name, secs)
     }
     fn owner_file(
         &self,

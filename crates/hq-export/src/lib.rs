@@ -18,6 +18,7 @@ pub mod error;
 mod formats;
 mod html;
 mod jira;
+pub mod layout;
 pub mod markdown;
 mod note;
 mod notebook;
@@ -34,6 +35,7 @@ pub use brand_look::{BrandLook, Logo};
 pub use doc::Document;
 pub use error::ExportError;
 pub use formats::{ExportOptions, Format, Output, export};
+pub use layout::Layout;
 pub use note::{
     NoteExport, PageLook, export_note, export_note_blocking, export_note_text,
     export_note_text_with, note_pages_png,

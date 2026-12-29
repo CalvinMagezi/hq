@@ -34,6 +34,10 @@ pub fn page_look(text: &str, landscape: bool) -> hq_export::PageLook {
         cover: meta.cover,
         toc: meta.toc.unwrap_or(false),
         header: meta.header.unwrap_or_default(),
+        layout: meta
+            .layout
+            .map(|l| hq_export::Layout::parse(l.as_str()))
+            .unwrap_or_default(),
     }
 }
 

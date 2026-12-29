@@ -136,6 +136,9 @@ pub struct BrandKit {
     pub title_rule: Option<String>,
     #[serde(default)]
     pub title_align: TitleAlign,
+    /// How to reach the company, a line each (address, phone, email, website).
+    #[serde(default, deserialize_with = "one_or_more_lines")]
+    pub contact: Vec<String>,
     /// `Branding/Fonts/`, when the kit carries its own font files.
     #[serde(skip)]
     pub font_dir: Option<PathBuf>,
@@ -166,6 +169,21 @@ pub struct CanvasLook {
     /// `light` (default) or `dark`.
     #[serde(default)]
     pub theme: Option<String>,
+}
+
+/// A list, or one text with its lines in it.
+fn one_or_more_lines<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lines {
+        Many(Vec<String>),
+        One(String),
+    }
+    Ok(match Option::<Lines>::deserialize(d)? {
+        Some(Lines::Many(lines)) => lines,
+        Some(Lines::One(text)) => text.lines().map(str::to_owned).collect(),
+        None => Vec::new(),
+    })
 }
 
 fn default_voice_notes() -> String {

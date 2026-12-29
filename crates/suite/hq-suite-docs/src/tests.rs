@@ -72,9 +72,7 @@ fn frontmatter_asks_for_a_toc_and_a_header_and_a_bad_value_asks_for_nothing() {
         DocxOptions {
             toc: true,
             header: "Draft".into(),
-            accent: None,
-            cover: None,
-            brand: None,
+            ..DocxOptions::default()
         }
     );
     assert_eq!(
@@ -90,9 +88,7 @@ async fn comments_are_cut_from_the_word_file_and_a_contents_page_still_reads_bac
     let opts = DocxOptions {
         toc: true,
         header: String::new(),
-        accent: None,
-        cover: None,
-        brand: None,
+        ..DocxOptions::default()
     };
     let docx = render_docx_with("Plan", note, None, &opts).unwrap();
     let read = hq_suite_ingest::read_document(docx.clone(), "docx", &ConvertOptions::default())

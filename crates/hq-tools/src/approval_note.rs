@@ -454,6 +454,11 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
     {
         return Some(title);
     }
+    if crate::skill_batch::is_batch(tool, args)
+        && let Some(does) = crate::skill_batch::does(args)
+    {
+        return Some(format!("HQ wants to {does}"));
+    }
     let sentence = match tool {
         crate::run_steps::TOOL => {
             let steps = crate::run_steps::parse(args).ok()?.len();
