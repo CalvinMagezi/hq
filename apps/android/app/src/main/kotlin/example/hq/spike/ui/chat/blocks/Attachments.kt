@@ -28,7 +28,7 @@ data class Attachment(val name: String, val path: String, val mime: String, val 
             "pdf" to "PDF document", "doc" to "Word document", "docx" to "Word document", "xls" to "Excel spreadsheet",
             "xlsx" to "Excel spreadsheet", "csv" to "CSV spreadsheet", "ppt" to "PowerPoint deck", "pptx" to "PowerPoint deck",
             "png" to "Picture", "jpg" to "Picture", "jpeg" to "Picture", "gif" to "Picture", "webp" to "Picture", "heic" to "Picture",
-            "md" to "Markdown note", "txt" to "Text file", "json" to "JSON file", "zip" to "Zip archive", "html" to "Web page", "svg" to "Vector picture",
+            "md" to "Markdown note", "txt" to "Text file", "json" to "JSON file", "zip" to "Zip archive", "html" to "Web page", "htm" to "Web page", "svg" to "Vector picture",
         )
     }
 }

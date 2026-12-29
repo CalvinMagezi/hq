@@ -2564,6 +2564,7 @@
     <string name="chat_file_kind_slides">Slides</string>
     <string name="chat_file_kind_pdf">PDF</string>
     <string name="chat_file_kind_image">Image</string>
+    <string name="chat_file_kind_page">Web page</string>
     <string name="chat_file_kind_file">File</string>
     <string name="office_preview_loading">Reading the file</string>
     <string name="office_preview_failed">This file cannot be previewed here. You can still download it.</string>
