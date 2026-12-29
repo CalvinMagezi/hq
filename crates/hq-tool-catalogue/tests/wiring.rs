@@ -355,7 +355,7 @@ fn every_tool_type_in_the_source_is_in_the_catalogue() {
             continue;
         }
         // Types behind a cargo feature this test run did not turn on.
-        if (file.contains("hq-tools-office") && !cfg!(feature = "suite"))
+        if ((file.contains("hq-tools-office") || ty == "DriveSaveTool") && !cfg!(feature = "suite"))
             || (ty == "GoogleWorkspaceTool" && !cfg!(feature = "gws"))
         {
             continue;

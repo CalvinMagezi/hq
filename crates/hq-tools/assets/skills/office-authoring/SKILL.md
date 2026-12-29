@@ -58,6 +58,10 @@ Make a file when the owner will open, send, print or change the result: anything
 
 For anything that matters, also look: `office_check` returns pictures of the pages (`office_export` with `format: png` does too). Open them with `look_at_image` if you can, up to 4 at a time: title page, busiest page, tables and charts. If you did not look, or the verdict is `unavailable`, do not say how the file looks.
 
+## Hand it over
+
+For a document or deck the owner will review or send, `drive_save` with the note's `path` puts a Google Doc and a PDF in their Drive, private to them. Give them `link` and one line on what it is. After changes, save the same note again: the links stay the same. Use `office_export` when they want a file here, or Google is not connected. `office_file: true` when the client needs Word or PowerPoint.
+
 ## Long work
 
 For more than a minute of writing (a long report, more than five slides, a sheet filled from research), let the owner watch:

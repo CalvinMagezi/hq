@@ -44,6 +44,8 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("look_at_image", Surfaces::Chat, look_at_image),
     spec("pdf_form", Surfaces::Chat, pdf_form),
     spec("office", Surfaces::Both, office),
+    // HQ's own chat only: it reads the vault and saves with the owner's Google sign-in.
+    spec("drive_save", Surfaces::Chat, drive_save),
     spec("canvas", Surfaces::Both, canvas),
     spec("prose_lint", Surfaces::Both, prose_lint),
     spec("brand", Surfaces::Both, brand),
@@ -210,6 +212,23 @@ fn office(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
             hq_tools::provenance::office_seam(s.db.as_ref(), &s.vault_path),
         )
+    }
+    #[cfg(not(feature = "suite"))]
+    {
+        let _ = s;
+        Vec::new()
+    }
+}
+
+fn drive_save(s: &ToolServices) -> Tools {
+    #[cfg(feature = "suite")]
+    {
+        vec![Box::new(hq_tools::google::save::DriveSaveTool::new(
+            s.vault_path.clone(),
+            Box::new(hq_tools_office::author::OfficeExportTool::new(
+                s.vault_path.clone(),
+            )),
+        ))]
     }
     #[cfg(not(feature = "suite"))]
     {

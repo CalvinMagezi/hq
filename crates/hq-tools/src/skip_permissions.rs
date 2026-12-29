@@ -212,6 +212,7 @@ fn messages(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
         || app_sends(remote_mcp, args)
         || key_reaches(tool, args, CHAT_HOSTS, REACHES_PEOPLE)
         || tool == google::TOOL && google::reaches_people(args)
+        || tool == google::save::TOOL && google::save::needs_owner(args)
         || tool == github_user::api_tool::TOOL && github_user::api_tool::reaches_people(args)
         || crate::device_actions::reaches_someone(tool)
         || screen_step(tool, args, "send")
@@ -346,6 +347,7 @@ fn sends_keys(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool
                 | "github_write"
                 | lockbox::CALL_TOOL
                 | google::TOOL
+                | google::save::TOOL
                 | github_user::api_tool::TOOL
         )
     {
