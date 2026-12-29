@@ -43,3 +43,27 @@ pub(crate) fn bytes(solid: &Solid) -> Vec<u8> {
     }
     out
 }
+
+/// [`bytes`] with whole numbers for the floats, which a graphics chip reads back as -1 to 1. A
+/// corner is 14 bytes: position (3 int16), normal (3 int8), a pad, then colour and finish.
+pub(crate) fn small_bytes(solid: &Solid) -> Vec<u8> {
+    let full = bytes(solid);
+    let mut out = Vec::with_capacity(full.len() / 2);
+    for corner in full.as_chunks::<STRIDE>().0 {
+        let number = |i: usize| {
+            let at = i * 4;
+            f32::from_le_bytes([corner[at], corner[at + 1], corner[at + 2], corner[at + 3]])
+        };
+        for i in 0..3 {
+            let v = (number(i).clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for i in 3..6 {
+            let v = (number(i).clamp(-1.0, 1.0) * f32::from(i8::MAX)).round() as i8;
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.push(0);
+        out.extend_from_slice(&corner[24..28]);
+    }
+    out
+}

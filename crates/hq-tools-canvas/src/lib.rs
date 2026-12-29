@@ -63,7 +63,7 @@ impl HqTool for CanvasTool {
 
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Draw a picture into your reply: flow, plan, mind map, screen mockup, diagram. Design UI/UX wireframes, bar line and donut charts, tables, timelines, roadmaps, flowcharts, sequence diagrams, posters, brainstorm boards, 3D models; export PNG JPG SVG",
+            "Draw a picture into your reply: flow, plan, mind map, screen mockup, diagram. Design UI/UX wireframes, bar line and donut charts, tables, timelines, roadmaps, flowcharts, sequence diagrams, posters, brainstorm boards, 3D models; export PNG JPG SVG, STL GLB for 3D printing",
         )
     }
 
@@ -73,7 +73,7 @@ impl HqTool for CanvasTool {
          markup, never coordinates; kept in a vault note. `draw` and `edit` put the picture in your \
          reply. Actions: `help` (the markup, for anything past a simple diagram), `draw` (path or \
          title, markup), `read` (path, id?), `edit` (path, changes by element id; `copy` a board to \
-         try a variant), `export` (only for a file to share). HTML habits are read as the nearest \
+         try a variant), `export` (only for a file to share, or stl/glb). HTML habits are read as the nearest \
          part. Findings and `left_out` say what to fix. Agents can share a canvas: `edit` by id is \
          safe, and helpers each take a board with `office_part`."
     }
@@ -108,7 +108,7 @@ impl HqTool for CanvasTool {
                     }
                 },
                 "show": { "type": "boolean", "description": "draw, edit: put the picture in your reply. Default yes for up to four boards." },
-                "format": { "type": "string", "enum": ["png", "jpg", "svg"], "description": "export: default png." },
+                "format": { "type": "string", "enum": ["png", "jpg", "svg", "stl", "glb"], "description": "export: default png. stl (to print) and glb (with colours) are for a 3D model." },
                 "board": { "type": "string", "description": "export: a board's name or id, `all` (default, one file each) or `sheet` (the whole canvas in one)." },
                 "scale": { "type": "number", "description": "export: pixels per unit; default is sharp." }
             }
