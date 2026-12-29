@@ -127,6 +127,8 @@ class TasksLogicTest {
         val waiting = TasksLogic.today(testWords(), tasks, today).first()
         assertEquals(74, waiting.tasks.size)
         assertEquals(TasksLogic.WAITING_PREVIEW, waiting.preview)
+        // No backlog number on the heading.
+        assertEquals(false, waiting.badge)
         assertEquals(null, TasksLogic.today(testWords(), listOf(task("c", "in_progress")), today).first().preview)
     }
 

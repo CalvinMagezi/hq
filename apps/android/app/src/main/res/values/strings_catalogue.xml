@@ -4710,11 +4710,7 @@
     <string name="tasks_task_added">Task added</string>
     <string name="tasks_no_initiative">No initiative</string>
     <string name="tasks_old">Old</string>
-    <string name="tasks_show_all">Show all %1$s</string>
-    <plurals name="tasks_group_cd">
-        <item quantity="one">%1$s, %2$s task</item>
-        <item quantity="other">%1$s, %2$s tasks</item>
-    </plurals>
+    <string name="tasks_show_all">Show all</string>
     <string name="tasks_mark_old_reviewed">Mark old ones reviewed</string>
     <string name="tasks_mark_old_reviewed_cd">Mark %1$s old tasks in %2$s reviewed</string>
     <string name="tasks_mark_old_title">Mark %1$s old tasks in %2$s reviewed\?</string>
