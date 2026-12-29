@@ -101,6 +101,9 @@ pub struct CommandRun {
     /// `Some`: the strict helper sandbox with these additions and the logins hidden, whatever
     /// the host's configured profile is (`work_pass`). A host with no strict plan refuses.
     pub confine: Option<SandboxDelta>,
+    /// Seconds after which the host ends it by itself, so a command on a computer HQ can no longer
+    /// reach still ends (`work_pass`). A host too old to know this runs it without the limit.
+    pub max_life: Option<u64>,
 }
 
 /// One step of updating a host's own build (`host_update`). The host does the work and answers;

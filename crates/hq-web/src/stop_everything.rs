@@ -15,7 +15,8 @@
 //! into pressing it. HQ can write the owner a chat line pointing at the button, not run it.
 //!
 //! The steps do not depend on each other: one that fails is reported and the rest still run. A
-//! helper that cannot be reached is named, not skipped silently.
+//! helper that cannot be reached is named, not skipped silently, and it and any background command
+//! there are stopped once that computer answers (the daemon's minute tick).
 
 use std::sync::Arc;
 
@@ -27,6 +28,7 @@ use axum::{
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
+use hq_tools::harness_session::owed_stops;
 use serde::Serialize;
 use serde_json::json;
 
@@ -510,9 +512,16 @@ pub fn run(db: &Database) -> Report {
     });
     step(&mut report, "the running helpers", |r| {
         let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 1000))?;
+        // Written down first: one whose computer does not answer is stopped when it does.
+        owed_stops::record(db, &running, now)?;
         let (stopped, failed) = stop_all(&shared, running);
+        owed_stops::settle(db)?;
         r.helpers_stopped += stopped;
-        r.failed.extend(failed);
+        r.failed.extend(
+            failed
+                .into_iter()
+                .map(|why| format!("{why}; HQ stops it when its computer answers")),
+        );
         Ok(())
     });
     step(&mut report, "the background commands", |r| {

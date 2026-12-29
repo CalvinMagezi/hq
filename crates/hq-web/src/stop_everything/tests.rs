@@ -184,6 +184,12 @@ fn a_helper_that_cannot_be_stopped_is_named_and_the_rest_still_goes_through() {
     assert_eq!(report.helpers_stopped, 0);
     assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
     assert!(report.failed[0].contains("auth fix"), "{:?}", report.failed);
+    assert!(
+        report.failed[0].ends_with("HQ stops it when its computer answers"),
+        "{:?}",
+        report.failed
+    );
+    assert_eq!(hq_db::helper_stops::owed(&db).unwrap(), ["hs-1"]);
     assert!(report.summary().contains("Not done:"));
 }
 

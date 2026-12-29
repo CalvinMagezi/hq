@@ -23,6 +23,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::agent_host::{AgentHostError, CommandRun, Host};
 use hq_tool_api::util::arg_str;
 
+/// The end reason of a run that was stopped after its computer had not answered at first.
+pub const STOPPED_LATE: &str = "stopped_late";
 /// How long an ended job's pane stays on the host for its screen to be read.
 pub const KEEP_ENDED_SECS: i64 = 24 * 60 * 60;
 /// A job whose host has not answered for this long is given up on.
@@ -112,6 +114,7 @@ pub fn start(
         cwd: Some(cwd.clone()),
         logins: free,
         confine: None,
+        max_life: None,
         meta: vec![
             ("spawned_by_kind".into(), "ask".into()),
             ("purpose".into(), "job".into()),
@@ -183,6 +186,10 @@ pub fn chat_line(job: &HostJob, exit_code: Option<i64>, reason: &str, now: i64) 
             "Ended on {}: `{command}{cut}` in {in_folder} stopped after {after} without an exit code.",
             job.host
         ),
+        (STOPPED_LATE, _) => format!(
+            "{} answered again, so `{command}{cut}` in {in_folder} is now stopped, as you asked with Stop everything.",
+            job.host
+        ),
         ("lost", _) => format!(
             "{} has not answered for a week, so I cannot say how `{command}{cut}` in {in_folder} ended.",
             job.host
@@ -228,6 +235,24 @@ pub type Resolve<'a> = &'a dyn Fn(&str) -> Result<Host>;
 pub fn sweep(db: &Database, resolve: Resolve<'_>, now: i64) -> Result<Swept> {
     let mut swept = Swept::default();
     for job in host_jobs::running(db)? {
+        // Stop everything could not reach it then: try again, and never give up on it.
+        if job.stop_asked_at.is_some() {
+            match resolve(&job.host).and_then(|h| close(&h, &job.pane)) {
+                Ok(()) => {
+                    if host_jobs::end(db, &job.host, &job.pane, None, STOPPED_LATE, now)? {
+                        swept.ended += 1;
+                        let line = chat_line(&job, None, STOPPED_LATE, now);
+                        if let Err(e) = post_line(db, &job, &line) {
+                            tracing::warn!(error = %e, pane = %job.pane, "host-jobs: could not post the line");
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, pane = %job.pane, "host-jobs: still cannot stop it")
+                }
+            }
+            continue;
+        }
         // A work pass's command ends with its pass, also when HQ restarted and forgot the pass.
         if crate::work_pass::pane_ends_at(&job.pane).is_some_and(|ends| now >= ends)
             && let Err(e) = resolve(&job.host).and_then(|h| Ok(h.close_workspace(&job.pane)?))
@@ -266,19 +291,31 @@ pub fn sweep(db: &Database, resolve: Resolve<'_>, now: i64) -> Result<Swept> {
     Ok(swept)
 }
 
+/// Closes a job's pane; one that is already gone counts as closed.
+fn close(host: &Host, pane: &str) -> Result<()> {
+    match host.close_workspace(pane) {
+        Err(e) if e.code() != Some("not_found") => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Ends every background run that is still going (Stop everything), and says which could not be
-/// ended. The daemon's next pass writes each one's line in the chat.
+/// ended. Those are marked, so the daemon keeps trying until their computer answers. The daemon's
+/// next pass writes each one's line in the chat.
 pub fn stop_all(db: &Database, resolve: Resolve<'_>) -> Result<(usize, Vec<String>)> {
     let mut stopped = 0;
     let mut failed = Vec::new();
+    let now = chrono::Utc::now().timestamp();
     for job in host_jobs::running(db)? {
-        let done = resolve(&job.host).and_then(|h| Ok(h.close_workspace(&job.pane)?));
-        match done {
+        match resolve(&job.host).and_then(|h| close(&h, &job.pane)) {
             Ok(()) => stopped += 1,
-            Err(e) => failed.push(format!(
-                "a background command on {} was not stopped ({e})",
-                job.host
-            )),
+            Err(e) => {
+                host_jobs::owe_stop(db, &job.host, &job.pane, now)?;
+                failed.push(format!(
+                    "a background command on {} is not stopped yet ({e}); HQ stops it when that computer answers",
+                    job.host
+                ));
+            }
         }
     }
     Ok((stopped, failed))
@@ -298,6 +335,7 @@ mod tests {
             ended_at: None,
             exit_code: None,
             end_reason: None,
+            stop_asked_at: None,
             owner_thread: None,
         }
     }

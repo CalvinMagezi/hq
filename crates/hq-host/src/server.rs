@@ -1081,6 +1081,7 @@ impl Conn {
                 spec.scrollback_rows = p.scrollback_rows.unwrap_or(spec.scrollback_rows);
                 spec.sandbox = p.sandbox;
                 spec.idle_ttl = p.idle_ttl_secs.map(Duration::from_secs);
+                spec.max_life = p.max_life_secs.map(Duration::from_secs);
                 spec.transport = Transport::parse(p.transport.as_deref()).map_err(host_err)?;
                 spec.model = p.model;
                 spec.meta = crate::spawn_params::clean_meta(p.meta).map_err(host_err)?;

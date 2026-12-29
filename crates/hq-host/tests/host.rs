@@ -779,6 +779,40 @@ fn an_agent_that_stays_idle_past_its_limit_is_stopped_and_forgotten() {
 }
 
 #[test]
+fn a_command_past_its_time_is_ended_and_its_screen_stays_readable() {
+    let host = std::sync::Arc::new(Host::new());
+    host.watch_states(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        false,
+    )));
+    // It keeps printing, so only the time limit can end it.
+    let mut short = sh("short", "while true; do echo tick; sleep 0.2; done");
+    short.max_life = Some(Duration::from_secs(1));
+    host.spawn(short).unwrap();
+    host.spawn(sh("no-limit", "sleep 60")).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !matches!(
+        host.info("short").unwrap().status,
+        PaneStatus::Exited { .. }
+    ) {
+        assert!(Instant::now() < deadline, "the command was never ended");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(matches!(
+        host.info("no-limit").unwrap().status,
+        PaneStatus::Running
+    ));
+    host.kill("no-limit").unwrap();
+
+    let mut kept = sh("kept", "sleep 60");
+    kept.max_life = Some(Duration::from_secs(60));
+    kept.resume_argv = Some(vec!["sh".into()]);
+    assert!(
+        host.spawn(kept).is_err(),
+        "a resumable agent takes no limit"
+    );
+}
+
+#[test]
 fn a_host_that_requires_a_sandbox_refuses_unsandboxed_agents() {
     let host = Host::new().with_require_sandbox(true);
     let plain = host
