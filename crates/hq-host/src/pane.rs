@@ -16,6 +16,9 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+mod follow;
+pub(crate) use follow::{Followed, Have};
+
 const READ_CHUNK: usize = 16 * 1024;
 /// After SIGHUP, how long a process group gets to exit before SIGKILL.
 const KILL_GRACE: Duration = Duration::from_secs(2);
@@ -42,6 +45,9 @@ struct Shared {
     emu: Mutex<Box<dyn Emulator>>,
     state: Mutex<State>,
     changed: Condvar,
+    /// The last output, for viewers that follow. Written only while the emulator is locked, and
+    /// never held while another lock here is taken.
+    tail: Mutex<follow::Tail>,
     /// Viewers attached to this pane. Locked only while the emulator is, in that order.
     viewers: Mutex<Vec<SyncSender<Frame>>>,
 }
@@ -790,6 +796,7 @@ impl Shared {
                 reader_done: exit.is_some(),
             }),
             changed: Condvar::new(),
+            tail: Mutex::new(follow::Tail::starting_at(bytes)),
             viewers: Mutex::new(Vec::new()),
         })
     }
@@ -834,6 +841,7 @@ fn spawn_reader(mut tty: File, shared: Arc<Shared>) {
                     Err(_) => break,
                 };
                 emu.process(&buf[..n]);
+                lock(&shared.tail).push(&buf[..n]);
                 shared.broadcast(&buf[..n]);
                 n
             };

@@ -81,6 +81,26 @@ A new terminal shows as a tab in the desktop app, where you can watch it, type i
 must have run once on that computer. Opening a new one needs a new enough HQ and app there; taking over
 one that is open works with any HQ that has the `:desk` view.
 
+## Your own terminals from a tablet or phone
+
+The web app's Terminals page (`/terminals`) shows a live terminal on any of your computers, a desktop
+tab or a background one, and takes your typing. This is you at the keyboard, so there is no card and no
+grant. It is a shell, and it is guarded as one:
+
+- it needs the web credential and the app's own request header, the same as screen control, which already
+  reaches a shell;
+- HQ Lite does not serve it, and it is refused while HQ is working a screen;
+- it is no tool. A test fails if an agent's code names `/api/terminals`;
+- nothing printed or typed is stored or logged by the hub. It passes through.
+
+A computer serves it with two gate methods: `agent.follow` (what was printed since the page last asked)
+and `agent.resize`, plus `agent.send_text`, which was already there. While you read a terminal it takes
+your screen's size, and gets its own back when you leave or put the tablet down. If the page is killed
+before it can give the size back, resizing the window on the computer does.
+
+The page is in `apps/hq-web/src/components/terminals/`, the routes in
+`crates/hq-web/src/terminals_api.rs`, the reading in `crates/hq-host/src/pane/follow.rs`.
+
 ## Where it lives
 
 `crates/hq-tools/src/desk_terminal.rs`, `desk_terminal/rows.rs` (what is said of each terminal) and

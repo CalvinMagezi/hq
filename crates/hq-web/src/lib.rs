@@ -123,6 +123,7 @@ mod task_claims_api;
 mod tasks_api;
 mod tasks_watch;
 mod teams_api;
+mod terminals_api;
 mod thread_search_api;
 mod threads_api;
 pub mod tls;

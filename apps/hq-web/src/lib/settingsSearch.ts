@@ -33,6 +33,7 @@ const HINT: Record<string, StringKey> = {
   work_reminders: 'sethint_work_reminders',
   work_helpers: 'sethint_work_helpers',
   work_screen: 'sethint_work_screen',
+  work_terminals: 'sethint_work_terminals',
   work_send: 'sethint_work_send',
 }
 

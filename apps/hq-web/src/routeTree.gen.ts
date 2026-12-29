@@ -13,6 +13,7 @@ import { Route as WorkRouteImport } from './routes/work'
 import { Route as VaultRouteImport } from './routes/vault'
 import { Route as UsageRouteImport } from './routes/usage'
 import { Route as TopicsRouteImport } from './routes/topics'
+import { Route as TerminalsRouteImport } from './routes/terminals'
 import { Route as TasksRouteImport } from './routes/tasks'
 import { Route as SigninRouteImport } from './routes/signin'
 import { Route as SetupRouteImport } from './routes/setup'
@@ -80,6 +81,11 @@ const UsageRoute = UsageRouteImport.update({
 const TopicsRoute = TopicsRouteImport.update({
   id: '/topics',
   path: '/topics',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TerminalsRoute = TerminalsRouteImport.update({
+  id: '/terminals',
+  path: '/terminals',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TasksRoute = TasksRouteImport.update({
@@ -341,6 +347,7 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/signin': typeof SigninRoute
   '/tasks': typeof TasksRouteWithChildren
+  '/terminals': typeof TerminalsRoute
   '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
@@ -393,6 +400,7 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/signin': typeof SigninRoute
   '/tasks': typeof TasksRouteWithChildren
+  '/terminals': typeof TerminalsRoute
   '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
@@ -448,6 +456,7 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/signin': typeof SigninRoute
   '/tasks': typeof TasksRouteWithChildren
+  '/terminals': typeof TerminalsRoute
   '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
@@ -504,6 +513,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/signin'
     | '/tasks'
+    | '/terminals'
     | '/topics'
     | '/usage'
     | '/vault'
@@ -556,6 +566,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/signin'
     | '/tasks'
+    | '/terminals'
     | '/topics'
     | '/usage'
     | '/vault'
@@ -610,6 +621,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/signin'
     | '/tasks'
+    | '/terminals'
     | '/topics'
     | '/usage'
     | '/vault'
@@ -665,6 +677,7 @@ export interface RootRouteChildren {
   SetupRoute: typeof SetupRoute
   SigninRoute: typeof SigninRoute
   TasksRoute: typeof TasksRouteWithChildren
+  TerminalsRoute: typeof TerminalsRoute
   TopicsRoute: typeof TopicsRouteWithChildren
   UsageRoute: typeof UsageRoute
   VaultRoute: typeof VaultRouteWithChildren
@@ -699,6 +712,13 @@ declare module '@tanstack/react-router' {
       path: '/topics'
       fullPath: '/topics'
       preLoaderRoute: typeof TopicsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terminals': {
+      id: '/terminals'
+      path: '/terminals'
+      fullPath: '/terminals'
+      preLoaderRoute: typeof TerminalsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tasks': {
@@ -1188,6 +1208,7 @@ const rootRouteChildren: RootRouteChildren = {
   SetupRoute: SetupRoute,
   SigninRoute: SigninRoute,
   TasksRoute: TasksRouteWithChildren,
+  TerminalsRoute: TerminalsRoute,
   TopicsRoute: TopicsRouteWithChildren,
   UsageRoute: UsageRoute,
   VaultRoute: VaultRouteWithChildren,

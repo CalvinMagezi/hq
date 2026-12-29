@@ -353,50 +353,6 @@ impl NativeBackend {
         self.send(method, params, timeout)
     }
 
-    fn send(
-        &self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Result<Value, AgentHostError> {
-        let (method, params) = if self.desk_name.is_some() {
-            (
-                "desktop.term",
-                json!({ "method": method, "params": params }),
-            )
-        } else {
-            (method, params)
-        };
-        let params = super::hub_term::stamp(method, params)?;
-        let reply = match &self.link {
-            Link::Local(dir) => {
-                let mut client = Client::connect(dir).map_err(|e| self.error(e))?;
-                client.set_timeout(Some(timeout));
-                client.call(method, params).map_err(|e| self.error(e))
-            }
-            Link::Remote {
-                name,
-                transport,
-                ssh_program,
-            } => self.call_remote(transport, ssh_program, name, method, params, timeout),
-        };
-        match (&self.desk_name, reply) {
-            (Some(name), Err(AgentHostError::Api { code, .. }))
-                if code == "unknown_method" || code == "gate_denied" =>
-            {
-                Err(AgentHostError::Api {
-                    code: "host_too_old".into(),
-                    message: format!(
-                        "the host on {} is older than looking into the desktop app's terminals; \
-                         update it (host_update) and try again",
-                        name.trim_end_matches(super::DESK_SUFFIX)
-                    ),
-                })
-            }
-            (_, reply) => reply,
-        }
-    }
-
     /// Whether this is the machine's own host or a remote reached with the real
     /// `ssh`, as opposed to a test's temporary directory or stand-in program.
     fn is_real_host(&self) -> bool {
@@ -726,6 +682,10 @@ impl HostBackend for NativeBackend {
 
     fn workspace(&self) -> Result<Value, AgentHostError> {
         self.call("host.workspace", json!({}))
+    }
+
+    fn owner_terminal(&self, method: &str, params: Value) -> Result<Value, AgentHostError> {
+        self.call_owner_terminal(method, params)
     }
 
     fn desk(&self) -> Result<Value, AgentHostError> {
