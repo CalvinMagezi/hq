@@ -17,6 +17,7 @@ doc = false
 
 [dependencies]
 base64 = { workspace = true }
+flate2 = { workspace = true }
 hex = { workspace = true }
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
