@@ -179,6 +179,7 @@ impl Engine {
                 self.listening = how;
                 self.turns.hears_itself(!self.earbuds());
             }
+            Command::Patient { on } => self.turns.patient(on),
             Command::Start(_) | Command::End => {}
         }
     }

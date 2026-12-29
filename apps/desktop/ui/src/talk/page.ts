@@ -3,7 +3,7 @@ import { plainError } from '../plainError'
 import { fillStrings } from '../htmlStrings'
 import { t, tn, type StringKey } from '../../../../hq-web/src/strings'
 import { apply, newTalk, percent, seconds, size, type Job, type Talk } from './state'
-import type { Backend, Card, Ears, Ended, Have, Listening, NoTalk, Push, Shown, Status } from './types'
+import type { Backend, Card, Ears, Ended, Have, Listening, NoTalk, Plan, Push, Shown, Status } from './types'
 
 const VOICES: [number, StringKey][] = [[0, 'talk_voice_one'], [5, 'talk_voice_two']]
 const LENDS: [boolean, StringKey][] = [
@@ -249,10 +249,12 @@ export function startPage(app: Backend) {
     drawLevel(now)
     $('off-record').setAttribute('aria-pressed', String(now.offRecord))
     $('off-note').hidden = !now.offRecord
+    $('planning').setAttribute('aria-pressed', String(now.planning))
+    redraw('plan', [now.planning, now.plan], () => plan(now.planning, now.plan))
     const mute = $<HTMLButtonElement>('mute')
     mute.textContent = t(now.muted ? 'talk_unmute' : 'talk_mute')
     mute.setAttribute('aria-pressed', String(now.muted))
-    for (const id of ['mute', 'off-record', 'typed']) $<HTMLButtonElement>(id).disabled = !live
+    for (const id of ['mute', 'planning', 'off-record', 'typed']) $<HTMLButtonElement>(id).disabled = !live
     $<HTMLButtonElement>('quiet').disabled = !(live && now.state === 'speaking')
     $<HTMLButtonElement>('end').disabled = now.phase === 'closing'
     setText('slip', now.slip ? t(SLIP[now.slip]) : '')
@@ -273,6 +275,21 @@ export function startPage(app: Backend) {
       row.append(button('a-btn quiet compact', t('talk_job_open'), () => void app.openHq(true)))
     }
     return row
+  }
+
+  /** The notes so far. They stay in sight when planning is turned off again. */
+  function plan(on: boolean, p: Plan): HTMLElement[] {
+    const parts = ([['talk_plan_decided', p.decided], ['talk_plan_steps', p.steps], ['talk_plan_open', p.open]] as const).filter(([, points]) => points.length > 0)
+    if (!p.goal && parts.length === 0) return on ? [el('p', 'talk-note', t('talk_plan_empty'))] : []
+    const out: HTMLElement[] = []
+    if (p.about) out.push(el('b', '', p.about))
+    if (p.goal) out.push(el('p', '', p.goal))
+    for (const [title, points] of parts) {
+      const list = el(title === 'talk_plan_steps' ? 'ol' : 'ul')
+      list.append(...points.map((point) => el('li', '', point)))
+      out.push(el('h3', 'a-label', t(title)), list)
+    }
+    return out
   }
 
   function waiting(now: Talk): HTMLElement[] {
@@ -366,6 +383,7 @@ export function startPage(app: Backend) {
     void begin()
   })
   $('mute').addEventListener('click', () => talk && void app.act({ act: 'mute', on: !talk.muted }))
+  $('planning').addEventListener('click', () => talk && void app.act({ act: 'plan', on: !talk.planning }))
   $('off-record').addEventListener('click', () => talk && void app.act({ act: 'off_record', on: !talk.offRecord }))
   $('quiet').addEventListener('click', () => void app.act({ act: 'quiet' }))
   $('end').addEventListener('click', () => {

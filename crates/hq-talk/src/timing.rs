@@ -15,6 +15,9 @@ pub struct Timing {
     pub pause_ms: u64,
     /// Quiet after which the turn is over, whatever the check says.
     pub give_up_ms: u64,
+    /// The same two while the person thinks aloud, as when a plan is made.
+    pub patient_pause_ms: u64,
+    pub patient_give_up_ms: u64,
     /// How much of the latest sound the check looks at.
     pub check_window_ms: u64,
     /// Sound from just before speech was noticed that is still heard, so a first word is whole.
@@ -30,6 +33,8 @@ impl Default for Timing {
         Self {
             pause_ms: 200,
             give_up_ms: 1_200,
+            patient_pause_ms: 900,
+            patient_give_up_ms: 3_000,
             check_window_ms: 8_000,
             lead_ms: 350,
             settle_ms: 900,
