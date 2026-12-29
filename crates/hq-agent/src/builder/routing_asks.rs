@@ -105,6 +105,16 @@ const ASKS: &[Ask] = &[
         &[],
     ),
     (
+        "save the pump proposal to my Google Drive",
+        &["drive_save"],
+        &["google", "office_create"],
+    ),
+    (
+        "put that document in my drive",
+        &["drive_save"],
+        &["google", "office_create"],
+    ),
+    (
         "send me that file",
         &["file_deliver"],
         &["host_file", "office_export"],

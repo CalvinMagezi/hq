@@ -139,6 +139,7 @@ const WORDS: &[(&str, &[&str])] = &[
         "office_edit",
         &["update add row change cell paragraph sales stock sheet"],
     ),
+    ("drive_save", &["save put document proposal doc into drive"]),
     ("office_export", &["pdf xlsx docx pptx export turn into"]),
     ("vault_export_pdf", &["pdf into"]),
     ("vault_export", &["pdf into"]),

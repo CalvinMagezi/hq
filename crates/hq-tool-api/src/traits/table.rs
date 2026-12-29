@@ -177,6 +177,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // office
     ("canvas", &[KeyAgent, VaultWrite]),
     ("canvas_look", &[KeyAgent, UntrustedSource]),
+    ("drive_save", &[Outward, OwnerAttested]),
     ("office_check", &[UntrustedSource]),
     ("office_create", &[]),
     ("office_edit", &[]),

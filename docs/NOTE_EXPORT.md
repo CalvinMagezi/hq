@@ -174,6 +174,12 @@ Half on signing, half on delivery.
 - A `.docx` or `.pptx` with the template's name beside the notes is not merged. The result names it,
   so that HQ can change a copy of that file instead when the exact layout matters.
 
+## Saving to Google Drive
+
+In HQ's own chat, `drive_save` puts a finished note in the owner's Drive as a Google Doc and a PDF, private
+to them, and updates the same links when it is saved again. It needs the Google sign-in in Settings,
+Lockbox. What it may do unasked is in `docs/security/LOCKBOX.md`, Google.
+
 ## Older PDF engines
 
 Set `HQ_PDF_ENGINE=chromium|weasyprint|xelatex` to send PDF export through the

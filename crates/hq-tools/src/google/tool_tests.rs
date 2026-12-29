@@ -8,16 +8,16 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const TOKEN: &str = "planted-pass-0123456789";
 
-struct Rig {
+pub(super) struct Rig {
     _tmp: tempfile::TempDir,
-    lockbox: Lockbox,
-    tool: GoogleTool,
-    server: MockServer,
-    service: methods::Service,
+    pub lockbox: Lockbox,
+    pub tool: GoogleTool,
+    pub server: MockServer,
+    pub service: methods::Service,
 }
 
 /// `name` is the item: passes are kept per process, so each test has its own.
-async fn rig(name: &str, scopes: &str) -> Rig {
+pub(super) async fn rig(name: &str, scopes: &str) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let vault = tmp.path().join("vault");
     std::fs::create_dir_all(vault.join("Files")).unwrap();
@@ -67,7 +67,7 @@ impl Rig {
             )
             .await
     }
-    async fn answers(&self, verb: &str, at: &str, times: u64, with: ResponseTemplate) {
+    pub async fn answers(&self, verb: &str, at: &str, times: u64, with: ResponseTemplate) {
         Mock::given(method(verb))
             .and(path(at))
             .and(header("Authorization", format!("Bearer {TOKEN}").as_str()))
@@ -78,11 +78,11 @@ impl Rig {
     }
 }
 
-fn ok(body: Value) -> ResponseTemplate {
+pub(super) fn ok(body: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(body)
 }
 
-const NARROW: &str = "https://www.googleapis.com/auth/drive.file";
+pub(super) const NARROW: &str = "https://www.googleapis.com/auth/drive.file";
 
 #[tokio::test]
 async fn looking_uses_the_pass_and_never_shows_it() {

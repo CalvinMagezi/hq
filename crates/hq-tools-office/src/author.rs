@@ -664,6 +664,12 @@ pub struct OfficeExportTool {
     vault: PathBuf,
 }
 
+impl OfficeExportTool {
+    pub fn new(vault: PathBuf) -> Self {
+        Self { vault }
+    }
+}
+
 #[async_trait]
 impl HqTool for OfficeExportTool {
     fn name(&self) -> &str {
