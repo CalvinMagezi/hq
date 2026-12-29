@@ -1124,13 +1124,68 @@ fn a_helper_that_did_not_try_its_change_is_not_called_working() {
 
 #[test]
 fn an_agent_with_no_hq_tools_is_not_held_for_a_report_it_cannot_make() {
-    let with = driver_prompt_for(&row(true), None, "finished", 8, None, true);
-    let without = driver_prompt_for(&row(true), None, "finished", 8, None, false);
+    let with = driver_prompt_for(&row(true), None, "finished", 8, None, true, None);
+    let without = driver_prompt_for(&row(true), None, "finished", 8, None, false, None);
     assert!(with.contains("it never called `report_done`"));
     assert!(!without.contains("it never called `report_done`"));
     assert!(without.contains("has no HQ tools"));
     // Everything else about closing is the same.
     assert!(without.contains("harness_session_stop") && without.contains("harness_session_keep"));
+}
+
+#[test]
+fn a_finished_helpers_result_is_held_against_the_ask_and_hqs_look_is_shown() {
+    let done = registry::settle::DoneReport {
+        summary: "Wrote the delta".into(),
+        artifacts: vec!["delta.md".into()],
+        ..Default::default()
+    };
+    let looked = "HQ looked just now: `delta.md` is in its folder (100 B).";
+    let prompt = driver_prompt_for(
+        &row(true),
+        None,
+        "finished",
+        8,
+        Some(&done),
+        true,
+        Some(looked),
+    );
+    assert!(prompt.contains(looked), "{prompt}");
+    assert!(!prompt.contains("Check that they exist"), "{prompt}");
+    assert!(prompt.contains("part by part"), "{prompt}");
+    assert!(prompt.contains("Not checked: <which parts>"), "{prompt}");
+    // With nothing looked at, the old ask to check stands.
+    let unlooked = driver_prompt_with(&row(true), None, "finished", 8, Some(&done));
+    assert!(unlooked.contains("Check that they exist"), "{unlooked}");
+}
+
+#[tokio::test]
+async fn hq_looks_for_a_finished_helpers_named_file_without_a_model_call() {
+    let state = test_state();
+    watched_with_wake(&state);
+    std::fs::write(state.vault_path.join("Result.md"), "done").unwrap();
+    state
+        .db
+        .with_conn(|c| {
+            registry::settle::store_done_report(
+                c,
+                "hs-w",
+                &registry::settle::DoneReport {
+                    summary: "done".into(),
+                    artifacts: vec!["Result.md".into()],
+                    ..Default::default()
+                },
+            )
+        })
+        .unwrap();
+    let row = state
+        .db
+        .with_conn(|c| registry::get(c, "hs-w"))
+        .unwrap()
+        .unwrap();
+    let said = named_look(&state, &row, "finished").await.unwrap();
+    assert!(said.contains("`Result.md` is in the vault (4 B)"), "{said}");
+    assert!(named_look(&state, &row, "blocked").await.is_none());
 }
 
 /// A driven, finished helper whose clock began `secs` ago.

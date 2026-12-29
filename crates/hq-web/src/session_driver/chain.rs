@@ -278,7 +278,7 @@ pub(super) fn section(f: &Facts) -> String {
         return text;
     }
     text.push_str(
-        "Read the work first (`harness_session_logs`, `task_get`). If a freed task is within the goal and ready, start its helper with `harness_session_spawn` and its `task_id`; otherwise say what is next and end the reply with one line `Quick replies: <option> | <option>` (two or three choices, the one you recommend first) so the owner is alerted and can tap. A push, a merge or a sandbox widening still waits for the owner's approval card: ask for it as usual and do not work around it. Do not mark a task complete yourself.\n\n",
+        "Read the work first (`harness_session_logs`, `task_get`) and hold it against what the task asked: say what is missing or was not checked. If a freed task is within the goal and ready, start its helper with `harness_session_spawn` and its `task_id`; otherwise say what is next and end the reply with one line `Quick replies: <option> | <option>` (two or three choices, the one you recommend first) so the owner is alerted and can tap. A push, a merge or a sandbox widening still waits for the owner's approval card: ask for it as usual and do not work around it. Do not mark a task complete yourself.\n\n",
     );
     text
 }

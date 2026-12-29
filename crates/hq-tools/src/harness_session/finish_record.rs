@@ -92,11 +92,6 @@ pub enum Written {
 /// "example.com" and "v1.2" are not taken for files. Nothing that is a link, climbs with `..` or
 /// starts at the home folder.
 pub fn named_files(text: &str) -> Vec<String> {
-    const ENDINGS: [&str; 33] = [
-        "md", "txt", "json", "csv", "tsv", "pdf", "docx", "xlsx", "pptx", "html", "htm", "yaml",
-        "yml", "toml", "xml", "png", "jpg", "jpeg", "svg", "gif", "log", "rs", "py", "ts", "tsx",
-        "js", "jsx", "kt", "go", "sh", "sql", "diff", "patch",
-    ];
     let mut out: Vec<String> = Vec::new();
     let cut = |c: char| {
         c.is_whitespace()
@@ -107,27 +102,7 @@ pub fn named_files(text: &str) -> Vec<String> {
     };
     for token in text.split(cut) {
         let token = token.trim_end_matches(['.', ':', '!', '?']);
-        if token.len() < 3
-            || token.chars().count() > MAX_PATH_CHARS
-            || token.contains("://")
-            || token.starts_with(['~', '-', '$', '@', '#', '='])
-            || token.split('/').any(|part| part == "..")
-            || token.chars().any(char::is_control)
-        {
-            continue;
-        }
-        let name = token.rsplit('/').next().unwrap_or(token);
-        let Some((stem, ending)) = name.rsplit_once('.') else {
-            continue;
-        };
-        let ending_ok = (1..=8).contains(&ending.len())
-            && ending.chars().all(|c| c.is_ascii_alphanumeric())
-            && ending.chars().any(|c| c.is_ascii_alphabetic());
-        let foldered = token.contains('/');
-        if stem.is_empty()
-            || !ending_ok
-            || (!foldered && !ENDINGS.contains(&ending.to_ascii_lowercase().as_str()))
-        {
+        if !is_file_path(token) {
             continue;
         }
         if !out.iter().any(|seen| seen == token) {
@@ -138,6 +113,35 @@ pub fn named_files(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Whether the whole of `name` reads as a file's path by [`named_files`]' rules. A path may hold
+/// spaces here: splitting prose into candidates is the caller's job.
+pub(super) fn is_file_path(name: &str) -> bool {
+    const ENDINGS: [&str; 33] = [
+        "md", "txt", "json", "csv", "tsv", "pdf", "docx", "xlsx", "pptx", "html", "htm", "yaml",
+        "yml", "toml", "xml", "png", "jpg", "jpeg", "svg", "gif", "log", "rs", "py", "ts", "tsx",
+        "js", "jsx", "kt", "go", "sh", "sql", "diff", "patch",
+    ];
+    if name.len() < 3
+        || name.chars().count() > MAX_PATH_CHARS
+        || name.contains("://")
+        || name.starts_with(['~', '-', '$', '@', '#', '='])
+        || name.split('/').any(|part| part == "..")
+        || name.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let last = name.rsplit('/').next().unwrap_or(name);
+    let Some((stem, ending)) = last.rsplit_once('.') else {
+        return false;
+    };
+    let ending_ok = (1..=8).contains(&ending.len())
+        && ending.chars().all(|c| c.is_ascii_alphanumeric())
+        && ending.chars().any(|c| c.is_ascii_alphabetic());
+    !stem.is_empty()
+        && ending_ok
+        && (name.contains('/') || ENDINGS.contains(&ending.to_ascii_lowercase().as_str()))
 }
 
 /// The files the session's task asks it to produce, to ask the host about. Empty when the session
@@ -315,7 +319,7 @@ fn short(sha: &str) -> String {
     sha.chars().take(12).collect()
 }
 
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
