@@ -64,6 +64,8 @@ pub struct Report {
     pub trusted_hosts: usize,
     /// Repositories HQ was testing by itself at night, now none: night testing is off.
     pub night_tests: usize,
+    /// Goals that were running, now paused until the owner resumes each.
+    pub goals_paused: usize,
     /// Job cards that were in force, now over: no helper under one keeps a pre-approved push.
     pub job_cards: usize,
     /// Charters that were in force, now over: nothing they covered runs without a card.
@@ -117,6 +119,7 @@ impl Report {
             && self.unsandboxed == 0
             && self.trusted_hosts == 0
             && self.night_tests == 0
+            && self.goals_paused == 0
             && self.job_cards == 0
             && self.charters == 0
             && !self.skip_permissions
@@ -234,6 +237,9 @@ impl Report {
         }
         if self.night_tests > 0 {
             done.push("turned off night testing".to_string());
+        }
+        if self.goals_paused > 0 {
+            done.push(format!("paused {}", count(self.goals_paused, "goal")));
         }
         if self.agent_keys_paused > 0 {
             done.push(format!(
@@ -435,6 +441,11 @@ pub fn run(db: &Database) -> Report {
     // A trusted or opened computer is a standing yes: emptied, to be set again by hand.
     step(&mut report, "the trusted computers", |r| {
         r.trusted_hosts = hq_tools::config_edit::forget_trusted_hosts()?;
+        Ok(())
+    });
+    // A goal hands out work by itself: paused before anything it started is stopped.
+    step(&mut report, "the goals", |r| {
+        r.goals_paused = hq_tools::goals::answers::pause_all(db, "Stop everything")?;
         Ok(())
     });
     // Night testing is a standing yes to helpers HQ starts by itself: off before any is stopped.

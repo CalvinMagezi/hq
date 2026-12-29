@@ -15,22 +15,34 @@ const WEB_SCOPE: &str = "web:";
 pub(super) const NOTE: &str =
     "approved by the chat's charter: a path inside the folders the owner named for this work";
 
+/// Which charter speaks for `session`: its goal's when HQ started it for a goal, else the chat's
+/// that drives it.
+pub(super) fn scope_of(db: &Database, session: &str) -> Option<String> {
+    if let Some(helper) = db
+        .with_conn(|c| hq_db::goals::helper(c, session))
+        .ok()
+        .flatten()
+    {
+        return Some(hq_db::goals::charter_scope(&helper.goal_id));
+    }
+    let thread = db
+        .with_conn(|c| registry::get(c, session))
+        .ok()
+        .flatten()
+        .filter(|r| r.drive)
+        .and_then(|r| r.owner_thread)?;
+    Some(format!("{WEB_SCOPE}{thread}"))
+}
+
 /// Whether the charter in force for the chat that drives `session` covers `req`, a path request the
 /// classifier left for the owner. Any doubt is `false`, and the owner is asked as before.
 pub(super) fn covers(db: &Database, session: &str, req: &GrantRequest, now: i64) -> bool {
     if !matches!(req.capability, Capability::FsRead | Capability::FsWrite) {
         return false;
     }
-    let Some(thread) = db
-        .with_conn(|c| registry::get(c, session))
-        .ok()
-        .flatten()
-        .filter(|r| r.drive)
-        .and_then(|r| r.owner_thread)
-    else {
+    let Some(scope) = scope_of(db, session) else {
         return false;
     };
-    let scope = format!("{WEB_SCOPE}{thread}");
     let Ok(Some(row)) = hq_db::charters::active_for_scope(db, &scope, now) else {
         return false;
     };

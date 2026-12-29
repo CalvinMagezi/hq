@@ -30,3 +30,28 @@ A goal needs someone who benefits, 1 to 5 done lines that can be checked, and an
 HQ still asks before merging, pushing a main branch, spending, sending anything in your name,
 deleting outside a worktree, using credentials or changing its own settings. A goal changes none
 of that.
+
+## The loop
+
+The server walks running goals from its driver tick, one pass at a time. A pass reads the database,
+so a goal where nothing happened costs no model call.
+
+1. **Takes in posts.** A finding that names a counted thing (a person, a pull request) becomes that
+   item's task, done by whoever posted it. The same key never makes a second task, and a count never
+   holds more items than it asks for; the rest are set aside.
+2. **Checks what was handed in.** The evidence has to exist (a link that answers, a file that is
+   there). Then a model that did none of the work judges it from what HQ fetched. No reviewer, no
+   pass.
+3. **Measures the done lines.** Counts are database counts, commands are run, and files a command
+   check depends on were fingerprinted at Start: a changed file fails the line. A check HQ cannot run
+   twice pauses that line and says so.
+4. **Stops when met.** Free steps are withdrawn, helpers are stopped, the charter ends and you get
+   one card with the proof.
+5. **Plans, only when something changed.** At most 5 new steps. A step outside the scope asks you to
+   widen it and does not run. Three rounds that move nothing stop new steps and ask once.
+6. **Hands out** free steps to helpers, up to the goal's number at once.
+
+After the first three results HQ asks "More like these, or change something?", and no sixth item of
+a list starts until you answer. After your answer it gives the checker one deliberately wrong item
+once; if that passes, the goal pauses. Check-in dates hold new steps until you say carry on, the end
+date pauses the goal, and Stop everything pauses every goal.

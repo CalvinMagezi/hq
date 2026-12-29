@@ -1,0 +1,1 @@
+**Goals run by themselves.** After Start, HQ hands the steps to helpers, checks what comes back with a model that did not do the work, plans the next steps, and stops when every done line passes. It asks after the first three results, at check-ins and when stuck. Stop everything pauses every goal.

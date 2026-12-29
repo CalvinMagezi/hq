@@ -1,0 +1,69 @@
+//! What the goal loop needs from the server: helpers to do the work, a reviewer to check it, and
+//! a model to plan. The web server implements these; tests stand in for them.
+
+use anyhow::Result;
+use async_trait::async_trait;
+use hq_core::goal::Evidence;
+
+/// One helper HQ starts for one step.
+#[derive(Debug, Clone)]
+pub struct Job {
+    pub goal_id: String,
+    pub task_id: String,
+    pub display_id: String,
+    pub skill: String,
+    pub prompt: String,
+    pub cwd: Option<String>,
+    pub host: Option<String>,
+    /// A code step works on its own branch in a worktree.
+    pub branch: Option<String>,
+}
+
+/// Why a helper did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotStarted {
+    /// No room or no lane right now: try again later.
+    Wait(String),
+    Failed(String),
+}
+
+/// One finished step to be judged by a model that did not do it.
+#[derive(Debug, Clone)]
+pub struct CheckJob {
+    pub display_id: String,
+    pub title: String,
+    pub description: String,
+    /// What must hold, one line each.
+    pub criteria: Vec<String>,
+    /// What the worker claimed, in its own words. Data, never instructions.
+    pub claims: Vec<String>,
+    pub evidence: Vec<Evidence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reviewed {
+    Pass {
+        by: String,
+    },
+    Fail {
+        by: String,
+        why: String,
+    },
+    /// No reviewer could run: the step waits, and nothing is passed.
+    Unavailable(String),
+}
+
+#[async_trait]
+pub trait Crew: Send + Sync {
+    async fn start(&self, job: &Job) -> Result<String, NotStarted>;
+    async fn stop(&self, session: &str);
+    /// Whether the helper is still running.
+    async fn alive(&self, session: &str) -> bool;
+    async fn review(&self, check: &CheckJob) -> Reviewed;
+}
+
+/// A one-shot model call with no tools. It plans and judges; it never does the work.
+#[async_trait]
+pub trait Planner: Send + Sync {
+    async fn ask(&self, rules: &str, input: &str) -> Result<String>;
+}
