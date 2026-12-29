@@ -38,7 +38,8 @@ internal class ClipActions(
 @Composable
 internal fun ClipboardPanel(clips: List<Clip>, height: Dp, actions: ClipActions) {
     Column(Modifier.fillMaxWidth().height(height)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // The words here start and end where the words in the cards below do.
+        Row(Modifier.fillMaxWidth().padding(start = Tokens.Inset + Tokens.KeyInset - Tokens.Gap, end = Tokens.KeyInset), verticalAlignment = Alignment.CenterVertically) {
             Action(stringResource(R.string.back_to_keys), Tokens.Ink, actions.close)
             BasicText(
                 stringResource(R.string.clip_note),
@@ -51,7 +52,7 @@ internal fun ClipboardPanel(clips: List<Clip>, height: Dp, actions: ClipActions)
             if (clips.isEmpty()) {
                 BasicText(
                     stringResource(R.string.clip_empty),
-                    modifier = Modifier.padding(Tokens.Inset),
+                    modifier = Modifier.padding(horizontal = Tokens.Inset + Tokens.KeyInset, vertical = Tokens.Inset),
                     style = TextStyle(color = Tokens.Muted, fontSize = 16.sp),
                 )
             }
@@ -92,6 +93,7 @@ private val SPACES = Regex("""\s+""")
 private fun Action(label: String, color: Color, onClick: () -> Unit) {
     Box(
         Modifier.heightIn(min = Tokens.TouchTarget).widthIn(min = Tokens.TouchTarget)
+            .clip(RoundedCornerShape(Tokens.SmallRadius))
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = Tokens.Gap),
         contentAlignment = Alignment.Center,
     ) {

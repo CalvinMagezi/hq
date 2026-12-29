@@ -79,7 +79,10 @@ internal fun TodayPage(
 @Composable
 private fun ApprovalPanel(rows: TodayRows.Panels, open: (HqDestination) -> Unit) {
     Panel(R.string.panel_needs_you, onClick = { open(HqDestination.INBOX) }) {
-        PanelDetail(pluralStringResource(R.plurals.panel_pending_count, rows.approvals, rows.approvals))
+        PanelDetail(
+            if (rows.approvals == 0) stringResource(R.string.panel_nothing_waiting)
+            else pluralStringResource(R.plurals.panel_waiting_count, rows.approvals, rows.approvals),
+        )
         rows.newestApprovalTitle?.let { PanelDetail(it) }
     }
 }
@@ -87,7 +90,10 @@ private fun ApprovalPanel(rows: TodayRows.Panels, open: (HqDestination) -> Unit)
 @Composable
 private fun TasksPanel(rows: TodayRows.Panels, open: (HqDestination) -> Unit) {
     Panel(R.string.panel_tasks, onClick = { open(HqDestination.TASKS) }) {
-        PanelDetail(pluralStringResource(R.plurals.panel_running_count, rows.runningTasks, rows.runningTasks))
+        PanelDetail(
+            if (rows.runningTasks == 0) stringResource(R.string.panel_no_tasks)
+            else pluralStringResource(R.plurals.panel_running_count, rows.runningTasks, rows.runningTasks),
+        )
         rows.activeTaskTitle?.let { PanelDetail(it) }
     }
 }
@@ -97,7 +103,10 @@ private fun AgentsPanel(rows: TodayRows.Panels, open: (HqDestination) -> Unit) {
     val openChat = { open(HqDestination.CHAT) }
     Panel(R.string.panel_agents, onClick = openChat.takeIf { rows.agents.isEmpty() }) {
         val counts = rows.agentCounts
-        PanelDetail(stringResource(R.string.agent_counts, counts.working, counts.idle, counts.waiting))
+        PanelDetail(
+            if (counts.working + counts.idle + counts.waiting == 0) stringResource(R.string.panel_no_helpers)
+            else stringResource(R.string.agent_counts, counts.working, counts.idle, counts.waiting),
+        )
         rows.agents.forEach { AgentPanelItem(it, openChat) }
     }
 }
