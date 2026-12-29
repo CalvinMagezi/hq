@@ -95,6 +95,15 @@ fn classify(error: &str) -> Cause {
     }
 }
 
+/// Whether the same request is likely to work in a little while: the link or the service failed,
+/// not the key, the credit or the request.
+pub(crate) fn passes(error: &str) -> bool {
+    matches!(
+        classify(error),
+        Cause::Connection | Cause::Busy | Cause::Service
+    )
+}
+
 /// The owner's words for a failed turn: what happened, then what to do. `kept` is true when part
 /// of the reply was already written and stays in the chat.
 pub fn plain(error: &str, kept: bool) -> String {

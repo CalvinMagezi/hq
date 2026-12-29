@@ -5,18 +5,19 @@ import android.os.PowerManager
 import android.util.Log
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.runningChatTurns
 import example.hq.spike.data.runningHelpers
 import java.util.function.BooleanSupplier
 import kotlinx.coroutines.runBlocking
 
 /**
- * Keeps the phone's CPU awake, within a cap, while helpers or edge sessions are doing work that HQ on this phone has to see through
- * (walk-away work, WA8): without it the phone dozes with the screen off, the chat socket and the host link go quiet, and a helper's
- * question waits for the owner to pick the phone up.
+ * Keeps the phone's CPU awake, within a cap, while HQ is writing a reply, or helpers or edge sessions are doing work that HQ on this
+ * phone has to see through (walk-away work, WA8): without it the phone dozes with the screen off, the reply stalls, the chat socket and
+ * the host link go quiet, and a question waits for the owner to pick the phone up.
  *
- * The rules ([WorkWakeRules]) are plain functions so the cap is tested without a phone. This object only reads the two signals, applies
+ * The rules ([WorkWakeRules]) are plain functions so the cap is tested without a phone. This object only reads the three signals, applies
  * the verdict to one partial wake lock, and waits. Nothing runs while there is no work: the loop sleeps until a frame says helpers or
- * edge sessions moved ([poke]), with a long ceiling in case a frame was missed, so idle cost stays what it was.
+ * edge sessions moved or a reply started ([poke]), with a long ceiling in case a frame was missed, so idle cost stays what it was.
  */
 object WorkWake {
     private const val TAG = "HQWORKWAKE"
@@ -28,7 +29,7 @@ object WorkWake {
     @Volatile private var held = false
     @Volatile private var state = WorkWakeRules.Hold.None
 
-    /** Rung when a frame says helpers or edge sessions changed, so the loop looks now and not at the end of its wait. */
+    /** Rung when a frame says a reply started or ended, or helpers or edge sessions changed, so the loop looks now and not at the end of its wait. */
     @JvmStatic fun poke() {
         bell.ring()
     }
@@ -38,7 +39,7 @@ object WorkWake {
         val app = context.applicationContext
         try {
             while (alive.asBoolean) {
-                val work = WorkWakeRules.look({ WorkWakeRules.Work(helpers = liveHelpers(app), edge = liveEdge(app)) }) {
+                val work = WorkWakeRules.look({ WorkWakeRules.Work(helpers = liveHelpers(app), edge = liveEdge(app), turns = runningTurns(app)) }) {
                     Log.w(TAG, "could not look at the work: ${it.javaClass.simpleName}")
                 }
                 if (work != null) apply(app, WorkWakeRules.step(state, work, System.currentTimeMillis()))
@@ -93,6 +94,8 @@ object WorkWake {
         return WorkWakeRules.liveHelpers(rows)
     }
 
+    private fun runningTurns(app: Context): Int = runBlocking { HqServices.get(app).client.runningChatTurns() }
+
     private fun liveEdge(app: Context): Int =
         WorkWakeRules.liveEdge(HqServices.get(app).edgeProgress.sessions.value.values.map { it.phase })
 }
@@ -114,8 +117,8 @@ object WorkWakeRules {
     /** The longest one unbroken stretch of holding. Past it the lock is let go and stays off until the work has all ended and new work starts. */
     const val STRETCH_CAP_MS = 6L * 60 * 60 * 1000
 
-    data class Work(val helpers: Int, val edge: Int) {
-        val any: Boolean get() = helpers > 0 || edge > 0
+    data class Work(val helpers: Int, val edge: Int, val turns: Int = 0) {
+        val any: Boolean get() = helpers > 0 || edge > 0 || turns > 0
     }
 
     /** [since] is when the current stretch began; [capped] means this stretch ran out its cap and holds nothing more. */
@@ -159,6 +162,9 @@ object WorkWakeRules {
         phases.count { !example.hq.spike.edge.EdgeProgressNotification.isCpuIdlePhase(it) }
 
     private const val SHORT_FRAME = 600
+
+    /** The frames that say a reply started or ended. Words inside a message are escaped, so they never match. */
+    fun turnMoved(frame: String): Boolean = frame.contains("\"type\":\"turn_start\"") || frame.contains("\"type\":\"turn_end\"")
 
     /** The small frames that say the helper list moved. Long frames are chat text and never one of these. */
     fun helpersMoved(frame: String): Boolean =

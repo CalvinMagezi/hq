@@ -346,7 +346,10 @@ impl Call<'_> {
                 bail!("that terminal waits at a dialog. Answer it with action keys first.");
             }
             let running = running(
-                self.seen_by_the_app(&computer).remove(&pane),
+                self.floors(&computer)
+                    .panes
+                    .remove(&pane)
+                    .map(|p| (p.agent, p.state)),
                 &info.kind,
                 info.status,
             );

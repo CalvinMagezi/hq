@@ -1,0 +1,1 @@
+**HQ plans bigger asks before it starts.** When you ask for something with several steps, it works out the result you are after, the parts and a route for each, and keeps going on the parts that are not waiting on anything. A quick ask is answered as before.

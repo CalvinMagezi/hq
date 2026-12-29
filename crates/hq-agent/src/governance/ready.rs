@@ -16,6 +16,8 @@ impl GovernedTool {
     /// What the model is told instead of the owner being asked, when the call could not run.
     pub(super) async fn cannot_run(&self, args: &Value) -> Option<String> {
         let why = self.inner.cannot_run_now(args).await?;
+        // A thing that could not happen is a dead end like any other, not a refusal.
+        crate::session::second_route::got_past();
         info!(
             tool = self.inner.name(),
             why, "not put to the owner: it could not run now"

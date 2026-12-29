@@ -96,6 +96,8 @@ class AndroidDownloadEnv(private val context: Context) : DownloadEnv {
         Thread(run, "download").start()
     }
 
+    override fun finish(item: Item, patch: File): Boolean = item.makes?.let { example.hq.spike.update.ApkRebuild.run(app, it, patch, File(dir(app), it.dest)) } ?: true
+
     /** True while the phone has a connection and a callback is wanted for changes to it. */
     fun watch(onChange: () -> Unit): ConnectivityManager.NetworkCallback? {
         val cb = object : ConnectivityManager.NetworkCallback() {

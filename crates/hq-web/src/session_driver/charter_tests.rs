@@ -149,6 +149,11 @@ fn only_a_helper_with_nothing_unsure_and_a_task_at_review_is_a_clean_finish() {
     };
     assert!(is_clean_finish(Some(&clean), task.as_ref()));
     assert!(!is_clean_finish(Some(&unsure), task.as_ref()));
+    let untried = registry::settle::DoneReport {
+        untried: true,
+        ..clean.clone()
+    };
+    assert!(!is_clean_finish(Some(&untried), task.as_ref()));
     assert!(!is_clean_finish(None, task.as_ref()));
     assert!(!is_clean_finish(Some(&clean), None));
     let mut working = task.unwrap();

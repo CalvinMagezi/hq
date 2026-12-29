@@ -53,6 +53,29 @@ impl FetchedPage {
         self
     }
 
+    /// Keeps only the parts that hold the words looked for, up to `max` bytes, so one detail deep
+    /// in a long page or PDF does not cost the whole of it. Call it on the uncut page.
+    pub fn keep_matching(&mut self, find: &str, max: usize) {
+        let found = super::read::matching(find, &self.content, max);
+        let looked = self.content.len();
+        let note = if found.matched == 0 {
+            format!("none of the words in \"{find}\" are in the {looked} characters read")
+        } else {
+            format!(
+                "showing {} of {} parts holding words from \"{find}\", out of {looked} characters",
+                found.shown, found.matched
+            )
+        };
+        self.content = if found.matched == 0 {
+            String::new()
+        } else {
+            found.text
+        };
+        // Cutting is what `find` was asked to do, so no line says to fetch the rest.
+        self.truncated = false;
+        self.notes.push(sanitize_note(&note));
+    }
+
     /// What to do about a page that was cut short; the full text is kept for a while, so asking
     /// again is quick.
     pub(super) fn how_to_read_the_rest(&self) -> Option<String> {
@@ -65,7 +88,7 @@ impl FetchedPage {
         }
         self.truncated.then(|| {
             format!(
-                "cut at {} of {} characters; for the rest, call again with max_chars {}",
+                "cut at {} of {} characters; call again with find (the words you need) or with max_chars {}",
                 self.content.len(),
                 self.total_chars,
                 self.total_chars

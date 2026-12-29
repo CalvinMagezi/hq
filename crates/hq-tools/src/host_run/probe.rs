@@ -1131,7 +1131,9 @@ fn jq_picks(v: &str) -> bool {
         && v.len() <= 1000
         && !v.starts_with('-')
         && !v.chars().any(char::is_control)
-        && !v.to_ascii_lowercase().contains("env")
+        && !v
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .any(|word| word.eq_ignore_ascii_case("env"))
 }
 
 /// `repos/acme/app/pulls?state=open`: a path with an optional query, never an address.

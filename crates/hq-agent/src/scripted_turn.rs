@@ -41,6 +41,8 @@ pub struct TurnLog {
     /// Everything the model could read when it made its last move: the prompt, its own calls and
     /// every result it was told.
     pub transcript: String,
+    /// The reply the turn ended on.
+    pub answer: String,
 }
 
 impl TurnLog {
@@ -184,7 +186,13 @@ pub async fn run_owner_turn(
         ..SessionConfig::default()
     };
     let mut session = AgentSession::new(script.clone(), registry, config);
-    let _ = session.prompt(prompt).await;
+    // As the owner's web chat has it.
+    session.set_second_route(Vec::new());
+    let answer = session
+        .prompt(prompt)
+        .await
+        .map(|r| r.text().to_string())
+        .unwrap_or_default();
     let transcript = script
         .last_request
         .lock()
@@ -194,5 +202,9 @@ pub async fn run_owner_turn(
         .collect::<Vec<_>>()
         .join("\n---\n");
     let ran = ran.lock().unwrap().clone();
-    TurnLog { ran, transcript }
+    TurnLog {
+        ran,
+        transcript,
+        answer,
+    }
 }

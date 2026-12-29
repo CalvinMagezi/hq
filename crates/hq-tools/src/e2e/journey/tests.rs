@@ -420,3 +420,17 @@ fn a_last_page_still_arriving_is_waited_for() {
     let (outcome, report) = run.end("passed");
     assert_eq!(outcome, "passed", "{report}");
 }
+
+#[test]
+fn only_this_apps_walks_that_can_be_walked_again_are_offered() {
+    let saved = vec![
+        json!({ "journey": "add-item", "target": "https://app.example.com", "can_replay": true }),
+        json!({ "journey": "never-finished", "target": "https://app.example.com", "can_replay": false }),
+        json!({ "journey": "other-app", "target": "https://other.example.com", "can_replay": true }),
+    ];
+    assert_eq!(
+        replayable(&saved, "https://app.example.com"),
+        vec!["add-item"]
+    );
+    assert!(replayable(&saved, "https://new.example.com").is_empty());
+}

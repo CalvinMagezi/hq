@@ -424,6 +424,12 @@ impl HqTool for DeviceStateTool {
     fn description(&self) -> &str {
         "How a machine is doing and what is plugged into it. host is a name from host_overview (omit for this device; \"all\" for one line each). groups picks any of power, storage, memory, load, thermal, network, data (HQ's own use on a phone), uptime, tools (agent programs), attached (serial boards and Android devices on a computer; ask with host \"all\" to find which has one). Default: power, storage, memory, network. Each group says how old it is or why it is missing; an offline machine shows its last facts labelled offline. fresh asks the machine now."
     }
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "How a computer or phone is doing and what is plugged into it. \
+             battery power disk memory usb serial board esp32 arduino attached device",
+        )
+    }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",

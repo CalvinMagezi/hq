@@ -355,21 +355,6 @@ async fn what_a_sealed_run_prints_counts_as_outside_text() {
     assert!(g.taint().is_tainted() && !g.taint().is_hard_tainted());
 }
 
-/// With nobody to ask, a command runs only sealed, and only in a work folder.
-#[tokio::test]
-async fn a_turn_hq_started_by_itself_gets_none_of_it() {
-    let (_db, mut g) = chat(false);
-    g.set_owner_approval(None);
-    g.taint().set_unattended();
-    for argv in [
-        vec!["jq", ".name", "package.json"],
-        vec!["rm", "-rf", "dist"],
-        vec!["pnpm", "install"],
-    ] {
-        assert!(run(&g, on(APP, &argv)).await.is_err(), "{argv:?}");
-    }
-}
-
 /// A one-pager made from teammates' notes is saved in the owner's own Drive with no card, though
 /// the chat read outside text. Sharing it, mailing it, or saving it where others look, asks.
 #[tokio::test]
@@ -499,5 +484,83 @@ async fn a_delete_or_a_hidden_folder_still_asks() {
         let (_db, g) = chat(true);
         let told = run(&g, on(HQ, &argv)).await.unwrap_err();
         assert!(told.contains(ASKED), "{argv:?}: {told}");
+    }
+}
+
+/// A turn HQ started to carry the work on: a helper finished, a watch fired. What needs the owner
+/// goes on a card for their phone.
+fn hqs_own_turn(tainted: bool) -> (Arc<hq_db::Database>, ToolGuardian) {
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let mut g = ToolGuardian::new(
+        vec![std::env::temp_dir()],
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    g.set_park_raiser(Some(OwnerApproval::new(db.clone(), "web:t1")));
+    g.taint().set_unattended();
+    if tainted {
+        g.taint().mark("web_fetch");
+    }
+    (db, g)
+}
+
+const SCRATCH: &str = "/Users/alice/Documents/HQ/acme-scratch";
+const CLONED: &str = "/Users/alice/Documents/HQ/acme-scratch/app";
+
+#[tokio::test]
+async fn hqs_own_turn_asks_no_more_than_a_typed_one() {
+    let statuses = "repos/acme/app/deployments/1001/statuses";
+    let filter = "map({state,environment})";
+    for tainted in [false, true] {
+        for (db, g) in [chat(tainted), hqs_own_turn(tainted)] {
+            for (cwd, argv) in [
+                (SCRATCH, vec!["gh", "api", statuses, "--jq", filter]),
+                (SCRATCH, vec!["cat", "release-notes.md"]),
+                (SCRATCH, vec!["gh", "pr", "view", "7", "--repo", "acme/app"]),
+                (
+                    SCRATCH,
+                    vec![
+                        "git",
+                        "clone",
+                        "--no-checkout",
+                        "https://github.com/acme/app.git",
+                        CLONED,
+                    ],
+                ),
+                (SCRATCH, vec!["mkdir", "out"]),
+                (HOME, vec!["python3", "-c", "print(1)"]),
+                (APP, vec!["cargo", "test"]),
+            ] {
+                let got = run(&g, on(cwd, &argv)).await;
+                let got = got.unwrap_or_else(|why| panic!("tainted {tainted}, {argv:?}: {why}"));
+                assert!(got[MARKER_ARG].is_string(), "{argv:?}");
+            }
+            assert_eq!(cards(&db), 0, "tainted {tainted}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn hqs_own_turn_still_asks_for_what_cannot_be_taken_back_or_reaches_others() {
+    for tainted in [false, true] {
+        for argv in [
+            &["gh", "api", "repos/acme/app/issues", "-f", "title=x"][..],
+            &["gh", "api", "repos/acme/app/deployments", "--jq", "env"],
+            &[
+                "gh",
+                "api",
+                "repos/acme/app/deployments",
+                "--jq",
+                "$ENV.GH_TOKEN",
+            ],
+            &["gh", "pr", "merge", "7"],
+            &["git", "push", "origin", "main"],
+            &["git", "push", "origin", "hq/fix"],
+            &["curl", "-d", "@notes.txt", "https://example.com"],
+            &["rm", "-rf", "/Users/alice/Documents/HQ/acme-scratch"],
+        ] {
+            let (_db, g) = hqs_own_turn(tainted);
+            run(&g, on(APP, argv)).await.expect_err(&argv.join(" "));
+        }
     }
 }

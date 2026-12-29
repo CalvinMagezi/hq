@@ -50,6 +50,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     // Sessions, hosts and helpers.
     spec("session_history", Surfaces::Both, session_history).db(),
     spec("topics", Surfaces::Chat, topics).db(),
+    spec("split_work", Surfaces::Chat, split_work).db(),
     spec("topic_read", Surfaces::Mcp, topic_read).db(),
     spec("self_update", Surfaces::Both, self_update).db(),
     spec("harness_session", Surfaces::Both, harness_session).db(),
@@ -277,8 +278,20 @@ fn topics(s: &ToolServices) -> Tools {
     tools
 }
 
+/// Jobs beside the chat are started only from a turn the owner typed in the main chat, so a job
+/// cannot split again.
+fn split_work(s: &ToolServices) -> Tools {
+    let Some(main) = typed_in_main(s, &s.db()) else {
+        return Vec::new();
+    };
+    vec![Box::new(hq_tools::split_work::SplitWorkTool::new(
+        main,
+        hq_tools::split_work::shared_starter_cell(),
+    ))]
+}
+
 /// The main chat's id, when this is a turn the owner typed there. A topic chat, a helper, a
-/// routine and another program's question do not pass work to a topic.
+/// routine and another program's question do not pass work to a topic or start a job.
 fn typed_in_main(s: &ToolServices, db: &hq_db::Database) -> Option<String> {
     let chat = s.chat.as_ref()?;
     if chat.provenance != hq_core::self_management::Provenance::OwnerTyped {

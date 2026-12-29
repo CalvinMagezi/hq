@@ -63,6 +63,7 @@ pub mod google;
 #[cfg(feature = "gws")]
 pub mod gws;
 pub mod handoff;
+pub mod hands;
 pub mod harness_chunk;
 pub mod harness_session;
 pub mod harness_usage;
@@ -130,8 +131,10 @@ pub mod skills;
 pub mod skip_permissions;
 pub mod skip_rules;
 pub mod slash_commands;
+pub mod solution_notes;
 pub mod spawned_marker;
 pub mod spill;
+pub mod split_work;
 pub mod system_info;
 pub mod task_classifier;
 pub mod task_lifecycle_settings;

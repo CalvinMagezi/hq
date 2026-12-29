@@ -29,6 +29,9 @@ struct State {
     seeded: bool,
 }
 
+/// The key of `AgentView::meta` the app puts a plain shell's running program under.
+pub const PROGRAM_META: &str = "program";
+
 pub struct PresenceOut {
     dir: PathBuf,
     state: Mutex<State>,
@@ -64,6 +67,7 @@ fn note_for_with_repo(
             panes.push(PanePresence {
                 pane: pane.id.clone(),
                 tab: tab.id.clone(),
+                tab_name: tab.name.clone(),
                 cwd: live
                     .map(|a| a.cwd.clone())
                     .filter(|c| !c.is_empty())
@@ -73,6 +77,7 @@ fn note_for_with_repo(
                 since_secs: live.map_or(0, |a| a.since_secs),
                 title: live.map(|a| a.title.clone()).unwrap_or_default(),
                 asks: live.and_then(|a| a.asks.clone()),
+                program: live.and_then(|a| a.meta.get(PROGRAM_META).cloned()),
             });
         }
     }

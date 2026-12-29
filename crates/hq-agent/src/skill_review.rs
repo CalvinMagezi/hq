@@ -9,8 +9,10 @@
 //! (`hold`): wording that skips a check, a removed safety rule, a network
 //! command, credentials or an address, a big rewrite, or a broken fixture.
 //! `triage` re-screens what an earlier version held for a weaker reason.
+//! `note` keeps what a session found out as a solution note, from the same call.
 
 mod hold;
+mod note;
 mod triage;
 
 pub use hold::{Answer, HOLD_SOURCE, answer_hold};
@@ -153,6 +155,7 @@ enum Op {
         #[serde(default)]
         reason: String,
     },
+    Note(note::NoteOp),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -160,6 +163,8 @@ pub enum Change {
     Created,
     Patched,
     HintsLearned,
+    /// A solution note, not a skill: `Applied::name` is its title.
+    Noted,
 }
 
 /// A skill change the review made, for the notice and the caller's log.
@@ -179,6 +184,8 @@ pub struct Applied {
     pub excerpt: String,
     /// Hash of the text that was written or staged: what an approval is tied to.
     pub sha: String,
+    /// Where a solution note was written; `None` for a skill change.
+    pub path: Option<String>,
 }
 
 /// What `commit` did with a change.
@@ -266,6 +273,8 @@ pub async fn run(
         session_id,
         write_approval,
         tainted,
+        // Only after real work, and not when the turn already wrote its own note.
+        notes: full && !write_approval && !note::turn_wrote_one(messages),
     };
     review.run(messages, &loaded, db, &llm).await
 }
@@ -277,6 +286,8 @@ struct Review<'a> {
     /// The session read text an outsider could have written. It does not hold a change by
     /// itself (the change is screened on its own text) but the audit line says so.
     tainted: bool,
+    /// Whether this review may also keep a solution note.
+    notes: bool,
 }
 
 impl Review<'_> {
@@ -291,9 +302,14 @@ impl Review<'_> {
         db: Option<&hq_db::Database>,
         llm: &hq_memory::MemoryLlm,
     ) -> Result<Vec<Applied>> {
-        let prompt = build_prompt(&self.skills_dir(), messages, loaded, db);
+        let mut system = SYSTEM.to_string();
+        let mut prompt = build_prompt(&self.skills_dir(), messages, loaded, db, self.notes);
+        if self.notes {
+            system.push_str(note::INSTRUCTION);
+            prompt = format!("{}{prompt}", note::on_file_section(self.vault_path));
+        }
         let reply =
-            hq_llm::with_origin(hq_llm::origin::SKILL_REVIEW, llm.chat(SYSTEM, &prompt)).await?;
+            hq_llm::with_origin(hq_llm::origin::SKILL_REVIEW, llm.chat(&system, &prompt)).await?;
         let reply = parse_reply(&reply)?;
         if let Some(action) = reply.action.as_deref().filter(|a| *a != "none") {
             tracing::warn!(
@@ -304,11 +320,14 @@ impl Review<'_> {
         if let Some(db) = db {
             record_verdicts(db, loaded, &reply.verdicts);
         }
-        let applied: Vec<Applied> = reply
-            .ops
+        // One note a review, on top of the skill ops.
+        let (notes, skills): (Vec<_>, Vec<_>) =
+            reply.ops.into_iter().partition(|op| op["op"] == "note");
+        let applied: Vec<Applied> = skills
             .into_iter()
             .take(MAX_OPS)
-            .filter_map(|op| match self.apply(op) {
+            .chain(notes.into_iter().take(1))
+            .filter_map(|op| match self.apply(op, db) {
                 Ok(a) => Some(a),
                 Err(e) => {
                     tracing::warn!(%e, "skill review op skipped");
@@ -322,8 +341,10 @@ impl Review<'_> {
         Ok(applied)
     }
 
-    fn apply(&self, op: serde_json::Value) -> Result<Applied> {
+    fn apply(&self, op: serde_json::Value, db: Option<&hq_db::Database>) -> Result<Applied> {
         match serde_json::from_value::<Op>(op)? {
+            Op::Note(_) if !self.notes => bail!("this review keeps no notes"),
+            Op::Note(op) => note::keep(self.vault_path, db, self.session_id, op),
             Op::Create {
                 name,
                 description,
@@ -516,6 +537,7 @@ fn applied(name: &str, change: Change, reason: String, done: Committed) -> Appli
         why_held: done.why_held,
         excerpt: done.excerpt,
         sha: done.sha,
+        path: None,
     }
 }
 
@@ -627,6 +649,7 @@ fn build_prompt(
     messages: &[ChatMessage],
     loaded: &[RecentSkill],
     db: Option<&hq_db::Database>,
+    roomy_answer: bool,
 ) -> String {
     let catalog = catalog(skills_dir, db);
     let bodies = loaded_bodies(skills_dir, loaded);
@@ -642,7 +665,7 @@ fn build_prompt(
         } else {
             &bodies
         },
-        transcript(messages),
+        transcript(messages, roomy_answer),
     )
 }
 
@@ -709,11 +732,25 @@ fn loaded_bodies(skills_dir: &Path, loaded: &[RecentSkill]) -> String {
 }
 
 /// Redacted before truncation, so a cut can only land inside a placeholder.
-fn transcript(messages: &[ChatMessage]) -> String {
+fn transcript(messages: &[ChatMessage], roomy_answer: bool) -> String {
     let start = messages.len().saturating_sub(TRANSCRIPT_LOOKBACK);
-    messages[start..]
+    let answer = roomy_answer
+        .then(|| {
+            messages
+                .iter()
+                .rposition(|m| m.role == hq_core::types::MessageRole::Assistant)
+        })
+        .flatten();
+    messages
         .iter()
-        .map(|m| {
+        .enumerate()
+        .skip(start)
+        .map(|(i, m)| {
+            let max = if answer == Some(i) {
+                note::FINAL_ANSWER_CHARS
+            } else {
+                MAX_MESSAGE_CHARS
+            };
             let role = format!("{:?}", m.role).to_lowercase();
             let calls: Vec<&str> = m.tool_calls.iter().map(|t| t.name.as_str()).collect();
             let calls = if calls.is_empty() {
@@ -721,10 +758,7 @@ fn transcript(messages: &[ChatMessage]) -> String {
             } else {
                 format!(" [calls: {}]", calls.join(", "))
             };
-            format!(
-                "{role}{calls}: {}",
-                clip(&redact_secrets(&m.content), MAX_MESSAGE_CHARS)
-            )
+            format!("{role}{calls}: {}", clip(&redact_secrets(&m.content), max))
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -753,13 +787,20 @@ fn change_label(change: Change) -> &'static str {
         Change::Created => "learned",
         Change::Patched => "improved",
         Change::HintsLearned => "hints learned",
+        Change::Noted => "kept",
     }
 }
 
 /// One quiet FYI for what went live, and one Needs you item for each change that waits. The
 /// FYI is a tip: no push, no badge, no count (`inbox_prefs`, `web_push::alerts_owner`).
 fn notify(vault_path: &Path, applied: &[Applied]) {
-    let live: Vec<&Applied> = applied.iter().filter(|a| !a.held).collect();
+    for noted in applied.iter().filter(|a| a.change == Change::Noted) {
+        note::notify(vault_path, noted);
+    }
+    let live: Vec<&Applied> = applied
+        .iter()
+        .filter(|a| !a.held && a.change != Change::Noted)
+        .collect();
     if !live.is_empty() {
         notify_live(vault_path, &live);
     }

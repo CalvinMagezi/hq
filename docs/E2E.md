@@ -40,6 +40,22 @@ page built by its own scripts needs `scripts: true`. `test_browser`, for helpers
 still tests on your computers only. One thing differs from a computer: a lane is a process of the HQ
 app, so it can read the files the app can read if a flaw in the engine let a page take it over.
 
+## HQ tries what it changes
+
+Testing does not wait to be asked for.
+
+- **A helper** that changed files and calls `report_done` without `checked` (how it tried the change)
+  is asked once, and the answer names the check that fits: the repository's own tests, the command
+  itself, `test_browser` with `problems`, `audit`, `layout` and `speed` for a screen, `device_run` for
+  iPhone or Windows, or plainly why it cannot be tried. What it says is kept as its own word. If it
+  still says nothing, the report is marked untried: HQ is told so, and does not close such a helper as
+  cleanly finished.
+- **HQ's chat** is pointed at `e2e` or `device_run` when a message is about something working, and the
+  Chrome tool says to use `e2e` for testing.
+- **Saved walks** come back: `start` on an app that has one says which, to walk again with no model.
+
+HQ does not check a helper's account of its testing.
+
 ## HQ's own coder looks at its pages (`web_check`)
 
 The coder HQ runs itself (`harness: "hq-edge"`), on a phone as anywhere else, can open a page from its

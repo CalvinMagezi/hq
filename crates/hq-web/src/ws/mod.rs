@@ -42,6 +42,9 @@ mod screen_tests;
 #[cfg(test)]
 mod shared_tests;
 mod sinks;
+mod split;
+#[cfg(test)]
+mod split_tests;
 mod steer;
 mod stream;
 #[cfg(test)]
@@ -69,6 +72,7 @@ pub(crate) use thread::{fold_config, thread_title};
 use thread::{open_thread, thread_history, with_quote};
 
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
+pub(crate) use split::WebJobStarter;
 pub(crate) use stream::{
     at_work, report_after_restart as report_streams_after_restart, sweep as sweep_streams,
 };
@@ -493,6 +497,10 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
     }
     let slot = state.active_chat_turns.write().await.remove(thread_id);
     crate::session_driver::turn_ended();
+    hq_tools::hands::release(&format!("web:{thread_id}"));
+    if slot.is_some() && matches!(after, AfterEnd::KeepWaiting) {
+        split::owner_stopped();
+    }
     let mut message_id = None;
     let mut resend = None;
     let stopped = slot.is_some() && matches!(after, AfterEnd::KeepWaiting);
@@ -1435,7 +1443,11 @@ impl ChatTurn {
                 None => topic_dispatch::End::Finished { waiting },
             };
             topic_dispatch::report(&self.db, &self.tx, t, saved.as_ref(), end);
-            stream::report(&self.db, &self.tx, t, saved.as_ref(), end);
+            if let Some((home, joined)) = stream::report(&self.db, &self.tx, t, saved.as_ref(), end)
+                && let Some(state) = steer::state_of(&self.record)
+            {
+                split::join(state, home, joined);
+            }
         }
         // A message the reply never took is sent again, so a reply answers it.
         if removed {
@@ -1443,6 +1455,7 @@ impl ChatTurn {
         }
         // After the slot is gone, so a wake the driver skipped for this turn finds the chat free.
         crate::session_driver::turn_ended();
+        hq_tools::hands::release(&format!("web:{t}"));
         // A new chat's first reply is done: HQ names it, unless the owner turned that off or an ask is running.
         if failure.is_none() && self.ask.is_none() && !content.is_empty() {
             self.name_chat_later(t);

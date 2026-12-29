@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use super::{StepWords, short, text};
+use crate::command_words;
 
 /// (tool, action, line naming the computer, line without). An action of `""` is any other one.
 pub(super) const ON_COMPUTER: &[(&str, &str, &str, &str)] = &[
@@ -309,6 +310,8 @@ pub(super) const BY_ACTION: &[(&str, &str, &str)] = &[
 #[cfg(test)]
 pub(super) const OTHER_KEYS: &[&str] = &[
     "program_on",
+    "command_to",
+    "command_to_on",
     "job_given",
     "job_given_on",
     "browser_opened",
@@ -361,6 +364,22 @@ fn program(args: &Value) -> Option<String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c));
     (plain && !WRAPPERS.contains(&name)).then(|| name.to_string())
+}
+
+/// What the command does, from the fixed phrases its permission card uses. A command that could
+/// not be read through gets no phrase, so the line never says less than it does.
+fn doing(args: &Value) -> Option<String> {
+    let argv: Vec<String> = args
+        .get("argv")?
+        .as_array()?
+        .iter()
+        .map(|w| w.as_str().map(str::to_string))
+        .collect::<Option<_>>()?;
+    if argv.is_empty() {
+        return None;
+    }
+    let plain = command_words::describe(&argv);
+    (plain.effect != command_words::Effect::Unsure).then_some(plain.headline)
 }
 
 /// The computer a call names. `laptop:desk` is the desktop app's terminals on `laptop`, and
@@ -443,6 +462,14 @@ pub(super) fn words(tool: &str, args: &Value) -> Option<StepWords> {
     let action = text(args, "action").unwrap_or_default();
     match tool {
         "host_run" => {
+            if let Some(action) = doing(args) {
+                return Some(match computer(args) {
+                    Some(host) => {
+                        StepWords::with("command_to_on", &[("action", &action), ("host", &host)])
+                    }
+                    None => StepWords::with("command_to", &[("action", &action)]),
+                });
+            }
             if let (Some(program), Some(host)) = (program(args), computer(args)) {
                 return Some(StepWords::with(
                     "program_on",
