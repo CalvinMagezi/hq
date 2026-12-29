@@ -1,0 +1,1 @@
+**Helpers can save notes on any task.** When a task names no folder, its helper now saves into the task's own folder under `Notebooks/Tasks/`, instead of leaving the result in a comment. It still cannot overwrite or delete anything.
