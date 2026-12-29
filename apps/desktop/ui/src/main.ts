@@ -80,9 +80,9 @@ async function refresh(tick = false) {
 
 /** Before anything was read there is nothing else on the card, so the fault is said there and not in a notice. */
 function sayUnread(why: string) {
-  $('hub-title').textContent = 'Could not look at this computer'
-  $('hub-status').textContent = 'Unknown'
-  $('hub-lines').replaceChildren(el('p', why), el('p', 'It tries again every few seconds.'))
+  $('hub-title').textContent = t('hub_unread_title')
+  $('hub-status').textContent = t('hub_unread_state')
+  $('hub-lines').replaceChildren(el('p', why), el('p', t('hub_unread_retry')))
 }
 
 /** The arrow keys move along the tabs, as in every other row of tabs. */
@@ -96,6 +96,9 @@ function onTabKey(e: KeyboardEvent) {
 }
 
 initToast()
+// Said until the first answer is in.
+$('hub-title').textContent = t('hub_first_look_title')
+$('hub-status').textContent = t('hub_first_look')
 document.querySelectorAll<HTMLButtonElement>('nav [data-tab]').forEach((b) => {
   b.addEventListener('click', () => showTab(b.dataset.tab as TabName))
   b.addEventListener('keydown', onTabKey)
