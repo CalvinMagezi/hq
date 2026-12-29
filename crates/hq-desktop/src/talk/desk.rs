@@ -95,6 +95,8 @@ impl HubDesk {
         let answer = self
             .client
             .post(format!("{}/{what}", self.base))
+            // HQ wants it on whatever answers for the owner.
+            .header("x-hq-client", "desktop")
             .bearer_auth(&self.token)
             .json(body)
             .timeout(within)
@@ -256,6 +258,9 @@ mod tests {
                     return Err(StatusCode::UNAUTHORIZED);
                 }
                 let path = uri.path().trim_start_matches("/api/talk").to_string();
+                if !path.is_empty() && !headers.contains_key("x-hq-client") {
+                    return Err(StatusCode::FORBIDDEN);
+                }
                 let body = serde_json::from_slice(&body).unwrap_or_default();
                 let first = {
                     let mut asked = asked.lock().unwrap();
