@@ -15,6 +15,7 @@ use hq_llm::provider::{ChatRequest, LlmProvider};
 use hq_tools::goals::checks::HqProbe;
 use hq_tools::goals::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
 use hq_tools::goals::pass;
+use hq_tools::tasks::verify::reviewer::family_of;
 use serde_json::{Value, json};
 
 use crate::WsState;
@@ -26,13 +27,13 @@ const MAX_EVIDENCE: usize = 6;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-struct Model {
-    router: hq_llm::router::LlmRouter,
+struct Model<'a> {
+    router: &'a hq_llm::router::LlmRouter,
     model: String,
 }
 
 #[async_trait]
-impl Planner for Model {
+impl Planner for Model<'_> {
     async fn ask(&self, rules: &str, input: &str) -> Result<String> {
         let msg = |role, content: &str| ChatMessage {
             image_parts: Vec::new(),
@@ -64,7 +65,19 @@ impl Planner for Model {
 
 struct Helpers<'a> {
     state: &'a WsState,
-    model: &'a Model,
+    router: &'a hq_llm::router::LlmRouter,
+    /// The models that may check a step, the default one first.
+    checkers: Vec<String>,
+}
+
+/// The first model that is not of the family that did the work; the default when there is none.
+fn checker(models: &[String], worker: &str) -> String {
+    models
+        .iter()
+        .find(|m| worker.is_empty() || family_of(m) != worker)
+        .or(models.first())
+        .cloned()
+        .unwrap_or_default()
 }
 
 async fn observe(state: &WsState, check: &CheckJob) -> Value {
@@ -167,7 +180,11 @@ impl Crew for Helpers<'_> {
 
     async fn review(&self, check: &CheckJob) -> Reviewed {
         let observations = observe(self.state, check).await;
-        hq_tools::goals::review::by_model(self.model, &self.model.model, check, observations).await
+        let model = Model {
+            router: self.router,
+            model: checker(&self.checkers, &check.worker),
+        };
+        hq_tools::goals::review::by_model(&model, &model.model, check, observations).await
     }
 }
 
@@ -194,13 +211,17 @@ pub(crate) fn tick(state: &Arc<WsState>) {
         }
         let _done = Done;
         let config = HqConfig::load().unwrap_or_default();
+        let router = hq_llm::router::LlmRouter::from_env();
         let model = Model {
-            router: hq_llm::router::LlmRouter::from_env(),
+            router: &router,
             model: config.default_model.clone(),
         };
+        let mut checkers = vec![config.default_model.clone()];
+        checkers.extend(config.tasks.verification.reviewers());
         let crew = Helpers {
             state: &state,
-            model: &model,
+            router: &router,
+            checkers,
         };
         let env = pass::Env {
             db: &state.db,
@@ -214,4 +235,18 @@ pub(crate) fn tick(state: &Arc<WsState>) {
             tracing::warn!(error = %format!("{e:#}"), "goals: pass failed");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checker;
+
+    #[test]
+    fn a_step_is_checked_by_another_family_where_one_is_set_up() {
+        let models = ["openai/gpt-x".to_string(), "claude-x".to_string()];
+        assert_eq!(checker(&models, "openai"), "claude-x");
+        assert_eq!(checker(&models, "anthropic"), "openai/gpt-x");
+        assert_eq!(checker(&models, ""), "openai/gpt-x");
+        assert_eq!(checker(&models[..1], "openai"), "openai/gpt-x");
+    }
 }

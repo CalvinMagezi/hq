@@ -1,0 +1,1 @@
+**Goals draw on more than HQ's own helpers.** Each goal has a board, so outside agents such as Claude, ChatGPT or Gemini can work it from one pasted instruction. A stuck step is tried another way before HQ asks, and finished work is checked by another model family where one is set up.

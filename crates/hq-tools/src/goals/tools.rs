@@ -441,7 +441,8 @@ impl HqTool for GoalPost {
     fn description(&self) -> &str {
         "Post on a goal's board about a task or a done line: finding (evidence and source, no \
          verdict; `item` proposes a new list item), handoff (what finished), blocked (with what was \
-         tried), question, or tried_failed. A post never starts work; HQ plans from it. No \
+         tried), question (one; `answers` answers one once), or tried_failed. A post never starts \
+         work; HQ plans from it. No \
          greetings, thanks or votes."
     }
     fn parameters(&self) -> Value {
@@ -455,6 +456,7 @@ impl HqTool for GoalPost {
                 "line": { "type": "integer", "description": "Done line number" },
                 "source": { "type": "string" },
                 "tried": { "type": "string" },
+                "answers": { "type": "integer", "description": "The number of the question this answers" },
                 "evidence": { "type": "array", "description": "{type: link, url} | {type: file, path} | {type: command, argv, exit} | {type: count, n}", "items": { "type": "object" } },
                 "item": { "type": "object", "description": "finding only: {key, title}, such as person:jane-doe" },
                 "actor": { "type": "string" }
@@ -497,12 +499,22 @@ impl HqTool for GoalPost {
         }
         let author = author(&args);
         let now = now();
-        let id = self.db.with_conn(|c| {
+        let (id, repeat) = self.db.with_conn(|c| {
             if let Some(t) = &task {
                 goals::write_refusal(c, &t.task_id)?;
             }
-            goals::add_post(c, &goal.id, &post, &author, now)
+            if let Some(why) = goals::post_refusal(c, &goal.id, &post)? {
+                bail!(why);
+            }
+            if let Some(id) = goals::same_post(c, &goal.id, &post)? {
+                return Ok((id, true));
+            }
+            Ok((goals::add_post(c, &goal.id, &post, &author, now)?, false))
         })?;
-        Ok(json!({ "posted": id, "goal_id": goal.id }))
+        let mut out = json!({ "posted": id, "goal_id": goal.id });
+        if repeat {
+            out["already_there"] = json!(true);
+        }
+        Ok(out)
     }
 }

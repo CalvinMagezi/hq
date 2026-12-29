@@ -3,7 +3,7 @@
 //! ([`claim_refusal`], [`OFFERABLE`]) and may work on it be saved ([`write_refusal`]).
 
 use anyhow::{Result, bail};
-use hq_core::goal::{CAP_BEFORE_FIRST_THREE, Post, Spec, State};
+use hq_core::goal::{CAP_BEFORE_FIRST_THREE, POSTS_SHOWN, Post, PostKind, Spec, State};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
@@ -39,6 +39,9 @@ pub struct Goal {
     pub started_at: Option<i64>,
     pub closed_at: Option<i64>,
 }
+
+/// How far back the board is searched for an answer or a repeat.
+const POSTS_KEPT: usize = 200;
 
 const COLS: &str = "id, number, state, spec, thread_id, initiative_id, note_path, version, \
     review_on, ends_on, first_three, cap_items, hold_new, stalled_passes, last_score, \
@@ -712,6 +715,81 @@ pub fn add_post(
         ],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+/// Why a post may not go on the board: only an open question is answered, once.
+pub fn post_refusal(conn: &Connection, goal_id: &str, post: &Post) -> Result<Option<String>> {
+    let Some(question) = post.answers else {
+        return Ok(None);
+    };
+    let posts = posts(conn, goal_id, POSTS_KEPT)?;
+    let Some(asked) = posts.iter().find(|p| p.id == question) else {
+        return Ok(Some(format!("there is no post {question} on this board")));
+    };
+    if asked.post.kind != PostKind::Question {
+        return Ok(Some(format!("post {question} is not a question")));
+    }
+    Ok(posts
+        .iter()
+        .find(|p| p.post.answers == Some(question))
+        .map(|p| format!("question {question} was answered in post {}", p.id)))
+}
+
+/// A post already on the board that says the same thing: the same source for a finding, else the
+/// same words. Two agents repeating one source count as one. Posts before the step's last
+/// send-back do not count, so a worker can show the same evidence again.
+pub fn same_post(conn: &Connection, goal_id: &str, post: &Post) -> Result<Option<i64>> {
+    let since = match &post.task {
+        Some(t) => task(conn, t)?
+            .and_then(|t| t.evidence.get("since").and_then(serde_json::Value::as_i64))
+            .unwrap_or(0),
+        None => 0,
+    };
+    let plain = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
+    let key = |p: &Post| p.item.as_ref().map(|i| i.key.clone());
+    Ok(posts(conn, goal_id, POSTS_KEPT)?
+        .into_iter()
+        .filter(|p| p.id > since)
+        .find(|p| {
+            let old = &p.post;
+            old.kind == post.kind
+                && old.task == post.task
+                && old.line == post.line
+                && key(old) == key(post)
+                && match (post.kind, &post.source, &old.source) {
+                    (PostKind::Finding, Some(a), Some(b)) => plain(a) == plain(b),
+                    _ => plain(&old.body) == plain(&post.body),
+                }
+        })
+        .map(|p| p.id))
+}
+
+/// What an agent reads before it starts a goal step, or `None` for a task that is in no goal.
+pub fn claim_context(conn: &Connection, task_id: &str) -> Result<Option<serde_json::Value>> {
+    let Some(step) = task(conn, task_id)? else {
+        return Ok(None);
+    };
+    let goal = require(conn, &step.goal_id)?;
+    let spec = &goal.spec;
+    let lines: Vec<&str> = spec.done.iter().map(|d| d.text.as_str()).collect();
+    Ok(Some(serde_json::json!({
+        "goal_id": goal.id,
+        "title": spec.title,
+        "why": spec.why,
+        "done_lines": lines,
+        "your_done_line": step.line,
+        "in_scope": spec.in_scope,
+        "out_of_scope": spec.out_of_scope,
+        "steering": spec.steering,
+        "board": posts(conn, &goal.id, POSTS_SHOWN)?,
+        "how": "This step is part of a goal. Read this first. Report with goal_post, release it ready_for_review, never complete. Never send, publish or contact anyone.",
+    })))
 }
 
 /// Attaches a post to the task HQ made from it.

@@ -7,6 +7,7 @@ use super::checks::{self, Outcome, Probe};
 use super::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
 use super::{charter_scope, file, has_open_card, key, note, plan, raise, waiting_on_owner};
 use crate::tasks::verify::contract_of;
+use crate::tasks::verify::reviewer::family_of;
 use anyhow::Result;
 use hq_core::goal::card;
 use hq_core::goal::{
@@ -21,9 +22,11 @@ use std::path::Path;
 
 mod check;
 mod next;
+mod unblock;
 
 use check::{check_tasks, close, first_three, lines, withdraw};
 use next::{has_work, plan_next};
+use unblock::unblock;
 
 /// How often a command, file or link check runs again when nothing was handed in.
 const RECHECK_SECS: i64 = 1800;
@@ -147,6 +150,7 @@ async fn one(env: &Env<'_>, goal: &Goal) -> Result<()> {
     if !goal.state.is_running() {
         return stop_helpers(env, &goal).await;
     }
+    unblock(env, &goal)?;
     hand_out(env, &goal).await?;
     settle(env, &goal)
 }

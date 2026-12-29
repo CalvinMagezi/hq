@@ -40,6 +40,15 @@ pub(super) fn check_job(
     posts: &[&PostRow],
 ) -> Result<CheckJob> {
     let full = env.db.with_conn(|c| t::get_task(c, &task.task_id))?;
+    let worker = env
+        .db
+        .with_conn(|c| t::list_work_sessions(c, &task.task_id, 1))?
+        .into_iter()
+        .next()
+        .map(|s| s.harness)
+        .filter(|h| !h.is_empty())
+        .map(|h| family_of(&h))
+        .unwrap_or_default();
     let description = full.map(|t| t.description).unwrap_or_default();
     let mut criteria = Vec::new();
     if let Some(line) = goal.spec.done.get((task.line - 1).max(0) as usize) {
@@ -47,6 +56,7 @@ pub(super) fn check_job(
     }
     criteria.extend(contract_of(&description).criteria);
     Ok(CheckJob {
+        worker,
         display_id: task.display_id.clone(),
         title: task.title.clone(),
         description,
@@ -116,7 +126,7 @@ pub(super) fn accept(
             goals::set_evidence(
                 c,
                 &task.task_id,
-                &json!({ "items": job.evidence, "checked_by": by }),
+                &json!({ "items": job.evidence, "checked_by": by, "worked_by": job.worker }),
             )?;
             goals::set_verified(c, &task.task_id, Some(env.now))?;
             // Where task verification is on, only its verdicts close a task. The goal counts

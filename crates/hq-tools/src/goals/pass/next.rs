@@ -164,6 +164,7 @@ pub(super) fn no_progress(env: &Env<'_>, goal: &Goal, score: i64) -> Result<()> 
             ],
             meanwhile: "No new steps are filed. Work already running finishes.".into(),
             task: String::new(),
+            draft: String::new(),
         },
     )
 }
@@ -182,12 +183,22 @@ pub(super) fn ask_stuck(env: &Env<'_>, goal: &Goal, stuck: plan::Stuck) -> Resul
         .filter(|t| t.goal_id == goal.id)
         .map(|t| t.task_id)
         .unwrap_or_default();
+    // HQ sends nothing from this card: the owner sends the message, or asks HQ to in chat,
+    // where each send has its own approval of the exact words.
+    let meanwhile = if stuck.draft.is_empty() {
+        stuck.meanwhile.clone()
+    } else {
+        format!(
+            "{}\nA message you could send: {}",
+            stuck.meanwhile, stuck.draft
+        )
+    };
     let spec = card::blocked_card(
         &goal.spec.title,
         &stuck.what,
         &stuck.tried,
         &stuck.options,
-        &stuck.meanwhile,
+        &meanwhile,
     );
     env.log(
         goal,
@@ -243,7 +254,11 @@ pub(super) fn apply(
     if let Some(stuck) = made.stuck {
         ask_stuck(env, goal, stuck)?;
     }
-    if filed.created.is_empty() && filed.outside.is_empty() && !asked && !busy {
+    // A stuck step is `unblock`'s to raise, on the card it shares with the others.
+    let blocked = tasks
+        .iter()
+        .any(|t| !t.dropped && t.status == t::STATUS_BLOCKED);
+    if filed.created.is_empty() && filed.outside.is_empty() && !asked && !busy && !blocked {
         ask_stuck(
             env,
             goal,
@@ -256,6 +271,7 @@ pub(super) fn apply(
                 ],
                 meanwhile: "Nothing is running.".into(),
                 task: String::new(),
+                draft: String::new(),
             },
         )?;
     }
