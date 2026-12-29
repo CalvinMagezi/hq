@@ -20,6 +20,7 @@ allowed_back_edges = [
 [layers]
 # 1: free of the tangle
 helper_catalog = 1
+full_pass_state = 1
 skip_rules = 1
 inbox_clear = 1
 split_work = 1
@@ -143,6 +144,7 @@ vault_bulk = 18
 
 # 19: downstream of the tangle
 advisor = 19
+full_pass = 19
 approval_note = 19
 own_approvals = 19
 request_view = 19

@@ -10,6 +10,8 @@ pub mod agents;
 pub mod ask;
 pub mod background_turns;
 pub mod briefs;
+pub mod full_pass;
+mod full_pass_state;
 pub mod lane_gate;
 pub mod lane_pace;
 pub mod lane_quotas;

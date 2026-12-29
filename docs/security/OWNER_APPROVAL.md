@@ -726,7 +726,8 @@ in-process run; revokes every
 command allow, folder allow, helper folder grant, sandbox grant and standing rule (for every chat:
 there is one long chat, nothing is scoped to one); declines every request still waiting (each tool
 call that asked for approval, and a helper's access, folder, command, merge or publish request); ends every
-approval to run a helper without its sandbox, which stops that helper; stops every other
+approval to run a helper without its sandbox, which stops that helper; ends every full pass
+([Full pass](FULL_PASS.md)); stops every other
 running helper; and then ends the background commands (`host_run` with `background`) and the
 programs helpers left running (`host_fix/left_running.rs`: only ones whose environment carries a
 helper's mark, only this user's, and never HQ itself). There is no list of things to keep. A helper keeps its work and can be resumed, and

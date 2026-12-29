@@ -928,6 +928,15 @@ impl HostBackend for ScriptedHost {
     fn run_command(&self, run: &super::backend::CommandRun) -> Result<(), AgentHostError> {
         ScriptedHost::run_command(self, run)
     }
+    fn keep(&self, name: &str, secs: u64) -> Result<(), AgentHostError> {
+        let secs = secs.to_string();
+        self.json(&["agent", "keep", name, &secs], self.command_timeout)
+            .map(|_| ())
+    }
+    fn paste_enter(&self, target: &str, text: &str) -> Result<(), AgentHostError> {
+        self.json(&["pane", "paste-enter", target, text], self.command_timeout)
+            .map(|_| ())
+    }
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         ScriptedHost::head(self, target)
     }

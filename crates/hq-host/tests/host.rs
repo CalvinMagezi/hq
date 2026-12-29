@@ -810,6 +810,23 @@ fn a_command_past_its_time_is_ended_and_its_screen_stays_readable() {
         host.spawn(kept).is_err(),
         "a resumable agent takes no limit"
     );
+
+    // A command with a limit can be given more time, one without is never given a limit.
+    let mut lease = sh("lease", "sleep 60");
+    lease.max_life = Some(Duration::from_secs(60));
+    host.spawn(lease).unwrap();
+    host.spawn(sh("free", "sleep 60")).unwrap();
+    assert!(matches!(host.keep("free", 1), Err(HostError::NoLimit(_))));
+    host.keep("lease", 1).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !matches!(
+        host.info("lease").unwrap().status,
+        PaneStatus::Exited { .. }
+    ) {
+        assert!(Instant::now() < deadline, "the new limit was not kept");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    host.kill("free").unwrap();
 }
 
 #[test]

@@ -60,6 +60,23 @@ pub fn start(
     })
 }
 
+/// Every job whose pane name starts with `prefix`, newest first: the jobs of one full pass.
+pub fn with_pane_prefix(db: &Database, prefix: &str) -> Result<Vec<HostJob>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {COLUMNS} FROM host_jobs WHERE substr(pane, 1, ?2) = ?1
+             ORDER BY started_at DESC, pane"
+        ))?;
+        let rows = stmt
+            .query_map(
+                params![prefix, i64::try_from(prefix.len()).unwrap_or(0)],
+                row,
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    })
+}
+
 /// Marks a running job as one Stop everything could not reach yet.
 pub fn owe_stop(db: &Database, host: &str, pane: &str, now: i64) -> Result<()> {
     db.with_conn(|c| {

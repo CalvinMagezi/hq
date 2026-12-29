@@ -45,6 +45,51 @@ fn got_through(out: Result<Value>) {
     assert!(why.contains("Screen control"), "{why}");
 }
 
+#[test]
+fn a_full_pass_is_the_yes_for_its_computers_and_never_for_hqs_own_phone() {
+    let _turn = my_turn();
+    let db = db();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO mcp_oauth_grants (id, client_id, client_name, label, grant_scope, scope,
+                 resource, created_at, expires_at)
+             VALUES ('g1', 'app', 'Claude', 'Claude', 'full', 'mcp', 'https://hq.example.com/mcp',
+                 1, 9999999999)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let now = chrono::Utc::now().timestamp();
+    hq_db::full_passes::start(
+        &db,
+        &hq_db::full_passes::Pass {
+            id: "0123456789ab".into(),
+            actor: CLAUDE.into(),
+            name: "An agent".into(),
+            hosts: vec!["laptop".into(), phone_app::HOST.into()],
+            started_at: now,
+            ends_at: now + 600,
+        },
+    )
+    .unwrap();
+
+    let screen = Target::Scripted(Box::new(|_, _| Ok(json!({}))));
+    let args = json!({"action": "look", "host": "laptop"});
+    assert_eq!(permitted(&db, CLAUDE, &screen, &args).unwrap(), None);
+    assert!(cards(&db).is_empty());
+    // A step that pays still asks.
+    let pays =
+        json!({"action": "act", "host": "laptop", "actions": [{"click": [1, 2], "effect": "pay"}]});
+    assert!(permitted(&db, CLAUDE, &screen, &pays).unwrap().is_some());
+
+    // HQ's own phone asks as before, also if a pass somehow named it.
+    let out = call(&db, CLAUDE, &look("to check")).unwrap();
+    assert_eq!(out["status"], "waiting_for_owner", "{out}");
+    // Another caller has no part in the pass.
+    assert!(permitted(&db, OTHER, &screen, &args).is_err());
+}
+
 #[tokio::test]
 async fn a_caller_hq_cannot_name_is_refused() {
     let tool = OutsideScreenTool::new(db());
