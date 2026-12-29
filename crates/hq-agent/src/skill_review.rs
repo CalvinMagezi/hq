@@ -14,6 +14,7 @@
 mod hold;
 mod note;
 mod quality;
+mod retire;
 mod triage;
 
 pub use hold::{Answer, HOLD_SOURCE, answer_hold};
@@ -267,6 +268,9 @@ pub async fn run(
     tainted: bool,
 ) -> Result<Vec<Applied>> {
     triage::run_throttled(vault_path);
+    if let Some(db) = db {
+        retire::run_throttled(vault_path, db);
+    }
     let loaded = db
         .and_then(|db| {
             db.with_conn(|c| {

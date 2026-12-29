@@ -144,6 +144,12 @@ held to a shape:
 only for the skills loaded recently, and the session without HQ's system prompt. After a short turn
 it runs at most every 20 minutes. Set `backends.background` to run it on a cheaper model.
 
+**Unused skills.** Once a day, a skill the review made that has not been loaded, changed or restored
+for 60 days is set aside (`bundleOnly: true`, `retired: <date>`): no catalog line and no
+auto-loading, but `load_skill` still finds it and `hq skills revert <name>` brings it back. Skills
+you wrote or adopted, and the ones HQ ships, are never set aside. Nothing happens until the load
+records themselves go back 60 days, or while `governance.skills_write_approval` is on.
+
 **What was held before.** Earlier versions held every change from a session that read anything from
 outside, and every new skill. `hq skills triage` (also run by the review in the background, at most
 every ten minutes) reads each proposal the review staged, matched to its audit line by hash, and
