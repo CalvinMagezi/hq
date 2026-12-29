@@ -23,7 +23,12 @@ data class Item(
     val unpacked: Long,
     val dest: String,
     val speech: Boolean = false,
+    /** Set when this file is a patch: what it is turned into once it is here. */
+    val makes: Rebuilt? = null,
 )
+
+/** The APK a patch makes out of the installed [packageName]: saved as [dest], and kept only with this size and SHA-256. */
+data class Rebuilt(val packageName: String, val dest: String, val size: Long, val sha256: String)
 
 /** Every state a download row or notice can be in. */
 sealed interface DlState {
@@ -58,6 +63,8 @@ interface DownloadEnv {
     fun rememberWifi(paid: Boolean)
     fun later(delayMs: Long, run: () -> Unit)
     fun spawn(run: () -> Unit)
+    /** Turns a finished patch into the file it [Item.makes]; false when it did not. */
+    fun finish(item: Item, patch: File): Boolean = true
 }
 
 /**
@@ -398,8 +405,15 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
             set(DlState.Mismatch)
             return
         }
-        file.delete()
-        if (!part.renameTo(file)) { part.delete(); set(DlState.ServerFailing(0)); return }
+        if (item.makes != null) {
+            // Made from the part, so a process that dies here makes it again without a second download.
+            val made = env.finish(item, part)
+            part.delete()
+            if (!made) { meta.delete(); set(DlState.Mismatch); return }
+        } else {
+            file.delete()
+            if (!part.renameTo(file)) { part.delete(); set(DlState.ServerFailing(0)); return }
+        }
         meta.delete()
         set(DlState.Done(paidBytes))
     }
@@ -412,6 +426,7 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
         val o = JSONObject().put("wanted", wanted).put("consent", consent).put("paid", paidBytes).put("etag", etag ?: JSONObject.NULL)
             .put("id", item.id).put("name", item.name).put("url", item.url).put("size", item.size).put("sha256", item.sha256)
             .put("purpose", item.purpose.name).put("unpacked", item.unpacked).put("dest", item.dest).put("speech", item.speech)
+        item.makes?.let { o.put("makes", JSONObject().put("package", it.packageName).put("dest", it.dest).put("size", it.size).put("sha256", it.sha256)) }
         meta.writeText(o.toString())
     }
 
@@ -435,7 +450,8 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
         /** The item a saved request describes, or null when its file is unreadable. */
         fun readItem(meta: File): Item? = try {
             val o = JSONObject(meta.readText())
-            Item(o.getString("id"), o.getString("name"), o.getString("url"), o.getLong("size"), o.getString("sha256"), DataPurpose.valueOf(o.getString("purpose")), o.getLong("unpacked"), o.getString("dest"), o.optBoolean("speech", false))
+            Item(o.getString("id"), o.getString("name"), o.getString("url"), o.getLong("size"), o.getString("sha256"), DataPurpose.valueOf(o.getString("purpose")), o.getLong("unpacked"), o.getString("dest"), o.optBoolean("speech", false),
+                o.optJSONObject("makes")?.let { Rebuilt(it.getString("package"), it.getString("dest"), it.getLong("size"), it.getString("sha256")) })
         } catch (_: IOException) {
             null
         } catch (_: JSONException) {

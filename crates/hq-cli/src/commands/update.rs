@@ -66,6 +66,14 @@ pub enum UpdateSub {
         file: std::path::PathBuf,
         sig: std::path::PathBuf,
     },
+    /// Internal: write <OUT> from the installed <OLD> APK and a <PATCH>. The Android app checks the
+    /// result against its signed manifest before it is used.
+    #[command(name = "apk-patch", hide = true)]
+    ApkPatch {
+        old: std::path::PathBuf,
+        patch: std::path::PathBuf,
+        out: std::path::PathBuf,
+    },
 }
 
 /// Largest file `verify-file` reads; a release manifest is a few hundred bytes.
@@ -114,7 +122,7 @@ pub fn register_build_info() {
 #[cfg(not(unix))]
 pub async fn run(args: UpdateArgs) -> i32 {
     if args.sub.is_some() {
-        eprintln!("`hq update verify-file` is not available on Windows");
+        eprintln!("this `hq update` subcommand is not available on Windows");
         return 1;
     }
     windows::run(args.apply, args.json).await
@@ -301,7 +309,28 @@ mod windows {
 }
 
 #[cfg(unix)]
+fn apk_patch(
+    old: &std::path::Path,
+    patch: &std::path::Path,
+    out: &std::path::Path,
+) -> anyhow::Result<()> {
+    let (old, patch) = (std::fs::read(old)?, std::fs::read(patch)?);
+    let file = std::io::BufWriter::new(std::fs::File::create(out)?);
+    hq_apkpatch::apply(&old, &patch, file)?;
+    Ok(())
+}
+
+#[cfg(unix)]
 pub async fn run(args: UpdateArgs) -> i32 {
+    if let Some(UpdateSub::ApkPatch { old, patch, out }) = &args.sub {
+        return match apk_patch(old, patch, out) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{e:#}");
+                1
+            }
+        };
+    }
     if let Some(UpdateSub::VerifyFile { file, sig }) = &args.sub {
         return match verify_file(EMBEDDED_PUBKEY, file, sig) {
             Ok(()) => 0,

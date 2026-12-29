@@ -560,6 +560,21 @@ jobs:
             -Phq.versionCode="$RUN_NUMBER" -Phq.versionName="$VERSION" \
             -Phq.releasesRepo="$GITHUB_REPOSITORY"
 
+      # Phones patch their installed APK into this one (crates/hq-apkpatch), which needs its large program
+      # entries deflated the same way they will deflate them. A failure here only costs the next patches.
+      - name: Recompress what phones will patch
+        continue-on-error: true
+        run: |
+          bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
+          cargo build --release -p hq-apkpatch --locked
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          zipalign=$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name zipalign | sort -V | tail -n 1)
+          for apk in apps/android/{app,engine}/build/outputs/apk/release/*-release-unsigned.apk; do
+            target/release/hq-apkpatch repack "$apk" "$RUNNER_TEMP/repacked.apk"
+            "$zipalign" -f -P 16 4 "$RUNNER_TEMP/repacked.apk" "$RUNNER_TEMP/aligned.apk"
+            mv "$RUNNER_TEMP/aligned.apk" "$apk"
+          done
+
       - name: Hash the unsigned APKs
         id: apk
         run: |
@@ -822,6 +837,11 @@ jobs:
 
       - name: Start the Mac builds
         run: gh workflow run release-mac.yml --ref main -f "tag=$TAG"
+
+      # In a run of its own, so it never holds up or breaks a release.
+      - name: Start the small phone updates
+        continue-on-error: true
+        run: gh workflow run android-patches.yml --ref main -f "tag=$TAG"
 
       # Only while this commit is still main's head and nothing else is running or waiting: a newer
       # commit brings its own run, and a second waiting run would replace that one.

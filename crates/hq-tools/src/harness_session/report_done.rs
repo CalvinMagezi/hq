@@ -46,6 +46,8 @@ fn bounded(args: &Value, key: &str, chars: usize, most: usize) -> Vec<String> {
 pub(super) struct Told {
     pub report: DoneReport,
     pub not_saved: Vec<String>,
+    /// The problem and what worked, when the helper worked something out.
+    pub solution: Option<(String, String)>,
 }
 
 pub(super) fn told(args: &Value) -> Result<Told> {
@@ -61,9 +63,71 @@ pub(super) fn told(args: &Value) -> Result<Told> {
             summary,
             artifacts: strings(args, "artifacts"),
             unsure: bounded(args, "unsure", MAX_UNSURE_CHARS, MAX_UNSURE),
+            checked: one_line(
+                args.get("checked").and_then(Value::as_str).unwrap_or(""),
+                super::proof::MAX_CHECKED_CHARS,
+            ),
+            untried: false,
         },
         not_saved: strings(args, "not_saved"),
+        solution: solution(args),
     })
+}
+
+fn solution(args: &Value) -> Option<(String, String)> {
+    let part = |key: &str| {
+        let text = args.get("solution")?.get(key)?.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    };
+    Some((part("problem")?, part("what_worked")?))
+}
+
+/// Keeps what the helper worked out as a solution note, filed under the task's initiative when
+/// the vault has a project folder of that name. A failure is logged: the report stands.
+fn keep_solution(
+    db: &Database,
+    vault: &std::path::Path,
+    row: &HarnessSessionRow,
+    told: &Told,
+) -> Option<String> {
+    let (problem, what_worked) = told.solution.as_ref()?;
+    let task = row.mission_id.as_deref().and_then(|id| {
+        db.with_conn(|c| hq_db::tasks::get_task(c, id))
+            .ok()
+            .flatten()
+    });
+    let area = task.as_ref().and_then(|t| {
+        db.with_conn(|c| hq_db::tasks::get_initiative(c, &t.initiative_id))
+            .ok()
+            .flatten()
+            .map(|i| i.name)
+    });
+    let actor = format!("helper:{}", row.harness);
+    let saved = crate::solution_notes::save(
+        Some(db),
+        vault,
+        &crate::solution_notes::Solution {
+            title: problem.clone(),
+            summary: told.report.summary.clone(),
+            content: what_worked.clone(),
+            answers: vec![problem.clone()],
+            area,
+            path: None,
+        },
+        &crate::solution_notes::Writer {
+            actor: &actor,
+            session_id: Some(&row.id),
+            task_id: task.as_ref().map(|t| t.id.as_str()),
+            said_by: "a helper",
+        },
+    );
+    match saved {
+        Ok(saved) => saved.map(|s| s.path),
+        Err(e) => {
+            tracing::warn!(error = %e, session = %row.id, "solution note not written");
+            None
+        }
+    }
 }
 
 /// The note a done report leaves on the task: the helper's words, quoted, with the paths.
@@ -82,10 +146,22 @@ pub(super) fn done_note(report: &DoneReport) -> String {
         )
     };
     let unsure = unsure_line(report).map_or_else(String::new, |l| format!("\n{l}"));
+    let tried = tried_line(report).map_or_else(String::new, |l| format!("\n{l}"));
     format!(
-        "The helper's own words: \"{}\"\n{outputs}{unsure}",
+        "The helper's own words: \"{}\"\n{outputs}{tried}{unsure}",
         report.summary
     )
+}
+
+/// What the report says about trying the change; `None` when there was nothing to say.
+pub(super) fn tried_line(report: &DoneReport) -> Option<String> {
+    if !report.checked.is_empty() {
+        Some(format!("How it says it tried it: \"{}\"", report.checked))
+    } else {
+        report
+            .untried
+            .then(|| "It changed files and did not say how it tried them.".to_string())
+    }
 }
 
 /// The choices the helper said it is not sure about, as one line; `None` when it listed none.
@@ -95,6 +171,8 @@ pub(super) fn unsure_line(report: &DoneReport) -> Option<String> {
 
 pub struct ReportDoneTool {
     pub(super) db: Arc<Database>,
+    /// Where solution notes go; the configured vault when `None`.
+    pub(super) vault: Option<std::path::PathBuf>,
 }
 
 #[async_trait]
@@ -125,10 +203,23 @@ impl HqTool for ReportDoneTool {
                     "items": { "type": "string" },
                     "description": "Up to three choices you made that you are not confident about, one short plain sentence each, with the alternative. Leave empty if none: do not pad."
                 },
+                "checked": {
+                    "type": "string",
+                    "description": "If you changed files: what you ran or opened to try the change and what you saw, or why it cannot be tried here."
+                },
                 "not_saved": {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "What you could not save, and why. Leave empty when everything is saved."
+                },
+                "solution": {
+                    "type": "object",
+                    "description": "Only if you worked out something that would otherwise have to be worked out again (a cause, a fix, a setup that works). HQ keeps it as a note for next time. No secrets.",
+                    "properties": {
+                        "problem": { "type": "string", "description": "The problem, in the words someone would have it in." },
+                        "what_worked": { "type": "string", "description": "The cause, what worked and what to watch for, in a few lines." }
+                    },
+                    "required": ["problem", "what_worked"]
                 },
                 "traps": {
                     "type": "array",
@@ -158,8 +249,13 @@ impl HqTool for ReportDoneTool {
         let Some(session) = super::caller_session(&args).map(str::to_string) else {
             bail!("only a session HQ launched can report that it is done");
         };
-        let told = told(&args)?;
+        let mut told = told(&args)?;
         let db = self.db.clone();
+        let vault = self.vault.clone().or_else(|| {
+            hq_core::config::HqConfig::load_cached()
+                .ok()
+                .map(|c| c.vault_path)
+        });
         tokio::task::spawn_blocking(move || -> Result<Value> {
             let row = super::control::get_row(&db, &session)?;
             // What it learned about the trail is kept whether it finished or got stuck.
@@ -178,6 +274,14 @@ impl HqTool for ReportDoneTool {
                     "next": "Because part of your result was not saved, HQ has been told you are blocked, not done. Put the full text in a task comment if you can, then end your turn; HQ resumes you when the way to save it is open.",
                 }));
             }
+            // Asked before the fold, so work is folded once, with its account.
+            if let Ok(host) = crate::agent_host::host(Some(&row.host)) {
+                match super::proof::look(&db, &*host, &row, &told.report.checked) {
+                    super::proof::Proof::Ask(answer) => return Ok(answer),
+                    super::proof::Proof::Untried => told.report.untried = true,
+                    super::proof::Proof::Fine => {}
+                }
+            }
             // A member of a team that folds into one branch is not done until its commits are on
             // it: a conflict or uncommitted work sends it back to work.
             let mut note = done_note(&told.report);
@@ -190,6 +294,12 @@ impl HqTool for ReportDoneTool {
                     folded = Some(detail);
                 }
                 super::team_branch::Fold::NotApplicable => {}
+            }
+            let solution_note = vault
+                .as_deref()
+                .and_then(|vault| keep_solution(&db, vault, &row, &told));
+            if let Some(path) = &solution_note {
+                note.push_str(&format!("\nHow it was solved is kept in `{path}`."));
             }
             let link = db.with_conn(|c| {
                 let link = mission::record_with_note(c, &row, Event::ReportedDone, Some(&note))?;
@@ -215,6 +325,9 @@ impl HqTool for ReportDoneTool {
                 "task": link.as_ref().map(|l| l.display_id.clone()),
                 "next": "HQ has your report and will close this session once it has read it. End your turn now with a one-line summary; do not start new work.",
             });
+            if let Some(path) = solution_note {
+                answer["solution_note"] = json!(path);
+            }
             if let Some(detail) = folded {
                 answer["integration"] = detail["integration"].clone();
             }
@@ -353,10 +466,13 @@ mod tests {
     async fn call(db: &Arc<Database>, args: Value) -> Value {
         let mut args = args;
         args[super::super::origin::CALLER_SESSION_ARG] = json!("hs-rd");
-        ReportDoneTool { db: db.clone() }
-            .execute(args)
-            .await
-            .unwrap()
+        ReportDoneTool {
+            db: db.clone(),
+            vault: None,
+        }
+        .execute(args)
+        .await
+        .unwrap()
     }
 
     #[tokio::test]
@@ -404,5 +520,37 @@ mod tests {
                 .is_none(),
             "nothing is recorded as a finished result"
         );
+    }
+
+    #[tokio::test]
+    async fn a_solution_the_helper_gives_is_kept_and_tied_to_the_task() {
+        let (db, task) = db_with_task_and_session();
+        let dir = tempfile::tempdir().unwrap();
+        let mut args = json!({
+            "summary": "The build passes again",
+            "solution": {
+                "problem": "Release build runs out of memory on the small runner",
+                "what_worked": "The linker ran one job per core. Setting one link job at a time keeps it under the limit."
+            }
+        });
+        args[super::super::origin::CALLER_SESSION_ARG] = json!("hs-rd");
+        let tool = ReportDoneTool {
+            db: db.clone(),
+            vault: Some(dir.path().to_path_buf()),
+        };
+        let out = tool.execute(args).await.unwrap();
+        let path = out["solution_note"].as_str().expect("kept").to_string();
+        let note = std::fs::read_to_string(dir.path().join(&path)).unwrap();
+        assert!(note.contains("Written by a helper (task "), "{note}");
+        let links = db
+            .with_conn(|c| hq_db::tasks::list_task_links(c, &task))
+            .unwrap();
+        assert!(links.iter().any(|l| l.reference == path), "{links:?}");
+        let hash = hq_db::search::content_hash(&note);
+        let by = db
+            .with_conn(|c| hq_db::provenance::current(c, &path, &hash))
+            .unwrap()
+            .expect("recorded as written by someone");
+        assert!(format!("{by:?}").contains("Agent"), "{by:?}");
     }
 }

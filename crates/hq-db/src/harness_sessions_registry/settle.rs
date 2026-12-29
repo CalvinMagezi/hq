@@ -36,6 +36,12 @@ pub struct DoneReport {
     /// Reports stored before this field existed have none.
     #[serde(default)]
     pub unsure: Vec<String>,
+    /// How the helper says it tried what it changed. Empty when it did not say.
+    #[serde(default)]
+    pub checked: String,
+    /// It changed files, HQ asked how it tried them, and it did not say.
+    #[serde(default)]
+    pub untried: bool,
 }
 
 /// The limits one settle runs under. A zero count or a zero close time switches that part off.

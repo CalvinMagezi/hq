@@ -43,6 +43,11 @@ class InlineApprovalTest {
         assertTrue(summaryRows(null).isEmpty())
     }
 
+    @Test fun aRowSaysWhetherItIsASentenceAndWhetherAClosedCardMayShortenIt() {
+        val parsed = summaryRows(JSONArray("""[{"label":"What it does","value":"Reads a.","prose":true,"aid":true},{"label":"Command","value":"x","clip":true}]"""))
+        assertEquals(listOf(HqClient.SummaryRow("What it does", "Reads a.", prose = true), HqClient.SummaryRow("Command", "x", clip = true)), parsed)
+    }
+
     @Test fun aLongRequestWithASummaryIsAnsweredOnItsCard() {
         val card = InboxWords.card(item(rows))
         assertTrue(card.canAllow)

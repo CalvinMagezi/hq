@@ -203,6 +203,16 @@ pub(super) async fn build_measurement_session_with(
     profile: SessionProfile,
     adjust: impl FnOnce(&mut HqConfig),
 ) -> AgentSession {
+    build_session_for(profile, false, adjust).await
+}
+
+/// The same session as the owner typing in their own chat (`live`), which is what the tools that
+/// refuse any other turn (the test browser, their own Chrome, their screens) are offered to.
+pub(super) async fn build_session_for(
+    profile: SessionProfile,
+    live: bool,
+    adjust: impl FnOnce(&mut HqConfig),
+) -> AgentSession {
     let dir = std::env::temp_dir().join(format!(
         "hq-builder-measure-{}",
         std::time::SystemTime::now()
@@ -225,6 +235,7 @@ pub(super) async fn build_measurement_session_with(
 
     let session_config = SessionConfig {
         model: "relay".to_string(),
+        is_live_user_turn: live,
         ..SessionConfig::default()
     };
 

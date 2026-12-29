@@ -124,8 +124,8 @@ pub use fetch::{FetchedPage, html_to_text, web_fetch, web_fetch_direct, web_save
 pub use peer::set_search_peer;
 pub use save::{Keeper, OnSaved, SavedFile};
 pub use tools::{
-    FETCH_TOOL_TIMEOUT_MS, SEARCH_TOOL_TIMEOUT_MS, WebFetchHqTool, WebSearchHqTool,
-    format_search_results,
+    FETCH_TOOL_TIMEOUT_MS, FIND_CHARS, SEARCH_TOOL_TIMEOUT_MS, WebFetchHqTool, WebSearchHqTool,
+    find_arg, format_search_results,
 };
 pub use types::{
     Category, Freshness, ProviderAttempt, SearchOptions, SearchResult, WebSearchResults,

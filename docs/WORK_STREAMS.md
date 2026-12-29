@@ -2,13 +2,13 @@
 audience: owner
 order: 17
 summary: "Give HQ the next job while it is still on the last one: the job card, its own chat, and the answer."
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Work streams
 
 A second job given while HQ is still replying runs beside the first one, instead of waiting for it
-or changing what it is doing.
+or changing what it is doing. HQ can also split one ask into such jobs by itself.
 
 ## What the owner sees
 
@@ -26,6 +26,19 @@ or changing what it is doing.
 
 There is no chat list and no switcher. The one long chat stays the place things are asked and
 answered.
+
+## When HQ splits an ask itself
+
+An ask with parts that each take several steps, and do not need each other's results, does not have
+to be done one part after the other.
+
+- HQ keeps one part and starts up to two others beside it, each with its own card under a short
+  line in the chat ("Split off to run beside this"). The owner does nothing and is asked nothing
+  new: a part has the same tools and the same approvals as the reply that split it.
+- If the parts have to be put together (a plan from three findings, a note that needs both halves),
+  HQ is called once more when they have all ended and writes the result in the main chat. A push
+  says it is ready. Pressing Stop before then drops that last step.
+- One of the three places is always left for a job the owner sends.
 
 ## Following what is running
 
@@ -60,9 +73,23 @@ blocked and was seen in the last ten minutes (`hq_db::running_work`).
 - Devices hear `stream_update` when a stream starts, waits and ends. Its answer is what notifies,
   not the reply inside the stream.
 
+A split is the `split_work` tool (`hq_tools::split_work`, started by `hq-web/src/ws/split.rs`):
+
+- Only an owner-typed turn in the main chat has it, never off the record, and a job it started
+  cannot split again. On the phone it is found on demand, so it adds nothing to a plain request.
+- The line the card hangs under is HQ's own message, marked `meta.stream.started`. The part's
+  instructions are the first message in its own chat.
+- What the splitting reply had read from outside is carried to every part and to the step that puts
+  them together.
+- `split_work` can be refused: when the places are taken, HQ is told to do the work itself.
+- One screen or browser is used by one chat at a time (`hq_tools::hands`). A second one is told to
+  do something else first. The hold ends with the reply, or after ten idle minutes.
+- Each part is a model call of its own with the chat's history, so a split costs more tokens than
+  doing the work in turn. The tool's description keeps it for parts of several steps.
+
 ## Not yet
 
-- HQ does not split one message holding several jobs, and does not move a long job aside by itself.
-- Two streams that write in the same folder, or drive the same screen or browser, are not held
-  apart. Coding helpers already are (`harness_session/checkout.rs`); HQ's own `host_run` is not.
+- HQ does not move a job that turns out to be long aside by itself.
+- Two streams that write in the same folder or file are not held apart. Coding helpers already are
+  (`harness_session/checkout.rs`); HQ's own `host_run` and file tools are not.
 - Telegram and Discord messages do not start streams.

@@ -437,6 +437,7 @@ async fn a_helper_with_no_verdict_is_closed() {
         summary: "done".into(),
         artifacts: Vec::new(),
         unsure: Vec::new(),
+        ..Default::default()
     };
     night
         .db

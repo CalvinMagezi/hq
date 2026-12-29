@@ -567,6 +567,10 @@ impl HqTool for DeviceRunTool {
         "Build, run and test on an iPhone or iPad simulator (Safari) or on Windows (Edge), on GitHub's machines, so no computer has to be on. start (repo; on; url, run, serve or steps) asks the owner once and returns an id; result (repo, id) waits and brings back pass or fail, page errors and pictures. steps are objects: open, see, gone, click, type+into, press, wait, shot, screen. The repository needs .github/workflows/device-run.yml."
     }
 
+    fn search_hint(&self) -> Option<&str> {
+        Some("test a site or app on an iPhone, iPad, Safari or Windows")
+    }
+
     fn category(&self) -> &str {
         "github"
     }

@@ -56,6 +56,9 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     ("wireframe", &["canvas", "mockup"]),
     ("diagram", &["canvas", "flowchart"]),
     ("flowchart", &["canvas", "diagram"]),
+    ("visualize", &["canvas", "diagram", "flowchart"]),
+    ("visualise", &["canvas", "diagram", "flowchart"]),
+    ("visually", &["canvas", "diagram"]),
 ];
 
 /// Weight of a word the person typed versus one the synonym table added.

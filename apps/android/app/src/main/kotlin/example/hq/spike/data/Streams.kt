@@ -12,17 +12,17 @@ enum class StreamStatus {
 }
 
 /**
- * `meta.stream`: a job done beside the main reply in a chat of its own. The owner's message that started it carries it, and so
- * does the answer that comes back.
+ * `meta.stream`: a job done beside the main reply in a chat of its own. The owner's message that started it carries it, or HQ's
+ * line when HQ split the job off itself ([started]), and so does the answer that comes back.
  */
-data class StreamMark(val threadId: String, val title: String, val status: StreamStatus) {
+data class StreamMark(val threadId: String, val title: String, val status: StreamStatus, val started: Boolean = false) {
     companion object {
         /** Anything without a chat and a known status is not a job. */
         fun from(o: JSONObject?): StreamMark? {
             if (o == null) return null
             val thread = o.optString("thread_id").ifEmpty { return null }
             val status = StreamStatus.from(o.optString("status")) ?: return null
-            return StreamMark(thread, o.optString("title"), status)
+            return StreamMark(thread, o.optString("title"), status, o.optBoolean("started"))
         }
     }
 }

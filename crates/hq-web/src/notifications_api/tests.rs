@@ -859,8 +859,8 @@ fn a_command_approval_carries_its_own_summary_and_a_fetch_one_made_from_its_argu
     assert_eq!(
         approval(&item.id)["summary"],
         serde_json::json!([
-            {"label": "Computer", "value": "laptop"},
-            {"label": "Folder", "value": "/w"},
+            {"label": "What it does", "value": "Sends your saved changes to the online copy.", "prose": true, "aid": true},
+            {"label": "Folder on laptop", "value": "/w"},
             {"label": "Command", "value": "$ git push"},
         ])
     );

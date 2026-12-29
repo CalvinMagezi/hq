@@ -103,11 +103,24 @@ fn a_form_is_read_filled_pressed_typed_into_and_pictured() {
     assert_eq!(status["can_look"], true, "{status}");
     assert_eq!(status["can_act"], true, "{status}");
 
-    // A click on its title bar brings it to the front, where names are read.
-    std::thread::sleep(Duration::from_secs(5));
+    // A click on its title bar brings it to the front, where names are read. PowerShell can be
+    // slow to put the window up, and one that opens late is not given the front, so the click is
+    // made again until the field is listed.
     let width = status["displays"][0]["width"].as_f64().unwrap();
     let height = status["displays"][0]["height"].as_f64().unwrap();
-    act(json!([{ "type": "click", "x": 260.0 / width, "y": 75.0 / height }]));
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        // Longer than a double click, which would maximise the window.
+        std::thread::sleep(Duration::from_secs(2));
+        act(json!([{ "type": "click", "x": 260.0 / width, "y": 75.0 / height }]));
+        let ui = call("screen.ui", json!({}));
+        let listed = ui["elements"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|r| r["name"] == "Code"));
+        if listed || Instant::now() >= until {
+            break;
+        }
+    }
 
     let field = row("Code");
     assert_eq!(field["role"], "field", "{field}");

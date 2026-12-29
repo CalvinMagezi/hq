@@ -774,6 +774,22 @@ impl GovernedTool {
         }
     }
 
+    /// A turn HQ started to carry the work on (a helper finished, a watch fired, a routine) asks
+    /// for no more than a typed one does: project work that can be put back, and a command that
+    /// runs where it can only look. Reads are marked by `mark_unasked_probe`.
+    fn runs_in_hqs_own_turn(&self, args: &mut Value) -> bool {
+        if !self.taint.is_unattended() {
+            return false;
+        }
+        if host_workspace_unasked(self.inner.name(), args, &self.taint) {
+            Self::mark_host_run(args);
+            Self::mark_pushed_scanned(self.inner.name(), args);
+            return true;
+        }
+        self.everyday_kind(args)
+            || (!host_probe_unasked(self.inner.name(), args, &self.taint) && self.runs_sealed(args))
+    }
+
     /// The push tripwire: from now on this chat's `git push` of an `hq/` branch asks.
     fn trip_push(&self, source: &str) {
         self.taint.set_cloud_use();
@@ -872,7 +888,7 @@ impl GovernedTool {
         }
         let Some(approval) = self.owner_approval.as_ref() else {
             // A turn HQ started itself acts under the chat's charter too (`charter_cover.rs`).
-            if self.unattended_charter_cover(args).await {
+            if self.unattended_charter_cover(args).await || self.runs_in_hqs_own_turn(args) {
                 return None;
             }
             let denial = self.unasked_denial(args).await;
@@ -1121,8 +1137,15 @@ impl GovernedTool {
             map.remove(hq_tools::owner_attestation::APPROVED_ARG);
             // The chat a job card belongs to is the runtime's word, set below and never the model's.
             map.remove(hq_tools::harness_session::job_card::SCOPE_ARG);
+            map.remove(hq_tools::split_work::TAINT_ARG);
         }
         self.set_job_scope(&mut args);
+        // A job split off reads nothing of this turn, so what this turn read goes with its words.
+        if tool_name == hq_tools::split_work::TOOL
+            && let (Some(source), Some(map)) = (self.taint.source(), args.as_object_mut())
+        {
+            map.insert(hq_tools::split_work::TAINT_ARG.into(), source.into());
+        }
 
         // The owner's Skip permissions switch (`skip_permissions.rs`).
         if let Some(approval) = self.skipping() {
@@ -1345,6 +1368,13 @@ impl AgentTool for GovernedTool {
         let tool_name = self.inner.name();
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);
+        // Jobs beside the chat run at once, and only one of them may click a screen or drive the
+        // browser at a time.
+        if let Some(chat) = self.job_scope.as_deref()
+            && let Err(busy) = hq_tools::hands::take(tool_name, &args, chat)
+        {
+            return Ok(text_result(busy));
+        }
         let asked_of_the_web = ["url", "query"]
             .iter()
             .find_map(|k| args.get(*k).and_then(Value::as_str))

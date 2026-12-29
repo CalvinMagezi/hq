@@ -216,9 +216,11 @@ pub(super) async fn search_chain_via(
 }
 
 /// What to do next, said to the model that asked: without it, it retries until the turn runs out.
-const SEARCH_FAILED_ADVICE: &str = "Searching again at once will fail the same way. To carry on now, \
-    open a page you know with web_fetch (a shop's or site's own search page works); otherwise tell \
-    the owner search is unavailable and when the engines above are ready.";
+const SEARCH_FAILED_ADVICE: &str = "Searching again at once will fail the same way. Carry on by \
+    another route: open a page you know with web_fetch (a shop's or site's own search page works), \
+    search in a paired computer's browser (`browser`), or start a helper on a computer that has its \
+    own web search. Only if none of those is open to you, tell the owner search is unavailable and \
+    when the engines above are ready.";
 
 /// The paid API's name in the list of attempts; the built-in pool has a `brave` engine too.
 const BRAVE_API_LABEL: &str = "brave api";

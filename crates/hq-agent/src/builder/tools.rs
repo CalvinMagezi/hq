@@ -231,6 +231,11 @@ impl SessionBuilder {
                 .with_owner_approval(self.owner_approval.clone())
                 .with_taint(taint.clone())
                 .with_egress_gate(self.egress_gate.clone())
+                .with_web_search(crate::agents::WebSearchSettings {
+                    searxng_url: self.config.searxng_url.clone(),
+                    brave_api_key: self.config.brave_api_key.clone(),
+                    native: self.config.web_search_native,
+                })
                 .with_lookup_tools(self.lookup_tools(
                     vault_path,
                     shared_db.clone(),

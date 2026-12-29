@@ -77,7 +77,7 @@ impl AgentSession {
             match run.await {
                 Ok(applied) => {
                     for a in applied {
-                        tracing::info!(skill = %a.name, change = ?a.change, held = a.held, "skill review changed a skill");
+                        tracing::info!(skill = %a.name, change = ?a.change, held = a.held, "skill review made a change");
                     }
                 }
                 Err(e) => tracing::warn!(%e, "skill review skipped"),
