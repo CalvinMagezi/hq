@@ -67,12 +67,12 @@ class ChatBackTest {
         val asked = mutableListOf<Triple<String, String, String>>()
         show(open(fromChat = true), ask = NoteAskHooks(onAsk = { p, t, q -> asked += Triple(p, t, q) }))
         rule.onNodeWithText("Ask HQ about this note").assertIsDisplayed()
-        rule.onNodeWithText("Summarize").performClick()
-        assertEquals(listOf(Triple(path, "Quote", "Summarize")), asked)
+        rule.onNodeWithText("Summarise").performClick()
+        assertEquals(listOf(Triple(path, "Quote", "Summarise")), asked)
     }
 
     @Test fun theAnswerCardShowsOnlyOnTheNoteItWasAskedOn() {
-        val card = NoteAskCard(path, "Summarize", AskReply.Answered("It is lower."))
+        val card = NoteAskCard(path, "Summarise", AskReply.Answered("It is lower."))
         // Another note's question sits in the same list; this page picks its own.
         show(open(fromChat = true), ask = NoteAskHooks(cards = listOf(NoteAskCard("Other.md", "Who signed this off?", AskReply.Waiting), card)))
         rule.onNodeWithText("You asked").assertIsDisplayed()
@@ -81,7 +81,7 @@ class ChatBackTest {
     }
 
     @Test fun aCardAskedOnAnotherNoteIsNotShown() {
-        show(open(fromChat = true), ask = NoteAskHooks(cards = listOf(NoteAskCard("Other.md", "Summarize", AskReply.Waiting))))
+        show(open(fromChat = true), ask = NoteAskHooks(cards = listOf(NoteAskCard("Other.md", "Summarise", AskReply.Waiting))))
         assertEquals(0, rule.onAllNodesWithText("You asked").fetchSemanticsNodes().size)
     }
 }
