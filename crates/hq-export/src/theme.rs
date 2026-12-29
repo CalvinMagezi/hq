@@ -5,6 +5,7 @@ use std::sync::Arc;
 use hq_convert::brand::BrandKit;
 
 use crate::brand_look::BrandLook;
+use crate::layout::Layout;
 
 pub const DEFAULT_ACCENT: &str = "#1f4e79";
 
@@ -28,6 +29,8 @@ pub struct Theme {
     /// A cover page before the document: the title, then these lines, separated by `|`. `None`
     /// for no cover page; `Some("")` for a cover with only the title.
     pub cover: Option<String>,
+    /// Word and PDF: a letter, a one-pager or an ordinary document.
+    pub layout: Layout,
     /// The brand the file is made for: its logo, colours and title style.
     pub brand: Option<Arc<BrandLook>>,
 }
@@ -42,6 +45,7 @@ impl Default for Theme {
             header: String::new(),
             landscape: false,
             cover: None,
+            layout: Layout::Document,
             brand: None,
         }
     }
@@ -104,6 +108,14 @@ impl Theme {
         match &self.font {
             Some(_) => plain.max(BRAND_FONT_EM * points * 20.0),
             None => plain,
+        }
+    }
+
+    /// The foot of a one-pager: how to reach the company on one line, else the footer text.
+    pub(crate) fn foot_line(&self) -> String {
+        match self.brand.as_ref().filter(|b| !b.contact.is_empty()) {
+            Some(b) => b.contact.join("  |  "),
+            None => self.footer.clone(),
         }
     }
 

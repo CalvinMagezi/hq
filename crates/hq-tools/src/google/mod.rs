@@ -12,6 +12,7 @@ mod care;
 pub mod lend;
 mod methods;
 mod reply;
+pub mod save;
 pub mod sign_in;
 
 use std::path::{Component, Path, PathBuf};
@@ -180,6 +181,11 @@ pub fn reaches_people(args: &Value) -> bool {
 
 pub fn deletes_for_good(args: &Value) -> bool {
     Call::parse(args).is_ok_and(|c| care::deletes_for_good(&c))
+}
+
+/// Whether a call deletes from a calendar, which waits even with Skip permissions on.
+pub fn deletes_from_calendar(args: &Value) -> bool {
+    Call::parse(args).is_ok_and(|c| care::deletes_from_calendar(&c))
 }
 
 /// The headline of that card.
@@ -467,6 +473,11 @@ fn refusal(answer: &Answer) -> anyhow::Error {
         "Google refused ({}): {message}{hint}",
         answer.status.as_u16()
     )
+}
+
+/// Whether Google answered that a file is not there (any more), or not for this sign-in.
+fn says_gone(e: &anyhow::Error) -> bool {
+    e.to_string().starts_with("Google refused (404)")
 }
 
 const SHARED: &str = "others can open it, so the owner is asked first: call again with \

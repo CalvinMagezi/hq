@@ -28,11 +28,14 @@ Never write a deliverable anywhere else: a file in `/tmp` or your working folder
 
 Pick the one that fits and keep its order. Drop a part you have nothing real for.
 
+Proposal, one-pager, letter and deck: call `office_create` with that `template`, the `title`, and the text as `content`. The template sets the layout and adds the standard parts, in the company's own version when it has one. Without `content` you get an outline that says what goes in each part.
+
 - Report: `## Summary` (the answer and what the reader should do), `## Findings`, `## Figures` (a table or chart), `## Risks and open questions`, `## Next steps` (who, what, by when), `## Sources` when facts came from notes or the web.
-- Proposal: `## The need`, `## What we will do`, `## Timeline`, `## Cost` (a table with a `Total` row), `## Why us`, `## Next step`. Use `cover`.
+- Proposal: a table of who it is for, by whom, reference and valid until, then `## Summary`, `## What you need`, `## What we will do` (and what is not included), `## What you will receive`, `## Timeline`, `## Price` (a table with a `Total` row), `## Payment`. The template adds the signature table.
+- One-pager: one sentence with the point and what you ask for, then three short parts and the next step. It must fit one page: cut words.
 - Quotation or invoice: from, to, number, date and valid-until first, then the items table with a `Total` row, then `## Payment` and `## Terms` (tax included or not, what is not included).
 - Minutes: date and who attended, `## Decisions`, `## Actions` (a table: action, owner, due), `## Notes`.
-- Letter: date, recipient, what it is about in one line, short paragraphs, what you want them to do, sign-off.
+- Letter: recipient, greeting, what it is about in one bold line, short paragraphs, what you want them to do by when, sign-off, name. No headings; the date and letterhead are put in.
 - Deck: the problem, the evidence (one point per slide), the proposal, the cost, what happens next.
 
 ## File or chat
@@ -54,6 +57,10 @@ Make a file when the owner will open, send, print or change the result: anything
 `office_export` checks formulas, totals that do not add up, crowded slides, wide tables, placeholders and blank pages, and keeps the receipt a task handover asks for. Change the note afterwards and export again.
 
 For anything that matters, also look: `office_check` returns pictures of the pages (`office_export` with `format: png` does too). Open them with `look_at_image` if you can, up to 4 at a time: title page, busiest page, tables and charts. If you did not look, or the verdict is `unavailable`, do not say how the file looks.
+
+## Hand it over
+
+For a document or deck the owner will review or send, `drive_save` with the note's `path` puts a Google Doc and a PDF in their Drive, private to them. Give them `link` and one line on what it is. After changes, save the same note again: the links stay the same. Use `office_export` when they want a file here, or Google is not connected. `office_file: true` when the client needs Word or PowerPoint.
 
 ## Long work
 

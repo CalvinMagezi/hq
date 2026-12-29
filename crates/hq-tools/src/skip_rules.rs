@@ -14,13 +14,14 @@ use hq_tool_api::util::arg_str;
 pub enum Step {
     Money,
     Message,
+    CalendarDelete,
     KeysOut,
     DeleteOutside,
     HqSecurity,
 }
 
 /// Waits whatever the chat has read.
-pub const ALWAYS_HELD: &[Step] = &[Step::Money, Step::Message];
+pub const ALWAYS_HELD: &[Step] = &[Step::Money, Step::Message, Step::CalendarDelete];
 /// Waits too once outside text is in the chat.
 pub const HELD_AFTER_OUTSIDE_TEXT: &[Step] =
     &[Step::KeysOut, Step::DeleteOutside, Step::HqSecurity];
@@ -31,6 +32,7 @@ impl Step {
         match self {
             Step::Money => "money",
             Step::Message => "message",
+            Step::CalendarDelete => "calendar_delete",
             Step::KeysOut => "keys_out",
             Step::DeleteOutside => "delete_outside",
             Step::HqSecurity => "hq_security",
@@ -43,6 +45,9 @@ impl Step {
             Step::Money => "Skip permissions is on, but this spends money, so it waits for you.",
             Step::Message => {
                 "Skip permissions is on, but this reaches other people in your name, so it waits for you."
+            }
+            Step::CalendarDelete => {
+                "Skip permissions is on, but this deletes from your calendar, so it waits for you."
             }
             Step::KeysOut => {
                 "Skip permissions is on, but this chat has read text from outside and this could send a key or a password out, so it waits for you."
@@ -63,6 +68,7 @@ pub fn still_waits() -> Vec<String> {
     let words = |s: &Step| match s {
         Step::Money => "spending money",
         Step::Message => "messages to other people",
+        Step::CalendarDelete => "deleting a calendar event",
         Step::KeysOut => "sending out a key or a password",
         Step::DeleteOutside => "deleting something outside a project",
         Step::HqSecurity => "changing what HQ itself may do",
@@ -104,6 +110,8 @@ pub fn judge_line(line: &str) -> Verdict {
         Verdict::Hold(Step::Money)
     } else if ALWAYS_HELD.contains(&Step::Message) && writes_to_people(&lines) {
         Verdict::Hold(Step::Message)
+    } else if ALWAYS_HELD.contains(&Step::CalendarDelete) && deletes_events(&lines) {
+        Verdict::Hold(Step::CalendarDelete)
     } else {
         Verdict::Run
     }
@@ -415,6 +423,31 @@ pub(crate) const CHAT_HOSTS: &[&str] = &[
     "smtp://",
     "smtps://",
 ];
+
+/// Whether one of the commands deletes a calendar event, or a calendar with its events.
+pub(crate) fn deletes_events(lines: &Lines) -> bool {
+    lines.any(|program, rest| {
+        let has = |w: &str| rest.iter().any(|r| r == w);
+        match program {
+            "gws" if has("calendar") => {
+                has("events") && has("delete")
+                    || has("calendars") && (has("delete") || has("clear"))
+                    || has("events")
+                        && (has("patch") || has("update"))
+                        && rest.iter().any(|w| w.contains("cancelled"))
+            }
+            "gcalcli" => has("delete"),
+            "curl" | "http" | "https" | "xh" => {
+                rest.iter().any(|w| w.contains("googleapis.com/calendar/"))
+                    && rest.iter().any(|w| {
+                        let w = w.to_ascii_uppercase();
+                        matches!(w.as_str(), "DELETE" | "-XDELETE" | "--REQUEST=DELETE")
+                    })
+            }
+            _ => false,
+        }
+    })
+}
 
 /// Whether one of the commands pays.
 pub(crate) fn pays(lines: &Lines) -> bool {

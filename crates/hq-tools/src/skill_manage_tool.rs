@@ -12,15 +12,16 @@ use async_trait::async_trait;
 use hq_db::Database;
 use serde_json::{Value, json};
 
+mod batch;
+
 use crate::skill_audit::{
     Disposition, archive_current, audit_live, delete_live_skill, keep_if_valid,
 };
+use crate::skill_batch::{validate_file, validate_name};
 use crate::skill_model::parse::SkillDefinition;
 use crate::skill_model::parse::SkillProvenance;
 use crate::skills::render_skill;
 use hq_tool_api::registry::HqTool;
-
-const ALLOWED_FILES: &[&str] = &["SKILL.md", "SUMMARY.md", "README.md"];
 
 /// Create, edit, or delete skills under the configured skills directory.
 pub struct SkillManageTool {
@@ -63,23 +64,6 @@ impl SkillManageTool {
         }
     }
 
-    fn validate_name(name: &str) -> Result<()> {
-        if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
-            bail!("invalid skill name: must be non-empty and cannot contain /, \\, or ..");
-        }
-        Ok(())
-    }
-
-    fn validate_file(file: &str) -> Result<()> {
-        if file.contains('/') || file.contains('\\') || file.contains("..") {
-            bail!("invalid file path: must be a basename");
-        }
-        if !ALLOWED_FILES.contains(&file) {
-            bail!("invalid file: allowed values are {:?}", ALLOWED_FILES);
-        }
-        Ok(())
-    }
-
     fn skill_dir(&self, name: &str) -> PathBuf {
         if self.write_approval {
             self.skills_dir.join("_proposed").join(name)
@@ -116,7 +100,7 @@ impl SkillManageTool {
     }
 
     async fn create(&self, name: &str, content: &str) -> Result<Value> {
-        Self::validate_name(name)?;
+        validate_name(name)?;
         if content.is_empty() {
             bail!("content is required for create");
         }
@@ -163,8 +147,8 @@ impl SkillManageTool {
     }
 
     async fn write_file(&self, name: &str, file: &str, content: &str) -> Result<Value> {
-        Self::validate_name(name)?;
-        Self::validate_file(file)?;
+        validate_name(name)?;
+        validate_file(file)?;
         if content.is_empty() {
             bail!("content is required for write_file");
         }
@@ -187,8 +171,8 @@ impl SkillManageTool {
     }
 
     async fn remove_file(&self, name: &str, file: &str) -> Result<Value> {
-        Self::validate_name(name)?;
-        Self::validate_file(file)?;
+        validate_name(name)?;
+        validate_file(file)?;
 
         let dir = self.skill_dir(name);
         let path = dir.join(file);
@@ -219,7 +203,7 @@ impl SkillManageTool {
     }
 
     async fn delete(&self, name: &str) -> Result<Value> {
-        Self::validate_name(name)?;
+        validate_name(name)?;
 
         let dir = self.skill_dir(name);
         if !self.write_approval {
@@ -245,7 +229,9 @@ impl HqTool for SkillManageTool {
 
     fn description(&self) -> &str {
         "Create, edit, delete or revert skills under the skills directory. `revert` puts back the \
-         newest archived version (what the owner asks for to undo a skill change HQ made). \
+         newest archived version (what the owner asks for to undo a skill change HQ made). To \
+         change more than one, send one `batch` with every change in `changes`: the owner \
+         approves the whole list on one card. \
          When governance.skills_write_approval is true, writes stage to `_proposed/` for review."
     }
 
@@ -255,7 +241,7 @@ impl HqTool for SkillManageTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["create", "write_file", "remove_file", "delete", "revert"],
+                    "enum": ["create", "write_file", "remove_file", "delete", "revert", "batch"],
                     "description": "Operation to perform"
                 },
                 "name": {
@@ -271,9 +257,15 @@ impl HqTool for SkillManageTool {
                     "enum": ["SKILL.md", "SUMMARY.md", "README.md"],
                     "default": "SKILL.md",
                     "description": "Target file inside the skill directory (default: SKILL.md)"
+                },
+                "changes": {
+                    "type": "array",
+                    "maxItems": crate::skill_batch::MAX_CHANGES,
+                    "items": {"type": "object"},
+                    "description": "For batch: {action, name, content?, file?} for each change"
                 }
             },
-            "required": ["action", "name"]
+            "required": ["action"]
         })
     }
 
@@ -284,7 +276,29 @@ impl HqTool for SkillManageTool {
     fn checks_arguments(&self) -> bool {
         true
     }
+
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        if !crate::skill_batch::is_batch(crate::skill_batch::TOOL, args) {
+            return None;
+        }
+        batch::rehearse(&self.skills_dir, self.write_approval, args)
+            .await
+            .err()
+            .map(|e| format!("This list would not run as written. {e}"))
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
+        if crate::skill_batch::is_batch(crate::skill_batch::TOOL, &args) {
+            let changes = crate::skill_batch::parse(&args).map_err(anyhow::Error::msg)?;
+            return Ok(batch::apply(self, &changes).await);
+        }
+        self.run_one(&args).await
+    }
+}
+
+impl SkillManageTool {
+    /// One change to one skill.
+    async fn run_one(&self, args: &Value) -> Result<Value> {
         let action = args
             .get("action")
             .and_then(|v| v.as_str())

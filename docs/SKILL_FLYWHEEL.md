@@ -167,6 +167,11 @@ auto-loading, but `load_skill` still finds it and `hq skills revert <name>` brin
 you wrote or adopted, and the ones HQ ships, are never set aside. Nothing happens until the load
 records themselves go back 60 days, or while `governance.skills_write_approval` is on.
 
+**Changing several at once.** `skill_manage` with `action: batch` takes a list of up to 60 changes
+(`create`, `write_file`, `remove_file`, `delete`, `revert`) and asks once. The card names every skill
+removed and shows every new text whole, and the list is tried on a copy first, so one that would fail
+is never put to you. A removed skill's other files move into its archive and come back with it.
+
 **What was held before.** Earlier versions held every change from a session that read anything from
 outside, and every new skill. `hq skills triage` (also run by the review in the background, at most
 every ten minutes) reads each proposal the review staged, matched to its audit line by hash, and

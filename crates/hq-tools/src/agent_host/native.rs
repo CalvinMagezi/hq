@@ -646,6 +646,11 @@ impl HostBackend for NativeBackend {
         self.spawn_command(run)
     }
 
+    fn keep(&self, name: &str, secs: u64) -> Result<(), AgentHostError> {
+        let params = json!({ "name": name, "max_life_secs": secs });
+        self.call("agent.keep", params).map(|_| ())
+    }
+
     fn realpaths(&self, paths: &[String]) -> Option<super::backend::RealPaths> {
         // A host too old to know this method fails the call, which reads as "cannot say".
         let reply = self.call("host.realpath", json!({ "paths": paths })).ok()?;

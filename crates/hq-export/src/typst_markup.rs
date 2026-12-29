@@ -11,6 +11,7 @@ use std::path::Path;
 
 use crate::assets::AssetLoader;
 use crate::doc::{Align, Block, Document, Inline, ListItem, Table};
+use crate::layout::Layout;
 use crate::theme::Theme;
 use crate::util::{callout_color, capitalise, safe_url};
 
@@ -42,9 +43,16 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
         landscape: theme.landscape && matches!(mode, PageMode::Paged),
         char_twips: theme.char_twips(TABLE_TYPE.char, 11.0),
     };
+    let doc = &*crate::layout::settled(doc, theme.layout);
     let body = w.blocks(&doc.blocks);
     let mut source = preamble(doc, theme, mode);
-    if let Some(brand) = &theme.brand {
+    source.push_str(&crate::typst_brand::page_layout(theme, mode));
+    if theme.layout == Layout::Letter {
+        if let Some(brand) = &theme.brand {
+            source.push_str(&crate::typst_brand::set_up(theme, brand, mode));
+            source.push_str(&crate::typst_brand::letterhead(theme, brand, mode));
+        }
+    } else if let Some(brand) = &theme.brand {
         source.push_str(&crate::typst_brand::set_up(theme, brand, mode));
         source.push_str(&crate::typst_brand::opening(&doc.title, theme, brand, mode));
     } else if theme.cover.is_some() && matches!(mode, PageMode::Paged) {
@@ -65,7 +73,12 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
     } else {
         let _ = write!(
             source,
-            "#block(below: 1.3em)[#text(size: 22pt, weight: \"bold\", fill: accent, {})\n#v(3pt)\n#line(length: 100%, stroke: 1.2pt + accent)]\n\n",
+            "#block(below: 1.3em)[#text(size: {}pt, weight: \"bold\", fill: accent, {})\n#v(3pt)\n#line(length: 100%, stroke: 1.2pt + accent)]\n\n",
+            if theme.layout == Layout::OnePager {
+                18
+            } else {
+                22
+            },
             literal(&doc.title)
         );
     }
@@ -350,6 +363,9 @@ impl Writer {
         // Typst shares the width evenly between columns it cannot fit, and a word longer than its
         // share runs into the next column. So a table that needs the whole page gets its widths here.
         let sized = !pictures && !fit.roomy;
+        // A small one still goes from margin to margin on an upright page, as it does in Word: a
+        // table for signatures has to have room to sign in.
+        let across_page = sized || (!pictures && !self.landscape);
         let mut cells = |row: &[Vec<Inline>]| -> String {
             (0..n)
                 .map(|i| match row.get(i) {
@@ -364,7 +380,7 @@ impl Writer {
         };
         let header = cells(&t.header);
         let rows: Vec<String> = t.rows.iter().map(|r| cells(r)).collect();
-        let columns = if sized {
+        let columns = if across_page {
             let widths: Vec<String> = fit.widths.iter().map(|w| format!("{w}fr")).collect();
             format!("({},)", widths.join(", "))
         } else {
@@ -673,13 +689,17 @@ mod tests {
     }
 
     #[test]
-    fn a_table_that_needs_the_page_gets_its_widths_and_a_small_one_does_not() {
+    fn a_table_spans_the_page_and_only_a_crowded_one_gets_smaller_type() {
         let source = |md: &str| {
             let doc = Document::from_markdown("t", md);
             build(&doc, &Theme::default(), PageMode::Paged, None).source
         };
         let small = source("| A | B |\n|---|---|\n| one<br>two | x |\n");
-        assert!(small.contains("#table(columns: 2,"), "{small}");
+        assert!(small.contains("#table(columns: ("), "{small}");
+        assert!(
+            !small.contains("#set text(size: 0.") && !small.contains("#breakable("),
+            "a small table keeps its type: {small}"
+        );
         assert!(small.contains("one#linebreak()two"), "{small}");
         let row = |v: &str| format!("| {} |\n", [v; 9].join(" | "));
         let wide = source(&format!(

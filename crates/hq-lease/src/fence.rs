@@ -15,6 +15,7 @@ pub fn is_fenced_method(method: &str) -> bool {
         method,
         "agent.spawn"
             | "agent.resume"
+            | "agent.keep"
             | "agent.send_text"
             | "agent.paste"
             | "agent.prompt"
@@ -163,6 +164,7 @@ mod tests {
         for m in [
             "agent.spawn",
             "agent.send_text",
+            "agent.keep",
             "host.exec",
             "screen.act",
             "screen.app_act",

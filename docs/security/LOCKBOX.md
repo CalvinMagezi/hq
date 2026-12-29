@@ -95,6 +95,14 @@ delete mail.
 | The same in a folder or file others can open | yes |
 | Sending, sharing, inviting, deleting, and every method not listed in `google/care.rs` | yes |
 
+`drive_save` (HQ's own chat only, `google/save.rs`) saves a finished document in one step: it makes a
+Google Doc and a PDF from the note (Google Slides and a PDF for a deck, an Excel file for a sheet) and puts
+them in "HQ documents", in a folder per company that HQ made itself. The note keeps the ids
+(`drive_id`, `drive_pdf_id`, `drive_link`, `drive_saved`), so the next save is a new version behind the
+same links. It goes through the same checks as `google`: a file others can open changes only on the
+owner's card, which covers the files the call names and no others. A document somebody edited in Google
+since the last save is not written over unless the owner says so.
+
 HQ asks Google whether a file or folder is shared before each unasked save. What makes Google fetch an
 address (a picture by link, a formula) also asks, since an address can carry text out.
 

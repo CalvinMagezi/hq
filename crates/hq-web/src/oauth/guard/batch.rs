@@ -75,7 +75,10 @@ pub(super) fn title(label: &str, call: &Call) -> String {
 
 /// Added to a "waiting for the owner" answer, so the next approvals come as one.
 pub(super) fn hint(tool: &str) -> &'static str {
-    if run_steps::batchable(tool, &serde_json::Value::Null) {
+    if tool == hq_tools::skill_batch::TOOL {
+        " If more skill changes are coming, send them together as one skill_manage call with \
+         action batch: the owner approves once."
+    } else if run_steps::batchable(tool, &serde_json::Value::Null) {
         " If more calls like this are coming, send them together as one hq_call to run_steps: \
          the owner approves once."
     } else {

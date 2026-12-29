@@ -70,6 +70,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::pr_merge::TOOL => crate::pr_merge::describe(args),
         crate::lockbox::CALL_TOOL => crate::lockbox::describe(args),
         crate::google::TOOL => crate::google::describe(args),
+        crate::google::save::TOOL => crate::google::save::describe(args),
         crate::github_user::api_tool::TOOL => crate::github_user::api_tool::describe(args),
         crate::helper_setup::TOOL => crate::helper_setup::describe(args),
         crate::host_run::TOOL => crate::host_run::describe(args),
@@ -454,6 +455,11 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
     {
         return Some(title);
     }
+    if crate::skill_batch::is_batch(tool, args)
+        && let Some(does) = crate::skill_batch::does(args)
+    {
+        return Some(format!("HQ wants to {does}"));
+    }
     let sentence = match tool {
         crate::run_steps::TOOL => {
             let steps = crate::run_steps::parse(args).ok()?.len();
@@ -525,6 +531,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         "host_send" => "type into a helper",
         "google_workspace" => "use your Google account",
         crate::google::TOOL => crate::google::title(args),
+        crate::google::save::TOOL => crate::google::save::TITLE,
         crate::github_user::api_tool::TOOL => crate::github_user::api_tool::title(args),
         crate::pr_merge::TOOL => "merge pull requests",
         crate::lockbox::CALL_TOOL => "change something in one of your online tools",
