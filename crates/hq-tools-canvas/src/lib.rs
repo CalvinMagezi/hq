@@ -73,7 +73,7 @@ impl HqTool for CanvasTool {
          markup, never coordinates; kept in a vault note. `draw` and `edit` put the picture in your \
          reply. Actions: `help` (the markup, for anything past a simple diagram), `draw` (path or \
          title, markup), `read` (path, id?), `edit` (path, changes by element id; `copy` a board to \
-         try a variant), `export` (only for a file to share; a 3D model also as stl or glb). HTML habits are read as the nearest \
+         try a variant), `export` (only for a file to share, or stl/glb). HTML habits are read as the nearest \
          part. Findings and `left_out` say what to fix. Agents can share a canvas: `edit` by id is \
          safe, and helpers each take a board with `office_part`."
     }
