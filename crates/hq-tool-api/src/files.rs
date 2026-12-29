@@ -14,7 +14,7 @@ pub const EXPORTS_DIR: &str = "Exports";
 pub struct FileType {
     pub ext: &'static str,
     pub mime: &'static str,
-    /// `sheet`, `doc`, `slides`, `pdf`, `image` or `page`.
+    /// `sheet`, `doc`, `slides`, `pdf`, `image`, `page` or `file`.
     pub kind: &'static str,
 }
 
@@ -88,6 +88,16 @@ pub const FILE_TYPES: &[FileType] = &[
         ext: "gif",
         mime: "image/gif",
         kind: "image",
+    },
+    FileType {
+        ext: "stl",
+        mime: "model/stl",
+        kind: "file",
+    },
+    FileType {
+        ext: "glb",
+        mime: "model/gltf-binary",
+        kind: "file",
     },
 ];
 

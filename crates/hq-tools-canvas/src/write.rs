@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use hq_canvas::{Edit, Format, Layout, Place, RenderOptions};
+use hq_canvas::{Edit, Format, Layout, ModelFile, Place, RenderOptions};
 use hq_tool_api::office::SharedSeam;
 use serde_json::{Value, json};
 
@@ -400,6 +400,72 @@ fn edit(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
     Ok(out)
 }
 
+/// The 3D models of the boards asked for, each as a file another program opens.
+fn export_models(
+    vault: &Path,
+    rel: &str,
+    note_text: &str,
+    kind: ModelFile,
+    args: &Value,
+) -> Result<Value> {
+    let laid = lay(vault, note::markup(note_text, rel)?)?;
+    let asked = args.get("board").and_then(Value::as_str);
+    // A model file is one object, so the whole canvas means each of its models.
+    let asked = asked.filter(|b| b.trim() != "sheet");
+    let mut boards: Vec<&hq_canvas::Board> = chosen(&laid, asked)?
+        .into_iter()
+        .flatten()
+        .filter(|b| b.has_model())
+        .collect();
+    if boards.is_empty() {
+        bail!(
+            "there is no 3D <model> there to write as .{}",
+            kind.extension()
+        );
+    }
+    let left = boards.len().saturating_sub(MAX_EXPORTS);
+    boards.truncate(MAX_EXPORTS);
+
+    let stem = stem(rel);
+    let several = boards.len() > 1;
+    let month = hq_tool_api::files::exports_month_dir();
+    std::fs::create_dir_all(vault.join(&month))?;
+    let mut files = Vec::new();
+    for board in boards {
+        let bytes = board
+            .model_file(kind)
+            .context("the board's model was not built")?;
+        let name = if several {
+            format!("{stem} {}", board.name)
+        } else {
+            stem.to_string()
+        };
+        let path = hq_tool_api::files::unique_path(
+            &vault.join(&month),
+            &hq_tool_api::files::clean_stem(&name),
+            kind.extension(),
+        );
+        std::fs::write(&path, bytes)?;
+        let file = path.file_name().context("an export has a name")?;
+        let out = format!("{}/{}", month.to_string_lossy(), file.to_string_lossy());
+        let mut entry = hq_tool_api::files::file_entry(vault, &out);
+        entry["note"] = json!(rel);
+        if let Some((_, [w, h, d], units)) = board.model_about() {
+            entry["model_size"] = json!(format!("{w:.1} wide, {h:.1} high, {d:.1} deep ({units})"));
+        }
+        files.push(entry);
+    }
+    let mut out = json!({ "files": files });
+    if left > 0 {
+        out["not_exported"] = json!(format!("{left} more boards: ask for each by name"));
+    }
+    let found = look::findings(&laid);
+    if !found.is_empty() {
+        out["findings"] = json!(found);
+    }
+    Ok(out)
+}
+
 /// The boards an export asks for: `None` is the whole canvas in one picture.
 fn chosen<'a>(laid: &'a Layout, asked: Option<&str>) -> Result<Vec<Option<&'a hq_canvas::Board>>> {
     Ok(match asked.map(str::trim) {
@@ -413,10 +479,14 @@ fn export(vault: &Path, args: &Value) -> Result<Value> {
     let rel = note::note_path(vault, text(args, "path")?)?;
     let note_text = std::fs::read_to_string(vault.join(&rel))
         .with_context(|| format!("note not found in the vault: {rel}"))?;
-    let format = match args.get("format").and_then(Value::as_str) {
+    let asked = args.get("format").and_then(Value::as_str);
+    if let Some(kind) = asked.and_then(ModelFile::from_name) {
+        return export_models(vault, &rel, &note_text, kind, args);
+    }
+    let format = match asked {
         None => Format::Png,
         Some(name) => Format::from_name(name)
-            .with_context(|| format!("`{name}` is not a format; use png, jpg or svg"))?,
+            .with_context(|| format!("`{name}` is not a format; use png, jpg, svg, stl or glb"))?,
     };
     let scale = args
         .get("scale")

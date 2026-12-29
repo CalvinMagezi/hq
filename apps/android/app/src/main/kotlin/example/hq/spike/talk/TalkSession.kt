@@ -84,7 +84,7 @@ class TalkSession(private val phone: TalkPhone, private val dial: (TalkCallee) -
             if (!mine(this)) return
             when (val line = TalkWire.read(text)) {
                 is TalkLine.On -> {
-                    flow.update { it.copy(id = line.id) }
+                    flow.update { it.copy(id = line.id, cloud = line.cloud) }
                     begun.countDown()
                 }
                 is TalkLine.No -> over(this, NO + line.why)

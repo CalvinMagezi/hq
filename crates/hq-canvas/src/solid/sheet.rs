@@ -185,7 +185,7 @@ pub(crate) fn model(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) ->
     }
 
     let [w, h, d] = measures(&solid.bounds);
-    let units = el.attr("units").unwrap_or("mm");
+    let units = &solid.units;
     let overall = format!("{w} wide, {h} high, {d} deep ({units})");
     bottom += GAP;
     bottom += words(&mut drawing, &overall, OVERALL_SIZE, theme.text, bottom);

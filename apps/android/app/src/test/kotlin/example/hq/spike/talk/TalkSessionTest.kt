@@ -82,6 +82,17 @@ class TalkSessionTest {
         hq.line("""{"show":"handed","job":{"id":"2","words":"send the invoice"}}""")
         hq.line("""{"show":"dropped","job":"2"}""")
         assertEquals("needs_tap", s.jobs.single().came)
+        val old = """{"id":"val_1","title":"Delete a note","about":"Old list","question":null,"declines":true,"new":false}"""
+        val asks = """{"id":"val_2","title":"A question to answer","question":{"text":"Which day?","options":[{"id":"a","label":"Thursday"},{"id":"b","label":"Friday"}]},"declines":true,"new":true}"""
+        hq.line("""{"show":"waiting","cards":[$asks,$old],"named":[]}""")
+        assertEquals(listOf("val_2"), s.cards.map { it.id })
+        assertEquals(listOf("a" to "Thursday", "b" to "Friday"), s.cards.single().options)
+        assertEquals(1, s.older)
+        hq.line("""{"show":"waiting","cards":[$asks,$old],"named":["val_1"]}""")
+        assertEquals("the one HQ named comes first", listOf("val_1", "val_2"), s.cards.map { it.id })
+        assertEquals(null, s.cards.first().question)
+        hq.line("""{"show":"waiting","cards":[],"named":[]}""")
+        assertTrue(s.cards.isEmpty())
         hq.line("""{"show":"something new"}""")
         hq.line("not json")
         assertEquals(TalkPhase.On, s.phase)

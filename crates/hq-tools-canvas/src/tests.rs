@@ -304,3 +304,45 @@ async fn the_quick_diagrams_handed_over_with_the_tool_draw() {
         assert_eq!(out["files"].as_array().unwrap().len(), 1, "{out}");
     }
 }
+
+#[tokio::test]
+async fn a_model_exports_as_files_a_printer_and_a_viewer_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path();
+    let tools = create_canvas_tools(vault.to_path_buf(), None);
+    let canvas = &tools[0];
+    let drawn = canvas
+        .execute(json!({"action": "draw", "title": "Peg", "show": false,
+            "markup": r#"<model name="Peg"><part shape="cylinder" dia="8" h="30"/></model>"#}))
+        .await
+        .unwrap();
+    let rel = drawn["path"].as_str().unwrap().to_string();
+    for (format, mime) in [("stl", "model/stl"), ("glb", "model/gltf-binary")] {
+        let out = canvas
+            .execute(json!({"action": "export", "path": rel, "format": format, "board": "sheet"}))
+            .await
+            .unwrap();
+        let file = &out["files"][0];
+        assert_eq!(file["mime"], mime, "{out}");
+        assert_eq!(
+            file["model_size"], "8.0 wide, 30.0 high, 8.0 deep (mm)",
+            "{out}"
+        );
+        let path = file["path"].as_str().unwrap();
+        assert!(path.ends_with(&format!("Peg.{format}")), "{path}");
+        assert!(std::fs::metadata(vault.join(path)).unwrap().len() > 500);
+    }
+    let flat = canvas
+        .execute(json!({"action": "draw", "title": "Flat", "show": false,
+            "markup": "<canvas><board size=\"auto\"><text>Hi</text></board></canvas>"}))
+        .await
+        .unwrap();
+    let refused = canvas
+        .execute(json!({"action": "export", "path": flat["path"], "format": "stl"}))
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("no 3D <model>"),
+        "{refused:#}"
+    );
+}

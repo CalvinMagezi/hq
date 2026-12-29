@@ -99,7 +99,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     override fun onFinishInput() {
-        dictator.cancel()
+        dictator.drop()
         super.onFinishInput()
         typist.close()
         clips = null
@@ -107,7 +107,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
 
     // The keyboard going away ends the listening: nothing should hear with no keys on screen.
     override fun onWindowHidden() {
-        dictator.cancel()
+        dictator.drop()
         super.onWindowHidden()
     }
 
@@ -169,15 +169,22 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
 
     private fun press(key: Key) {
         val started = System.nanoTime()
-        // Typing takes over from the mic, and the offer of a paste makes way.
-        dictator.cancel()
-        voice = VoiceState.Off
+        val at = SystemClock.uptimeMillis()
+        // The offer of a paste makes way.
         offeredClip = null
-        typist.press(key, SystemClock.uptimeMillis())
+        // Shift and the page keys write nothing, so the mic goes on.
+        if (key.action == KeyAction.SHIFT || key.action == KeyAction.SWITCH_PAGE) return typist.press(key, at)
+        // Typing takes over from the mic, after the words still on their way.
+        if (dictator.finishThen { typist.press(key, at) }) return
+        voice = VoiceState.Off
+        typist.press(key, at)
         KeyTimings.add((System.nanoTime() - started) / 1_000)
     }
 
-    private fun repeatDelete(repeat: Repeat) = typist.repeatDelete(repeat)
+    private fun repeatDelete(repeat: Repeat) {
+        // A held backspace waits with the first one, or it would delete words that are still arriving.
+        if (!dictator.active) typist.repeatDelete(repeat)
+    }
 
     private fun slide(view: View, step: Int) {
         dictator.cancel()
@@ -187,7 +194,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     override fun onDestroy() {
-        dictator.cancel()
+        dictator.drop()
         clipboard?.release()
         dictionary.release()
         store.release()

@@ -1,9 +1,9 @@
 // The talk window: what a first talk needs, the talk itself, and what came of it.
 import { plainError } from '../plainError'
 import { fillStrings } from '../htmlStrings'
-import { t, type StringKey } from '../../../../hq-web/src/strings'
+import { t, tn, type StringKey } from '../../../../hq-web/src/strings'
 import { apply, newTalk, percent, seconds, size, type Job, type Talk } from './state'
-import type { Backend, Ears, Ended, Have, Listening, NoTalk, Push, Shown, Status } from './types'
+import type { Backend, Card, Ears, Ended, Have, Listening, NoTalk, Push, Shown, Status } from './types'
 
 const VOICES: [number, StringKey][] = [[0, 'talk_voice_one'], [5, 'talk_voice_two']]
 const LENDS: [boolean, StringKey][] = [
@@ -257,6 +257,7 @@ export function startPage(app: Backend) {
     $<HTMLButtonElement>('end').disabled = now.phase === 'closing'
     setText('slip', now.slip ? t(SLIP[now.slip]) : '')
     redraw('jobs', now.jobs, () => now.jobs.map(job))
+    redraw('cards', live ? [now.cards, now.older] : null, () => (live ? waiting(now) : []))
     drawWords(now)
   }
 
@@ -268,10 +269,41 @@ export function startPage(app: Backend) {
   function job(j: Job): HTMLElement {
     const row = el('div', 'talk-job')
     row.append(el('span', '', j.words), el('span', `a-state ${TONE[j.came]}`, t(CAME[j.came])))
-    if (j.came === 'needs_tap') {
+    if (j.came === 'needs_tap' && !talk?.cards.length) {
       row.append(button('a-btn quiet compact', t('talk_job_open'), () => void app.openHq(true)))
     }
     return row
+  }
+
+  function waiting(now: Talk): HTMLElement[] {
+    const rows = now.cards.map(card)
+    if (now.older > 0) {
+      const row = el('div', 'talk-job')
+      row.append(
+        el('span', '', tn('talk_waiting_older', now.older)),
+        button('a-btn quiet compact', t('talk_job_open'), () => void app.openHq(true)),
+      )
+      rows.push(row)
+    }
+    return rows
+  }
+
+  /** A question's options answer it. Everything else is allowed on its own card in HQ, never here. */
+  function card(c: Card): HTMLElement {
+    const box = el('div', 'talk-card')
+    box.append(el('b', '', c.question?.text ?? c.title))
+    if (!c.question && c.about) box.append(el('p', 'talk-note', c.about))
+    const acts = el('div', 'talk-card-do')
+    for (const o of c.question?.options ?? []) {
+      acts.append(button('a-btn secondary compact', o.label, () => void app.act({ act: 'pick', card: c.id, option: o.id })))
+    }
+    if (!c.question) acts.append(button('a-btn secondary compact', t('talk_job_open'), () => void app.openHq(true)))
+    if (c.declines) {
+      const no = t(c.question ? 'talk_card_dismiss' : 'notice_action_decline')
+      acts.append(button('a-btn quiet compact', no, () => void app.act({ act: 'decline', card: c.id })))
+    }
+    box.append(acts)
+    return box
   }
 
   function drawWords(now: Talk) {

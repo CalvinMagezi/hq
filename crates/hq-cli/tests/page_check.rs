@@ -185,8 +185,9 @@ async fn hq_tries_a_page_file_it_wrote() {
     );
     let (lanes, calls) = lanes(dir.path());
     let args = json!({ "path": work.join("order.html"), "steps": [
-        { "fill": { "name": "Eggs" }, "text": "2" },
-        { "fill": { "name": "Milk" }, "text": "1" },
+        // The two other shapes models write.
+        { "fill": { "label": "Eggs", "value": "2" } },
+        { "fill": { "name": "Milk", "text": "1" } },
         { "click": { "role": "button", "name": "Total" } },
         { "expect_text": "Total: 2300" },
         { "expect_no_problems": true }

@@ -9,3 +9,4 @@ pub mod reach;
 pub mod registry;
 mod run_steps;
 pub mod server;
+pub mod show;

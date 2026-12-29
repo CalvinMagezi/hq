@@ -56,7 +56,7 @@ pub(super) fn mistake(args: &Value, owner: bool) -> Option<String> {
                 .into(),
         );
     }
-    None
+    checkout::steps_mistake(args)
 }
 
 /// What the owner reads on the card for one test, built from the arguments.

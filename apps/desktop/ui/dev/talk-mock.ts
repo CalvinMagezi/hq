@@ -43,6 +43,33 @@ const scenes: Record<string, [Status, Shown[]]> = {
       { show: 'saying', text: 'The invoice is ready, and it needs your tap before it goes out.' },
     ],
   ],
+  cards: [
+    ready,
+    [
+      { show: 'ready', microphone: 'm', speaker: 's', earbuds: true },
+      { show: 'line', n: 1, who: 'owner', text: 'Get someone to look at the pump this week.' },
+      { show: 'handed', job: { id: '1', words: 'Get someone to look at the pump this week.' } },
+      { show: 'line', n: 2, who: 'hq', text: "I'm on it." },
+      {
+        show: 'waiting',
+        named: [],
+        cards: [
+          {
+            id: 'val_1',
+            title: 'A question to answer',
+            about: 'A visit',
+            question: { text: 'Which day suits the plumber?', options: [{ id: 'a', label: 'Thursday morning' }, { id: 'b', label: 'Friday at two' }] },
+            declines: true,
+            new: true,
+          },
+          { id: 'val_2', title: 'Add a calendar event', about: 'Add "Plumber, pump" on Thursday', question: null, declines: true, new: true },
+          { id: 'val_3', title: 'Delete a note', about: 'Old list', question: null, declines: true, new: false },
+        ],
+      },
+      { show: 'state', state: 'speaking' },
+      { show: 'saying', text: 'I have a question for you. Which day suits the plumber? Thursday morning or Friday at two?' },
+    ],
+  ],
   listening: [
     ready,
     [

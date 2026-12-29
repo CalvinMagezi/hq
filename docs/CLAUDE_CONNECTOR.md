@@ -216,6 +216,21 @@ Anthropic stores under its own terms. If your vault holds things that must not l
 Tasks or Read only, or do not connect. The three named profiles, what each tool list holds and
 how to move an existing connection to a narrower one are in `docs/security/CONNECTOR_PROFILES.md`.
 
+## 3D models in the chat
+
+Ask for an object ("make a 3D pen holder in HQ and show me"). The app draws it as a canvas note
+with a `<model>` (`canvas` draw), then calls `hq_show` with that note. `hq_show` is listed for any
+connection that may use `canvas_look`, so Full and Working helper, not Notes and tasks.
+
+- An app that shows MCP Apps views gets a model in the chat that turns and zooms. The page is served
+  by HQ (`resources/read ui://hq/model-viewer.html`), loads nothing from the network, and the mesh
+  reaches it in the result's `_meta`, not in the model's context.
+- Any app gets a picture of the four views and the note's path, to open in HQ.
+- `canvas` with `action="export"` and `format="stl"` (printing, millimetres) or `"glb"` (other 3D
+  programs) writes the files under `Exports/`.
+
+An app keeps the tool list it saw when it connected. Refresh or reconnect it after HQ updates.
+
 ## What the app is told while it waits
 
 A call that waits answers that it has not run, with a request id and when the request lapses. A
