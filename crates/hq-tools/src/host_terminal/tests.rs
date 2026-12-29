@@ -277,6 +277,12 @@ fn what_no_card_could_show_is_refused_before_one() {
     let secret = format!("export TOKEN=ghp_{}", "a1B2".repeat(9));
     assert!(ok(&typed(&secret)).unwrap().contains("secret"));
     assert!(ok(&typed("gh pr merge 12")).unwrap().contains("pr_merge"));
+    assert!(
+        ok(&typed("cd /tmp && kibiina init farm"))
+            .unwrap()
+            .contains("recovery words")
+    );
+    assert_eq!(ok(&typed("kibiina status")), None);
     for bad in [
         vec![],
         vec!["x"],

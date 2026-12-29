@@ -221,6 +221,11 @@ async fn a_js_shell_jina_cannot_render_is_reported_as_empty() {
         page.notes
     );
     assert!(
+        page.notes.iter().any(|n| n.contains("`test_browser`")),
+        "it says how to read it anyway: {:?}",
+        page.notes
+    );
+    assert!(
         page.notes.iter().any(|n| n.contains("no text")),
         "{:?}",
         page.notes

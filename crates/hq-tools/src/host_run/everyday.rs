@@ -358,14 +358,14 @@ pub fn as_its_own_call(args: &Value) -> Option<String> {
 }
 
 /// The line a shell is given, however it is spelled.
-fn shell_line<'a>(argv: &[&'a str]) -> Option<&'a str> {
+pub(super) fn shell_line<'a>(argv: &[&'a str]) -> Option<&'a str> {
     let shell = matches!(name_of(argv.first()?), "sh" | "bash" | "zsh" | "dash");
     (shell && argv.len() > 1).then(|| *argv.last().unwrap_or(&""))
 }
 
 /// The words of each command in a shell line, split where one can start. A guess, and only ever
 /// used to spare a run that would fail: what the line may do is up to the wall.
-fn commands(line: &str) -> Vec<Vec<&str>> {
+pub(super) fn commands(line: &str) -> Vec<Vec<&str>> {
     line.split([';', '|', '&', '\n', '(', ')', '{', '}', '`'])
         .map(|part| {
             part.split_whitespace()
@@ -420,6 +420,8 @@ const NEEDS_OUT: &[&str] = &[
     "dig",
     "nslookup",
     "host",
+    // Keeps its files outside the project (`~/.kibiina`) and reaches the owner's other devices.
+    "kibiina",
     // Accounts.
     "gh",
     "gws",

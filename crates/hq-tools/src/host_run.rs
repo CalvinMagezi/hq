@@ -57,6 +57,7 @@ mod owner_wait;
 mod plain_look;
 pub mod private_save;
 pub(crate) mod probe;
+pub(crate) mod recovery_words;
 pub mod repo_facts;
 pub mod restore;
 pub mod rule;
@@ -301,6 +302,9 @@ pub fn refusal(args: &Value) -> Option<String> {
         );
     }
     if let Some(why) = owner_wait::refusal(&argv) {
+        return Some(why);
+    }
+    if let Some(why) = recovery_words::refusal(&argv) {
         return Some(why);
     }
     // With the owner's Skip permissions on there is no card to be better than another.
