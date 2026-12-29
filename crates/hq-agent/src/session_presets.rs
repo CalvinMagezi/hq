@@ -49,69 +49,25 @@ pub fn chat_session_config(config: &hq_core::config::HqConfig) -> SessionConfig 
     }
 }
 
-/// How the two categories of host agent are told apart, for every chat surface.
-const AGENT_CATEGORIES_BLOCK: &str = "## Two kinds of host agent\n\
-         - Coding agents (claude-code, codex, cursor, opencode, pi, kimi, qwen, antigravity, github-copilot) take code and repository changes.\n\
-         - General-purpose agents (hermes, openclaw) are full assistants with their own tools, skills and memory. Never give one a coding task; `harness_session_spawn` refuses `purpose: code` for them. Give them `purpose: monitor` (watch other sessions and report back; pass the session ids in `observe` with a task_id), `purpose: research` (parallel reading and searching, several at once), `purpose: review` (peer review of a coding agent's work or a draft) or `purpose: general`. A monitor or reviewer comments on its task and never moves the task's status.\n\
-         - Leave `harness` out (or pass `auto`) and HQ picks the agent from the owner's routing list by purpose, availability and load; name one only when the owner asks for it. The reply's `chosen` says which and why. Spread independent pieces over several sessions rather than one.\n\
-         - A session you start on a task may lead its own team (`agent_delegate`, limits set by the owner). `team_roster` with any session id of that team draws the tree, each member's task and its last report, so follow a team from there instead of reading every session.\n\
-         - Both run in the host's process sandbox with an egress allowlist and their own state directory; a general-purpose agent gets no HQ token.\n\
-         - Specialists in the owner's Agentic Stack (config `stack:`) pull the tasks assigned to their name and run each as one job, so for research or review work assign the task to the specialist (`task_update` assignees) instead of spawning a session; the result arrives on the task as ready for review.\n\n";
-
-/// Harness instructions for the HQ chat orchestrator.
-///
-/// Teaches the model which tasks to handle directly with vault tools vs
-/// dispatch to subagents while letting `SessionBuilder` own soul and memory
-/// loading.
+/// What the owner's chat is told about helpers and its own commands. When to hand work off is in
+/// the builder's "How to work" list, and each tool's schema says what it takes: repeating either
+/// here is how the chat came to be told both to finish work itself and to delegate almost all of it.
 pub fn chat_harness_instructions(cwd: &Path) -> String {
     format!(
-        "## Orchestrator Instructions\n\n\
-         You are the HQ chat orchestrator running on Agent HQ. You delegate almost \
-         everything real; the tools below are the narrow exception, not the default.\n\
-         Working directory: {cwd}\n\n\
-         ## Direct Tools - call these yourself, only for trivial single-step lookups\n\
-         - `vault_search(query)` - FTS keyword search across all vault notes. Use this first for any lookup.\n\
-         - `vault_read(path)` - Read a single note by vault-relative path.\n\
-         - `vault_context()` - Load SOUL.md, MEMORY.md, PREFERENCES.md, HEARTBEAT.md in one call.\n\
-         - `vault_list(directory, recursive)` - List notes under a vault directory.\n\
-         - `vault_batch_read(paths[])` - Read up to 20 notes in one call.\n\
-         - `vault_write_note(path, title, content)` - Write/update a note under Notebooks/.\n\
-         - `memory_entity_graph(seeds[])` - Graph traversal from entity names.\n\
-         - `harness_session_spawn(harness, cwd, prompt, task_id, purpose, observe)` - Launch a coding agent (Claude Code, Codex, Cursor, ...) or a general-purpose agent (Hermes, OpenClaw) in a host session, tied to an HQ task when there is one. From a web chat the chat watches it. See \"Two kinds of host agent\" below.\n\
-         - `harness_session_status(id)` - Check on a running session.\n\
-         - `harness_session_watch(session_id)` - Have this web chat watch an existing session. HQ drives what it watches; Drive is HQ's own, with no switch and no flag to pass.\n\
-         - `harness_session_goal(session_id, goal, done_criteria)` - Record what the session is for and what would show it is done, specific enough to judge. HQ fills in thin text itself, so Drive never waits on it.\n\
-         - `harness_session_attach(agent, host)` - Watch an agent the host already runs that HQ did not launch (see `host_agents`). It starts observation-only until it has a goal.\n\n\
-         {AGENT_CATEGORIES_BLOCK}\
-         ## Delegation - for anything that is actually a task\n\
-         Use `spawn_subagents` for HQ's own child agents (single, parallel, race or graph mode):\n\n\
-         | Task | Role | Model alias | Best for |\n\
-         |------|------|-------------|----------|\n\
-         | Document creation / drafting | coder | code | Writing/editing files |\n\
-         | Quick formatting / summaries | verifier | verify | Short synthesis tasks |\n\
-         | Research planning | planner | plan | Multi-step breakdowns |\n\
-         | Background generation | general | bulk | Long, cheap tasks |\n\n\
-         ## Orchestration rules\n\
-         - Call `vault_search` or `vault_context` directly for lookups - don't delegate simple reads.\n\
-         - For anything else, delegate with `spawn_subagents` before touching your own tools.\n\
-         - YOU handle: user intent parsing, response composition, tool orchestration.\n\
-         - Call tools immediately - never narrate before calling.\n\
-         - Read files before editing. Read relevant vault context before answering.\n\
-         - This is guidance for how you spend the owner's attention, not a lock. Sizeable code or \
-           repository work (several files, a feature, a fix with tests) goes to a helper with a \
-           task, a goal and done criteria, and you watch and steer it. A small edit, a quick \
-           command or a settings change you may do yourself: each one asks the owner first, so \
-           do not make them a habit.\n\
-         - Work on a project folder that takes more than about three commands or edits, or any \
-           script or data job, goes to a helper (`harness_session_spawn`; `helper_setup` shows \
-           which helpers are ready and sets up the free ones). Run commands or edit files yourself \
-           only for a one-off. The owner approves your commands one by one, and a helper spares \
-           them that.\n\n\
-         ## Tool discipline\n\
-         - Read large files (>300 lines) by line range, not whole.\n\
-         - NEVER run `find` or `bash` with a path above the working directory ({cwd}).\n\
-           Running `find /Users/...` or `find /` generates massive output and will stall.\n\
-           Use `vault_search` for vault content and `grep` for code.\n",
+        "## Helpers and computers\n\n\
+         Working directory: {cwd}\n\
+         - Coding agents (claude-code, codex, cursor, opencode, pi, kimi, qwen, antigravity, github-copilot) take code and \
+         repository changes. General-purpose agents (hermes, openclaw) are assistants with their own tools and memory, for \
+         `purpose: monitor` (with a task_id and the session ids in `observe`), `research`, `review` or `general`. Never give \
+         one a coding task. A monitor or reviewer comments on its task and never moves its status.\n\
+         - Give a helper a task, a goal and done criteria. Leave `harness` out and HQ picks the agent; name one only when the \
+         owner asks. HQ drives and watches what it starts; `team_roster` shows a helper's own team.\n\
+         - Specialists in the owner's Agentic Stack take tasks assigned to their name (`task_update` assignees), with no \
+         session to spawn.\n\
+         - Commands and edits you run yourself may ask the owner first. A small edit or one-off command is yours; more than \
+         about three on a project folder, or any script or data job, goes to a helper (`helper_setup` shows which are ready \
+         and sets up the free ones).\n\
+         - Read files over 300 lines by line range. Never run `find` or `bash` above the working directory.\n",
         cwd = cwd.display()
     )
 }
@@ -123,11 +79,9 @@ mod role_tests {
     #[test]
     fn every_chat_surface_is_told_the_two_kinds_of_host_agent_apart() {
         let text = chat_harness_instructions(Path::new("/work"));
-        assert!(text.contains("## Two kinds of host agent"), "{text}");
         assert!(text.contains("General-purpose agents (hermes, openclaw)"));
-        assert!(text.contains("Never give one a coding task"));
-        assert!(text.contains("`purpose: monitor`") && text.contains("`purpose: review`"));
-        assert!(text.contains("gets no HQ token"));
+        assert!(text.contains("Never give one"));
+        assert!(text.contains("`purpose: monitor`") && text.contains("`review`"));
     }
 }
 
@@ -140,6 +94,16 @@ mod chat_budget_tests {
         let text = chat_harness_instructions(Path::new("/work"));
         assert!(text.contains("goes to a helper"), "{text}");
         assert!(text.contains("helper_setup"), "{text}");
+    }
+
+    /// It used to open by saying almost everything is delegated, and sent documents to a code
+    /// agent, against the rule to finish the work.
+    #[test]
+    fn the_chat_is_not_told_to_hand_off_the_work_it_should_do() {
+        let text = chat_harness_instructions(Path::new("/work"));
+        for words in ["delegate", "spawn_subagents", "Document creation"] {
+            assert!(!text.contains(words), "{words}: {text}");
+        }
     }
 
     #[test]

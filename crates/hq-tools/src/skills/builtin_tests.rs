@@ -26,6 +26,7 @@ const OFFICE: &str = "office-authoring";
 const PRICE_RESEARCH: &str = "local-price-research";
 const RESEARCH: &str = "research";
 const CANVAS: &str = "canvas-design";
+const KIBIINA: &str = "kibiina";
 
 fn assets_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/skills")
@@ -129,6 +130,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             RESEARCH,
             CONTACTS,
             FINANCE,
+            KIBIINA,
             CANVAS
         ],
         "every built-in is active on a fresh config"
@@ -154,6 +156,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             RESEARCH,
             CONTACTS,
             FINANCE,
+            KIBIINA,
             CANVAS
         ]
     );
@@ -177,6 +180,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             RESEARCH,
             CONTACTS,
             FINANCE,
+            KIBIINA,
             CANVAS
         ]
     );

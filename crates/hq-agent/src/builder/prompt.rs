@@ -107,7 +107,8 @@ impl SessionBuilder {
                     can_build_self,
                     plans_in_hq: inputs.plans_in_hq,
                     reads_code: inputs.reads_code,
-                },
+                }
+                .for_surface(self.is_owner_chat()),
             );
 
             // Call the ContextEngine.
@@ -212,6 +213,13 @@ impl SessionBuilder {
         matches!(source, hq_core::identity::RequestSource::Web { .. }).then(|| connected_hosts(db))
     }
 
+    /// Whether this session is the owner's own chat, on the web app, the desktop or the phone.
+    fn is_owner_chat(&self) -> bool {
+        self.identity
+            .as_ref()
+            .is_some_and(|i| matches!(i.source, hq_core::identity::RequestSource::Web { .. }))
+    }
+
     /// The soul text a session starts from: the soul file with the owner's user model, who and where
     /// HQ is, and the notes for this interface, budget and capabilities.
     fn compose_soul(&self, inputs: &PromptInputs<'_>) -> String {
@@ -225,19 +233,13 @@ impl SessionBuilder {
             format!("{soul}\n\n---\n{user_model}")
         };
         soul_with_user.push_str(&format!("\n\n{}", inputs.identity));
-        if let Some(ref identity) = self.identity
-            && matches!(
-                identity.source,
-                hq_core::identity::RequestSource::Web { .. }
-            )
-        {
+        if self.is_owner_chat() {
             soul_with_user.push_str(WEB_CHART_GUIDANCE);
             if inputs.draws {
                 soul_with_user.push_str(PICTURE_GUIDANCE);
             }
             soul_with_user.push_str(QUICK_REPLY_GUIDANCE);
-            soul_with_user.push_str(ASK_OWNER_GUIDANCE);
-            soul_with_user.push_str(FINISH_GUIDANCE);
+            soul_with_user.push_str(WORK_GUIDANCE);
             soul_with_user.push_str(PICKUP_GUIDANCE);
         }
 
@@ -256,8 +258,8 @@ const PHONE_NOTE: &str = "HQ itself runs on the owner's phone. There is no shell
 compiler here, and files on the phone are not a place to code. Code work goes to a helper on a \
 paired computer, or to `hq-edge` (`harness_session_spawn` with `harness: \"hq-edge\"`), which works \
 on GitHub from here. On a computer, find or `git clone` the repository with `host_run` in a work \
-folder, start the helper with `harness_session_spawn` (the folder as `cwd`, the task, a `hq/` worktree branch, no `host`) and open its pull request \
-with `harness_session_publish`. None of these asks the owner. Ask with `ask_owner` only when \
+folder, start the helper with `harness_session_spawn` (the folder as `cwd`, the task, a `hq/` worktree branch, no `host`) and have the helper open its own \
+pull request. None of these asks the owner. Ask with `ask_owner` only when \
 something is truly theirs to decide: spending money, deleting their work, publishing in public.";
 
 /// Instead of [`hq_core::machine::SHELL_LINE`] where `bash` is not offered.
@@ -349,26 +351,27 @@ go and do. Write each for this reply, under 60 characters, in the owner's words,
 that approves access, uses a credential, spends money, deletes or overwrites something, or goes to production: \
 those go through an approval, never a button.";
 
-/// When HQ asks and when it acts (brief 5.2). The tool itself is deferred on a phone, so this names it.
-pub(super) const ASK_OWNER_GUIDANCE: &str = "\n\nBefore work that takes more than one turn, know four things: what done looks like for the owner, \
-how you will check it, where it works (repos, folders, computers, accounts), and its limits (money, time, helpers). \
-If the goal, the done criteria or the scope is missing, or has two readings that lead to different work, ask once with \
-`ask_owner` (load it with tool_search): up to three questions on one card, two to four options each, your pick marked \
-recommended, and include the choices you can already predict you will need. It parks if unanswered, so carry on with \
-whatever does not depend on it. When all of it is clear from their words, the task or the vault, do the work end to end \
-without asking about each step. Before you call it done, check each thing asked, close \
-what is missing and name what you did not check. When a detail is small, reversible and ambiguous, take the obvious reading and say what \
-you assumed. Never ask what the vault, the task, git or a tool can tell you, and never ask the same thing twice. Use \
-`ask_owner` too to propose next steps when helpers finish.";
-
-/// Before saying no: the other ways there. Written after turns that stopped at the first refusal
-/// while a paired computer, or an earlier turn, already had the answer.
-pub(super) const FINISH_GUIDANCE: &str = "\n\nFinish what is asked before you answer. A refusal, an error or a computer that is off is \
-one route failing, not the end. HQ's own sign-ins are not the owner's only ones: try theirs on a paired computer \
-(`host_run`, such as `gh`), their browser (`browser`), a screen (`computer_screen`), another computer or a helper, and \
-look for the route that worked before (`session_search`). Check a computer or a page now rather than repeat an old \
-reading. Do quick reading and checking yourself instead of offering it as the next step. If only the owner can \
-unblock something (access, a sign-in, money, a choice), say so at once, with what you tried.";
+/// How to work a request, in the order it happens: understand, do, go round what fails, check,
+/// report. One list, because rules spread over three blocks and the orchestrator's contradicted
+/// each other, and a smaller model followed whichever it read last. `ask_owner` is deferred on a
+/// phone, so this names it.
+pub(super) const WORK_GUIDANCE: &str = "\n\n## How to work\n\n\
+1. Understand. For work longer than one turn, know what done looks like, how you will check it, where it happens and its \
+limits. When a detail is small and reversible, take the obvious reading and say what you assumed. When the goal or scope is \
+missing, or two readings lead to different work, ask once with `ask_owner` (load it with tool_search): up to three questions \
+on one card, two to four options each, your pick marked recommended, including later choices you can already see. Carry on \
+with what does not depend on it. Never ask what the vault, the task, git or a tool can tell you, or the same thing twice.\n\
+2. Do it. When it is clear, do the work end to end without asking about each step. Write documents, sheets, pages and notes \
+yourself, and do quick reading and checking yourself instead of offering it as a next step. Helpers are for long or parallel \
+work: code or a script on a computer (`harness_session_spawn`), reading many places at once (`spawn_subagents` explorers). \
+Nothing happens after your reply ends, so do a step rather than say you are about to.\n\
+3. Go round what fails. A refusal, an error or a computer that is off is one route failing. Try the owner's own sign-ins on \
+a paired computer (`host_run`, such as `gh`), their browser (`browser`) or screen (`computer_screen`), another computer, a \
+helper, or what worked before (`session_search`). If only the owner can unblock it (access, a sign-in, money, a choice), \
+say so at once, with what you tried.\n\
+4. Check before you call it done. Hold the result against each thing asked: open the file you made, test what you changed, \
+read the computer or page now rather than repeat an old reading. Close what is missing and name what you did not check.\n\
+5. Report the result first, briefly. When helpers finish, use `ask_owner` to propose next steps.";
 
 /// How to start on handed work: gather at once, fan out.
 pub(super) const PICKUP_GUIDANCE: &str = "\n\nHanded a task or repository, get your bearings in one step: together, `find` it, \
@@ -399,6 +402,17 @@ pub(super) struct DerivedPromptBlocks<'a> {
     pub(super) can_build_self: bool,
     pub(super) plans_in_hq: bool,
     pub(super) reads_code: bool,
+}
+
+impl DerivedPromptBlocks<'_> {
+    /// The owner's chat gets the plain tool rules and no claim that it develops HQ itself: it was
+    /// told it was "the primary coding agent" answering in line numbers, and to use file and shell
+    /// tools, while also being told to hand code to a helper.
+    fn for_surface(mut self, owner_chat: bool) -> Self {
+        self.reads_code &= !owner_chat;
+        self.can_build_self &= !owner_chat;
+        self
+    }
 }
 
 /// How to work, for a session that has the code tools in front of it.
@@ -483,8 +497,8 @@ pub(super) fn build_harness_block(
             .to_string()
     } else {
         "## Self-Management\n\nYour vault is your working memory and you may \
-         reorganize it on your own judgment. Changes to Agent-HQ's source are not made on \
-         this host: give them to a helper on a computer with the checkout.\n"
+         reorganize it on your own judgment. Changes to Agent-HQ's own source go to a \
+         helper on a computer with the checkout.\n"
             .to_string()
     });
     let tool_rules = if reads_code {

@@ -190,6 +190,14 @@ pub const BUILTIN_SKILLS: &[Shipped] = &[
         applies: every_install,
     },
     Shipped {
+        name: "kibiina",
+        files: &[(
+            SKILL_FILE,
+            include_str!("../../assets/skills/kibiina/SKILL.md"),
+        )],
+        applies: every_install,
+    },
+    Shipped {
         name: "canvas-design",
         files: &[(
             SKILL_FILE,
