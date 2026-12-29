@@ -218,21 +218,55 @@ pub fn keep_if_valid(skills_dir: &Path, name: &str, archived: Option<PathBuf>) -
     )
 }
 
-/// Archive the live skill, then remove everything but its archive.
+/// Where the other files of a deleted skill wait, beside `SKILL-v<version>.md`.
+fn files_dir(skills_dir: &Path, name: &str, version: u32) -> PathBuf {
+    skills_dir
+        .join(name)
+        .join(ARCHIVE_DIR)
+        .join(format!("files-v{version}"))
+}
+
+/// Archive the live skill, then move everything else it had into the archive too.
 pub fn delete_live_skill(skills_dir: &Path, name: &str, reason: &str) -> Result<()> {
     let dir = skills_dir.join(name);
     if !dir.join(SKILL_FILE).exists() {
         bail!("skill does not exist: {}", dir.display());
     }
     archive_current(skills_dir, name)?;
+    let version = archived_versions(skills_dir, name).last().map(|(n, _)| *n);
     for entry in std::fs::read_dir(&dir)?.flatten() {
-        match entry.path() {
-            p if p.file_name().is_some_and(|f| f == ARCHIVE_DIR) => {}
-            p if p.is_dir() => std::fs::remove_dir_all(p)?,
-            p => std::fs::remove_file(p)?,
+        let path = entry.path();
+        if entry.file_name() == ARCHIVE_DIR {
+            continue;
+        }
+        match version {
+            Some(version) if entry.file_name() != SKILL_FILE => {
+                let kept = files_dir(skills_dir, name, version);
+                std::fs::create_dir_all(&kept)?;
+                std::fs::rename(path, kept.join(entry.file_name()))?;
+            }
+            _ if path.is_dir() => std::fs::remove_dir_all(path)?,
+            _ => std::fs::remove_file(path)?,
         }
     }
     audit_live(skills_dir, name, Disposition::Deleted, reason)
+}
+
+/// Brings back the files that were set aside with `version`, leaving any that are there now.
+fn restore_files(skills_dir: &Path, name: &str, version: u32) -> Result<()> {
+    let kept = files_dir(skills_dir, name, version);
+    let Ok(entries) = std::fs::read_dir(&kept) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let dest = skills_dir.join(name).join(entry.file_name());
+        if std::fs::symlink_metadata(&dest).is_err() {
+            std::fs::rename(entry.path(), dest)?;
+        }
+    }
+    // Only succeeds when everything went back.
+    let _ = std::fs::remove_dir(kept);
+    Ok(())
 }
 
 /// Put the newest archived version back in place, archiving the current one
@@ -245,6 +279,7 @@ pub fn revert_skill(skills_dir: &Path, name: &str) -> Result<PathBuf> {
     archive_current(skills_dir, name)?;
     let live = skills_dir.join(name).join(SKILL_FILE);
     std::fs::rename(&target, &live)?;
+    restore_files(skills_dir, name, version)?;
     audit_live(
         skills_dir,
         name,
