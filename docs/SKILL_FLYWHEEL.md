@@ -96,7 +96,7 @@ judged on its own text and not on how the session went: a tainted session's clea
 as any other, and a bad one is bad either way. Nobody is asked about a change that passes all of
 these:
 
-- it patches, adds hints to, or creates a skill the review manages (one it wrote, or one you
+- it adds a line to, patches, adds hints to, or creates a skill the review manages (one it wrote, or one you
   adopted with `hq skills adopt`); an unmanaged skill is never touched;
 - the added text names no network command (`curl`, `wget`, `nc`, `scp`, `rsync` and the like) or
   outside URL, no credentials (keys, tokens, passwords) and no email address
@@ -126,6 +126,23 @@ hash of the text it showed, so a newer proposal is never applied on an old yes),
 proposal, and Dismiss leaves it staged. `hq skills approve|reject <name>` still works and takes the
 request off the inbox. Text that tries to override instructions or carries an encoded payload is
 refused outright and never staged.
+
+**Keeping what it learns usable.** A smaller model has to follow these skills, so the review is
+held to a shape:
+
+- A lesson is normally one new bullet (`add`: a section and a line of at most 300 characters).
+  It needs no quoting of the old text and changes no existing line. A line the skill already says is
+  skipped, and a skill at 8,000 characters takes no more until a `patch` tidies it.
+- A hint it writes is four words at most, and a skill takes no more than 8. Longer phrases rarely
+  match a second request, and every hint is printed in the catalog on every turn.
+- It does not create a skill whose name or description repeats one that exists.
+- A change that waits for you is kept. Later changes are stacked on it, or carried into it when they
+  go live, so there is one request per skill, holding everything. Approving a request the live skill
+  has moved past is refused, so it cannot take a newer change back out.
+
+**What it costs.** Each review is one model call. It is shown every skill as one line, with hints
+only for the skills loaded recently, and the session without HQ's system prompt. After a short turn
+it runs at most every 20 minutes. Set `backends.background` to run it on a cheaper model.
 
 **What was held before.** Earlier versions held every change from a session that read anything from
 outside, and every new skill. `hq skills triage` (also run by the review in the background, at most

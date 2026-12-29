@@ -12,6 +12,8 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use hq_db::Database;
+use hq_tools::skill_audit::audit_history;
+use hq_tools::skill_model::parse::parse_skill;
 use hq_tools::skills::approve_proposed_skill;
 use hq_tools::skills::hold::parse_key;
 pub use hq_tools::skills::hold::{Ask, HOLD_SOURCE, emit, retire_resolved};
@@ -21,6 +23,19 @@ use super::{Applied, text_sha};
 
 fn proposal_text(skills_dir: &Path, name: &str) -> Option<String> {
     std::fs::read_to_string(skills_dir.join("_proposed").join(name).join("SKILL.md")).ok()
+}
+
+/// Whether a change the review staged is older than the live skill. A `skill_manage` draft has
+/// no run id and is the owner's to judge as it stands.
+fn overtaken(skills_dir: &Path, name: &str, text: &str) -> bool {
+    let sha = text_sha(text);
+    let staged_by_review = audit_history(skills_dir, name)
+        .iter()
+        .any(|e| e.sha256 == sha && e.run_id.is_some());
+    staged_by_review
+        && parse_skill(&skills_dir.join("_proposed"), name)
+            .zip(parse_skill(skills_dir, name))
+            .is_some_and(|(p, l)| p.provenance.version <= l.provenance.version)
 }
 
 /// The asks for changes the review just staged.
@@ -83,6 +98,12 @@ pub fn answer_hold(vault_path: &Path, db: &Database, val_id: &str, answer: Answe
             );
         }
         return Ok(());
+    }
+    if answer == Answer::Approve && overtaken(&skills_dir, name, &text) {
+        bail!(
+            "{name} has changed since this request was made, so approving it would undo that; \
+             decline it, or ask HQ to make the change again"
+        );
     }
     match answer {
         Answer::Approve => approve_proposed_skill(&skills_dir, name).map(|_| ()),
