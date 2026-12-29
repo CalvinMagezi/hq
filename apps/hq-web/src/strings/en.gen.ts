@@ -4748,6 +4748,7 @@ export const en = {
   screen_display: "Display {n}",
   screen_check_again: "Check again",
   screen_looking: "Looking",
+  web_loading: "Loading",
   screen_none: "No computer can show its screen yet.",
   screen_unreachable: "{name} is unreachable right now.",
   screen_cannot: "{name} cannot show its screen. {reason}",

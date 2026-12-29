@@ -129,7 +129,7 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
           <div className={touch ? 'hq-screen is-touch' : 'hq-screen'}>
             {touch && <div ref={setWatchSlot} className="hq-watch-slot" />}
             {screens.isPending && <p className="hq-screen-note a-body-sm">{t('screen_looking')}</p>}
-            {screens.isError && <LoadFailed text={failWords(screens.error)} onRetry={() => void screens.refetch()} />}
+            {screens.isError && <LoadFailed text={t('act_load_failed', { reason: failWords(screens.error) })} onRetry={() => void screens.refetch()} />}
             {screens.data && usable.length === 0 && <p className="a-body-sm">{t('screen_none')}</p>}
             {picking && (
               <div className="hq-screen-pick" role="group" aria-label={t('screen_computer')}>
