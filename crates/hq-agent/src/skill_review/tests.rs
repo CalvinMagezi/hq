@@ -1,3 +1,5 @@
+mod learning;
+
 use super::*;
 use hq_core::types::MessageRole;
 use hq_core::types::ValueState;
@@ -241,7 +243,11 @@ async fn only_a_few_new_skills_are_made_a_day() {
     for n in 0..MAX_NEW_SKILLS_PER_DAY {
         let applied = review(
             dir.path(),
-            &ops(&[create_op(&format!("skill-{n}"), "# Steps\n\n1. Go.", &[])]),
+            &ops(&[create_op(
+                ["alpha", "bravo", "charlie"][n],
+                "# Steps\n\n1. Go.",
+                &[],
+            )]),
         )
         .await
         .unwrap();

@@ -47,7 +47,7 @@
   },
   {
     "category": "device",
-    "description": "Change the title, start or end of one event on the owner's phone calendar. Load the calendar-editing skill first. Name the event with the open_link, title and start_local that calendar_list_events returned; never build a link. Give at least one of new_title, new_start_local, new_end_local. Timed stays timed and all-day stays all-day. With only a new start the length is kept. The owner is always asked to approve. Recurring events, places, notes, guests and reminders are not supported. The owner's phone is in Europe/London and it is Saturday 2026-01-10 12:00 there.",
+    "description": "Change the title, start or end of one event on the owner's phone calendar. Load the calendar-editing skill first. Name the event with the open_link, title and start_local that calendar_list_events returned; never build a link. Give at least one of new_title, new_start_local, new_end_local. Timed stays timed and all-day stays all-day. With only a new start the length is kept. The owner approves first unless Skip permissions is on. Recurring events, places, notes, guests and reminders are not supported. The owner's phone is in Europe/London and it is Saturday 2026-01-10 12:00 there.",
     "live_user_turn": true,
     "name": "calendar_update_event",
     "parameters": {
@@ -89,7 +89,7 @@
   },
   {
     "category": "device",
-    "description": "Delete one event from the owner's phone calendar. Load the calendar-editing skill first. Name the event with the open_link, title and start_local that calendar_list_events returned; never build a link. The owner is always asked to approve. Recurring events are not supported. The owner's phone is in Europe/London and it is Saturday 2026-01-10 12:00 there.",
+    "description": "Delete one event from the owner's phone calendar. Load the calendar-editing skill first. Name the event with the open_link, title and start_local that calendar_list_events returned; never build a link. The owner approves first unless Skip permissions is on. Recurring events are not supported. The owner's phone is in Europe/London and it is Saturday 2026-01-10 12:00 there.",
     "live_user_turn": true,
     "name": "calendar_delete_event",
     "parameters": {
