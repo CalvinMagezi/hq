@@ -292,6 +292,11 @@ pub struct AgentSession {
     /// Whether a big ask gets the "plan it first" note (`crate::plan_note`): the owner's own
     /// sessions that keep plans, never a sub-agent's.
     pub(crate) plan_notes: bool,
+    /// Whether an ask to be shown gets the picture note (`crate::show_note`): the owner's own
+    /// chat, where there is a canvas.
+    pub(crate) show_notes: bool,
+    /// What this run's message asked to be shown, for the check before it ends.
+    pub(super) show_ask: Option<crate::show_note::ShowAsk>,
     /// The tools the last "tools that may fit" line named, so a later load of one of them can be
     /// counted as the hint being followed. Never sent anywhere.
     pub(super) last_hinted: Vec<String>,
@@ -401,6 +406,8 @@ impl AgentSession {
             turn_recall: None,
             turn_lookup: None,
             plan_notes: false,
+            show_notes: false,
+            show_ask: None,
             last_hinted: Vec::new(),
             last_resolved_model: None,
             turn_backend: String::new(),
@@ -628,6 +635,11 @@ impl AgentSession {
             None => text,
         };
         self.set_turn_context(note);
+    }
+
+    /// Show, do not only tell; see the `show_notes` field.
+    pub fn set_show_notes(&mut self, on: bool) {
+        self.show_notes = on;
     }
 
     /// Give a big ask the "plan it first" note; see the `plan_notes` field.

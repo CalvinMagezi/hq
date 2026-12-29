@@ -159,6 +159,7 @@ impl AgentSession {
 
         let hint = self.tool_hint_line(text).await;
         let plan = self.plan_note_for(text).await;
+        let show = self.show_note_for(text).await;
         let recalled = match self.turn_recall.clone() {
             Some(recall) => {
                 let prior = self.previous_owner_message();
@@ -201,6 +202,7 @@ impl AgentSession {
             hint,
             catalog,
             plan,
+            show,
         ]
         .into_iter()
         .flatten()
@@ -271,7 +273,7 @@ impl AgentSession {
     /// context compaction/overflow recovery and session-level limits.
     async fn run_turns(&mut self, stream: bool) -> Result<SessionResult> {
         let mut reply = SteeredReply::default();
-        let mut attempt = Attempt::default();
+        let mut attempt = Attempt::showing(self.show_ask);
         let result = self.turn_loop(stream, &mut reply, &mut attempt).await;
         reply.whole(attempt.or_first_answer(result))
     }
@@ -479,12 +481,21 @@ impl AgentSession {
             // drive our tool loop (CLI), or the turn ended in a post-output error.
             let terminal = tool_calls.is_empty() || !hq_managed_tools || had_stream_error;
             if terminal {
-                if hq_managed_tools
-                    && !had_stream_error
-                    && let Some(computers) = self.second_route.as_deref()
-                    && let Some(note) = attempt.ask_again(&content, computers)
-                {
+                let again = if hq_managed_tools && !had_stream_error {
+                    self.second_route
+                        .as_deref()
+                        .and_then(|computers| attempt.ask_again(&content, computers))
+                        .map(|note| (note, false))
+                        .or_else(|| attempt.ask_for_picture(&content).map(|note| (note, true)))
+                } else {
+                    None
+                };
+                if let Some((note, keep)) = again {
                     reply.wrote(&content);
+                    // What was asked for is added to the answer, not written over it.
+                    if keep {
+                        reply.keep(&content);
+                    }
                     self.push_user_note(note);
                     self.emit(SessionEvent::TextDelta("\n\n".to_string()));
                     turn += 1;

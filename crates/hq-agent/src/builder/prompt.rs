@@ -214,7 +214,7 @@ impl SessionBuilder {
     }
 
     /// Whether this session is the owner's own chat, on the web app, the desktop or the phone.
-    fn is_owner_chat(&self) -> bool {
+    pub(super) fn is_owner_chat(&self) -> bool {
         self.identity
             .as_ref()
             .is_some_and(|i| matches!(i.source, hq_core::identity::RequestSource::Web { .. }))
@@ -337,7 +337,7 @@ Use it instead of ASCII bars or Mermaid, and still state the key numbers in the 
 /// When to draw without being asked. Seen before this: HQ drew only when the owner named the
 /// canvas. The test is the reader's: a picture that says nothing the words do not is noise.
 pub(super) const PICTURE_GUIDANCE: &str = "\n\nDraw unasked when a picture is easier to follow than words (a process that \
-branches or changes hands, how parts connect, ideas around a topic, a screen to build): `canvas` `draw` (tool_search) \
+branches or changes hands, how parts connect, things compared, ideas around a topic, a screen to build): `canvas` `draw` (tool_search) \
 shows it in your reply. Mermaid and ASCII art show as plain text. Short answers stay text.";
 
 /// The apps turn one last line of a reply into tap buttons, so the owner types as little as possible.

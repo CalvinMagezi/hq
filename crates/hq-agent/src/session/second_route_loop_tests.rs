@@ -134,3 +134,95 @@ async fn a_failed_first_call_is_not_waited_on() {
     assert!(result.is_err());
     assert_eq!(requests.len(), 1);
 }
+
+fn draws() -> Step {
+    vec![
+        Ok(BackendEvent::ToolCallDelta {
+            index: 0,
+            id: Some("call_2".into()),
+            name: Some("canvas".into()),
+            arguments_delta: r#"{"action":"draw"}"#.into(),
+        }),
+        DONE,
+    ]
+}
+
+/// One run where the session has a canvas, not loaded, and shows what it is asked to show.
+async fn ask_to_show(
+    ask: &str,
+    steps: Vec<Step>,
+) -> (anyhow::Result<SessionResult>, Vec<BackendRequest>) {
+    let backend = Arc::new(ScriptedBackend::new(BackendCapabilities::full_api(), steps));
+    let canvas = NamedTool {
+        name: "canvas",
+        hint: "Draw a picture into your reply",
+    };
+    let mut agent = session(idle_provider(), vec![Box::new(canvas)]);
+    agent.tools.lock().await.keep_eager_only(Vec::new());
+    agent.set_backend(backend.clone());
+    agent.set_show_notes(true);
+    let result = agent.prompt_stream(ask).await;
+    let requests = backend.requests.lock().unwrap().clone();
+    (result, requests)
+}
+
+fn notes(request: &BackendRequest) -> String {
+    let all: Vec<&str> = request
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect();
+    all.join("\n")
+}
+
+const SHOW: &str = "Creatively explain to me how compost heats up";
+
+#[tokio::test]
+async fn an_ask_to_be_shown_hands_over_the_canvas_and_a_plain_one_does_not() {
+    let declared = |r: &BackendRequest| r.tools.iter().any(|t| t.name == "canvas");
+
+    let (_, requests) = ask_to_show(SHOW, vec![draws(), says("The heap, drawn.")]).await;
+    assert!(declared(&requests[0]));
+    assert!(notes(&requests[0]).contains("asked to be shown"));
+    assert_eq!(requests.len(), 2, "it drew, so it is not asked again");
+
+    let (_, requests) = ask_to_show("Turn the volume down please", vec![says("Done.")]).await;
+    assert!(!declared(&requests[0]));
+    assert!(!notes(&requests[0]).contains("asked to be shown"));
+}
+
+#[tokio::test]
+async fn words_alone_are_asked_for_the_picture_once_and_kept() {
+    const WORDS: &str = "Think of the heap as a slow oven.";
+    let steps = vec![says(WORDS), draws(), says("The picture shows the layers.")];
+    let (result, requests) = ask_to_show(SHOW, steps).await;
+    assert_eq!(
+        result.unwrap().text(),
+        format!("{WORDS}\n\nThe picture shows the layers.")
+    );
+    assert!(last_note(&requests[1]).contains("only words"));
+
+    // A model that still does not draw is not asked a second time.
+    let steps = vec![says(WORDS), says("No picture for this one.")];
+    let (_, requests) = ask_to_show(SHOW, steps).await;
+    assert_eq!(requests.len(), 2);
+}
+
+#[tokio::test]
+async fn the_words_survive_a_failure_to_draw_and_a_plain_explanation_is_not_pushed() {
+    const WORDS: &str = "Think of the heap as a slow oven.";
+    let out_of_credit = || vec![Err(BackendError::Auth("out of credit".into()))];
+    for steps in [
+        vec![says(WORDS), out_of_credit()],
+        vec![says(WORDS), draws(), out_of_credit()],
+    ] {
+        let (result, _) = ask_to_show(SHOW, steps).await;
+        assert!(matches!(result.unwrap(), SessionResult::Complete(t) if t == WORDS));
+    }
+
+    let (_, requests) = ask_to_show("Explain how compost heats up", vec![says(WORDS)]).await;
+    assert_eq!(requests.len(), 1);
+
+    let (_, requests) = ask_to_show(SHOW, vec![says("Which compost heap do you mean?")]).await;
+    assert_eq!(requests.len(), 1);
+}
