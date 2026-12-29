@@ -2,7 +2,7 @@
 audience: owner
 order: 17
 summary: "Give HQ the next job while it is still on the last one: the job card, its own chat, and the answer."
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Work streams
@@ -84,12 +84,14 @@ A split is the `split_work` tool (`hq_tools::split_work`, started by `hq-web/src
 - `split_work` can be refused: when the places are taken, HQ is told to do the work itself.
 - One screen or browser is used by one chat at a time (`hq_tools::hands`). A second one is told to
   do something else first. The hold ends with the reply, or after ten idle minutes.
+- Files are not held. Writing the whole of a note or file that another chat changed while the
+  reply worked is turned back once, so it is read again first. Adding to one is never turned back.
 - Each part is a model call of its own with the chat's history, so a split costs more tokens than
   doing the work in turn. The tool's description keeps it for parts of several steps.
 
 ## Not yet
 
 - HQ does not move a job that turns out to be long aside by itself.
-- Two streams that write in the same folder or file are not held apart. Coding helpers already are
-  (`harness_session/checkout.rs`); HQ's own `host_run` and file tools are not.
+- What a shell command writes (`host_run`, `bash`) is not seen, so two streams can still overwrite
+  each other that way. Coding helpers are held apart already (`harness_session/checkout.rs`).
 - Telegram and Discord messages do not start streams.
