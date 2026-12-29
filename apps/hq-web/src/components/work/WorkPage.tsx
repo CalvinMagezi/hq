@@ -37,6 +37,7 @@ export function WorkPage({ job }: { job?: string }) {
   const list = (
     <div className="hq-atwork">
       {isError && <p className="a-body-sm a-muted" role="alert">{t('work_failed')}</p>}
+      {!items && !isError && <span role="status" className="a-skel t" aria-label={t('web_loading')} />}
       {items && items.length === 0 && watched.length === 0 ? (
         <div className="hq-atwork-none">
           <b className="a-body">{t('work_none_title')}</b>

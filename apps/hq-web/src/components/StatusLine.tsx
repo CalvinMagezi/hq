@@ -54,6 +54,8 @@ export function placeTitle(pathname: string): string {
       return t('screen_title')
     case 'terminals':
       return t('terminals_title')
+    case 'send':
+      return t('send_title')
     case 'settings':
       return t('place_settings')
     default:

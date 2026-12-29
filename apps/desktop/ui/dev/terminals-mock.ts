@@ -125,6 +125,14 @@ const HUB_SAMPLES: Record<HubRead['kind'], unknown> = {
   hosts: [],
 }
 
+// `?state=empty` is a first run with no folder open; `?state=down` is a terminal host that does not answer.
+if (STATE === 'empty' || STATE === 'down') {
+  VIEW.layout = { version: 1, active: null, spaces: [] } as unknown as View['layout']
+  VIEW.helpers = []
+  VIEW.panes = {}
+  VIEW.reachable = STATE !== 'down'
+}
+
 const backend: Backend = {
   start: async () => undefined,
   view: async () => VIEW,

@@ -96,9 +96,9 @@ private fun LaneRowView(w: Words, l: LaneLine, divider: Boolean, picked: Boolean
         Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = picked, role = Role.Button, onClick = onPick).then(if (picked) Modifier.background(Mts.Surface200) else Modifier).padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-            Text(HelperWords.agentName(w, l.lane), style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.weight(1f))
-            Text(laneLoad(w, l), style = HqType.Caption, color = if (l.needs > 0) Mts.Amber else Mts.InkMuted)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(HelperWords.agentName(w, l.lane), style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.weight(1f).alignByBaseline())
+            Text(laneLoad(w, l), style = HqType.Caption, color = if (l.needs > 0) Mts.Amber else Mts.InkMuted, modifier = Modifier.alignByBaseline())
         }
         if (sayUnread || l.leftPercent != null) Text(laneHead(w, l), style = HqType.BodySm, color = tone)
         laneNote(w, l)?.let { Text(it, style = HqType.Caption, color = Mts.InkMuted) }

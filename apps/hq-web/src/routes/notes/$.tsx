@@ -69,7 +69,17 @@ function VaultFileRoute() {
     const filePath = Route.useParams()._splat || ''
     const note = useQuery(noteQuery(filePath))
     const tree = useQuery(noteTreeQuery('Notebooks'))
-    if (!note.data) {
+    // HQ opens a note by a short name too. Everything else (saving, pinning, the drawn pages) needs
+    // the full path, so the address moves to it.
+    const full = note.data && !note.data.isDir && note.data.path !== filePath ? note.data.path : undefined
+    const queryClient = useQueryClient()
+    const navigate = useNavigate()
+    useEffect(() => {
+        if (!full) return
+        queryClient.setQueryData(vaultKeys.note(full), note.data)
+        void navigate({ to: '/notes/$', params: { _splat: full }, search: true, hash: true, replace: true })
+    }, [full])
+    if (!note.data || full) {
         return (
             <div className="an-home">
                 {note.isError ? (

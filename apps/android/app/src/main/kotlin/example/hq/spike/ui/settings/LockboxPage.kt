@@ -333,7 +333,7 @@ internal fun LockboxContent(
                 if (unread) {
                     Said(stringResource(R.string.lockbox_load_failed), Mts.Amber)
                     OutlineButton(stringResource(R.string.settings_try_again), onClick = actions.onRetry)
-                } else Said(stringResource(R.string.settings_loading))
+                } else Said(stringResource(R.string.lockbox_loading))
             }
         }
         return

@@ -200,7 +200,7 @@ internal fun MemoryPage() {
     Page {
         Text(stringResource(R.string.memory_intro), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp))
         when (val r = read) {
-            MemRead.Loading -> Text(stringResource(R.string.settings_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
+            MemRead.Loading -> Text(stringResource(R.string.memory_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
             MemRead.Failed -> {
                 Text(stringResource(R.string.memory_load_failed), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
                 Group {

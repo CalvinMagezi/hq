@@ -27,7 +27,7 @@ interface Props {
  */
 export function TopicsPage({ id, at }: Props) {
   const navigate = useNavigate()
-  const { config, on } = useTopicsConfig(true)
+  const { config, on, failed: configFailed, retry: retryConfig } = useTopicsConfig(true)
   const { topics, failed, retry } = useTopicList(on)
   // A topic past the end of the list, or one an old link names by a tag it no longer has.
   const listed = topics?.find((x) => x.id === id)
@@ -37,7 +37,7 @@ export function TopicsPage({ id, at }: Props) {
   const gone = errorCode(asked.error) === 'unknown_topic'
 
   const missing = gone ? 'topic_gone' : 'topic_failed'
-  const words = !id ? 'topic_list_pick' : asked.isError ? missing : 'topic_loading'
+  const words = !id ? 'topic_list_pick' : asked.isError || configFailed ? missing : 'topic_loading'
 
   const openTopic = useCallback(
     (topic: TopicRef, options: OpenTopicOptions = {}) => void navigate({ to: '/topics/$id', params: { id: topic.id }, search: options.messageId ? { at: options.messageId } : {} }),
@@ -59,14 +59,15 @@ export function TopicsPage({ id, at }: Props) {
   return (
     <TopicsUiContext.Provider value={ui}>
       <Panes
-        list={<TopicList topics={topics} failed={failed} onRetry={retry} current={id} />}
+        // HQ not saying whether topics are on is the same to the reader as the list not coming.
+        list={<TopicList topics={topics} failed={failed || configFailed} onRetry={configFailed ? retryConfig : retry} current={id} />}
         listLabel={t('place_topics')}
         detail={
           ref ? (
             <OpenTopic key={ref.id} topic={ref} at={at} onClose={close} onOpen={openTopic} />
           ) : (
             <div className="hq-topics-pick">
-              <p className="a-body-sm a-muted" role={asked.isError ? 'alert' : undefined}>
+              <p className="a-body-sm a-muted" role={id && (asked.isError || configFailed) ? 'alert' : undefined}>
                 {t(words)}
               </p>
               {id && (
