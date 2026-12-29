@@ -307,6 +307,30 @@ async fn work_is_handed_over_in_the_persons_own_words_and_told_when_done() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn news_is_told_even_when_the_model_finds_no_words_for_it() {
+    for (came, told) in [
+        (Came::Done, "The second quote is cheapest, by 2.5 million."),
+        (
+            Came::Failed,
+            "What you asked for didn't work. The chat says why.",
+        ),
+    ] {
+        let mut room = room(&["HAND\nI'm on it.", "LOOK: solar quotes"]);
+        room.heard(1, "Compare the three solar quotes.");
+        room.hear_out().await;
+        let news = News {
+            job: "job-1".into(),
+            came,
+            words: "Compare the three solar quotes.".into(),
+            text: "The second quote is cheapest, by 2.5 million. It needs less power.".into(),
+        };
+        room.news.send(news).unwrap();
+        assert_eq!(room.hear_out().await, told);
+        room.end().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn nothing_is_handed_over_or_saved_when_they_were_not_finished() {
     let mut room = room(&["HAND\nI'm on it.", "HAND\nWill do."]);
     room.heard(1, "Send the quote to");
@@ -672,7 +696,8 @@ async fn an_answer_in_other_words_is_noticed_by_the_model_and_goes_as_said() {
     room.hear_out().await;
     assert!(settled(&room.hq).is_empty());
     room.heard(2, "Thursday, but only after lunch.");
-    assert_eq!(room.hear_out().await, "I'll tell it.");
+    // Not in the model's words, which may promise what HQ was not told.
+    assert_eq!(room.hear_out().await, "Okay, I'll pass that on.");
     room.until(|s| matches!(s, Shown::Waiting { cards, .. } if cards.is_empty()))
         .await;
     let (_, hq, model) = room.end().await;
@@ -683,6 +708,21 @@ async fn an_answer_in_other_words_is_noticed_by_the_model_and_goes_as_said() {
     assert!(hq.handed.lock().unwrap().is_empty());
     let asked = model.asked.lock().unwrap();
     assert!(asked[1][0].content.contains("\n\nANSWER\n"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_that_was_not_heard_is_read_out_again_and_not_answered() {
+    let mut room = room(&[]);
+    room.waits.send(vec![plumber(true)]).unwrap();
+    let first = room.hear_out().await;
+    room.heard(1, "Hold on, I didn't hear that.");
+    assert_eq!(room.hear_out().await, first);
+    room.heard(2, "Friday");
+    room.hear_out().await;
+    room.until(|s| matches!(s, Shown::Waiting { cards, .. } if cards.is_empty()))
+        .await;
+    let (_, hq, _) = room.end().await;
+    assert_eq!(settled(&hq), [pair("q1", "Friday")]);
 }
 
 #[tokio::test(start_paused = true)]

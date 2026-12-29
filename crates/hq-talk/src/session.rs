@@ -10,7 +10,7 @@ use crate::cards::Card;
 use crate::front::{self, Message, Piece, Reader, Role, Summary};
 use crate::timing::Timing;
 use crate::wire::{Command, Event, Listening, OWN_REPLIES_FROM, Trouble, Waits};
-use crate::words::{Order, has_words, order};
+use crate::words::{Order, has_words, order, ready};
 use anyhow::Result;
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -286,6 +286,10 @@ const LET_ME_LOOK: &str = "Let me look.";
 const ON_IT: &str = "I'm on it. I'll tell you when it's ready.";
 const PASSING_ON: &str = "Okay, I'll pass that on.";
 const NO_ANSWER: &str = "I didn't manage an answer. Say it again, or type it.";
+const NEWS_GOOD: &str = "What you asked for is ready. It's in the chat.";
+const NEWS_BAD: &str = "What you asked for didn't work. The chat says why.";
+/// A first sentence longer than this is not one to listen to.
+const NEWS_ALOUD: usize = 200;
 const NOT_FOUND: &str = "I can't reach HQ to look that up right now.";
 const NOT_HANDED: &str = "I couldn't pass that on. Please ask again in the chat.";
 const OFF_RECORD: &str =
@@ -877,7 +881,7 @@ impl Talk {
                 return false;
             }
             // With nothing named these are words like any other.
-            Some(Order::Decline | Order::Later | Order::Waiting) | None => {}
+            Some(Order::Decline | Order::Later | Order::Waiting | Order::Again) | None => {}
         }
         let mut messages = self.messages();
         messages.push(Message::new(Role::User, text.clone()));
@@ -905,14 +909,21 @@ impl Talk {
 
     /// Has the front voice write reply `reply`.
     fn write(&mut self, reply: u64, messages: Vec<Message>, looks: usize) {
+        self.write_or(reply, messages, looks, NO_ANSWER.to_string());
+    }
+
+    fn write_or(&mut self, reply: u64, messages: Vec<Message>, looks: usize, instead: String) {
         let task = tokio::spawn(write(
             self.model.clone(),
             self.desk.clone(),
             self.back.clone(),
             reply,
             messages,
-            looks,
-            self.setup.timing.first_part_chars,
+            How {
+                looks,
+                first_part_chars: self.setup.timing.first_part_chars,
+                instead,
+            },
         ));
         if let Some(answer) = &mut self.answer {
             answer.task = Some(task);
@@ -1171,7 +1182,8 @@ impl Talk {
             &result,
             news.came == Came::Done,
         ));
-        self.write(reply, messages, 0);
+        let instead = in_place_of_news(&result, news.came == Came::Done);
+        self.write_or(reply, messages, 0, instead);
     }
 
     fn act(&mut self, act: Act) -> bool {
@@ -1263,6 +1275,29 @@ impl Talk {
     }
 }
 
+/// What one answer may do.
+struct How {
+    /// How often it may look something up.
+    looks: usize,
+    first_part_chars: usize,
+    /// Said when the model writes nothing that can be.
+    instead: String,
+}
+
+/// What is said about work that is over when the front voice finds no words for it. HQ is asked to
+/// begin its answer with the one thing to say aloud, so that is it.
+fn in_place_of_news(result: &str, well: bool) -> String {
+    if !well {
+        return NEWS_BAD.to_string();
+    }
+    let line = result.lines().find(|l| has_words(l)).unwrap_or_default();
+    let end = ready(line, false, 0).unwrap_or(line.len());
+    match line[..end].trim() {
+        first if has_words(first) && first.chars().count() <= NEWS_ALOUD => first.to_string(),
+        _ => NEWS_GOOD.to_string(),
+    }
+}
+
 /// Writes one answer: says its parts as they come, looks things up in between, and tells when the
 /// work is to be handed over.
 async fn write(
@@ -1271,9 +1306,13 @@ async fn write(
     back: UnboundedSender<Back>,
     reply: u64,
     mut messages: Vec<Message>,
-    looks: usize,
-    first_part_chars: usize,
+    how: How,
 ) {
+    let How {
+        looks,
+        first_part_chars,
+        instead,
+    } = how;
     let tell = |b: Back| {
         let _ = back.send(b);
     };
@@ -1282,7 +1321,7 @@ async fn write(
         text: text.to_string(),
     };
     let (mut said, mut handed, mut slip) = (false, false, None);
-    let mut changed = false;
+    let (mut changed, mut answered) = (false, false);
     for round in 0..=looks {
         // Only the very first part may stop at a comma.
         let mut reader = Reader::new(if said { usize::MAX } else { first_part_chars });
@@ -1316,14 +1355,14 @@ async fn write(
                         tell(Back::Change { reply });
                     }
                     Piece::Answer if !handed => {
-                        (handed, changed) = (true, true);
+                        (handed, changed, answered) = (true, true, true);
                         tell(Back::Answer { reply });
                     }
                     Piece::Hand | Piece::Change | Piece::Answer => {}
                     Piece::Look(words) => look = Some(words),
                 }
             }
-            if over || look.is_some() {
+            if over || answered || look.is_some() {
                 break;
             }
         }
@@ -1357,7 +1396,7 @@ async fn write(
         tell(part(if changed { PASSING_ON } else { ON_IT }));
     } else if !said {
         slip = Some(Slip::NoAnswer);
-        tell(part(NO_ANSWER));
+        tell(part(&instead));
     }
     tell(Back::Over { reply, slip });
 }

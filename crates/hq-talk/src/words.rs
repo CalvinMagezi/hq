@@ -212,6 +212,8 @@ pub enum Order {
     Later,
     /// Say what waits for them.
     Waiting,
+    /// Read the question out again.
+    Again,
 }
 
 /// The order `text` is, when that is all it is. "Stop the pump" is not one.
@@ -248,6 +250,7 @@ pub fn order(text: &str) -> Option<Order> {
         | "skip that one" | "leave it" | "leave that" | "leave it for now"
         | "leave it for later" | "next" | "next one" | "the next one" => Some(Order::Later),
         all if WAITING.is_match(all) => Some(Order::Waiting),
+        all if AGAIN.is_match(all) => Some(Order::Again),
         _ => approves(&words).then_some(Order::Approve),
     }
 }
@@ -255,6 +258,11 @@ pub fn order(text: &str) -> Option<Order> {
 re!(
     WAITING,
     r"^(?:so |and )?(?:(?:what|what's|what is|what else|what else is|is anything|is there anything|anything|anything else|is something)(?: still)?(?: that's| that is| that)?(?: still)? (?:waiting|waiting for me|waiting on me|waiting in hq|needs me|needs my (?:tap|answer|attention|approval))|(?:what|what else) do you need(?: from me)?|do you need anything(?: else)?(?: from me)?|(?:what|which) (?:cards|questions|requests|approvals) are (?:there|waiting|waiting for me|open)|do you have (?:any|a) questions?(?: for me)?|any questions for me|go through (?:them|what's waiting)|read them(?: out)?(?: to me)?)$"
+);
+
+re!(
+    AGAIN,
+    r"^(?:(?:sorry|wait|hold on|hang on|no|what) ?)*(?:(?:can|could|would) you )?(?:say (?:that|it) again|come again|pardon(?: me)?|repeat (?:that|it|the question)|(?:tell|ask|read) me (?:that|it|the question) again|read (?:that|it|the question) (?:out )?again|(?:i )?(?:didn't|did not|couldn't) (?:quite )?(?:hear|catch|get) (?:that|it|you|the question)|what (?:was|is) the question(?: again)?|what was that(?: again)?|what did you (?:say|ask)(?: me)?)$"
 );
 
 /// "Yes, go ahead and approve it", but not "Did they approve the budget?".
@@ -370,8 +378,20 @@ mod tests {
         ] {
             assert_eq!(order(waiting), Some(Order::Waiting), "{waiting}");
         }
+        for again in [
+            "Say that again?",
+            "Hold on, I didn't hear that.",
+            "Sorry, what was the question?",
+            "Can you repeat the question please",
+            "I didn't catch that",
+            "Pardon?",
+        ] {
+            assert_eq!(order(again), Some(Order::Again), "{again}");
+        }
         for not in [
             "What's waiting for me at the office on Monday?",
+            "Repeat the order from last week",
+            "I didn't hear from him",
             "Do you need anything from the shop?",
             "Decline the invitation from the school.",
             "Did John approve the budget?",

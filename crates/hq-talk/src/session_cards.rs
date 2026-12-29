@@ -199,6 +199,12 @@ impl Talk {
                 self.name_in_reply(reply, text, &rest, STAYS);
                 true
             }
+            Some(Order::Again) if named.as_ref().is_some_and(|c| c.question.is_some()) => {
+                let rest = self.cards.named.iter().chain(&self.cards.rest);
+                let ids: Vec<String> = rest.cloned().collect();
+                self.name_in_reply(reply, text, &ids, NOTHING_WAITS);
+                true
+            }
             _ if no_to_it || order == Some(Order::Decline) => {
                 let (line, then) = match &named {
                     Some(card) if card.declines => {

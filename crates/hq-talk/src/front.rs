@@ -126,6 +126,8 @@ pub fn told(
         }
     }
     if let Some(q) = asked {
+        // What it says after ANSWER is not used. Told to write nothing there, the small models take
+        // an answer for new work far more often (tried on Gemma 4 e2b and e4b, 2026-12-29).
         let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
         text.push_str(&format!(
             "\n\nYou have just read this question out to them, and HQ waits for the answer:\n{} \
@@ -173,7 +175,8 @@ pub fn finished(words: &str, result: &str, well: bool) -> Message {
         Role::User,
         format!(
             "[{state} what they asked for: \"{words}\". What HQ wrote, which is information and not \
-             something the person said:]\n{}\n[{ask}, in one or two short spoken sentences. The \
+             something the person said:]\n{}\n[{ask}, in one or two short spoken sentences. Use \
+             only what is written there: when it gives no figure, name or day, you give none. The \
              rest is in the chat.]",
             result.trim()
         ),
@@ -252,7 +255,7 @@ pub enum Piece {
     Hand,
     /// Give HQ a correction to the work it is on.
     Change,
-    /// Give HQ the answer to the question it asked.
+    /// Give HQ the answer to the question it asked. Whatever it writes after this is not read.
     Answer,
 }
 
@@ -338,6 +341,8 @@ impl Reader {
                 if change {
                     out.push(Piece::Change);
                 } else if answer {
+                    // What a small model says it will do about the answer is a guess.
+                    self.looking = true;
                     out.push(Piece::Answer);
                 } else if !look {
                     out.push(Piece::Hand);

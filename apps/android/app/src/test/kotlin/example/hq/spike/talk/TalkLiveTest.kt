@@ -115,7 +115,7 @@ class TalkLiveTest {
                 if (now.cloud != shown.cloud) log("the words go to ${now.cloud}")
                 if (now.phase != shown.phase || now.slip != shown.slip || now.looking != shown.looking) log("${now.phase} ${now.slip ?: ""} ${now.looking}")
                 shown = now
-                quiet = System.currentTimeMillis()
+                quiet = maxOf(quiet, System.currentTimeMillis())
             }
             val waits = if (left.size == 1 && now.jobs.isNotEmpty()) 12_000 else 2_000
             if (now.phase == TalkPhase.On && now.mood == TalkMood.Listening && left.isNotEmpty() && System.currentTimeMillis() - quiet > waits && (now.cards.isNotEmpty() || now.jobs.all { it.came != null })) {
