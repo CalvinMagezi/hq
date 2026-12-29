@@ -294,7 +294,7 @@ async fn a_document_that_names_no_brand_gets_the_one_its_title_or_folder_points_
     .unwrap();
     assert_eq!(by_title["brand"], "contoso", "{by_title}");
     assert!(by_title["brand_why"].as_str().unwrap().contains("`none`"));
-    assert!(by_title["next"].as_str().unwrap().contains("office_check"));
+    assert!(by_title["next"].as_str().unwrap().contains("office_export"));
     let note = std::fs::read_to_string(v.path().join(by_title["note"].as_str().unwrap())).unwrap();
     assert!(note.contains("suite_brand: contoso"), "{note}");
 
