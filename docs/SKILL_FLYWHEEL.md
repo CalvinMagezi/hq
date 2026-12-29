@@ -13,6 +13,23 @@ and tests a change to a skill before it goes live. Nothing here rewrites a skill
 Skills live in `.vault/skills/<name>/SKILL.md`. Changes to them go through the governed path
 (`hq_tools::skill_edit`, the audit trail in `skills/_audit.jsonl`, `hq skills approve|reject`).
 
+## What the model sees
+
+Three things, and only the first is in the system prompt, so the cached prefix is the same from
+one message to the next:
+
+1. **The catalog**: one line per skill, its name and the first sentence of its description, cut
+   near 110 characters. Hints are not printed. Put what the skill does and when to use it in that
+   first sentence.
+2. **The message's note**: the bodies of at most two `autoLoad` skills whose hints are in the
+   message (longest hint first), and a line naming up to three other skills that fit it. The
+   match is word overlap over names, descriptions and hints (`skills/rank.rs`), with no model
+   call. A turn the owner did not type gets no such line.
+3. **`load_skill`**: the whole body. A wrong name is answered with the nearest ones.
+   `list_skills` gives names and short descriptions, or with `query` the skills that fit it.
+
+Discord and Telegram still add auto-loaded bodies to the system prompt.
+
 ## What is recorded
 
 Each time a skill is loaded (the `load_skill` tool, or the session auto-loading skills whose
@@ -143,6 +160,12 @@ held to a shape:
 **What it costs.** Each review is one model call. It is shown every skill as one line, with hints
 only for the skills loaded recently, and the session without HQ's system prompt. After a short turn
 it runs at most every 20 minutes. Set `backends.background` to run it on a cheaper model.
+
+**Unused skills.** Once a day, a skill the review made that has not been loaded, changed or restored
+for 60 days is set aside (`bundleOnly: true`, `retired: <date>`): no catalog line and no
+auto-loading, but `load_skill` still finds it and `hq skills revert <name>` brings it back. Skills
+you wrote or adopted, and the ones HQ ships, are never set aside. Nothing happens until the load
+records themselves go back 60 days, or while `governance.skills_write_approval` is on.
 
 **What was held before.** Earlier versions held every change from a session that read anything from
 outside, and every new skill. `hq skills triage` (also run by the review in the background, at most

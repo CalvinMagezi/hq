@@ -563,6 +563,12 @@ impl AgentSession {
         self.tools.lock().await.deferred_catalog()
     }
 
+    /// Loaded tools as `(name, hint)`, those whose schema is sent.
+    #[cfg(test)]
+    pub async fn loaded_tool_catalog(&self) -> Vec<(String, String)> {
+        self.tools.lock().await.loaded_catalog()
+    }
+
     /// Definitions actually sent to the model each turn (deferred excluded).
     #[cfg(test)]
     pub async fn active_tool_definitions(&self) -> Vec<hq_core::types::ToolDefinition> {

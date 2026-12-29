@@ -214,6 +214,27 @@ impl ToolRegistry {
             .collect()
     }
 
+    /// Name and a short hint of every tool whose schema is sent, for ranking them beside the
+    /// deferred ones. Sorted by name.
+    pub fn loaded_catalog(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = self
+            .tools
+            .iter()
+            .filter(|(name, _)| !self.is_deferred(name))
+            .map(|(name, t)| {
+                let hint = t.search_hint();
+                let hint = if hint == t.description() {
+                    hq_tool_api::registry::derive_search_hint(hint)
+                } else {
+                    hint.to_string()
+                };
+                (name.clone(), hint)
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
     /// [`Self::deferred_catalog`] with one more field: whether the tool has a search hint of its
     /// own (keywords somebody wrote for it) rather than its description standing in for one. The
     /// catalog in the prompt shortens only the second kind.

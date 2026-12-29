@@ -589,7 +589,7 @@ impl HqTool for OfficeExportTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
-        let path = text(&args, "path")?.to_string();
+        let path = super::note_path(&args)?;
         let format = text(&args, "format")?.to_string();
         // The apps' Export sheet calls export_to_exports too and may open any note of the owner's;
         // only the agent's tool refuses HQ's private folders (the finance ledger lives in _data).
