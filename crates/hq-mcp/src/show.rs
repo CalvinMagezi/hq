@@ -76,12 +76,17 @@ pub fn call_args(arguments: Option<&Map<String, Value>>) -> Map<String, Value> {
     ])
 }
 
-/// Takes the triangles out of a tool's answer, as the `_meta` of the result.
-pub(crate) fn lift(result: &mut Value) -> Option<rmcp::model::MetaObject> {
-    let view = result.as_object_mut()?.remove(VIEW_KEY)?;
+/// Takes the view out of a tool's answer: the triangles as the result's `_meta`, which the model
+/// never reads, and the still picture (base64 PNG) to send back as an image.
+pub(crate) fn lift(result: &mut Value) -> Option<(rmcp::model::MetaObject, Option<String>)> {
+    let mut view = result.as_object_mut()?.remove(VIEW_KEY)?;
+    let picture = view
+        .as_object_mut()
+        .and_then(|v| v.remove("picture"))
+        .and_then(|p| p.as_str().map(str::to_string));
     let mut meta = rmcp::model::MetaObject::default();
     meta.0.insert(META_KEY.into(), view);
-    Some(meta)
+    Some((meta, picture))
 }
 
 /// The answer to `resources/list`.
@@ -131,5 +136,18 @@ mod tests {
         assert!(read_resource("ui://hq/other.html").is_none());
         // The frame it runs in has no network: nothing may be fetched from outside.
         assert!(!VIEWER.contains("http://") && !VIEWER.contains("https://"));
+    }
+
+    #[test]
+    fn the_triangles_stay_from_the_model_and_the_picture_goes_back_as_one() {
+        let mut result = json!({
+            "name": "Box",
+            "_hq_view": {"mesh": "AAAA", "picture": "iVBO"},
+        });
+        let (meta, picture) = lift(&mut result).unwrap();
+        assert_eq!(result, json!({"name": "Box"}));
+        assert_eq!(meta.0[META_KEY], json!({"mesh": "AAAA"}));
+        assert_eq!(picture.as_deref(), Some("iVBO"));
+        assert!(lift(&mut result).is_none());
     }
 }

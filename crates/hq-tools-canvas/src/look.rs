@@ -122,7 +122,7 @@ pub fn pages(vault: &Path, rel: &str, max: usize) -> Result<Pages> {
 
 /// One model for a view the person turns: its triangles for the page that draws them, a still
 /// picture for the model and for a chat with no such page, and where it is kept.
-fn turning(vault: &Path, rel: &str, laid: &Layout, asked: Option<&str>) -> Result<Value> {
+fn turning(rel: &str, laid: &Layout, asked: Option<&str>) -> Result<Value> {
     let shown = match asked {
         Some(name) => board(laid, name)?,
         None => laid
@@ -136,17 +136,10 @@ fn turning(vault: &Path, rel: &str, laid: &Layout, asked: Option<&str>) -> Resul
         bail!("the board `{}` holds no 3D <model>", shown.name);
     };
     let size = format!("{w:.1} wide, {h:.1} high, {d:.1} deep ({units})");
-    let saved = save(
-        vault,
-        rel,
-        &[(shown.id.clone(), png(laid, Some(&shown.id), MODEL_SIDE)?)],
-    )?;
-    let canonical: PathBuf = vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
-    let files: Vec<String> = saved
-        .iter()
-        .map(|p| canonical.join(p).to_string_lossy().into_owned())
-        .collect();
-    let mut out = json!({
+    // Sent in the answer and never saved: showing a model changes nothing in the vault.
+    let picture = png(laid, Some(&shown.id), MODEL_SIDE)?;
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(json!({
         "name": name,
         "size": size,
         "path": rel,
@@ -157,11 +150,10 @@ fn turning(vault: &Path, rel: &str, laid: &Layout, asked: Option<&str>) -> Resul
             "name": name,
             "size": size,
             "path": rel,
-            "mesh": base64::engine::general_purpose::STANDARD.encode(mesh),
+            "mesh": encode(&mesh),
+            "picture": encode(&picture),
         },
-    });
-    out[hq_tool_api::pictures::KEY] = json!(files);
-    Ok(out)
+    }))
 }
 
 fn save(vault: &Path, rel: &str, pictures: &[(String, Vec<u8>)]) -> Result<Vec<String>> {
@@ -205,7 +197,7 @@ pub(crate) fn run(vault: &Path, args: &Value) -> Result<Value> {
         .filter(|b| !b.is_empty());
     // Set by the MCP gateway for `hq_show`; a model cannot set an `_hq_` argument.
     if args.get("_hq_view").and_then(Value::as_bool) == Some(true) {
-        return turning(vault, &rel, &laid, asked);
+        return turning(&rel, &laid, asked);
     }
 
     let mut pictures = Vec::new();

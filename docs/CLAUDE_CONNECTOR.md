@@ -218,7 +218,7 @@ how to move an existing connection to a narrower one are in `docs/security/CONNE
 
 ## 3D models in the chat
 
-Ask for an object ("make a 3D phone stand in HQ and show me"). The app draws it as a canvas note
+Ask for an object ("make a 3D pen holder in HQ and show me"). The app draws it as a canvas note
 with a `<model>` (`canvas` draw), then calls `hq_show` with that note. `hq_show` is listed for any
 connection that may use `canvas_look`, so Full and Working helper, not Notes and tasks.
 

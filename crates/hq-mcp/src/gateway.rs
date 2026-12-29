@@ -1003,8 +1003,14 @@ pub(crate) async fn handle_call_as(
             };
             let mut content = vec![ContentBlock::text(compact_output(result, &args.tool))];
             content.extend(picture_blocks(&pictures));
+            let (meta, still) = view.unzip();
+            content.extend(
+                still
+                    .flatten()
+                    .map(|data| ContentBlock::image(data, "image/png")),
+            );
             let mut answer = CallToolResult::success(content);
-            answer.meta = view;
+            answer.meta = meta;
             Ok(answer)
         }
         Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(format!(
