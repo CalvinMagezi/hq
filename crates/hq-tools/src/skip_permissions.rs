@@ -25,7 +25,7 @@ pub use crate::skip_rules::{ALWAYS_HELD, HELD_AFTER_OUTSIDE_TEXT, Step, Verdict,
 use crate::skip_rules::{
     CHAT_HOSTS, Lines, PAYMENT_HOSTS, WIPE_REFUSAL, pays, screen_typed, writes_to_people,
 };
-use crate::{google, lockbox};
+use crate::{github_user, google, lockbox};
 
 /// Judges one call the switch covers. `outside_text`: the chat has read something a stranger could
 /// have written. `vault`: the vault's folder on this device.
@@ -209,6 +209,7 @@ fn messages(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
         || app_sends(remote_mcp, args)
         || key_reaches(tool, args, CHAT_HOSTS, REACHES_PEOPLE)
         || tool == google::TOOL && google::reaches_people(args)
+        || tool == github_user::api_tool::TOOL && github_user::api_tool::reaches_people(args)
         || crate::device_actions::reaches_someone(tool)
         || screen_step(tool, args, "send")
         || writes_to_people(lines)
@@ -307,6 +308,7 @@ fn sends_keys(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool
                 | "github_write"
                 | lockbox::CALL_TOOL
                 | google::TOOL
+                | github_user::api_tool::TOOL
         )
     {
         return looks_like_credential(&args.to_string());
@@ -414,6 +416,9 @@ fn deletes_outside(tool: &str, args: &Value, lines: &Lines) -> bool {
     }
     if tool == google::TOOL {
         return google::deletes_for_good(args);
+    }
+    if tool == github_user::api_tool::TOOL {
+        return github_user::api_tool::deletes_for_good(args);
     }
     if tool == crate::phone_adb::TOOL {
         return arg_str(args, "action") == "uninstall";

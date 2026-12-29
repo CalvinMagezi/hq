@@ -2705,6 +2705,8 @@
     <string name="step_code_saved">Saved changes to code</string>
     <string name="step_code_worked">Worked with code</string>
     <string name="step_google_used">Used your Google account</string>
+    <string name="step_github_looked">Looked at GitHub</string>
+    <string name="step_github_changed">Changed something on GitHub</string>
     <string name="step_owner_notified">Sent you a notice</string>
     <string name="step_watch_set">Set up a regular check</string>
     <string name="step_watch_stopped">Stopped a regular check</string>
@@ -2934,6 +2936,8 @@
     <string name="live_step_code_saved">Saving changes to code…</string>
     <string name="live_step_code_worked">Working with code…</string>
     <string name="live_step_google_used">Using your Google account…</string>
+    <string name="live_step_github_looked">Looking at GitHub…</string>
+    <string name="live_step_github_changed">Changing something on GitHub…</string>
     <string name="live_step_owner_notified">Sending you a notice…</string>
     <string name="live_step_watch_set">Setting up a regular check…</string>
     <string name="live_step_watch_stopped">Stopping a regular check…</string>
@@ -6946,6 +6950,11 @@
     <string name="lockbox_pick">Pick one to connect it</string>
     <string name="lockbox_pick_google">Google</string>
     <string name="lockbox_pick_google_more">Another Google</string>
+    <string name="lockbox_pick_github">GitHub</string>
+    <string name="lockbox_github_is">Code, pull requests, issues</string>
+    <string name="lockbox_github_body">HQ works on GitHub as you. The first time, GitHub shows three pages: make your HQ app, install it on All repositories, then sign in. HQ looks without asking, and asks before it changes anything.</string>
+    <string name="lockbox_github_go">Continue to GitHub</string>
+    <string name="lockbox_github_waiting">Finish at GitHub, then come back here.</string>
     <string name="lockbox_pick_key">A key I have</string>
     <string name="lockbox_connect_one">Connect %1$s</string>
     <string name="lockbox_connect_body">You sign in at %1$s. HQ keeps the connection and works there for you.</string>

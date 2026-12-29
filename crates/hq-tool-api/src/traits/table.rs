@@ -302,6 +302,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("web_fetch", &[UntrustedSource, SeenUrlSource, NoticeR1, EagerPhone]),
     ("web_search", &[UntrustedSource, SeenUrlSource, EagerPhone, CapabilityFloor]),
     // lockbox
+    ("github", &[KeyAgent, KeySession, OwnToolNoAsk, UntrustedSource, Outward, OwnerAttested]),
     ("google", &[KeyAgent, KeySession, OwnToolNoAsk, UntrustedSource, Outward, OwnerAttested]),
     ("lockbox", &[KeyAgent, KeySession, OwnToolNoAsk]),
     ("lockbox_call", &[KeyAgent, KeySession, OwnToolNoAsk, UntrustedSource, Outward, OwnerAttested]),

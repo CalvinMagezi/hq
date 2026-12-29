@@ -29,9 +29,21 @@ impl Reach {
     pub fn of(db: &Database, actor: &str, allowed: Option<&[&str]>) -> Self {
         let mut out = Self::default();
         let mut google = Vec::new();
+        // Whoever may ask for the owner's keys may ask for this too.
+        let may_ask = allowed.is_none_or(|a| a.contains(&hq_tools::lockbox::CALL_TOOL));
         for (item, level) in levels::of_caller(db, actor) {
             if item.google {
                 google.push(level);
+                continue;
+            }
+            if item.github {
+                // Shut out of GitHub means every way HQ reads or writes it.
+                match level {
+                    Level::Given => out.opened.push(GITHUB_TOOLS[0].into()),
+                    Level::Unsaid if may_ask => out.opened.push(GITHUB_TOOLS[0].into()),
+                    Level::Unsaid => {}
+                    Level::Off => out.closed.extend(GITHUB_TOOLS.map(String::from)),
+                }
                 continue;
             }
             if item.key && level == Level::Given {
@@ -39,8 +51,6 @@ impl Reach {
                 out.opened.extend(KEY_TOOLS.map(String::from));
             }
             let tools = remote_mcp::tools_of(&item.name);
-            // Whoever may ask for the owner's keys may ask for this too.
-            let may_ask = allowed.is_none_or(|a| a.contains(&hq_tools::lockbox::CALL_TOOL));
             match level {
                 Level::Given => out.opened.extend(tools),
                 Level::Unsaid if may_ask => out.opened.extend(tools),
@@ -121,12 +131,20 @@ impl Reach {
 }
 
 const KEY_TOOLS: [&str; 2] = [hq_tools::lockbox::TOOL, hq_tools::lockbox::CALL_TOOL];
+/// The tool that uses the GitHub connection, then the others that read or write GitHub.
+const GITHUB_TOOLS: [&str; 4] = [
+    hq_tools::github_user::api_tool::TOOL,
+    "github_read",
+    "github_clone",
+    "github_write",
+];
 
 /// Whether this call to one of the owner's tools changes nothing, so that `hq_read` may run it. `false` for
 /// every other tool: the trait `ReadOnly` says it there.
 pub fn only_looks(registry: &ToolRegistry, tool: &str, args: &Value) -> bool {
     match tool {
         hq_tools::google::TOOL => hq_tools::google::only_looks(args),
+        hq_tools::github_user::api_tool::TOOL => hq_tools::github_user::api_tool::only_looks(args),
         hq_tools::desk_terminal::TOOL => hq_tools::desk_terminal::only_looks(args),
         hq_tools::lockbox::TOOL => true,
         hq_tools::lockbox::CALL_TOOL => !hq_tools::lockbox::changes_something(args),
@@ -190,6 +208,9 @@ const READS_NOTES: &str = "vault_read";
 fn record_words(tool: &str, args: &Value) -> String {
     let words = match tool {
         hq_tools::google::TOOL => hq_tools::google::record_words(args),
+        hq_tools::github_user::api_tool::TOOL => {
+            hq_tools::github_user::api_tool::record_words(args)
+        }
         hq_tools::lockbox::CALL_TOOL => hq_tools::lockbox::record_words(args),
         _ => hq_tool_api::connected::record(tool, args),
     };

@@ -57,6 +57,8 @@ internal val STEP_STRINGS: Map<String, StepRes> = mapOf(
     "code_saved" to StepRes(R.string.step_code_saved, R.string.live_step_code_saved, emptyList()),
     "code_worked" to StepRes(R.string.step_code_worked, R.string.live_step_code_worked, emptyList()),
     "google_used" to StepRes(R.string.step_google_used, R.string.live_step_google_used, emptyList()),
+    "github_looked" to StepRes(R.string.step_github_looked, R.string.live_step_github_looked, emptyList()),
+    "github_changed" to StepRes(R.string.step_github_changed, R.string.live_step_github_changed, emptyList()),
     "owner_notified" to StepRes(R.string.step_owner_notified, R.string.live_step_owner_notified, emptyList()),
     "watch_set" to StepRes(R.string.step_watch_set, R.string.live_step_watch_set, emptyList()),
     "watch_stopped" to StepRes(R.string.step_watch_stopped, R.string.live_step_watch_stopped, emptyList()),

@@ -312,7 +312,7 @@ impl AppClient {
     fn reach_words(&self, repo: &str) -> String {
         let Some(record) = self.store().load() else {
             return format!(
-                "GitHub is not connected, so HQ has no way into {repo}. Connect GitHub from Settings."
+                "GitHub is not connected, so HQ has no way into {repo}. Connect it in Settings, Lockbox, GitHub."
             );
         };
         let (owner, name) = repo.split_once('/').unwrap_or((repo, repo));

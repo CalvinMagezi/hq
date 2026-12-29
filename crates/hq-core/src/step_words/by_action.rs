@@ -328,6 +328,8 @@ pub(super) const OTHER_KEYS: &[&str] = &[
     "gdoc_read",
     "gdoc_edited",
     "google_used",
+    "github_looked",
+    "github_changed",
     "app_used",
     "app_looked",
 ];
@@ -426,6 +428,19 @@ fn google(args: &Value) -> &'static str {
     }
 }
 
+/// A call to GitHub's API: a `GET` or a GraphQL query only looks.
+fn github(args: &Value) -> &'static str {
+    let looks = match text(args, "query") {
+        Some(query) => !query.trim_start().starts_with("mutation"),
+        None => text(args, "method")
+            .is_none_or(|m| m.eq_ignore_ascii_case("get") || m.eq_ignore_ascii_case("head")),
+    };
+    match looks {
+        true => "github_looked",
+        false => "github_changed",
+    }
+}
+
 /// A connected app's gateway, `hq_zoho_call` or `notion_discover`, read as the app's name.
 fn connected_app(tool: &str) -> Option<StepWords> {
     let (app, key) = tool
@@ -494,6 +509,7 @@ pub(super) fn words(tool: &str, args: &Value) -> Option<StepWords> {
             }));
         }
         "google" => return Some(StepWords::plain(google(args))),
+        "github" => return Some(StepWords::plain(github(args))),
         _ => {}
     }
     if let Some((_, _, on, without)) = row(ON_COMPUTER, tool, action, |r| (r.0, r.1)) {

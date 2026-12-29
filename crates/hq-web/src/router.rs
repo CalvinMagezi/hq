@@ -1020,6 +1020,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     let router = match github_connect_api::flow_for(&state) {
         Some(flow) => router
             .merge(github_connect_api::browser_routes(flow.clone()))
+            .merge(github_connect_api::lockbox_routes(flow.clone()))
             .merge(github_connect_api::owner_routes(flow).route_layer(
                 axum::middleware::from_fn_with_state(
                     state.clone(),

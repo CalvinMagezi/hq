@@ -56,6 +56,7 @@ file_deliver
 folder_create
 generate_image
 github_clone
+github
 google
 handoff
 harness_session_answer

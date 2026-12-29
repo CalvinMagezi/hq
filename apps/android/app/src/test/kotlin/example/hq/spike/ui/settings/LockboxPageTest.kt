@@ -196,6 +196,12 @@ class LockboxPageTest {
         assertFalse(SecretEntryWindow.held(rule.activity.window))
     }
 
+    @Test fun gitHubIsOnePressWithNothingToType() {
+        show(box)
+        press("pick-github")
+        rule.onNodeWithTag("github-go").assertIsEnabled()
+    }
+
     @Test fun googleOpensInTheBrowserAndIsFinishedByItsAddress() {
         show(box.copy(items = emptyList(), permissions = emptyList(), uses = emptyList()))
         press("pick-google")
