@@ -170,6 +170,7 @@ const ALWAYS_NEEDS_HEADER: &[&str] = &[
     "/api/harness-sessions/*/answer",
     "/api/workbench/",
     "/api/screen/",
+    "/api/terminals/",
     "/api/notifications/*/answer",
     "/api/notifications/*/action",
     "/api/setup/",

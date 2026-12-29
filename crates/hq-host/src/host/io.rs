@@ -296,6 +296,22 @@ impl Host {
         Ok(pane)
     }
 
+    /// What a pane printed since a viewer last asked (`agent.follow`). An ended pane still
+    /// answers with its last output and how it ended.
+    pub(crate) fn follow(
+        &self,
+        name: &str,
+        have: crate::pane::Have,
+        wait: std::time::Duration,
+    ) -> Result<crate::pane::Followed, HostError> {
+        if self.acp_pane(name).is_some() {
+            return Err(HostError::Unsupported(
+                "an ACP agent has no terminal to show",
+            ));
+        }
+        Ok(self.pane(name)?.follow(have, wait))
+    }
+
     /// Raw bytes, exactly as given.
     pub fn send_text(&self, name: &str, text: &str) -> Result<(), HostError> {
         if self.acp_pane(name).is_some() {
