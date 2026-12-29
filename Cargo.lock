@@ -4960,6 +4960,7 @@ dependencies = [
  "resvg",
  "roxmltree 0.21.1",
  "rustybuzz",
+ "serde_json",
  "taffy 0.17.0",
  "tempfile",
  "thiserror 2.0.21",
@@ -5838,6 +5839,7 @@ version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "hq-canvas",
  "hq-convert",
  "hq-db",

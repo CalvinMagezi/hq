@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use base64::Engine as _;
 use hq_canvas::{Board, Layout, RenderOptions};
 use serde_json::{Value, json};
 
@@ -119,6 +120,50 @@ pub fn pages(vault: &Path, rel: &str, max: usize) -> Result<Pages> {
     })
 }
 
+/// One model for a view the person turns: its triangles for the page that draws them, a still
+/// picture for the model and for a chat with no such page, and where it is kept.
+fn turning(vault: &Path, rel: &str, laid: &Layout, asked: Option<&str>) -> Result<Value> {
+    let shown = match asked {
+        Some(name) => board(laid, name)?,
+        None => laid
+            .boards
+            .iter()
+            .find(|b| b.has_model())
+            .context("there is no 3D <model> on that canvas to show")?,
+    };
+    let (Some((name, [w, h, d], units)), Some(mesh)) = (shown.model_about(), shown.view_mesh())
+    else {
+        bail!("the board `{}` holds no 3D <model>", shown.name);
+    };
+    let size = format!("{w:.1} wide, {h:.1} high, {d:.1} deep ({units})");
+    let saved = save(
+        vault,
+        rel,
+        &[(shown.id.clone(), png(laid, Some(&shown.id), MODEL_SIDE)?)],
+    )?;
+    let canonical: PathBuf = vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
+    let files: Vec<String> = saved
+        .iter()
+        .map(|p| canonical.join(p).to_string_lossy().into_owned())
+        .collect();
+    let mut out = json!({
+        "name": name,
+        "size": size,
+        "path": rel,
+        "findings": findings(laid),
+        "next": "The person sees it turn if this chat shows HQ's view; if they do not, tell them \
+                 to open the note at `path` in HQ.",
+        "_hq_view": {
+            "name": name,
+            "size": size,
+            "path": rel,
+            "mesh": base64::engine::general_purpose::STANDARD.encode(mesh),
+        },
+    });
+    out[hq_tool_api::pictures::KEY] = json!(files);
+    Ok(out)
+}
+
 fn save(vault: &Path, rel: &str, pictures: &[(String, Vec<u8>)]) -> Result<Vec<String>> {
     let stem = Path::new(rel)
         .file_stem()
@@ -158,6 +203,10 @@ pub(crate) fn run(vault: &Path, args: &Value) -> Result<Value> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|b| !b.is_empty());
+    // Set by the MCP gateway for `hq_show`; a model cannot set an `_hq_` argument.
+    if args.get("_hq_view").and_then(Value::as_bool) == Some(true) {
+        return turning(vault, &rel, &laid, asked);
+    }
 
     let mut pictures = Vec::new();
     let mut not_shown = 0;
