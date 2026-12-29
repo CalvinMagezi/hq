@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 84
+summary: "Say what you want done: HQ plans it, hands out the work, checks it and stops."
+updated: 2026-12-29
+---
+
 # Goals
 
 The owner says what they are trying to achieve. HQ plans the work, hands it out, re-plans as
