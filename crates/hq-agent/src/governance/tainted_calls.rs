@@ -92,6 +92,10 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     {
         return Some("would start a coding agent with its sandbox off".into());
     }
+    // Every test of a page file is the owner's yes, past a folder they allowed or a charter.
+    if tool == hq_tools::e2e::TOOL && hq_tools::e2e::tries_a_page_file(args) {
+        return Some("would run a page file in HQ's test browser".into());
+    }
     // Typing a saved login, starting the browser grant, an upload and a step marked sensitive are
     // never silent.
     if tool == hq_tools::browser::TOOL && hq_tools::browser::needs_owner_card(args) {

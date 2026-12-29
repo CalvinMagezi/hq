@@ -876,8 +876,10 @@ impl OwnerApproval {
                 .then(|| hq_tools::desktop_mod::TAINT_NOTE.to_string())
         });
         let taint = taint.or_else(|| {
-            (because.tainted && tool == hq_tools::e2e::TOOL)
-                .then(|| hq_tools::e2e::TAINT_NOTE.to_string())
+            (because.tainted
+                && tool == hq_tools::e2e::TOOL
+                && !hq_tools::e2e::tries_a_page_file(&held))
+            .then(|| hq_tools::e2e::TAINT_NOTE.to_string())
         });
         let taint = taint.or_else(|| {
             (because.tainted

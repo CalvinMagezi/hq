@@ -317,5 +317,18 @@ fn a_page_file_is_tried_only_from_hqs_own_chat() {
     // A start pointed at a file is told what to use instead.
     let start = json!({ "action": "start", "target": "/tmp/a.html", "title": "t" });
     assert!(refusal(&start).unwrap().contains("`page`"));
-    assert!(!crate::e2e::changes_computer(&chat), "no card");
+    assert!(crate::e2e::changes_computer(&chat), "each test asks");
+    let card = crate::e2e::describe(&chat).unwrap();
+    assert!(
+        card.contains("/tmp/a.html") && card.contains("this one test"),
+        "{card}"
+    );
+}
+
+#[tokio::test]
+async fn a_page_file_is_not_opened_without_the_owners_yes() {
+    use hq_tool_api::registry::HqTool;
+    let args = json!({ "action": "page", "path": "/tmp/a.html", "_hq_native_session": "s1" });
+    let refused = crate::e2e::E2eTool::new().execute(args).await.unwrap_err();
+    assert_eq!(refused.to_string(), crate::owner_attestation::REFUSED);
 }

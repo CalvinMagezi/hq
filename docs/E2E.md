@@ -61,11 +61,13 @@ HQ does not check a helper's account of its testing.
 HQ's chat can try a page it has just written, with no server and no address:
 `e2e` with `action: "page"`, `path` (the .html file, or the folder with its `index.html`) and `steps`
 in the words of the section below. It runs in the same sealed lane as `web_check`, on the machine HQ
-runs on, a phone included, so it asks you nothing: the page has no network and no saved login, and
-nothing is changed. Only the page and the files it names are read.
+runs on, a phone included: the page has no network and no saved login, and nothing is changed. Only
+the page and the files it names are read.
 
-`path` is judged like a read of that file: outside the folders HQ uses on its own it asks you, and a
-secret file is refused. Helpers and outside agents do not have it: they use `test_browser`, or their
+Every test asks you first, on a card that names the file. A yes is for that one test: it is not
+remembered, and a folder you allowed for the chat or a charter does not cover it. `path` is also
+judged like a read of that file, so a file outside the folders HQ uses on its own is said on the same
+card, and a secret file is refused. Helpers and outside agents do not have it: they use `test_browser`, or their
 repository's own tests.
 
 ## HQ's own coder looks at its pages (`web_check`)
