@@ -2,7 +2,7 @@ use super::*;
 use hq_agent::fold::REPLY_TAINT_KEY;
 use hq_db::streams;
 
-fn state() -> (Arc<WsState>, String) {
+pub(super) fn state() -> (Arc<WsState>, String) {
     let vault = std::env::temp_dir().join(format!("hq-talk-{}", uuid::Uuid::new_v4()));
     let mut state = WsState::new(vault, None);
     state.hq_config = Some(Arc::new(hq_core::config::HqConfig::default()));
@@ -22,13 +22,13 @@ async fn body(answer: Result<impl IntoResponse, ApiError>) -> Value {
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
-async fn begin(state: &Arc<WsState>) -> String {
+pub(super) async fn begin(state: &Arc<WsState>) -> String {
     let started = body(start_handler(State(state.clone())).await).await;
     assert!(started["known"].as_str().unwrap().starts_with("It is "));
     started["id"].as_str().unwrap().to_string()
 }
 
-async fn say(state: &Arc<WsState>, id: &str, n: u64, who: Who, text: &str) {
+pub(super) async fn say(state: &Arc<WsState>, id: &str, n: u64, who: Who, text: &str) {
     let line = hq_talk::session::Line {
         n,
         who,
@@ -42,7 +42,7 @@ async fn say(state: &Arc<WsState>, id: &str, n: u64, who: Who, text: &str) {
         .unwrap();
 }
 
-async fn hand(state: &Arc<WsState>, id: &str, line: i64) -> Value {
+pub(super) async fn hand(state: &Arc<WsState>, id: &str, line: i64) -> Value {
     body(
         hand_handler(
             State(state.clone()),
@@ -64,7 +64,7 @@ async fn end(state: &Arc<WsState>, id: &str, summary: Summary) -> Value {
     body(end_handler(State(state.clone()), AxumPath(id.into()), Json(summary)).await).await
 }
 
-fn messages(state: &WsState, thread: &str) -> Vec<StoredMessage> {
+pub(super) fn messages(state: &WsState, thread: &str) -> Vec<StoredMessage> {
     state
         .db
         .with_conn(|c| hq_db::chat::get_messages_page(c, thread, 50, None))
@@ -277,7 +277,7 @@ fn a_look_tells_the_passage_and_whether_it_is_all_ours() {
         { "kind": "note", "path": "../secret.md", "text": "a short bit" },
         { "kind": "task", "id": "T-1", "title": "Call the garage", "status": "to_do" },
     ]});
-    let (found, outside) = tell_hits(&state, &hits, "garage closes");
+    let (found, outside) = tell_hits(&state, &hits, "garage closes", false);
     assert!(
         found.contains("Note \"Garage\": It closes at five on Saturday."),
         "{found}"
@@ -411,7 +411,8 @@ async fn a_correction_of_work_that_is_over_is_handed_over_as_its_own() {
 }
 
 /// A spoken yes is never an answer to a request (`docs/LIVE_TALK.md`), so nothing on the server
-/// side of a talk may name what answers one.
+/// side of a talk may name what answers one. `cards.rs` may turn one down, and holds no way to say
+/// yes to it.
 #[test]
 fn nothing_in_a_talk_can_answer_a_request() {
     for (name, code) in [
@@ -429,5 +430,9 @@ fn nothing_in_a_talk_can_answer_a_request() {
         ] {
             assert!(!code.contains(word), "{name} names {word}");
         }
+    }
+    let cards = include_str!("cards.rs");
+    for word in ["approve", "attest", "allow", "resume", "standing", "raise"] {
+        assert!(!cards.contains(word), "cards.rs names {word}");
     }
 }

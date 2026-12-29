@@ -7894,6 +7894,12 @@
     <string name="talk_job_failed">Didn\'t work</string>
     <string name="talk_job_needs_tap">Waiting for your tap</string>
     <string name="talk_job_open">Open in HQ</string>
+    <string name="talk_waiting">Waiting for you</string>
+    <plurals name="talk_waiting_older">
+        <item quantity="one">%1$s more waits in HQ</item>
+        <item quantity="other">%1$s more wait in HQ</item>
+    </plurals>
+    <string name="talk_card_dismiss">Dismiss</string>
     <string name="talk_slip_no_answer">The quick model gave no answer.</string>
     <string name="talk_slip_no_hq">HQ can\'t be reached just now. What was said is kept here and sent when it\'s back.</string>
     <string name="talk_slip_not_handed">That couldn\'t be passed on.</string>
@@ -7918,6 +7924,10 @@
     <string name="talk_phone_leave">The talk ends and is saved when you leave this screen.</string>
     <string name="talk_phone_cut_in">With earbuds you can cut in while HQ speaks. On the phone\'s speaker, HQ finishes first or you tap Stop speaking.</string>
     <string name="talk_phone_no_lender">No computer is lending its quick model. On your Mac, open Talk with HQ and set Talks on your phone to Think with this Mac. Keep AgentHQ open there.</string>
+    <string name="talk_away">While no computer thinks along</string>
+    <string name="talk_away_on">Think online</string>
+    <string name="talk_away_note">Off, a talk needs your computer. On, your words, the last lines of your chat and what HQ looks up for you go to %1$s while no computer lends its model. Your sound stays on this phone. Notes marked private, and folders your rules keep from %1$s, are not looked up.</string>
+    <string name="talk_away_now">Thinking online. Your words go to %1$s.</string>
     <string name="talk_phone_busy">Your computer is in a talk already. End that one first.</string>
     <string name="talk_phone_no_model">Your computer has no quick model yet. Talk with HQ on the Mac says which one to get.</string>
     <string name="talk_phone_version">AgentHQ on your computer is too old or too new for this phone. Update both.</string>

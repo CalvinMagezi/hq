@@ -47,6 +47,7 @@ mod set_key;
 mod skills;
 mod stack;
 mod suite;
+mod talk;
 mod tasks;
 mod tiny_models;
 mod topics;
@@ -142,6 +143,7 @@ pub use suite::{
     DASHBOARD_REFRESH_FORMATS, DASHBOARD_REFRESH_MAX_FILES, DASHBOARD_REFRESH_MAX_NOTES,
     DASHBOARD_REFRESH_MIN_MINUTES, DashboardRefreshConfig, RefreshFile, SuiteConfig,
 };
+pub use talk::TalkConfig;
 pub use tasks::{
     ALL_TIERS, AutonomyGate, DEFAULT_LEASE_TTL_SECS, DEFAULT_STALE_AFTER_HOURS, LeaseMode,
     MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, StalePassMode,
@@ -359,6 +361,10 @@ pub struct HqConfig {
     /// Testing the owner's projects by night, off until repositories are listed.
     #[serde(default)]
     pub night_tests: NightTestsConfig,
+
+    /// A live spoken talk: whose quick model answers while no computer lends one.
+    #[serde(default)]
+    pub talk: TalkConfig,
 
     /// Disk/build-artifact threshold monitoring (ported from OpenClaw's
     /// disk-watchdog.sh)
@@ -681,6 +687,7 @@ impl Default for HqConfig {
             backends: BackendsConfig::default(),
             self_update: SelfUpdateConfig::default(),
             night_tests: NightTestsConfig::default(),
+            talk: TalkConfig::default(),
             disk_watchdog: DiskWatchdogConfig::default(),
             disk_reserve: DiskReserveConfig::default(),
             tiny_models: TinyModelsConfig::default(),

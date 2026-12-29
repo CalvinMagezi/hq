@@ -206,6 +206,12 @@ pub enum Order {
     Approve,
     /// Take back the work last handed to HQ.
     Scratch,
+    /// Turn down what HQ just named.
+    Decline,
+    /// Leave what HQ just named where it is, and go on to the next.
+    Later,
+    /// Say what waits for them.
+    Waiting,
 }
 
 /// The order `text` is, when that is all it is. "Stop the pump" is not one.
@@ -234,9 +240,22 @@ pub fn order(text: &str) -> Option<Order> {
         | "that's all thanks"
         | "that's all thank you"
         | "that is all" => Some(Order::Goodbye),
+        "decline" | "decline it" | "decline that" | "decline that one" | "no decline it"
+        | "no decline that" | "turn it down" | "turn that down" | "turn that one down"
+        | "say no to that" | "say no to it" | "say no" | "reject it" | "reject that"
+        | "refuse it" | "refuse that" => Some(Order::Decline),
+        "later" | "not now" | "maybe later" | "skip" | "skip it" | "skip that"
+        | "skip that one" | "leave it" | "leave that" | "leave it for now"
+        | "leave it for later" | "next" | "next one" | "the next one" => Some(Order::Later),
+        all if WAITING.is_match(all) => Some(Order::Waiting),
         _ => approves(&words).then_some(Order::Approve),
     }
 }
+
+re!(
+    WAITING,
+    r"^(?:so |and )?(?:(?:what|what's|what is|what else|what else is|is anything|is there anything|anything|anything else|is something)(?: still)?(?: that's| that is| that)?(?: still)? (?:waiting|waiting for me|waiting on me|waiting in hq|needs me|needs my (?:tap|answer|attention|approval))|(?:what|what else) do you need(?: from me)?|do you need anything(?: else)?(?: from me)?|(?:what|which) (?:cards|questions|requests|approvals) are (?:there|waiting|waiting for me|open)|do you have (?:any|a) questions?(?: for me)?|any questions for me|go through (?:them|what's waiting)|read them(?: out)?(?: to me)?)$"
+);
 
 /// "Yes, go ahead and approve it", but not "Did they approve the budget?".
 fn approves(words: &[String]) -> bool {
@@ -336,7 +355,25 @@ mod tests {
         ] {
             assert_eq!(order(yes), Some(Order::Approve), "{yes}");
         }
+        for no in ["Decline that.", "No, decline it", "Turn that one down"] {
+            assert_eq!(order(no), Some(Order::Decline), "{no}");
+        }
+        for later in ["Not now.", "Skip that one", "Next one please"] {
+            assert_eq!(order(later), Some(Order::Later), "{later}");
+        }
+        for waiting in [
+            "What's waiting for me?",
+            "HQ, is there anything that needs my tap?",
+            "What else is waiting?",
+            "Do you need anything from me?",
+            "Anything else that needs me?",
+        ] {
+            assert_eq!(order(waiting), Some(Order::Waiting), "{waiting}");
+        }
         for not in [
+            "What's waiting for me at the office on Monday?",
+            "Do you need anything from the shop?",
+            "Decline the invitation from the school.",
             "Did John approve the budget?",
             "Approve of the plan or not, we go on Friday",
             "Yes, go ahead.",

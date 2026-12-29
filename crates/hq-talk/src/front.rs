@@ -1,10 +1,11 @@
 //! The quick front voice: what it is told, and how what it writes is read.
 //!
-//! It answers in plain words. Two things it can ask for are lines of their own, so any small model
-//! can use them: `LOOK: words` to look something up, and `HAND` to give the work to HQ. It never
-//! writes what HQ is given: that is always the person's own words, so nothing it read somewhere can
-//! become an order from them.
+//! It answers in plain words. What it can ask for are lines of their own, so any small model can use
+//! them: `LOOK: words` to look something up, `HAND` to give the work to HQ, `CHANGE` to correct that
+//! work, and `ANSWER` when they answer a question HQ asked. It never writes what HQ is given: that is
+//! always the person's own words, so nothing it read somewhere can become an order from them.
 
+use crate::cards::{Card, Question};
 use crate::words::{has_words, ready};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -88,8 +89,15 @@ You write: Nothing until lunch with Tom at one.
 They say: Thanks, that helps.
 You write: Any time.";
 
-/// What the front voice is told before anything is said. `known` is what HQ's own side gave it.
-pub fn told(known: &str, found: &[(String, String)], working_on: &[String]) -> Message {
+/// What the front voice is told before anything is said. `known` is what HQ's own side gave it,
+/// `waiting` what waits for the person, and `asked` the question it has just read out to them.
+pub fn told(
+    known: &str,
+    found: &[(String, String)],
+    working_on: &[String],
+    waiting: &[Card],
+    asked: Option<&Question>,
+) -> Message {
     let mut text = RULES.to_string();
     if has_words(known) {
         text.push_str("\n\nWhat you know:\n");
@@ -106,6 +114,27 @@ pub fn told(known: &str, found: &[(String, String)], working_on: &[String]) -> M
         text.push_str(&format!(
             "\n\nFound earlier in this talk for \"{words}\":\n{}",
             what.trim()
+        ));
+    }
+    if !waiting.is_empty() {
+        text.push_str("\n\nWaiting in HQ for them right now:");
+        for card in waiting {
+            text.push_str(&match &card.question {
+                Some(q) => format!("\n- a question they can answer: {}", q.text.trim()),
+                None => format!("\n- needs their tap: {}", card.title),
+            });
+        }
+    }
+    if let Some(q) = asked {
+        let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
+        text.push_str(&format!(
+            "\n\nYou have just read this question out to them, and HQ waits for the answer:\n{} \
+             ({})\nWhen what they say answers it, in whatever words, start your reply with this \
+             line instead of the others:\n\nANSWER\nHQ is given their own words. After that line, \
+             tell them in one short sentence that you will pass it on. When they ask about it or \
+             talk about something else, it is not an answer: reply to that as always.",
+            q.text.trim(),
+            labels.join(" / ")
         ));
     }
     Message::new(Role::System, text)
@@ -223,6 +252,8 @@ pub enum Piece {
     Hand,
     /// Give HQ a correction to the work it is on.
     Change,
+    /// Give HQ the answer to the question it asked.
+    Answer,
 }
 
 /// Cuts what the model writes into parts that can be said, and takes out what it asks for, while
@@ -237,11 +268,12 @@ pub struct Reader {
 
 /// An ask, in capitals, where a sentence could start. Models also write it bold or without the colon.
 static ASK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(LOOK\**:|HAND\b\**:?|CHANGE\b\**:?)").expect("a fixed pattern")
+    Regex::new(r"\b(LOOK\**:|HAND\b\**:?|CHANGE\b\**:?|ANSWER\b\**:?)").expect("a fixed pattern")
 });
 const HAND: &str = "HAND";
 const CHANGE: &str = "CHANGE";
-const ASKS: [&str; 3] = ["LOOK:", HAND, CHANGE];
+const ANSWER: &str = "ANSWER";
+const ASKS: [&str; 4] = ["LOOK:", HAND, CHANGE, ANSWER];
 
 impl Reader {
     pub fn new(first_part_chars: usize) -> Self {
@@ -292,18 +324,21 @@ impl Reader {
                     // handing over is what counts.
                     let next = self.text[line..].trim_start_matches(|c: char| !c.is_alphanumeric());
                     let coming = |word: &str| next.len() < word.len() && word.starts_with(next);
-                    if !all && (coming(HAND) || coming(CHANGE)) {
+                    if !all && [HAND, CHANGE, ANSWER].into_iter().any(coming) {
                         break;
                     }
-                    if next.starts_with(HAND) || next.starts_with(CHANGE) {
+                    if [HAND, CHANGE, ANSWER].iter().any(|a| next.starts_with(a)) {
                         self.text.drain(..line);
                         continue;
                     }
                 }
                 let change = ask.as_str().starts_with(CHANGE);
+                let answer = ask.as_str().starts_with(ANSWER);
                 self.text.drain(..line);
                 if change {
                     out.push(Piece::Change);
+                } else if answer {
+                    out.push(Piece::Answer);
                 } else if !look {
                     out.push(Piece::Hand);
                 } else if has_words(&words) {

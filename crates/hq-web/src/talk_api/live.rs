@@ -1,11 +1,14 @@
 //! `GET /api/talk/live`: a whole talk run by this HQ, for a device that hears and speaks and has no
 //! quick model of its own (the phone). The device sends the words it heard and what the person
 //! pressed, and gets what to say and what to show. The model is one that a computer of the owner's
-//! lends for the length of the talk (`hq_talk::loan`); without one there is no talk.
+//! lends for the length of the talk (`hq_talk::loan`). Without one there is no talk, unless the
+//! owner lets a provider's model answer then (`cloud`).
 //!
 //! The lines on the socket are those of `hq_talk`: an `event` or an `act` in, a `do` or a `show`
 //! out, and `no` when the talk cannot begin. Sound is not among them.
 
+use super::cards::{answer, decline, pick_option, wait_for_cards};
+use super::cloud::{self, Cloud, Door};
 use super::{Told, change_job, end, hand_line, keep, look_for, start, stop_job, wait_for_news};
 use crate::WsState;
 use crate::sign_out_watch::SignOutWatch;
@@ -16,6 +19,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::IntoResponse;
 use futures::{SinkExt, StreamExt};
 use hq_core::config::{HqConfig, TALK_SOCKET_SUFFIX};
+use hq_talk::cards::Card;
 use hq_talk::front::Summary;
 use hq_talk::loan::{Borrowed, No, NotLent};
 use hq_talk::session::{
@@ -34,6 +38,8 @@ const LONGEST_LINE: usize = 64 * 1024;
 const SILENT_FOR: Duration = Duration::from_secs(3 * 60);
 /// How long the computers are asked for a model. One that sleeps takes a while to say nothing.
 const LEND_WITHIN: Duration = Duration::from_secs(8);
+/// The same while a provider's model can answer in its place: one at home takes a moment.
+const LEND_FIRST: Duration = Duration::from_millis(2_500);
 
 pub(crate) async fn live_handler(
     ws: WebSocketUpgrade,
@@ -46,7 +52,8 @@ pub(crate) async fn live_handler(
             let (say, said) = unbounded_channel();
             let (tell, told) = unbounded_channel();
             let bridge = HqConfig::hq_dir().join("bridge");
-            let talk = tokio::spawn(serve(state, bridge, said, tell));
+            let cloud = cloud::open(&state);
+            let talk = tokio::spawn(serve(state, bridge, cloud, said, tell));
             // A sign-out hangs up like a phone that went away: what was said is still saved.
             tokio::select! {
                 _ = carry(socket, say, told) => {}
@@ -86,21 +93,25 @@ async fn carry(
     }
 }
 
-/// One talk. `said` is what the device sends; when it closes, the device is gone and the talk ends.
+/// One talk. `cloud` answers when no computer lends its model. `said` is what the device sends; when it closes, the device is gone and the talk ends.
 async fn serve(
     state: Arc<WsState>,
     bridge: PathBuf,
+    cloud: Option<Cloud>,
     mut said: UnboundedReceiver<String>,
     tell: UnboundedSender<Value>,
 ) {
-    let model = match borrow(&bridge).await {
-        Ok(model) => Arc::new(model),
-        Err(why) => {
-            let _ = tell.send(json!({ "no": why }));
-            return;
-        }
-    };
-    let (id, known) = match start(&state) {
+    let within = cloud.as_ref().map_or(LEND_WITHIN, |_| LEND_FIRST);
+    let (model, door): (Arc<dyn FrontModel>, Option<Door>) =
+        match (borrow(&bridge, within).await, cloud) {
+            (Ok(model), _) => (Arc::new(model), None),
+            (Err(_), Some(cloud)) => (cloud.model, Some(cloud.door)),
+            (Err(why), None) => {
+                let _ = tell.send(json!({ "no": why }));
+                return;
+            }
+        };
+    let (id, known) = match start(&state, door.as_ref()) {
         Ok(begun) => begun,
         Err(e) => {
             tracing::warn!("a talk did not begin: {e:?}");
@@ -108,7 +119,12 @@ async fn serve(
             return;
         }
     };
-    let _ = tell.send(json!({ "on": id }));
+    let mut on = json!({ "on": id });
+    if let Some(door) = &door {
+        // The screen says it for as long as the talk goes on.
+        on["cloud"] = json!(door.who);
+    }
+    let _ = tell.send(on);
     let _ = model.warm(&known).await;
 
     let (input, inputs) = unbounded_channel();
@@ -122,7 +138,9 @@ async fn serve(
     let desk = Arc::new(LocalDesk {
         state,
         id,
+        door,
         told: Mutex::default(),
+        mark: Mutex::default(),
     });
     let talk = tokio::spawn(session::run(setup, model, desk, inputs, orders, show));
     let (mut listening, mut speaking) = (true, true);
@@ -179,7 +197,7 @@ fn read(line: &str) -> Option<Input> {
 }
 
 /// The quick model of whichever of the owner's computers lends one first.
-async fn borrow(bridge: &Path) -> Result<Borrowed, &'static str> {
+async fn borrow(bridge: &Path, within: Duration) -> Result<Borrowed, &'static str> {
     let mut asks: futures::stream::FuturesUnordered<_> = sockets(bridge)
         .into_iter()
         .map(|socket| async move {
@@ -189,7 +207,7 @@ async fn borrow(bridge: &Path) -> Result<Borrowed, &'static str> {
                     .map_err(|e| NotLent::Away(e.into()))?;
                 Borrowed::open(stream).await
             };
-            tokio::time::timeout(LEND_WITHIN, ask)
+            tokio::time::timeout(within, ask)
                 .await
                 .unwrap_or_else(|late| Err(NotLent::Away(late.into())))
         })
@@ -238,8 +256,12 @@ async fn connect(_socket: &Path) -> std::io::Result<tokio::io::DuplexStream> {
 struct LocalDesk {
     state: Arc<WsState>,
     id: String,
+    /// Set when a provider's model is the front voice.
+    door: Option<Door>,
     /// What the last news brought, told as arrived when the next is asked for.
     told: Mutex<Vec<Told>>,
+    /// The mark of what waited when it was last asked.
+    mark: Mutex<String>,
 }
 
 #[async_trait]
@@ -249,7 +271,7 @@ impl Desk for LocalDesk {
     }
 
     async fn look(&self, words: &str) -> Result<String> {
-        Ok(look_for(&self.state, &self.id, words).await?)
+        Ok(look_for(&self.state, &self.id, words, self.door.as_ref()).await?)
     }
 
     async fn hand(&self, line: u64) -> Result<Job> {
@@ -276,9 +298,39 @@ impl Desk for LocalDesk {
                         came: n.came,
                     })
                     .collect();
-                return Ok(news);
+                return Ok(match &self.door {
+                    Some(door) => door.news(news),
+                    None => news,
+                });
             }
         }
+    }
+
+    async fn waiting(&self) -> Result<Vec<Card>> {
+        loop {
+            let mark = self.mark.lock().unwrap().clone();
+            let (cards, now) =
+                wait_for_cards(&self.state, &self.id, &mark, super::LONGEST_WAIT).await?;
+            if now != mark {
+                *self.mark.lock().unwrap() = now;
+                return Ok(match &self.door {
+                    Some(door) => door.cards(cards),
+                    None => cards,
+                });
+            }
+        }
+    }
+
+    async fn answer(&self, card: &str, line: u64) -> Result<()> {
+        Ok(answer(&self.state, &self.id, card, line as i64).await?)
+    }
+
+    async fn pick(&self, card: &str, option: &str) -> Result<()> {
+        Ok(pick_option(&self.state, &self.id, card, option).await?)
+    }
+
+    async fn decline(&self, card: &str) -> Result<()> {
+        Ok(decline(&self.state, &self.id, card).await?)
     }
 
     async fn close(&self, summary: Summary) -> Result<()> {
