@@ -418,12 +418,16 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val dest = java.io.File(app.cacheDir, "chat-files/${name.replace('/', '_')}")
                 client.download(path, dest)
-                val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", dest)
-                val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
-                app.startActivity(
-                    android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
-                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+                if (example.hq.spike.ui.page.SealedPage.isPage(name)) {
+                    example.hq.spike.ui.page.SealedPage.open(app, dest)
+                } else {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", dest)
+                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+                    app.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
                 // Opening what a request would send is not reading the request.
                 if (path == card.file) actions.onRead(card)
             } catch (e: HqUnavailable) {

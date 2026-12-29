@@ -13,7 +13,9 @@ use hq_convert::ingest::sniff::{Kind, sniff};
 use serde_json::{Value, json};
 
 pub use hq_tool_api::files::{EXPORTS_DIR, clean_stem, exports_month_dir, file_entry, unique_path};
-use hq_tool_api::files::{FILE_TYPES, FileType, extension_of, file_type};
+use hq_tool_api::files::{
+    FILE_TYPES, FileType, extension_of, file_type, is_sealed_page, sealed_page,
+};
 
 use hq_tool_api::registry::HqTool;
 
@@ -141,7 +143,16 @@ pub fn checked_vault_file(vault: &Path, rel: &str) -> Result<String> {
     if std::fs::metadata(&abs).map_or(true, |m| m.len() > MAX_DELIVER_BYTES) {
         bail!("file can't be read or is larger than 50 MB");
     }
+    if is_page(&extension_of(&abs))
+        && !std::fs::read_to_string(&abs).is_ok_and(|html| is_sealed_page(&html))
+    {
+        bail!("run file_deliver on this page first, then hand over the path it returns");
+    }
     Ok(rel.to_string())
+}
+
+fn is_page(ext: &str) -> bool {
+    file_type(ext).is_some_and(|t| t.kind == "page")
 }
 
 /// Whether `rel` is a plain vault-relative file outside HQ's own folders (`_`- and `.`-folders).
@@ -244,8 +255,17 @@ fn deliver(vault: &Path, raw: &Path, name: Option<&str>) -> Result<Value> {
     let (abs, kind) = check_source(&vault, raw)?;
     let bytes = std::fs::read(&abs)?;
     check_content(&bytes, kind.ext)?;
+    // A page is handed over sealed; a vault file that is not sealed yet gets a sealed copy.
+    let (bytes, rewritten) = match std::str::from_utf8(&bytes) {
+        Ok(html) if is_page(kind.ext) && !is_sealed_page(html) => {
+            (sealed_page(html).into_bytes(), true)
+        }
+        _ => (bytes, false),
+    };
 
-    if let Ok(rel) = abs.strip_prefix(&vault) {
+    if let Ok(rel) = abs.strip_prefix(&vault)
+        && !rewritten
+    {
         let rel = rel.to_string_lossy().into_owned();
         return Ok(result(&vault, &rel));
     }
@@ -291,15 +311,16 @@ impl HqTool for FileDeliverTool {
     /// person asks with (send me the file, attach, download), since the description speaks of the vault.
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Hand the owner a file you made with a script. Send me the file, attach, download, email xlsx docx pptx pdf csv image",
+            "Hand the owner a file you made with a script. Send me the file, attach, download, email xlsx docx pptx pdf csv image, web page html dashboard",
         )
     }
 
     fn description(&self) -> &str {
         "Bring a file you made (with a script or a shell) into the vault so the owner can open it: \
          copies it to Exports/<yyyy-mm>/ and returns a `files` entry the chat shows as a card. Only \
-         xlsx, docx, pptx, pdf, csv, tsv and common images, up to 50 MB, from your own working or temp \
-         folder; macro-enabled files are refused and nothing is overwritten. A file left anywhere else \
+         xlsx, docx, pptx, pdf, csv, tsv, html pages and common images, up to 50 MB, from your own \
+         working or temp folder, or the vault. A page is sealed: it loads nothing from the network, so \
+         put its style, script and pictures inside the one file; macro-enabled files are refused and nothing is overwritten. A file left anywhere else \
          is invisible to the owner."
     }
 
@@ -382,6 +403,35 @@ mod tests {
         assert_eq!(file["kind"], "sheet");
         assert!(vault.path().join(rel).exists());
         assert!(src.exists(), "the source is copied, not moved");
+    }
+
+    #[test]
+    fn a_page_is_handed_over_sealed_and_the_original_is_left_alone() {
+        let (vault, _scratch) = setup();
+        let dir = vault.path().join("Exports");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("prices.html"), "<html><body>prices</body></html>").unwrap();
+        let err = checked_vault_file(vault.path(), "Exports/prices.html")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("file_deliver"), "{err}");
+
+        let out = deliver(vault.path(), &dir.join("prices.html"), None).unwrap();
+        let file = &out["files"][0];
+        assert_eq!(file["kind"], "page");
+        assert_eq!(file["mime"], "text/html");
+        let rel = file["path"].as_str().unwrap();
+        assert_ne!(rel, "Exports/prices.html");
+        let sealed = std::fs::read_to_string(vault.path().join(rel)).unwrap();
+        assert!(is_sealed_page(&sealed) && sealed.contains("prices"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("prices.html")).unwrap(),
+            "<html><body>prices</body></html>"
+        );
+        assert_eq!(checked_vault_file(vault.path(), rel).unwrap(), rel);
+        // A sealed page already in the vault is described, not copied again.
+        let again = deliver(vault.path(), &vault.path().join(rel), None).unwrap();
+        assert_eq!(again["web_path"], rel);
     }
 
     #[test]

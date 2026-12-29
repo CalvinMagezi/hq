@@ -14,7 +14,7 @@ pub const EXPORTS_DIR: &str = "Exports";
 pub struct FileType {
     pub ext: &'static str,
     pub mime: &'static str,
-    /// `sheet`, `doc`, `slides`, `pdf` or `image`.
+    /// `sheet`, `doc`, `slides`, `pdf`, `image` or `page`.
     pub kind: &'static str,
 }
 
@@ -48,6 +48,16 @@ pub const FILE_TYPES: &[FileType] = &[
         ext: "tsv",
         mime: "text/tab-separated-values",
         kind: "sheet",
+    },
+    FileType {
+        ext: "html",
+        mime: "text/html",
+        kind: "page",
+    },
+    FileType {
+        ext: "htm",
+        mime: "text/html",
+        kind: "page",
     },
     FileType {
         ext: "svg",
@@ -185,5 +195,53 @@ mod tests {
             (Some("a.xlsx"), Some("sheet"), Some(5))
         );
         assert_eq!(file_entry(d.path(), "b.bin")["kind"], "file");
+    }
+}
+
+/// What a web page HQ hands over may load: its own markup, style and script, and `data:` or
+/// `blob:` pictures and fonts. No network, no outside files, no forms. The web app frames a page
+/// under the same words (`HTML_FRAME_POLICY` in `apps/hq-web/src/lib/htmlDashboard.ts`).
+pub const PAGE_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'";
+
+fn seal() -> String {
+    format!(
+        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{PAGE_POLICY}\">\n"
+    )
+}
+
+/// Whether `html` already starts with [`PAGE_POLICY`].
+pub fn is_sealed_page(html: &str) -> bool {
+    html.starts_with(&seal())
+}
+
+/// `html` with [`PAGE_POLICY`] ahead of everything in it, so whatever opens the file loads
+/// nothing from outside. It goes first, not inside the page's own `<head>`: a comment or a string
+/// that looks like a tag could otherwise swallow it.
+pub fn sealed_page(html: &str) -> String {
+    let body = html.trim_start_matches('\u{feff}');
+    if is_sealed_page(body) {
+        return body.to_string();
+    }
+    format!("{}{body}", seal())
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_sealed_ahead_of_anything_that_could_hide_the_policy() {
+        let sly = "<!-- <head> --><html><head></head><body>hi</body></html>";
+        let out = sealed_page(sly);
+        assert!(out.find("Content-Security-Policy").unwrap() < out.find("<!--").unwrap());
+        assert!(out.ends_with(sly));
+        assert_eq!(sealed_page(&out), out, "sealed once");
+        assert_eq!(sealed_page(&format!("\u{feff}{sly}")), out);
+    }
+
+    #[test]
+    fn the_web_app_frames_a_page_under_the_same_policy() {
+        let web = include_str!("../../../apps/hq-web/src/lib/htmlDashboard.ts");
+        assert!(web.contains(PAGE_POLICY));
     }
 }
