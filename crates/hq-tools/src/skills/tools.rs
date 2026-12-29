@@ -8,6 +8,11 @@ use std::path::PathBuf;
 use crate::skill_model::parse::*;
 use hq_tool_api::registry::HqTool;
 
+/// Most skills a `list_skills` query answers with.
+const QUERY_ROWS: usize = 8;
+/// Most near names offered when `load_skill` is asked for one that does not exist.
+const NEAR_NAMES: usize = 3;
+
 pub struct ListSkillsTool {
     skills_dir: PathBuf,
 }
@@ -25,15 +30,16 @@ impl HqTool for ListSkillsTool {
     }
 
     fn description(&self) -> &str {
-        "List all available skills with name, description, auto-load status, and hint keywords. \
-         Use hints to determine which skills are relevant to the current task — \
-         if any hint keyword appears in the user's message, load that skill with load_skill."
+        "List skills by name with a short description. With `query` (the task in your own \
+         words), only the ones that fit it. Load one with load_skill."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
-            "properties": {},
+            "properties": {
+                "query": { "type": "string", "description": "What you want to do" }
+            },
             "required": []
         })
     }
@@ -46,9 +52,35 @@ impl HqTool for ListSkillsTool {
         "skills"
     }
 
-    async fn execute(&self, _args: Value) -> Result<Value> {
-        let skills = list_skills(&self.skills_dir);
-        Ok(json!({ "skills": skills, "count": skills.len() }))
+    /// Short rows only: hints and flags made a long list too big for one reply, and most of the
+    /// skills were then dropped from it.
+    async fn execute(&self, args: Value) -> Result<Value> {
+        let query = args
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|q| !q.is_empty());
+        let rows: Vec<Value> = match query {
+            Some(query) => {
+                let index = super::SkillHintIndex::build(&self.skills_dir);
+                let listed = list_skills(&self.skills_dir);
+                index
+                    .fitting(query)
+                    .into_iter()
+                    .take(QUERY_ROWS)
+                    .filter_map(|name| listed.iter().find(|s| s.name == name))
+                    .map(|s| json!({ "name": s.name, "description": s.description }))
+                    .collect()
+            }
+            None => list_skills(&self.skills_dir)
+                .iter()
+                .map(|s| {
+                    let description = super::hints::short_description(&s.description);
+                    json!({ "name": s.name, "description": description })
+                })
+                .collect(),
+        };
+        Ok(json!({ "count": rows.len(), "skills": rows }))
     }
 }
 
@@ -156,7 +188,20 @@ impl HqTool for LoadSkillTool {
                         "next_skills": skill.next_skills,
                     }))
                 }
-                None => Ok(json!({ "error": format!("skill not found: {name}") })),
+                None => {
+                    let index = super::SkillHintIndex::build(&self.skills_dir);
+                    // The name as words: `write-report` asks for what `office-authoring` does.
+                    let near: Vec<&str> = index
+                        .fitting(&name.replace(['-', '_'], " "))
+                        .into_iter()
+                        .take(NEAR_NAMES)
+                        .collect();
+                    let mut error = json!({ "error": format!("skill not found: {name}") });
+                    if !near.is_empty() {
+                        error["did_you_mean"] = json!(near);
+                    }
+                    Ok(error)
+                }
             }
         }
     }
