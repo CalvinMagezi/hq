@@ -118,6 +118,7 @@ pub fn check(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Qa> {
                     .filter(|w| !w.contains('#') && !w.contains("more like these")),
             );
         }
+        qa.warnings.extend(sheet_totals(&text));
     } else if kind == "doc" {
         let title = crate::author::note_title(&text).unwrap_or_default();
         qa.warnings
@@ -186,6 +187,19 @@ pub fn formula_errors(text: &str) -> (Vec<CellError>, usize) {
         }
     }
     (listed, total)
+}
+
+/// Totals that do not add up, or sums that stop short, in every sheet of the note.
+fn sheet_totals(text: &str) -> Vec<String> {
+    let doc = Document::parse(text);
+    let blocks: Vec<TypedBlock> = doc.typed_blocks().filter_map(|(_, b)| b.ok()).collect();
+    let note = crate::sheets::NoteBook::new(&blocks);
+    note.tables
+        .iter()
+        .zip(&note.names)
+        .filter_map(|(table, name)| Some((table.split_first()?, name)))
+        .flat_map(|((header, rows), name)| crate::totals::sheet(name, header, rows))
+        .collect()
 }
 
 /// Whether a drawn page has next to nothing on it.

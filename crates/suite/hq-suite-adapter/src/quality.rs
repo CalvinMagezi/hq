@@ -129,6 +129,13 @@ pub fn deck(deck: &Deck) -> Vec<String> {
     for problem in &deck.look_problems {
         push(&mut out, &mut more, problem.clone());
     }
+    if deck.cards.is_empty() {
+        push(
+            &mut out,
+            &mut more,
+            "The deck has no slides after the title: start each slide with a `## ` heading.".into(),
+        );
+    }
     for (i, card) in deck.cards.iter().enumerate() {
         let n = i + 2;
         let title = if card.title.chars().count() > 30 {
@@ -175,6 +182,11 @@ pub fn deck(deck: &Deck) -> Vec<String> {
         }
         for it in &items {
             if let Item::Table(rows) = it {
+                if let Some((header, body)) = rows.split_first() {
+                    for line in crate::totals::table(header, body, &format!("Slide {n}")) {
+                        push(&mut out, &mut more, line);
+                    }
+                }
                 let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
                 if cols > MAX_SLIDE_COLUMNS || rows.len() > MAX_SLIDE_ROWS {
                     push(
@@ -198,11 +210,36 @@ pub fn doc(title: &str, body: &str) -> Vec<String> {
     let parsed = Document::from_markdown(title, body);
     let mut headings = 0;
     let mut total_words = 0;
+    let mut under = String::new();
     for block in &parsed.blocks {
+        if let Block::Table(t) = block {
+            let text = |cells: &[Vec<hq_export::doc::Inline>]| -> Vec<String> {
+                cells.iter().map(|c| plain_text(c)).collect()
+            };
+            let rows: Vec<Vec<String>> = t.rows.iter().map(|r| text(r)).collect();
+            let place = match under.as_str() {
+                "" => "A table".to_string(),
+                h => format!("The table under \"{h}\""),
+            };
+            for line in crate::totals::table(&text(&t.header), &rows, &place) {
+                push(&mut out, &mut more, line);
+            }
+        }
         match block {
-            Block::Heading { level, .. } if *level > 1 => headings += 1,
+            Block::Heading { level, content } if *level > 1 => {
+                headings += 1;
+                under = plain_text(content);
+            }
             Block::Paragraph(inlines) => {
-                total_words += plain_text(inlines).split_whitespace().count();
+                let words = plain_text(inlines);
+                if words.trim_start().starts_with('|') && words.matches('|').count() >= 3 {
+                    push(
+                        &mut out,
+                        &mut more,
+                        "A table did not come out as a table: it needs a `|---|---|` line under its header row.".into(),
+                    );
+                }
+                total_words += words.split_whitespace().count();
             }
             Block::Table(t) if t.columns() > MAX_PAGE_COLUMNS => push(
                 &mut out,

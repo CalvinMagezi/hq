@@ -281,8 +281,8 @@ impl HqTool for OfficeCreateTool {
          `office_export` next to make the .xlsx, .docx or .pptx file the owner opens. Never \
          write a deliverable anywhere else. To start from a ready-made note instead, give \
          `template` (invoice, stock, savings-group, school-fees, sales-dashboard or board-deck) \
-         and a `title`. Give `brand` for a company that has a brand kit in the vault, or `accent` (a \
-         colour like #0B6E4F) for one that has none. The templates hold sample rows \
+         and a `title`. Give `brand` for a company that has a brand kit in the vault, or `accent` `accent` only when the owner \
+         names a colour. The templates hold sample rows \
          and UGX prices for you or the owner to replace. For a dashboard, start from `sales-dashboard`: its tiles and charts follow the table and \
          export to PDF and PNG. Do not hand-write an HTML page and save it with \
          `vault_write_note`; only if the owner asks for a custom HTML page, make it one \
@@ -302,7 +302,7 @@ impl HqTool for OfficeCreateTool {
                 "folder": { "type": "string", "description": "Vault-relative folder, default Notebooks/Office." },
                 "content": { "type": "string", "description": "Markdown body for doc or slides." },
                 "brand": brand_param(&self.vault, "The company this is for: its logo, colours, font and title style go on every file made from the note. Left out, a kit is used when the folder or title names it; `none` for the house look.", true),
-                "accent": { "type": "string", "description": "A colour like #0B6E4F for the headings, table headers and bars of every file made from this note (Word, Excel, PowerPoint, PDF). Leave out for the house blue. Pick a dark colour: white text sits on it." },
+                "accent": { "type": "string", "description": "Only when the owner asks for a colour: a dark hex colour for the headings, table headers and bars of every file made from this note. Otherwise leave it out." },
                 "toc": { "type": "boolean", "description": "Word only: a table of contents after the title." },
                 "header": { "type": "string", "description": "Word only: text for the page header, such as the company name." },
                 "cover": { "type": ["string", "boolean"], "description": "Word and PDF: a cover page before the document. A string is the lines under the title, separated by `|` (for example `Prepared for Kampala schools | December 2026`); true is the title alone. For a proposal or report that leaves the building, not for a one page note." },
@@ -339,6 +339,7 @@ impl HqTool for OfficeCreateTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         use hq_suite_adapter::author::{Kind, SheetInput, create_note};
+        use hq_suite_adapter::tidy;
         let title = text(&args, "title")?.to_string();
         let folder = args
             .get("folder")
@@ -362,18 +363,21 @@ impl HqTool for OfficeCreateTool {
                 &rel,
                 brand,
                 unbranded,
-                "Open the note and replace the sample rows. Then call office_check, fix what it lists, and office_export to make the file the owner opens.",
+                "Open the note and replace the sample rows, then call office_export: it checks the note as it makes the file.",
             ));
         }
-        let kind = Kind::parse(text(&args, "kind")?)?;
-        let content = args
-            .get("content")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let sheets: Vec<SheetInput> = match args.get("sheets") {
-            Some(v) => serde_json::from_value(v.clone()).context("`sheets` is not valid")?,
-            None => Vec::new(),
+        let mut sheets: Vec<SheetInput> = tidy::sheets_from(&args)?;
+        let kind = match args.get("kind").and_then(Value::as_str) {
+            Some(k) => Kind::parse(k)?,
+            None if !sheets.is_empty() => Kind::Sheet,
+            None => bail!("say which `kind`: sheet, doc or slides"),
         };
+        let mut tidied: Vec<String> = sheets.iter_mut().flat_map(tidy::sheet).collect();
+        let content = args.get("content").and_then(Value::as_str).map(|c| {
+            let (text, said) = tidy::markdown(kind, &title, c);
+            tidied.extend(said);
+            text
+        });
         let vault = self.vault.clone();
         let rel = crate::file_work(move || {
             create_note(
@@ -390,12 +394,16 @@ impl HqTool for OfficeCreateTool {
         if let Some(seam) = &self.seam {
             seam.created(&rel, &args);
         }
-        Ok(self.made(
+        let mut made = self.made(
             &rel,
             brand,
             unbranded,
-            "Call office_check on this note, fix what it lists and look at the pages, then office_export to make the file the owner opens.",
-        ))
+            "Call office_export: it checks the note as it makes the file. Fix anything it lists and export again.",
+        );
+        if !tidied.is_empty() {
+            made["tidied"] = json!(tidied);
+        }
+        Ok(made)
     }
 }
 
@@ -493,26 +501,46 @@ async fn write_style(vault: &Path, rel: &str, style: NoteStyle) -> Result<()> {
     crate::file_work(move || hq_suite_adapter::author::style_note(&vault, &rel, &style)).await?
 }
 
-/// Says on an export's result whether the note was checked as it stands, so a file is not passed
-/// on as finished on the strength of having been written. A note that is not an office note
-/// (`vault_export`'s kind of note) has nothing to check.
-fn add_check_state(vault: &Path, note: &str, out: &mut Value) {
-    let held = hq_tool_api::office_qa::unchecked(vault, [note]);
-    let Some(h) = held.first() else {
-        if hq_tool_api::office_qa::read(vault, note).is_some() {
-            out["checked"] = json!(true);
-        }
+/// Checks the note as part of exporting it, so a file is never passed on as finished on the
+/// strength of having been written, and no second call has to be remembered. The faults join the
+/// export's `warnings` and the receipt the handover asks for is kept. A note that is not an office
+/// note (`vault_export`'s kind of note) has nothing to check.
+async fn check_with_export(vault: &Path, note: &str, out: &mut Value) {
+    let office = std::fs::read_to_string(vault.join(note))
+        .is_ok_and(|t| hq_tool_api::office_qa::office_kind(&t).is_some());
+    if !office {
         return;
+    }
+    let report = match crate::check::run(vault, note).await {
+        Ok(report) => report,
+        Err(e) => {
+            out["checked"] = json!(false);
+            out["check_next"] = json!(format!(
+                "The note could not be checked ({e:#}). Say so to the owner; do not call the file finished."
+            ));
+            return;
+        }
     };
-    out["checked"] = json!(false);
-    out["check_next"] = json!(match &h.hold {
-        hq_tool_api::office_qa::Hold::Unchecked =>
-            "This note has not been checked. Call office_check on it, fix what it lists and look at the pages before you tell the owner the file is ready.".to_string(),
-        hq_tool_api::office_qa::Hold::Changed =>
-            "This note changed after its last check. Call office_check again before you tell the owner the file is ready.".to_string(),
-        hq_tool_api::office_qa::Hold::Faults(n) =>
-            format!("The last check of this note left {n} to fix. Fix what it lists and call office_check again before you tell the owner the file is ready."),
-    });
+    let mut warnings: Vec<Value> = out["warnings"].as_array().cloned().unwrap_or_default();
+    for issue in report["issues"].as_array().into_iter().flatten() {
+        if !warnings.contains(issue) {
+            warnings.push(issue.clone());
+        }
+    }
+    let verdict = report["verdict"].as_str().unwrap_or_default();
+    out["checked"] = json!(verdict == hq_tool_api::office_qa::PASS);
+    if verdict == hq_tool_api::office_qa::UNAVAILABLE {
+        out["check_next"] = json!(
+            "The pages could not be drawn, so only formulas and wording were checked. Say so; do not describe how it looks."
+        );
+    } else if !warnings.is_empty() {
+        out["check_next"] = json!(
+            "Fix what `warnings` lists in the note (office_edit), then export again. Do not tell the owner it is ready until then."
+        );
+    }
+    if !warnings.is_empty() {
+        out["warnings"] = Value::Array(warnings);
+    }
 }
 
 /// `office_export`: render a note as xlsx, csv, docx, pptx or pdf into `Exports/`.
@@ -539,10 +567,9 @@ impl HqTool for OfficeExportTool {
          `format` is xlsx or csv (a note with sheets), docx (a document), pptx (a deck), pdf (a deck is one landscape page per slide), or png (a dashboard as one picture; a deck, document or sheet as a picture per slide or page, to look at the layout or share it from a phone). \
          The file is saved under Exports/ in the vault and returned as a `files` entry the chat \
          shows as a card. The result's `fidelity` says in one line what was kept; repeat it to \
-         the owner. If it has `warnings` (a slide with too many bullets, a table too wide, a \
-         formula that errors), fix the note and export once more before sending. \
-         An xlsx, docx, pptx or pdf result also says `checked`: when it is false, run \
-         `office_check` on the note before you tell the owner the file is ready."
+         the owner. An xlsx, docx, pptx or pdf export also checks the note: if it has \
+         `warnings` (a total that does not add up, a formula that errors, a crowded slide), fix \
+         the note and export again before you send it. `checked` true means nothing was found."
     }
 
     fn parameters(&self) -> Value {
@@ -580,7 +607,7 @@ impl HqTool for OfficeExportTool {
         }
         let mut out = export_to_exports(&self.vault, &path, &format).await?;
         if matches!(format.as_str(), "xlsx" | "docx" | "pptx" | "pdf") {
-            add_check_state(&self.vault, &path, &mut out);
+            check_with_export(&self.vault, &path, &mut out).await;
         }
         Ok(out)
     }
@@ -660,32 +687,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_small_models_near_misses_still_make_a_right_file_and_wrong_sums_are_named() {
+        let vault = tempfile::tempdir().unwrap();
+        let (create, export) = author_tools(vault.path());
+        let made = create
+            .execute(json!({
+                "title": "Costs",
+                "columns": ["Item", "Cost (UGX)"],
+                "rows": [{"item": "Sand", "cost (ugx)": "1,200"}, {"item": "Lime", "cost (ugx)": "800"},
+                         {"item": "Total", "cost (ugx)": "2,500"}]
+            }))
+            .await
+            .unwrap();
+        assert!(
+            made["tidied"][0].as_str().unwrap().contains("ugx"),
+            "{made}"
+        );
+        let note = made["note"].as_str().unwrap();
+        let out = export
+            .execute(json!({"path": note, "format": "xlsx"}))
+            .await
+            .unwrap();
+        assert_eq!(out["checked"], false, "{out}");
+        assert!(out["warnings"].to_string().contains("2,000"), "{out}");
+
+        for (kind, content, expect) in [
+            (
+                "doc",
+                "## Price\n\n| Item | Cost |\n|---|---|\n| a | 10 |\n| b | 20 |\n| Total | 40 |",
+                "add to 30",
+            ),
+            (
+                "doc",
+                "## Price\n\n| Item | Cost |\n| a | 10 |",
+                "did not come out as a table",
+            ),
+            ("slides", "Just a line.", "no slides"),
+        ] {
+            let made = create
+                .execute(json!({"kind": kind, "title": expect, "content": content}))
+                .await
+                .unwrap();
+            let format = if kind == "doc" { "docx" } else { "pptx" };
+            let out = export
+                .execute(json!({"path": made["note"], "format": format}))
+                .await
+                .unwrap();
+            assert!(
+                out["warnings"].to_string().contains(expect),
+                "{expect}: {out}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn an_export_says_whether_the_note_was_checked_as_it_stands() {
         let vault = tempfile::tempdir().unwrap();
         let (create, export) = author_tools(vault.path());
         let made = create.execute(stock_args()).await.unwrap();
         let note = made["note"].as_str().unwrap().to_string();
 
-        let first = export
+        let out = export
             .execute(json!({"path": note, "format": "xlsx"}))
             .await
             .unwrap();
-        assert_eq!(first["checked"], false);
+        assert_eq!(out["checked"], true, "{out}");
+        assert!(out.get("check_next").is_none());
         assert!(
-            first["check_next"]
-                .as_str()
-                .unwrap()
-                .contains("office_check")
+            out.get(hq_tool_api::pictures::KEY).is_none(),
+            "no pictures ride along with an export"
         );
-
-        let checked = crate::check::run(vault.path(), &note).await.unwrap();
-        assert_eq!(checked["verdict"], "pass", "{checked}");
-        let again = export
-            .execute(json!({"path": note, "format": "xlsx"}))
-            .await
-            .unwrap();
-        assert_eq!(again["checked"], true);
-        assert!(again.get("check_next").is_none());
+        assert!(
+            hq_tool_api::office_qa::unchecked(vault.path(), [note.as_str()]).is_empty(),
+            "the handover finds the receipt"
+        );
 
         // A picture export is a look, not a deliverable: it carries no verdict.
         let png = export
@@ -1038,7 +1113,7 @@ mod tests {
                 .is_err()
         );
         let bad_type = create
-            .execute(json!({"kind": "sheet", "title": "t", "sheets": [{"columns": [{"name": "a", "type": "money"}], "rows": []}]}))
+            .execute(json!({"kind": "sheet", "title": "t", "sheets": [{"columns": [{"name": "a", "type": "dollars"}], "rows": []}]}))
             .await
             .unwrap_err();
         assert!(bad_type.to_string().contains("column type"), "{bad_type}");
