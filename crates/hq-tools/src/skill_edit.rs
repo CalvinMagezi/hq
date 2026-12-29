@@ -290,6 +290,18 @@ pub fn edited_from(skills_dir: &Path, name: &str, raw: &str, edit: &SkillEdit) -
     })
 }
 
+/// Takes a skill out of the catalog and out of auto-loading without deleting it: `load_skill`
+/// still finds it by name, and reverting the skill brings it back.
+pub fn set_aside(skills_dir: &Path, name: &str, on: &str) -> Result<String> {
+    let raw = read_live(skills_dir, name)?;
+    let (mut fm, body) = split_frontmatter(&raw)?;
+    fm.insert("bundleOnly".into(), Value::Bool(true));
+    fm.insert("retired".into(), Value::String(on.to_string()));
+    let text = format!("{FENCE}\n{}{FENCE}\n{body}", serde_yaml::to_string(&fm)?);
+    write_live(skills_dir, name, &text)?;
+    Ok(text)
+}
+
 fn error_messages(skills_dir: &Path, name: &str) -> Vec<String> {
     validate_skill(skills_dir, name)
         .into_iter()

@@ -1,5 +1,5 @@
 //! What the review learns has to be usable: short rules, few hints, one skill per subject, a
-//! lesson that waits is not lost.
+//! lesson that waits is not lost, and what nobody loads is set aside.
 
 use super::*;
 use crate::skill_review::{Answer, HOLD_SOURCE, answer_hold};
@@ -185,6 +185,58 @@ async fn approving_never_takes_a_newer_change_back_out() {
             .content
             .contains("Freeze the top row.")
     );
+}
+
+#[test]
+fn only_old_unused_skills_the_review_made_are_set_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["unused", "used", "recent"] {
+        write_reviewer_skill(dir.path(), name, "# Steps");
+    }
+    write_user_skill(dir.path(), "handwritten", "");
+    let old = |name: &str| {
+        let mut entry = AuditEntry::new(name, 1, "x", Disposition::Adopted);
+        entry.ts = (chrono::Utc::now() - chrono::Duration::days(90)).to_rfc3339();
+        append_audit(&skills_dir(dir.path()), &entry).unwrap();
+    };
+    for name in ["unused", "used", "handwritten"] {
+        old(name);
+    }
+    append_audit(
+        &skills_dir(dir.path()),
+        &AuditEntry::new("recent", 1, "x", Disposition::Adopted),
+    )
+    .unwrap();
+
+    let db = hq_db::Database::open_memory().unwrap();
+    // No records that old: unused cannot be told from unrecorded.
+    assert!(retire::retire(dir.path(), &db).unwrap().is_empty());
+    db.with_conn(|c| {
+        for (name, days) in [("used", 1), ("gone-long-ago", 80)] {
+            c.execute(
+                "INSERT INTO skill_invocations (id, skill_name, session_id, trigger, loaded_at)
+                 VALUES (?1, ?1, 's', 'load_skill', datetime('now', ?2))",
+                (name, format!("-{days} days")),
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(retire::retire(dir.path(), &db).unwrap(), ["unused"]);
+    let listed: Vec<String> = list_skills(&skills_dir(dir.path()))
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert!(!listed.contains(&"unused".to_string()), "{listed:?}");
+    assert!(listed.contains(&"used".to_string()) && listed.contains(&"handwritten".to_string()));
+    assert!(
+        parse_skill(&skills_dir(dir.path()), "unused").is_some(),
+        "still loadable"
+    );
+
+    hq_tools::skill_audit::revert_skill(&skills_dir(dir.path()), "unused").unwrap();
+    assert!(!live(dir.path(), "unused").bundle_only);
 }
 
 #[test]
