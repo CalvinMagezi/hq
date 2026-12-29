@@ -122,8 +122,11 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// A folder on disk, or one not made yet: a task's own folder exists from its first note. A note
+/// path always has an extension.
 fn is_folder(vault: &Path, entry: &SourceId) -> bool {
-    vault.join(entry.as_str()).is_dir()
+    let path = vault.join(entry.as_str());
+    path.is_dir() || (!path.exists() && path.extension().is_none())
 }
 
 /// The folder part of a vault path, `None` for a note at the top of the vault.
@@ -681,6 +684,24 @@ mod tests {
             trail
                 .iter()
                 .any(|r| r.source_id == path && r.op == OP_CREATE)
+        );
+    }
+
+    /// A task's own folder is not on disk until its helper writes the first note.
+    #[tokio::test]
+    async fn the_first_note_makes_the_tasks_own_folder_and_opens_nothing_beside_it() {
+        let f = fixture(&["Notebooks/Tasks/DEMO-1"]);
+        let out = f
+            .create("Notebooks/Tasks/Other.md", "beside the folder")
+            .await;
+        assert!(refused(&out).contains("Notebooks/Tasks/DEMO-1"));
+        let out = f
+            .create("Notebooks/Tasks/DEMO-1/Findings.md", "found it")
+            .await;
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(
+            f.text("Notebooks/Tasks/DEMO-1/Findings.md")
+                .contains("found it")
         );
     }
 
