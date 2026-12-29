@@ -72,7 +72,7 @@ internal fun TodayWidgetGroup(
             noAnswer -> R.string.widget_no_answer
             else -> null
         }
-        // What went wrong with an answer is said on the card that was tapped, or on the one there is.
+        // What went wrong with an answer is said on the approvals card, or under the questions where there is none.
         if (approvals || (rows.asks.isEmpty() && rows.approvalFailed)) {
             ApprovalsWidget(rows, pendingApprovalId, trouble, onApprovalVerdict, onOpenAsks)
         }
