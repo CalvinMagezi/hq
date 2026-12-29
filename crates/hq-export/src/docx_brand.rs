@@ -5,12 +5,15 @@
 use docx_rs as d;
 
 use crate::brand_look::{BrandLook, Logo};
+use crate::layout::Layout;
 use crate::theme::Theme;
 
 /// The largest logo in a page header, in centimetres.
 pub(crate) const HEADER_LOGO: (f64, f64) = (3.6, 1.3);
 /// The largest logo on a cover page, in centimetres.
 pub(crate) const COVER_LOGO: (f64, f64) = (6.0, 3.0);
+/// The largest logo at the head of a letter, in centimetres.
+pub(crate) const LETTER_LOGO: (f64, f64) = (5.0, 2.0);
 /// From the top of the page to the logo, and from the logo to the text, in centimetres.
 pub(crate) const LOGO_TOP: f64 = 1.0;
 pub(crate) const LOGO_GAP: f64 = 0.8;
@@ -21,6 +24,8 @@ const TWIPS_PER_CM: f64 = 567.0;
 const EMU_PER_CM: f64 = 360_000.0;
 /// A4 without its side margins, in twentieths of a point.
 const TEXT_WIDTH: usize = 9638;
+/// The part of a letterhead the logo has.
+const LETTER_MARK: usize = 4000;
 
 fn picture(logo: &Logo, (width, height): (f64, f64)) -> d::Run {
     let (w, h) = logo.fit_cm(width, height);
@@ -58,9 +63,87 @@ pub(crate) fn header(theme: &Theme) -> Option<d::Header> {
     Some(d::Header::new().add_paragraph(line))
 }
 
+/// The page footer: the brand's name and the page number, or how to reach the company at the foot
+/// of a one-pager.
+pub(crate) fn footer(theme: &Theme, numbered: bool) -> d::Footer {
+    if theme.layout == Layout::OnePager {
+        let line = d::Paragraph::new().align(d::AlignmentType::Center);
+        return d::Footer::new().add_paragraph(line.add_run(small(&theme.foot_line())));
+    }
+    let mut line = d::Paragraph::new().align(d::AlignmentType::Right);
+    if !theme.footer.is_empty() {
+        line = line.add_run(small(&format!("{}   ", theme.footer)));
+    }
+    if numbered {
+        line = line.add_page_num(d::PageNum::new());
+    }
+    d::Footer::new().add_paragraph(line)
+}
+
+/// The head of a letter's first page: the logo (or the name) at the left, how to reach the company
+/// at the right, and a thin line under both. `None` without a brand.
+pub(crate) fn letterhead(theme: &Theme) -> Option<d::Header> {
+    let brand = theme.brand.as_deref()?;
+    let tight = || d::LineSpacing::new().before(0).after(0);
+    let mark = match &brand.logo {
+        Some(logo) => picture(logo, LETTER_LOGO),
+        None => d::Run::new()
+            .add_text(&brand.name)
+            .bold()
+            .size(32)
+            .color(brand.title_color()),
+    };
+    let cell = |width| {
+        d::TableCell::new()
+            .width(width, d::WidthType::Dxa)
+            .vertical_align(d::VAlignType::Bottom)
+            .clear_all_border()
+    };
+    let mut reach = cell(TEXT_WIDTH - LETTER_MARK);
+    if brand.contact.is_empty() {
+        reach = reach.add_paragraph(d::Paragraph::new().line_spacing(tight()));
+    }
+    for line in &brand.contact {
+        reach = reach.add_paragraph(
+            d::Paragraph::new()
+                .align(d::AlignmentType::Right)
+                .line_spacing(tight())
+                .add_run(d::Run::new().add_text(line).size(17).color("555555")),
+        );
+    }
+    let mark =
+        cell(LETTER_MARK).add_paragraph(d::Paragraph::new().line_spacing(tight()).add_run(mark));
+    let table = d::Table::new(vec![d::TableRow::new(vec![mark, reach])])
+        .set_grid(vec![LETTER_MARK, TEXT_WIDTH - LETTER_MARK])
+        .layout(d::TableLayoutType::Fixed)
+        .width(TEXT_WIDTH, d::WidthType::Dxa)
+        .margins(d::TableCellMargins::new().margin(0, 0, 0, 0))
+        .clear_all_border();
+    let line = d::Paragraph::new()
+        .line_spacing(
+            d::LineSpacing::new()
+                .line_rule(d::LineSpacingType::Exact)
+                .line(120)
+                .before(0)
+                .after(280),
+        )
+        .set_borders(
+            d::ParagraphBorders::with_empty().set(
+                d::ParagraphBorder::new(d::ParagraphBorderPosition::Bottom)
+                    .size(6)
+                    .color(brand.title_rule.as_deref().unwrap_or(&brand.main)),
+            ),
+        );
+    Some(d::Header::new().add_table(table).add_paragraph(line))
+}
+
 /// The margins of an A4 page, with room at the top for the logo.
 pub(crate) fn margins(theme: &Theme) -> d::PageMargin {
-    let margin = d::PageMargin::new().bottom(1361).left(1134).right(1134);
+    let bottom = match theme.layout {
+        Layout::OnePager => 964,
+        _ => 1361,
+    };
+    let margin = d::PageMargin::new().bottom(bottom).left(1134).right(1134);
     match theme.brand.as_ref().and_then(|b| b.logo.as_ref()) {
         None => margin.top(1247),
         Some(logo) => {
@@ -161,6 +244,15 @@ pub(crate) fn cover(
             d::Paragraph::new()
                 .line_spacing(d::LineSpacing::new().before(0).after(120))
                 .add_run(d::Run::new().add_text(line).size(28).color("555555")),
+            brand,
+        ));
+    }
+    for (at, line) in brand.iter().flat_map(|b| &b.contact).enumerate() {
+        let before = if at == 0 { 900 } else { 0 };
+        out.push(placed(
+            d::Paragraph::new()
+                .line_spacing(d::LineSpacing::new().before(before).after(40))
+                .add_run(d::Run::new().add_text(line).size(19).color("777777")),
             brand,
         ));
     }

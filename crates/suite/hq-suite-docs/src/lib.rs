@@ -32,6 +32,8 @@ pub struct DocxOptions {
     pub accent: Option<String>,
     /// A cover page: the lines under the title, separated by `|` (empty for the title alone).
     pub cover: Option<String>,
+    /// A letter, a one-pager or an ordinary document (`suite_layout`).
+    pub layout: hq_export::Layout,
     /// The brand the note is for (`suite_brand`), which the caller loads from the vault.
     pub brand: Option<Arc<BrandLook>>,
 }
@@ -45,6 +47,10 @@ impl DocxOptions {
             header: meta.header.unwrap_or_default(),
             accent: meta.accent,
             cover: meta.cover,
+            layout: meta
+                .layout
+                .map(|l| hq_export::Layout::parse(l.as_str()))
+                .unwrap_or_default(),
             brand: None,
         }
     }
@@ -86,6 +92,7 @@ pub fn render_docx_with(
                 toc: options.toc,
                 header: options.header.clone(),
                 cover: options.cover.clone(),
+                layout: options.layout,
                 accent: options
                     .accent
                     .as_ref()

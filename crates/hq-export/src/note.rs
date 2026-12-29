@@ -68,6 +68,8 @@ pub struct PageLook {
     pub toc: bool,
     /// Plain text at the top of every page (`suite_header`). Empty for none.
     pub header: String,
+    /// A letter, a one-pager or an ordinary document (`suite_layout`).
+    pub layout: crate::Layout,
 }
 
 impl PageLook {
@@ -77,6 +79,7 @@ impl PageLook {
             cover: self.cover.clone(),
             toc: self.toc,
             header: self.header.clone(),
+            layout: self.layout,
             accent: self
                 .accent
                 .as_deref()

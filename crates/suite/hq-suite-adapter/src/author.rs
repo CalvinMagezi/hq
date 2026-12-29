@@ -20,9 +20,9 @@ use crate::shrink::vault_relative;
 
 /// Cells one `office_create` call may write, so a runaway model cannot fill the vault.
 const MAX_CREATE_CELLS: usize = 20_000;
-/// The folder a note goes in when the caller names none.
 /// What `brand` says to make a note's files plain again.
 pub const NO_BRAND: &str = "none";
+/// The folder a note goes in when the caller names none.
 const DEFAULT_FOLDER: &str = "Notebooks/Office";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -211,6 +211,8 @@ pub struct NoteStyle {
     /// A cover page for the Word and PDF files: the lines under the title, separated by `|`. An
     /// empty string is a cover with the title alone.
     pub cover: Option<String>,
+    /// A letter or a one-pager. `None` is an ordinary document.
+    pub layout: Option<hq_suite_md::meta::PageLayout>,
 }
 
 /// Refuses a style that could not be used (a bad colour, a brand with no kit that can be read)
@@ -230,10 +232,10 @@ pub fn check_style(vault: &Path, style: &NoteStyle) -> Result<Option<String>> {
 }
 
 /// Writes `style` into the note's frontmatter (`suite_accent`, `suite_brand`, `suite_toc`,
-/// `suite_header`, `suite_cover`), after [`check_style`].
+/// `suite_header`, `suite_cover`, `suite_layout`), after [`check_style`].
 pub fn style_note(vault: &Path, note_rel: &str, style: &NoteStyle) -> Result<()> {
     use hq_suite_md::frontmatter::{Scalar, set};
-    use hq_suite_md::meta::KEY_BRAND;
+    use hq_suite_md::meta::{KEY_BRAND, KEY_LAYOUT};
     let accent = check_style(vault, style)?;
     let paths = SuitePaths::new(vault);
     let target = paths.resolve(note_rel)?;
@@ -282,6 +284,10 @@ pub fn style_note(vault: &Path, note_rel: &str, style: &NoteStyle) -> Result<()>
             Scalar::Str(cover.trim().to_string())
         };
         front = set(&front, "suite_cover", &value, eol).map_err(fail)?;
+    }
+    if let Some(layout) = style.layout {
+        let value = Scalar::Str(layout.as_str().to_string());
+        front = set(&front, KEY_LAYOUT, &value, eol).map_err(fail)?;
     }
     let body = text.strip_prefix(doc.frontmatter()).unwrap_or(&text);
     fsx::atomic_write(&target, format!("{front}{body}").as_bytes())?;
@@ -683,11 +689,13 @@ mod style_tests {
             toc: true,
             header: Some("Draft".into()),
             cover: Some("Prepared for X | 2026".into()),
+            layout: Some(hq_suite_md::meta::PageLayout::Letter),
         };
         style_note(v.path(), &rel, &style).unwrap();
         let text = std::fs::read_to_string(v.path().join(&rel)).unwrap();
         assert!(text.contains("suite_accent: \"#0B6E4F\""), "{text}");
         assert!(text.contains("suite_toc: true") && text.contains("suite_header: \"Draft\""));
+        assert!(text.contains("suite_layout: letter"), "{text}");
         assert!(
             text.contains("suite_cover: \"Prepared for X | 2026\""),
             "{text}"

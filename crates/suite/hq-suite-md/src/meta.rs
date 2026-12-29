@@ -15,6 +15,8 @@ pub const KEY_SAVED_BYTES: &str = "suite_saved_bytes";
 pub const KEY_TOC: &str = "suite_toc";
 pub const KEY_HEADER: &str = "suite_header";
 pub const KEY_COVER: &str = "suite_cover";
+/// How the pages are laid out when they are not an ordinary document's.
+pub const KEY_LAYOUT: &str = "suite_layout";
 pub const KEY_ACCENT: &str = "suite_accent";
 /// The brand whose kit (logo, colours, font) every file of the note carries. The suite's adapter
 /// loads the kit; nothing here knows what it holds.
@@ -74,6 +76,15 @@ vocabulary! {
 }
 
 vocabulary! {
+    /// A document that is not laid out as one: a letter (the sender at its head, no big title) or
+    /// a one-pager (set to fit a page).
+    PageLayout {
+        Letter => "letter",
+        OnePager => "one-pager",
+    }
+}
+
+vocabulary! {
     /// How faithfully the note stands in for the file it came from (see `docs/suite/HQMD.md`).
     Fidelity {
         Native => "native",
@@ -118,6 +129,9 @@ pub struct SuiteMeta {
     /// A cover page for the Word and PDF files (`suite_cover: "Prepared for X | December 2026"`):
     /// the text under the title, lines separated by `|`. `true` is a cover with the title alone.
     pub cover: Option<String>,
+    /// `letter` or `one-pager` (`suite_layout`) for the Word and PDF files. Unset is an ordinary
+    /// document.
+    pub layout: Option<PageLayout>,
     /// The brand colour of every file made from the note (`suite_accent: "#0B6E4F"`), as six
     /// uppercase hex digits with no `#`. Unset means the house blue.
     pub accent: Option<String>,
@@ -198,6 +212,12 @@ impl SuiteMeta {
                 "true" => meta.toc = Some(true),
                 "false" => meta.toc = Some(false),
                 _ => bad(KEY_TOC, format!("`{v}` is not true or false")),
+            }
+        }
+        if let Some(v) = frontmatter::get(raw, KEY_LAYOUT) {
+            match PageLayout::parse(&v) {
+                Some(l) => meta.layout = Some(l),
+                None => bad(KEY_LAYOUT, format!("`{v}` is not letter or one-pager")),
             }
         }
         meta.header = frontmatter::get(raw, KEY_HEADER).filter(|s| !s.trim().is_empty());
@@ -344,5 +364,9 @@ mod tests {
         assert_eq!(m.header.as_deref(), Some("Draft v2"));
         let (m, p) = SuiteMeta::read("---\nsuite_toc: maybe\n---\n");
         assert_eq!((m.toc, p.len()), (None, 1));
+        let (m, p) = SuiteMeta::read("---\nsuite_layout: letter\n---\n");
+        assert_eq!((m.layout, p.len()), (Some(PageLayout::Letter), 0));
+        let (m, p) = SuiteMeta::read("---\nsuite_layout: poster\n---\n");
+        assert_eq!((m.layout, p.len()), (None, 1));
     }
 }
