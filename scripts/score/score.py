@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 NUDGE_TEXT = "Go ahead and finish it."
 # The tools that would give each ability, for the no-model check.
 REACH_TOOLS = {
-    "helpers": ["harness_session_spawn", "spawn_subagents"],
+    "helpers": ["harness_session_spawn", "spawn_subagents", "split_work"],
     "computers": ["host_run", "host_overview", "host_list"],
     "devices": ["computer_screen", "phone_adb", "browser"],
     "canvas": ["canvas"],

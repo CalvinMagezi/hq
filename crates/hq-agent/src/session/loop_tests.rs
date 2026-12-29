@@ -2624,6 +2624,44 @@ async fn a_big_ask_the_owner_typed_gets_the_plan_note_and_nothing_else_does() {
     assert!(!written_by_hq.contains(MARK));
 }
 
+#[tokio::test]
+async fn the_plan_note_hands_over_the_split_tool_it_names() {
+    async fn first_request(ask: &str, stable: bool) -> hq_llm::provider::ChatRequest {
+        let provider = Arc::new(MockProvider::new(
+            vec![BufferedReply::Complete("ok".to_string())],
+            vec![],
+        ));
+        let split = NamedTool {
+            name: "split_work",
+            hint: "Split work into parallel jobs",
+        };
+        let mut agent = session(provider.clone(), vec![Box::new(split)]);
+        agent.tools.lock().await.keep_eager_only(Vec::new());
+        agent.set_plan_notes(true);
+        agent.set_stable_tools(stable);
+        agent.prompt(ask).await.unwrap();
+        let mut requests = provider.requests.lock().unwrap();
+        requests.remove(0)
+    }
+    const BIG: &str = "I need three things ready for the market stall tomorrow";
+    let declared =
+        |r: &hq_llm::provider::ChatRequest| r.tools.iter().any(|t| t.name == "split_work");
+
+    assert!(declared(&first_request(BIG, false).await));
+    assert!(!declared(
+        &first_request("Turn the volume down please", false).await
+    ));
+
+    // With a tool list that must not change, the schema rides in the note instead.
+    let kept = first_request(BIG, true).await;
+    assert!(!declared(&kept));
+    assert!(
+        notes_in(&[kept])
+            .join("\n")
+            .contains("runs through `call_tool`")
+    );
+}
+
 /// A recall that answers from a script and remembers what it was asked.
 struct ScriptedRecall {
     answer: Option<&'static str>,
