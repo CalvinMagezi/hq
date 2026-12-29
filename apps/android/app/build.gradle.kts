@@ -10,9 +10,6 @@ plugins {
 // `adb shell run-as`, which a release build does not allow, so a release would carry 16 MB that never runs.
 val hqBin = providers.gradleProperty("hq.bin")
 val caddyBin = providers.gradleProperty("hq.caddy")
-// -Phq.scribe= adds hq-scribe (apps/scribe, GPL-3.0-or-later), which writes out shared recordings. Without it the
-// app hands a shared recording to HQ as a file.
-val scribeBin = providers.gradleProperty("hq.scribe")
 val webDir = providers.gradleProperty("hq.web")
 val keystore = providers.gradleProperty("hq.keystore")
 val generated = layout.buildDirectory.dir("generated/hq")
@@ -33,10 +30,9 @@ fun requireAbsolutePath(name: String, path: String) {
 // A phone build needs hq and the web app together. A missing or misspelled path would otherwise be
 // skipped and the APK would install over the working app without hq, so fail here instead.
 val hqInputs = mapOf("hq.bin" to hqBin, "hq.web" to webDir)
-if (hqInputs.values.any { it.isPresent } || keystore.isPresent || caddyBin.isPresent || scribeBin.isPresent) {
+if (hqInputs.values.any { it.isPresent } || keystore.isPresent || caddyBin.isPresent) {
     hqInputs.forEach { (name, value) -> value.orNull?.let { requireAbsolutePath(name, it) } }
     caddyBin.orNull?.let { requireAbsolutePath("hq.caddy", it) }
-    scribeBin.orNull?.let { requireAbsolutePath("hq.scribe", it) }
     keystore.orNull?.let { requireAbsolutePath("hq.keystore", it) }
 }
 
@@ -63,7 +59,6 @@ val prepareHq = tasks.register<Sync>("prepareHq") {
     into(generated)
     hqBin.orNull?.let { path -> from(path) { into("jniLibs/arm64-v8a"); rename { "libhq.so" } } }
     caddyBin.orNull?.let { path -> from(path) { into("jniLibs/arm64-v8a"); rename { "libcaddy.so" } } }
-    scribeBin.orNull?.let { path -> from(path) { into("jniLibs/arm64-v8a"); rename { "libhqscribe.so" } } }
     webDir.orNull?.let { path -> from(path) { into("assets/web") } }
 }
 tasks.named("preBuild") { dependsOn(prepareHq) }
@@ -168,7 +163,7 @@ android {
             // hq and Caddy are executables run from nativeLibraryDir, so they must be unpacked on install
             // and left alone by the strip step.
             useLegacyPackaging = true
-            keepDebugSymbols += listOf("**/libhq.so", "**/libcaddy.so", "**/libhqscribe.so")
+            keepDebugSymbols += listOf("**/libhq.so", "**/libcaddy.so")
             // sherpa-onnx's JNI library needs only libonnxruntime; its C and C++ API libraries are for other callers.
             excludes += listOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
         }

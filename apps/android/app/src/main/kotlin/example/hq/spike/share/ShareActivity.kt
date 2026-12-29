@@ -72,9 +72,10 @@ import example.hq.spike.download.Item
 import example.hq.spike.download.Op
 import example.hq.spike.download.perform
 import example.hq.spike.scribe.AudioDecoder
-import example.hq.spike.scribe.Scribe
-import example.hq.spike.scribe.ScribeParts
 import example.hq.spike.scribe.TooLongAudio
+import example.hq.spike.scribe.Transcribe
+import example.hq.spike.voice.VoiceEngines
+import example.hq.spike.voice.VoiceModels
 import example.hq.spike.ui.download.DownloadDialogs
 import example.hq.spike.ui.download.DownloadRow
 import example.hq.spike.ui.shell.rememberWords
@@ -97,6 +98,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -114,11 +116,11 @@ class ShareActivity : ComponentActivity() {
     private val files = mutableStateOf<List<SharedFile>>(emptyList())
     private val sending = mutableStateOf(false)
     private val slots = Semaphore(UPLOADS_AT_ONCE)
-    /** One recording at a time: the transcriber takes about 100 MB, and two would only slow each other down. */
+    /** One recording at a time: two would only slow each other down. */
     private val ears = Semaphore(1)
     private val listening = mutableMapOf<String, Job>()
-    private val scribe by lazy { ScribeParts(applicationContext) }
-    /** The model files still to fetch, while a recording waits for them. */
+    private val speech by lazy { VoiceModels(applicationContext) }
+    /** The speech model, while a recording waits for it to be fetched. */
     private val missing = mutableStateOf<List<Item>>(emptyList())
     /** The app that sent this: its name, else its package, else empty. Told to HQ so what came with the message reads as that app's content. */
     private var fromApp = ""
@@ -140,9 +142,9 @@ class ShareActivity : ComponentActivity() {
         setContent {
             HqTheme {
                 val downloads by Downloads.states.collectAsState()
-                // A model file has arrived: put it in place, fetch the next, and write out what waited.
-                val arrived = downloads.filterKeys { it in ScribeParts.IDS }.filterValues { it is DlState.Done }.keys
-                LaunchedEffect(arrived) { if (arrived.isNotEmpty()) look(goOn = true) }
+                // The speech model has arrived: put it in place and write out what waited.
+                val arrived = downloads[VoiceModels.ITEM_ID] is DlState.Done
+                LaunchedEffect(arrived) { if (arrived) look() }
                 val next = missing.value.firstOrNull()?.takeIf { files.value.any { f -> f.status == SharedStatus.NeedsModel } }
                 ShareSheet(
                     selected?.takeIf { it.isNotBlank() }, prefill, files.value, sending.value,
@@ -184,7 +186,7 @@ class ShareActivity : ComponentActivity() {
         lifecycleScope.launch {
             val about = contentResolver.describeFile(uri)
             // A recording is written out here and only its words are sent. It is not uploaded.
-            if (ShareRules.isAudio(about.mime, about.name) && scribe.built()) {
+            if (ShareRules.isAudio(about.mime, about.name)) {
                 change(id) { it.copy(name = about.name, size = about.size, mime = about.mime, audio = true, status = if (about.size == 0L) SharedStatus.Empty else SharedStatus.NeedsModel) }
                 if (about.size != 0L) look()
                 return@launch
@@ -195,12 +197,10 @@ class ShareActivity : ComponentActivity() {
         }
     }
 
-    /** Puts arrived model files in place and starts on the recordings that waited for them. With [goOn] the next download starts: the owner asked for it. */
-    private suspend fun look(goOn: Boolean = false) {
-        missing.value = withContext(Dispatchers.IO) { scribe.finish(); scribe.missing() }
-        val next = missing.value.firstOrNull()
-        if (next == null) files.value.filter { it.status == SharedStatus.NeedsModel }.forEach { listen(it.id) }
-        else if (goOn) download(next, Op.Download)
+    /** Starts on the recordings that waited, once the speech model is on the phone. */
+    private suspend fun look() {
+        missing.value = withContext(Dispatchers.IO) { if (speech.finish()) emptyList() else listOf(speech.item()) }
+        if (missing.value.isEmpty()) files.value.filter { it.status == SharedStatus.NeedsModel }.forEach { listen(it.id) }
     }
 
     private fun download(item: Item, op: Op) = Downloads.engine(this, item).perform(op)
@@ -212,15 +212,19 @@ class ShareActivity : ComponentActivity() {
             val status = try {
                 ears.withPermit {
                     keepScreenOn(true)
-                    val words = Scribe.of(scribe).write { sink ->
-                        var shown = 0
-                        AudioDecoder.decode(applicationContext, uri, { at ->
-                            val percent = (at * 100).toInt()
-                            if (percent > shown) {
-                                shown = percent
-                                runOnUiThread { change(id) { it.copy(done = at) } }
+                    val words = withContext(Dispatchers.Default) {
+                        VoiceEngines.ears(applicationContext).borrow { recognizer ->
+                            Transcribe.write(recognizer, stopped = { ensureActive() }) { sink ->
+                                var shown = 0
+                                AudioDecoder.decode(applicationContext, uri, { at ->
+                                    val percent = (at * 100).toInt()
+                                    if (percent > shown) {
+                                        shown = percent
+                                        runOnUiThread { change(id) { it.copy(done = at) } }
+                                    }
+                                }, sink)
                             }
-                        }, sink)
+                        }
                     }
                     place(id, words)
                 }
@@ -233,6 +237,8 @@ class ShareActivity : ComponentActivity() {
             } finally {
                 listening.remove(id)
                 if (listening.isEmpty()) keepScreenOn(false)
+                // The model goes again after a while, as after dictation.
+                VoiceEngines.speechReady(applicationContext).left()
             }
             change(id) { it.copy(status = status) }
         }

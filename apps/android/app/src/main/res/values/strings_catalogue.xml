@@ -5793,15 +5793,13 @@
     <string name="share_default_files">Have a look at this.</string>
     <string name="share_default_voice">Here is what a voice note says.</string>
     <string name="share_voice_label">Words from %1$s, written out on this phone:</string>
-    <string name="share_voice_needs_model">Needs the voice note model below</string>
+    <string name="share_voice_needs_model">Needs the speech model below</string>
     <string name="share_voice_listening">Writing it out on this phone, %1$s%%</string>
     <string name="share_voice_ready">Written out on this phone</string>
     <string name="share_voice_failed">HQ couldn\'t read this recording</string>
     <string name="share_voice_no_words">No words were heard in this recording</string>
     <string name="share_voice_too_long">Over 30 minutes, too long to write out here</string>
-    <string name="share_voice_model">Voice note model</string>
-    <string name="share_voice_detector">Voice note speech detector</string>
-    <string name="share_voice_model_note">Get this once and HQ writes out voice notes on this phone. The recording stays on the phone. English only for now.</string>
+    <string name="share_voice_model_note">Get the speech model once and HQ writes out voice notes on this phone. The recording stays on the phone. English only for now.</string>
     <string name="share_default_selection">Tell me about this.</string>
     <string name="share_selection_label">Selected text:</string>
     <string name="share_selection_cut">(The selection was cut here.)</string>
