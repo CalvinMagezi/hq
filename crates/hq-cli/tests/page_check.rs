@@ -120,7 +120,7 @@ async fn the_coder_tries_a_page_from_its_checkout_with_no_server() {
     for part in [
         "missingThing",
         "/gone.js",
-        "not in the checkout",
+        "not among the page's files",
         "cdn.example.com",
         "made up while running",
     ] {
@@ -159,4 +159,43 @@ fn a_sealed_lane_takes_no_login_and_is_only_hqs_own() {
             "{refused}"
         );
     }
+}
+
+/// What HQ's chat does with a page it has just written: `e2e`'s `page`, on the real engine.
+#[tokio::test(flavor = "multi_thread")]
+async fn hq_tries_a_page_file_it_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    write(
+        &work,
+        "order.html",
+        r#"<!doctype html><html lang="en"><head><title>Order</title></head><body><h1>Order</h1>
+<label>Eggs <input id="eggs" type="number" value="0"></label>
+<label>Milk <input id="milk" type="number" value="0"></label>
+<button id="add">Total</button><p id="total">Total: 0</p>
+<script src="total.js"></script></body></html>"#,
+    );
+    write(
+        &work,
+        "total.js",
+        r#"document.getElementById("add").addEventListener("click", () => {
+  const n = id => Number(document.getElementById(id).value);
+  document.getElementById("total").textContent = "Total: " + (n("eggs") * 400 + n("milk") * 1500);
+});"#,
+    );
+    let (lanes, calls) = lanes(dir.path());
+    let args = json!({ "path": work.join("order.html"), "steps": [
+        { "fill": { "name": "Eggs" }, "text": "2" },
+        { "fill": { "name": "Milk" }, "text": "1" },
+        { "click": { "role": "button", "name": "Total" } },
+        { "expect_text": "Total: 2300" },
+        { "expect_no_problems": true }
+    ]});
+    let reply = tokio::task::spawn_blocking(move || hq_tools::e2e::try_page(&args, &calls))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply["steps_passed"], 5, "{reply:#}");
+    assert_eq!(reply["files"], 2, "{reply:#}");
+    assert_eq!(lanes.list(&json!({}))["lanes"], json!([]));
 }

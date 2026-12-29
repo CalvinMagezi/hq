@@ -546,6 +546,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::desktop_mod::TOOL => "change your desktop window",
         crate::job_card::TOOL => "run one long job without asking at every step",
         crate::charter::TOOL => "work on one thing without asking at every step",
+        crate::e2e::TOOL if crate::e2e::tries_a_page_file(args) => "try a page in a test browser",
         crate::e2e::TOOL => "test a web app in a browser",
         crate::phone_adb::TOOL => "change your phone through USB debugging",
         crate::phone_hotspot::TOOL => "switch your phone's hotspot",
