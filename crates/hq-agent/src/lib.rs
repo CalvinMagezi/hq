@@ -24,6 +24,7 @@ pub use outcome_sink::dropped_outcomes;
 pub mod scripted_turn;
 pub mod session;
 pub mod session_presets;
+pub(crate) mod show_note;
 pub mod shutdown;
 pub mod skill_review;
 pub(crate) mod subagent;

@@ -27,6 +27,8 @@ use anyhow::Result;
 use hq_core::types::{SessionResult, ToolCall};
 use serde_json::Value;
 
+use crate::show_note::{CANVAS, DRAW_NOW, ShowAsk};
+
 /// How long to wait before each new try of a model call that failed mid-run.
 pub(super) const WAITS: [Duration; 3] = [
     Duration::from_secs(5),
@@ -132,6 +134,11 @@ pub(super) struct Attempt {
     /// The answer the run would have ended on, until the run does something more.
     answer: Option<String>,
     asked_again: bool,
+    /// What the run's message asked to be shown, whether a picture was made, and whether the
+    /// picture has been asked for.
+    show: Option<ShowAsk>,
+    drew: bool,
+    asked_picture: bool,
     called: bool,
     owner_asked: bool,
     carries_on: bool,
@@ -141,11 +148,23 @@ pub(super) struct Attempt {
 }
 
 impl Attempt {
+    pub(super) fn showing(show: Option<ShowAsk>) -> Self {
+        Self {
+            show,
+            ..Self::default()
+        }
+    }
+
     /// Notes a step's calls.
     pub(super) fn ran(&mut self, calls: &[ToolCall]) {
         self.called = true;
-        self.answer = None;
+        // Once the picture is asked for, the answer before it is already kept (see
+        // `ask_for_picture`), so nothing that follows stands in for it.
+        if !self.asked_picture {
+            self.answer = None;
+        }
         for call in calls {
+            self.drew |= draws(call);
             self.owner_asked |= ASKS_THE_OWNER.contains(&call.name.as_str());
             self.carries_on |= carries_on(call);
             if let Some(host) = call.arguments.get("host").and_then(Value::as_str) {
@@ -188,6 +207,27 @@ impl Attempt {
         Some(note)
     }
 
+    /// What to tell the model when the owner asked to be shown and `reply` would end the run with
+    /// no picture. The caller keeps `reply`, so a failure from here on only costs the picture.
+    pub(super) fn ask_for_picture(&mut self, reply: &str) -> Option<String> {
+        if self.show != Some(ShowAsk::Asked)
+            || self.drew
+            || self.asked_picture
+            || self.owner_asked
+            || self.holds.any()
+            || reply.trim().is_empty()
+            || reply.trim_end().ends_with('?')
+            || gives_up(reply)
+            // The web and phone apps draw this block themselves.
+            || reply.contains("```chart")
+        {
+            return None;
+        }
+        self.asked_picture = true;
+        self.answer = Some(String::new());
+        Some(DRAW_NOW.to_string())
+    }
+
     /// The first answer stands when asking again got nothing: the call failed or came back empty
     /// before anything more was done.
     pub(super) fn or_first_answer(self, result: Result<SessionResult>) -> Result<SessionResult> {
@@ -216,6 +256,17 @@ fn carries_on(call: &ToolCall) -> bool {
     call.name == "run_steps" && {
         let steps = call.arguments.to_string();
         CARRIES_ON.iter().any(|tool| steps.contains(tool))
+    }
+}
+
+/// A call that makes a picture, or has tried to. `canvas` `help` and `read` do not.
+fn draws(call: &ToolCall) -> bool {
+    let canvas_draw = |args: &Value| matches!(args["action"].as_str(), Some("draw" | "edit"));
+    match call.name.as_str() {
+        CANVAS => canvas_draw(&call.arguments),
+        "imagegen" => true,
+        "run_steps" => call.arguments.to_string().contains(CANVAS),
+        _ => false,
     }
 }
 

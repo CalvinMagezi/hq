@@ -356,6 +356,38 @@ impl AgentSession {
     /// Searches the deferred tool catalog by keyword and returns full definitions
     /// for matching tools, enabling the agent to discover tools not in the initial
     /// prompt (saving ~4500 tokens/turn).
+    /// The picture note for this message (see `crate::show_note`), handing the canvas over with
+    /// it so no search stands between the model and drawing. Also remembers what was asked, for the
+    /// check before the run ends.
+    pub(super) async fn show_note_for(&mut self, message: &str) -> Option<String> {
+        use crate::show_note::{CANVAS, note, show_ask};
+        self.show_ask = None;
+        if !self.show_notes || self.taint.as_ref().is_some_and(|t| !t.owner_started()) {
+            return None;
+        }
+        let ask = show_ask(message)?;
+        let mut tools = self.tools.lock().await;
+        if !tools.names().any(|n| n == CANVAS) {
+            return None;
+        }
+        let mut text = note(ask).to_string();
+        if let Some(usage) =
+            tools.behavioral_note_for(CANVAS, crate::tools::MAX_BEHAVIORAL_NOTE_CHARS)
+        {
+            text.push_str(&format!("\n{usage}"));
+        }
+        if !self.stable_tools {
+            tools.activate(CANVAS);
+        } else if let Some(def) = tools.definition_for(CANVAS) {
+            text.push_str(&format!(
+                "\n`{CANVAS}` runs through `call_tool`. Its arguments: {}",
+                def.parameters
+            ));
+        }
+        self.show_ask = Some(ask);
+        Some(text)
+    }
+
     pub(super) async fn handle_tool_search(
         &self,
         args: &serde_json::Value,
