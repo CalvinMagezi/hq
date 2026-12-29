@@ -32,8 +32,8 @@ pub(super) fn task_notes_for(
         .unwrap_or_default();
     linked.extend_from_slice(extra);
     let notes = super::task_notes::referenced(&cfg.vault_path, &linked, goal);
-    let folders = super::task_notes::named_folders(&cfg.vault_path, goal);
-    super::task_notes::mark_scope(db, task, &notes, &folders);
+    let mut folders = super::task_notes::named_folders(&cfg.vault_path, goal);
+    folders.extend(super::task_notes::mark_scope(db, task, &notes, &folders));
     format!(
         "{}{}",
         super::task_notes::section(&notes),
