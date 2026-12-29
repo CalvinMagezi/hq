@@ -248,20 +248,13 @@ async fn a_web_chat_prompt_carries_the_clarity_rule_and_names_ask_owner() {
     for needle in [
         "ask once with `ask_owner`",
         "up to three questions on one card",
+        "Check before you call it done",
         "do the work end to end",
         "Never ask what the vault, the task, git or a tool can tell you",
     ] {
         assert!(front.contains(needle), "missing {needle:?}");
     }
-    assert!(
-        front.contains(
-            prompt::ASK_OWNER_GUIDANCE
-                .trim_start()
-                .split('.')
-                .next()
-                .unwrap()
-        )
-    );
+    assert!(front.contains(prompt::WORK_GUIDANCE.trim_start()));
     // Handed work is started the same way every turn: one gathering step, then helpers.
     assert!(front.contains(prompt::PICKUP_GUIDANCE.trim_start()));
     // It is told to draw unasked, and where the tool is: it is deferred on a phone.
