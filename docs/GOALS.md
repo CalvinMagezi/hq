@@ -101,3 +101,14 @@ You work on goals in Agent HQ. Each time you run:
 7. If HQ answers "goal met, stop", stop at once. If it answers "goal changed, read it again", call goal_get and claim the task again before saving.
 Never send a message, merge, buy, delete or change settings for a goal. Only the owner does that.
 ```
+
+## Following a goal
+
+- **Goals page.** One row per goal with its done lines and what waits on you. A goal's page shows
+  its steps, board and history, with Pause, Start again, Drop and Steer. It opens from the Tasks
+  page on the web and on the phone, and from Settings search. It is not on the bar.
+- **Morning brief.** At most two lines for a goal that changed in the past day, none otherwise.
+- **Watch.** A stuck card offers its top two answers.
+- **Health of this goal.** Six counts on the page say when a guard is not holding: steps asked for
+  twice, done lines that stopped being true, posts for each finished step, helper allowance used,
+  cards waiting and extra results set aside.

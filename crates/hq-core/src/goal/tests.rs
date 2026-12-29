@@ -93,3 +93,13 @@ fn two_goals_about_the_same_thing_clash() {
     b.area = "land".into();
     assert!(!a.clashes_with(&b));
 }
+
+#[test]
+fn a_stuck_card_can_be_answered_from_the_watch() {
+    for busy in [true, false] {
+        let spec = card::stuck_card("Twenty guests", &["TK-1 (no access)".into()], "x", busy);
+        let quick = spec.quick().expect("two options on the watch");
+        let first = quick["options"][0]["id"].as_str().unwrap();
+        assert_eq!(first, if busy { "skip_all" } else { "retry" });
+    }
+}

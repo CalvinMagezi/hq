@@ -214,6 +214,7 @@ pub(super) async fn lines(env: &Env<'_>, goal: &Goal) -> Result<()> {
             .filter(|t| t.line == n && !t.dropped && t.verified_at.is_some())
             .collect();
         let newer = verified.iter().any(|t| t.verified_at > s.checked_at);
+        let was_done = s.passed;
         match &done.check {
             Check::Count => {
                 s.value = verified.iter().filter(|t| t.item).count() as i64;
@@ -239,6 +240,13 @@ pub(super) async fn lines(env: &Env<'_>, goal: &Goal) -> Result<()> {
         }
         if !env.unchanged(goal)? {
             return Ok(());
+        }
+        if was_done && !s.passed {
+            env.record(
+                goal,
+                "line_false",
+                &format!("Done line {n} was done and no longer is: {}", s.detail),
+            )?;
         }
         env.db.with_conn(|c| goals::put_line(c, &goal.id, &s))?;
     }

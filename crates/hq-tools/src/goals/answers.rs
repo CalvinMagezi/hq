@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 use super::checks::{self, Probe};
 use super::{charter_scope, file, note, parse_key};
 
+/// How many of the owner's steering lines a goal keeps.
+const MAX_STEERING: usize = 10;
+
 pub const DAY: i64 = 86_400;
 /// How long one charter of a goal lasts before HQ renews it (the longest a charter may).
 const CHARTER_SECS: i64 = 72 * 3600;
@@ -105,6 +108,38 @@ pub fn stop(cx: &Cx<'_>, goal: &Goal, to: State, why: &str, now: i64) -> Result<
         }
     }
     Ok(moved)
+}
+
+/// Adds the owner's steering, in the owner's words. Claims made before it must be read again.
+pub fn steer(cx: &Cx<'_>, goal: &Goal, text: &str, now: i64) -> Result<()> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() || text.chars().count() > 300 {
+        bail!("give `text`: the owner's steering in under 300 characters");
+    }
+    if !goal.state.takes_work() {
+        bail!(
+            "{} is {}, so there is nothing to steer",
+            goal.id,
+            goal.state.as_str()
+        );
+    }
+    let mut spec = goal.spec.clone();
+    spec.steering.push(text.clone());
+    if spec.steering.len() > MAX_STEERING {
+        spec.steering.remove(0);
+    }
+    cx.db.with_conn(|c| {
+        goals::set_spec(c, &goal.id, &spec, goal.state, now)?;
+        goals::set_plan_due(c, &goal.id, true)?;
+        if goal.first_three == "asked" {
+            goals::set_first_three(c, &goal.id, "answered")?;
+        }
+        goals::log(c, &goal.id, "steer", &text, now)
+    })?;
+    if goal.note_path.is_some() {
+        note::append(cx.vault, goal, &format!("Steer: {text}"), now)?;
+    }
+    Ok(())
 }
 
 /// Pauses every running goal at once, for Stop everything.
@@ -240,7 +275,7 @@ fn apply_pending(cx: &Cx<'_>, goal: &Goal, now: i64) -> Result<String> {
 }
 
 /// Sets a paused or met goal running again for two more weeks.
-fn resume(cx: &Cx<'_>, goal: &Goal, now: i64) -> Result<String> {
+pub fn resume(cx: &Cx<'_>, goal: &Goal, now: i64) -> Result<String> {
     if other_active(cx, &goal.id)? >= MAX_ACTIVE {
         bail!("{MAX_ACTIVE} goals are already running. Pause or finish one first");
     }

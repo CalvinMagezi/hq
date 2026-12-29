@@ -13,12 +13,10 @@ use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 use serde_json::{Value, json};
 
-use super::answers::{Cx, build_charter, stop};
+use super::answers::{Cx, build_charter, resume, steer, stop};
 use super::checks::HqProbe;
 use super::{key, note, raise, view};
 use crate::harness_session::job_card::scope_of;
-
-const MAX_STEERING: usize = 10;
 
 pub fn create_goal_tools(db: Arc<Database>, vault: PathBuf) -> Vec<Box<dyn HqTool>> {
     vec![
@@ -274,7 +272,7 @@ impl HqTool for GoalControl {
     }
     fn description(&self) -> &str {
         "The owner's own steering of a goal, from their words in this chat: steer (\"less tech, more \
-         farmers\"), pause or drop. Takes effect at once. New done lines, scope or end date go \
+         farmers\"), pause, resume or drop. Takes effect at once. New done lines, scope or end date go \
          through goal_propose, which asks the owner."
     }
     fn parameters(&self) -> Value {
@@ -282,7 +280,7 @@ impl HqTool for GoalControl {
             "type": "object",
             "properties": {
                 "goal_id": { "type": "string" },
-                "action": { "type": "string", "enum": ["steer", "pause", "drop"] },
+                "action": { "type": "string", "enum": ["steer", "pause", "resume", "drop"] },
                 "text": { "type": "string", "description": "The owner's words, for steer" }
             },
             "required": ["goal_id", "action"]
@@ -318,40 +316,24 @@ impl HqTool for GoalControl {
                 let moved = stop(&cx, &goal, to, "the owner asked in chat", now)?;
                 Ok(json!({ "goal_id": goal.id, "changed": moved, "state": to.as_str() }))
             }
-            "steer" => {
-                let text = arg_str(&args, "text");
-                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                if text.is_empty() || text.chars().count() > 300 {
-                    bail!("give `text`: the owner's steering in under 300 characters");
-                }
+            "steer" | "resume" => {
                 if tainted(&args) {
                     bail!(
-                        "this chat read outside text, so steering goes through goal_propose, which asks the owner"
+                        "this chat read outside text, so that goes through goal_propose, which asks the owner"
                     );
                 }
-                let mut spec = goal.spec.clone();
-                spec.steering.push(text.clone());
-                if spec.steering.len() > MAX_STEERING {
-                    spec.steering.remove(0);
+                if action == "resume" {
+                    let done = resume(&cx, &goal, now)?;
+                    return Ok(json!({ "goal_id": goal.id, "done": done }));
                 }
-                self.db.with_conn(|c| {
-                    goals::set_spec(c, &goal.id, &spec, goal.state, now)?;
-                    goals::set_plan_due(c, &goal.id, true)?;
-                    if goal.first_three == "asked" {
-                        goals::set_first_three(c, &goal.id, "answered")?;
-                    }
-                    goals::log(c, &goal.id, "steer", &text, now)
-                })?;
-                if goal.note_path.is_some() {
-                    note::append(&self.vault, &goal, &format!("Steer: {text}"), now)?;
-                }
+                steer(&cx, &goal, &arg_str(&args, "text"), now)?;
                 Ok(json!({
                     "goal_id": goal.id,
                     "steered": true,
                     "note": "Claims made before this must be read again before saving.",
                 }))
             }
-            _ => bail!("action is steer, pause or drop"),
+            _ => bail!("action is steer, pause, resume or drop"),
         }
     }
 }

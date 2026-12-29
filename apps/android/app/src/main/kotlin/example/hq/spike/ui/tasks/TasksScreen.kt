@@ -200,11 +200,16 @@ private fun SeeAsRow() {
     val open = LocalOpenWeb.current
     FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.tasks_see_as), style = HqType.BodySm, color = Mts.InkMuted)
-        listOf(WebPage.Board, WebPage.Timeline).forEach { page ->
-            Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button) { open(page) }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(page.title), style = HqType.BodySmBold, color = Mts.BrandBlue)
-            }
-        }
+        listOf(WebPage.Board, WebPage.Timeline).forEach { page -> PageLink(page, open) }
+    }
+    // Goals is not another way to see tasks, so it has its own line under them.
+    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) { PageLink(WebPage.Goals, open) }
+}
+
+@Composable
+private fun PageLink(page: WebPage, open: (WebPage) -> Unit) {
+    Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button) { open(page) }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+        Text(stringResource(page.title), style = HqType.BodySmBold, color = Mts.BrandBlue)
     }
 }
 

@@ -77,6 +77,27 @@ pub fn summary(db: &Database, goal: &Goal, now: i64) -> Result<Value> {
     }))
 }
 
+/// The things to watch from day one: each rising number says a guard is not holding.
+fn watch(db: &Database, goal: &Goal, tasks: &[GoalTask], waiting: usize) -> Result<Value> {
+    let (events, posts) = db.with_conn(|c| {
+        Ok((
+            goals::events(c, &goal.id, 1000)?,
+            goals::posts(c, &goal.id, 1000)?.len(),
+        ))
+    })?;
+    let count = |kind: &str| events.iter().filter(|e| e.kind == kind).count();
+    let passed = tasks.iter().filter(|t| t.verified_at.is_some()).count();
+    let budget = goal.spec.start_budget().max(1);
+    Ok(json!({
+        "repeats_filed": count("repeat"),
+        "lines_later_false": count("line_false"),
+        "posts_per_finished_task": (passed > 0).then(|| (posts as f64 / passed as f64 * 10.0).round() / 10.0),
+        "helper_allowance_used_pct": goal.starts_used * 100 / budget,
+        "cards_waiting": waiting,
+        "set_aside_as_extra": count("spare"),
+    }))
+}
+
 /// One goal in full.
 pub fn full(db: &Database, goal_id: &str, now: i64) -> Result<Value> {
     let goal = db.with_conn(|c| goals::require(c, goal_id))?;
@@ -88,6 +109,8 @@ pub fn full(db: &Database, goal_id: &str, now: i64) -> Result<Value> {
             goals::events(c, goal_id, 30)?,
         ))
     })?;
+    let waits = out["waiting_on_you"].as_array().map_or(0, Vec::len);
+    let watched = watch(db, &goal, &tasks, waits)?;
     let holders = db.with_conn(|c| {
         let mut held = std::collections::HashMap::new();
         for t in &tasks {
@@ -136,6 +159,7 @@ pub fn full(db: &Database, goal_id: &str, now: i64) -> Result<Value> {
         "board": posts,
         "history": events,
         "outside_agent_instruction": OUTSIDE_AGENT_INSTRUCTION,
+        "watch": watched,
     });
     if let (Some(out), Some(more)) = (out.as_object_mut(), more.as_object()) {
         out.extend(more.clone());

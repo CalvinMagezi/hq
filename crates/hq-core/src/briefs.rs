@@ -8,6 +8,9 @@
 //! the owner's device, and one that may have come from outside text is shown as its id with a tag.
 //! Nothing here is ever sent to a model or through a push service.
 
+mod goals;
+pub use goals::GoalNews;
+
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -450,6 +453,8 @@ pub struct Signals {
     pub stale_work: StaleWork,
     /// Charters in force, with the tasks each one will start next (`HQ will do next`).
     pub charters: Vec<CharterRef>,
+    /// Goals that changed since yesterday, for the morning brief.
+    pub goals: Vec<GoalNews>,
     /// Full passes outside agents hold now: an id and the line that says who, where, until when.
     pub passes: Vec<(String, String)>,
     /// Pull requests that are green and wait for the owner's Merge tap (waiting `pr_merge` cards).
@@ -745,6 +750,7 @@ fn morning(s: &Signals) -> Vec<Group> {
     push(&mut g, lanes(s));
     push(&mut g, carry(s));
     push(&mut g, topic(s));
+    goals::add_goal_rows(&mut g, s);
     // Like the night row, the headroom is never the reason a brief is made.
     if !g.is_empty() {
         add_charter_rows(&mut g, s);

@@ -16,6 +16,7 @@ pub(crate) const LINKS: &[(&str, &str)] = &[
     ("web/board", "/tasks?view=board"),
     ("web/timeline", "/tasks?view=timeline"),
     ("settings/reminders", "/reminders"),
+    ("web/goals", "/goals"),
     ("web/activity", "/activity"),
     ("web/screen", "/screen"),
     ("web/send", "/send"),

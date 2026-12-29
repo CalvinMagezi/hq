@@ -12,6 +12,7 @@ enum class WebPage(val slug: String, @StringRes val title: Int, @StringRes val s
     Usage("usage", R.string.place_usage, R.string.web_line_usage, "/settings/spending"),
     Board("board", R.string.web_board, R.string.web_line_board, "/tasks?view=board"),
     Timeline("timeline", R.string.web_timeline, R.string.web_line_timeline, "/tasks?view=timeline"),
+    Goals("goals", R.string.web_goals, R.string.web_line_goals, "/goals"),
     /** What helpers and connections did, and what can get in. */
     Activity("activity", R.string.web_activity, R.string.web_line_activity, "/activity"),
     /** A computer's screen, to see it and to click and type on it. */

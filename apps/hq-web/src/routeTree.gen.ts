@@ -26,6 +26,7 @@ import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as NotesRouteImport } from './routes/notes'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as HelpersRouteImport } from './routes/helpers'
+import { Route as GoalsRouteImport } from './routes/goals'
 import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as BarRouteImport } from './routes/bar'
@@ -146,6 +147,11 @@ const InboxRoute = InboxRouteImport.update({
 const HelpersRoute = HelpersRouteImport.update({
   id: '/helpers',
   path: '/helpers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GoalsRoute = GoalsRouteImport.update({
+  id: '/goals',
+  path: '/goals',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConnectRoute = ConnectRouteImport.update({
@@ -335,6 +341,7 @@ export interface FileRoutesByFullPath {
   '/bar': typeof BarRoute
   '/chat': typeof ChatRouteWithChildren
   '/connect': typeof ConnectRoute
+  '/goals': typeof GoalsRoute
   '/helpers': typeof HelpersRouteWithChildren
   '/inbox': typeof InboxRouteWithChildren
   '/notes': typeof NotesRouteWithChildren
@@ -390,6 +397,7 @@ export interface FileRoutesByTo {
   '/bar': typeof BarRoute
   '/chat': typeof ChatRouteWithChildren
   '/connect': typeof ConnectRoute
+  '/goals': typeof GoalsRoute
   '/helpers': typeof HelpersRouteWithChildren
   '/inbox': typeof InboxRouteWithChildren
   '/notifications': typeof NotificationsRoute
@@ -444,6 +452,7 @@ export interface FileRoutesById {
   '/bar': typeof BarRoute
   '/chat': typeof ChatRouteWithChildren
   '/connect': typeof ConnectRoute
+  '/goals': typeof GoalsRoute
   '/helpers': typeof HelpersRouteWithChildren
   '/inbox': typeof InboxRouteWithChildren
   '/notes': typeof NotesRouteWithChildren
@@ -501,6 +510,7 @@ export interface FileRouteTypes {
     | '/bar'
     | '/chat'
     | '/connect'
+    | '/goals'
     | '/helpers'
     | '/inbox'
     | '/notes'
@@ -556,6 +566,7 @@ export interface FileRouteTypes {
     | '/bar'
     | '/chat'
     | '/connect'
+    | '/goals'
     | '/helpers'
     | '/inbox'
     | '/notifications'
@@ -609,6 +620,7 @@ export interface FileRouteTypes {
     | '/bar'
     | '/chat'
     | '/connect'
+    | '/goals'
     | '/helpers'
     | '/inbox'
     | '/notes'
@@ -665,6 +677,7 @@ export interface RootRouteChildren {
   BarRoute: typeof BarRoute
   ChatRoute: typeof ChatRouteWithChildren
   ConnectRoute: typeof ConnectRoute
+  GoalsRoute: typeof GoalsRoute
   HelpersRoute: typeof HelpersRouteWithChildren
   InboxRoute: typeof InboxRouteWithChildren
   NotesRoute: typeof NotesRouteWithChildren
@@ -803,6 +816,13 @@ declare module '@tanstack/react-router' {
       path: '/helpers'
       fullPath: '/helpers'
       preLoaderRoute: typeof HelpersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/goals': {
+      id: '/goals'
+      path: '/goals'
+      fullPath: '/goals'
+      preLoaderRoute: typeof GoalsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/connect': {
@@ -1196,6 +1216,7 @@ const rootRouteChildren: RootRouteChildren = {
   BarRoute: BarRoute,
   ChatRoute: ChatRouteWithChildren,
   ConnectRoute: ConnectRoute,
+  GoalsRoute: GoalsRoute,
   HelpersRoute: HelpersRouteWithChildren,
   InboxRoute: InboxRouteWithChildren,
   NotesRoute: NotesRouteWithChildren,

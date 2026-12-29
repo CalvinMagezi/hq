@@ -162,6 +162,7 @@ mod tests {
         for (method, path) in [
             (Method::GET, "/api/harness-sessions"),
             (Method::GET, "/api/harness-sessions/spend"),
+            (Method::GET, "/api/goals"),
             (Method::PUT, "/api/harness-sessions/x/cap"),
             (Method::POST, "/api/desktop/pairing-pending"),
             (Method::POST, "/api/harness-sessions"),

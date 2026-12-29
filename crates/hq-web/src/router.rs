@@ -784,6 +784,13 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/harness-sessions/{id}/cap",
             put(desk_cap_api::set_cap_handler),
         )
+        // Owner-only: the owner's goals (`docs/GOALS.md`). Lite does not serve them.
+        .route("/api/goals", get(goals_api::list_handler))
+        .route("/api/goals/{id}", get(goals_api::get_handler))
+        .route("/api/goals/{id}/pause", post(goals_api::pause_handler))
+        .route("/api/goals/{id}/drop", post(goals_api::drop_handler))
+        .route("/api/goals/{id}/resume", post(goals_api::resume_handler))
+        .route("/api/goals/{id}/steer", post(goals_api::steer_handler))
         // Owner-only: what waits for the owner's one tap (`docs/HANDOFFS.md`).
         .route("/api/handoffs", get(handoff_api::list_handler))
         .route(

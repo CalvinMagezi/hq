@@ -247,6 +247,9 @@ pub(super) fn apply(
     for r in &made.refused {
         env.log(goal, "refused_step", r)?;
     }
+    for _ in 0..filed.repeats {
+        env.log(goal, "repeat", "a step already filed was asked for again")?;
+    }
     if !filed.outside.is_empty() {
         ask_widen(env, goal, &filed.outside)?;
     }
