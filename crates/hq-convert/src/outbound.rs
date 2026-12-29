@@ -190,14 +190,9 @@ mod tests {
         let kit = BrandKit {
             brand: "acme".into(),
             primary_color: "#000000".into(),
-            secondary_colors: Vec::new(),
             font: "Inter".into(),
-            logo_light: None,
-            logo_dark: None,
             reference_docx: Some("/vault/Branding/ref.docx".into()),
-            reference_pptx: None,
-            voice_notes: String::new(),
-            canvas: Default::default(),
+            ..BrandKit::default()
         };
         let args = pandoc_args(
             Path::new("/tmp/in/input.json"),

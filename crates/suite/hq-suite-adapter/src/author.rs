@@ -21,6 +21,8 @@ use crate::shrink::vault_relative;
 /// Cells one `office_create` call may write, so a runaway model cannot fill the vault.
 const MAX_CREATE_CELLS: usize = 20_000;
 /// The folder a note goes in when the caller names none.
+/// What `brand` says to make a note's files plain again.
+pub const NO_BRAND: &str = "none";
 const DEFAULT_FOLDER: &str = "Notebooks/Office";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -197,10 +199,13 @@ fn sheet_block(input: &SheetInput, index: usize) -> Result<String> {
 
 /// How a made note should look beyond the house default: a brand colour for every file made from
 /// it, a table of contents and a page header for the Word file.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoteStyle {
     /// A colour like `#0B6E4F` (or `0B6E4F`).
     pub accent: Option<String>,
+    /// The brand whose kit the files use: a slug `hq_convert::brand` finds in the vault. `none`
+    /// takes a brand off the note.
+    pub brand: Option<String>,
     pub toc: bool,
     pub header: Option<String>,
     /// A cover page for the Word and PDF files: the lines under the title, separated by `|`. An
@@ -208,17 +213,28 @@ pub struct NoteStyle {
     pub cover: Option<String>,
 }
 
-/// Writes `style` into the note's frontmatter (`suite_accent`, `suite_toc`, `suite_header`, `suite_cover`). A bad
-/// colour is refused with a sentence, so the model can try again.
+/// Refuses a style that could not be used (a bad colour, a brand with no kit that can be read)
+/// with a sentence, so the model can try again. Returns the colour as six hex digits.
+pub fn check_style(vault: &Path, style: &NoteStyle) -> Result<Option<String>> {
+    if let Some(slug) = style.brand.as_deref().filter(|s| *s != NO_BRAND) {
+        hq_convert::brand::load_brand_kit(vault, slug)?;
+    }
+    style
+        .accent
+        .as_ref()
+        .map(|raw| {
+            hq_export::hex6(raw)
+                .with_context(|| format!("`accent` must be a colour like #0B6E4F, not `{raw}`"))
+        })
+        .transpose()
+}
+
+/// Writes `style` into the note's frontmatter (`suite_accent`, `suite_brand`, `suite_toc`,
+/// `suite_header`, `suite_cover`), after [`check_style`].
 pub fn style_note(vault: &Path, note_rel: &str, style: &NoteStyle) -> Result<()> {
     use hq_suite_md::frontmatter::{Scalar, set};
-    let accent = match &style.accent {
-        Some(raw) => Some(
-            hq_export::hex6(raw)
-                .with_context(|| format!("`accent` must be a colour like #0B6E4F, not `{raw}`"))?,
-        ),
-        None => None,
-    };
+    use hq_suite_md::meta::KEY_BRAND;
+    let accent = check_style(vault, style)?;
     let paths = SuitePaths::new(vault);
     let target = paths.resolve(note_rel)?;
     let text =
@@ -229,6 +245,13 @@ pub fn style_note(vault: &Path, note_rel: &str, style: &NoteStyle) -> Result<()>
     let fail = |e: hq_suite_md::frontmatter::FrontmatterError| anyhow::anyhow!("{e:?}");
     if let Some(hex) = accent {
         front = set(&front, "suite_accent", &Scalar::Str(format!("#{hex}")), eol).map_err(fail)?;
+    }
+    if let Some(slug) = &style.brand {
+        front = if slug == NO_BRAND {
+            hq_suite_md::frontmatter::remove(&front, KEY_BRAND).map_err(fail)?
+        } else {
+            set(&front, KEY_BRAND, &Scalar::Str(slug.clone()), eol).map_err(fail)?
+        };
     }
     if style.toc {
         front = set(&front, "suite_toc", &Scalar::Bool(true), eol).map_err(fail)?;
@@ -453,10 +476,10 @@ fn csv_of(spec: &SheetSpec) -> String {
 
 /// The note's sheet blocks as an `.xlsx` or a `.csv`, in memory, with the one-line statement of what
 /// was kept. `None` when the note has no sheet block (the caller falls back to its tables).
-pub fn sheet_bytes(text: &str, format: &str) -> Option<Result<(Vec<u8>, String)>> {
+pub fn sheet_bytes(vault: &Path, text: &str, format: &str) -> Option<Result<(Vec<u8>, String)>> {
     let specs = sheets_of(text).ok()?;
     Some(match format {
-        "xlsx" => xlsx_with_charts(text, "", &specs).map(|(b, line, _)| (b, line)),
+        "xlsx" => xlsx_with_charts(vault, text, "", &specs).map(|(b, line, _)| (b, line)),
         "csv" => Ok((csv_of(&specs[0]).into_bytes(), csv_fidelity(specs.len()))),
         other => Err(anyhow::anyhow!("`{other}` is not a sheet format")),
     })
@@ -465,12 +488,14 @@ pub fn sheet_bytes(text: &str, format: &str) -> Option<Result<(Vec<u8>, String)>
 /// The workbook with the note's plain `plot` blocks as native charts. A plot that filters or groups
 /// has no range behind it and is left out, and the statement says how many.
 fn xlsx_with_charts(
+    vault: &Path,
     text: &str,
     note: &str,
     specs: &[SheetSpec],
 ) -> Result<(Vec<u8>, String, Vec<String>)> {
     let native = crate::charts::native_charts(text, note);
-    let style = xlsx_style(text);
+    let brand = hq_export::BrandLook::of_note(vault, text)?;
+    let style = xlsx_style(text, brand.as_deref());
     let (bytes, report) = hq_suite_xlsx::write_xlsx_dated(
         specs,
         &native.charts,
@@ -489,9 +514,9 @@ fn xlsx_with_charts(
     Ok((bytes, line, report.warnings))
 }
 
-/// The note's brand colour (`suite_accent`) for the workbook's header and total rows, or the house
-/// blue.
-fn xlsx_style(text: &str) -> XlsxStyle {
+/// The note's own colour (`suite_accent`) for the workbook's header and total rows, else its
+/// brand's, else the house blue. A workbook keeps the house font: its columns are sized for it.
+fn xlsx_style(text: &str, brand: Option<&hq_export::BrandLook>) -> XlsxStyle {
     let doc = Document::parse(text);
     let (meta, _) = hq_suite_md::SuiteMeta::read(doc.frontmatter());
     match meta.accent {
@@ -499,7 +524,7 @@ fn xlsx_style(text: &str) -> XlsxStyle {
             let tint = hq_export::tint(&accent, 0.9);
             XlsxStyle::new(&accent, &tint)
         }
-        None => XlsxStyle::default(),
+        None => brand.map_or_else(XlsxStyle::default, |b| XlsxStyle::new(&b.strong, &b.band)),
     }
 }
 
@@ -525,7 +550,7 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
     match format {
         "xlsx" => {
             let (bytes, fidelity, mut warnings) =
-                xlsx_with_charts(&text, note_rel, &sheets_of(&text)?)?;
+                xlsx_with_charts(vault, &text, note_rel, &sheets_of(&text)?)?;
             warnings.extend(crate::quality::accent(&text));
             fsx::atomic_write(out, &bytes)?;
             Ok(Exported { fidelity, warnings })
@@ -548,13 +573,19 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
         "docx" => {
             let rel = vault_relative(vault, &note)?;
             docs::render(vault, &vault.join(rel), Some(out))?;
+            let brand = hq_export::BrandLook::of_note(vault, &text)?;
             let mut warnings =
                 crate::quality::doc(&note_title(&text).unwrap_or_default(), docs::body_of(&text));
             warnings.extend(crate::quality::placeholders(&text));
             warnings.extend(crate::quality::diagrams(&text));
             warnings.extend(crate::quality::accent(&text));
+            warnings.extend(brand.iter().flat_map(|b| b.gaps(false)));
+            let mut line = String::from(
+                "Headings, text, tables, pictures and charts were kept. Sheets appear as tables of their calculated values.",
+            );
+            line.push_str(&font_line(brand.as_deref()));
             Ok(Exported {
-                fidelity: "Headings, text, tables, pictures and charts were kept. Sheets appear as tables of their calculated values.".into(),
+                fidelity: line,
                 warnings,
             })
         }
@@ -570,7 +601,10 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
                     crate::edit_plan::plural(made.pictures_left_out, "picture", "pictures")
                 ));
             }
+            let brand = hq_export::BrandLook::of_note(vault, &text)?;
+            line.push_str(&font_line(brand.as_deref()));
             let mut warnings = made.warnings;
+            warnings.extend(brand.iter().flat_map(|b| b.gaps(false)));
             warnings.extend(crate::quality::placeholders(&text));
             warnings.extend(crate::quality::diagrams(&text));
             warnings.extend(crate::quality::accent(&text));
@@ -583,10 +617,20 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
     }
 }
 
+/// Word and PowerPoint files name their font and do not carry it.
+fn font_line(brand: Option<&hq_export::BrandLook>) -> String {
+    brand
+        .and_then(|b| b.font.as_ref())
+        .map(|f| {
+            format!(" Set in {f}: a computer without that font shows a different one, and the PDF always looks right.")
+        })
+        .unwrap_or_default()
+}
+
 /// What exporting the sheet note's text as a workbook would warn about (a number column holding
 /// text, a formula the file would show as an error), without writing the file.
-pub fn sheet_warnings(text: &str, note_rel: &str) -> Result<Vec<String>> {
-    let (_, _, warnings) = xlsx_with_charts(text, note_rel, &sheets_of(text)?)?;
+pub fn sheet_warnings(vault: &Path, text: &str, note_rel: &str) -> Result<Vec<String>> {
+    let (_, _, warnings) = xlsx_with_charts(vault, text, note_rel, &sheets_of(text)?)?;
     Ok(warnings)
 }
 
@@ -635,6 +679,7 @@ mod style_tests {
         let rel = write_note(v.path(), "doc", "Report", None, "# Report\n\nHello.\n").unwrap();
         let style = NoteStyle {
             accent: Some("0b6e4f".into()),
+            brand: None,
             toc: true,
             header: Some("Draft".into()),
             cover: Some("Prepared for X | 2026".into()),

@@ -203,7 +203,9 @@ mod tests {
         ] {
             let (d, rel) = made(name);
             let text = std::fs::read_to_string(d.path().join(&rel)).unwrap();
-            let (bytes, line) = crate::author::sheet_bytes(&text, "xlsx").unwrap().unwrap();
+            let (bytes, line) = crate::author::sheet_bytes(d.path(), &text, "xlsx")
+                .unwrap()
+                .unwrap();
             assert!(bytes.len() > 500, "{name}");
             assert!(!line.contains("saved as text"), "{name}: {line}");
         }

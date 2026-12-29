@@ -8,10 +8,12 @@
 //! and a container.
 
 mod assets;
+pub mod brand_look;
 pub mod chart;
 mod code;
 pub mod doc;
 mod docx;
+mod docx_brand;
 pub mod error;
 mod formats;
 mod html;
@@ -24,9 +26,11 @@ mod svg;
 mod table_fit;
 mod tables;
 pub mod theme;
+mod typst_brand;
 mod typst_markup;
 mod util;
 
+pub use brand_look::{BrandLook, Logo};
 pub use doc::Document;
 pub use error::ExportError;
 pub use formats::{ExportOptions, Format, Output, export};
