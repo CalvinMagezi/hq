@@ -473,11 +473,13 @@ fn our_own_engine_takes_a_network_and_a_data_limit_when_asked() {
     assert_eq!(engine_of(&args), "ekyuma");
     let card = describe(&args).unwrap();
     assert!(card.contains("dropping or gone"), "{card}");
-    assert!(!card.contains("copy of itself"), "{card}");
-    // With its scripts on, the app's own offline copy works there too, and the card says so.
-    let mut scripted = args.clone();
-    scripted["scripts"] = json!(true);
-    assert!(describe(&scripted).unwrap().contains("copy of itself"));
+    // Scripts run unless the call says no, so the app's own offline copy works there too,
+    // and the card says so.
+    assert!(card.contains("copy of itself"), "{card}");
+    let mut unscripted = args.clone();
+    unscripted["scripts"] = json!(false);
+    let quiet = describe(&unscripted).unwrap();
+    assert!(!quiet.contains("copy of itself"), "{quiet}");
     // Left to HQ, a poor connection is still tried in a real browser.
     let mut unsaid = args.clone();
     unsaid.as_object_mut().unwrap().remove("engine");

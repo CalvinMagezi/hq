@@ -1,0 +1,1 @@
+**A message sent while HQ is working on its own now gets your full tools.** A message typed while HQ was replying by itself (after a helper finished, a routine, a passed-on prompt) was steered into that reply, which cannot start helpers or change settings, so HQ answered that it could not. It now waits and gets its own reply as soon as that one ends.

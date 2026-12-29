@@ -41,8 +41,29 @@ pub(super) fn task_notes_for(
     )
 }
 
+/// The task's stored text, for a prompt that does not already say it. A model that starts a helper
+/// on a task often writes one line of its own, and the helper then never learns what the task asks
+/// for. Only for a root helper (a lead scopes its workers' prompts itself), and never on a start the
+/// owner approved on a card, which types only what the card showed.
+fn stored_task_note(l: &Launch<'_>, prompt: &str, task: &hq_db::tasks::Task) -> Option<String> {
+    if l.parent.is_some() || l.one_shot.is_some() || super::tainted_launch::approved_active() {
+        return None;
+    }
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (said, description) = (flat(prompt), task.description.trim());
+    if description.split("\n\n").all(|p| said.contains(&flat(p))) {
+        return None;
+    }
+    Some(format!(
+        "[HQ task note: this session works on HQ task {}, \"{}\". Its stored text follows. Where the \
+         message above and this differ, the message above wins.]\n\n{description}",
+        task.display_id, task.title
+    ))
+}
+
 /// The brief of a helper whose caller wrote it (not narrowed): `context_read` is opened for what
-/// the task names, and a first start is told where the same thing was solved before.
+/// the task names, a first start is given the task's stored text where the prompt left it out, and
+/// told where the same thing was solved before.
 pub(super) fn open(
     db: &Arc<Database>,
     l: &Launch<'_>,
@@ -73,8 +94,20 @@ pub(super) fn open(
         let paths = solved.as_ref().map(|(_, p)| p.as_slice()).unwrap_or(&[]);
         task_notes_for(db, id, &goal, paths);
     }
-    Ok(match (own, solved) {
-        (Some(p), Some((block, _))) if !p.trim().is_empty() => Some(format!("{p}\n\n{block}")),
-        (p, _) => p,
-    })
+    let own = own.map(|p| {
+        if p.trim().is_empty() {
+            return p;
+        }
+        let note = task
+            .as_ref()
+            .and_then(|(_, t)| t.as_ref())
+            .and_then(|t| stored_task_note(l, &p, t));
+        let solved = solved.as_ref().map(|(block, _)| block.clone());
+        [Some(p), note, solved]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    });
+    Ok(own)
 }

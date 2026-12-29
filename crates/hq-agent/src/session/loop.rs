@@ -326,7 +326,7 @@ impl AgentSession {
             }
 
             let compaction_clock = super::timing::Clock::start();
-            if self.check_compaction().await {
+            if self.check_compaction(turn).await {
                 self.emit(SessionEvent::Timing(compaction_clock.finish(
                     hq_core::types::TimingKind::Compaction,
                     "compaction",

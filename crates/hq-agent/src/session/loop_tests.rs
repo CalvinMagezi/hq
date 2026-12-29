@@ -3632,3 +3632,24 @@ fn skills_for_a_message_stay_out_of_the_system_prompt() {
     let note = woken.skill_note(ask).unwrap_or_default();
     assert!(!note.contains("`invoice-pdf`"), "{note}");
 }
+
+#[tokio::test]
+async fn a_short_reply_never_pays_for_a_summary_it_would_throw_away() {
+    let mock = Arc::new(MockProvider::new(
+        vec![BufferedReply::Complete("summary".to_string())],
+        vec![],
+    ));
+    let mut agent = session(mock, vec![]);
+    agent.config.context_window = 100_000;
+    for i in 0..20 {
+        agent.push_message(calling(&format!("c{i}")));
+        agent.push_message(big_tool_result(&format!("id-c{i}")));
+    }
+    // Past the point where a summary is written ahead, short of compacting now.
+    agent.config.preemptive_threshold = 0.0;
+    agent.config.compaction_threshold = 10.0;
+    agent.check_compaction(0).await;
+    assert!(agent.preemptive_handle.is_none());
+    agent.check_compaction(3).await;
+    assert!(agent.preemptive_handle.is_some());
+}
