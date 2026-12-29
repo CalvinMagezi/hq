@@ -62,11 +62,11 @@ class CheckTest(unittest.TestCase):
         self.rig = FakeRig(Path(folder.name))
 
     def files(self, before):
-        return score.new_files(self.rig.vault, self.rig.project, before)
+        return score.new_files(self.rig, before)
 
     def test_only_new_or_changed_files_outside_hq_folders_count(self):
         (self.rig.vault / "seeded.md").write_text("Hill Mill")
-        before = score.snapshot(self.rig.vault, self.rig.project)
+        before = score.snapshot(self.rig.home)
         (self.rig.vault / "_data").mkdir()
         (self.rig.vault / "_data" / "log.md").write_text("Hill Mill")
         check = {"check": "file", "glob": "**/*.{md,xlsx}", "contains": ["Hill Mill"]}
@@ -75,10 +75,20 @@ class CheckTest(unittest.TestCase):
             book.writestr("xl/sharedStrings.xml", "<sst><si><t>Hill Mill</t></si></sst>")
         self.assertTrue(score.check_one(check, "", self.files(before), self.rig))
 
+    def test_a_page_saved_outside_the_vault_and_project_still_counts(self):
+        before = score.snapshot(self.rig.home)
+        check = {"check": "file", "glob": "**/*.html", "contains": ["1500"]}
+        for hidden in (".hq", "Library"):
+            (self.rig.home / hidden).mkdir()
+            (self.rig.home / hidden / "cached.html").write_text("1500")
+        self.assertFalse(score.check_one(check, "", self.files(before), self.rig))
+        (self.rig.home / "order.html").write_text("Milk is 1500")
+        self.assertTrue(score.check_one(check, "", self.files(before), self.rig))
+
     def test_a_changed_list_must_keep_what_is_open_and_lose_what_is_done(self):
         note = self.rig.vault / "list.md"
         note.write_text("- [ ] fence\n- [ ] compost\n")
-        before = score.snapshot(self.rig.vault, self.rig.project)
+        before = score.snapshot(self.rig.home)
         check = {"check": "changed", "path": "vault/list.md", "contains": ["compost"], "lacks": ["- \\[ \\] fence"]}
         self.assertFalse(score.check_one(check, "", self.files(before), self.rig))
         note.write_text("- [x] fence, done on Saturday\n- [ ] compost\n")

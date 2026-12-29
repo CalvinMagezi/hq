@@ -51,11 +51,18 @@ It prints counts only.
 `reply`, `mentions` (reply or a new file), `file`, `changed`, `command` and `reminder`, and all
 must pass.
 
+A new file counts wherever HQ saves it inside its throwaway home, outside hidden folders. Seeded
+notes are indexed before each task, so search finds them as it would in a real HQ. Notes HQ writes
+during a task are not indexed again.
+
 Tasks worded from real work stay out of this repository. Keep them in your own file and pass it
 with `--tasks`.
 
 ## Limits
 
+- A real run is not fenced in. HQ's approval cards are allowed automatically and its commands run
+  with your rights on the machine; the throwaway home does not stop them reaching the rest of it.
+  Use a spare machine, or run the whole thing inside a sandbox.
 - One computer only, and no coding agent is installed in the throwaway HOME, so it cannot show work
   spread across machines, and a helper that is started does no work.
 - No screen or phone is attached, so a device task has no finish checks. It only shows whether HQ
