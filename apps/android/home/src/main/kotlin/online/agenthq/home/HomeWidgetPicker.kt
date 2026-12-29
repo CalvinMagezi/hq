@@ -25,6 +25,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -87,7 +88,8 @@ private fun WidgetPickerRow(choice: WidgetChoice, choose: () -> Unit) {
         }
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).clickable(role = Role.Button, onClick = choose),
+        Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).clip(RoundedCornerShape(Tokens.SmallRadius))
+            .clickable(role = Role.Button, onClick = choose),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Gap),
     ) {
