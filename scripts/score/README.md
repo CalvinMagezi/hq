@@ -51,6 +51,10 @@ It prints counts only.
 `reply`, `mentions` (reply or a new file), `file`, `changed`, `command` and `reminder`, and all
 must pass.
 
+A new file counts wherever HQ saves it inside its throwaway home, outside hidden folders. Seeded
+notes are indexed before each task, so search finds them as it would in a real HQ. Notes HQ writes
+during a task are not indexed again.
+
 Tasks worded from real work stay out of this repository. Keep them in your own file and pass it
 with `--tasks`.
 
