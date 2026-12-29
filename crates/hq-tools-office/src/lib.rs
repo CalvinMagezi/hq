@@ -70,6 +70,20 @@ fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
         })
 }
 
+/// The note a call is about. A small model that names it `note` or `source`, as other tools do, is
+/// told the right word. The value is not taken from there: what a call may touch is judged on
+/// `path`.
+fn note_path(args: &Value) -> Result<String> {
+    if args.get("path").is_none()
+        && let Some(other) = ["note", "source", "file"]
+            .into_iter()
+            .find(|k| args.get(*k).is_some())
+    {
+        bail!("give the note's vault path as `path`, not `{other}`");
+    }
+    Ok(text(args, "path")?.to_string())
+}
+
 #[async_trait]
 impl HqTool for OfficeFileTool {
     fn name(&self) -> &str {
@@ -166,5 +180,7 @@ mod tests {
             "a job is needed"
         );
         assert!(tool.execute(json!({ "action": "explode" })).await.is_err());
+        let told = note_path(&json!({ "source": "Notebooks/a.md" })).unwrap_err();
+        assert!(told.to_string().contains("`path`, not `source`"), "{told}");
     }
 }
