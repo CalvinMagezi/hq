@@ -96,6 +96,15 @@
   <string name="panel_agents">Agents</string>
   <string name="panel_tasks">Tasks</string>
   <string name="panel_digest">Digest</string>
+  <string name="nothing_needs_you">Nothing needs you</string>
+  <string name="widget_more_in_hq">%1$d more in HQ</string>
+  <string name="panel_nothing_waiting">Nothing waiting</string>
+  <string name="panel_no_tasks">No tasks running</string>
+  <string name="panel_no_helpers">No helpers running</string>
+  <plurals name="panel_waiting_count">
+    <item quantity="one">%d waiting in HQ</item>
+    <item quantity="other">%d waiting in HQ</item>
+  </plurals>
   <plurals name="panel_pending_count">
     <item quantity="one">%d approval pending</item>
     <item quantity="other">%d approvals pending</item>
