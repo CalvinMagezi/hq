@@ -19,7 +19,7 @@ use hq_core::approval_key::args_digest;
 use hq_core::config::{AgentHostConfig, SandboxMode, is_own_host};
 use hq_core::redact::{looks_like_credential, redact_secrets};
 use hq_core::types::{ValueItem, ValueKind};
-use hq_db::actors::{self, ACTOR_ARG, Kind as Caller};
+use hq_db::actors::{self, ACTOR_ARG};
 use hq_db::full_passes::{self, Ask, Pass};
 use hq_db::value_items::{self, ApprovalGate, RequestState};
 use hq_db::{Database, approval_requests, host_jobs, mcp_connector, principals};
@@ -34,16 +34,15 @@ use crate::spawned_marker::spawned_session;
 mod rules;
 use rules::Check;
 
+use crate::full_pass_state::{PANE_PREFIX, held_by, still_allowed};
+pub use crate::full_pass_state::{end_all, lease, pane_pass, running_pass};
+
 pub const TOOL: &str = "full_pass";
 
 /// Who files these requests, listed in `hq_db::approval_requests::SOURCES`.
 const SOURCE: &str = "full-pass";
 const KEY_PREFIX: &str = "full-pass:ask:";
 const STEP_PREFIX: &str = "full-pass:step:";
-/// What every pane of a pass is called, followed by the pass's id.
-const PANE_PREFIX: &str = "full-";
-/// The longest a computer keeps a pass's command with no word from HQ.
-const LEASE_SECS: i64 = 30 * 60;
 /// How long a request waits for an answer and may be collected, and a no lasts.
 const ASK_SECS: i64 = 2 * 3600;
 const DEFAULT_HOURS: u64 = 4;
@@ -81,73 +80,6 @@ fn new_id(len: usize) -> String {
 
 fn plain(text: &str) -> bool {
     !text.chars().any(char::is_control) && !hq_db::tasks::has_hidden_chars(text)
-}
-
-/// The pass a pane belongs to; `None` for any other pane.
-pub fn pane_pass(pane: &str) -> Option<&str> {
-    pane.strip_prefix(PANE_PREFIX)?
-        .split_once('-')
-        .map(|(id, _)| id)
-}
-
-/// How long from `now` a computer may keep a command of `pass` with no further word from HQ.
-pub fn lease(pass: &Pass, now: i64) -> u64 {
-    u64::try_from((pass.ends_at - now).clamp(1, LEASE_SECS)).unwrap_or(1)
-}
-
-/// Whether `actor` may still call HQ with what a pass needs: not paused, not disconnected.
-fn still_allowed(db: &Database, actor: &str) -> Result<bool> {
-    match actors::kind_of(actor) {
-        Some(Caller::Grant) => db.with_conn(|c| {
-            Ok(mcp_connector::list_grants(c, false, 0)?.iter().any(|g| {
-                actors::grant(&g.id) == actor && matches!(g.grant_scope.as_str(), "full" | "agent")
-            }))
-        }),
-        Some(Caller::AgentKey) => {
-            db.with_conn(|c| Ok(principals::get(c, actor)?.is_some_and(|p| p.state == "active")))
-        }
-        _ => Ok(false),
-    }
-}
-
-/// A pass found, ended here when its agent was paused or disconnected since.
-fn checked(db: &Database, found: Option<Pass>, now: i64) -> Result<Option<Pass>> {
-    match found {
-        Some(pass) if !still_allowed(db, &pass.actor)? => {
-            full_passes::end(db, &pass.id, now)?;
-            Ok(None)
-        }
-        other => Ok(other),
-    }
-}
-
-/// The pass `id`, while it runs.
-pub fn running_pass(db: &Database, id: &str, now: i64) -> Result<Option<Pass>> {
-    let found = full_passes::live_by_id(db, id, now)?;
-    checked(db, found, now)
-}
-
-fn held_by(db: &Database, who: &str, now: i64) -> Result<Option<Pass>> {
-    let found = full_passes::live_for(db, who, now)?;
-    checked(db, found, now)
-}
-
-/// Whether `who` holds a pass that names the computer `host`, so its screen asks no card of its
-/// own. HQ's own machine is never covered. Anything unreadable is not covered.
-pub(crate) fn covers(db: &Database, who: &str, host: &str) -> bool {
-    !host.is_empty()
-        && !is_own_host(host)
-        && host != "this-phone"
-        && held_by(db, who, chrono::Utc::now().timestamp())
-            .ok()
-            .flatten()
-            .is_some_and(|p| p.hosts.iter().any(|h| h == host))
-}
-
-/// Ends every pass and forgets every request (Stop everything). Their commands are closed with
-/// the other background runs (`host_run::jobs::stop_all`).
-pub fn end_all(db: &Database) -> Result<usize> {
-    full_passes::end_all(db, chrono::Utc::now().timestamp())
 }
 
 /// The computers named, as HQ knows them. HQ's own are refused, and so is a list that is empty.

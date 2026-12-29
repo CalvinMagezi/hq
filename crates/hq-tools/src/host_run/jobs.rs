@@ -204,7 +204,7 @@ pub fn chat_line(job: &HostJob, exit_code: Option<i64>, reason: &str, now: i64) 
 fn post_line(db: &Database, job: &HostJob, line: &str) -> Result<()> {
     // A work pass was approved once for many commands; a line for each would bury the chat.
     if crate::work_pass::pane_ends_at(&job.pane).is_some()
-        || crate::full_pass::pane_pass(&job.pane).is_some()
+        || crate::full_pass_state::pane_pass(&job.pane).is_some()
     {
         return Ok(());
     }
@@ -240,11 +240,11 @@ pub fn sweep(db: &Database, resolve: Resolve<'_>, now: i64) -> Result<Swept> {
         // A full pass's command lives on HQ's word: renewed while its pass runs, stopped when it
         // does not.
         if job.stop_asked_at.is_none()
-            && let Some(id) = crate::full_pass::pane_pass(&job.pane)
+            && let Some(id) = crate::full_pass_state::pane_pass(&job.pane)
         {
-            match crate::full_pass::running_pass(db, id, now)? {
+            match crate::full_pass_state::running_pass(db, id, now)? {
                 Some(pass) => {
-                    let secs = crate::full_pass::lease(&pass, now);
+                    let secs = crate::full_pass_state::lease(&pass, now);
                     if let Err(e) = resolve(&job.host).and_then(|h| Ok(h.keep(&job.pane, secs)?)) {
                         tracing::debug!(error = %e, pane = %job.pane, "host-jobs: a pass's command not renewed");
                     }

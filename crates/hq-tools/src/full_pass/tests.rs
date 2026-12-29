@@ -2,6 +2,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 use crate::agent_host::scripted::ScriptedHost;
+use crate::full_pass_state::covers;
 
 const CLAUDE: &str = "grant:claude";
 const OTHER: &str = "grant:other";

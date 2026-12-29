@@ -239,7 +239,7 @@ pub(super) fn permitted(
     let (seat, app) = (seat(args), app::app_of(args));
     // A full pass that names this computer is the yes for its screen; steps that pay, send or
     // delete still ask below.
-    if !live(who, &seat, &app) && !crate::full_pass::covers(db, who, &host_of(args)) {
+    if !live(who, &seat, &app) && !crate::full_pass_state::covers(db, who, &host_of(args)) {
         let reason = one_line(&arg_str(args, "reason"), MAX_REASON_CHARS);
         if reason.is_empty() {
             bail!(
