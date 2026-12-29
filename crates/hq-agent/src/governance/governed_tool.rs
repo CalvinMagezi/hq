@@ -502,10 +502,10 @@ impl GovernedTool {
                     .to_string(),
             );
         }
-        self.inner
-            .is_read_only()
-            .then(|| gate.refuse_read(name, args))
-            .flatten()
+        // `e2e` is not read only, but its `page` action hands a file's words to the model.
+        let reads = self.inner.is_read_only()
+            || (name == hq_tools::e2e::TOOL && args.get("path").is_some());
+        reads.then(|| gate.refuse_read(name, args)).flatten()
     }
 
     /// Take out of a read's result what the folder rules keep from this session's models.

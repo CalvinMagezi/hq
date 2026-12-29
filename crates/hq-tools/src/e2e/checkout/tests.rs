@@ -236,3 +236,86 @@ async fn a_bad_call_starts_no_lane() {
     }
     assert!(calls.lock().unwrap().is_empty());
 }
+
+#[test]
+fn a_page_file_brings_only_what_it_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(elsewhere.path(), "out.js", b"x");
+    write(
+        root,
+        "order.html",
+        br#"<link rel=stylesheet href=css/a.css><script src="/my app.js?v=2"></script>
+<a href="more/">More</a><script>fetch('prices.json');fetch("credentials.json");
+fetch(".env.json");fetch("_data/db.json");fetch("../out.js")</script>"#,
+    );
+    write(root, "css/a.css", b"body { background: url(../img/b.png) }");
+    write(root, "img/b.png", &[0x89, 0]);
+    write(root, "my app.js", b"import './js/c.mjs'");
+    write(root, "js/c.mjs", b"");
+    write(root, "more/index.html", b"more");
+    write(root, "prices.json", b"{}");
+    write(root, "credentials.json", b"{}");
+    write(root, ".env.json", b"{}");
+    write(root, "_data/db.json", b"{}");
+    write(root, "diary.txt", b"not named by anything");
+    write(root, "other.html", b"neither");
+
+    let may = |file: &Path| !file.ends_with("credentials.json");
+    let site = Site::named(root, "order.html", &may).unwrap();
+    let all = lines(&site);
+    for named in [
+        "/order.html",
+        "/css/a.css",
+        "/img/b.png",
+        "/my%20app.js",
+        "/js/c.mjs",
+        "/more/index.html",
+        "/more/",
+        "/prices.json",
+    ] {
+        assert!(line(&all, &format!("{ORIGIN}{named}")).is_some(), "{named}");
+    }
+    let taken: Vec<&str> = all.iter().filter_map(|l| l["url"].as_str()).collect();
+    for kept in [
+        "credentials",
+        ".env",
+        "db.json",
+        "diary",
+        "other.html",
+        "out.js",
+    ] {
+        assert!(!taken.iter().any(|u| u.contains(kept)), "{kept}: {taken:?}");
+    }
+    assert!(Site::named(root, "gone.html", &may).is_err());
+    assert!(Site::named(root, "credentials.json", &may).is_err());
+}
+
+#[test]
+fn a_page_file_is_tried_only_from_hqs_own_chat() {
+    use crate::e2e::refusal;
+    let chat = json!({ "action": "page", "path": "/tmp/a.html", "_hq_native_session": "s1" });
+    assert_eq!(refusal(&chat), None);
+    let mut none = chat.clone();
+    none.as_object_mut().unwrap().remove("_hq_native_session");
+    assert!(refusal(&none).unwrap().contains("own chat"));
+    let mut helper = chat.clone();
+    helper["_hq_connector"] = json!("Claude");
+    assert!(refusal(&helper).is_some());
+    for (key, value) in [
+        ("host", "laptop"),
+        ("path", ""),
+        ("path", "~/a.html"),
+        ("path", "file:///tmp/a.html"),
+        ("path", " /tmp/a.html"),
+    ] {
+        let mut bad = chat.clone();
+        bad[key] = json!(value);
+        assert!(refusal(&bad).is_some(), "{key}={value}");
+    }
+    // A start pointed at a file is told what to use instead.
+    let start = json!({ "action": "start", "target": "/tmp/a.html", "title": "t" });
+    assert!(refusal(&start).unwrap().contains("`page`"));
+    assert!(!crate::e2e::changes_computer(&chat), "no card");
+}

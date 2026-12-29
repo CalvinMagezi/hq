@@ -56,6 +56,18 @@ Testing does not wait to be asked for.
 
 HQ does not check a helper's account of its testing.
 
+## A page that is a file (`page`)
+
+HQ's chat can try a page it has just written, with no server and no address:
+`e2e` with `action: "page"`, `path` (the .html file, or the folder with its `index.html`) and `steps`
+in the words of the section below. It runs in the same sealed lane as `web_check`, on the machine HQ
+runs on, a phone included, so it asks you nothing: the page has no network and no saved login, and
+nothing is changed. Only the page and the files it names are read.
+
+`path` is judged like a read of that file: outside the folders HQ uses on its own it asks you, and a
+secret file is refused. Helpers and outside agents do not have it: they use `test_browser`, or their
+repository's own tests.
+
 ## HQ's own coder looks at its pages (`web_check`)
 
 The coder HQ runs itself (`harness: "hq-edge"`), on a phone as anywhere else, can open a page from its

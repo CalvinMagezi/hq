@@ -1,0 +1,86 @@
+//! `page`: HQ tries a page that is a file on the machine it runs on, one it has just written say,
+//! with no server, address or card.
+//!
+//! It is the coder's sealed check (`checkout/`) pointed at one file: the page and the files it
+//! names are handed to the engine as the answers to its requests, so there is no network and no
+//! saved login, and nothing is changed. It reads what `read_file` could: the chat's gate judges
+//! `path` as it judges that tool's (the owner's folders, secrets, outside text), and each further
+//! file is held to the secret list here. So only HQ's own chat has it: a caller with no chat gate
+//! in front of it is refused.
+
+use super::checkout::{self, LaneCalls};
+use super::word;
+use anyhow::{Context as _, Result, bail};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+use crate::provenance::NATIVE_SESSION_ARG;
+
+pub(super) const ACTION: &str = "page";
+
+/// `schema` with what `page` takes.
+pub(super) fn with_parameters(mut schema: Value) -> Value {
+    if let Some(all) = schema["properties"].as_object_mut() {
+        all.insert(
+            "path".into(),
+            json!({ "type": "string", "description": "page: the .html file on this machine, or its folder, in full." }),
+        );
+        all.insert(
+            "steps".into(),
+            json!({ "type": "array", "items": { "type": "object" }, "description": "page: done in order, e.g. {\"fill\": {\"name\": \"Eggs\"}, \"text\": \"2\"}, {\"click\": {\"name\": \"Add\"}}, {\"expect_text\": \"800\"}, {\"expect_no_problems\": true}." }),
+        );
+    }
+    schema
+}
+
+/// What is wrong with a `page` call, or `None`. `owner`: it comes through HQ's own `e2e`.
+pub(super) fn mistake(args: &Value, owner: bool) -> Option<String> {
+    if !owner || args.get(NATIVE_SESSION_ARG).is_none() {
+        return Some("Only HQ's own chat can try a page file this way.".into());
+    }
+    if !word(args, "host").is_empty() {
+        return Some(
+            "leave `host` out: `page` reads a file on the machine HQ runs on. For a page on another computer, give a helper there the work.".into(),
+        );
+    }
+    let path = asked(args);
+    if path.trim().is_empty() {
+        return Some(
+            "page needs `path`: the .html file, or the folder that holds its index.html".into(),
+        );
+    }
+    // The gate judges the path as written, so nothing here may read it as another.
+    if path != path.trim() || path.starts_with('~') || path.starts_with("file:") {
+        return Some(
+            "`path` is a plain file path written in full: no `~`, `file:` or spaces around it"
+                .into(),
+        );
+    }
+    None
+}
+
+/// `path` exactly as sent: the gate judged these characters, not a tidied copy.
+fn asked(args: &Value) -> &str {
+    args.get("path").and_then(Value::as_str).unwrap_or("")
+}
+
+/// Opens the file at `path` in a sealed lane, does `steps` and says what was on the page.
+pub fn try_page(args: &Value, lanes: &LaneCalls) -> Result<Value> {
+    let asked = asked(args);
+    let found = PathBuf::from(asked)
+        .canonicalize()
+        .with_context(|| format!("there is no file at {asked}"))?;
+    let (root, page) = if found.is_dir() {
+        (found.as_path(), "index.html".to_string())
+    } else {
+        let html = found
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
+        let (true, Some(root), Some(name)) = (html, found.parent(), found.file_name()) else {
+            bail!("`path` is a page: an .html file, or the folder that holds its index.html");
+        };
+        (root, name.to_string_lossy().into_owned())
+    };
+    let may = |file: &Path| crate::secret_paths::classify_path(file).is_none();
+    checkout::page_file(root, &page, args, lanes, &may)
+}
