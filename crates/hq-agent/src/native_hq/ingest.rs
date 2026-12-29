@@ -182,6 +182,13 @@ fn turn_decisions(local: bool) -> Option<Arc<hq_llm::decision::Decisions>> {
     if local { None } else { hq_llm::decision::get() }
 }
 
+/// Whether a turn is read for standing rules. Only the owner's typed turns are. A chat that has
+/// read outside text still counts when the surface says which words were typed: the rule comes from
+/// those words alone and waits for Keep. Without them the prompt could be someone else's text.
+pub(super) fn reads_for_rules(owner_typed: bool, tainted: bool, typed: Option<&str>) -> bool {
+    owner_typed && (!tainted || typed.is_some())
+}
+
 /// Reads what the owner typed in this turn for standing rules (`hq_memory::rules`). A rule found
 /// is only suggested: it goes live when the owner presses Keep on the Memory card, so nothing here
 /// changes what HQ is told. Best-effort and local: no model, nothing leaves the device.
@@ -278,7 +285,7 @@ pub fn wire_post_turn_ingestion(
         if began_off_the_record || off_the_record(&db, source.thread_id.as_deref()) {
             return;
         }
-        if source.owner_typed && !tainted {
+        if reads_for_rules(source.owner_typed, tainted, source.typed.as_deref()) {
             learn_standing_rules(&db, &exchange, source.typed.as_deref());
         }
         let reply_chars: usize = exchange

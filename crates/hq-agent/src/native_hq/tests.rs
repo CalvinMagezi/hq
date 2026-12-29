@@ -87,6 +87,20 @@ fn a_stated_rule_in_a_typed_turn_is_suggested_and_the_assistants_words_are_not_r
     assert!(items[0].title.contains("Always give dates as 2026-12-05."));
 }
 
+/// A chat stays marked long after it read one outside note, and a rule typed there is still the
+/// owner's.
+#[test]
+fn a_marked_chat_is_read_for_rules_only_through_the_typed_words() {
+    assert!(ingest::reads_for_rules(true, true, Some("Always use UGX.")));
+    assert!(!ingest::reads_for_rules(true, true, None));
+    assert!(ingest::reads_for_rules(true, false, None));
+    assert!(!ingest::reads_for_rules(
+        false,
+        false,
+        Some("Always use UGX.")
+    ));
+}
+
 /// A file the owner attached, or a message they quoted, stands in the prompt under their name. What
 /// it says is not theirs, so it teaches no rule and no "Remember that", in a clean chat too.
 #[test]
