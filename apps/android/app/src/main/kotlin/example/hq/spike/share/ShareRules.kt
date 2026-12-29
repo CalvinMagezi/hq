@@ -38,16 +38,39 @@ object ShareRules {
         }
     }
 
+    /** Whether a shared file is a recording HQ can try to write out. Some apps name no type, so the file's ending is read then. */
+    fun isAudio(mime: String, name: String): Boolean {
+        val type = mime.substringBefore(';').trim().lowercase()
+        if (type.startsWith("audio/") || type == "application/ogg") return true
+        return (type.isEmpty() || type == "application/octet-stream") && name.substringAfterLast('.', "").lowercase() in AUDIO_ENDINGS
+    }
+
+    private val AUDIO_ENDINGS = setOf("opus", "ogg", "oga", "m4a", "mp3", "wav", "amr", "aac", "flac")
+
+    /**
+     * The message for recordings written out on the phone: the question, then each one's words quoted and named, so a reader of the
+     * chat (and the model) can tell what the owner wrote from what was said on a recording.
+     */
+    fun voiceMessage(question: String, heard: List<Pair<String, String>>, fallback: String, label: (String) -> String): String = buildString {
+        append(question.trim().ifEmpty { fallback })
+        for ((name, words) in heard) {
+            append("\n\n").append(label(name)).append("\n")
+            append(words.lines().joinToString("\n") { "> $it" })
+        }
+    }
+
     /**
      * Whether shared files may be sent now. A file that failed, is too big or is empty is not sent, so Send waits until the owner has
      * retried or removed it: sending the rest in silence would leave them thinking all of it went.
      */
     internal fun gate(statuses: List<SharedStatus>): SendGate = when {
-        SharedStatus.Uploading in statuses -> SendGate.Uploading
-        statuses.any { it == SharedStatus.Failed || it == SharedStatus.TooBig || it == SharedStatus.Empty } -> SendGate.Fix
+        SharedStatus.Uploading in statuses || SharedStatus.Listening in statuses -> SendGate.Uploading
+        statuses.any { it in STUCK } -> SendGate.Fix
         SharedStatus.Ready in statuses -> SendGate.Go
         else -> SendGate.Nothing
     }
+
+    private val STUCK = setOf(SharedStatus.Failed, SharedStatus.TooBig, SharedStatus.Empty, SharedStatus.NeedsModel, SharedStatus.NoWords, SharedStatus.TooLong)
 
     /** The message that goes with shared files: what the owner typed, or the fallback line when they typed nothing. */
     fun fileMessage(question: String, fallback: String): String = question.trim().ifEmpty { fallback }

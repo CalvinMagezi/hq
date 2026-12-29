@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
@@ -25,6 +27,8 @@ internal sealed interface VoiceState {
 private const val HQ_PACKAGE = "online.agenthq.app"
 /** Tells HQ this is someone dictating: it waits through pauses and ends on stop. */
 private const val EXTRA_DICTATE = "online.agenthq.extra.DICTATE"
+/** How long a key waits for the last words before it goes in anyway: long enough for a model that is still loading. */
+internal const val LAST_WORDS_WAIT_MS = 5_000L
 
 /**
  * Speech to text by way of the HQ app's own on-device recogniser, so the keyboard carries no model and still
@@ -35,11 +39,18 @@ internal class Dictator(
     private val context: Context,
     private val connection: () -> InputConnection?,
     private val onState: (VoiceState) -> Unit,
+    private val find: (Context) -> ComponentName? = ::hqRecognizer,
 ) {
     private var recognizer: SpeechRecognizer? = null
     private var before = ""
     private var heard = false
     private var listening = false
+    /** Told to stop, and the last words are not back yet. */
+    private var finishing = false
+    /** Keys pressed meanwhile, to go in after those words. */
+    private val waiting = mutableListOf<() -> Unit>()
+    private val handler = Handler(Looper.getMainLooper())
+    private val giveUp = Runnable { cancel() }
 
     val active: Boolean get() = recognizer != null
 
@@ -49,7 +60,7 @@ internal class Dictator(
         if (active) return
         // Before Android 12 the system did not check who may use another app's recogniser, so HQ keeps it off.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return onState(VoiceState.Problem(R.string.voice_needs_android_12))
-        val hq = service() ?: return onState(VoiceState.Problem(R.string.voice_needs_hq))
+        val hq = find(context) ?: return onState(VoiceState.Problem(R.string.voice_needs_hq))
         before = connection()?.getTextBeforeCursor(LOOKBACK, 0)?.toString().orEmpty()
         heard = false
         listening = false
@@ -72,10 +83,33 @@ internal class Dictator(
     fun stop() {
         if (!listening) return cancel()
         listening = false
+        finishing = true
         recognizer?.stopListening()
     }
 
-    /** Ends at once, keeping the words already in the box. */
+    /**
+     * A key was pressed while the mic was on. Words come back a second or so after they are said, so ending at once
+     * would lose the last of them: the mic stops, and [key] runs once they are in. False when there is nothing to
+     * wait for (the mic is off, or was not listening yet), and the caller types the key itself.
+     */
+    fun finishThen(key: () -> Unit): Boolean {
+        if (listening) stop()
+        if (!finishing) {
+            cancel()
+            return false
+        }
+        if (waiting.isEmpty()) handler.postDelayed(giveUp, LAST_WORDS_WAIT_MS)
+        waiting.add(key)
+        return true
+    }
+
+    /** The text box is going away: ends, and keys still waiting go nowhere. */
+    fun drop() {
+        waiting.clear()
+        cancel()
+    }
+
+    /** Ends at once, keeping the words already in the box; keys that were waiting go in after them. */
     fun cancel() {
         if (!active) return
         connection()?.finishComposingText()
@@ -84,17 +118,16 @@ internal class Dictator(
     }
 
     private fun done(state: VoiceState) {
+        handler.removeCallbacks(giveUp)
         recognizer?.destroy()
         recognizer = null
-        onState(state)
-    }
-
-    private fun service(): ComponentName? {
-        val packages = context.packageManager
-        if (packages.checkSignatures(context.packageName, HQ_PACKAGE) != PackageManager.SIGNATURE_MATCH) return null
-        val info = packages.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE).setPackage(HQ_PACKAGE), 0)
-            .firstOrNull()?.serviceInfo ?: return null
-        return ComponentName(info.packageName, info.name)
+        listening = false
+        finishing = false
+        val keys = waiting.toList()
+        waiting.clear()
+        // Someone already typing does not need to be told that nothing was heard.
+        onState(if (keys.isEmpty()) state else VoiceState.Off)
+        keys.forEach { it() }
     }
 
     private inner class Listener(private val mine: SpeechRecognizer) : RecognitionListener {
@@ -145,6 +178,15 @@ internal class Dictator(
         private fun spoken(results: Bundle?): String? =
             results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
     }
+}
+
+/** HQ's recogniser, and only from an HQ app signed with the same key as this keyboard. */
+private fun hqRecognizer(context: Context): ComponentName? {
+    val packages = context.packageManager
+    if (packages.checkSignatures(context.packageName, HQ_PACKAGE) != PackageManager.SIGNATURE_MATCH) return null
+    val info = packages.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE).setPackage(HQ_PACKAGE), 0)
+        .firstOrNull()?.serviceInfo ?: return null
+    return ComponentName(info.packageName, info.name)
 }
 
 /** Dictated words joined to the text [before] the cursor: a space where one is missing, a capital to open a sentence. */
