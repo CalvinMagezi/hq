@@ -145,3 +145,21 @@ fn meaning_finds_a_section_no_word_of_the_query_is_in() {
     fx.sync(100);
     assert_eq!(pending(&fx.index, "fake", 100).unwrap().len(), 1);
 }
+
+#[test]
+fn listed_questions_do_not_count_a_note_twice() {
+    let fx = Fixture::new();
+    fx.save(
+        "Notebooks/says.md",
+        "# Fence wire\n\nFence wire costs forty.\n",
+    );
+    fx.save(
+        "Notebooks/lists.md",
+        "---\nanswers:\n- What does the fence wire cost?\n---\nA long page about the yard, \
+         its gate, its shed, its well and its path. A fence is mentioned, wire too, and one cost.\n",
+    );
+    fx.sync(100);
+    let hits = search(&fx.index, "What does the fence wire cost?", None, 5).unwrap();
+    assert_eq!(hits[0].path, "Notebooks/says.md");
+    assert_eq!(hits.len(), 2);
+}
