@@ -365,6 +365,10 @@ impl AskOwnerTool {
 
 /// In tests, those of the crates built on this one included, a wait is a few polls, not seconds.
 fn wait_for(secs: u64) -> Duration {
+    #[cfg(test)]
+    if tests::PATIENT.get() {
+        return Duration::from_secs(60);
+    }
     if cfg!(any(test, feature = "test-util")) {
         APPROVAL_POLL * 3
     } else {

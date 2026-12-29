@@ -109,6 +109,9 @@ pub struct BrandLook {
     pub font: Option<String>,
     /// The kit's own font files.
     pub font_dir: Option<PathBuf>,
+    /// How to reach the company, a line each: the head of a letter, the foot of a one-pager and a
+    /// cover page.
+    pub contact: Vec<String>,
     /// The logo for white and pale backgrounds.
     pub logo: Option<Logo>,
     /// The logo for dark backgrounds. The other one is never put on a dark background instead.
@@ -159,6 +162,7 @@ impl BrandLook {
             centered: kit.title_align == TitleAlign::Center,
             font: clean_name(&kit.font),
             font_dir: kit.font_dir.clone(),
+            contact: contact(&kit.contact),
             logo: kit.logo_light.as_deref().and_then(Logo::load),
             logo_dark: kit.logo_dark.as_deref().and_then(Logo::load),
             main,
@@ -197,6 +201,23 @@ impl BrandLook {
         }
         out
     }
+}
+
+/// Contact lines fit for a letterhead: at most six, one line of 90 characters each.
+fn contact(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|l| {
+            l.chars()
+                .filter(|c| !c.is_control())
+                .take(90)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
+        .filter(|l| !l.is_empty())
+        .take(6)
+        .collect()
 }
 
 /// The brand's own colour when white text reads well on it, else the first of its other colours

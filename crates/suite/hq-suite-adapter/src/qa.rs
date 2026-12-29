@@ -135,6 +135,12 @@ pub fn check(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Qa> {
     match crate::look::render(vault, note_rel, max_pages) {
         Ok(looked) => {
             qa.pages = looked.pages;
+            if looked.pages > 1 && kind == "doc" && is_one_pager(&text) {
+                qa.warnings.push(format!(
+                    "This is a one-pager and it takes {} pages. Cut words (not type size) until it fits one.",
+                    looked.pages
+                ));
+            }
             let letterhead = kind != "slides"
                 && hq_export::BrandLook::of_note(vault, &text)
                     .is_ok_and(|b| b.is_some_and(|b| b.logo.is_some()));
@@ -157,6 +163,11 @@ pub fn check(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Qa> {
         Err(e) => qa.render_error = Some(format!("{e:#}")),
     }
     Ok(qa)
+}
+
+fn is_one_pager(text: &str) -> bool {
+    let (meta, _) = hq_suite_md::SuiteMeta::read(Document::parse(text).frontmatter());
+    meta.layout == Some(hq_suite_md::meta::PageLayout::OnePager)
 }
 
 /// Every formula of every sheet block that gives an error, the first few by cell and the total.

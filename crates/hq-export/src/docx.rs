@@ -14,6 +14,7 @@ use crate::assets::AssetLoader;
 use crate::doc::{Align, Block, Document, Inline, ListItem, Table};
 use crate::docx_brand;
 use crate::error::ExportError;
+use crate::layout::Layout;
 use crate::theme::Theme;
 use crate::util::{callout_color, capitalise};
 
@@ -81,6 +82,8 @@ struct Writer {
     abstracts: Vec<d::AbstractNumbering>,
     numberings: Vec<d::Numbering>,
     assets: AssetLoader,
+    /// Space after an item of a list, in twentieths of a point.
+    after_item: u32,
     /// How many boxes (quote, callout) the block being written sits inside.
     nested: usize,
 }
@@ -112,11 +115,16 @@ pub fn to_docx(
         abstracts: Vec::new(),
         numberings: Vec::new(),
         assets: AssetLoader::new(asset_root),
+        after_item: theme.layout.sizes().after_item,
         nested: 0,
     };
 
+    let doc = &*crate::layout::settled(doc, theme.layout);
+    let sizes = theme.layout.sizes();
+    let letter = theme.layout == Layout::Letter;
     let brand = theme.brand.as_deref();
     let opening = match theme.cover {
+        _ if letter => Vec::new(),
         Some(_) => docx_brand::cover(&doc.title, &theme.cover_lines(), brand),
         None => docx_brand::title(&doc.title, brand),
     };
@@ -148,25 +156,26 @@ pub fn to_docx(
                 .east_asia(&font)
                 .cs(&font),
         )
-        .default_size(22)
-        // A little air between paragraphs and lines: 6 pt after, 1.15 line spacing.
+        .default_size(sizes.body)
+        // A little air between paragraphs and lines: 6 pt after and 1.15 line spacing in an
+        // ordinary document.
         .default_line_spacing(
             d::LineSpacing::new()
                 .line_rule(d::LineSpacingType::Auto)
-                .line(276)
-                .after(120),
+                .line(sizes.line)
+                .after(sizes.after),
         )
         .page_size(11906, 16838)
         .page_margin(docx_brand::margins(theme))
         .add_style(
             d::Style::new("Title", d::StyleType::Paragraph)
                 .name("Title")
-                .size(48)
+                .size(sizes.title)
                 .bold()
                 .color(brand.map_or(accent.as_str(), |b| b.title_color()))
                 .line_spacing(d::LineSpacing::new().before(0).after(200)),
         );
-    for (n, size) in [40usize, 32, 28, 26, 24, 22].into_iter().enumerate() {
+    for (n, size) in sizes.headings.into_iter().enumerate() {
         let n = n + 1;
         docx = docx.add_style(
             d::Style::new(format!("Heading{n}"), d::StyleType::Paragraph)
@@ -176,27 +185,31 @@ pub fn to_docx(
                 .color(&accent)
                 .line_spacing(
                     d::LineSpacing::new()
-                        .before(if n <= 2 { 320 } else { 240 })
-                        .after(100),
+                        .before(if n <= 2 {
+                            sizes.before_heading
+                        } else {
+                            sizes.before_heading * 3 / 4
+                        })
+                        .after(sizes.after_heading),
                 ),
         );
     }
 
-    let mut footer = d::Paragraph::new().align(d::AlignmentType::Right);
-    if !theme.footer.is_empty() {
-        footer = footer.add_run(
-            d::Run::new()
-                .add_text(format!("{}   ", theme.footer))
-                .size(16)
-                .color("777777"),
-        );
-    }
-    footer = footer.add_page_num(d::PageNum::new());
-    docx = docx.footer(d::Footer::new().add_paragraph(footer));
+    docx = docx.footer(docx_brand::footer(theme, true));
     if let Some(header) = docx_brand::header(theme) {
         docx = docx.header(header);
     }
-    if theme.cover.is_some() {
+    if letter {
+        // The first page has the letterhead and no page number; a second page is an ordinary one.
+        // As with a cover, these go in after the ordinary header and footer.
+        let head = docx_brand::letterhead(theme)
+            .or_else(|| docx_brand::header(theme))
+            .unwrap_or_else(|| d::Header::new().add_paragraph(d::Paragraph::new()));
+        docx = docx
+            .title_pg()
+            .first_header(head)
+            .first_footer(docx_brand::footer(theme, false));
+    } else if theme.cover.is_some() {
         // The cover carries no header and no page number. The library numbers header files with
         // the ordinary one first, so this one is added after it or the two change places.
         docx = docx
@@ -401,7 +414,11 @@ impl Writer {
             let ends_the_list = ctx.indent == 0 && at + 1 == items.len() && rest.is_empty();
             lead = lead
                 .keep_lines(false)
-                .line_spacing(d::LineSpacing::new().after(if ends_the_list { 160 } else { 60 }));
+                .line_spacing(d::LineSpacing::new().after(if ends_the_list {
+                    self.after_item + 100
+                } else {
+                    self.after_item
+                }));
             out.push(Child::p(lead));
             for block in rest {
                 match block {
