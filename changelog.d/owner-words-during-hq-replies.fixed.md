@@ -1,0 +1,1 @@
+- A message sent while HQ is replying on its own (after a helper finishes, a routine, a passed-on prompt) now gets its own reply with your full tools, as soon as that one ends. It used to be steered into HQ's reply, which could not start helpers or change settings and said so.
