@@ -117,7 +117,7 @@ Reply with one JSON object and nothing else, at most 3 ops:\n\
 {\"ops\":[\
 {\"op\":\"add\",\"name\":\"skill\",\"section\":\"heading to add under\",\"line\":\"one rule\",\"reason\":\"one sentence for the owner\"},\
 {\"op\":\"patch\",\"name\":\"skill\",\"old\":\"exact body text\",\"new\":\"replacement\",\"reason\":\"...\"},\
-{\"op\":\"create\",\"name\":\"kebab-case-name\",\"description\":\"under 120 chars, when to use it\",\
+{\"op\":\"create\",\"name\":\"kebab-case-name\",\"description\":\"one sentence under 110 chars: what it does and when\",\
 \"hints\":[\"phrase\"],\"content\":\"title, then numbered steps of one line each\",\"reason\":\"...\"},\
 {\"op\":\"hints\",\"name\":\"skill\",\"add\":[\"phrase\"],\"reason\":\"...\"}],\
 \"verdicts\":{\"<each recently loaded skill>\":\"helped|hurt|unused\"}}";
