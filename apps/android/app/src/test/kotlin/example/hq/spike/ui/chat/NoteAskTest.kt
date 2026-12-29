@@ -21,22 +21,22 @@ class NoteAskTest {
 
     @Test fun theMessageIsThePathInBackticksThenABlankLineThenTheWords() {
         // The web builds the same text, so a question asked on either screen is found by the other.
-        assertEquals("`Projects/Supplier quotes/Quote.md`\n\nSummarize", NoteAsks.askText(quote, "  Summarize "))
+        assertEquals("`Projects/Supplier quotes/Quote.md`\n\nSummarise", NoteAsks.askText(quote, "  Summarise "))
     }
 
     @Test fun aMessageWrittenThatWayGivesBackTheNoteAndTheWords() {
-        assertEquals(quote to "Summarize", NoteAsks.parse(NoteAsks.askText(quote, "Summarize")))
+        assertEquals(quote to "Summarise", NoteAsks.parse(NoteAsks.askText(quote, "Summarise")))
         assertEquals(quote to "What is next?\nAnd by when?", NoteAsks.parse("`$quote`\n\nWhat is next?\nAnd by when?"))
-        assertEquals(quote to "Summarize", NoteAsks.parse("`$quote`\r\n\r\nSummarize"))
+        assertEquals(quote to "Summarise", NoteAsks.parse("`$quote`\r\n\r\nSummarise"))
     }
 
     @Test fun anyOtherMessageIsNotAnAsk() {
-        assertNull(NoteAsks.parse("Summarize"))
+        assertNull(NoteAsks.parse("Summarise"))
         assertNull(NoteAsks.parse("`$quote`"))
         assertNull(NoteAsks.parse("`$quote`\n\n   "))
         assertNull(NoteAsks.parse("`$quote` what does this say?"))
         assertNull(NoteAsks.parse("`val x = 1`\n\nwhy does this fail?"))
-        assertNull(NoteAsks.parse("hello `$quote`\n\nSummarize"))
+        assertNull(NoteAsks.parse("hello `$quote`\n\nSummarise"))
     }
 
     @Test fun nothingAskedIsNoCard() {
@@ -45,25 +45,25 @@ class NoteAskTest {
     }
 
     @Test fun aQuestionWithNoAnswerYetIsWaiting() {
-        val card = NoteAsks.cards(listOf(reply("0", "earlier"), asked("1", quote, "Summarize"))).single()
+        val card = NoteAsks.cards(listOf(reply("0", "earlier"), asked("1", quote, "Summarise"))).single()
         assertEquals(AskReply.Waiting, card.reply)
-        assertEquals("Summarize", card.question)
+        assertEquals("Summarise", card.question)
         assertEquals(quote, card.path)
     }
 
     @Test fun theFirstReplyAfterTheQuestionIsTheAnswer() {
-        val card = NoteAsks.cards(listOf(reply("0", "an earlier reply"), asked("1", quote, "Summarize"), reply("2", "The new quote is lower."), reply("3", "More."))).single()
+        val card = NoteAsks.cards(listOf(reply("0", "an earlier reply"), asked("1", quote, "Summarise"), reply("2", "The new quote is lower."), reply("3", "More."))).single()
         assertEquals(AskReply.Answered("The new quote is lower."), card.reply)
     }
 
     @Test fun theLatestQuestionAboutANoteIsTheOneShown() {
-        val card = NoteAsks.cards(listOf(asked("1", quote, "Summarize"), reply("2", "Old answer."), asked("3", quote, "What next?"), reply("4", "New answer."))).single()
+        val card = NoteAsks.cards(listOf(asked("1", quote, "Summarise"), reply("2", "Old answer."), asked("3", quote, "What next?"), reply("4", "New answer."))).single()
         assertEquals("What next?", card.question)
         assertEquals(AskReply.Answered("New answer."), card.reply)
     }
 
     @Test fun eachNoteKeepsItsOwnQuestionAndAnswer() {
-        val cards = NoteAsks.cards(listOf(asked("1", quote, "Summarize"), reply("2", "About the quote."), asked("3", other, "Draft a reply"), reply("4", "About the day.")))
+        val cards = NoteAsks.cards(listOf(asked("1", quote, "Summarise"), reply("2", "About the quote."), asked("3", other, "Draft a reply"), reply("4", "About the day.")))
         assertEquals(2, cards.size)
         assertEquals(AskReply.Answered("About the quote."), NoteAsks.cardFor(cards, quote)!!.reply)
         assertEquals(AskReply.Answered("About the day."), NoteAsks.cardFor(cards, other)!!.reply)
@@ -71,30 +71,30 @@ class NoteAskTest {
     }
 
     @Test fun aBlankReplyIsNotAnAnswer() {
-        assertEquals(AskReply.Waiting, NoteAsks.cards(listOf(asked("1", quote, "Summarize"), reply("2", "  "))).single().reply)
+        assertEquals(AskReply.Waiting, NoteAsks.cards(listOf(asked("1", quote, "Summarise"), reply("2", "  "))).single().reply)
     }
 
     @Test fun aQuestionThatDidNotLeaveThePhoneSaysSo() {
-        val sent = user("1", NoteAsks.askText(quote, "Summarize"), notSent = true)
+        val sent = user("1", NoteAsks.askText(quote, "Summarise"), notSent = true)
         assertEquals(AskReply.NotSent, NoteAsks.cards(listOf(sent)).single().reply)
-        val refused = user("1", NoteAsks.askText(quote, "Summarize"), refused = "Too long")
+        val refused = user("1", NoteAsks.askText(quote, "Summarise"), refused = "Too long")
         assertEquals(AskReply.NotSent, NoteAsks.cards(listOf(refused)).single().reply)
     }
 
     @Test fun aQuestionStillOnItsWayIsWaitingNotFailed() {
-        val sending = UiMessage("1", Speaker.User, NoteAsks.askText(quote, "Summarize"), sending = true)
-        val queued = UiMessage("2", Speaker.User, NoteAsks.askText(other, "Summarize"), queued = true)
+        val sending = UiMessage("1", Speaker.User, NoteAsks.askText(quote, "Summarise"), sending = true)
+        val queued = UiMessage("2", Speaker.User, NoteAsks.askText(other, "Summarise"), queued = true)
         assertEquals(listOf(AskReply.Waiting, AskReply.Waiting), NoteAsks.cards(listOf(sending, queued)).map { it.reply })
     }
 
     @Test fun aReplyIsNeverTakenForAQuestion() {
         // HQ quoting a note on its first line is an answer, not an ask.
-        assertTrue(NoteAsks.cards(listOf(reply("1", NoteAsks.askText(quote, "Summarize")))).isEmpty())
+        assertTrue(NoteAsks.cards(listOf(reply("1", NoteAsks.askText(quote, "Summarise")))).isEmpty())
     }
 
     @Test fun theCardComesBackWhenTheThreadIsLoadedAgain() {
         // After a restart the thread comes from HQ with the same messages, and the card is the same.
-        val thread = listOf(asked("1", quote, "Summarize"), reply("2", "The new quote is lower."))
+        val thread = listOf(asked("1", quote, "Summarise"), reply("2", "The new quote is lower."))
         assertEquals(NoteAsks.cards(thread), NoteAsks.cards(thread.map { it.copy(id = "saved-${it.id}", createdAt = "2026-10-21T08:00:00Z") }))
     }
 

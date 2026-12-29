@@ -5,6 +5,7 @@ import { agoText, clock as clockOf } from '../thisComputer'
 import { ACTION_KEY, afterTry, grouped, minutesLeft, nothingFound, rowAction, rowLine, shortHome, stateLabel, tone as stateTone, type HelperView } from '../helpers'
 import { $, button, card, confirmDialog, copy, el, groupHead, guarded, message, onPress, redraw, setNeeds, shortPath, show, toast } from './dom'
 import { currentReport, pairedHub } from './host'
+import { agentLook } from '../terminals/agents'
 
 interface ClaudeHub {
   name: string
@@ -73,7 +74,7 @@ function agentRow(a: Agent): HTMLElement {
   main.append(
     el('b', a.name),
     el('span', a.title || shortPath(a.cwd)),
-    el('span', t('hh_started', { name: a.agent ?? a.name, ago: agoText(a.age_secs) }), 'muted'),
+    el('span', t('hh_started', { name: a.agent ? agentLook(a.agent).name : a.name, ago: agoText(a.age_secs) }), 'muted'),
   )
   row.append(main, el('span', NEED_LABEL[a.need], a.need === 'blocked' ? 'a-state needs' : 'a-state'))
   // The helper's own page is in the HQ window; a pane here has no session id, so it opens Helpers.

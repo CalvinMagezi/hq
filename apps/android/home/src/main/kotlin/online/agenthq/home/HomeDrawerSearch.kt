@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
@@ -59,7 +60,7 @@ internal fun HomeSearchPill(openSearch: () -> Unit, hqApp: LaunchableApp?, launc
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.weight(1f).heightIn(min = Tokens.TouchTarget)
+            Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).clip(CircleShape)
                 .clickable(role = Role.Button, onClick = openSearch).padding(horizontal = Tokens.Inset),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -247,7 +248,7 @@ private fun DrawerSearchResults(
                 val status = when (row.destination) {
                     HqDestination.CHAT -> row.agentState?.label
                     HqDestination.TASKS -> R.string.search_task_running
-                    HqDestination.INBOX -> R.string.search_approval_pending
+                    HqDestination.INBOX -> R.string.search_waiting_for_you
                 }
                 SearchRow(row.title, row.taskTitle, status?.let { stringResource(it) }) { openRow(row) }
             }
@@ -277,7 +278,7 @@ internal fun LazyListScope.appRows(apps: List<LaunchableApp>, launch: (Launchabl
 internal fun SearchHeading(label: String) {
     BasicText(
         label,
-        Modifier.padding(Tokens.Gap).semantics { heading() },
+        Modifier.padding(horizontal = Tokens.Inset, vertical = Tokens.Gap).semantics { heading() },
         TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = SearchDetailSize),
     )
 }
@@ -292,9 +293,9 @@ private fun SearchRow(
 ) {
     val secondary = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = SearchDetailSize)
     Column(
-        Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget)
+        Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).clip(RoundedCornerShape(Tokens.SmallRadius))
             .then(if (app != null) Modifier.appActions(app, open) else Modifier.clickable(role = Role.Button, onClick = open))
-            .padding(horizontal = Tokens.Gap, vertical = Tokens.Gap),
+            .padding(horizontal = Tokens.Inset, vertical = Tokens.Gap),
         verticalArrangement = Arrangement.Center,
     ) {
         // The padding holds the dot clear of the last letter.

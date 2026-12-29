@@ -34,6 +34,14 @@ impl SteeredReply {
         }
     }
 
+    /// Makes `text`, the answer the run was about to end on, part of the reply whatever follows.
+    pub(super) fn keep(&mut self, text: &str) {
+        self.since.clear();
+        if !text.trim().is_empty() {
+            self.answered.push(text.trim().to_string());
+        }
+    }
+
     /// The start of this step's text, when it was cut off and the rest has not come yet.
     pub(super) fn begun(&self) -> &str {
         &self.begun

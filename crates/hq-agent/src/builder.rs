@@ -869,6 +869,13 @@ impl SessionBuilder {
         session.set_read_script(self.config.agent.read_script);
         session.set_stable_tools(self.config.context_fold.stable_tools);
         session.set_plan_notes(plan_notes);
+        session.set_show_notes(
+            draws
+                && self.is_owner_chat()
+                && self.permission_mode != PermissionMode::DontAsk
+                && self.system_prompt.is_none()
+                && session_config.agent_name == hq_db::adoption::OWNER_AGENT,
+        );
 
         self.apply_system_prompt(
             &mut session,

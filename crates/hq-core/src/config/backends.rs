@@ -143,8 +143,9 @@ pub struct BackendEntry {
     #[serde(default)]
     pub model: Option<String>,
 
-    /// Reasoning effort forwarded to thinking-capable endpoints
-    /// (Kimi K3: low | high | max). None = server default.
+    /// Reasoning effort forwarded to thinking-capable endpoints: Kimi K3 (low | high | max),
+    /// the ChatGPT plan and the Responses wire (low | medium | high | xhigh | max). None = server
+    /// default, except that a GPT Luna model on Copilot is sent `high` for work with tools.
     #[serde(default)]
     pub effort: Option<String>,
 
