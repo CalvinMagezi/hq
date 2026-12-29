@@ -1073,12 +1073,24 @@ impl Host {
         Ok(info)
     }
 
+    /// Gives a command that has a time limit `secs` more from now. HQ calls this while it can
+    /// reach the host and still wants the command; when it stops calling, the limit ends it.
+    pub fn keep(&self, name: &str, secs: u64) -> Result<(), HostError> {
+        self.refuse_if_locked()?;
+        let pane = self.pane(name)?;
+        if !pane.keep_until(unix_now().saturating_add(secs)) {
+            return Err(HostError::NoLimit(name.to_string()));
+        }
+        self.save();
+        Ok(())
+    }
+
     /// Ends the commands whose time is up. The pane stays, exited, so what it printed can still
     /// be read.
     fn reap_expired(&self, names: &[String], now: u64) {
         for name in names {
             let Ok(pane) = self.pane(name) else { continue };
-            if pane.ends_at.is_some_and(|at| now >= at) && pane.status() == PaneStatus::Running {
+            if pane.ends_at().is_some_and(|at| now >= at) && pane.status() == PaneStatus::Running {
                 eprintln!("hq host: stopping '{name}', its time is up");
                 pane.kill();
             }

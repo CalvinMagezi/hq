@@ -160,7 +160,8 @@ pub(crate) struct Pane {
     pub(crate) sandbox: Option<crate::sandbox::SandboxSpec>,
     pub(crate) idle_ttl: Option<std::time::Duration>,
     /// When the host ends it by itself, in unix seconds, whoever can or cannot reach the host then.
-    pub(crate) ends_at: Option<u64>,
+    /// Zero for a pane with no limit. Set at the start and moved only by [`Pane::keep_until`].
+    ends_at: std::sync::atomic::AtomicU64,
     /// Who started it and why, as the starter said (`spawned_by` and so on); shown, never acted on.
     pub(crate) meta: std::collections::BTreeMap<String, String>,
     pub(crate) cwd: PathBuf,
@@ -345,7 +346,7 @@ impl Pane {
             agent: args.agent,
             sandbox: args.sandbox,
             idle_ttl: args.idle_ttl,
-            ends_at: args.ends_at,
+            ends_at: args.ends_at.unwrap_or(0).into(),
             meta: args.meta,
             cwd: args.cwd,
             pid,
@@ -393,7 +394,7 @@ impl Pane {
             agent: args.agent,
             sandbox: args.sandbox,
             idle_ttl: args.idle_ttl,
-            ends_at: args.ends_at,
+            ends_at: args.ends_at.unwrap_or(0).into(),
             meta: args.meta,
             cwd: args.cwd,
             pid: args.pid,
@@ -697,6 +698,21 @@ impl Pane {
     /// Stops the process and everything it started: SIGHUP to the process
     /// group (the agent is its own session leader), then SIGKILL to the group
     /// if the leader is still alive after a grace period. Does nothing once
+    /// When the host ends it by itself, in unix seconds; `None` with no limit.
+    pub(crate) fn ends_at(&self) -> Option<u64> {
+        Some(self.ends_at.load(Ordering::SeqCst)).filter(|at| *at != 0)
+    }
+
+    /// Moves the end of a pane that already has one; whether it has one. A pane started with no
+    /// limit is never given one.
+    pub(crate) fn keep_until(&self, at: u64) -> bool {
+        let had = self.ends_at().is_some();
+        if had {
+            self.ends_at.store(at.max(1), Ordering::SeqCst);
+        }
+        had
+    }
+
     /// the process has exited, so a recycled pid is never signalled.
     pub(crate) fn kill(&self) {
         self.stopping.store(true, Ordering::SeqCst);

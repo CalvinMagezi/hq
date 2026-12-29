@@ -306,6 +306,9 @@ mod tests {
             "trail_marks",
             // The owner's screens. Nothing is seen or touched before a card that names the agent.
             "computer_screen",
+            // Full control of named computers for a named agent, on the owner's card (the owner's choice,
+            // 2026-12-29). Nothing runs before it.
+            "full_pass",
         ];
         for name in names(Trait::KeyNotes) {
             assert_eq!(

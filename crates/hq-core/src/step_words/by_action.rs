@@ -126,6 +126,11 @@ pub(super) const ON_COMPUTER: &[(&str, &str, &str, &str)] = &[
     ("work_pass", "request", "pass_asked_on", "pass_asked"),
     ("work_pass", "run", "command_on", "command_ran"),
     ("work_pass", "", "command_checked_on", "command_checked"),
+    ("full_pass", "request", "pass_asked_on", "pass_asked"),
+    ("full_pass", "give", "pass_asked_on", "pass_asked"),
+    ("full_pass", "run", "command_on", "command_ran"),
+    ("full_pass", "send", "command_on", "command_ran"),
+    ("full_pass", "", "command_checked_on", "command_checked"),
     (
         "helper_setup",
         "status",

@@ -1284,6 +1284,10 @@ impl Conn {
                 let p: Named = parse(params)?;
                 done(host.kill(&p.name))
             }
+            "agent.keep" => {
+                let p: KeepParams = parse(params)?;
+                done(host.keep(&p.name, p.max_life_secs))
+            }
             "agent.remove" => {
                 let p: Named = parse(params)?;
                 done(host.remove(&p.name))

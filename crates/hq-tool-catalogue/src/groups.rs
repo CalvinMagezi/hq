@@ -69,6 +69,8 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("outside_screen", Surfaces::Mcp, outside_screen).db(),
     // Outside agents only: HQ's own chat runs commands with `host_run`.
     spec("work_pass", Surfaces::Mcp, work_pass).db(),
+    spec("full_pass", Surfaces::Chat, full_pass).db(),
+    spec("outside_full_pass", Surfaces::Mcp, outside_full_pass).db(),
     spec("desk_terminal", Surfaces::Chat, desk_terminal).db(),
     spec(
         "outside_desk_terminal",
@@ -178,6 +180,14 @@ fn outside_desk_terminal(s: &ToolServices) -> Tools {
     vec![Box::new(
         hq_tools::desk_terminal::DeskTerminalTool::outside(s.db()),
     )]
+}
+
+fn full_pass(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::full_pass::FullPassTool::chat(s.db()))]
+}
+
+fn outside_full_pass(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::full_pass::FullPassTool::outside(s.db()))]
 }
 
 fn work_pass(s: &ToolServices) -> Tools {

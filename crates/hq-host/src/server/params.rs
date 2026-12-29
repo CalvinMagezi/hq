@@ -306,6 +306,13 @@ pub(super) struct ReadSinceParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct KeepParams {
+    pub(super) name: String,
+    pub(super) max_life_secs: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct TextParams {
     pub(super) name: String,
     pub(super) text: String,
