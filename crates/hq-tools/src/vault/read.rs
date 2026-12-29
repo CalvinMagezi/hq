@@ -556,7 +556,9 @@ impl HqTool for VaultReadSectionTool {
                 "found": false,
                 "path": path,
                 "heading": heading,
-                "message": format!("Heading '{}' not found in note", heading)
+                "message": format!(
+                    "Heading '{heading}' not found in note. List its headings with `vault_outline`."
+                )
             })),
         }
     }

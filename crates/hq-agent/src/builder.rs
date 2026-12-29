@@ -919,6 +919,8 @@ impl SessionBuilder {
 mod cache_prefix_tests;
 #[cfg(test)]
 mod compat_tests;
+#[cfg(test)]
+mod routing_asks;
 #[cfg(all(test, feature = "suite"))]
 mod scenarios;
 #[cfg(test)]

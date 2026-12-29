@@ -400,9 +400,10 @@ fn args(raw: &str) -> Value {
 async fn scripted(sc: &Scenario, session: &AgentSession) -> Result<(), String> {
     let names = session.tool_names().await;
     let deferred = session.deferred_tool_catalog().await;
+    let loaded = session.loaded_tool_catalog().await;
     match &sc.check {
         Pointed(wanted) => {
-            let named = crate::tool_hint::likely_tools(sc.ask, &deferred);
+            let named = crate::tool_hint::likely_tools(sc.ask, &deferred, &loaded);
             let eager = wanted
                 .iter()
                 .any(|t| names.iter().any(|n| n == t) && !deferred.iter().any(|(d, _)| d == t));

@@ -196,6 +196,18 @@ pub const NOT_ASKED: &str = "Nothing ran and the owner was not asked about it. I
 /// Run `validate`, then `execute` only when it passes. Every caller of an
 /// `HqTool` goes through here, so a tool's validation is never skipped.
 pub async fn validate_and_execute(tool: &dyn HqTool, args: Value) -> Result<Value> {
+    run_checked(tool, args).await.map_err(|e| {
+        match crate::next_step::after_not_found(tool.name(), &crate::util::error_text(&e)) {
+            Some(next) => {
+                let said = format!("{e}. {next}");
+                e.context(said)
+            }
+            None => e,
+        }
+    })
+}
+
+async fn run_checked(tool: &dyn HqTool, args: Value) -> Result<Value> {
     if tool.checks_arguments() {
         return validated(tool, checked_arguments(tool, args)?).await;
     }
@@ -225,6 +237,13 @@ pub async fn validate_and_execute(tool: &dyn HqTool, args: Value) -> Result<Valu
                     .filter(|name| !said.contains(name.as_str()))
                     .map(|name| format!("`{name}` is required")),
             );
+            // A call that left something out is shown the whole call, so the next one is right.
+            if !missing.is_empty() {
+                why.push(format!(
+                    "call shape: {}",
+                    signature_of(tool.name(), &parameters)
+                ));
+            }
             if why.is_empty() {
                 return Err(e);
             }
@@ -248,6 +267,17 @@ async fn validated(tool: &dyn HqTool, args: Value) -> Result<Value> {
 /// What [`validate_and_execute`] would refuse before running anything. The chat asks this before it
 /// puts a call on the owner's card, so nobody approves a call that could never have run.
 pub async fn check_before_asking(tool: &dyn HqTool, args: &Value) -> ValidationResult {
+    let mut checked = check_arguments_and_validate(tool, args).await;
+    if let ValidationResult::Err { message, .. } = &mut checked
+        && let Some(next) = crate::next_step::after_not_found(tool.name(), message)
+    {
+        message.push_str(". ");
+        message.push_str(&next);
+    }
+    checked
+}
+
+async fn check_arguments_and_validate(tool: &dyn HqTool, args: &Value) -> ValidationResult {
     if !tool.checks_arguments() {
         return tool.validate(args).await;
     }
@@ -1281,14 +1311,18 @@ mod tests {
         let e = validate_and_execute(&Fails, args).await.unwrap_err();
         assert_eq!(
             e.to_string(),
-            "cannot read it (`file` is not an argument (did you mean `path`?))"
+            "cannot read it (`file` is not an argument (did you mean `path`?); call shape: \
+             fails(path*: string))"
         );
         assert!(e.downcast_ref::<std::fmt::Error>().is_some());
 
         let e = validate_and_execute(&Fails, serde_json::json!({}))
             .await
             .unwrap_err();
-        assert_eq!(e.to_string(), "cannot read it (`path` is required)");
+        assert_eq!(
+            e.to_string(),
+            "cannot read it (`path` is required; call shape: fails(path*: string))"
+        );
         assert!(e.downcast_ref::<std::fmt::Error>().is_some());
     }
 }

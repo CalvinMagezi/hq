@@ -210,14 +210,15 @@ impl AgentSession {
     /// and the tools not loaded yet (see `crate::tool_hint`). `None` for most turns. The tools it
     /// names are remembered so a later load of one can be counted as the hint being followed.
     pub(super) async fn tool_hint_line(&mut self, message: &str) -> Option<String> {
-        let (deferred, can_run_own) = {
+        let (deferred, loaded, can_run_own) = {
             let tools = self.tools.lock().await;
             (
                 tools.deferred_catalog(),
+                tools.loaded_catalog(),
                 tools.names().any(|n| n == hq_tools::my_tool::TOOL),
             )
         };
-        let names = crate::tool_hint::likely_tools(message, &deferred);
+        let names = crate::tool_hint::likely_tools(message, &deferred, &loaded);
         self.last_hinted = names.clone();
         let own = can_run_own
             .then_some(self.telemetry_db.as_ref())
@@ -226,7 +227,7 @@ impl AgentSession {
         if !names.is_empty() {
             self.note_routing(hq_db::tool_routing::HINT_SHOWN, &names.join(","));
         }
-        let found = crate::tool_hint::hint_line(message, &deferred);
+        let found = crate::tool_hint::hint_line(message, &deferred, &loaded);
         match (found, own) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
@@ -369,6 +370,14 @@ impl AgentSession {
         let catalog = tools.deferred_catalog();
 
         let matches = rank_tool_matches(&catalog, query, max_results);
+        // Searching for something that is already in hand would otherwise load a near miss.
+        let in_hand = loaded_answer(&tools.loaded_catalog(), &catalog, query).and_then(|name| {
+            let def = tools.definition_for(&name)?;
+            let shape = hq_tool_api::registry::signature_of(&def.name, &def.parameters);
+            Some(format!(
+                "Already loaded, call it directly without searching: {shape}\n\n"
+            ))
+        });
 
         self.note_routing(
             if matches.is_empty() {
@@ -398,7 +407,7 @@ impl AgentSession {
             return Ok(hq_core::types::ToolResult {
                 content: vec![ToolResultContent {
                     r#type: "text".to_string(),
-                    text,
+                    text: in_hand.unwrap_or(text),
                 }],
                 details: None,
                 context_modifier: None,
@@ -423,6 +432,9 @@ impl AgentSession {
         } else {
             "Loaded. You can call these now; the full parameter schema is attached to each.\n\n"
         });
+        if let Some(in_hand) = in_hand {
+            output.insert_str(0, &in_hand);
+        }
         for name in &found {
             if let Some(def) = tools.definition_for(name) {
                 let shape = hq_tool_api::registry::signature_of(&def.name, &def.parameters);
@@ -695,6 +707,20 @@ mod arg_preview_tests {
 /// Catalogue entries that match the query, best first and catalogue order among equals, at most
 /// `max_results`. Scoring is the shared offline ranker in `hq_tool_api::tool_rank`, so native
 /// `tool_search` and the gateway's `hq_discover` find the same tools for the same words.
+/// The loaded tool that answers `query` better than anything deferred, if one does.
+fn loaded_answer(
+    loaded: &[(String, String)],
+    deferred: &[(String, String)],
+    query: &str,
+) -> Option<String> {
+    let both: Vec<(String, String)> = loaded.iter().chain(deferred).cloned().collect();
+    let best = &rank_tool_matches(&both, query, 1).first()?.0;
+    loaded
+        .iter()
+        .any(|(name, _)| name == best)
+        .then(|| best.clone())
+}
+
 fn rank_tool_matches<'a>(
     catalog: &'a [(String, String)],
     query: &str,
@@ -717,7 +743,7 @@ fn rank_tool_matches<'a>(
 
 #[cfg(test)]
 mod tool_search_tests {
-    use super::rank_tool_matches;
+    use super::{loaded_answer, rank_tool_matches};
 
     fn cat() -> Vec<(String, String)> {
         [
@@ -729,6 +755,23 @@ mod tool_search_tests {
         .iter()
         .map(|(a, b)| (a.to_string(), b.to_string()))
         .collect()
+    }
+
+    #[test]
+    fn a_search_for_something_in_hand_names_the_loaded_tool() {
+        let loaded = vec![(
+            "notify_owner".to_string(),
+            "Send the owner a notification".to_string(),
+        )];
+        assert_eq!(
+            loaded_answer(&loaded, &cat(), "send a notification").as_deref(),
+            Some("notify_owner")
+        );
+        assert_eq!(
+            loaded_answer(&loaded, &cat(), "export an office file"),
+            None
+        );
+        assert_eq!(loaded_answer(&loaded, &cat(), "zzzz"), None);
     }
 
     fn names(q: &str, n: usize) -> Vec<String> {
