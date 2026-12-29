@@ -35,8 +35,8 @@ this-device`). The card says so, the saved logins never leave the phone, and Sto
 lanes.
 If no computer is connected and none is named, HQ says this and asks you on a new card.
 
-Only HQ's own engine (Ekyuma) runs there, so `engine chromium`, `device` and `phone` are refused, and a
-page built by its own scripts needs `scripts: true`. `test_browser`, for helpers and outside agents,
+Only HQ's own engine (Ekyuma) runs there, so `engine chromium`, `device` and `phone` are refused.
+`test_browser`, for helpers and outside agents,
 still tests on your computers only. One thing differs from a computer: a lane is a process of the HQ
 app, so it can read the files the app can read if a flaw in the engine let a page take it over.
 
@@ -293,7 +293,7 @@ Then ask HQ to test it, or ask HQ to have a helper test it. You approve one card
 and carries on. If a site and its sign-in page are on different addresses, both are on the card.
 
 `sign_in` works on both engines. A run with a login uses Ekyuma, HQ's own engine, and its page scripts
-run unless the call says `scripts: false`. Ekyuma loads only from the addresses on the card. So if your app
+run, as they do with no login, unless the call says `scripts: false`. Ekyuma loads only from the addresses on the card. So if your app
 needs files or a sign-in service from another address, list that address in `allow`, or ask for
 `engine: chromium`, which may load such parts from other public addresses (`services`). A run as a phone
 (`device`, `phone`) still uses Chromium, and so does one that asks for `services: true`.
@@ -441,8 +441,8 @@ event log (`crates/hq-cli/tests/e2e_lane.rs`).
 ## Two engines, one protocol
 
 - **ekyuma** (the default, a saved login included): the open-source Rust engine, run as `hq e2e-worker`. It reads pages the
-  server renders. With `scripts: true` it also runs the page's own scripts (React apps included,
-  with fetch, XHR and WebSocket through the lane's address list). It has no layout and no streams. A live page answers late: `wait` listens for a while, then `look`.
+  server renders, and runs the page's own scripts (React apps included, with fetch, XHR and
+  WebSocket through the lane's address list) unless the call says `scripts: false`. It has no layout and no streams. A live page answers late: `wait` listens for a while, then `look`.
 - **chromium** (the default as a phone, and for a journey or a poor connection with no login): a real
   Chromium driven through Playwright. It needs node 20 or newer on that computer. If Playwright is not there, HQ fetches its
   driver once, one package held to a known hash with no install script run, into

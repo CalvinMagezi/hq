@@ -213,6 +213,10 @@ pub(super) fn read_page(html: &str, base: &str) -> ReadPage {
 /// `1`, `true`, `on` or `yes`, because it sends the page URL to a third party.
 pub(super) const JINA_ENV: &str = "HQ_WEB_FETCH_JINA";
 
+/// What to do about a page that only its own scripts can fill: HQ's test browser runs them. Said
+/// with the two notes below, so a caller is not left to report an empty page.
+const READ_WITH_SCRIPTS: &str = "To read it, run its scripts in HQ's test browser: `e2e` (or `test_browser`), `start` on its origin, `open`, then `look`. Put other addresses its files come from in `allow`.";
+
 pub(super) fn jina_base_from_env() -> &'static str {
     jina_base(std::env::var(JINA_ENV).ok().as_deref())
 }
@@ -619,6 +623,7 @@ impl Fetcher<'_> {
         }
         if self.jina_base.is_empty() {
             notes.push("page looks client-rendered and the Jina Reader fallback is disabled; text may be incomplete".into());
+            notes.push(READ_WITH_SCRIPTS.into());
             return (text, METHOD_HTML);
         }
         debug!(url = %url, "web_fetch looks like an empty SPA shell, trying Jina Reader");
@@ -629,6 +634,7 @@ impl Fetcher<'_> {
             }
             Ok(_) | Err(_) => {
                 notes.push("page looks client-rendered and Jina Reader could not render it; text may be incomplete".into());
+                notes.push(READ_WITH_SCRIPTS.into());
                 (text, METHOD_HTML)
             }
         }
