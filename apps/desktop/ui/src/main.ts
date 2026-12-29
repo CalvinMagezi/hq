@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event'
 import { t } from '../../../hq-web/src/strings'
 import { icon, type IconName } from './terminals/icons'
 import { onShown, visibleOnly } from './visible'
-import { $, clearToast, guarded, initToast, message, toast } from './hub/dom'
+import { $, clearToast, el, guarded, initToast, message, toast } from './hub/dom'
 import { refreshHost, wireHost } from './hub/host'
 import { refreshDevices, refreshShare, wireDevices } from './hub/devices'
 import { refreshHelpers, wireStaff } from './hub/staff'
@@ -64,16 +64,25 @@ async function refresh(tick = false) {
   looking.set(tab, mine)
   try {
     await LOOK[tab]()
+    if (tab === 'computer') $('tab-computer').classList.add('is-read')
     if (fault) clearToast(fault)
     fault = ''
   } catch (e) {
     const text = tab === 'helpers' ? t('hh_error', { error: message(e) }) : message(e)
-    if (text !== fault) toast(text)
+    if (tab === 'computer' && !$('tab-computer').classList.contains('is-read')) sayUnread(text)
+    else if (text !== fault) toast(text)
     fault = text
   } finally {
     looking.delete(tab)
     if (mine.again) void refresh()
   }
+}
+
+/** Before anything was read there is nothing else on the card, so the fault is said there and not in a notice. */
+function sayUnread(why: string) {
+  $('hub-title').textContent = 'Could not look at this computer'
+  $('hub-status').textContent = 'Unknown'
+  $('hub-lines').replaceChildren(el('p', why), el('p', 'It tries again every few seconds.'))
 }
 
 /** The arrow keys move along the tabs, as in every other row of tabs. */

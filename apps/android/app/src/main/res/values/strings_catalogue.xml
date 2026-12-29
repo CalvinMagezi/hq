@@ -7651,7 +7651,7 @@
     <string name="term_take_over">Take over</string>
     <string name="term_close">Close</string>
     <string name="term_no_terminals">No terminals yet.</string>
-    <string name="term_press_cmd_n">Press Cmd N to open a folder.</string>
+    <string name="term_press_cmd_n">Type a folder on the left, or press Cmd O to choose one.</string>
     <string name="term_name">Name</string>
     <string name="screen_title">Screens</string>
     <string name="terminals_title">Terminals</string>

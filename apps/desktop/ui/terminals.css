@@ -89,7 +89,7 @@ input { font: inherit; color: inherit; }
 #rooms .row { color: var(--muted); }
 #rooms .row.on { color: var(--ink); font-weight: 700; }
 /* A short window: the rooms go two to a line, so more than one floor stays in sight above them. */
-@media (max-height: 700px) {
+@media (max-height: 860px) {
   #app:not(.rail) #rooms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 4px 6px; }
   #app:not(.rail) #rooms .row { gap: 6px; padding: 4px 6px; }
 }
@@ -196,7 +196,8 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 #side-state-act { flex: none; padding: 3px 9px; border-radius: 6px; background: transparent; border: 1px solid var(--line); color: var(--ink); font-size: 11px; }
 #side-state-act:hover { background: var(--press); }
 #side-state-act:disabled { opacity: 0.5; }
-#app.rail #side-state { display: none; }
+/* A folded sidebar has no room for it, so it floats beside the rail, as the foot's words do. */
+#app.rail #side-state { position: fixed; left: calc(var(--side-w) + 10px); bottom: 56px; z-index: 6; max-width: 340px; margin: 0; background: var(--menu); border: 1px solid var(--line-strong); }
 #side-foot { flex: none; padding: 8px 10px; color: var(--dim); font-size: 11px; min-height: 30px; max-height: 92px; overflow: hidden; overflow-wrap: anywhere; }
 #side-foot:empty { display: none; }
 /* The folded sidebar has no room for a line of words: it floats beside it instead of going unsaid. */
@@ -298,7 +299,8 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 #new-space-list .row.recent .ico { flex: none; }
 .menu { position: fixed; z-index: 20; min-width: 170px; padding: 4px; background: var(--menu); border: 1px solid var(--hair); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; }
 .menu button { text-align: left; padding: 6px 10px; border-radius: 5px; color: var(--ink); }
-.menu button:hover { background: var(--press); }
+.menu:focus { outline: none; }
+.menu button:hover, .menu button:focus { background: var(--press); outline: none; }
 
 /* Desktop mods: asking lines and action buttons. Colors come from the window's own properties. */
 #mods { padding: 4px 10px 6px; display: flex; flex-direction: column; gap: 6px; }
@@ -309,6 +311,9 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 .mod-buttons { display: flex; gap: 6px; }
 .mod-yes, .mod-no, .mod-action { padding: 3px 8px; border-radius: 5px; border: 1px solid var(--line); }
 .mod-yes { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.mod-yes:hover { filter: brightness(1.1); }
+/* Every press answers, whatever the button's own colours. */
+button:not(:disabled):active { filter: brightness(0.85); }
 .mod-no:hover, .mod-action:hover { background: var(--row); }
 .mod-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .mod-action { color: var(--ink); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -14,16 +14,17 @@ test("ago reads like a person would say it", () => {
   assert.equal(ago(now + 5_000, now), "just now", "a clock that runs behind never shows a negative time");
 });
 
-test("the last command line names the op, a plain failure reason and the time", () => {
+test("the last command line says the command, a plain failure reason and the time", () => {
   const now = 1_000_000_000;
   assert.equal(lastCommandLine(null, now), "none yet");
-  assert.equal(lastCommandLine({ op: "look", at: now - 60_000, ok: true, code: null }, now), "look, 1 min ago");
+  assert.equal(lastCommandLine({ op: "look", at: now - 60_000, ok: true, code: null }, now), "Read a page, 1 min ago");
   assert.equal(
     lastCommandLine({ op: "look", at: now - 60_000, ok: false, code: "scope_not_found" }, now),
-    "look (nothing matched), 1 min ago",
+    "Read a page (nothing matched), 1 min ago",
   );
   assert.equal(
     lastCommandLine({ op: "tabs", at: now, ok: false, code: "something_odd" }, now),
-    "tabs (failed), just now",
+    "List tabs (failed), just now",
   );
+  assert.equal(lastCommandLine({ op: "new_op", at: now, ok: true, code: null }, now), "new_op, just now");
 });

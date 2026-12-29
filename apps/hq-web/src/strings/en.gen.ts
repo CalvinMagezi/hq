@@ -4712,7 +4712,7 @@ export const en = {
   term_take_over: "Take over",
   term_close: "Close",
   term_no_terminals: "No terminals yet.",
-  term_press_cmd_n: "Press Cmd N to open a folder.",
+  term_press_cmd_n: "Type a folder on the left, or press Cmd O to choose one.",
   term_name: "Name",
   screen_title: "Screens",
   terminals_title: "Terminals",
