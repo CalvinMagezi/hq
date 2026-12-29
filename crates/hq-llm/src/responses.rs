@@ -21,7 +21,7 @@ const MAX_CALL_ID_LEN: usize = 64;
 
 /// Keep a `call_id` within the API cap. Deterministic, so a replayed
 /// `function_call` and its `function_call_output` still agree.
-fn clamp_call_id(id: &str) -> String {
+pub(crate) fn clamp_call_id(id: &str) -> String {
     if id.len() <= MAX_CALL_ID_LEN {
         return id.to_string();
     }
@@ -127,12 +127,46 @@ fn usage_of(response: &Value) -> (u32, u32, u32, u32) {
     )
 }
 
+/// Thinking tokens, already counted inside the output tokens. Zero when not reported.
+fn reasoning_tokens_of(response: &Value) -> u32 {
+    response["usage"]["output_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .unwrap_or(0) as u32
+}
+
 /// Whether an answer stopped at its output limit. One the content filter stopped is an error.
 fn stopped_early(response: &Value) -> Result<bool, LlmError> {
     if response["incomplete_details"]["reason"] == "content_filter" {
         return Err(crate::provider_error::filtered());
     }
     Ok(response["status"] == "incomplete")
+}
+
+/// Follows a reply's finished items in order: the reasoning that came before a tool call belongs
+/// to that call.
+fn keep_reasoning(scope: u64, pending: &mut Vec<Value>, item: &Value) {
+    match item["type"].as_str() {
+        Some("reasoning") => pending.extend(crate::reasoning_replay::sealed(item)),
+        Some("function_call") => crate::reasoning_replay::remember(
+            scope,
+            item["call_id"].as_str().unwrap_or_default(),
+            std::mem::take(pending),
+        ),
+        _ => {}
+    }
+}
+
+/// [`parse_response`] that also holds the reply's reasoning for the next step.
+pub(crate) fn parse_response_keeping(
+    json: &Value,
+    fallback_model: &str,
+    scope: u64,
+) -> Result<ChatResponse> {
+    let mut pending = Vec::new();
+    for item in json["output"].as_array().into_iter().flatten() {
+        keep_reasoning(scope, &mut pending, item);
+    }
+    parse_response(json, fallback_model)
 }
 
 /// Parse a buffered (non-streaming) Responses reply that carries no error.
@@ -172,7 +206,7 @@ pub fn parse_response(json: &Value, fallback_model: &str) -> Result<ChatResponse
         output_tokens,
         cache_read_tokens,
         cache_write_tokens,
-        reasoning_tokens: 0,
+        reasoning_tokens: reasoning_tokens_of(json),
         provider_cost_usd: None,
         model: json["model"].as_str().unwrap_or(fallback_model).to_string(),
     })
@@ -186,9 +220,19 @@ pub fn parse_response(json: &Value, fallback_model: &str) -> Result<ChatResponse
 pub struct StreamState {
     tool_index_by_output: HashMap<u64, usize>,
     completed: bool,
+    /// Set when the reply's reasoning is to be held for the next step.
+    scope: Option<u64>,
+    reasoning: Vec<Value>,
 }
 
 impl StreamState {
+    pub(crate) fn keeping(scope: u64) -> Self {
+        Self {
+            scope: Some(scope),
+            ..Self::default()
+        }
+    }
+
     fn tool_delta(&self, event: &Value) -> Option<StreamChunk> {
         let output_index = event["output_index"].as_u64()?;
         let index = *self.tool_index_by_output.get(&output_index)?;
@@ -233,6 +277,13 @@ impl StreamState {
             cache_read_tokens,
             cache_write_tokens,
         });
+        let reasoning_tokens = reasoning_tokens_of(response);
+        if reasoning_tokens > 0 {
+            chunks.push(StreamChunk::Billing {
+                cost_usd: None,
+                reasoning_tokens,
+            });
+        }
         if cut_short {
             chunks.push(StreamChunk::CutShort);
         }
@@ -256,6 +307,12 @@ impl Decoder for StreamState {
             }
             "response.output_item.added" => self.item_added(&event),
             "response.function_call_arguments.delta" => self.tool_delta(&event),
+            "response.output_item.done" => {
+                if let Some(scope) = self.scope {
+                    keep_reasoning(scope, &mut self.reasoning, &event["item"]);
+                }
+                None
+            }
             "response.completed" | "response.incomplete" => {
                 return self.finish(&event["response"]);
             }
