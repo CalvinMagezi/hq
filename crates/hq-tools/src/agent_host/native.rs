@@ -707,7 +707,20 @@ impl HostBackend for NativeBackend {
         if !meta.is_empty() {
             params["meta"] = Value::Object(meta);
         }
-        self.call("agent.spawn", params).map(|_| ())
+        let Some(life) = run.max_life else {
+            return self.call("agent.spawn", params).map(|_| ());
+        };
+        params["max_life_secs"] = json!(life);
+        match self.call("agent.spawn", params.clone()) {
+            // An older host refuses a field it does not know. HQ still ends the command itself.
+            Err(AgentHostError::Api { message, .. }) if message.contains("max_life_secs") => {
+                if let Some(map) = params.as_object_mut() {
+                    map.remove("max_life_secs");
+                }
+                self.call("agent.spawn", params).map(|_| ())
+            }
+            other => other.map(|_| ()),
+        }
     }
 
     fn realpaths(&self, paths: &[String]) -> Option<super::backend::RealPaths> {

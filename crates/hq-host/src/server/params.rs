@@ -160,6 +160,8 @@ pub(super) struct SpawnParams {
     pub(super) scrollback_rows: Option<usize>,
     pub(super) sandbox: Option<crate::sandbox::SandboxSpec>,
     pub(super) idle_ttl_secs: Option<u64>,
+    /// End it after this long whatever happens (`SpawnSpec::max_life`).
+    pub(super) max_life_secs: Option<u64>,
     /// `pty` (the default) or `acp`.
     pub(super) transport: Option<String>,
     /// HQ's MCP address and the session's token, for an ACP agent.
