@@ -235,12 +235,29 @@ impl AgentSession {
 
     /// The plan note for this message (see `crate::plan_note`). `None` for a quick ask, for a
     /// session that does not plan, and for a turn the owner did not type.
+    ///
+    /// A note that names `split_work` hands the tool over with it: a model told to go and load
+    /// one first mostly carries on without it.
     pub(super) async fn plan_note_for(&self, message: &str) -> Option<String> {
         if !self.plan_notes || self.taint.as_ref().is_some_and(|t| !t.owner_started()) {
             return None;
         }
-        let tools = self.tools.lock().await;
-        crate::plan_note::plan_note(message, |wanted| tools.names().any(|n| n == wanted))
+        let mut tools = self.tools.lock().await;
+        let mut note =
+            crate::plan_note::plan_note(message, |wanted| tools.names().any(|n| n == wanted))?;
+        let split = hq_tools::split_work::TOOL;
+        if tools.names().any(|n| n == split) {
+            if !self.stable_tools {
+                tools.activate(split);
+            } else if let Some(def) = tools.definition_for(split) {
+                // The tool list stays as it is here, so the schema goes in the note.
+                note.push_str(&format!(
+                    "\n`{split}` runs through `call_tool`. Its arguments: {}",
+                    def.parameters
+                ));
+            }
+        }
+        Some(note)
     }
 
     /// Count one tool-finding event (a search hit or miss, a tool loaded, a wrong tool name) in
