@@ -155,7 +155,7 @@ impl AgentSession {
         stream: bool,
         image_parts: Vec<hq_core::types::ImageAttachment>,
     ) -> Result<SessionResult> {
-        self.enrich_with_matching_skills(text);
+        let skills = self.skill_note(text);
 
         let hint = self.tool_hint_line(text).await;
         let plan = self.plan_note_for(text).await;
@@ -197,6 +197,7 @@ impl AgentSession {
             recalled,
             looked,
             self.turn_context.take(),
+            skills,
             hint,
             catalog,
             plan,

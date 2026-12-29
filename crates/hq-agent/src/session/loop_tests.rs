@@ -2339,7 +2339,7 @@ async fn an_auto_loaded_skill_is_logged_with_its_version_the_task_and_a_purpose(
     agent.set_system_prompt("base prompt".into());
     agent.held_leases.lock().unwrap().push(lease);
 
-    agent.enrich_with_matching_skills("please tidy this spreadsheet");
+    let _ = agent.skill_note("please tidy this spreadsheet");
 
     // The log is written from a spawned task.
     let mut row = None;
@@ -3590,6 +3590,48 @@ fn the_runaway_token_guard_stops_a_run_at_its_line_and_never_before() {
 
 #[path = "steered_reply_tests.rs"]
 mod steered_reply;
+
+/// The system prompt is the cached prefix, so what a message pulls in goes in that message's
+/// note, and a turn the owner did not type is not told which skills its words suggest.
+#[test]
+fn skills_for_a_message_stay_out_of_the_system_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, extra) in [
+        (
+            "tidy-sheets",
+            "autoLoad: true\nloadFull: true\nhints:\n  - spreadsheet\n",
+        ),
+        ("invoice-pdf", "hints:\n  - invoice\n"),
+    ] {
+        let skill = dir.path().join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: \"{name}\"\n{extra}---\n# Body of {name}\n"),
+        )
+        .unwrap();
+    }
+    let index = Arc::new(hq_tools::skills::SkillHintIndex::build(dir.path()));
+    let ask = "tidy this spreadsheet and then make the invoice";
+
+    let mut agent = session(idle_provider(), vec![]);
+    agent.set_skill_index(index.clone(), 4000);
+    agent.set_system_prompt("base prompt".into());
+    let note = agent.skill_note(ask).expect("two skills fit");
+
+    assert_eq!(agent.system_prompt(), Some("base prompt"));
+    assert!(note.contains("# Body of tidy-sheets"), "{note}");
+    assert!(note.contains("`invoice-pdf`"), "{note}");
+    assert!(!note.contains("`tidy-sheets`"), "already loaded: {note}");
+
+    let mut woken = session(idle_provider(), vec![]);
+    woken.set_skill_index(index, 4000);
+    let taint = crate::governance::TaintTracker::new();
+    taint.set_hq_prompted();
+    woken.set_taint(taint);
+    let note = woken.skill_note(ask).unwrap_or_default();
+    assert!(!note.contains("`invoice-pdf`"), "{note}");
+}
 
 #[tokio::test]
 async fn a_short_reply_never_pays_for_a_summary_it_would_throw_away() {
