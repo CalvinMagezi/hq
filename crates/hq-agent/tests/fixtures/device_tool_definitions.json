@@ -89,7 +89,7 @@
   },
   {
     "category": "device",
-    "description": "Delete one event from the owner's phone calendar. Load the calendar-editing skill first. Name the event with the open_link, title and start_local that calendar_list_events returned; never build a link. The owner approves first unless Skip permissions is on. Recurring events are not supported. The owner's phone is in Europe/London and it is Saturday 2026-01-10 12:00 there.",
+    "description": "Delete one event from the owner's phone calendar. Load the calendar-editing skill first. Name the event with the open_link, title and start_local that calendar_list_events returned; never build a link. The owner approves first, also when Skip permissions is on. Recurring events are not supported. The owner's phone is in Europe/London and it is Saturday 2026-01-10 12:00 there.",
     "live_user_turn": true,
     "name": "calendar_delete_event",
     "parameters": {

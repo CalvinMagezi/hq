@@ -364,6 +364,19 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// One of the few calls the owner's Terminals page makes (`agent.follow`, `agent.send_text`,
+    /// `agent.resize`), on the computer or its desktop view. Only the built-in host can.
+    fn owner_terminal(
+        &self,
+        _method: &str,
+        _params: serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot show a terminal", self.name()),
+        })
+    }
+
     /// `desktop.term_open`: a new terminal of the owner's own in the desktop app's Terminals on this
     /// computer, for `desk_terminal`, once they said yes to it. `name` starts with
     /// `hq_host::DESK_OPENED_PREFIX`. Returns the folder it starts in. With `check`, nothing opens:

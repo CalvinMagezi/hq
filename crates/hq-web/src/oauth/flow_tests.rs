@@ -153,6 +153,10 @@ fn app_with_web_token(
     registry.register(Box::new(EchoArgs));
     registry.register(Box::new(EchoConfig));
     let vault = tempfile::TempDir::new().unwrap();
+    registry.register(Box::new(hq_tools::skill_manage_tool::SkillManageTool::new(
+        vault.path().join("skills"),
+        false,
+    )));
     // A second handle on the database the state opens below.
     let db = Arc::new(hq_db::Database::open(&vault.path().join("_data").join("vault.db")).unwrap());
     registry.register(Box::new(hq_tools::own_approvals::ApprovalStatusTool::new(

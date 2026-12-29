@@ -124,6 +124,7 @@ pub mod session_search;
 pub mod settings_show;
 pub mod shortcuts;
 pub mod skill_audit;
+pub mod skill_batch;
 mod skill_bundle;
 pub mod skill_edit;
 pub mod skill_manage_tool;

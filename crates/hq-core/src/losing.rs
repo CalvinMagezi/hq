@@ -56,6 +56,15 @@ pub fn tool_verb(tool: &str, args: &Value) -> Option<&'static str> {
     {
         return Some(verb);
     }
+    // A list of skill changes loses what any one of its changes loses.
+    if tool == "skill_manage"
+        && args["action"] == "batch"
+        && let Some(changes) = args["changes"].as_array()
+    {
+        return changes
+            .iter()
+            .find_map(|c| c["action"].as_str().and_then(name_verb));
+    }
     // A remote server's own tool, called through `<name>_call`.
     let inner = args.get("tool").and_then(Value::as_str);
     let action = args.get("action").and_then(Value::as_str);
@@ -200,6 +209,9 @@ mod tests {
             tool_verb("skill_manage", &json!({"action": "create"})),
             None
         );
+        let batch = |action: &str| json!({"action": "batch", "changes": [{"action": action}]});
+        assert_eq!(tool_verb("skill_manage", &batch("delete")), Some("delete"));
+        assert_eq!(tool_verb("skill_manage", &batch("write_file")), None);
         assert_eq!(tool_verb("write_file", &json!({"path": "a"})), None);
         assert_eq!(
             tool_verb("git_commit", &json!({"message": "delete old files"})),

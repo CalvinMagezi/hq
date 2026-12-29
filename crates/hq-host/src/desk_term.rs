@@ -8,9 +8,9 @@
 //! `host_agents`, `host_read` and `host_send` work on the owner's terminals unchanged, with the
 //! same cards and the same taint marks as everywhere else.
 //!
-//! Only a short list of calls goes through. Looking (list, get, read, pending, wait) and typing
-//! (text, keys, a prompt, an answer). Nothing in `desktop.term` starts, ends, resumes or removes a
-//! pane. A lockdown on the machine's host refuses the typing calls, because lockdown is the one stop
+//! Only a short list of calls goes through. Looking (list, get, read, follow, pending, wait),
+//! typing (text, keys, a prompt, an answer) and sizing, so the owner can read a terminal on a
+//! small screen. Nothing in `desktop.term` starts, ends, resumes or removes a pane. A lockdown on the machine's host refuses the typing calls, because lockdown is the one stop
 //! that must hold for every way of reaching an agent.
 //!
 //! One thing does start a pane, under a method of its own: `desktop.term_open` ([`open`]) adds a
@@ -28,7 +28,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// Calls that only look.
-const LOOKS: [&str; 9] = [
+const LOOKS: [&str; 10] = [
+    "agent.follow",
     "agent.list",
     "agent.get",
     "agent.read",
@@ -41,7 +42,8 @@ const LOOKS: [&str; 9] = [
 ];
 
 /// Calls that put something into a pane.
-const TYPES: [&str; 5] = [
+const TYPES: [&str; 6] = [
+    "agent.resize",
     "agent.send_text",
     "agent.paste",
     "agent.prompt",
@@ -298,7 +300,9 @@ pub(crate) fn call(params: &Value, now: i64) -> Result<Value, (&'static str, Str
     client.set_timeout(Some(std::time::Duration::from_secs(60)));
     let reply = client.call(method, inner.clone());
     // Stamp after a typing call that reached the pane, not before, so a refused one leaves none.
-    if typing && reply.is_ok() {
+    // The owner at their own terminal from another device (`owner`) is not HQ typing.
+    let owner = params.get("owner").and_then(Value::as_bool) == Some(true);
+    if typing && !owner && reply.is_ok() {
         let pane = inner
             .get("name")
             .and_then(Value::as_str)

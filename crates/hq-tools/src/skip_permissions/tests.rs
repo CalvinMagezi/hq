@@ -574,3 +574,85 @@ fn a_saved_key_address_that_sends_waits_as_a_message() {
     }
     assert_eq!(call("https://sms.example.com/balance"), Verdict::Run);
 }
+
+#[test]
+fn a_calendar_delete_waits_however_it_is_asked_for() {
+    let hold = Verdict::Hold(Step::CalendarDelete);
+    let call = |tool: &str, args: Value| judge(tool, false, &args, false, VAULT);
+    assert_eq!(call("calendar_delete_event", json!({})), hold);
+    for method in [
+        "calendar.events.delete",
+        "calendar.calendars.delete",
+        "calendar.calendars.clear",
+    ] {
+        let args = json!({"method": method, "params": {"calendarId": "primary", "eventId": "e1"}});
+        assert_eq!(call(google::TOOL, args), hold, "{method}");
+    }
+    let cancel = json!({"method": "calendar.events.patch",
+        "params": {"calendarId": "primary", "eventId": "e1"}, "body": {"status": "cancelled"}});
+    assert_eq!(call(google::TOOL, cancel), hold);
+
+    for tool in [
+        "delete_event",
+        "deleteCalendarEvent",
+        "calendar_cancel_appointment",
+        "events.delete",
+    ] {
+        let args = json!({"tool": tool, "args": {}});
+        assert_eq!(
+            judge("hq_app_call", true, &args, false, VAULT),
+            hold,
+            "{tool}"
+        );
+    }
+    for argv in [
+        vec!["gws", "calendar", "events", "delete", "--params", "{}"],
+        vec!["ssh", "air", "gws calendar events delete"],
+        vec!["gcalcli", "delete", "standup"],
+        vec![
+            "curl",
+            "-X",
+            "DELETE",
+            "https://www.googleapis.com/calendar/v3/calendars/primary/events/e1",
+        ],
+    ] {
+        assert_eq!(clean(&argv), hold, "{argv:?}");
+    }
+    assert_eq!(
+        crate::skip_rules::judge_line("gws calendar events delete"),
+        hold
+    );
+}
+
+#[test]
+fn other_calendar_work_still_runs() {
+    let call = |tool: &str, args: Value| judge(tool, false, &args, false, VAULT);
+    for tool in [
+        "calendar_update_event",
+        "calendar_create_event",
+        "task_delete",
+    ] {
+        assert_eq!(call(tool, json!({})), Verdict::Run, "{tool}");
+    }
+    let moved = json!({"method": "calendar.events.patch",
+        "params": {"calendarId": "primary", "eventId": "e1"}, "body": {"summary": "Standup"}});
+    assert_eq!(call(google::TOOL, moved), Verdict::Run);
+    for tool in ["list_events", "update_event", "delete_record"] {
+        let args = json!({"tool": tool, "args": {}});
+        assert_eq!(
+            judge("hq_app_call", true, &args, false, VAULT),
+            Verdict::Run,
+            "{tool}"
+        );
+    }
+    for argv in [
+        vec!["gws", "calendar", "events", "list"],
+        vec!["rm", "events.ics.bak"],
+        vec![
+            "curl",
+            "https://www.googleapis.com/calendar/v3/users/me/calendarList",
+        ],
+    ] {
+        assert_eq!(clean(&argv), Verdict::Run, "{argv:?}");
+    }
+}

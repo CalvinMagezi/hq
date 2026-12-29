@@ -304,6 +304,23 @@ pub(super) struct ReadSinceParams {
     pub(super) lines: Option<usize>,
 }
 
+/// The longest an `agent.follow` holds for new output. Under the time a caller through the gate
+/// gives a call.
+pub(super) const MAX_FOLLOW_MS: u64 = 15_000;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FollowParams {
+    pub(super) name: String,
+    /// The pane the viewer was following and the place it reached, from the last reply.
+    pub(super) stream: Option<u64>,
+    pub(super) from: Option<u64>,
+    /// The size the viewer draws at; another size is painted afresh.
+    pub(super) rows: Option<u16>,
+    pub(super) cols: Option<u16>,
+    pub(super) wait_ms: Option<u64>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct KeepParams {
