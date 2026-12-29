@@ -171,7 +171,7 @@ fun TopicGroupView(item: TopicItem.Group, onOpenGroup: (String) -> Unit, modifie
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1)
+            Text(title, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(shown, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(part, style = HqType.Caption, color = Mts.InkMuted, maxLines = 1)

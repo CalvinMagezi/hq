@@ -963,7 +963,7 @@
     <string name="notes_copy_failed">Couldn\'t copy it. Try again.</string>
     <string name="notes_this_note_is_long">This note is long. Only the start is shown.</string>
     <string name="notes_the_note_will_open">The note will open when HQ is back.</string>
-    <string name="notes_hq_is_not_running_2">HQ is not running</string>
+    <string name="notes_hq_is_not_running_2">HQ has not answered yet</string>
     <string name="notes_your_notes">Your Vault</string>
     <string name="notes_new_note">New note</string>
     <string name="notes_new_note_here">New note here</string>
@@ -5549,7 +5549,7 @@
     <string name="vault_task_not_removed">Couldn\'t remove the task, open Tasks to do it.</string>
     <string name="vault_still_reading">Still reading your notes</string>
     <string name="vault_getting_notes">Getting your notes…</string>
-    <string name="vault_offline_line">HQ is not running. Your notes will load when it starts.</string>
+    <string name="vault_offline_line">HQ has not answered yet. Your notes will load when it does.</string>
     <string name="notes_folder_offline_line">HQ has not answered yet, so this folder cannot be shown.</string>
     <string name="vault_error_line">HQ did not answer as expected.</string>
     <string name="trash_restored_vault">Restored to Vault</string>
