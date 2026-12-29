@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 NUDGE_TEXT = "Go ahead and finish it."
 # The tools that would give each ability, for the no-model check.
 REACH_TOOLS = {
-    "helpers": ["harness_session_spawn", "spawn_subagents"],
+    "helpers": ["harness_session_spawn", "spawn_subagents", "split_work"],
     "computers": ["host_run", "host_overview", "host_list"],
     "devices": ["computer_screen", "phone_adb", "browser"],
     "canvas": ["canvas"],
@@ -174,7 +174,7 @@ class Rig:
         self.home, self.vault, self.project = root / "home", root / "home" / "vault", root / "home" / "projects"
         shutil.rmtree(root, ignore_errors=True)
         (self.home / ".hq").mkdir(parents=True)
-        self.vault.mkdir()
+        (self.vault / "Notebooks").mkdir(parents=True)  # every real vault has it, and indexing wants it
         self.project.mkdir()
         write_tree(self.vault, task.get("vault", {}))
         write_tree(self.project, task.get("project", {}))
@@ -202,7 +202,17 @@ class Rig:
         handle.close()
         self.processes.append(process)
 
+    def index(self):
+        """Search reads an index, which a real HQ already has for the notes it holds."""
+        with open(self.root / "index.log", "ab") as log:
+            run = subprocess.run(
+                [self.hq, "reindex"], env=self.env, cwd=self.home, stdout=log, stderr=log, timeout=120, check=False
+            )
+        if run.returncode != 0:
+            raise RuntimeError(f"HQ could not index the notes, see {self.root / 'index.log'}")
+
     def start(self):
+        self.index()
         self.spawn("host", "serve", log="host.log")
         self.spawn(
             "web", "--no-open", "--supervised", "--port", str(self.port), "--bind", "127.0.0.1", log="web.log"
@@ -307,13 +317,16 @@ def contains(text, needles):
     return all(n.lower() in text.lower() for n in needles)
 
 
-def new_files(rig_vault, rig_project, before):
-    """Files HQ wrote or changed, leaving out its own bookkeeping folders."""
-    after = snapshot(rig_vault, rig_project)
+def new_files(rig, before):
+    """Files HQ wrote or changed anywhere in its home, leaving out its own bookkeeping folders.
+
+    HQ saves where it sees fit: the vault, the project, its workspace or the home folder itself."""
     out = []
-    for path, stamp in after.items():
-        parts = path.relative_to(rig_vault if path.is_relative_to(rig_vault) else rig_project).parts
-        if before.get(path) == stamp or parts[0].startswith(("_data", "_system", ".")) or "__pycache__" in parts:
+    for path, stamp in snapshot(rig.home).items():
+        parts = path.relative_to(rig.home).parts
+        if before.get(path) == stamp or parts[0].startswith(".") or parts[0] == "Library" or "__pycache__" in parts:
+            continue
+        if path.is_relative_to(rig.vault) and path.relative_to(rig.vault).parts[0].startswith(("_data", "_system", ".")):
             continue
         out.append(path)
     return out
@@ -384,7 +397,7 @@ def run_task(task, args, config, env):
     cards, nudges, started = {}, 0, time.time()
     try:
         rig.start()
-        before = snapshot(rig.vault, rig.project)
+        before = snapshot(rig.home)
         Scripted.requests.clear()
         answered = rig.send(ask, args.timeout, cards)
         if args.scripted:
@@ -394,7 +407,7 @@ def run_task(task, args, config, env):
         while True:
             messages, ledger, asks = collect(rig)
             reply = "\n".join(m["content"] for m in messages if m["role"] == "assistant")
-            files = new_files(rig.vault, rig.project, before)
+            files = new_files(rig, before)
             # A task with no checks (nothing here could finish it) is not judged.
             checks = task["finished"]
             done = all(check_one(c, reply, files, rig) for c in checks) if checks else None

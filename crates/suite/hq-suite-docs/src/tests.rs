@@ -74,6 +74,7 @@ fn frontmatter_asks_for_a_toc_and_a_header_and_a_bad_value_asks_for_nothing() {
             header: "Draft".into(),
             accent: None,
             cover: None,
+            brand: None,
         }
     );
     assert_eq!(
@@ -91,6 +92,7 @@ async fn comments_are_cut_from_the_word_file_and_a_contents_page_still_reads_bac
         header: String::new(),
         accent: None,
         cover: None,
+        brand: None,
     };
     let docx = render_docx_with("Plan", note, None, &opts).unwrap();
     let read = hq_suite_ingest::read_document(docx.clone(), "docx", &ConvertOptions::default())

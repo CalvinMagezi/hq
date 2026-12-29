@@ -24,7 +24,7 @@ from pathlib import Path
 # The abilities the score counts, by tool name. A tool reached through `hq` / `hq_call` is counted
 # under its own name.
 ABILITIES = {
-    "helpers": r"harness_session_spawn|spawn_subagents|harness_session_handoff|hq_coder",
+    "helpers": r"harness_session_spawn|spawn_subagents|split_work|harness_session_handoff|hq_coder",
     "computers": r"host_run|host_overview|host_list|host_agents|desk_terminal|read_script",
     "devices": r"computer_screen|phone_adb|browser|chrome|device_run",
     "canvas": r"canvas|canvas_look",
@@ -140,7 +140,7 @@ def turn_stats(turn):
         "tools": tools,
         "abilities": abilities_of(tools),
         "hosts": len(hosts),
-        "parallel": "spawn_subagents" in tools or helper_starts >= 2,
+        "parallel": "spawn_subagents" in tools or "split_work" in tools or helper_starts >= 2,
         "nudge": bool(NUDGE.search(turn["ask"])),
         "offers": bool(OFFER.search(last.strip()[-260:])),
         "silent": not last.strip(),

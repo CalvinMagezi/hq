@@ -222,6 +222,7 @@ only strings, numbers, booleans and lists. Keys HQ's importer already writes (`s
 | `suite_cover` | text, or `true` | Word and PDF only: a cover page before the document. The title is printed large in the accent colour, then the text, one line for each part separated by `|`; `true` is the title alone. The title is then not repeated on the next page |
 | `suite_header` | plain text | Word export only: text for the page header. Markup is not interpreted; it is cut at 200 characters |
 | `suite_accent` | a colour, `#0B6E4F` or `0B6E4F` (`#rgb` too) | The brand colour of every file made from the note: Word headings and table headers, the Excel header and total rows, the PowerPoint theme, title slide and table headers, and the PDF and slide pictures. Unset is the house blue. A colour too pale for white text is named in the export's `warnings` |
+| `suite_brand` | a brand's slug | The brand every file made from the note carries: its logo, colours and font, from its kit in the vault (`docs/NOTE_EXPORT.md`, Brands). `suite_accent` still wins for the accent. A slug with no kit fails the export and names the brands there are |
 
 A `view` note must keep its original. Changing one key changes one line: every other line of
 the frontmatter is returned as it was, and a key that holds a list or a multi-line value is

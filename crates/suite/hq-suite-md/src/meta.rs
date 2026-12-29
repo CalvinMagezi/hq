@@ -16,6 +16,9 @@ pub const KEY_TOC: &str = "suite_toc";
 pub const KEY_HEADER: &str = "suite_header";
 pub const KEY_COVER: &str = "suite_cover";
 pub const KEY_ACCENT: &str = "suite_accent";
+/// The brand whose kit (logo, colours, font) every file of the note carries. The suite's adapter
+/// loads the kit; nothing here knows what it holds.
+pub const KEY_BRAND: &str = "suite_brand";
 
 /// `#rgb`, `#rrggbb`, `rgb` or `rrggbb` as six uppercase hex digits.
 fn hex6(value: &str) -> Option<String> {

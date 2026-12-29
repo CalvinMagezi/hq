@@ -189,10 +189,7 @@ pub fn prepare_note_with(
         if title.is_none() {
             title = Some(h1);
             lines.remove(i);
-        } else if title
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case(&h1))
-        {
+        } else if title.as_deref().is_some_and(|t| restates_title(t, &h1)) {
             lines.remove(i);
         }
     }
@@ -201,6 +198,28 @@ pub fn prepare_note_with(
         title: title.unwrap_or_else(|| fallback_title.to_owned()),
         markdown: lines.join("\n"),
     }
+}
+
+/// Whether a first heading only says the note's title again, so a file that prints the title does
+/// not print it twice: the same words, or the title without what it adds at its end (a date in
+/// brackets, a subject after a dash or colon), as long as the heading is most of the title.
+pub fn restates_title(title: &str, heading: &str) -> bool {
+    let norm = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let (title, heading) = (norm(title), norm(heading));
+    let Some(rest) = title.strip_prefix(&heading) else {
+        return false;
+    };
+    !heading.is_empty()
+        && (rest.is_empty()
+            || (heading.len() * 2 >= title.len()
+                && [" (", " [", " - ", " \u{2013} ", " \u{2014} ", " | ", ": "]
+                    .iter()
+                    .any(|s| rest.starts_with(s))))
 }
 
 /// The body's lines, each one that is not part of a code block passed through `rewrite`.
@@ -234,7 +253,7 @@ pub fn plain_links(markdown: &str, note_dir: &Path, vault: &Path) -> String {
 }
 
 /// Returns `(frontmatter, body)`. Text without a closed `---` block comes back whole.
-fn split_frontmatter(raw: &str) -> (Option<String>, &str) {
+pub(crate) fn split_frontmatter(raw: &str) -> (Option<String>, &str) {
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     // Editors and generators often leave blank lines or a BOM before the
     // fence, and a fence may carry trailing spaces; a missed fence turns the
@@ -813,6 +832,27 @@ mod tests {
         );
         assert_eq!(p.title, "Quarterly plan");
         assert_eq!(p.markdown.trim(), "Body");
+    }
+
+    #[test]
+    fn a_first_heading_that_leaves_off_the_titles_date_is_still_the_title_again() {
+        for title in [
+            "Two weeks of updates (13 to 27 Dec)",
+            "Two Weeks of  Updates",
+            "Two weeks of updates \u{2013} Dec",
+            "Two weeks of updates: Dec",
+        ] {
+            assert!(restates_title(title, "Two weeks of updates"), "{title}");
+        }
+        for (title, heading) in [
+            ("Two weeks of updates", "Summary"),
+            ("Two weeks of updates", "Two weeks"),
+            ("Kampala: what the three school kitchens told us", "Kampala"),
+            ("Report", "Report on schools"),
+            ("Report", ""),
+        ] {
+            assert!(!restates_title(title, heading), "{title} / {heading}");
+        }
     }
 
     #[test]
