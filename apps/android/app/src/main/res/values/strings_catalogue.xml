@@ -2109,6 +2109,11 @@
     <string name="hub_not_hq_program">That program doesn\'t answer like HQ. Choose the one named hq.</string>
     <string name="hub_missing_program">Nothing is at that path.</string>
     <string name="hub_looked_in">Looked in: next to AgentHQ, ~/bin, /usr/local/bin, each folder on PATH, then your login shell\'s PATH.</string>
+    <string name="hub_first_look">Looking…</string>
+    <string name="hub_first_look_title">Looking at this computer…</string>
+    <string name="hub_unread_title">Could not look at this computer</string>
+    <string name="hub_unread_state">Unknown</string>
+    <string name="hub_unread_retry">It tries again every few seconds.</string>
     <string name="hub_paste_path">Or paste the path</string>
     <string name="hub_phone_off_title">Helpers here, for HQ on your phone</string>
     <string name="hub_phone_off_note">HQ runs on your phone, %1$s. This computer runs only the helpers it starts.</string>
@@ -7653,7 +7658,7 @@
     <string name="term_take_over">Take over</string>
     <string name="term_close">Close</string>
     <string name="term_no_terminals">No terminals yet.</string>
-    <string name="term_press_cmd_n">Press Cmd N to open a folder.</string>
+    <string name="term_press_cmd_n">Type a folder on the left, or press Cmd O to choose one.</string>
     <string name="term_name">Name</string>
     <string name="screen_title">Screens</string>
     <string name="terminals_title">Terminals</string>
