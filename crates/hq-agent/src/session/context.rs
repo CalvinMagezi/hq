@@ -13,6 +13,8 @@ const SUMMARY_PREFIX: &str = "[CONTEXT SUMMARY";
 
 /// How many of the newest messages a compaction keeps as they are.
 const KEEP_RECENT: usize = 10;
+/// Tool rounds a run makes before a summary is written ahead of need.
+const PREEMPT_AFTER_STEPS: u32 = 3;
 
 /// A compaction whose summary failed puts the (tool-pruned) messages back when they are at most
 /// this many tokens, instead of dropping them.
@@ -369,9 +371,9 @@ impl AgentSession {
         info!(old = old_len, new = new_len, "{how}");
     }
 
-    /// Check if compaction or preemptive summarization is needed, and act.
-    /// Returns true if compaction was triggered.
-    pub(super) async fn check_compaction(&mut self) -> bool {
+    /// Check if compaction or preemptive summarization is needed, and act. `steps` is how many
+    /// tool rounds this run has made. Returns true if compaction was triggered.
+    pub(super) async fn check_compaction(&mut self, steps: u32) -> bool {
         let estimated = self.estimate_tokens();
         let threshold =
             (self.config.context_window as f64 * self.config.compaction_threshold) as usize;
@@ -387,7 +389,9 @@ impl AgentSession {
         };
         let estimated = self.estimate_tokens();
 
-        if self.preemptive_handle.is_none() {
+        // A summary written ahead is thrown away when the run ends, so only a run that is
+        // already long asks for one. A chat reply of a step or two would pay for it each time.
+        if self.preemptive_handle.is_none() && steps >= PREEMPT_AFTER_STEPS {
             let preemptive_threshold =
                 (self.config.context_window as f64 * self.config.preemptive_threshold) as usize;
             if estimated > preemptive_threshold {

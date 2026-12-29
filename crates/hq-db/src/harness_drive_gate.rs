@@ -94,7 +94,7 @@ pub fn gaps(goal: Option<&str>, done_criteria: Option<&str>) -> Vec<String> {
 
 /// What a helper's definition of done says when nobody wrote a better one. Observable without
 /// judging the quality of the work, so the gate passes and HQ can steer.
-pub const FALLBACK_DONE: &str = "The work the task describes is finished, the repository's own checks for it pass, and the helper's last message says what changed and what it did not verify.";
+pub const FALLBACK_DONE: &str = "The work the task describes is finished, any checks that apply to it pass (a repository's tests, for code), and the helper's last message says what changed and what it did not verify.";
 
 /// The goal and definition of done HQ drives a helper by. HQ owns Drive, so a helper that was
 /// started with thin or missing text is never left unsteered: a failing field is replaced by
