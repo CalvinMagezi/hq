@@ -3,6 +3,7 @@ package example.hq.spike.share
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -37,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,18 @@ import example.hq.spike.ShellActivity
 import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.describeFile
+import example.hq.spike.download.DlState
+import example.hq.spike.download.Downloads
+import example.hq.spike.download.Item
+import example.hq.spike.download.Op
+import example.hq.spike.download.perform
+import example.hq.spike.scribe.AudioDecoder
+import example.hq.spike.scribe.Scribe
+import example.hq.spike.scribe.ScribeParts
+import example.hq.spike.scribe.TooLongAudio
+import example.hq.spike.ui.download.DownloadDialogs
+import example.hq.spike.ui.download.DownloadRow
+import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.chat.ComposerController
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.shell.HqIcons
@@ -78,7 +92,9 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import example.hq.spike.voice.MainChat
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -92,12 +108,18 @@ import example.hq.spike.ui.shell.LeaveTypedDialog
  * Hand HQ something from another app: pictures, PDFs and other files shared to HQ, or a passage selected in any app and sent with
  * "Ask HQ". A small sheet shows what is going and takes a question; Send puts one message in the main chat (through the chat
  * outbox, so a busy chat or a missing network only delays it). Files upload while the sheet is open, so by the time the question
- * is typed they are usually ready.
+ * is typed they are usually ready. A recording is not uploaded: it is written out on the phone and its words are sent.
  */
 class ShareActivity : ComponentActivity() {
     private val files = mutableStateOf<List<SharedFile>>(emptyList())
     private val sending = mutableStateOf(false)
     private val slots = Semaphore(UPLOADS_AT_ONCE)
+    /** One recording at a time: the transcriber takes about 100 MB, and two would only slow each other down. */
+    private val ears = Semaphore(1)
+    private val listening = mutableMapOf<String, Job>()
+    private val scribe by lazy { ScribeParts(applicationContext) }
+    /** The model files still to fetch, while a recording waits for them. */
+    private val missing = mutableStateOf<List<Item>>(emptyList())
     /** The app that sent this: its name, else its package, else empty. Told to HQ so what came with the message reads as that app's content. */
     private var fromApp = ""
 
@@ -117,7 +139,16 @@ class ShareActivity : ComponentActivity() {
         uris.forEach(::begin)
         setContent {
             HqTheme {
-                ShareSheet(selected?.takeIf { it.isNotBlank() }, prefill, files.value, sending.value, onClose = ::finish, onRetry = ::retry, onDrop = ::drop, onSend = ::send)
+                val downloads by Downloads.states.collectAsState()
+                // A model file has arrived: put it in place, fetch the next, and write out what waited.
+                val arrived = downloads.filterKeys { it in ScribeParts.IDS }.filterValues { it is DlState.Done }.keys
+                LaunchedEffect(arrived) { if (arrived.isNotEmpty()) look(goOn = true) }
+                val next = missing.value.firstOrNull()?.takeIf { files.value.any { f -> f.status == SharedStatus.NeedsModel } }
+                ShareSheet(
+                    selected?.takeIf { it.isNotBlank() }, prefill, files.value, sending.value,
+                    model = next?.let { it to (downloads[it.id] ?: DlState.Ready) }, onOp = ::download,
+                    onClose = ::finish, onRetry = ::retry, onDrop = ::drop, onSend = ::send,
+                )
             }
         }
     }
@@ -152,18 +183,88 @@ class ShareActivity : ComponentActivity() {
         files.value = files.value + SharedFile(id, uri, "", -1L, "", SharedStatus.Uploading)
         lifecycleScope.launch {
             val about = contentResolver.describeFile(uri)
+            // A recording is written out here and only its words are sent. It is not uploaded.
+            if (ShareRules.isAudio(about.mime, about.name) && scribe.built()) {
+                change(id) { it.copy(name = about.name, size = about.size, mime = about.mime, audio = true, status = if (about.size == 0L) SharedStatus.Empty else SharedStatus.NeedsModel) }
+                if (about.size != 0L) look()
+                return@launch
+            }
             val reject = when { about.size == 0L -> SharedStatus.Empty; about.size > ComposerController.MAX_BYTES -> SharedStatus.TooBig; else -> null }
             change(id) { it.copy(name = about.name, size = about.size, mime = about.mime, status = reject ?: SharedStatus.Uploading) }
             if (reject == null) upload(id)
         }
     }
 
+    /** Puts arrived model files in place and starts on the recordings that waited for them. With [goOn] the next download starts: the owner asked for it. */
+    private suspend fun look(goOn: Boolean = false) {
+        missing.value = withContext(Dispatchers.IO) { scribe.finish(); scribe.missing() }
+        val next = missing.value.firstOrNull()
+        if (next == null) files.value.filter { it.status == SharedStatus.NeedsModel }.forEach { listen(it.id) }
+        else if (goOn) download(next, Op.Download)
+    }
+
+    private fun download(item: Item, op: Op) = Downloads.engine(this, item).perform(op)
+
+    private fun listen(id: String) {
+        val uri = files.value.firstOrNull { it.id == id }?.uri ?: return
+        change(id) { it.copy(status = SharedStatus.Listening, done = 0f) }
+        listening[id] = lifecycleScope.launch {
+            val status = try {
+                ears.withPermit {
+                    keepScreenOn(true)
+                    val words = Scribe.of(scribe).write { sink ->
+                        var shown = 0
+                        AudioDecoder.decode(applicationContext, uri, { at ->
+                            val percent = (at * 100).toInt()
+                            if (percent > shown) {
+                                shown = percent
+                                runOnUiThread { change(id) { it.copy(done = at) } }
+                            }
+                        }, sink)
+                    }
+                    place(id, words)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: TooLongAudio) {
+                SharedStatus.TooLong
+            } catch (_: Exception) {
+                SharedStatus.Failed
+            } finally {
+                listening.remove(id)
+                if (listening.isEmpty()) keepScreenOn(false)
+            }
+            change(id) { it.copy(status = status) }
+        }
+    }
+
+    /** Short words go in the message itself. A long recording's go up as a text file, so none of them are cut. */
+    private suspend fun place(id: String, words: String): SharedStatus {
+        if (words.isEmpty()) return SharedStatus.NoWords
+        if (words.length <= ShareRules.MAX_SELECTION_CHARS) {
+            change(id) { it.copy(words = words) }
+            return SharedStatus.Ready
+        }
+        val name = (files.value.firstOrNull { it.id == id }?.name?.substringBeforeLast('.') ?: "recording") + " (words).txt"
+        val bytes = words.toByteArray()
+        val client = HqServices.get(applicationContext).client
+        val saved = withContext(Dispatchers.IO) { client.uploadFile(name, "text/plain", bytes.size.toLong(), ComposerController.MAX_BYTES.toLong()) { bytes.inputStream() } }
+        change(id) { it.copy(uploaded = saved) }
+        return SharedStatus.Ready
+    }
+
+    private fun keepScreenOn(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun retry(id: String) {
+        if (files.value.firstOrNull { it.id == id }?.audio == true) return listen(id)
         change(id) { it.copy(status = SharedStatus.Uploading) }
         upload(id)
     }
 
     private fun drop(id: String) {
+        listening.remove(id)?.cancel()
         files.value = files.value.filter { it.id != id }
     }
 
@@ -194,8 +295,12 @@ class ShareActivity : ComponentActivity() {
         sending.value = true
         val app = applicationContext
         val ready = files.value.mapNotNull { it.uploaded }
+        val heard = files.value.mapNotNull { f -> f.words?.let { f.name to it } }
         val text = if (selected != null) {
             ShareRules.selectionMessage(question, selected, getString(R.string.share_default_selection), getString(R.string.share_selection_cut), getString(R.string.share_selection_label))
+        } else if (heard.isNotEmpty()) {
+            val fallback = if (ready.isEmpty()) R.string.share_default_voice else R.string.share_default_files
+            ShareRules.voiceMessage(question, heard, getString(fallback)) { getString(R.string.share_voice_label, it) }
         } else {
             ShareRules.fileMessage(question, getString(R.string.share_default_files))
         }
@@ -223,7 +328,7 @@ class ShareActivity : ComponentActivity() {
     }
 }
 
-internal enum class SharedStatus { Uploading, Ready, Failed, TooBig, Empty }
+internal enum class SharedStatus { Uploading, Ready, Failed, TooBig, Empty, NeedsModel, Listening, NoWords, TooLong }
 
 /** What the files allow: send, wait for an upload, or retry or remove one first. */
 internal enum class SendGate { Go, Uploading, Fix, Nothing }
@@ -236,15 +341,23 @@ internal data class SharedFile(
     val mime: String,
     val status: SharedStatus,
     val uploaded: Attachment? = null,
+    /** A recording, written out on the phone instead of uploaded. */
+    val audio: Boolean = false,
+    /** What was said on it, once written out and short enough to go in the message. */
+    val words: String? = null,
+    /** How far through the recording, 0 to 1. */
+    val done: Float = 0f,
 )
 
 private const val SCRIM_ALPHA = 0.62f
 private const val QUESTION_LINES = 4
+private const val WORDS_SHOWN = 6
 private const val QUESTION_LINES_SHORT = 2
 
 @Composable
 private fun ShareSheet(
     selected: String?, prefill: String, files: List<SharedFile>, sending: Boolean,
+    model: Pair<Item, DlState>?, onOp: (Item, Op) -> Unit,
     onClose: () -> Unit, onRetry: (String) -> Unit, onDrop: (String) -> Unit, onSend: (String, String?) -> Unit,
 ) {
     var question by rememberSaveable { mutableStateOf(prefill) }
@@ -280,6 +393,11 @@ private fun ShareSheet(
                     Text(shown, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Mts.Hairline, RoundedCornerShape(12.dp)).padding(12.dp))
                 }
                 files.forEach { f -> FileRow(f, onRetry = { onRetry(f.id) }, onDrop = { onDrop(f.id) }) }
+                model?.let { (item, state) ->
+                    Text(stringResource(R.string.share_voice_model_note), style = HqType.BodySm, color = Mts.InkMuted)
+                    DownloadRow(item, state, { onOp(item, it) })
+                    DownloadDialogs(item, state) { Downloads.get(item.id) }
+                }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AskChip(stringResource(R.string.share_chip_summarize)) { question = summarize }
@@ -304,8 +422,11 @@ private fun ShareSheet(
 @Composable
 private fun FileRow(f: SharedFile, onRetry: () -> Unit, onDrop: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
+    val w = rememberWords()
     val problem = when (f.status) {
-        SharedStatus.Failed -> stringResource(R.string.share_file_failed)
+        SharedStatus.Failed -> stringResource(if (f.audio) R.string.share_voice_failed else R.string.share_file_failed)
+        SharedStatus.NoWords -> stringResource(R.string.share_voice_no_words)
+        SharedStatus.TooLong -> stringResource(R.string.share_voice_too_long)
         SharedStatus.TooBig -> stringResource(R.string.share_file_too_big)
         SharedStatus.Empty -> stringResource(R.string.share_file_empty)
         else -> null
@@ -315,9 +436,16 @@ private fun FileRow(f: SharedFile, onRetry: () -> Unit, onDrop: () -> Unit) {
         Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(f.name, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                problem ?: stringResource(if (f.status == SharedStatus.Ready) R.string.share_file_ready else R.string.share_file_uploading),
+                problem ?: when (f.status) {
+                    SharedStatus.NeedsModel -> stringResource(R.string.share_voice_needs_model)
+                    SharedStatus.Listening -> w.s(R.string.share_voice_listening, (f.done * 100).toInt())
+                    SharedStatus.Ready -> stringResource(if (f.audio) R.string.share_voice_ready else R.string.share_file_ready)
+                    else -> stringResource(R.string.share_file_uploading)
+                },
                 style = HqType.Caption, color = if (problem != null) Mts.DangerText else Mts.InkMuted,
             )
+            // The words are shown before they are sent, so a wrong name or a wrong recording is seen.
+            f.words?.let { Text(it, style = HqType.BodySm, color = Mts.Ink, maxLines = WORDS_SHOWN, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
         }
         if (f.status == SharedStatus.Failed) Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onRetry).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.share_retry), style = HqType.BodySmBold, color = Mts.BrandBlue)

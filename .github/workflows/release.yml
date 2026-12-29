@@ -524,19 +524,27 @@ jobs:
           name: web-dist
           path: android-in/web
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hq-scribe-android-arm64
+          path: android-in/scribe
+
       # The expected hashes are job outputs of `android-hq` and `web`, not files from the artifacts,
       # which any job of this run could have replaced.
-      - name: Check hq and the web build
+      - name: Check hq, hq-scribe and the web build
         env:
           HQ_SHA256: ${{ needs.android-hq.outputs.sha256 }}
+          SCRIBE_SHA256: ${{ needs.android-hq.outputs.scribe_sha256 }}
           WEB_TREE_SHA256: ${{ needs.web.outputs.tree_sha256 }}
         run: |
           [[ "$HQ_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "android-hq did not publish its hash" >&2; exit 1; }
+          [[ "$SCRIBE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "android-hq did not publish the hq-scribe hash" >&2; exit 1; }
           [[ "$WEB_TREE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "web did not publish its hash" >&2; exit 1; }
           echo "$HQ_SHA256  android-in/hq/hq-android-arm64" | sha256sum --check --strict -
+          echo "$SCRIBE_SHA256  android-in/scribe/hq-scribe-android-arm64" | sha256sum --check --strict -
           tree=$(cd android-in/web && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)
           [ "${tree%% *}" = "$WEB_TREE_SHA256" ] || { echo "web-dist is not the tree the web job built" >&2; exit 1; }
-          [ -z "$(find android-in/hq android-in/web ! -type f ! -type d)" ] || { echo "artifacts hold something other than files" >&2; exit 1; }
+          [ -z "$(find android-in/hq android-in/scribe android-in/web ! -type f ! -type d)" ] || { echo "artifacts hold something other than files" >&2; exit 1; }
 
       - name: Install an Android platform
         run: |
@@ -557,6 +565,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:assembleRelease :home:assembleRelease :keys:assembleRelease :engine:assembleRelease --no-daemon --console=plain \
             -Phq.bin="$GITHUB_WORKSPACE/android-in/hq/hq-android-arm64" \
             -Phq.web="$GITHUB_WORKSPACE/android-in/web" \
+            -Phq.scribe="$GITHUB_WORKSPACE/android-in/scribe/hq-scribe-android-arm64" \
             -Phq.versionCode="$RUN_NUMBER" -Phq.versionName="$VERSION" \
             -Phq.releasesRepo="$GITHUB_REPOSITORY"
 

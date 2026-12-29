@@ -1,7 +1,7 @@
 name: Android
 
 # Builds hq for 64-bit Android (aarch64-linux-android) with the NDK and keeps the binary as a
-# workflow artifact. It also fails when a LOAD segment is not aligned to 16 KB pages, which Google
+# workflow artifact, and does the same for the voice note transcriber (apps/scribe). It also fails when a LOAD segment is not aligned to 16 KB pages, which Google
 # Play requires of native code in apps that target Android 15 or newer. The artifact is not
 # signed and not attached to a release by this workflow: release.yml calls it (workflow_call) and
 # packages the binary into the signed APK.
@@ -24,6 +24,7 @@ on:
       - "crates/hq-cli/src/commands/bridge.rs"
       - "crates/hq-cli/src/commands/bridge_control.rs"
       - "crates/hq-cli/src/android_runtime.rs"
+      - "apps/scribe/**"
   # Weekly, so a Rust-only change that breaks the Android build is found even when no pull request
   # touched the files above.
   schedule:
@@ -39,6 +40,9 @@ on:
       sha256:
         description: "sha256 of hq-android-arm64, from the job that built it. Callers check the artifact against this, not against the .sha256 file inside it."
         value: ${{ jobs.build.outputs.sha256 }}
+      scribe_sha256:
+        description: "sha256 of hq-scribe-android-arm64, from the job that built it, checked the same way"
+        value: ${{ jobs.scribe.outputs.sha256 }}
 
 # A newer push replaces the run of the one before it, so it does not hold a machine to its end.
 concurrency:
@@ -136,5 +140,71 @@ jobs:
           path: |
             dist/hq-android-arm64
             dist/hq-android-arm64.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  # The voice note transcriber. A separate GPL-3.0 program with its own workspace: the phone app runs
+  # it as another process and HQ's own code links nothing from it. CI's main jobs do not see that
+  # workspace, so its checks run here.
+  scribe:
+    name: Build hq-scribe (aarch64-linux-android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN" --target "$HQ_TARGET" --component clippy,rustfmt
+
+      - name: Install the NDK
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          # The download is large and sometimes breaks off.
+          for wait in 10 30 0; do
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" && break
+            sleep "$wait"
+          done
+          test -f "$sdk/ndk/$NDK_VERSION/source.properties"
+          echo "NDK=$sdk/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Fetch tinyasr at its pinned commit
+        run: bash scripts/ci/retry.sh apps/scribe/fetch-tinyasr.sh
+
+      - name: Check (fmt, clippy, tests)
+        working-directory: apps/scribe
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --no-deps --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: Build hq-scribe
+        working-directory: apps/scribe
+        run: |
+          tc="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tc/aarch64-linux-android${ANDROID_API}-clang"
+          cargo build --release --target "$HQ_TARGET" --locked
+          bin="target/$HQ_TARGET/release/hq-scribe"
+          file "$bin" | grep -q "ARM aarch64" || { echo "not an aarch64 binary" >&2; file "$bin" >&2; exit 1; }
+          bash ../../scripts/check-android-alignment.sh "$bin" "$tc/llvm-objdump"
+          ls -l "$bin"
+
+      - name: Package
+        id: package
+        run: |
+          mkdir -p dist
+          cp "apps/scribe/target/$HQ_TARGET/release/hq-scribe" dist/hq-scribe-android-arm64
+          sum=$(sha256sum dist/hq-scribe-android-arm64)
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hq-scribe-android-arm64
+          path: dist/hq-scribe-android-arm64
           if-no-files-found: error
           retention-days: 14

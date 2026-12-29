@@ -17,6 +17,7 @@ cd apps/android
   -Phq.bin=<hq aarch64-linux-android> -Phq.web=<apps/hq-web/dist/client> \
   -Phq.keystore=<the signing key>                                          # the APK for a phone
   # add -Phq.caddy=<caddy linux arm64> to a debug build that should run a Caddyfile
+  # add -Phq.scribe=<hq-scribe aarch64-linux-android> to write out shared voice notes on the phone
 ```
 
 Build `hq` with `--no-default-features --features telegram,suite,tunnel,bridge` (the CI recipe in `.github/workflows/android.yml`): the pairing
