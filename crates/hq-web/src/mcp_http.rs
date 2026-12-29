@@ -365,6 +365,20 @@ async fn handle_mcp(
                 .unwrap_or(json!([]));
             rpc_ok(id, json!({"tools": tools}))
         }
+        "resources/list" => {
+            let shown = state
+                .registry()
+                .is_some_and(|r| hq_mcp::show::available(&r, allowed, &reach));
+            rpc_ok(id, hq_mcp::show::resources(shown))
+        }
+        "resources/templates/list" => rpc_ok(id, json!({"resourceTemplates": []})),
+        "resources/read" => {
+            let uri = body["params"]["uri"].as_str().unwrap_or_default();
+            match hq_mcp::show::read_resource(uri) {
+                Some(page) => rpc_ok(id, page),
+                None => rpc_err(id, -32002, "Resource not found"),
+            }
+        }
         "tools/call" => match &grant {
             Some(g) => {
                 let from = crate::oauth::guard::Connector {
@@ -649,7 +663,7 @@ fn initialize_result(
 ) -> Value {
     let mut result = json!({
         "protocolVersion": negotiated_version(request),
-        "capabilities": {"tools": {}},
+        "capabilities": {"tools": {}, "resources": {}},
         "serverInfo": {"name": "agent-hq", "version": env!("CARGO_PKG_VERSION")}
     });
     if let Some(text) = instructions(registry, allowed, reach) {

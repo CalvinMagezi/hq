@@ -2,6 +2,7 @@
 //! sits against (a part nested in a part is attached to it); the positions are worked out here.
 //! `x` is to the right, `y` is up and `z` comes towards the viewer.
 
+mod files;
 mod mesh;
 mod raster;
 mod shapes;
@@ -13,7 +14,10 @@ use std::sync::OnceLock;
 use crate::CanvasError;
 use crate::model::{Element, Kind};
 use crate::theme::{self, Rgba};
+pub use files::ModelFile;
+pub(crate) use files::write as model_file;
 pub(crate) use mesh::bytes as mesh_bytes;
+pub(crate) use mesh::small_bytes as small_mesh_bytes;
 pub(crate) use raster::{View, png};
 use shapes::{
     SEGMENTS, Triangle, Vec3, bent, corner_normals, extrude, revolve, rounded_box, rounded_profile,
@@ -110,6 +114,9 @@ impl Bounds {
 pub(crate) struct Solid {
     pub pieces: Vec<Piece>,
     pub bounds: Bounds,
+    /// The model's `name` and the word written after its sizes, for a file or a viewer.
+    pub name: String,
+    pub units: String,
 }
 
 /// What a face name means: the axis it looks along and which way.
@@ -836,7 +843,12 @@ pub(crate) fn build(el: &Element) -> Result<Solid, CanvasError> {
     }
     stand(&mut pieces, &standing);
     let bounds = bounds(&pieces);
-    Ok(Solid { pieces, bounds })
+    Ok(Solid {
+        pieces,
+        bounds,
+        name: el.attr("name").unwrap_or("Model").to_string(),
+        units: el.attr("units").unwrap_or("mm").to_string(),
+    })
 }
 
 /// Parts that nothing holds up: each group joined neither to the first part nor to the floor it

@@ -237,7 +237,29 @@ fn check_source(vault: &Path, raw: &Path) -> Result<(PathBuf, &'static FileType)
     Ok((abs, kind))
 }
 
+/// Whether `bytes` are a 3D model of the kind `ext` names: the header of a GLB, or an STL in its
+/// text form or with as many triangles as its count says.
+fn is_model(bytes: &[u8], ext: &str) -> bool {
+    match ext {
+        "glb" => bytes.starts_with(b"glTF"),
+        _ => {
+            let counted = bytes
+                .get(80..84)
+                .and_then(|n| n.try_into().ok())
+                .map(|n| u64::from(u32::from_le_bytes(n)));
+            counted.is_some_and(|n| n * 50 + 84 == bytes.len() as u64)
+                || (bytes.starts_with(b"solid") && std::str::from_utf8(bytes).is_ok())
+        }
+    }
+}
+
 fn check_content(bytes: &[u8], ext: &str) -> Result<()> {
+    if matches!(ext, "stl" | "glb") {
+        if !is_model(bytes, ext) {
+            bail!("the file's content is not a real .{ext} file");
+        }
+        return Ok(());
+    }
     match expected_content(ext) {
         Some(kind) if sniff(bytes, ext).kind != kind => {
             bail!("the file's content is not a real .{ext} file")
@@ -432,6 +454,18 @@ mod tests {
         // A sealed page already in the vault is described, not copied again.
         let again = deliver(vault.path(), &vault.path().join(rel), None).unwrap();
         assert_eq!(again["web_path"], rel);
+    }
+
+    #[test]
+    fn a_3d_file_is_handed_over_only_when_it_is_one() {
+        let mut stl = vec![0u8; 80];
+        stl.extend_from_slice(&1u32.to_le_bytes());
+        stl.extend_from_slice(&[0; 50]);
+        assert!(check_content(&stl, "stl").is_ok());
+        assert!(check_content(b"solid part\nendsolid part\n", "stl").is_ok());
+        assert!(check_content(b"glTF\x02\x00\x00\x00", "glb").is_ok());
+        assert!(check_content(&stl[..100], "stl").is_err());
+        assert!(check_content(b"<html></html>", "glb").is_err());
     }
 
     #[test]

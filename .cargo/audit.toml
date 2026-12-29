@@ -5,6 +5,9 @@ ignore = [
     # curve25519-dalek 4.1.3 AVX-512 backend, nightly builds only. Only copy left is boringtun ->
     # x25519-dalek 2 (hq-tunnel). Reason in deny.toml.
     "RUSTSEC-2026-0620",
+    # eventsource-stream BOM panic via async-openai, no patched release. Reason
+    # in deny.toml.
+    "RUSTSEC-2026-0733",
     # quick-xml 0.38.4 via typst -> hayagriva -> citationberg. Not reachable from
     # note content. Drop when citationberg depends on quick-xml >= 0.41.
     "RUSTSEC-2026-0194",

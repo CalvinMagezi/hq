@@ -208,3 +208,6 @@ Copies, each carrying what is nested in it: `mirror="x"`, `"z"` or `"xz"` reflec
 side; `repeat="4" axis="y"` spaces them evenly; `ring="6"` sets them round the upright axis, or
 round `axis="x"` or `"z"` for spokes and clock marks (move the first one off centre with `align` or
 `side`).
+
+Export the object as a file with canvas action `export`: `format="stl"` for 3D printing
+(millimetres, z up, no colour) or `"glb"` for 3D viewers and editors (parts named, with colours).
