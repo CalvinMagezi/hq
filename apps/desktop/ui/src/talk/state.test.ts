@@ -71,3 +71,14 @@ test('sizes and waits are short', () => {
   expect(percent({ total: 200, fetched: 199 })).toBe(99)
   expect(seconds(1249)).toBe('1.2')
 })
+
+test('the plan is shown as HQ last noted it and stays when planning stops', () => {
+  const plan = { about: 'Reading corner', goal: '', decided: ['Two shelves.'], steps: [], open: [] }
+  expect(newTalk().planning).toBe(false)
+  const on = after({ show: 'plan', on: true, plan: newTalk().plan }, { show: 'plan', on: true, plan })
+  expect(on.planning).toBe(true)
+  expect(on.plan.decided).toEqual(['Two shelves.'])
+  const off = apply(on, { show: 'plan', on: false, plan })
+  expect(off.planning).toBe(false)
+  expect(off.plan.about).toBe('Reading corner')
+})

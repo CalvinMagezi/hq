@@ -125,6 +125,18 @@ fn the_choice_is_among_the_chats_own_models_and_never_a_local_one() {
 }
 
 #[test]
+fn a_talk_thinks_little_whatever_the_chat_is_set_to() {
+    let mut config = two_and_a_local_one();
+    for entry in &mut config.backends.backends {
+        entry.effort = Some("high".into());
+        assert_eq!(for_talk(entry).effort.as_deref(), Some("low"));
+        entry.effort = Some("none".into());
+        assert_eq!(for_talk(entry).effort.as_deref(), Some("none"));
+        assert_eq!(for_talk(entry).model, entry.model);
+    }
+}
+
+#[test]
 fn a_change_is_written_and_the_rest_of_the_file_stays() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.yaml");

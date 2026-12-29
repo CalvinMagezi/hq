@@ -57,6 +57,8 @@ class TalkTurns(private val ears: TalkEars, private val speech: SpeechDetector, 
     private var spokeAt = 0L
     /** Whether the microphone hears HQ's own voice (an open speaker). Then nothing is listened to while HQ talks. */
     var hearsItself = true
+    /** The person thinks aloud, so a pause is given longer. */
+    var patient = false
 
     /** Whether HQ may start to speak by itself: nobody is speaking, or half way through a turn. */
     val free: Boolean get() = hq == Hq.Quiet && !talking && kept.isEmpty()
@@ -100,7 +102,7 @@ class TalkTurns(private val ears: TalkEars, private val speech: SpeechDetector, 
         }
         if (!talking && speechFor >= timing.speechMs) open(out) else if (talking) listen(ears.hear(frame), out)
         if (talking && atMs - spokeAt >= timing.pauseMs) close(out)
-        if (!talking && kept.isNotEmpty() && hq == Hq.Quiet && atMs - spokeAt >= timing.quietAfter(kept)) {
+        if (!talking && kept.isNotEmpty() && hq == Hq.Quiet && atMs - spokeAt >= timing.quietAfter(kept, patient)) {
             turn += 1
             hq = Hq.Thinking
             last = kept
