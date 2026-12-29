@@ -13,6 +13,10 @@ use super::{
 use crate::provider::{ChatRequest, ChatResponse, ChunkStream, LlmError, LlmProvider};
 use crate::stream::{Decoder, open_retried, pump, retried};
 
+/// GPT Luna is the small model of its family and answers at `medium` unless told otherwise. One
+/// step up trades some speed and output tokens for better work with HQ's tools.
+const LUNA_EFFORT: &str = "high";
+
 /// One request as it goes out, kept so it can be sent again.
 #[derive(Clone)]
 struct Outgoing {
@@ -49,7 +53,8 @@ impl LlmProvider for OpenRouterProvider {
         let out = self.outgoing(request, false)?;
         let json = retried(|| self.post_buffered(&out)).await?;
         if self.responses_api {
-            return crate::responses::parse_response(&json, &request.model);
+            let scope = self.reasoning_scope(&request.model);
+            return crate::responses::parse_response_keeping(&json, &request.model, scope);
         }
         let finish = &json["choices"][0]["finish_reason"];
         if finish == "content_filter" {
@@ -77,7 +82,8 @@ impl LlmProvider for OpenRouterProvider {
             let (provider, out, model) = (provider.clone(), out.clone(), model.clone());
             Box::pin(async move {
                 if provider.responses_api {
-                    let decoder = crate::responses::StreamState::default();
+                    let scope = provider.reasoning_scope(&model);
+                    let decoder = crate::responses::StreamState::keeping(scope);
                     return provider.open(&out, decoder).await;
                 }
                 let decoder = ChatDecoder::new(
@@ -93,15 +99,36 @@ impl LlmProvider for OpenRouterProvider {
 }
 
 impl OpenRouterProvider {
+    fn reasoning_scope(&self, model: &str) -> u64 {
+        crate::reasoning_replay::scope(&self.api_base, &self.api_key, model)
+    }
+
+    /// How hard to think on this request: the backend's `effort`, else [`LUNA_EFFORT`] for a
+    /// Luna model on Copilot doing agent work. A request without tools is a title, a summary or
+    /// the like, which keeps the service's own level.
+    fn responses_effort(&self, request: &ChatRequest) -> Option<&str> {
+        self.thinking_effort.as_deref().or_else(|| {
+            (self.is_copilot_endpoint()
+                && !request.tools.is_empty()
+                && request.model.contains("-luna"))
+            .then_some(LUNA_EFFORT)
+        })
+    }
+
     /// The request in this endpoint's wire format.
     fn outgoing(&self, request: &ChatRequest, stream: bool) -> Result<Outgoing> {
         let session = self
             .is_opencode_go_endpoint()
             .then(|| super::opencode_session_id(request));
         if self.responses_api {
+            let mut body = crate::responses::build_body(request, stream);
+            if let Some(effort) = self.responses_effort(request) {
+                body["reasoning"] = serde_json::json!({"effort": effort});
+            }
+            crate::reasoning_replay::restore(&mut body, self.reasoning_scope(&request.model));
             return Ok(Outgoing {
                 path: "/responses",
-                body: crate::responses::build_body(request, stream),
+                body,
                 session,
             });
         }
@@ -166,6 +193,8 @@ impl OpenRouterProvider {
         let mut credential = self.copilot_aware_credential(false).await;
         let mut renewed = false;
         let mut attempt = 0u32;
+        // The body without its reasoning fields, once the service has turned them down.
+        let mut plain: Option<(serde_json::Value, crate::reasoning_replay::Stripped)> = None;
         loop {
             attempt += 1;
             let (api_base, auth_token) = &credential;
@@ -187,7 +216,7 @@ impl OpenRouterProvider {
                     .header("x-opencode-session", session)
                     .header("User-Agent", super::OPENCODE_USER_AGENT);
             }
-            let builder = builder.json(&out.body);
+            let builder = builder.json(plain.as_ref().map_or(&out.body, |(body, _)| body));
             let resp = match stream {
                 Some(wait) => {
                     crate::stream::send(builder.header("Accept", "text/event-stream"), wait).await?
@@ -199,6 +228,10 @@ impl OpenRouterProvider {
             };
             crate::ratelimit::observe(&self.api_base, resp.headers());
             if resp.status().is_success() {
+                if let Some((body, what)) = &plain {
+                    let model = body["model"].as_str().unwrap_or_default();
+                    crate::reasoning_replay::recovered(self.reasoning_scope(model), *what);
+                }
                 return Ok(resp);
             }
             if copilot && resp.status().as_u16() == 401 && !renewed {
@@ -214,6 +247,19 @@ impl OpenRouterProvider {
                 tracing::warn!(attempt, "Copilot's entitlement check said no, asking again");
                 tokio::time::sleep(COPILOT_INTEGRATOR_FLAP_RETRY_DELAY).await;
                 continue;
+            }
+            if self.responses_api
+                && plain.is_none()
+                && matches!(error, LlmError::Refused { status: 400, .. })
+            {
+                let mut body = out.body.clone();
+                if let Some(what) = crate::reasoning_replay::strip(&mut body) {
+                    tracing::warn!(
+                        "request refused ({error}), sending it without reasoning fields"
+                    );
+                    plain = Some((body, what));
+                    continue;
+                }
             }
             return Err(error);
         }
