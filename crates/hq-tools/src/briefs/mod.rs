@@ -11,9 +11,9 @@ use anyhow::Result;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use hq_core::brief_words::{LaneRoom, RoomPace, RoomWindow};
 use hq_core::briefs::{
-    self, BRIEF_SOURCE, CharterRef, CiRef, Context, DueRef, GoalNews, HelperCounts, HelperRef,
-    LaneLine, LaneWhat, NOTICE_SOURCE, Plan, Pre, Rule, STALE_PARK_DAYS, Signals, Slot, StaleWork,
-    TaskRef, TopicRef,
+    self, BRIEF_SOURCE, CharterRef, CiRef, Context, DueRef, GoalNews, GoalNote, HelperCounts,
+    HelperRef, LaneLine, LaneWhat, NOTICE_SOURCE, Plan, Pre, Rule, STALE_PARK_DAYS, Signals, Slot,
+    StaleWork, TaskRef, TopicRef,
 };
 use hq_core::config::HqConfig;
 use hq_core::types::{ValueItem, ValueKind};
@@ -395,6 +395,7 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
     });
     ok_or_log("goals", || {
         s.goals = goal_news(db, now.timestamp())?;
+        s.goal_notes = goal_notes(db, now.timestamp())?;
         Ok(())
     });
     ok_or_log("charters", || {
@@ -451,6 +452,35 @@ fn goal_news(db: &Database, now: i64) -> Result<Vec<GoalNews>> {
                 news: event.text,
                 at: event.at,
             });
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// The past day's spot check and goal idea. An idea the owner has acted on is not repeated.
+fn goal_notes(db: &Database, now: i64) -> Result<Vec<GoalNote>> {
+    use hq_db::goals;
+    let mut out = Vec::new();
+    db.with_conn(|c| {
+        for goal in goals::list(c, false)? {
+            for event in goals::events(c, &goal.id, 50)? {
+                let open = match event.kind.as_str() {
+                    "spot_check" => hq_core::goal::spot_check_task(&event.text)
+                        .map(|task| format!("task:{task}")),
+                    "proposed" if goal.state == hq_core::goal::State::Draft => {
+                        Some("tasks".to_string())
+                    }
+                    _ => continue,
+                };
+                if now - event.at < 24 * 3600 {
+                    out.push(GoalNote {
+                        key: format!("goal-note:{}:{}", goal.id, event.at),
+                        text: event.text,
+                        open,
+                    });
+                }
+            }
         }
         Ok(())
     })?;

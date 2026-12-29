@@ -5000,6 +5000,7 @@ export const en = {
   goals_drop_sure: "Drop this goal and stop its helpers?",
   goals_drop_yes: "Drop it",
   goals_drop_no: "Keep it",
+  goals_setup_hint: "An idea so far. To set it up, say \"set up {id}\" in chat.",
   goals_steer: "Steer",
   goals_steer_hint: "For example: less tech, more farmers",
   goals_failed: "That didn't work: {reason}",

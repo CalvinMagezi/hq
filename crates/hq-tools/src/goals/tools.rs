@@ -64,44 +64,57 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
+/// What the model does once an interview is open.
+const NEXT_ASK: &str = "Look first: search the vault, tasks and repositories for what you can learn yourself, and list it under assumptions. Then ask only what you could not find, at most 6 questions on at most 2 ask_owner cards, each with choices and a recommended answer, in this order: how many and how it is checked; by when; what must not be touched; who else is affected; what only the owner can do; what should make HQ stop early. Then call goal_propose again with this goal_id and the full goal.";
+
 struct GoalPropose {
     db: Arc<Database>,
     vault: PathBuf,
 }
 
 impl GoalPropose {
-    /// Starts an interview: a draft with only its words, so HQ can count the questions.
+    /// Starts an interview: a draft with only its words, so HQ can count the questions. With a
+    /// `goal_id`, the interview takes up a draft that is already there.
     fn interview(&self, args: &Value) -> Result<Value> {
-        let title = arg_str(args, "title");
-        if title.trim().is_empty() {
-            bail!("give `title`: the goal as the owner said it");
-        }
-        let spec = Spec {
-            title: title.chars().take(120).collect(),
-            why: arg_str(args, "why"),
-            area: arg_str(args, "area"),
-            done: Vec::new(),
-            in_scope: Default::default(),
-            out_of_scope: Vec::new(),
-            needs_owner: Vec::new(),
-            assumptions: Vec::new(),
-            first_steps: Vec::new(),
-            ends_in_days: 30,
-            review_every_days: hq_core::goal::DEFAULT_REVIEW_DAYS,
-            helpers_at_once: hq_core::goal::DEFAULT_HELPERS,
-            owner_reserve_percent: hq_core::charter::DEFAULT_OWNER_RESERVE_PERCENT,
-            stream: false,
-            steering: Vec::new(),
-        };
         let thread = scope_of(args);
-        let goal = self
-            .db
-            .with_conn(|c| goals::insert(c, &spec, State::Clarifying, thread.as_deref(), now()))?;
+        let goal_id = arg_str(args, "goal_id");
+        let goal = if goal_id.is_empty() {
+            let title = arg_str(args, "title");
+            if title.trim().is_empty() {
+                bail!("give `title`: the goal as the owner said it");
+            }
+            let spec = Spec::draft(&title, &arg_str(args, "why"), &arg_str(args, "area"));
+            self.db.with_conn(|c| {
+                goals::insert(c, &spec, State::Clarifying, thread.as_deref(), now())
+            })?
+        } else {
+            self.take_up(args, &goal_id, thread.as_deref())?
+        };
         Ok(json!({
             "goal_id": goal.id,
             "state": "clarifying",
-            "next": "Look first: search the vault, tasks and repositories for what you can learn yourself, and list it under assumptions. Then ask only what you could not find, at most 6 questions on at most 2 ask_owner cards, each with choices and a recommended answer, in this order: how many and how it is checked; by when; what must not be touched; who else is affected; what only the owner can do; what should make HQ stop early. Then call goal_propose again with this goal_id and the full goal.",
+            "title": goal.spec.title,
+            "why": goal.spec.why,
+            "next": NEXT_ASK,
         }))
+    }
+
+    fn take_up(&self, args: &Value, goal_id: &str, thread: Option<&str>) -> Result<goals::Goal> {
+        if !is_owner_chat(args) {
+            bail!("only the owner's own chat sets up a draft");
+        }
+        self.db.with_conn(|c| {
+            let open = [State::Draft, State::Clarifying];
+            if !goals::transition(c, goal_id, &open, State::Clarifying, None, now())? {
+                let goal = goals::require(c, goal_id)?;
+                bail!("{goal_id} is {}, not a draft", goal.state.as_str());
+            }
+            if let Some(thread) = thread {
+                goals::set_thread(c, goal_id, thread)?;
+            }
+            goals::log(c, goal_id, "interview", "Interview started", now())?;
+            goals::require(c, goal_id)
+        })
     }
 
     fn propose(&self, args: &Value) -> Result<Value> {
@@ -205,7 +218,7 @@ impl HqTool for GoalPropose {
          First stage \"interview\" with the title, then look things up, ask only what is unknown, \
          and call again with goal_id and the full goal. Pushes back when nothing can be checked or \
          nobody benefits. Starts nothing: the owner taps Start. Also proposes changes to a running \
-         goal."
+         goal, and takes up a draft the owner names (interview with its goal_id)."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -237,7 +250,7 @@ impl HqTool for GoalPropose {
                 "stream": { "type": "boolean", "description": "Work that keeps arriving, not a list to fill" },
                 "overlap_ok": { "type": "boolean" }
             },
-            "required": ["title"]
+            "required": []
         })
     }
     fn category(&self) -> &str {

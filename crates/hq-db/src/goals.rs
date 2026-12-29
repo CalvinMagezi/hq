@@ -302,8 +302,10 @@ pub fn set_post_cursor(conn: &Connection, id: &str, post: i64) -> Result<()> {
 pub fn interview_refusal(conn: &Connection, scope: &str, asked: usize) -> Result<Option<String>> {
     let draft: Option<(String, i64)> = conn
         .query_row(
-            "SELECT id, created_at FROM goals WHERE thread_id = ?1 AND state = 'clarifying' \
-             ORDER BY number DESC LIMIT 1",
+            "SELECT id, COALESCE((SELECT MAX(at) FROM goal_events e \
+                 WHERE e.goal_id = goals.id AND e.kind = 'interview'), created_at) \
+             FROM goals WHERE thread_id = ?1 AND state = 'clarifying' \
+             ORDER BY updated_at DESC, number DESC LIMIT 1",
             [scope],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -849,6 +851,33 @@ pub fn log(conn: &Connection, goal_id: &str, kind: &str, text: &str, now: i64) -
         params![goal_id, kind, text, now],
     )?;
     Ok(())
+}
+
+/// When an event of this kind was last logged, on any goal.
+pub fn last_event_at(conn: &Connection, kind: &str) -> Result<Option<i64>> {
+    Ok(conn.query_row(
+        "SELECT MAX(at) FROM goal_events WHERE kind = ?1",
+        [kind],
+        |r| r.get(0),
+    )?)
+}
+
+/// Whether any goal has logged exactly this.
+pub fn noted(conn: &Connection, kind: &str, text: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM goal_events WHERE kind = ?1 AND text = ?2)",
+        [kind, text],
+        |r| r.get(0),
+    )?)
+}
+
+/// Whether a goal, in any state, has its plan in this initiative.
+pub fn has_initiative(conn: &Connection, initiative_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM goals WHERE initiative_id = ?1)",
+        [initiative_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// The newest `limit` events, newest first.
