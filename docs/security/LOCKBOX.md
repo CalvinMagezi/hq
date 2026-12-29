@@ -115,17 +115,11 @@ the App's owner is not kept. The App stays on GitHub until the owner deletes it 
 The `github` tool makes any call of GitHub's REST or GraphQL API, on any machine, with no `gh` and no
 checkout. `github_read` and `github_clone` use the same sign-in. `lockbox_call` refuses this item.
 
-| Call | Asks the owner |
-|---|---|
-| Looking at anything | no |
-| An issue, comment, label, pull request, comment review or re-run of failed jobs, in a private repository of the owner's that nobody else is in | no |
-| A new private repository | no |
-| Merging, deleting, releases, workflows, files, branches, settings, every GraphQL change | yes |
-| Anything in a public or shared repository, or somebody else's | yes |
-
-HQ looks that a repository is private with no other collaborator before each unasked save, and refuses to
-send what looks like a key. A comment or pull request is posted as the owner, so a repository whose own
-workflows or bots act on comments would obey it.
+Looking at anything runs at once. **Every change asks the owner first**, whatever it is and wherever it
+goes: an issue or a comment in a private repository as much as a merge or a delete. A call from outside
+HQ's own chat that changes something is refused unless the owner approved that call. While **Skip
+permissions** is on, only what reaches somebody else waits, and deleting for good once the chat has read
+text from outside.
 
 Code: `crates/hq-tools/src/github/connect.rs` (the browser steps) and `crates/hq-tools/src/github_user/`
 (`account.rs` the item, `api_tool.rs` the tool and what asks).

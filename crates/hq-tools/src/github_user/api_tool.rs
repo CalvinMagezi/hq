@@ -2,10 +2,9 @@
 //! connection in the Lockbox (`account`). The model writes the API call; the pass goes on here and
 //! never into a reply.
 //!
-//! What runs without a card (`care`): looking, and saving that stays the owner's: an issue, a
-//! comment, a pull request or a re-run in a private repository nobody else is in, and a new private
-//! repository. Everything else asks, such as merging, deleting, releases, settings, anything in a
-//! public or shared repository, and every GraphQL change.
+//! Only looking runs without a card (`Call::reads`): GET, HEAD and a GraphQL query. Every change
+//! asks the owner first. That was their choice (2026-12-29): letting any change run unasked is
+//! theirs to decide.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,8 +37,6 @@ const MAX_DIFF_CHARS: usize = 60_000;
 const CARD_CHARS: usize = 3_000;
 const NOT_CONNECTED: &str = "GitHub is not connected. The owner does it once in Settings, Lockbox, \
     \"GitHub\".";
-const SHARED: &str = "others can see it, so the owner is asked first: call again with \
-    `shared_place: true`";
 /// Parts of GitHub's answers that only repeat where something is.
 const NOISE: &[&str] = &[
     "node_id",
@@ -67,17 +64,6 @@ pub(crate) struct Call {
     body: Option<Value>,
     graphql: Option<String>,
     diff: bool,
-    shared_place: bool,
-}
-
-/// What a call needs from the owner.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Care {
-    /// Changes nothing.
-    Look,
-    /// Saves something only the owner sees. In a repository, HQ first looks that nobody else is.
-    Save(Option<String>),
-    Ask,
 }
 
 impl Call {
@@ -93,10 +79,6 @@ impl Call {
         if size > MAX_BODY_BYTES {
             bail!("the body is larger than {MAX_BODY_BYTES} bytes");
         }
-        let shared_place = args
-            .get("shared_place")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
         if let Some(document) = graphql {
             let variables = args.get("variables").filter(|v| !v.is_null()).cloned();
             let mut sent = json!({ "query": document });
@@ -110,7 +92,6 @@ impl Call {
                 body: Some(sent),
                 graphql: Some(document),
                 diff: false,
-                shared_place,
             });
         }
         let method = match text("method")
@@ -154,14 +135,22 @@ impl Call {
             body,
             graphql: None,
             diff: args.get("diff").and_then(Value::as_bool).unwrap_or(false),
-            shared_place,
         })
     }
 
-    fn reads(&self) -> bool {
+    /// Whether the call changes nothing, which is all that runs without a card.
+    pub(crate) fn reads(&self) -> bool {
         match &self.graphql {
             Some(document) => crate::lockbox::graphql_only_reads(document),
             None => self.method == Method::GET || self.method == Method::HEAD,
+        }
+    }
+
+    fn access(&self) -> Access {
+        if self.reads() {
+            Access::Read
+        } else {
+            Access::Act
         }
     }
 
@@ -181,52 +170,6 @@ impl Call {
         }
         let (owner, name) = (parts.next()?, parts.next()?);
         Some((owner, name, parts.collect()))
-    }
-
-    /// What the call needs, for the account `login`. The list is of what does not ask: a path
-    /// nobody has thought about here asks.
-    pub(crate) fn care(&self, login: &str) -> Care {
-        if self.reads() {
-            return Care::Look;
-        }
-        if self.shared_place || self.graphql.is_some() {
-            return Care::Ask;
-        }
-        let post = self.method == Method::POST;
-        if post && self.path == "user/repos" {
-            let private = self
-                .body
-                .as_ref()
-                .is_some_and(|b| b.get("private") == Some(&Value::Bool(true)));
-            return if private { Care::Save(None) } else { Care::Ask };
-        }
-        let Some((owner, name, rest)) = self.repo() else {
-            return Care::Ask;
-        };
-        if login.is_empty() || !owner.eq_ignore_ascii_case(login) {
-            return Care::Ask;
-        }
-        let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-        let patch = self.method == Method::PATCH;
-        let saves = match rest.as_slice() {
-            ["issues"] | ["pulls"] | ["labels"] => post,
-            ["issues", n] | ["pulls", n] => patch && number(n),
-            ["issues", "comments", id] => patch && number(id),
-            ["issues", n, "comments"] | ["pulls", n, "comments"] => post && number(n),
-            ["issues", n, "labels"] => (post || self.method == Method::PUT) && number(n),
-            ["pulls", n, "comments", id, "replies"] => post && number(n) && number(id),
-            // An approval can let a change into a protected branch, so only a comment review.
-            ["pulls", n, "reviews"] => {
-                post && number(n) && matches!(self.body_text("event"), "" | "COMMENT")
-            }
-            ["actions", "runs", id, "rerun-failed-jobs"] => post && number(id),
-            ["actions", "jobs", id, "rerun"] => post && number(id),
-            _ => false,
-        };
-        match saves {
-            true => Care::Save(Some(format!("{owner}/{name}"))),
-            false => Care::Ask,
-        }
     }
 
     fn deletes(&self) -> bool {
@@ -275,8 +218,8 @@ impl Call {
     }
 }
 
-/// The login of the connection, for the rules that depend on whose repository it is. Empty when
-/// there is none, and then nothing saves without a card.
+/// The login of the connection, for the card and for whose repository a call touches. Empty when
+/// there is none.
 fn connected_login() -> String {
     hq_lockbox::installed()
         .ok()
@@ -287,7 +230,7 @@ fn connected_login() -> String {
 
 /// Whether the owner is asked first. A call that cannot be read counts as one to ask about.
 pub fn needs_owner(args: &Value) -> bool {
-    Call::parse(args).map_or(true, |c| c.care(&connected_login()) == Care::Ask)
+    !only_looks(args)
 }
 
 /// Whether a call changes nothing.
@@ -314,12 +257,7 @@ pub fn deletes_for_good(args: &Value) -> bool {
 pub(crate) fn wants(lockbox: &Lockbox, args: &Value) -> Option<(Meta, Access)> {
     let call = Call::parse(args).ok()?;
     let meta = account::item(lockbox)?;
-    let access = match call.care(account::login(&meta)) {
-        Care::Look => Access::Read,
-        Care::Save(_) => Access::Change,
-        Care::Ask => Access::Act,
-    };
-    Some((meta, access))
+    Some((meta, call.access()))
 }
 
 /// The headline of the card.
@@ -582,58 +520,15 @@ impl GithubTool {
         Ok((status, text))
     }
 
-    /// Stops an unasked save that somebody else would see. What GitHub does not say counts as
-    /// shared.
-    async fn stays_private(&self, meta: &Meta, token: &str, repo: &str) -> Result<()> {
-        let json = "application/vnd.github+json";
-        let get = |path: String| async move {
-            let url = Url::parse(&format!("{}{path}", self.api))?;
-            let (status, text) = self.send(meta, token, Method::GET, url, json, None).await?;
-            if status != 200 {
-                bail!("{repo}: HQ could not see who else is there, {SHARED}");
-            }
-            Ok::<Value, anyhow::Error>(serde_json::from_str(&text)?)
-        };
-        let about = get(format!("repos/{repo}")).await?;
-        let mine = about
-            .pointer("/owner/login")
-            .and_then(Value::as_str)
-            .is_some_and(|o| o.eq_ignore_ascii_case(account::login(meta)));
-        if !mine || about.get("private") != Some(&Value::Bool(true)) {
-            bail!("{repo}: {SHARED}");
-        }
-        let people = get(format!("repos/{repo}/collaborators?per_page=2")).await?;
-        if people.as_array().is_none_or(|all| all.len() > 1) {
-            bail!("{repo}: {SHARED}");
-        }
-        Ok(())
-    }
-
     async fn run(&self, call: &Call, args: &Value, asked: bool) -> Result<Value> {
         let lockbox = self.lockbox()?;
         let meta = account::item(&lockbox).context(NOT_CONNECTED)?;
-        let care = call.care(account::login(&meta));
-        let access = match care {
-            Care::Look => Access::Read,
-            Care::Save(_) => Access::Change,
-            Care::Ask => Access::Act,
-        };
         let what = call.in_record();
         let opened = self
             .door
-            .open(&lockbox, args, &meta, access, &what, asked)
+            .open(&lockbox, args, &meta, call.access(), &what, asked)
             .await?;
         let token = account::pass(&lockbox, opened.clone()).await?;
-        if !asked && let Care::Save(repo) = &care {
-            // The text is read by the same check a push is: a key never goes out unseen.
-            let sent = call.body.as_ref().map(Value::to_string).unwrap_or_default();
-            if hq_core::publish_check::holds_secret(&sent, std::slice::from_ref(&*token)) {
-                bail!("that holds what looks like a key or password, so it was not sent");
-            }
-            if let Some(repo) = repo {
-                self.stays_private(&meta, &token, repo).await?;
-            }
-        }
         let accept = match call.diff {
             true => "application/vnd.github.diff",
             false => "application/vnd.github+json",
@@ -669,8 +564,8 @@ impl GithubTool {
     }
 
     /// What a caller from outside HQ's own chat may not do, told from the call alone.
-    fn outside_limits(&self, care: &Care, args: &Value) -> Result<()> {
-        if self.door.is_outside() && *care == Care::Ask && !owner_attestation::granted(args) {
+    fn outside_limits(&self, call: &Call, args: &Value) -> Result<()> {
+        if self.door.is_outside() && !call.reads() && !owner_attestation::granted(args) {
             bail!(door::NOT_FROM_HERE);
         }
         Ok(())
@@ -680,7 +575,7 @@ impl GithubTool {
         let call = Call::parse(args)?;
         let lockbox = self.lockbox()?;
         let meta = account::item(&lockbox).context(NOT_CONNECTED)?;
-        self.outside_limits(&call.care(account::login(&meta)), args)?;
+        self.outside_limits(&call, args)?;
         if !meta.on {
             return Err(hq_lockbox::LockboxError::Off(meta.name).into());
         }
@@ -698,9 +593,8 @@ impl HqTool for GithubTool {
         "GitHub as the owner, through their connection. Use it, not gh or git on a computer, for \
          anything on GitHub. REST: `method` and `path` (GET repos/o/r/pulls?state=open, POST \
          repos/o/r/issues with `body`), or GraphQL `query` with `variables`. `diff: true` for a \
-         pull request's or commit's diff. Reading runs at once, as do issues, comments and pull \
-         requests in the owner's private repositories; merging, deleting and the rest wait for \
-         them. Code changes: github_clone, then github_write."
+         pull request's or commit's diff. Reading runs at once; every change waits for the \
+         owner. Code changes: github_clone, then github_write."
     }
 
     fn search_hint(&self) -> Option<&str> {
@@ -720,8 +614,7 @@ impl HqTool for GithubTool {
                 "body": {"type": "object"},
                 "query": {"type": "string", "description": "GraphQL document"},
                 "variables": {"type": "object"},
-                "diff": {"type": "boolean"},
-                "shared_place": {"type": "boolean", "description": "Others can see it: the owner is asked"}
+                "diff": {"type": "boolean"}
             }
         })
     }
@@ -742,11 +635,8 @@ impl HqTool for GithubTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         let call = Call::parse(&args)?;
-        let lockbox = self.lockbox()?;
-        let meta = account::item(&lockbox).context(NOT_CONNECTED)?;
-        let care = call.care(account::login(&meta));
-        let ask = care == Care::Ask;
-        self.outside_limits(&care, &args)?;
+        let ask = !call.reads();
+        self.outside_limits(&call, &args)?;
         owner_attestation::require_when(ask, &args)?;
         let asked = ask && owner_attestation::granted(&args);
         self.run(&call, &args, asked).await

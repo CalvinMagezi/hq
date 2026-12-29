@@ -44,37 +44,15 @@ async fn rig(door: Door) -> Rig {
     }
 }
 
-fn care(args: Value) -> Care {
-    Call::parse(&args).unwrap().care(OWNER)
-}
-
-/// A private repository with `people` collaborators.
-async fn repo(server: &MockServer, name: &str, private: bool, people: usize) {
-    Mock::given(method("GET"))
-        .and(path(format!("/repos/{OWNER}/{name}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "private": private,
-            "owner": {"login": OWNER},
-        })))
-        .mount(server)
-        .await;
-    let all = vec![json!({"login": "someone"}); people];
-    Mock::given(method("GET"))
-        .and(path(format!("/repos/{OWNER}/{name}/collaborators")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(all))
-        .mount(server)
-        .await;
-}
-
-async fn posted(server: &MockServer) -> usize {
-    let all = server.received_requests().await.unwrap();
-    all.iter().filter(|r| r.method.as_str() == "POST").count()
-}
-
 #[test]
-fn only_looking_and_private_saving_run_without_a_card() {
+fn only_looking_runs_without_a_card() {
     let mine = |m: &str, p: &str| json!({"method": m, "path": format!("repos/{OWNER}/r/{p}")});
-    let save = Care::Save(Some(format!("{OWNER}/r")));
+    for (m, p) in [("GET", "releases"), ("HEAD", "issues")] {
+        assert!(!needs_owner(&mine(m, p)), "{m} {p}");
+    }
+    assert!(!needs_owner(
+        &json!({"query": "query { viewer { login } }"})
+    ));
     for (m, p) in [
         ("POST", "issues"),
         ("POST", "pulls"),
@@ -82,39 +60,15 @@ fn only_looking_and_private_saving_run_without_a_card() {
         ("POST", "issues/3/comments"),
         ("POST", "pulls/3/reviews"),
         ("POST", "actions/runs/9/rerun-failed-jobs"),
-    ] {
-        assert_eq!(care(mine(m, p)), save, "{m} {p}");
-    }
-    for (m, p) in [
         ("PUT", "pulls/3/merge"),
         ("DELETE", "git/refs/heads/main"),
-        ("PATCH", "pulls/x"),
-        ("POST", "releases"),
-        ("POST", "actions/workflows/a.yml/dispatches"),
-        ("PUT", "collaborators/someone"),
-        ("PATCH", ""),
-        ("POST", "git/refs"),
-        ("PUT", "contents/a.txt"),
     ] {
-        assert_eq!(care(mine(m, p)), Care::Ask, "{m} {p}");
+        assert!(needs_owner(&mine(m, p)), "{m} {p}");
     }
-    assert_eq!(care(mine("GET", "releases")), Care::Look);
-    let theirs = json!({"method": "POST", "path": "repos/other/r/issues"});
-    assert_eq!(care(theirs), Care::Ask);
-    let mut approve = mine("POST", "pulls/3/reviews");
-    approve["body"] = json!({"event": "APPROVE"});
-    assert_eq!(care(approve), Care::Ask);
-    let mut shared = mine("POST", "issues");
-    shared["shared_place"] = json!(true);
-    assert_eq!(care(shared), Care::Ask);
-    let new = |private: bool| json!({"method": "POST", "path": "user/repos", "body": {"private": private}});
-    assert_eq!(care(new(true)), Care::Save(None));
-    assert_eq!(care(new(false)), Care::Ask);
-    assert_eq!(
-        care(json!({"query": "query { viewer { login } }"})),
-        Care::Look
-    );
-    assert_eq!(care(json!({"query": "mutation { a }"})), Care::Ask);
+    let new = json!({"method": "POST", "path": "user/repos", "body": {"private": true}});
+    assert!(needs_owner(&new));
+    assert!(needs_owner(&json!({"query": "mutation { a }"})));
+    assert!(needs_owner(&json!({"path": "repos/o/r/../x"})));
 }
 
 #[test]
@@ -155,9 +109,8 @@ async fn a_look_carries_the_pass_and_never_shows_it() {
 }
 
 #[tokio::test]
-async fn an_issue_in_a_private_repository_of_ones_own_needs_no_card() {
+async fn even_a_private_issue_waits_for_the_owner() {
     let r = rig(Door::Chat).await;
-    repo(&r.server, "r", true, 1).await;
     Mock::given(method("POST"))
         .and(path(format!("/repos/{OWNER}/r/issues")))
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({"number": 1})))
@@ -169,39 +122,11 @@ async fn an_issue_in_a_private_repository_of_ones_own_needs_no_card() {
         "path": format!("repos/{OWNER}/r/issues"),
         "body": {"title": "made up"},
     });
-    assert_eq!(r.tool.execute(args).await.unwrap()["number"], 1);
-}
-
-#[tokio::test]
-async fn where_others_are_nothing_is_written_without_a_card() {
-    let r = rig(Door::Chat).await;
-    repo(&r.server, "public", false, 1).await;
-    repo(&r.server, "team", true, 2).await;
-    for name in ["public", "team", "unknown"] {
-        let args = json!({
-            "method": "POST",
-            "path": format!("repos/{OWNER}/{name}/issues"),
-            "body": {"title": "made up"},
-        });
-        let said = r.tool.execute(args).await.unwrap_err().to_string();
-        assert!(said.contains("shared_place"), "{name}: {said}");
-    }
-    assert_eq!(posted(&r.server).await, 0);
-}
-
-#[tokio::test]
-async fn a_key_in_the_text_does_not_go_out_unseen() {
-    let r = rig(Door::Chat).await;
-    repo(&r.server, "r", true, 1).await;
-    // Split so this file holds nothing credential-shaped for the publish scan.
-    let key = concat!("github_pat_", "11TESTTOKEN0123456789_abcdefghijklmnop");
-    let args = json!({
-        "method": "POST",
-        "path": format!("repos/{OWNER}/r/issues"),
-        "body": {"title": format!("use {key}")},
-    });
-    assert!(r.tool.execute(args).await.is_err());
-    assert_eq!(posted(&r.server).await, 0);
+    assert!(r.tool.execute(args.clone()).await.is_err());
+    assert!(r.server.received_requests().await.unwrap().is_empty());
+    let mut approved = args;
+    approved[owner_attestation::APPROVED_ARG] = json!(owner_attestation::attestation());
+    assert_eq!(r.tool.execute(approved).await.unwrap()["number"], 1);
 }
 
 #[tokio::test]
