@@ -678,7 +678,7 @@ impl HqTool for GoogleTool {
     }
     fn search_hint(&self) -> Option<&str> {
         // Not "sheet": a sheet the owner asks for is one HQ makes itself, with the office tools.
-        Some("Google Drive files, Gmail mail, Google Calendar events, contacts")
+        Some("Google Drive, Gmail mail, Google Calendar events, contacts")
     }
     fn category(&self) -> &str {
         "workspace"

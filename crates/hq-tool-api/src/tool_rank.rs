@@ -7,9 +7,12 @@
 //!
 //! Scoring is a small BM25-flavoured sum. Each query word is stemmed, optionally widened by a
 //! short synonym table, and matched against the tool's name, keywords, hint and description. A
-//! word that appears in few tools counts for more than one that appears in many.
+//! word that appears in few tools counts for more than one that appears in many. A tool also
+//! answers to the words in [`crate::ask_words`], which rank it without being sent to a model.
 
 use std::collections::{HashMap, HashSet};
+
+use crate::ask_words::ask_words;
 
 /// The text of one tool the ranker looks at. Borrowed, so ranking allocates no copies of it.
 #[derive(Debug, Clone, Copy)]
@@ -24,8 +27,11 @@ pub struct RankDoc<'a> {
 const STOP_WORDS: &[&str] = &[
     "the", "and", "for", "with", "that", "this", "from", "into", "you", "are", "need", "want",
     "can", "please", "have", "has", "was", "will", "would", "could", "should", "how", "what",
-    "when", "any", "all", "get", "use", "using", "make", "help",
+    "when", "any", "all", "get", "use", "using", "make", "help", "not",
 ];
+
+/// Two-letter words that do name a job.
+const SHORT_WORDS: &[&str] = &["ci", "pr"];
 
 /// Everyday words mapped to the words tool names and hints use. Kept short and generic: each
 /// entry is a way people say a thing that the catalogue says differently. The expansion counts
@@ -37,7 +43,6 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     ("slides", &["deck", "presentation"]),
     ("remind", &["reminder", "task", "schedule"]),
     ("todo", &["task"]),
-    ("email", &["mail", "gmail", "message"]),
     ("pdf", &["convert", "export", "document"]),
     ("document", &["doc", "file", "office"]),
     ("note", &["vault", "notes"]),
@@ -67,7 +72,7 @@ const WIDENED: f32 = 0.5;
 
 /// Where in a tool a word was found, and what that is worth.
 const IN_NAME: f32 = 3.0;
-const IN_KEYWORDS: f32 = 2.5;
+const IN_KEYWORDS: f32 = 3.0;
 const IN_HINT: f32 = 2.0;
 const IN_DESCRIPTION: f32 = 1.0;
 
@@ -79,19 +84,24 @@ const PHRASE_BOOST: f32 = 1.5;
 /// name that fits.
 const DESCRIPTION_CHARS: usize = 200;
 
-/// Cut a word to a rough stem: enough that "exports" and "exporting" meet "export", not a full
-/// stemmer. Words of four letters or fewer are left alone.
+/// Cut a word to a rough stem: enough that "exports" and "exporting" meet "export" and "files"
+/// meets "file", not a full stemmer. Words of four letters or fewer keep their suffix, and a
+/// closing "e" is dropped from any word longer than three, so both forms of a word end alike.
 fn stem(word: &str) -> String {
-    let w = word;
+    let mut w = word;
     for suffix in ["ing", "ed", "es", "s"] {
         if w.chars().count() > 4
             && let Some(rest) = w.strip_suffix(suffix)
             && rest.chars().count() >= 3
         {
-            return rest.to_string();
+            w = rest;
+            break;
         }
     }
-    w.to_string()
+    match w.strip_suffix('e') {
+        Some(rest) if rest.chars().count() >= 3 => rest.to_string(),
+        _ => w.to_string(),
+    }
 }
 
 /// Split text into lowercase stems of three or more characters, in order, without stop words.
@@ -99,7 +109,7 @@ fn stem(word: &str) -> String {
 pub fn terms(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() >= 3 && !STOP_WORDS.contains(w))
+        .filter(|w| (w.chars().count() >= 3 || SHORT_WORDS.contains(w)) && !STOP_WORDS.contains(w))
         .map(stem)
         .collect()
 }
@@ -108,32 +118,37 @@ fn token_set(text: &str) -> HashSet<String> {
     terms(text).into_iter().collect()
 }
 
-/// The query's words and their weights: typed words first, then any widened by the synonym table.
-fn weighted_query(query: &str) -> Vec<(String, f32)> {
+/// The query's words, their weights and the word each stands for: typed words first, then any
+/// widened by the synonym table. Synonyms of one typed word share it, so that after the best one
+/// found in a tool, the others count half: one everyday word cannot outweigh two typed ones.
+fn weighted_query(query: &str) -> Vec<(String, f32, String)> {
     let typed: Vec<String> = {
         let mut t = terms(query);
         t.sort();
         t.dedup();
         t
     };
-    let mut out: Vec<(String, f32)> = typed.iter().map(|t| (t.clone(), TYPED)).collect();
+    let mut out: Vec<(String, f32, String)> = typed
+        .iter()
+        .map(|t| (t.clone(), TYPED, t.clone()))
+        .collect();
     let typed_set: HashSet<&String> = typed.iter().collect();
     let raw: HashSet<String> = query
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_string)
         .collect();
-    let mut widened: Vec<String> = Vec::new();
+    let mut widened: Vec<(String, String)> = Vec::new();
     for (word, extra) in SYNONYMS {
         if raw.contains(*word) || typed_set.contains(&stem(word)) {
-            widened.extend(extra.iter().map(|e| stem(e)));
+            widened.extend(extra.iter().map(|e| (stem(e), stem(word))));
         }
     }
     widened.sort();
-    widened.dedup();
-    for w in widened {
-        if !typed_set.contains(&w) {
-            out.push((w, WIDENED));
+    widened.dedup_by(|a, b| a.0 == b.0);
+    for (term, source) in widened {
+        if !typed_set.contains(&term) {
+            out.push((term, WIDENED, source));
         }
     }
     out
@@ -150,7 +165,12 @@ fn index(doc: &RankDoc<'_>) -> Indexed {
     let desc: String = doc.description.chars().take(DESCRIPTION_CHARS).collect();
     Indexed {
         name: token_set(doc.name),
-        keywords: doc.keywords.iter().flat_map(|k| terms(k)).collect(),
+        keywords: doc
+            .keywords
+            .iter()
+            .chain(ask_words(doc.name))
+            .flat_map(|k| terms(k))
+            .collect(),
         hint: token_set(doc.hint),
         description: token_set(&desc),
     }
@@ -188,7 +208,7 @@ pub fn rank_scored(docs: &[RankDoc<'_>], query: &str, max_results: usize) -> Vec
 
     // How many tools mention each query word anywhere, for the rarity weight.
     let mut df: HashMap<&str, usize> = HashMap::new();
-    for (term, _) in &q {
+    for (term, _, _) in &q {
         let n = indexed
             .iter()
             .filter(|d| {
@@ -207,7 +227,9 @@ pub fn rank_scored(docs: &[RankDoc<'_>], query: &str, max_results: usize) -> Vec
         .enumerate()
         .filter_map(|(i, d)| {
             let mut score = 0.0_f32;
-            for (term, weight) in &q {
+            // Per typed word: the best synonym found, and the sum of all of them.
+            let mut synonyms: HashMap<&str, (f32, f32)> = HashMap::new();
+            for (term, weight, source) in &q {
                 let place = if d.name.contains(term) {
                     IN_NAME
                 } else if d.keywords.contains(term) {
@@ -228,8 +250,21 @@ pub fn rank_scored(docs: &[RankDoc<'_>], query: &str, max_results: usize) -> Vec
                 } else {
                     0.0
                 };
-                score += weight * (place + bonus) * idf;
+                let worth = weight * (place + bonus) * idf;
+                if term == source {
+                    score += worth;
+                } else {
+                    let found = synonyms.entry(source.as_str()).or_insert((0.0, 0.0));
+                    *found = (found.0.max(worth), found.1 + worth);
+                }
             }
+            // Summed in a fixed order, so equal inputs give the same bits.
+            let mut synonyms: Vec<(&str, (f32, f32))> = synonyms.into_iter().collect();
+            synonyms.sort_by(|a, b| a.0.cmp(b.0));
+            score += synonyms
+                .iter()
+                .map(|(_, (best, sum))| best + (sum - best) / 2.0)
+                .sum::<f32>();
             (score > 0.0).then(|| (i, score * phrase_boost(&phrases, docs[i].hint)))
         })
         .collect();
@@ -251,6 +286,24 @@ fn phrase_boost(phrases: &HashSet<&[String]>, hint: &str) -> f32 {
         return PHRASE_BOOST;
     }
     1.0
+}
+
+/// Whether `doc` fits `query` by more than one passing word: a word of it, or a synonym, is in the
+/// name or ranking words, or two or more typed words are in the start of the hint. A caller that puts a suggestion in
+/// front of a model uses this, so one common word in a sentence about something else is not
+/// enough.
+pub fn fits_plainly(doc: &RankDoc<'_>, query: &str) -> bool {
+    let d = index(doc);
+    if weighted_query(query)
+        .iter()
+        .any(|(t, _, _)| d.name.contains(t) || d.keywords.contains(t))
+    {
+        return true;
+    }
+    // A long hint mentions many things in passing, so only its start counts here.
+    let opening: String = doc.hint.chars().take(DESCRIPTION_CHARS).collect();
+    let opening = token_set(&opening);
+    token_set(query).intersection(&opening).count() >= 2
 }
 
 /// Edit distance between two short strings, counting single-character inserts, deletes and

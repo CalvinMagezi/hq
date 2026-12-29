@@ -320,14 +320,30 @@ fn self_update(s: &ToolServices) -> Tools {
     }
 }
 
+/// Tools that answer only a session HQ launched: they read the caller from what the MCP gateway
+/// attests, which HQ's own chat never carries, so there every call is refused. A small model that
+/// is shown them calls them.
+const LAUNCHED_SESSION_ONLY: &[&str] = &[
+    "command_request",
+    "harness_session_pr_checks",
+    "harness_session_publish",
+    "harness_session_request_merge",
+    "report_blocked",
+    "report_done",
+    "report_review",
+    "sandbox_denials",
+    "sandbox_request",
+];
+
 fn harness_session(s: &ToolServices) -> Tools {
     let db = s.db();
     let chat = s
         .identity()
         .and_then(|identity| crate::chat::watching_chat(identity, &db));
-    let tools = hq_tools::harness_session::tools::create_harness_session_tools(db, chat);
+    let mut tools = hq_tools::harness_session::tools::create_harness_session_tools(db, chat);
     if s.surface == Surface::Chat {
         hq_tools::a2a::install_delegation();
+        tools.retain(|tool| !LAUNCHED_SESSION_ONLY.contains(&tool.name()));
     }
     tools
 }

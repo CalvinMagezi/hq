@@ -4,13 +4,16 @@
 //! the model asks `tool_search` for it instead of guessing or doing the job by hand. The ranking
 //! is the shared offline scorer in `hq_tool_api::tool_rank`: no model, no network.
 //!
-//! Inputs are the person's message and the catalogue of tools not loaded yet, nothing else. It
+//! A tool is named only when it fits the message better than anything already loaded, and by more
+//! than one passing word. A weaker suggestion costs more than none: a small model follows it.
+//!
+//! Inputs are the person's message and the two tool catalogues (loaded and not), nothing else. It
 //! reads no history, no usage and no adoption data, so what the model sees can never depend on
 //! what the person has or has not used. The line is added to the per-turn context note (the one
 //! that goes just before the message), never to the system prompt or the tool list, so the cached
 //! prefix is not touched.
 
-use hq_tool_api::tool_rank::{RankDoc, rank_scored};
+use hq_tool_api::tool_rank::{RankDoc, fits_plainly, rank_scored};
 
 /// Most tools named in one line.
 pub const MAX_HINTED: usize = 3;
@@ -20,7 +23,10 @@ pub const MAX_HINTED: usize = 3;
 const MIN_TOP_SCORE: f32 = 5.0;
 
 /// A further tool is named only if it scores at least this share of the best one.
-const RELATIVE_FLOOR: f32 = 0.6;
+const RELATIVE_FLOOR: f32 = 0.8;
+
+/// How much better than the best loaded tool a deferred one must fit to be named.
+const OVER_LOADED: f32 = 1.2;
 
 /// Only the start of a long message is read. A pasted document would otherwise match whatever
 /// tool shares a few words with it.
@@ -33,6 +39,8 @@ const GENERIC_WORDS: &[&str] = &[
     "write", "create", "show", "list", "give", "tell", "find", "add", "new", "open", "read",
     "check", "look", "please", "thanks", "thank", "say", "like", "just", "some", "about",
     "tonight", "today", "tomorrow", "week", "month", "year", "short", "long", "big", "small",
+    "did", "last", "next", "also", "them", "their", "our", "work", "works", "explain", "more",
+    "simply", "again", "put", "done", "load",
 ];
 
 /// The message with its generic words removed.
@@ -46,14 +54,20 @@ fn meaningful_words(message: &str) -> String {
 }
 
 /// The deferred tools worth naming for `message`, best first, at most [`MAX_HINTED`]. Empty when
-/// nothing clearly fits, which is most turns.
-pub fn likely_tools(message: &str, deferred: &[(String, String)]) -> Vec<String> {
+/// nothing clearly fits, which is most turns. `loaded` is the tools the model already has: they
+/// are never named, and a deferred one that fits no better than the best of them is left out.
+pub fn likely_tools(
+    message: &str,
+    deferred: &[(String, String)],
+    loaded: &[(String, String)],
+) -> Vec<String> {
     if deferred.is_empty() {
         return Vec::new();
     }
     let text = meaningful_words(&message.chars().take(MESSAGE_CHARS).collect::<String>());
     let docs: Vec<RankDoc<'_>> = deferred
         .iter()
+        .chain(loaded)
         .map(|(name, hint)| RankDoc {
             name,
             hint,
@@ -61,23 +75,37 @@ pub fn likely_tools(message: &str, deferred: &[(String, String)]) -> Vec<String>
             keywords: &[],
         })
         .collect();
-    let scored = rank_scored(&docs, &text, MAX_HINTED);
-    let Some(&(_, top)) = scored.first() else {
-        return Vec::new();
+    let scored = rank_scored(&docs, &text, docs.len());
+    let best = |loaded: bool| {
+        scored
+            .iter()
+            .find(|(i, _)| (*i >= deferred.len()) == loaded)
+            .map_or(0.0, |&(_, score)| score)
     };
+    let (top, best_loaded) = (best(false), best(true));
     if top < MIN_TOP_SCORE {
         return Vec::new();
     }
     scored
         .into_iter()
-        .filter(|(_, score)| *score >= top * RELATIVE_FLOOR)
+        .filter(|&(i, score)| {
+            i < deferred.len()
+                && score >= top * RELATIVE_FLOOR
+                && score > best_loaded * OVER_LOADED
+                && fits_plainly(&docs[i], &text)
+        })
+        .take(MAX_HINTED)
         .map(|(i, _)| deferred[i].0.clone())
         .collect()
 }
 
 /// The line for the turn context, or `None` when no tool clearly fits.
-pub(crate) fn hint_line(message: &str, deferred: &[(String, String)]) -> Option<String> {
-    let names = likely_tools(message, deferred);
+pub(crate) fn hint_line(
+    message: &str,
+    deferred: &[(String, String)],
+    loaded: &[(String, String)],
+) -> Option<String> {
+    let names = likely_tools(message, deferred, loaded);
     (!names.is_empty()).then(|| {
         format!(
             "Tools that may fit this message (not loaded yet; call tool_search to load): {}",
@@ -119,7 +147,7 @@ mod tests {
     }
 
     fn names(message: &str) -> Vec<String> {
-        likely_tools(message, &catalog())
+        likely_tools(message, &catalog(), &[])
     }
 
     #[test]
@@ -178,19 +206,19 @@ mod tests {
 
     #[test]
     fn the_line_is_built_from_the_message_and_the_catalogue_alone() {
-        let line = hint_line("remind me to call mum tomorrow", &catalog()).unwrap();
+        let line = hint_line("remind me to call mum tomorrow", &catalog(), &[]).unwrap();
         assert!(line.contains("tool_search"), "{line}");
         assert!(line.ends_with("task_create"), "{line}");
-        assert_eq!(hint_line("thanks!", &catalog()), None);
+        assert_eq!(hint_line("thanks!", &catalog(), &[]), None);
         assert_eq!(
-            hint_line("send an email", &[]),
+            hint_line("send an email", &[], &[]),
             None,
             "nothing deferred, nothing to hint"
         );
         // Same inputs, same line: nothing else is read.
         assert_eq!(
-            hint_line("send an email to Anna", &catalog()),
-            hint_line("send an email to Anna", &catalog())
+            hint_line("send an email to Anna", &catalog(), &[]),
+            hint_line("send an email to Anna", &catalog(), &[])
         );
     }
 
@@ -208,7 +236,7 @@ mod tests {
             "Could you turn on task housekeeping?",
             "turn on task housekeeping",
         ] {
-            let tools = likely_tools(message, &deferred);
+            let tools = likely_tools(message, &deferred, &[]);
             assert!(
                 tools.iter().any(|t| t == "task_lifecycle_set"),
                 "{message}: {tools:?}"
@@ -231,7 +259,7 @@ mod tests {
             "Check CI again in a few minutes",
             "watch the CI on #1187 and tell me when it is green",
         ] {
-            let tools = likely_tools(message, &deferred);
+            let tools = likely_tools(message, &deferred, &[]);
             assert_eq!(
                 tools.first().map(String::as_str),
                 Some("pr_watch"),

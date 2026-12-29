@@ -156,6 +156,8 @@ pub fn check(parameters: &Value, args: Value) -> Checked {
         problems.push(format!("`{name}` is required"));
     }
 
+    drop_blank_optionals(parameters, props, &mut map);
+
     for (name, schema) in props {
         let Some(value) = map.get_mut(name) else {
             continue;
@@ -172,6 +174,37 @@ pub fn check(parameters: &Value, args: Value) -> Checked {
         args: Value::Object(map),
         problems,
     }
+}
+
+/// Some models fill every optional argument they do not mean with `""`. Where an empty string
+/// could not be a value (not a string argument, or not one of its choices), it means "not given".
+fn drop_blank_optionals(
+    parameters: &Value,
+    props: &Map<String, Value>,
+    map: &mut Map<String, Value>,
+) {
+    let required: Vec<&str> = parameters
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    map.retain(|name, value| {
+        if value.as_str() != Some("") || required.contains(&name.as_str()) {
+            return true;
+        }
+        let Some(schema) = props.get(name) else {
+            return true;
+        };
+        let types = allowed_types(schema);
+        let is_text = types.is_empty() || types.contains(&"string");
+        let is_choice = schema
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_none_or(|options| options.iter().any(|o| o.as_str() == Some("")));
+        is_text && is_choice
+    });
 }
 
 /// What of `args` a tool that reads them leniently is likely to have ignored: names the schema does
@@ -369,6 +402,21 @@ mod tests {
             },
             "required": ["path"],
         })
+    }
+
+    #[test]
+    fn a_blank_optional_argument_that_could_not_be_a_value_counts_as_not_given() {
+        let got = check(
+            &schema(),
+            json!({"path": "a.md", "limit": "", "mode": "", "recursive": "", "tags": ""}),
+        );
+        assert_eq!(got.problems, Vec::<String>::new());
+        assert_eq!(got.args, json!({"path": "a.md"}));
+        // A required one, and plain text, are still what was sent.
+        assert_eq!(
+            check(&schema(), json!({"path": ""})).args,
+            json!({"path": ""})
+        );
     }
 
     #[test]

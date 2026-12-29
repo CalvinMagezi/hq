@@ -265,83 +265,6 @@ fn resumed_with_assumption_takes_priority_over_blocked_on() {
     assert!(!msg.contains("blocked, waiting on"));
 }
 
-/// The originally-reported gap: a `TaskType::Vault` prompt ("note") describing
-/// real code work ("bug") must be recognized as carrying a code signal so it
-/// keeps bash/edit/read/write instead of being downgraded to `SessionProfile::Weak`.
-#[test]
-fn fault_vocabulary_bug_is_a_code_signal() {
-    assert!(prompt_has_code_signal(
-        "Fix the login bug and add a note about what caused it"
-    ));
-}
-
-/// The explicitly-flagged false-positive risk of the rejected "add fix/edit as
-/// signals" approach: a genuinely vault-only prompt that happens to contain the
-/// generic verb "fix" must NOT trip a code signal. Only bug/error/crash/exception
-/// are added here precisely because they don't appear in prompts like this one.
-#[test]
-fn generic_verb_fix_does_not_false_positive() {
-    assert!(!prompt_has_code_signal(
-        "remember to fix the note about mom's birthday"
-    ));
-}
-
-/// Word-boundary correctness: "debugging" contains "bug" as a substring but is
-/// not the standalone word "bug". Treating it as a signal would misfire on
-/// ordinary language (e.g. "debugging my sleep schedule" is not a code-fault
-/// report), so whole-word matching must not match it. This is judged an
-/// acceptable residual risk in the other direction (a real "I'm debugging the
-/// parser, note it" prompt won't trip this particular signal) because the other
-/// 9 signals plus "error"/"crash"/"exception" still catch the overwhelming
-/// majority of real code-fault prompts, and widening to a substring match would
-/// reopen the false-positive risk this whole change is designed to avoid.
-#[test]
-fn debugging_substring_does_not_match_bug_signal() {
-    assert!(!prompt_has_code_signal(
-        "I've been debugging my sleep schedule, note it in the vault"
-    ));
-}
-
-/// A second genuine code-fault example, using "error" instead of "bug", to prove
-/// the new signal set isn't a one-word special case.
-#[test]
-fn fault_vocabulary_error_is_a_code_signal() {
-    assert!(prompt_has_code_signal(
-        "there's an error in the parser, remember to check it tomorrow"
-    ));
-}
-
-/// "crash" and "exception" round out the 4 new fault-vocabulary signals; both
-/// must independently trip the guard.
-#[test]
-fn fault_vocabulary_crash_and_exception_are_code_signals() {
-    assert!(prompt_has_code_signal(
-        "note this down: the app has a crash on startup"
-    ));
-    assert!(prompt_has_code_signal(
-        "note to self: exception thrown when parsing empty input"
-    ));
-}
-
-/// Regression guard on the pre-existing 9 signals: none of the original
-/// extension/fence/keyword checks should be affected by adding the new
-/// word-set check alongside them.
-#[test]
-fn pre_existing_signals_still_match() {
-    assert!(prompt_has_code_signal("edit fibonacci.rs"));
-    assert!(prompt_has_code_signal("```rust\nfn main() {}\n```"));
-    assert!(prompt_has_code_signal("add a def helper() in utils.py"));
-}
-
-/// Baseline: a prompt with none of the 9 original signals and none of the 4
-/// new fault words should still return false.
-#[test]
-fn no_signal_returns_false() {
-    assert!(!prompt_has_code_signal(
-        "remember to buy milk and call mom this weekend"
-    ));
-}
-
 /// Detached-supervisor heartbeats: with a 1s tick interval and a fake
 /// prompt future slow enough to outlive several ticks, at least one
 /// `note: None` heartbeat event must fire before the future completes.
@@ -581,8 +504,7 @@ async fn no_chat_loses_helper_tools_to_the_word_note() {
             is_live_user_turn: true,
             ..SessionConfig::default()
         });
-    let builder =
-        configure_native_hq_builder(builder, &config, "remember this note", String::new());
+    let builder = configure_native_hq_builder(builder, String::new());
     let names = builder.build().await.unwrap().tool_names().await;
     for tool in [
         "harness_session_spawn",
