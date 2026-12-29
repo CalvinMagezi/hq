@@ -264,9 +264,15 @@ async fn a_web_chat_prompt_carries_the_clarity_rule_and_names_ask_owner() {
     );
     // Handed work is started the same way every turn: one gathering step, then helpers.
     assert!(front.contains(prompt::PICKUP_GUIDANCE.trim_start()));
+    // It is told to draw unasked, and where the tool is: it is deferred on a phone.
+    assert!(front.contains(prompt::PICTURE_GUIDANCE.trim_start()));
+    let line = front.lines().find(|l| l.starts_with("- canvas:")).unwrap();
+    assert!(line.contains("flow, plan, mind map"), "{line}");
     // A turn that is not a web chat gets none of it.
     let cli = build(&config, |b| b).await;
-    assert!(!front_of(&cli).await.contains("ask_owner` (load it"));
+    let cli_front = front_of(&cli).await;
+    assert!(!cli_front.contains("ask_owner` (load it"));
+    assert!(!cli_front.contains("Draw unasked when a picture"));
     // Two turns of the same chat send the same words.
     let again = build(&config, |b| b.with_identity(identity.clone())).await;
     assert_eq!(front_of(&again).await, front);

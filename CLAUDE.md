@@ -269,7 +269,7 @@ a document.
 | `hq-web` | WebSocket server, REST API, embedded web UI |
 | `hq-convert` | Document conversion both ways, OCR, brand kits |
 | `hq-export` | Native note export (PDF, PNG, SVG through embedded Typst; DOCX; HTML, spreadsheets, JSON, XML, LaTeX, notebooks, Jira markup) with no external tools |
-| `hq-update` | Signed pull-based updater (library behind `hq update`) |
+| `hq-update` | Signed pull-based updater (library behind `hq update`); see `hq-apkpatch` |
 | `hq-backup` | Encrypted backup and restore of a vault and its database: ChaCha20-Poly1305, Argon2id, hostile-archive checks. Pure Rust, no network |
 | `hq-books` | Local-only ledger (customers, instalments, corrections) under `_data/books/`; no model or network dependency (`tests/boundary.rs`) |
 | `hq-host` | Built-in coding-agent host: pty panes, emulated screen, control socket, state detection |

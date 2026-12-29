@@ -32,6 +32,7 @@ fn session(harness: &str, artifacts: &[&str]) -> (Database, HarnessSessionRow) {
                         summary: "done".into(),
                         artifacts: artifacts.iter().map(|a| a.to_string()).collect(),
                         unsure: Vec::new(),
+                        ..Default::default()
                     },
                 )?;
             }

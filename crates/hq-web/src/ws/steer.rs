@@ -135,6 +135,15 @@ pub(super) fn bind(record: &SharedRecord, state: &Arc<WsState>) {
     port_of(record).lock().state = Some(Arc::downgrade(state));
 }
 
+/// The server the reply in `record` runs on, while it is up.
+pub(super) fn state_of(record: &SharedRecord) -> Option<Arc<WsState>> {
+    port_of(record)
+        .lock()
+        .state
+        .as_ref()
+        .and_then(Weak::upgrade)
+}
+
 /// Hands a steer directly to a running turn's existing session inbox (used by a chat steer).
 pub(super) fn inject(record: &SharedRecord, text: String) {
     let port = port_of(record);

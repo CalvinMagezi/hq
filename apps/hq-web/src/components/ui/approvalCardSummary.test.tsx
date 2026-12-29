@@ -46,6 +46,20 @@ describe('approval card summary', () => {
     expect(html).not.toContain('data-testid="approval-also-allow"')
   })
 
+  test('what a command does reads as words, and a long command of reads is shortened only while closed', () => {
+    const summary = [
+      { label: 'What it does', value: 'Reads notes.md.', prose: true },
+      { label: 'Command', value: '$ cat notes.md', clip: true },
+    ]
+    const card = (defaultOpen: boolean) =>
+      renderToStaticMarkup(
+        createElement(ApprovalCard, { quoteTitle: 'q', tool: 'host_run', args: {}, summary, defaultOpen, onDecline: noop, onAllow: noop }),
+      )
+    expect(card(false)).toContain('<span class="whitespace-pre-wrap break-words">Reads notes.md.</span>')
+    expect(card(false)).toContain('line-clamp-4')
+    expect(card(true)).not.toContain('line-clamp-4')
+  })
+
   test('a card that must be read first offers Review, then allow, and no Allow until it is opened', () => {
     const rows = [{ label: 'Url', value: 'https://a.example' }]
     const closed = renderToStaticMarkup(

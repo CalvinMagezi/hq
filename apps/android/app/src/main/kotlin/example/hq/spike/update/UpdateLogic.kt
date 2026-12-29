@@ -25,7 +25,12 @@ data class ChannelManifest(
     val switches: Switches = Switches(),
     /** Optional builds for supported secondary packages from the same release. */
     val secondary: Map<SecondaryPackage, SecondaryEntry> = emptyMap(),
+    /** Small files that turn an earlier app APK into this one. */
+    val patches: List<ApkPatch> = emptyList(),
 )
+
+/** A patch from the APK with version code [from] to the one the entry it sits in describes. */
+data class ApkPatch(val from: Long, val url: String, val size: Long, val sha256: String)
 
 /** The supported secondary packages and their stable release asset names. */
 enum class SecondaryPackage(val manifestKey: String) {
@@ -47,6 +52,7 @@ data class SecondaryEntry(
     val size: Long,
     /** The engine only: the oldest app build it runs with. */
     val minApp: Long = 0,
+    val patches: List<ApkPatch> = emptyList(),
 )
 
 /** Why a downloaded secondary APK is refused before Android's installer sees it. */
@@ -228,6 +234,7 @@ object UpdateLogic {
             secondary = SecondaryPackage.entries.mapNotNull { pkg ->
                 parseSecondary(o.optJSONObject(pkg.manifestKey), pkg)?.let { pkg to it }
             }.toMap(),
+            patches = parsePatches(o.optJSONArray("patches")),
         )
         manifest.takeIf { valid(it) }
     } catch (_: JSONException) {
@@ -239,7 +246,7 @@ object UpdateLogic {
         o?.let {
             SecondaryEntry(
                 it.getLong("versionCode"), it.getString("url"), it.getString("sha256").lowercase(), it.getInt("minSdk"), it.getLong("size"),
-                it.optLong("minApp", 0),
+                it.optLong("minApp", 0), parsePatches(it.optJSONArray("patches")),
             )
         }?.takeIf { entry ->
             entry.versionCode > 0 && entry.minSdk > 0 && entry.size in 1..APK_MAX_BYTES && (pkg != SecondaryPackage.Engine || entry.minApp > 0) &&
@@ -249,6 +256,17 @@ object UpdateLogic {
     } catch (_: JSONException) {
         null
     }
+
+    /** A patch that is not safe or not whole is left out; the rest of the manifest stands. */
+    private fun parsePatches(a: org.json.JSONArray?): List<ApkPatch> = List(a?.length() ?: 0) { a!!.optJSONObject(it) }.mapNotNull { o ->
+        o?.let { ApkPatch(it.optLong("from", 0), it.optString("url"), it.optLong("size", 0), it.optString("sha256").lowercase()) }?.takeIf { p ->
+            p.from > 0 && p.size in 1..APK_MAX_BYTES && p.sha256.length == SHA256_HEX_CHARS && p.sha256.all { it in '0'..'9' || it in 'a'..'f' } &&
+                p.url.startsWith(APK_URL_PREFIX) && p.url.endsWith(".patch") && ".." !in p.url && p.url.none { it.isWhitespace() }
+        }
+    }
+
+    /** The patch for a phone that has [installed], when it is smaller than the [whole] APK. */
+    fun patchFor(patches: List<ApkPatch>, installed: Long?, whole: Long): ApkPatch? = patches.firstOrNull { it.from == installed && it.size < whole }
 
     private fun secondaryAssetPath(url: String, pkg: SecondaryPackage): Boolean {
         val path = url.removePrefix(APK_URL_PREFIX)

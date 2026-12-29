@@ -169,6 +169,10 @@ outcome of every load (ids and fixed values only, never prompt or document text)
 session exit, and `skills/<name>/fixtures.yaml` holds regression fixtures that gate edits. See
 `docs/SKILL_FLYWHEEL.md`.
 
+What a session or helper found out is kept as a solution note (`src/solution_notes.rs`), written
+by the same review call (`hq_agent::skill_review::note`) or by `report_done`'s `solution`, and
+pointed to in a helper's first prompt (`src/harness_session/launch_notes.rs`).
+
 Document generation (docx, pptx, xlsx, pdf) is optional and depends on external
 skills you install yourself. Brands are vault content, not a compiled-in list:
 `hq_convert::brand::discover_brands` scans `Notebooks/Projects/*/Branding/` at

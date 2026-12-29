@@ -41,6 +41,15 @@ describe('a job beside the chat', () => {
     expect(list()[1].stream?.threadId).toBe('s1')
   })
 
+  test('a job HQ split off keeps its card as it moves on', () => {
+    const line = message('h1', 'assistant', 'Split off to run beside this: Price the tents', { stream: { thread_id: 's2', title: 'Price the tents', status: 'running', started: true } })
+    const frame = { type: 'stream_update', thread_id: 'main', stream_thread_id: 's2', message_id: 'h1', title: 'Price the tents' }
+    handleChatEvent({ ...frame, status: 'running', reply: line })
+    handleChatEvent({ ...frame, status: 'done' })
+    expect(list()).toHaveLength(1)
+    expect(list()[0].stream).toMatchObject({ status: 'done', started: true })
+  })
+
   test('a mark that names no chat or no known state is not a job', () => {
     expect(toStreamMark({ thread_id: '', status: 'done' })).toBeUndefined()
     expect(toStreamMark({ thread_id: 's1', status: 'lost' })).toBeUndefined()

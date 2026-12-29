@@ -184,7 +184,11 @@ export function ApprovalCard(p: ApprovalCardProps) {
         <div key={row.label}>
           <dt className="text-xs a-muted">{row.label}</dt>
           <dd className="a-body-sm">
-            <code className="whitespace-pre-wrap break-words">{row.value}</code>
+            {row.prose ? (
+              <span className="whitespace-pre-wrap break-words">{row.value}</span>
+            ) : (
+              <code className={`whitespace-pre-wrap break-words${row.clip && !open ? ' line-clamp-4' : ''}`}>{row.value}</code>
+            )}
           </dd>
         </div>
       ))}

@@ -1,0 +1,80 @@
+//! What a starting helper is given from the vault: the notes its task names, and how the same
+//! kind of problem was solved before.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use hq_db::Database;
+
+use super::launch::Launch;
+
+/// The vault notes and folders the task's own text names (and the `extra` paths), with the task
+/// opened to read exactly those through `context_read`; the result is the part of the brief that
+/// carries them. Nothing found, or no readable vault, is an empty string: a brief only gains.
+pub(super) fn task_notes_for(
+    db: &Arc<Database>,
+    task: &str,
+    goal: &str,
+    extra: &[String],
+) -> String {
+    let Ok(cfg) = hq_core::config::HqConfig::load_cached() else {
+        return String::new();
+    };
+    let mut linked: Vec<String> = db
+        .with_conn(|c| hq_db::tasks::list_task_links(c, task))
+        .map(|links| {
+            links
+                .into_iter()
+                .filter(|l| l.kind == hq_db::tasks::LINK_VAULT_NOTE)
+                .map(|l| l.reference)
+                .collect()
+        })
+        .unwrap_or_default();
+    linked.extend_from_slice(extra);
+    let notes = super::task_notes::referenced(&cfg.vault_path, &linked, goal);
+    let folders = super::task_notes::named_folders(&cfg.vault_path, goal);
+    super::task_notes::mark_scope(db, task, &notes, &folders);
+    format!(
+        "{}{}",
+        super::task_notes::section(&notes),
+        super::task_notes::folders_section(&folders)
+    )
+}
+
+/// The brief of a helper whose caller wrote it (not narrowed): `context_read` is opened for what
+/// the task names, and a first start is told where the same thing was solved before.
+pub(super) fn open(
+    db: &Arc<Database>,
+    l: &Launch<'_>,
+    own: Option<String>,
+) -> Result<Option<String>> {
+    if l.resuming {
+        return Ok(own);
+    }
+    let task = match l.mission_id {
+        Some(task) => Some((task, db.with_conn(|c| hq_db::tasks::get_task(c, task))?)),
+        None => None,
+    };
+    let about = task
+        .as_ref()
+        .and_then(|(_, t)| t.as_ref().map(|t| t.title.clone()))
+        .or_else(|| {
+            own.as_deref()
+                .and_then(|p| p.lines().next())
+                .map(str::to_string)
+        });
+    let solved = about.and_then(|about| {
+        let cfg = hq_core::config::HqConfig::load_cached().ok()?;
+        crate::solution_notes::pointers(&cfg.vault_path, &about)
+    });
+    if let Some((id, _)) = task
+        && let Some(goal) = db.with_conn(|c| Ok(super::origin::task_goal(c, id)))?
+    {
+        let paths = solved.as_ref().map(|(_, p)| p.as_slice()).unwrap_or(&[]);
+        task_notes_for(db, id, &goal, paths);
+    }
+    Ok(match (own, solved) {
+        (Some(p), Some((block, _))) if !p.trim().is_empty() => Some(format!("{p}\n\n{block}")),
+        (p, _) => p,
+    })
+}

@@ -120,13 +120,13 @@ pub(super) fn lane_move_note(db: &hq_db::Database, thread: &str) -> Option<&'sta
     )
 }
 
-/// Whether a finished helper is plainly clean: it reported done with nothing it was unsure of, and
-/// its task is waiting for review or complete.
+/// Whether a finished helper is plainly clean: it reported done with nothing it was unsure of and
+/// no change left untried, and its task is waiting for review or complete.
 pub(super) fn is_clean_finish(
     done: Option<&registry::settle::DoneReport>,
     task: Option<&Task>,
 ) -> bool {
-    done.is_some_and(|d| d.unsure.is_empty())
+    done.is_some_and(|d| d.unsure.is_empty() && !d.untried)
         && task.is_some_and(|t| {
             matches!(
                 t.status.as_str(),

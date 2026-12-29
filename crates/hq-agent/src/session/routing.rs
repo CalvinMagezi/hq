@@ -233,6 +233,16 @@ impl AgentSession {
         }
     }
 
+    /// The plan note for this message (see `crate::plan_note`). `None` for a quick ask, for a
+    /// session that does not plan, and for a turn the owner did not type.
+    pub(super) async fn plan_note_for(&self, message: &str) -> Option<String> {
+        if !self.plan_notes || self.taint.as_ref().is_some_and(|t| !t.owner_started()) {
+            return None;
+        }
+        let tools = self.tools.lock().await;
+        crate::plan_note::plan_note(message, |wanted| tools.names().any(|n| n == wanted))
+    }
+
     /// Count one tool-finding event (a search hit or miss, a tool loaded, a wrong tool name) in
     /// the local `tool_routing_events` table. Fire and forget, like the usage log: it never
     /// fails or slows a call, and it stores a kind and a tool name, never what was searched for.

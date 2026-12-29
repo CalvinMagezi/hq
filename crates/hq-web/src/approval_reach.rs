@@ -177,26 +177,34 @@ fn tool_line(item: &NotificationItem, approval: &Value) -> Option<String> {
     {
         return None;
     }
-    let rows: Vec<String> = approval
-        .get("summary")?
-        .as_array()?
-        .iter()
-        .filter_map(|r| {
-            let label = r.get("label")?.as_str()?;
-            let value = r.get("value")?.as_str()?;
-            Some(collapse(&format!("{label}: {value}")))
-        })
-        .collect();
-    if rows.is_empty() {
-        return None;
-    }
+    let summary = approval.get("summary")?.as_array()?;
+    let rows = |aids: bool| -> Vec<String> {
+        summary
+            .iter()
+            .filter(|r| aids || r.get("aid").and_then(Value::as_bool) != Some(true))
+            .filter_map(|r| {
+                let label = r.get("label")?.as_str()?;
+                let value = r.get("value")?.as_str()?;
+                Some(collapse(&format!("{label}: {value}")))
+            })
+            .collect()
+    };
     let label = item
         .notice_words
         .as_ref()
         .and_then(|n| n.get("label"))
         .and_then(Value::as_str)
         .unwrap_or("A tool call");
-    Some(format!("{label}. {}", rows.join(" · ")))
+    let line =
+        |rows: Vec<String>| (!rows.is_empty()).then(|| format!("{label}. {}", rows.join(" · ")));
+    // A row that only explains must not make a request too long to answer from the shade or the
+    // home screen: there the facts alone are the line.
+    let fits = |l: &String| {
+        Surface::Home
+            .room()
+            .is_some_and(|room| l.chars().count() <= room)
+    };
+    line(rows(true)).filter(fits).or_else(|| line(rows(false)))
 }
 
 fn facts_of(item: &NotificationItem, now: DateTime<Utc>) -> Option<Facts> {

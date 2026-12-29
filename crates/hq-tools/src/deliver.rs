@@ -80,10 +80,30 @@ pub fn files_from_tool_result(vault: &Path, tool: &str, result: &str) -> Vec<Val
         .filter_map(|e| {
             let rel = e.get("path").and_then(Value::as_str)?;
             let within = !matches!(tool, "web_fetch" | "e2e") || rel.starts_with(DOWNLOADS_PREFIX);
-            (within && vault_file_is_shareable(vault, rel)).then(|| described(vault, rel, e))
+            (within && vault_file_is_shareable(vault, rel)).then(|| {
+                let mut entry = described(vault, rel, e);
+                if tool == "canvas" && e.get("shows") == Some(&Value::Bool(true)) {
+                    entry["shows"] = json!(true);
+                }
+                entry
+            })
         })
         .take(MAX_FILES_PER_REPLY)
         .collect()
+}
+
+/// Whether `newer` takes `earlier`'s place in a reply: `earlier` is the picture a canvas write
+/// showed, and `newer` is a later picture of the same note. A reply that drew a diagram and then
+/// fixed it shows only the fixed one.
+pub fn replaces(newer: &Value, earlier: &Value) -> bool {
+    let pictured = newer
+        .get("path")
+        .and_then(Value::as_str)
+        .is_some_and(|p| p.ends_with(".png") || p.ends_with(".jpg"));
+    pictured
+        && earlier.get("shows") == Some(&Value::Bool(true))
+        && newer.get("note").is_some()
+        && newer.get("note") == earlier.get("note")
 }
 
 /// The entry for a checked file, with the source note and the one-line statement of what the
@@ -470,5 +490,24 @@ mod tests {
         std::fs::write(vault.path().join("Exports/b.zip"), b"x").unwrap();
         let elsewhere = json!({"files": [{"path": "Exports/b.zip"}]}).to_string();
         assert!(files_from_tool_result(vault.path(), "web_fetch", &elsewhere).is_empty());
+    }
+
+    #[test]
+    fn only_a_later_picture_of_the_same_note_takes_a_shown_ones_place() {
+        let shown = json!({"path": "Exports/a.png", "note": "Notebooks/a.md", "shows": true});
+        let later = |path: &str, note: &str| json!({"path": path, "note": note});
+        assert!(replaces(
+            &later("Exports/a-2.png", "Notebooks/a.md"),
+            &shown
+        ));
+        assert!(!replaces(&later("Exports/b.png", "Notebooks/b.md"), &shown));
+        // A file that is not a picture to look at leaves the drawing where it is.
+        assert!(!replaces(&later("Exports/a.svg", "Notebooks/a.md"), &shown));
+        // A file the owner asked for is never dropped.
+        let exported = later("Exports/a.png", "Notebooks/a.md");
+        assert!(!replaces(
+            &later("Exports/a-2.png", "Notebooks/a.md"),
+            &exported
+        ));
     }
 }

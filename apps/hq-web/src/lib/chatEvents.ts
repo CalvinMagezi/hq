@@ -133,12 +133,15 @@ function applyEvent(frame: Exclude<ChatFrame, { type: 'stream_lag' | 'text_delta
       if (asked) store.confirmUserMessage(tid, toThreadMessage(asked), str(frame.client_id))
       const mark = toStreamMark({ thread_id: frame.stream_thread_id, title: frame.title, status: frame.status })
       const at = str(frame.message_id)
-      if (mark && at) store.patchMessage(tid, at, { stream: mark })
+      // The frame does not say who started the job, the saved message does.
+      const was = useThreadStore.getState().threadMessages[tid]?.find((m) => m.messageId === at)?.stream
+      if (mark && at) store.patchMessage(tid, at, { stream: was?.started ? { ...mark, started: true } : mark })
       const answer = frame.reply as ApiMessage | undefined
       if (answer) {
         store.confirmUserMessage(tid, toThreadMessage(answer))
         const hq = useHQStore.getState()
-        if (!chatOnScreen(hq.globalChatOpen)) hq.bumpChatUnread()
+        // A job that has only just started has nothing to read yet.
+        if (!toStreamMark(answer.meta?.stream)?.started && !chatOnScreen(hq.globalChatOpen)) hq.bumpChatUnread()
       }
       break
     }

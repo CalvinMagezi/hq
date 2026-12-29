@@ -370,7 +370,8 @@ object InboxWords {
     }
 
     private fun whereOf(item: InboxItem, host: String?): String = host ?: when (val s = item.sourceTask) {
-        null, "" -> "HQ"
+        // HQ's own approvals: the source's name says nothing to a person.
+        null, "", "owner-approval" -> "HQ"
         "session-supervisor", "session_chat", example.hq.spike.data.SANDBOX_GRANTS_SOURCE -> "A helper"
         else -> s.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
     }

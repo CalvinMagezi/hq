@@ -1104,6 +1104,25 @@ fn the_prompt_names_where_a_reported_helper_put_its_output_as_data() {
 }
 
 #[test]
+fn a_helper_that_did_not_try_its_change_is_not_called_working() {
+    let mut done = registry::settle::DoneReport {
+        summary: "Fixed the Save button".into(),
+        untried: true,
+        ..Default::default()
+    };
+    let prompt = driver_prompt_with(&row(true), None, "finished", 8, Some(&done));
+    assert!(prompt.contains("did not say how it tried them"), "{prompt}");
+    assert!(prompt.contains("`e2e`"), "{prompt}");
+    done.untried = false;
+    done.checked = "pressed Save and saw Saved".into();
+    let prompt = driver_prompt_with(&row(true), None, "finished", 8, Some(&done));
+    assert!(
+        prompt.contains("It says it tried it: \"pressed Save and saw Saved\""),
+        "{prompt}"
+    );
+}
+
+#[test]
 fn an_agent_with_no_hq_tools_is_not_held_for_a_report_it_cannot_make() {
     let with = driver_prompt_for(&row(true), None, "finished", 8, None, true, None);
     let without = driver_prompt_for(&row(true), None, "finished", 8, None, false, None);

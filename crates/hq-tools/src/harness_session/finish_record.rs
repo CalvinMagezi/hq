@@ -450,8 +450,10 @@ fn compose(i: &Inputs<'_>) -> Option<Checkpoint> {
         };
         let unsure = super::report_done::unsure_line(report)
             .map_or_else(String::new, |l| format!(" {}", flat(&l, 700)));
+        let tried = super::report_done::tried_line(report)
+            .map_or_else(String::new, |l| format!(" {}", flat(&l, 600)));
         lines.push(format!(
-            "The helper said (report_done, not checked by HQ): \"{}\" {named}{unsure}",
+            "The helper said (report_done, not checked by HQ): \"{}\" {named}{tried}{unsure}",
             flat(&report.summary, 400)
         ));
         facts = true;
