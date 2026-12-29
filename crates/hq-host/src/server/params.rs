@@ -160,6 +160,8 @@ pub(super) struct SpawnParams {
     pub(super) scrollback_rows: Option<usize>,
     pub(super) sandbox: Option<crate::sandbox::SandboxSpec>,
     pub(super) idle_ttl_secs: Option<u64>,
+    /// End it after this long whatever happens (`SpawnSpec::max_life`).
+    pub(super) max_life_secs: Option<u64>,
     /// `pty` (the default) or `acp`.
     pub(super) transport: Option<String>,
     /// HQ's MCP address and the session's token, for an ACP agent.
@@ -300,6 +302,23 @@ pub(super) struct ReadSinceParams {
     pub(super) name: String,
     pub(super) cursor: Option<String>,
     pub(super) lines: Option<usize>,
+}
+
+/// The longest an `agent.follow` holds for new output. Under the time a caller through the gate
+/// gives a call.
+pub(super) const MAX_FOLLOW_MS: u64 = 15_000;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FollowParams {
+    pub(super) name: String,
+    /// The pane the viewer was following and the place it reached, from the last reply.
+    pub(super) stream: Option<u64>,
+    pub(super) from: Option<u64>,
+    /// The size the viewer draws at; another size is painted afresh.
+    pub(super) rows: Option<u16>,
+    pub(super) cols: Option<u16>,
+    pub(super) wait_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]

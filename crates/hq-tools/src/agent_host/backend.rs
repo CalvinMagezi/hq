@@ -101,6 +101,9 @@ pub struct CommandRun {
     /// `Some`: the strict helper sandbox with these additions and the logins hidden, whatever
     /// the host's configured profile is (`work_pass`). A host with no strict plan refuses.
     pub confine: Option<SandboxDelta>,
+    /// Seconds after which the host ends it by itself, so a command on a computer HQ can no longer
+    /// reach still ends (`work_pass`). A host too old to know this runs it without the limit.
+    pub max_life: Option<u64>,
 }
 
 /// One step of updating a host's own build (`host_update`). The host does the work and answers;
@@ -358,6 +361,19 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         Err(AgentHostError::Api {
             code: "unsupported".into(),
             message: format!("host '{}' cannot open a terminal", self.name()),
+        })
+    }
+
+    /// One of the few calls the owner's Terminals page makes (`agent.follow`, `agent.send_text`,
+    /// `agent.resize`), on the computer or its desktop view. Only the built-in host can.
+    fn owner_terminal(
+        &self,
+        _method: &str,
+        _params: serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot show a terminal", self.name()),
         })
     }
 

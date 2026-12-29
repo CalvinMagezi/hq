@@ -840,6 +840,24 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/screen/{host}/keep-out",
             post(screen_api::keep_out_handler),
         )
+        // A live terminal on the owner's computers. A shell, so owner-only like the screen.
+        .route("/api/terminals", get(terminals_api::list_handler))
+        .route(
+            "/api/terminals/{host}/view",
+            post(terminals_api::view_handler),
+        )
+        .route(
+            "/api/terminals/{host}/input",
+            post(terminals_api::input_handler),
+        )
+        .route(
+            "/api/terminals/{host}/resize",
+            post(terminals_api::resize_handler),
+        )
+        .route(
+            "/api/terminals/{host}/open",
+            post(terminals_api::open_handler),
+        )
         .route("/api/workbench/hosts", get(workbench_api::hosts_handler))
         .route(
             "/api/workbench/lockdown",

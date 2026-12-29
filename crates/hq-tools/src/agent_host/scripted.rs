@@ -657,6 +657,9 @@ impl ScriptedHost {
         if let Some(confine) = &run.confine {
             params["confine"] = serde_json::json!(confine);
         }
+        if let Some(life) = run.max_life {
+            params["max_life"] = serde_json::json!(life);
+        }
         let params = params.to_string();
         self.text(&["run", &params], self.command_timeout)
             .map(|_| ())

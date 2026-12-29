@@ -139,6 +139,7 @@ impl Host {
             agent: pane.agent.clone(),
             sandbox: pane.sandbox.clone(),
             idle_ttl_secs: pane.idle_ttl.map(|t| t.as_secs()),
+            ends_at: pane.ends_at,
             meta: pane.meta.clone(),
             resume: pane.resume.as_ref().map(|r| {
                 let keys = r.env.iter().map(|(k, _)| k.clone()).collect();
@@ -249,6 +250,7 @@ impl Host {
             argv: rec.argv,
             sandbox: rec.sandbox,
             idle_ttl: rec.idle_ttl_secs.map(Duration::from_secs),
+            ends_at: rec.ends_at,
             meta: rec.meta,
             resume,
             agent: rec.agent,

@@ -42,8 +42,10 @@ cards, or stay in the owner's own chat.
 ## Ending it
 
 - `end`, by the agent.
-- The hours run out: the daemon closes any command still running.
-- Stop everything.
+- The hours run out: the daemon closes any command still running, and the computer itself ends it
+  at the same time, so a command there ends even when HQ cannot reach it. A host older than this
+  has only the daemon.
+- Stop everything. A command on a computer that does not answer is stopped when it does.
 - A restart of HQ forgets every pass. A command already running is closed by the daemon when its
   pass would have ended.
 

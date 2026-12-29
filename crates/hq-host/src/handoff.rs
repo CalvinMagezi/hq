@@ -54,6 +54,9 @@ pub(crate) struct PaneHandoff {
     pub agent: Option<String>,
     pub sandbox: Option<crate::sandbox::SandboxSpec>,
     pub idle_ttl_secs: Option<u64>,
+    /// When the host ends it by itself, in unix seconds. Absent from an older image.
+    #[serde(default)]
+    pub ends_at: Option<u64>,
     #[serde(default)]
     pub meta: std::collections::BTreeMap<String, String>,
     /// The command that starts it again and the names of its extra variables, when it has one.

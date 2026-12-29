@@ -435,3 +435,42 @@ fn a_real_sandbox_keeps_a_command_to_its_folder() {
     );
     call(json!({"action": "end", "pass": pass}));
 }
+
+#[test]
+fn a_command_carries_the_time_left_so_its_computer_ends_it() {
+    let w = World::new();
+    let pass = w.open(CLAUDE);
+    w.call_at(CLAUDE, run_of(&pass, &["sleep", "600"]), NOW + 3600)
+        .unwrap();
+    assert!(w.log().contains("\"max_life\":3600"), "{}", w.log());
+}
+
+#[test]
+fn a_stop_that_could_not_reach_the_computer_is_finished_when_it_answers() {
+    let w = World::new();
+    let pass = w.open(CLAUDE);
+    let pane = w.call(CLAUDE, run_of(&pass, &["sleep", "600"])).unwrap()["job"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let cut_off = |_: &str| -> Result<Host> { bail!("laptop did not answer") };
+    let (stopped, failed) = crate::host_run::jobs::stop_all(&w.db, &cut_off).unwrap();
+    assert_eq!((stopped, failed.len()), (0, 1), "{failed:?}");
+    assert!(failed[0].contains("HQ stops it when"), "{failed:?}");
+
+    // However long it takes, it is not given up on as lost.
+    let much_later = chrono::Utc::now().timestamp() + 30 * 24 * 3600;
+    let swept = crate::host_run::jobs::sweep(&w.db, &cut_off, much_later).unwrap();
+    assert_eq!(swept.ended, 0);
+    assert_eq!(host_jobs::running(&w.db).unwrap().len(), 1);
+
+    let back = |_: &str| -> Result<Host> { Ok(w.host.clone()) };
+    let swept = crate::host_run::jobs::sweep(&w.db, &back, much_later).unwrap();
+    assert_eq!(swept.ended, 1);
+    assert!(w.log().contains(&format!("workspace close {pane}")));
+    let job = host_jobs::get(&w.db, "laptop", &pane).unwrap().unwrap();
+    assert_eq!(
+        job.end_reason.as_deref(),
+        Some(crate::host_run::jobs::STOPPED_LATE)
+    );
+}
