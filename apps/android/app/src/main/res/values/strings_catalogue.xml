@@ -7701,6 +7701,7 @@
     <string name="screen_display">Display %1$s</string>
     <string name="screen_check_again">Check again</string>
     <string name="screen_looking">Looking</string>
+    <string name="web_loading">Loading</string>
     <string name="screen_none">No computer can show its screen yet.</string>
     <string name="screen_unreachable">%1$s is unreachable right now.</string>
     <string name="screen_cannot">%1$s cannot show its screen. %2$s</string>
