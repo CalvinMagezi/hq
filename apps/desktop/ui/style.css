@@ -38,8 +38,22 @@ html, body { margin: 0; height: 100%; background: var(--surface-000); }
 .ico.duo .l { stroke: var(--brand-green); }
 .hub-mark { display: block; width: 32px; height: 32px; flex: none; }
 .hub-hit { cursor: pointer; }
-.hub-row-open { display: flex; flex: 1 1 0; min-width: 0; text-align: left; }
-.hub-select { width: auto; min-width: 160px; }
+.hub-row-open { display: flex; flex: 1 1 0; min-width: 0; text-align: left; border-radius: 8px; }
+.hub-main .a-li.hub-hit:hover, .hub-main .a-li:has(> .hub-row-open:hover) { background: var(--surface-200); }
+/* A set clips what leaves it, so a whole row draws its focus ring inside itself. */
+.hub-main .a-set .a-li.hub-hit:focus-visible { outline-offset: -3px; }
+.hub-main .a-set .hub-row-open:focus-visible { outline-offset: 4px; }
+/* The system's own arrow sits against the border once the box is restyled, so it is drawn here. */
+.hub-select { width: auto; min-width: 160px; appearance: none; -webkit-appearance: none; padding-right: 40px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-muted) 50%), linear-gradient(135deg, var(--ink-muted) 50%, transparent 50%);
+  background-position: calc(100% - 21px) 50%, calc(100% - 16px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.hub-select:focus { padding-right: 39px; }
+/* Quiet buttons sit on rows of the same colour as their shared hover. */
+.hub-main .a-set .a-btn.quiet:hover { background: var(--surface-200); }
+.hub-app button:not(:disabled):active { filter: brightness(0.9); }
+.hub-app .a-state:empty { display: none; }
+/* Rows with no words yet are not drawn until this computer has been read once. */
+#tab-computer:not(.is-read) .hub-set { display: none; }
 .hub-log { margin: 0; max-height: 50vh; overflow: auto; font: 12px/16px var(--font-mono); white-space: pre-wrap; word-break: break-all; color: var(--ink); }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .muted { color: var(--ink-muted); }
