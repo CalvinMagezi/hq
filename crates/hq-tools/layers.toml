@@ -72,6 +72,7 @@ self_update = 1
 session_policy = 1
 skill_bundle = 1
 skill_model = 1
+skill_batch = 2
 slash_commands = 1
 solution_notes = 1
 spill = 1
