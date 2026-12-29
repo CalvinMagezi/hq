@@ -3829,7 +3829,7 @@ export const en = {
   ask_send: "Send",
   ask_sending: "Sending",
   ask_not_now: "Not now",
-  ask_dismiss: "Not answering",
+  ask_dismiss: "Skip this question",
   ask_confidence: "HQ is {percent} per cent sure of its pick",
   ask_answered: "You answered: {answer}",
   ask_line_not_sent: "Saved, but HQ did not get your message. Send it yourself: {line}",

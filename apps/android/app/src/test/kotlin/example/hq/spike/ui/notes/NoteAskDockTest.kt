@@ -56,10 +56,10 @@ class NoteAskDockTest {
     @Test fun aShortQuestionIsOneTap() {
         val asked = mutableListOf<String>()
         show(asked = asked)
-        rule.onNodeWithText("Summarize").performClick()
+        rule.onNodeWithText("Summarise").performClick()
         rule.onNodeWithText("What next?").performClick()
         rule.onNodeWithText("Draft a reply").performClick()
-        assertEquals(listOf("Summarize", "What next?", "Draft a reply"), asked)
+        assertEquals(listOf("Summarise", "What next?", "Draft a reply"), asked)
     }
 
     @Test fun withNothingAskedThereIsNoCard() {
@@ -69,36 +69,36 @@ class NoteAskDockTest {
 
     @Test fun theCardSaysWhatWasAskedAndQuotesTheAnswer() {
         var opened = 0
-        show(NoteAskCard("a.md", "Summarize", AskReply.Answered("The new quote is lower per unit.")), onOpenChat = { opened++ })
+        show(NoteAskCard("a.md", "Summarise", AskReply.Answered("The new quote is lower per unit.")), onOpenChat = { opened++ })
         rule.onNodeWithText("You asked").assertIsDisplayed()
-        // The chip and the card both say Summarize.
-        assertEquals(2, rule.onAllNodesWithText("Summarize").fetchSemanticsNodes().size)
+        // The chip and the card both say Summarise.
+        assertEquals(2, rule.onAllNodesWithText("Summarise").fetchSemanticsNodes().size)
         rule.onNodeWithText("The new quote is lower per unit.").assertIsDisplayed()
         rule.onNodeWithText("Open in chat").performClick()
         assertEquals(1, opened)
     }
 
     @Test fun aQuestionThatNeverLeftThePhoneSaysSoInsteadOfWaiting() {
-        show(NoteAskCard("a.md", "Summarize", AskReply.NotSent))
+        show(NoteAskCard("a.md", "Summarise", AskReply.NotSent))
         rule.onNodeWithText("HQ could not be reached, so the question was not sent.").assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithText("HQ is answering. This will show here when it is done.").fetchSemanticsNodes().size)
         rule.onNodeWithText("Open in chat").assertIsDisplayed()
     }
 
     @Test fun whileHqIsStillAnsweringTheCardSaysSo() {
-        show(NoteAskCard("a.md", "Summarize", AskReply.Waiting))
+        show(NoteAskCard("a.md", "Summarise", AskReply.Waiting))
         rule.onNodeWithText("HQ is answering. This will show here when it is done.").assertIsDisplayed()
         rule.onNodeWithText("Open in chat").assertIsDisplayed()
     }
 
     @Test fun readingDownStepsTheWholeDockAside() {
         show(collapsed = true)
-        assertEquals(0, rule.onAllNodesWithText("Summarize").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Summarise").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithText("Ask HQ about this note").fetchSemanticsNodes().size)
     }
 
     @Test fun aQuestionStillWaitingForItsAnswerKeepsTheDockWhileReading() {
-        show(NoteAskCard("a.md", "Summarize", AskReply.Waiting), collapsed = true)
+        show(NoteAskCard("a.md", "Summarise", AskReply.Waiting), collapsed = true)
         rule.onNodeWithText("You asked").assertIsDisplayed()
         rule.onNodeWithText("Ask HQ about this note").assertIsDisplayed()
     }
