@@ -2,6 +2,7 @@
 
 **Reason skipped:** the ask was about Copilot, and the plan's route could not be tried.
 **Date:** 2026-12-29
+**Where:** `crates/hq-llm/src/chatgpt/provider.rs`
 
 The Responses wire keeps a model's reasoning from one tool step to the next
 (`crates/hq-llm/src/reasoning_replay.rs`), but the ChatGPT plan provider does not call it: its
