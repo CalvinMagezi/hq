@@ -42,6 +42,11 @@ fn driver_send_allowed(tool: &str, taint: &TaintTracker) -> bool {
 /// deleting or sending on the phone is not something the owner can undo from their notes, so a
 /// device tool of that risk class always asks.
 pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
+    if tool == "vault_bulk" && hq_tools::vault_bulk::asks_owner(args) {
+        return Some(
+            "would change many of your notes, or who they are recorded as written by".into(),
+        );
+    }
     // Installing software and opening sign-ins is never silent, in any mode but bypass: one yes
     // covers the whole batch, but it is always the owner's.
     if tool == hq_tools::helper_setup::TOOL {
@@ -87,6 +92,10 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     {
         return Some("would start a coding agent with its sandbox off".into());
     }
+    // Every test of a page file is the owner's yes, past a folder they allowed or a charter.
+    if tool == hq_tools::e2e::TOOL && hq_tools::e2e::tries_a_page_file(args) {
+        return Some("would run a page file in HQ's test browser".into());
+    }
     // Typing a saved login, starting the browser grant, an upload and a step marked sensitive are
     // never silent.
     if tool == hq_tools::browser::TOOL && hq_tools::browser::needs_owner_card(args) {
@@ -96,33 +105,31 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
 }
 
 /// Whether this is a look at files, history or GitHub on a computer (`host_run`'s read shapes)
-/// that runs with no card. A turn with nobody to ask runs only those inside the owner's work
-/// folders (never `gh`). What the chat read earlier does not matter: there is one long chat, so a web page in the last few messages (or any
-/// command the owner approved, whose output counts as outside text) would otherwise put a card in
-/// front of every `ls` and `git status`. A read shape has no way to carry anything out: no network,
-/// no write, no program that runs another, nothing outside the project folders (`probe.rs`), and
+/// that runs with no card, on a typed turn and on one HQ started to carry the work on (which
+/// runs no cloud read). What the
+/// chat read earlier does not matter: there is one long chat, so a web page in the last few
+/// messages (or any command the owner approved, whose output counts as outside text) would
+/// otherwise put a card in front of every `ls` and `git status`. A read shape has no way to carry
+/// anything out: no write, no program that runs another, nothing secret-named (`probe.rs`), and
 /// what it prints is taken in as outside text (softly for a local look, `SOFT_SOURCE`, and hard
 /// for GitHub text), which keeps every tool that can send something out behind its own card.
 pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
-    if tool != hq_tools::host_run::TOOL {
-        return false;
-    }
-    if taint.is_unattended() {
-        // Nobody sees this call, so only the narrower set: `host_run/background.rs`.
-        let (on, roots) = work_folder_setting();
-        return on && hq_tools::host_run::background_look(args, &roots);
-    }
-    hq_tools::host_run::runs_unasked(
-        args,
-        hq_tools::host_run::RunSetting {
-            attended: true,
-            work_folder: false,
-        },
-    )
+    tool == hq_tools::host_run::TOOL
+        && !(taint.is_unattended() && hq_tools::host_run::cloud_read(args))
+        && hq_tools::host_run::runs_unasked(
+            args,
+            hq_tools::host_run::RunSetting {
+                attended: true,
+                work_folder: false,
+            },
+        )
 }
 
 /// `agent_host.host_run_unasked_in_work_folders` and the owner's own work folders.
 fn work_folder_setting() -> (bool, Vec<String>) {
+    if hq_tools::host_run::NoWorkFolders::held() {
+        return (false, Vec::new());
+    }
     hq_core::config::HqConfig::load_cached()
         .map(|c| {
             (
@@ -141,7 +148,11 @@ fn work_folder_setting() -> (bool, Vec<String>) {
 /// owner may allow a kind there for the chat. `agent_host.host_run_unasked_in_work_folders: false`
 /// turns this off.
 pub(super) fn host_workspace_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
-    if tool != hq_tools::host_run::TOOL || taint.is_unattended() {
+    // A push from a turn nobody typed has its own rules (`fleet_s1.rs`), or a card.
+    if tool != hq_tools::host_run::TOOL
+        || (taint.is_unattended()
+            && (hq_tools::host_run::is_hq_push(args) || hq_tools::host_run::cloud_read(args)))
+    {
         return false;
     }
     let (on, roots) = work_folder_setting();

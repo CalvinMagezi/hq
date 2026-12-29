@@ -271,10 +271,18 @@ impl Desktop {
         create_private_dir(&init.dir)?;
         let settings = Settings::load(&init.dir)?;
         let upstream = upstream_addr(&init.config)?;
-        // A missing program is reported when the app opens and again by whatever needs it.
+        // A missing program is reported when the app opens and again by whatever needs it. A picked
+        // one stays the program even when it did not answer just now: the bare name would run
+        // whichever `hq` is on PATH in its place.
         let (program, hq_problem) = match find_hq(&init, settings.hq_path.as_deref()) {
             Ok(program) => (program, None),
-            Err(e) => (PathBuf::from("hq"), Some(e.to_string())),
+            Err(e) => {
+                let picked = settings.hq_path.clone();
+                (
+                    picked.unwrap_or_else(|| PathBuf::from("hq")),
+                    Some(e.to_string()),
+                )
+            }
         };
         let hq_program = program.clone();
         let host = HostController::new(HostSpec::for_config(
@@ -1157,6 +1165,7 @@ mod tests {
         assert!(problem.contains(&missing.display().to_string()));
         assert!(!problem.contains("Settings"));
         assert!(desktop.report().await.program.is_none());
+        assert_eq!(desktop.program(), missing, "never another hq in its place");
     }
 
     #[tokio::test]

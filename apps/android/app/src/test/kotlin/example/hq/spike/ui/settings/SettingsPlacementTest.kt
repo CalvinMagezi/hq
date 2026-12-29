@@ -32,11 +32,11 @@ class SettingsPlacementTest {
     /** Home's own Other devices row is the way in to Devices; the pages under it hang off it. Kept as a set so the reachability checks below read the same. */
     private val viaDevicesCard = setOf(SettingsPage.Devices)
 
-    @Test fun homeIsTwoShortGroupsOfEightRowsInTheBoardsOrder() {
+    @Test fun homeIsThreeShortGroupsOfElevenRowsInTheBoardsOrder() {
         val groups = home()
-        assertEquals(listOf(3, 5), groups.map { it.rows.size })
+        assertEquals(listOf(3, 3, 5), groups.map { it.rows.size })
         assertEquals(
-            listOf("Other devices", "AI service and keys", "Updates", "Permissions and privacy", "Background", "What HQ may do", "Backup and moving phones", "Technical details"),
+            listOf("Other devices", "AI service and keys", "Updates", "Computer screens", "Send to devices", "Lockbox", "Permissions and privacy", "Background", "What HQ may do", "Backup and moving phones", "Technical details"),
             groups.flatMap { it.rows }.map { it.title },
         )
     }
@@ -68,7 +68,7 @@ class SettingsPlacementTest {
             SettingsPage.Privacy to SettingsWords.PRIVACY_PAGES,
             SettingsPage.Keys to listOf(SettingsPage.Spending),
             SettingsPage.Finance to listOf(SettingsPage.FinanceReview),
-            SettingsPage.Safety to listOf(SettingsPage.Memory, SettingsPage.Suggests, SettingsPage.Topics, SettingsPage.Reminders, SettingsPage.Watches, SettingsPage.Origins, SettingsPage.Access, SettingsPage.Lockbox),
+            SettingsPage.Safety to listOf(SettingsPage.Memory, SettingsPage.Suggests, SettingsPage.Topics, SettingsPage.Reminders, SettingsPage.Watches, SettingsPage.Origins, SettingsPage.Access),
             SettingsPage.Devices to listOf(SettingsPage.Messaging, SettingsPage.Computers),
         )
         holds.forEach { (parent, children) -> assertEquals(children.toSet(), SettingsRoutes.CHILDREN[parent].orEmpty().toSet()) }
@@ -81,6 +81,12 @@ class SettingsPlacementTest {
         assertTrue(SettingsSearch.results("tasks", index).any { it.rowKey == WORK_TASKS_ROW })
         assertTrue(SettingsSearch.results("helpers", index).any { it.rowKey == WORK_HELPERS_ROW })
         assertTrue(SettingsSearch.results("reminders", index).any { it.page == SettingsPage.Reminders })
+    }
+
+    @Test fun searchOpensTheScreensByWhatAPersonWantsToDo() {
+        val index = SettingsIndex.build(testWords())
+        listOf("screen", "unlock", "remote").forEach { assertTrue(it, SettingsSearch.results(it, index).any { r -> r.rowKey == SCREENS_ROW }) }
+        assertTrue(SettingsSearch.results("lockbox", index).any { it.page == SettingsPage.Lockbox })
     }
 
     @Test fun keysSpeechAndConnectedToolsAreSectionsNotPages() {
@@ -195,7 +201,7 @@ class SettingsPlacementTest {
         val indexedKeys = SettingsIndex.build(testWords()).filter { it.sectionTitle == null }.map { it.rowKey }
         assertEquals(SettingsWords.HOME_SPECS.map { it.key }, indexedKeys)
         assertTrue(home().flatMap { it.rows }.all { it.key in indexedKeys })
-        assertEquals(26, indexedKeys.size)
+        assertEquals(28, indexedKeys.size)
     }
 
     @Test fun everyIndexedSectionHasAScrollTargetAndIsWiredInScreens() {

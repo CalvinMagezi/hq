@@ -86,6 +86,9 @@ pub struct SpawnSpec {
     /// Stop the agent once it has been silent and not working for this long, so
     /// agents nobody is watching do not pile up. It stays resumable.
     pub idle_ttl: Option<Duration>,
+    /// How long it may run at most; the host ends it then on its own. For a command that is not
+    /// brought back after a restart (`work_pass`).
+    pub max_life: Option<Duration>,
     /// Who started it and why (see `clean_meta`); listed with the agent and kept across a restart.
     pub meta: std::collections::BTreeMap<String, String>,
     /// A terminal by default. Over ACP the host needs no screen rules and types no keys.
@@ -130,6 +133,7 @@ impl SpawnSpec {
             sandbox: None,
             owner_shell: false,
             idle_ttl: None,
+            max_life: None,
             meta: Default::default(),
             transport: Transport::Pty,
             mcp: None,
@@ -524,6 +528,13 @@ impl Host {
 
     fn start(&self, spec: SpawnSpec) -> Result<PaneInfo, HostError> {
         let _starting = self.starts.read().unwrap_or_else(|p| p.into_inner());
+        if spec.max_life.is_some()
+            && (spec.transport == Transport::Acp || spec.resume_argv.is_some())
+        {
+            return Err(HostError::Unsupported(
+                "a limit on how long it runs is for a command that is not brought back",
+            ));
+        }
         if spec.transport == Transport::Acp {
             return self.start_acp(spec);
         }
@@ -640,6 +651,9 @@ impl Host {
                 on_exit: Some(self.exit_hook(&spec.name, egress_port, staged.clone())),
                 agent: spec.agent,
                 idle_ttl: spec.idle_ttl,
+                ends_at: spec
+                    .max_life
+                    .map(|life| unix_now().saturating_add(life.as_secs())),
                 meta: spec.meta,
                 cwd: spec.cwd,
                 env,
@@ -995,6 +1009,7 @@ impl Host {
                 for name in &names {
                     let _ = hq_panics::catch(|| host.announce(name));
                 }
+                host.reap_expired(&names, unix_now());
                 host.reap_idle(&names);
                 host.reap_idle_acp();
                 drop(host);
@@ -1056,6 +1071,30 @@ impl Host {
         info.done = pane.is_done();
         info.pending_seq = dialog.map(|_| seq);
         Ok(info)
+    }
+
+    /// Gives a command that has a time limit `secs` more from now. HQ calls this while it can
+    /// reach the host and still wants the command; when it stops calling, the limit ends it.
+    pub fn keep(&self, name: &str, secs: u64) -> Result<(), HostError> {
+        self.refuse_if_locked()?;
+        let pane = self.pane(name)?;
+        if !pane.keep_until(unix_now().saturating_add(secs)) {
+            return Err(HostError::NoLimit(name.to_string()));
+        }
+        self.save();
+        Ok(())
+    }
+
+    /// Ends the commands whose time is up. The pane stays, exited, so what it printed can still
+    /// be read.
+    fn reap_expired(&self, names: &[String], now: u64) {
+        for name in names {
+            let Ok(pane) = self.pane(name) else { continue };
+            if pane.ends_at().is_some_and(|at| now >= at) && pane.status() == PaneStatus::Running {
+                eprintln!("hq host: stopping '{name}', its time is up");
+                pane.kill();
+            }
+        }
     }
 
     /// Stops agents that outlived their idle limit: silent that long, and not
@@ -1268,6 +1307,13 @@ fn acp_records(acp: &AcpRegistry) -> Vec<PaneRecord> {
 }
 
 use io::shell_quote;
+
+/// Wall-clock time, which keeps counting while the computer sleeps.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 fn spec_of(rec: PaneRecord, env: Vec<(String, String)>) -> SpawnSpec {
     let mut spec = SpawnSpec::new(rec.name, rec.resume_argv.clone(), rec.cwd);

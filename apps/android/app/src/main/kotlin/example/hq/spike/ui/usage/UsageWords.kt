@@ -42,8 +42,11 @@ data class ChainRow(val backend: String, val provider: String, val model: String
  */
 object UsageWords {
     const val COPILOT = "GitHub Copilot"
+    const val CHATGPT = "ChatGPT"
+    const val CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage"
     private const val THOUSAND = 1_000.0
     private const val MILLION = 1_000_000.0
+    private const val BILLION = 1_000_000_000.0
     private const val TRIM_ABOVE = 100.0
     private const val SMALL_USD = 10.0
     private const val CENT = 0.01
@@ -62,6 +65,7 @@ object UsageWords {
         val k = kind.orEmpty().lowercase()
         return when {
             "githubcopilot.com" in h || "copilot" in k -> COPILOT
+            "chatgpt" in k -> CHATGPT
             "openrouter" in h || "openrouter" in k -> "OpenRouter"
             h == "api.deepseek.com" -> "DeepSeek"
             // An anthropic-compatible kind with another host is someone else's gateway, named by its host below.
@@ -141,10 +145,11 @@ object UsageWords {
 
     // ---------------------------------------------------------------- numbers
 
-    /** 12940 as "12.9k", 950 as "950", 1250000 as "1.3M". */
+    /** 12940 as "12.9k", 950 as "950", 1250000 as "1.3M", 8400000000 as "8.4B". */
     fun compact(n: Double): String {
         val a = abs(n)
         return when {
+            a >= BILLION -> trim(n / BILLION) + "B"
             a >= MILLION -> trim(n / MILLION) + "M"
             a >= THOUSAND -> trim(n / THOUSAND) + "k"
             else -> n.roundToInt().toString()
@@ -171,7 +176,7 @@ object UsageWords {
      * Budget that needs attention first (it is what is about to block a call), then the balance of the service HQ uses first,
      * then of the next one that has something to show.
      */
-    fun chip(w: Words, s: UsageSnapshot): BalanceChip? = budgetChip(w, s.budgets) ?: serviceChips(s).firstOrNull()
+    fun chip(w: Words, s: UsageSnapshot): BalanceChip? = budgetChip(w, s.budgets) ?: serviceChips(w, s).firstOrNull()
 
     /** A global budget reads Today, This week or This month; a scoped one reads its service or model, or "Limit" past 12 characters. */
     private fun budgetChip(w: Words, b: JSONObject?): BalanceChip? {
@@ -193,10 +198,11 @@ object UsageWords {
     }
 
     /** One chip candidate per service, in the order HQ tries them; the order of the web app's chip when no order is set. */
-    private fun serviceChips(s: UsageSnapshot): List<BalanceChip> {
+    private fun serviceChips(w: Words, s: UsageSnapshot): List<BalanceChip> {
         val chain = chain(s.settings, s.providers)
-        if (chain.isEmpty()) return listOfNotNull(copilotChip(s.copilot)) + s.providers.arr("backends").items().mapNotNull { r -> providerChip(r.optString("backend"), r) }
-        val inChain = chain.distinctBy { it.provider }.mapNotNull { row -> if (row.provider == COPILOT) copilotChip(s.copilot) else providerChip(row.provider, providerRow(s.providers, row.backend)) }
+        fun chipFor(provider: String, row: JSONObject?) = if (isPlan(row)) planChip(w, provider, row) else providerChip(provider, row)
+        if (chain.isEmpty()) return listOfNotNull(copilotChip(s.copilot)) + s.providers.arr("backends").items().mapNotNull { r -> chipFor(r.optString("backend"), r) }
+        val inChain = chain.distinctBy { it.provider }.mapNotNull { row -> if (row.provider == COPILOT) copilotChip(s.copilot) else chipFor(row.provider, providerRow(s.providers, row.backend)) }
         // The web app shows the Copilot balance whenever the plan is metered, even when the order does not list it; so does the phone.
         return if (chain.any { it.provider == COPILOT }) inChain else inChain + listOfNotNull(copilotChip(s.copilot))
     }
@@ -255,8 +261,30 @@ object UsageWords {
         return if (chain.any { it.provider == COPILOT } || s.copilot?.optBoolean("active") != true) inChain else inChain + Service(COPILOT, null)
     }
 
+    /** The owner's ChatGPT plan: OpenAI says nothing about what is left, so these show what HQ used. */
+    internal fun isPlan(row: JSONObject?): Boolean = row.text("plan") == "chatgpt"
+
+    /** Tokens HQ used on a backend today, or this week. */
+    internal fun tokens(row: JSONObject?, period: String): Double = row.obj("tokens").num(period) ?: 0.0
+
+    private fun planChip(w: Words, provider: String, row: JSONObject?): BalanceChip {
+        if (row.text("status") == "empty") {
+            val words = w.s(R.string.usage_line_limit, provider)
+            return BalanceChip(words, words, ChipTarget.AiService, ChipTone.Exceeded)
+        }
+        val used = compact(tokens(row, "today"))
+        return BalanceChip(w.s(R.string.usage_chip_plan, provider, used), w.s(R.string.usage_line_plan, provider, used), ChipTarget.AiService)
+    }
+
     private fun serviceLine(w: Words, svc: Service, copilot: JSONObject?): UsageLine? {
         if (svc.provider == COPILOT) copilotLine(w, copilot)?.let { return it }
+        if (isPlan(svc.row)) {
+            return if (svc.row.text("status") == "empty") {
+                UsageLine(w.s(R.string.usage_line_limit, svc.provider), LineTone.Danger, ChipTarget.AiService)
+            } else {
+                UsageLine(w.s(R.string.usage_line_plan, svc.provider, compact(tokens(svc.row, "today"))), LineTone.Good, ChipTarget.AiService)
+            }
+        }
         val row = svc.row
         val who = short(svc.provider)
         val tightest = tightestWindow(row.obj("provider"))

@@ -3,6 +3,7 @@ package example.hq.spike.update
 import example.hq.spike.download.DlState
 import example.hq.spike.download.Downloads
 import example.hq.spike.download.Item
+import example.hq.spike.download.Rebuilt
 import example.hq.spike.measure.DataPurpose
 import example.hq.spike.R
 import android.app.PendingIntent
@@ -48,6 +49,7 @@ object Updater {
     private const val BUFFER_BYTES = 64 * 1024
     private const val REQUEST_CODE = 7001
     private const val KEY_SEQ = "highest_seq"
+    private const val KEY_PATCH_FAILED = "patch_failed_code"
     private const val KEY_BUCKET = "bucket"
     private const val KEY_OFFERED = "offered_code"
     private const val KEY_SAVE_COPY = "switch_save_copy"
@@ -142,12 +144,24 @@ object Updater {
         if (!sleep(FIRST_CHECK_MS)) return
         while (alive()) {
             if (UpdateLogic.due(prefs(context).getLong(KEY_LAST_CHECK, 0), System.currentTimeMillis())) check(context)
+            retryDownload(context)
             tryAuto(context)
             SecondaryPackage.entries.forEach {
                 try { SecondaryUpdater.forPackage(it).tryAuto(context) } catch (e: RuntimeException) { Log.w(TAG, "auto update stopped: ${e.javaClass.simpleName}") }
             }
             if (!sleep(WATCH_POLL_MS)) return
         }
+    }
+
+    /** An update fetched by itself that gave up on a bad connection is tried again, within the hour. */
+    private fun retryDownload(context: Context) {
+        val m = current ?: return
+        if (flow.value !is UpdateState.Downloading || !autoAllowed(context, m)) return
+        val download = Downloads.get(ITEM_ID)?.takeIf { it.state.value is DlState.ServerFailing } ?: return
+        val env = example.hq.spike.download.AndroidDownloadEnv(context)
+        if (!UpdateLogic.autoDownloadOk(env.net(), env.askAnyNetwork())) return
+        autoDownload = true
+        download.requestByItself()
     }
 
     private fun sleep(ms: Long): Boolean = try { Thread.sleep(ms); true } catch (_: InterruptedException) { false }
@@ -174,6 +188,7 @@ object Updater {
         val m = current ?: return
         when (s) {
             is DlState.Done -> afterDownload(context, m)
+            DlState.Mismatch -> if (Downloads.get(ITEM_ID)?.item?.makes != null) scheduler.execute { wholeInstead(context, m) }
             DlState.Ready, is DlState.Cancelled, is DlState.NoSpace -> {
                 autoDownload = false
                 if (flow.value is UpdateState.Downloading) { prefs(context).edit().remove(KEY_PENDING).apply(); set(context, UpdateState.Available(m)) }
@@ -193,22 +208,24 @@ object Updater {
         val before = flow.value
         // An install that has gone quiet ends here, so the row's tap is never a dead end; otherwise the install is left to finish.
         if (before is UpdateState.Installing || before is UpdateState.NeedsConfirm) { recoverInstall(context); return }
-        if (before == UpdateState.Checking || before == UpdateState.Downloading) return
+        // A download that is fetching is left alone. One that stopped (paused, cut off, gave up) must not stop newer versions being seen.
+        if (before == UpdateState.Checking || (before == UpdateState.Downloading && Downloads.get(ITEM_ID)?.active == true)) return
         set(context, UpdateState.Checking)
         try {
             val verdict = fetchVerdict(context)
             prefs(context).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
             settle(context, verdict, before)
         } catch (e: UpdateException) {
-            Log.w(TAG, "check refused: ${e.message}")
-            set(context, if (quiet) before else failedCheck(before))
+            Log.w(TAG, "check refused: ${context.resources.getResourceEntryName(e.words)} ${e.arg.orEmpty()}")
+            set(context, if (quiet) before else failedCheck(before, context.getString(e.words, *listOfNotNull(e.arg).toTypedArray())))
         } catch (e: IOException) {
             Log.w(TAG, "check failed: ${e.javaClass.simpleName}")
-            set(context, if (quiet) before else failedCheck(before))
+            set(context, if (quiet) before else failedCheck(before, UpdateLogic.checkCause(context, e)))
         }
     }
 
-    private fun failedCheck(before: UpdateState): UpdateState = if (manifestOf(before) != null) before else UpdateState.Problem(ProblemKind.CheckFailed)
+    private fun failedCheck(before: UpdateState, reason: String): UpdateState =
+        if (manifestOf(before) != null) before else UpdateState.Problem(ProblemKind.CheckFailed, reason = reason)
 
     private fun settle(context: Context, verdict: UpdateVerdict?, before: UpdateState) {
         when (verdict) {
@@ -259,7 +276,27 @@ object Updater {
         p.edit().putLong(KEY_N_CODE, m.versionCode).putLong(KEY_N_FIRST, if (first > 0) first else now).putLong(KEY_N_LAST, now).apply()
     }
 
-    internal fun itemOf(m: ChannelManifest) = Item(ITEM_ID, "AgentHQ ${m.version}", m.url, m.size, m.sha256, DataPurpose.AppUpdates, m.size, APK_NAME)
+    /** The patch from the installed build when the manifest names one and none has failed for this version, else the whole APK. */
+    internal fun itemOf(m: ChannelManifest): Item {
+        val patch = app?.let { c ->
+            if (prefs(c).getLong(KEY_PATCH_FAILED, 0) == m.versionCode) null else UpdateLogic.patchFor(m.patches, installedCode(c), m.size)
+        }
+        val name = "AgentHQ ${m.version}"
+        if (patch == null) return Item(ITEM_ID, name, m.url, m.size, m.sha256, DataPurpose.AppUpdates, m.size, APK_NAME)
+        val makes = Rebuilt(app!!.packageName, APK_NAME, m.size, m.sha256)
+        return Item(ITEM_ID, name, patch.url, patch.size, patch.sha256, DataPurpose.AppUpdates, m.size * 2, "$APK_NAME.patch", makes = makes)
+    }
+
+    /** What getting [m] costs, for the screens and notices that say it. */
+    fun downloadSize(m: ChannelManifest): Long = itemOf(m).size
+
+    /** A patch that did not come out right: the whole APK is fetched instead, asked for as the patch was. */
+    private fun wholeInstead(context: Context, m: ChannelManifest) {
+        prefs(context).edit().putLong(KEY_PATCH_FAILED, m.versionCode).apply()
+        val download = Downloads.engine(context, itemOf(m))
+        set(context, UpdateState.Downloading)
+        if (autoDownload) download.requestByItself() else download.request()
+    }
 
     /**
      * The owner chose Download and install. The file comes over the download engine (which may ask about mobile data); when it is
@@ -284,7 +321,8 @@ object Updater {
     private fun afterDownload(context: Context, m: ChannelManifest) {
         set(context, UpdateState.Downloaded(m))
         if (autoDownload) { autoDownload = false; scheduleAuto(context, 0); return }
-        if (!AppVisibility.visible && !forceStop) { UpdateNotices.downloaded(context, m); return }
+        // With the owner away it says so, and goes on by itself where automatic installs are on.
+        if (!AppVisibility.visible && !forceStop) { UpdateNotices.downloaded(context, m); scheduleAuto(context, 0); return }
         gateThenCommit(context, m)
     }
 
@@ -633,10 +671,14 @@ object Updater {
         val manifestFile = File(staging, UpdateLogic.CHANNEL_FILE)
         val sigFile = File(staging, UpdateLogic.CHANNEL_FILE + ".minisig")
         try {
-            manifestFile.writeBytes(getCapped(context, url))
-            sigFile.writeBytes(getCapped(context, "$url.minisig"))
-            if (!signatureHolds(context, manifestFile, sigFile)) throw UpdateException("The update information is not signed by the AgentHQ release key. Nothing was installed.")
-            val manifest = UpdateLogic.parse(manifestFile.readText()) ?: throw UpdateException("The update information is not in a form this version understands.")
+            manifestFile.writeBytes(UpdateLogic.retrying { getCapped(context, url) })
+            sigFile.writeBytes(UpdateLogic.retrying { getCapped(context, "$url.minisig") })
+            when (checkSignature(context, manifestFile, sigFile)) {
+                true -> Unit
+                false -> throw UpdateException(R.string.upd_c_signature)
+                null -> throw UpdateException(R.string.upd_c_no_check)
+            }
+            val manifest = UpdateLogic.parse(manifestFile.readText()) ?: throw UpdateException(R.string.upd_c_form)
             return acceptManifest(context, selectedChannel, manifest, manifestFile, sigFile)
         } finally {
             staging.deleteRecursively()
@@ -681,15 +723,18 @@ object Updater {
 
     private fun getCapped(context: Context, url: String): ByteArray {
         http.newCall(Request.Builder().url(url).build()).execute().use { response ->
-            if (!response.isSuccessful) throw UpdateException("The update server answered ${response.code}.")
+            if (!response.isSuccessful) throw UpdateException(R.string.upd_c_server, response.code.toString())
             val source = response.body.source()
-            if (source.request(UpdateLogic.MANIFEST_MAX_BYTES + 1)) throw UpdateException("The update information is too large.")
+            if (source.request(UpdateLogic.MANIFEST_MAX_BYTES + 1)) throw UpdateException(R.string.upd_c_large)
             return source.readByteArray().also { example.hq.spike.measure.Counters.get(context).addBytes(DataPurpose.AppUpdates, example.hq.spike.measure.Counters.metered(context), it.size.toLong()) }
         }
     }
 
     /** True only when `hq update verify-file` exits 0; any other result, including a missing binary, is a refusal. */
-    private fun signatureHolds(context: Context, manifest: File, sig: File): Boolean = try {
+    private fun signatureHolds(context: Context, manifest: File, sig: File): Boolean = checkSignature(context, manifest, sig) == true
+
+    /** True for a good signature, false for a refused one, null when the check itself did not run to its end. */
+    private fun checkSignature(context: Context, manifest: File, sig: File): Boolean? = try {
         val lib = File(context.applicationInfo.nativeLibraryDir, "libhq.so")
         val pb = ProcessBuilder(lib.path, "update", "verify-file", manifest.path, sig.path).redirectErrorStream(true)
         // Nothing from the app's environment: the check reads two files and the key compiled into the binary.
@@ -704,13 +749,13 @@ object Updater {
         child.outputStream.close()
         if (!child.waitFor(VERIFY_WAIT_SECONDS, TimeUnit.SECONDS)) {
             child.destroyForcibly()
-            false
+            null
         } else {
             child.exitValue() == 0
         }
     } catch (e: IOException) {
         Log.w(TAG, "verify-file could not run: ${e.javaClass.simpleName}")
-        false
+        null
     }
 
     /** [beforeCommit] gets the session id and runs just before Android is handed the file, so the saved state is ready when its answer arrives. */
@@ -823,5 +868,6 @@ object Updater {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private class UpdateException(message: String) : Exception(message)
+    /** A check refused for a reason the owner is shown: the catalogue sentence [words], with [arg] in its one blank. */
+    private class UpdateException(val words: Int, val arg: String? = null) : Exception()
 }

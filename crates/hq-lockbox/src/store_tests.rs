@@ -559,3 +559,121 @@ fn an_item_says_whether_it_holds_a_value_and_only_while_the_lockbox_is_open() {
         Err(LockboxError::Frozen)
     ));
 }
+
+fn line(at: i64, what: &str) -> Use {
+    Use {
+        at,
+        who: "chatgpt".into(),
+        item: "acme".into(),
+        what: what.into(),
+        ok: true,
+    }
+}
+
+#[test]
+fn a_caller_that_keeps_trying_is_written_once_and_only_so_often() {
+    let r = rig();
+    r.lockbox
+        .put(&new_key("acme"), &value(VALUE), false)
+        .unwrap();
+    let before = r.lockbox.uses(100).len();
+    for _ in 0..3 {
+        r.lockbox
+            .refused("acme", &agent(), "Send an email (you said no)")
+            .unwrap();
+    }
+    assert_eq!(r.lockbox.uses(100).len(), before + 1);
+    assert!(!r.lockbox.uses(1)[0].ok);
+    // Another thing each time still cannot push the older lines out.
+    for n in 0..200 {
+        r.lockbox
+            .refused("acme", &agent(), &format!("Delete {n}"))
+            .unwrap();
+    }
+    assert_eq!(r.lockbox.uses(1_000).len(), before + 20);
+    assert!(r.lockbox.refused("nobody", &agent(), "Look").is_err());
+}
+
+#[test]
+fn a_call_that_failed_and_a_look_made_over_and_over_are_one_line_each() {
+    // Newest first, as the record is read.
+    let uses = vec![
+        line(5_000, "Send an email to a@example.com: ended in an error"),
+        line(4_999, "Send an email to a@example.com, with your yes"),
+        line(4_000, "Search emails"),
+        line(3_990, "Search emails"),
+        line(3_980, "Search emails"),
+        line(100, "Search emails"),
+    ];
+    let shown: Vec<(i64, String)> = crate::folded(uses)
+        .into_iter()
+        .map(|u| (u.at, u.what))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                5_000,
+                "Send an email to a@example.com, with your yes: ended in an error".to_string()
+            ),
+            (4_000, "Search emails (3 times)".to_string()),
+            (100, "Search emails".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn an_error_is_not_pinned_on_another_call() {
+    let uses = vec![
+        line(5_000, "Send an email to a@example.com: ended in an error"),
+        line(4_999, "Send an email to a@example.com.au"),
+    ];
+    assert_eq!(crate::folded(uses.clone()), uses);
+}
+
+#[test]
+fn a_level_with_an_end_leaves_no_more_than_went_before_it() {
+    static NOW: AtomicI64 = AtomicI64::new(1_000);
+    let tmp = tempfile::tempdir().unwrap();
+    let b = at(tmp.path()).with_clock(|| NOW.load(Ordering::SeqCst));
+    b.put(&new_key("acme"), &value(VALUE), false).unwrap();
+    let opens = |wanted| b.open("acme", &agent(), wanted, "x").is_ok();
+    b.allow(agent(), "acme", Access::Read, None).unwrap();
+    assert!(b.allow(agent(), "acme", Access::Off, Some(5_000)).is_err());
+    b.allow(agent(), "acme", Access::Change, Some(9_000))
+        .unwrap();
+    // A second one with an end takes the place of the first, not of the lasting one below it.
+    b.allow(agent(), "acme", Access::Act, Some(4_600)).unwrap();
+    assert!(opens(Access::Act));
+    assert_eq!(b.grants().unwrap().len(), 2);
+    let said = b.uses(20);
+    assert!(
+        said.iter()
+            .any(|u| u.what == "allowed by the owner for 1 hour")
+    );
+    NOW.store(4_600, Ordering::SeqCst);
+    assert!(!opens(Access::Change) && opens(Access::Read));
+    // "Look for an hour" over a lasting Look means an hour, not for good.
+    b.allow(agent(), "acme", Access::Read, Some(8_200)).unwrap();
+    NOW.store(8_200, Ordering::SeqCst);
+    assert!(!opens(Access::Read));
+    // One without an end takes the place of everything.
+    b.allow(agent(), "acme", Access::Act, Some(9_900)).unwrap();
+    b.allow(agent(), "acme", Access::Off, None).unwrap();
+    assert!(!opens(Access::Read));
+    assert_eq!(b.grants().unwrap().len(), 1);
+}
+
+#[test]
+fn lengths_of_time_read_plainly() {
+    let said = |s| crate::store::span(s);
+    assert_eq!(
+        [
+            said(90),
+            said(3_600),
+            said(5 * 3_600 + 60),
+            said(7 * 86_400)
+        ],
+        ["2 minutes", "1 hour", "6 hours", "7 days"]
+    );
+}

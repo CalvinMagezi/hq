@@ -21,6 +21,12 @@ const USES_FILE: &str = "uses.jsonl";
 const FROZEN_FILE: &str = "shut";
 const LOCK_FILE: &str = "lock";
 const RENEW_FILE: &str = "renew.lock";
+/// How much of what one caller is refused is written down.
+const REFUSAL_WINDOW_SECS: i64 = 10 * 60;
+const REFUSALS_PER_WINDOW: usize = 20;
+const REFUSAL_LOOK_BACK: usize = 200;
+/// What a record line of a call that did not go through ends with.
+pub const FAILED: &str = ": ended in an error";
 
 static INSTALLED: OnceLock<Arc<Lockbox>> = OnceLock::new();
 
@@ -45,6 +51,8 @@ pub struct Lockbox {
 pub struct Opened {
     pub meta: Meta,
     pub secret: Secret,
+    /// Who it was opened for, so what became of the call can be written down under the same name.
+    pub who: Who,
 }
 
 /// What [`Lockbox::import`] did, in numbers.
@@ -88,7 +96,7 @@ impl Lockbox {
     }
 
     /// Held while something is read, changed and written back, across processes.
-    fn lock(&self) -> Result<std::fs::File> {
+    pub(crate) fn lock(&self) -> Result<std::fs::File> {
         self.hold(LOCK_FILE)
     }
 
@@ -141,7 +149,7 @@ impl Lockbox {
         self.dir.join(GRANTS_FILE).exists() || !self.names().is_empty()
     }
 
-    fn key(&self) -> Result<MasterKey> {
+    pub(crate) fn key(&self) -> Result<MasterKey> {
         self.key.load()?.ok_or_else(|| {
             LockboxError::NoKey(if self.holds_sealed() {
                 "it is missing, so what is in the Lockbox cannot be opened on this machine".into()
@@ -153,7 +161,7 @@ impl Lockbox {
 
     /// The key, made on first use. A key is never made while something sealed with another one is
     /// here: that would bury it.
-    fn key_or_new(&self) -> Result<MasterKey> {
+    pub(crate) fn key_or_new(&self) -> Result<MasterKey> {
         match self.key.load()? {
             Some(k) => Ok(k),
             None if self.holds_sealed() => self.key(),
@@ -457,7 +465,11 @@ impl Lockbox {
                 item: name.into(),
             });
         }
-        Ok(Opened { meta, secret })
+        Ok(Opened {
+            meta,
+            secret,
+            who: who.clone(),
+        })
     }
 
     fn read_grants(&self, key: &MasterKey) -> Result<Vec<Grant>> {
@@ -494,11 +506,16 @@ impl Lockbox {
         Ok(grants)
     }
 
-    /// The owner lets `who` use an item. A new permission takes the place of the old one.
+    /// The owner lets `who` use an item. A new permission takes the place of the old one. One that
+    /// ends at `until` lies over a lasting one that goes less far, which holds again afterwards. A
+    /// lasting one that goes as far or further is dropped, so nothing keeps the level past its end.
     pub fn allow(&self, who: Who, item: &str, access: Access, until: Option<i64>) -> Result<()> {
         let _lock = self.lock()?;
         self.meta(item)?;
         let who = who.kept();
+        if access == Access::Off && until.is_some() {
+            return Err(LockboxError::Invalid("shutting out has no end time".into()));
+        }
         let grant = Grant {
             who: who.clone(),
             item: item.into(),
@@ -506,15 +523,27 @@ impl Lockbox {
             at: self.now(),
             until,
         };
+        let now = grant.at;
         self.edit_grants(&self.key()?, |g| {
-            g.retain(|g| !(g.who == grant.who && g.item == grant.item));
-            g.push(grant);
+            let same = |o: &Grant| o.who == grant.who && o.item == grant.item;
+            match grant.until {
+                // First in the list, since the first line that still holds is the one that counts.
+                Some(_) => {
+                    g.retain(|o| !same(o) || (o.until.is_none() && o.access < grant.access));
+                    g.insert(0, grant);
+                }
+                None => {
+                    g.retain(|o| !same(o));
+                    g.push(grant);
+                }
+            }
         })?;
         let said = match access {
             Access::Off => "shut out by the owner",
             _ => "allowed by the owner",
         };
-        self.note(&who, item, said, true)
+        let how_long = until.map_or(String::new(), |u| format!(" for {}", span(u - now)));
+        self.note(&who, item, &format!("{said}{how_long}"), true)
     }
 
     /// The owner takes it back. Returns whether there was one.
@@ -533,6 +562,36 @@ impl Lockbox {
         Ok(found)
     }
 
+    /// Brings every permission `who` has down to `max` at most, or takes them away when `max` is
+    /// `None`. Lines that shut them out stay. It can only narrow what they have, never give.
+    /// Returns how many lines changed.
+    pub fn narrow_grants(&self, who: &Who, max: Option<Access>) -> Result<usize> {
+        let _lock = self.lock()?;
+        let who = who.clone().kept();
+        let above =
+            |g: &Grant| g.who == who && g.access != Access::Off && max.is_none_or(|m| g.access > m);
+        let items: Vec<String> = self
+            .grants()?
+            .into_iter()
+            .filter(|g| above(g))
+            .map(|g| g.item)
+            .collect();
+        if items.is_empty() {
+            return Ok(0);
+        }
+        self.edit_grants(&self.key()?, |grants| match max {
+            Some(max) => grants
+                .iter_mut()
+                .filter(|g| above(g))
+                .for_each(|g| g.access = max),
+            None => grants.retain(|g| !above(g)),
+        })?;
+        for item in &items {
+            self.note(&who, item, "permission narrowed by the owner", true)?;
+        }
+        Ok(items.len())
+    }
+
     /// Shuts the Lockbox: nothing in it can be used until the owner opens it. Needs no key, so it
     /// works when the key does not. Returns how many items were shut in.
     pub fn freeze(&self) -> Result<usize> {
@@ -541,6 +600,7 @@ impl Lockbox {
             &self.dir.join(FROZEN_FILE),
             self.now().to_string().as_bytes(),
         )?;
+        self.clear_sent()?;
         Ok(self.names().len())
     }
 
@@ -571,12 +631,38 @@ impl Lockbox {
         self.key().err().map(|e| e.to_string())
     }
 
+    /// Writes down that something was not done for `who`, or did not go through. A caller that keeps
+    /// trying is written down once per thing and only so often, so it cannot push the older lines out
+    /// of the record. A name nobody has is not written.
+    pub fn refused(&self, name: &str, who: &Who, what: &str) -> Result<()> {
+        self.meta(name)?;
+        let since = self.now() - REFUSAL_WINDOW_SECS;
+        let who_word = who.to_string();
+        let recent: Vec<Use> = self
+            .uses(REFUSAL_LOOK_BACK)
+            .into_iter()
+            .filter(|u| !u.ok && u.at > since && u.who == who_word)
+            .collect();
+        if recent.len() >= REFUSALS_PER_WINDOW
+            || recent.iter().any(|u| u.item == name && u.what == what)
+        {
+            return Ok(());
+        }
+        self.note(who, name, what, false)
+    }
+
+    /// Writes down that a call HQ made with an item came back with an error, or not at all.
+    pub fn failed(&self, opened: &Opened, what: &str) -> Result<()> {
+        let what = format!("{what}{FAILED}");
+        self.note(&opened.who, &opened.meta.name, &what, true)
+    }
+
     /// The newest uses, newest first.
     pub fn uses(&self, limit: usize) -> Vec<Use> {
         record::latest(&self.dir.join(USES_FILE), limit)
     }
 
-    fn note(&self, who: &Who, item: &str, what: &str, ok: bool) -> Result<()> {
+    pub(crate) fn note(&self, who: &Who, item: &str, what: &str, ok: bool) -> Result<()> {
         private_dir(&self.dir)?;
         record::add(
             &self.dir.join(USES_FILE),
@@ -592,6 +678,17 @@ impl Lockbox {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+}
+
+/// A length of time as the record says it, rounded up.
+fn span(secs: i64) -> String {
+    let minutes = (secs.max(0) + 59) / 60;
+    match minutes {
+        ..60 => format!("{minutes} minutes"),
+        60 => "1 hour".into(),
+        61..2_880 => format!("{} hours", (minutes + 59) / 60),
+        _ => format!("{} days", (minutes + 1_439) / 1_440),
     }
 }
 

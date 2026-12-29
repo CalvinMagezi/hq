@@ -15,7 +15,7 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use hq_lockbox::{Access, Kind, Lockbox, LockboxError, Who};
+use hq_lockbox::{Access, Grant, Kind, Lockbox, LockboxError, Who};
 use hq_tools::lockbox::door::levels;
 use hq_tools::secret_intake::LockboxTarget;
 use serde::Deserialize;
@@ -28,6 +28,8 @@ use crate::error::ApiError;
 use crate::secrets_api::require_owner;
 
 const USES_SHOWN: usize = 100;
+/// Lines read to make that many, since repeats become one line.
+const USES_READ: usize = 1_000;
 
 pub(crate) fn routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
@@ -67,8 +69,9 @@ async fn owner(
         return refused;
     }
     let done = tokio::task::spawn_blocking(move || {
-        let mut out = f(&*hq_lockbox::installed()?)?;
-        add_callers(&db, &mut out);
+        let lockbox = hq_lockbox::installed()?;
+        let mut out = f(&lockbox)?;
+        add_callers(&db, &lockbox, &mut out);
         hq_lockbox::Result::Ok(out)
     })
     .await;
@@ -86,18 +89,53 @@ pub(crate) fn picture(b: &Lockbox) -> Value {
         "accounts": b.accounts_for_owner().unwrap_or_default(),
         "shut": b.is_frozen(),
         "trouble": b.trouble(),
-        "permissions": b.grants().unwrap_or_default(),
-        "uses": b.uses(USES_SHOWN),
+        "permissions": in_force(b.grants().unwrap_or_default()),
+        "uses": hq_lockbox::folded(b.uses(USES_READ)).into_iter().take(USES_SHOWN).collect::<Vec<_>>(),
         "known_tools": crate::tool_connect_api::known_tools(),
     })
 }
 
+/// One line for each caller and item: the permission that counts now, and, for one that ends, the
+/// level that holds afterwards as `then`.
+fn in_force(grants: Vec<Grant>) -> Vec<Value> {
+    let mut lines: Vec<(Grant, Value)> = Vec::new();
+    for g in grants {
+        match lines
+            .iter_mut()
+            .find(|(first, _)| first.who == g.who && first.item == g.item)
+        {
+            Some((_, line)) => line["then"] = json!(g.access),
+            None => {
+                let line = json!(g);
+                lines.push((g, line));
+            }
+        }
+    }
+    lines.into_iter().map(|(_, line)| line).collect()
+}
+
 /// Everybody the owner can set a level for, for the same answer.
-pub(crate) fn add_callers(db: &hq_db::Database, picture: &mut Value) {
+pub(crate) fn add_callers(db: &hq_db::Database, lockbox: &Lockbox, picture: &mut Value) {
     match levels::callers(db) {
-        Ok(callers) => picture["callers"] = json!(callers),
+        Ok(mut callers) => {
+            let grants = lockbox.grants().unwrap_or_default();
+            let items = tools_and_keys(lockbox);
+            for caller in &mut callers {
+                caller.shut_out = caller.is_shut_out(&grants, &items, lockbox.now());
+            }
+            picture["callers"] = json!(callers);
+        }
         Err(e) => tracing::warn!(error = %e, "lockbox: who is connected could not be read"),
     }
+}
+
+/// The name of everything a level can be set for.
+fn tools_and_keys(b: &Lockbox) -> Vec<String> {
+    b.list()
+        .into_iter()
+        .filter(|m| m.kind != Kind::WebsiteLogin)
+        .map(|m| m.name)
+        .collect()
 }
 
 /// How far one caller goes, as the owner picked it on a sheet.
@@ -132,8 +170,13 @@ pub(crate) fn checked(db: &hq_db::Database, chosen: &[Chosen]) -> hq_lockbox::Re
     Ok(())
 }
 
-/// Writes the picks for one item.
-pub(crate) fn give(b: &Lockbox, item: &str, chosen: &[Chosen]) -> hq_lockbox::Result<()> {
+/// Writes the picks for one item, to last until changed or until the time given.
+pub(crate) fn give(
+    b: &Lockbox,
+    item: &str,
+    chosen: &[Chosen],
+    until: Option<i64>,
+) -> hq_lockbox::Result<()> {
     if chosen.is_empty() {
         return Ok(());
     }
@@ -145,13 +188,22 @@ pub(crate) fn give(b: &Lockbox, item: &str, chosen: &[Chosen]) -> hq_lockbox::Re
     for c in chosen {
         if c.who == Who::Helpers {
             // What a card once gave one kind of helper would go before what the owner says of all.
-            for g in b.grants()? {
-                if g.item == item && levels::is_one_kind_of_helper(&g.who) {
-                    b.disallow(&g.who, item)?;
+            // One with an end lies over it instead, and it holds again afterwards.
+            let mut kinds: Vec<Who> = b
+                .grants()?
+                .into_iter()
+                .filter(|g| g.item == item && levels::is_one_kind_of_helper(&g.who))
+                .map(|g| g.who)
+                .collect();
+            kinds.dedup();
+            for kind in kinds {
+                match until {
+                    Some(_) => b.allow(kind, item, c.access, until)?,
+                    None => drop(b.disallow(&kind, item)?),
                 }
             }
         }
-        b.allow(c.who.clone(), item, c.access, None)?;
+        b.allow(c.who.clone(), item, c.access, until)?;
     }
     Ok(())
 }
@@ -163,7 +215,13 @@ struct LevelBody {
     /// None for every tool and key there is.
     #[serde(default)]
     item: Option<String>,
+    /// How long it lasts, in seconds. None: until the owner changes it.
+    #[serde(default)]
+    for_secs: Option<u32>,
 }
+
+/// The shortest and longest a level with an end can last.
+const FOR_SECS: std::ops::RangeInclusive<u32> = 60..=31 * 86_400;
 
 async fn set_level(
     State(state): State<Arc<WsState>>,
@@ -178,17 +236,23 @@ async fn set_level(
             access: body.access,
         }];
         checked(&db, &chosen)?;
-        let items: Vec<String> = match body.item {
+        // Checked before anything is written, so "every item" cannot be left half done.
+        if let Some(secs) = body.for_secs
+            && (!FOR_SECS.contains(&secs) || body.access.is_off())
+        {
+            return Err(LockboxError::Invalid(
+                "a level can end after a minute to 31 days, and Off has no end".into(),
+            ));
+        }
+        let until = body.for_secs.map(|secs| b.now() + i64::from(secs));
+        let every = body.item.is_none();
+        let items = match body.item {
             Some(item) => vec![item],
-            None => b
-                .list()
-                .into_iter()
-                .filter(|m| m.kind != Kind::WebsiteLogin)
-                .map(|m| m.name)
-                .collect(),
+            None => tools_and_keys(b),
         };
         for item in &items {
-            give(b, item, &chosen)?;
+            give(b, item, &chosen, until)?;
+            crate::lockbox_cards::settle(&db, &chosen[0].who, item, body.access, every);
         }
         Ok(picture(b))
     })
@@ -258,7 +322,7 @@ async fn put(
             more: Vec::new(),
         }
         .store(b, &values)?;
-        give(b, body.name.trim(), &body.agents)?;
+        give(b, body.name.trim(), &body.agents, None)?;
         Ok(picture(b))
     })
     .await
@@ -292,6 +356,15 @@ async fn remove(
     owner(&state, &headers, who, move |b| {
         let was = b.meta(&name).ok();
         b.remove(&name)?;
+        if was
+            .as_ref()
+            .is_some_and(hq_tools::github_user::account::is_github)
+        {
+            // The record of its App goes with it.
+            if let Err(e) = hq_tools::github::app::Store::standard().delete() {
+                tracing::warn!(error = %e, "github: the App's files were not removed");
+            }
+        }
         if was.is_some_and(|m| m.kind == hq_lockbox::Kind::SignIn) {
             crate::tool_connect_api::forget(&name);
         }

@@ -1,0 +1,1 @@
+**Reading a connected mailbox no longer asks you.** Listing mail with a sort order, searching for an address such as `notify@example.com` and looking up sender details were taken for acts and put a card in front of you each time. Sending, sharing and deleting still ask.

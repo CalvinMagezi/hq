@@ -18,6 +18,7 @@ import example.hq.spike.ui.chat.blocks.NoteRefs
 import example.hq.spike.ui.chat.blocks.PictureSource
 import example.hq.spike.ui.chat.blocks.Pictures
 import example.hq.spike.ui.chat.blocks.StepCards
+import example.hq.spike.ui.page.SealedPage
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -97,6 +98,10 @@ class NoteFileController(
             try {
                 val dest = File(app.cacheDir, "chat-files/${file.name.replace('/', '_')}")
                 client.download(file.path, dest)
+                if (SealedPage.isPage(file.name)) {
+                    SealedPage.open(app, dest)
+                    return@launch
+                }
                 val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", dest)
                 val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, file.mime.ifBlank { "*/*" })
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -5,7 +5,7 @@
 //! command). The options are a handful of what the picker lists, the active one always first;
 //! the full list stays on the Settings page the card links to.
 
-use hq_core::config::HqConfig;
+use hq_core::config::{BackendEntry, BackendKind, HqConfig};
 use hq_core::settings_cards::{Applied, Card, CardView, Change, Choice, Control, Row, Undo};
 use hq_tools::model_control::{
     PickerList, load_catalog, picker_list, set_background, switch_primary,
@@ -61,7 +61,7 @@ pub(super) fn build(config: &HqConfig, list: &PickerList) -> CardView {
         .iter()
         .filter(|b| b.name == primary)
     {
-        push(b.name.clone(), label_of(b.model.as_deref(), &b.name, list));
+        push(b.name.clone(), entry_label(b, list));
     }
     // Then the models paired computers lend, and what is already set up: choosing any of them
     // needs nothing declared.
@@ -71,7 +71,7 @@ pub(super) fn build(config: &HqConfig, list: &PickerList) -> CardView {
         }
     }
     for b in config.backends.backends.iter().filter(|b| b.enabled) {
-        push(b.name.clone(), label_of(b.model.as_deref(), &b.name, list));
+        push(b.name.clone(), entry_label(b, list));
     }
     // Then the rest of what Copilot lists, which a pick declares by itself.
     for m in &list.copilot {
@@ -145,6 +145,15 @@ pub(super) fn build(config: &HqConfig, list: &PickerList) -> CardView {
         rows,
         note: list.note.clone(),
         more: Card::Model.more_link().into(),
+    }
+}
+
+/// A configured backend's label. The ChatGPT plan says so: Copilot can serve the same model.
+fn entry_label(b: &BackendEntry, list: &PickerList) -> String {
+    let label = label_of(b.model.as_deref(), &b.name, list);
+    match b.kind {
+        BackendKind::ChatgptPlan => format!("{label} · ChatGPT"),
+        _ => label,
     }
 }
 

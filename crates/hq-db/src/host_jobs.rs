@@ -19,10 +19,12 @@ pub struct HostJob {
     pub end_reason: Option<String>,
     /// The chat that asked for the run.
     pub owner_thread: Option<String>,
+    /// When Stop everything asked for it to end; the pass keeps trying until it has.
+    pub stop_asked_at: Option<i64>,
 }
 
 const COLUMNS: &str = "pane, host, cwd, command, started_at, ended_at, exit_code, end_reason, \
-     owner_thread";
+     owner_thread, stop_asked_at";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<HostJob> {
     Ok(HostJob {
@@ -35,6 +37,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<HostJob> {
         exit_code: r.get(6)?,
         end_reason: r.get(7)?,
         owner_thread: r.get(8)?,
+        stop_asked_at: r.get(9)?,
     })
 }
 
@@ -52,6 +55,35 @@ pub fn start(
             "INSERT INTO host_jobs (pane, host, cwd, command, started_at, owner_thread) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![pane, host, cwd, command, now, owner_thread],
+        )?;
+        Ok(())
+    })
+}
+
+/// Every job whose pane name starts with `prefix`, newest first: the jobs of one full pass.
+pub fn with_pane_prefix(db: &Database, prefix: &str) -> Result<Vec<HostJob>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {COLUMNS} FROM host_jobs WHERE substr(pane, 1, ?2) = ?1
+             ORDER BY started_at DESC, pane"
+        ))?;
+        let rows = stmt
+            .query_map(
+                params![prefix, i64::try_from(prefix.len()).unwrap_or(0)],
+                row,
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    })
+}
+
+/// Marks a running job as one Stop everything could not reach yet.
+pub fn owe_stop(db: &Database, host: &str, pane: &str, now: i64) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE host_jobs SET stop_asked_at = ?3 \
+             WHERE host = ?1 AND pane = ?2 AND ended_at IS NULL AND stop_asked_at IS NULL",
+            params![host, pane, now],
         )?;
         Ok(())
     })

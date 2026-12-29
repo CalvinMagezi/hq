@@ -123,7 +123,7 @@ last wrote (path, time, review state, task), from note provenance, so "what did 
 
 Not in it: approval decisions and topic events. They have no outside actor to record (topic changes
 are owner-only and approval cards are raised by the owner's own chat and helpers), so a stamp would
-only say `owner`; see `docs/techdebt/ledger-approvals-and-topic-events-unstamped.md`. A call the
+only say `owner`. A call the
 gateway never sees (a native chat turn) is not in it.
 A tool that does not declare itself read-only is recorded as a write.
 

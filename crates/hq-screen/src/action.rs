@@ -53,6 +53,8 @@ pub enum Key {
     HomeScreen,
     Recents,
     Wake,
+    /// Turns the screen off; the phone locks as its own setting says.
+    Lock,
     /// F1 to F12.
     Function(u8),
     Char(char),
@@ -60,7 +62,10 @@ pub enum Key {
 
 impl Key {
     pub(crate) fn is_phone_only(self) -> bool {
-        matches!(self, Key::Back | Key::HomeScreen | Key::Recents | Key::Wake)
+        matches!(
+            self,
+            Key::Back | Key::HomeScreen | Key::Recents | Key::Wake | Key::Lock
+        )
     }
 
     fn parse(name: &str) -> Option<Key> {
@@ -88,6 +93,7 @@ impl Key {
             "homescreen" => Key::HomeScreen,
             "recents" => Key::Recents,
             "wake" => Key::Wake,
+            "lock" => Key::Lock,
             f => {
                 let n: u8 = f.strip_prefix('f')?.parse().ok()?;
                 (1..=12).contains(&n).then_some(Key::Function(n))?

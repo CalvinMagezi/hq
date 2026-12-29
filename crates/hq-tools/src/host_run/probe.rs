@@ -264,7 +264,8 @@ pub fn classify(args: &Value) -> Option<Kind> {
     let kind = by_its_words(&argv);
     let cwd = cwd_of(args);
     match kind {
-        Some(Kind::Reads) if !look_folder(cwd) && !names_every_path(&argv) => None,
+        // `gh` reads GitHub, not the folder, so where it runs makes no difference.
+        Some(Kind::Reads) if prog != "gh" && !look_folder(cwd) && !names_every_path(&argv) => None,
         // A search that walks everything under the folder is not a look at one project when the
         // folder is the home folder itself: mail, messages and app data sit below it.
         Some(Kind::Reads) if walks_down(&argv) && walks_home(&argv, cwd) => None,
@@ -1130,7 +1131,9 @@ fn jq_picks(v: &str) -> bool {
         && v.len() <= 1000
         && !v.starts_with('-')
         && !v.chars().any(char::is_control)
-        && !v.to_ascii_lowercase().contains("env")
+        && !v
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .any(|word| word.eq_ignore_ascii_case("env"))
 }
 
 /// `repos/acme/app/pulls?state=open`: a path with an optional query, never an address.

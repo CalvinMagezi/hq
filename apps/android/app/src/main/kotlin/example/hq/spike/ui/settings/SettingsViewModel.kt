@@ -749,13 +749,19 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(modelSheet = sheet.copy(picking = id, error = null)) }
         viewModelScope.launch {
             try {
-                if (sheet.background) client.postJson("/api/model/background", JSONObject().put("model", id)) else client.postJson("/api/model", JSONObject().put("model", id))
+                if (sheet.background) {
+                    client.postJson("/api/model/background", JSONObject().put("model", id))
+                } else if (id.startsWith(PlanPick.PREFIX)) {
+                    // A plan model: set it on the plan and have HQ answer with the plan.
+                    client.postJson("/api/chatgpt/settings", JSONObject().put("model", id.removePrefix(PlanPick.PREFIX)).put("answer", true))
+                } else {
+                    client.postJson("/api/model", JSONObject().put("model", id))
+                }
                 val done = if (!sheet.background) words().s(R.string.settings_model_switched, name) else if (id.isEmpty()) words().s(R.string.settings_background_cleared) else words().s(R.string.settings_background_set, name)
                 _state.update { it.copy(modelSheet = null, line = done) }
                 refreshNow()
             } catch (e: HqUnavailable) {
-                val failed = if (sheet.background) words().s(R.string.settings_background_failed) else words().s(R.string.settings_model_failed, name)
-                _state.update { it.copy(modelSheet = it.modelSheet?.copy(picking = null, error = if (e.status == 404) words().s(R.string.settings_model_old) else failed)) }
+                _state.update { it.copy(modelSheet = it.modelSheet?.copy(picking = null, error = ModelWords.failure(words(), sheet.background, name, e.status, e.serverMessage))) }
             }
         }
     }
@@ -973,7 +979,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun notifFacts(): NotifFacts {
         val nm = ctx().getSystemService(NotificationManager::class.java)
-        val channels = listOf(AlertPoster.NEEDS, AlertPoster.UPDATES, AlertPoster.APP_UPDATES, AlertPoster.DOWNLOADS, AlertPoster.HUB).mapNotNull { nm.getNotificationChannel(it) }
+        val channels = listOf(AlertPoster.NEEDS, AlertPoster.REPLIES, AlertPoster.UPDATES, AlertPoster.APP_UPDATES, AlertPoster.DOWNLOADS, AlertPoster.HUB).mapNotNull { nm.getNotificationChannel(it) }
             .map { ChannelFacts(it.id, it.name.toString(), it.importance, it.sound != null) }
         // Kept for as long as this screen lives, because the page lets the stored note go once it has been shown.
         val note = upgraderShown || AlertPoster.upgraderNote(ctx())

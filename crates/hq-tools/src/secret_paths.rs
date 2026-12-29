@@ -189,6 +189,12 @@ pub fn always_denied_roots_with(
     }
     roots.push(hq_core::config::HqConfig::config_read_path());
     roots.push(hq_core::config::HqConfig::config_file_path());
+    // The ChatGPT and Copilot sign-ins are beside the config, wherever that is.
+    roots.extend(
+        hq_core::config::SIGN_IN_FILES
+            .iter()
+            .map(|f| hq_core::config::HqConfig::config_file_path().with_file_name(f)),
+    );
     // A standby's copy of the hub. It is beside the config, so on a phone the `.hq/standby-copy`
     // entry above does not reach it.
     roots.push(hq_core::config::HqConfig::standby_copy_dir());
@@ -282,7 +288,7 @@ fn is_hq_config_sibling(path: &Path) -> bool {
         return false;
     };
     let config_name = config_name.to_string_lossy();
-    name.starts_with(config_name.as_ref()) || name.ends_with(".env")
+    name.starts_with(config_name.as_ref()) || hq_core::config::holds_secrets_beside_config(name)
 }
 
 fn is_proc_environ(path: &Path) -> bool {

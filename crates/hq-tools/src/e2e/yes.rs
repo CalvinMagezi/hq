@@ -47,6 +47,8 @@ fn key(args: &Value) -> String {
         services_on(args),
         network_run(args),
         records(args),
+        keeps(args),
+        uploads::names(args),
         word(args, "play"),
         logins
     ])

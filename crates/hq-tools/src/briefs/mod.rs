@@ -338,6 +338,19 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
         Ok(())
     });
     ok_or_log("allowance", || allowance(db, config, now, &mut s));
+    ok_or_log("full passes", || {
+        for p in hq_db::full_passes::live(db, now.timestamp())? {
+            let until = DateTime::from_timestamp(p.ends_at, 0)
+                .map(|at| clock_in(db, at))
+                .unwrap_or_default();
+            let hosts = p.hosts.join(", ");
+            s.passes.push((
+                p.id,
+                format!("{} has full control of {hosts} until {until}", p.name),
+            ));
+        }
+        Ok(())
+    });
     ok_or_log("stale", || {
         let (count, oldest_days) =
             db.with_conn(|c| hq_db::tasks::parkable(c, STALE_PARK_DAYS * 24, LEASE_TTL_SECS))?;

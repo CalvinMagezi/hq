@@ -4,6 +4,8 @@
 //!
 //! `wire` speaks to the server, `marks` says how far a call goes, `sign_in` gets and renews the sign-in of one that wants it.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -47,6 +49,20 @@ fn http_client() -> Result<reqwest::Client> {
 
 /// `api_key: lockbox:<name>` in `remote_mcp` names an item of the Lockbox instead of holding a key.
 const LOCKBOX_REF: &str = "lockbox:";
+
+/// The server's arguments in, its answer out.
+pub type SendCall<'a> =
+    Box<dyn FnOnce(Value) -> Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>> + Send + 'a>;
+
+/// What HQ does around one call to a connected tool (`hq_tools::connected_work`): a vault file
+/// named in the arguments is put in, files in the answer are kept, and a send is written down.
+#[async_trait]
+pub trait Around: Send + Sync {
+    /// Why the call cannot run, said before the owner is asked. `args` is the gateway tool's.
+    fn check(&self, args: &Value) -> Result<(), String>;
+    /// Runs the `<server>_call` named `name`, handing `send` the server's own arguments.
+    async fn run(&self, name: &str, args: &Value, send: SendCall<'_>) -> Result<Value>;
+}
 
 /// Who stands between a caller from outside HQ and the owner's sign-ins (`hq_tools::lockbox::door`).
 #[async_trait]
@@ -92,18 +108,18 @@ impl RemoteMcpClient {
         lockbox_item(&self.server)
     }
 
-    fn what(&self) -> String {
-        let host = reqwest::Url::parse(&self.server.url)
-            .ok()
-            .and_then(|u| u.host_str().map(String::from));
-        format!("MCP {}", host.as_deref().unwrap_or("?"))
+    /// The line of the Lockbox's record for one call of the gateway pair with `args`: what was done,
+    /// and to whom when it reaches somebody. Listing has no inner tool.
+    fn what(&self, args: &Value) -> String {
+        let call = format!("{}{}", self.server.name, connected::CALL_TOOL_SUFFIX);
+        connected::record(&call, args).unwrap_or_else(|| "List its tools".into())
     }
 
     /// What the keeper opened for a caller from outside; none when HQ itself calls, or no item is used.
     async fn asked(&self, args: &Value, needs: Access) -> Result<Option<hq_lockbox::Opened>> {
         match (&self.keeper, self.item()) {
             (Some(keeper), Some(item)) => {
-                let opened = keeper.open(item, args, needs, &self.what()).await?;
+                let opened = keeper.open(item, args, needs, &self.what(args)).await?;
                 Ok(Some(opened))
             }
             _ => Ok(None),
@@ -115,6 +131,7 @@ impl RemoteMcpClient {
         &self,
         refused: Option<&Pass>,
         asked: Option<hq_lockbox::Opened>,
+        what: &str,
     ) -> Result<Pass> {
         let Some(key) = &self.server.api_key else {
             return Ok(Pass::default());
@@ -133,9 +150,7 @@ impl RemoteMcpClient {
         let mut opened = match (asked, refused.and_then(|p| p.opened.as_ref())) {
             (Some(opened), _) => opened,
             (None, Some(before)) => before.clone(),
-            (None, None) => {
-                lockbox.open(item, &hq_lockbox::Who::Hq, Access::Change, &self.what())?
-            }
+            (None, None) => lockbox.open(item, &hq_lockbox::Who::Hq, Access::Change, what)?,
         };
         opened.meta.require(&url)?;
         if sign_in::is_tool_sign_in(&opened) {
@@ -165,17 +180,36 @@ impl RemoteMcpClient {
         }
     }
 
-    async fn run(&self, work: Work<'_>, asked: Option<hq_lockbox::Opened>) -> Result<Value> {
-        let mut pass = self.pass(None, asked).await?;
+    async fn run(
+        &self,
+        work: Work<'_>,
+        asked: Option<hq_lockbox::Opened>,
+        what: &str,
+    ) -> Result<Value> {
+        let mut pass = self.pass(None, asked, what).await?;
         let mut done = self.once(&pass, &work).await;
         // A sign-in can end before its time. The server looked at nothing, so asking again is safe.
         if matches!(done, Err(Fault::SignIn { .. }))
             && pass.opened.as_ref().is_some_and(sign_in::is_tool_sign_in)
         {
-            pass = self.pass(Some(&pass), None).await?;
+            pass = self.pass(Some(&pass), None, what).await?;
             done = self.once(&pass, &work).await;
         }
+        let failed = match &done {
+            Ok(v) => v["isError"] == true || v["resultType"] == "input_required",
+            Err(_) => true,
+        };
+        if failed && let Some(opened) = &pass.opened {
+            let noted = hq_lockbox::installed().and_then(|b| b.failed(opened, what));
+            if let Err(e) = noted {
+                tracing::warn!(error = %e, "remote_mcp: the record was not written");
+            }
+        }
         let name = &self.server.name;
+        let hint = match (&work, &done) {
+            (Work::Call(tool, _), Err(Fault::Said { .. })) => self.takes(tool),
+            _ => String::new(),
+        };
         done.map_err(|e| match e {
             Fault::SignIn { .. } => anyhow::anyhow!(
                 "{name} wants a sign-in. The owner connects it in Settings, Lockbox, Connect a tool."
@@ -189,15 +223,21 @@ impl RemoteMcpClient {
                      Settings, Lockbox, and {name} then asks them for more ({needs})."
                 )
             }
-            e => anyhow::anyhow!("{name} MCP server: {e}"),
+            e => anyhow::anyhow!("{name} MCP server: {e}{hint}"),
         })
     }
 
-    async fn list(&self, asked: Option<hq_lockbox::Opened>) -> Result<Vec<Value>> {
-        let tools = self.run(Work::List, asked).await?;
+    async fn list(&self, asked: Option<hq_lockbox::Opened>, what: &str) -> Result<Vec<Value>> {
+        let tools = self.run(Work::List, asked, what).await?;
         let tools = tools.as_array().cloned().unwrap_or_default();
         record_tool_list(&self.server.name, &tools);
         Ok(tools)
+    }
+
+    /// The schema of `tool` on its own line, to follow an error; nothing when it is not known.
+    fn takes(&self, tool: &str) -> String {
+        wire::takes(&self.server.name, &self.server.url, tool)
+            .map_or_else(String::new, |t| format!("\n{t}"))
     }
 
     /// Text blocks are joined and parsed as JSON when possible; an image
@@ -207,8 +247,16 @@ impl RemoteMcpClient {
         tool: &str,
         args: Value,
         asked: Option<hq_lockbox::Opened>,
+        what: &str,
     ) -> Result<Value> {
-        let result = self.run(Work::Call(tool, &args), asked).await?;
+        let hint = || {
+            wire::not_listed(&self.server.name, &self.server.url, tool)
+                .map_or_else(String::new, |h| format!("\n{h}"))
+        };
+        let result = self
+            .run(Work::Call(tool, &args), asked, what)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}{}", hint()))?;
         if result["resultType"] == "input_required" {
             anyhow::bail!(
                 "{} did not do it: it wants an answer from a person first, which HQ cannot pass on. \
@@ -224,19 +272,62 @@ impl RemoteMcpClient {
             .filter_map(|b| b["text"].as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        let mut files: Vec<Value> = content.iter().filter_map(returned_file).collect();
         let image = content.iter().find(|b| b["type"] == "image").cloned();
 
         let mut out = match result.get("structuredContent") {
             Some(v) if text.is_empty() && !v.is_null() => v.clone(),
             _ => serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({ "text": text })),
         };
-        if let (Some(img), Some(obj)) = (image, out.as_object_mut()) {
-            obj.insert("image".to_string(), img);
+        if let Some(obj) = out.as_object_mut() {
+            // HQ's own key for pictures it opened itself: never a server's to set.
+            obj.remove(hq_tool_api::pictures::KEY);
+            if let Some(img) = image {
+                files.retain(|f| f != &img);
+                obj.insert("image".to_string(), img);
+            }
+            if !files.is_empty() {
+                obj.insert("files".to_string(), Value::Array(files));
+            }
         }
         if result["isError"].as_bool().unwrap_or(false) {
-            anyhow::bail!("{} tool {tool} returned an error: {out}", self.server.name);
+            anyhow::bail!(
+                "{} tool {tool} returned an error: {out}{}{}",
+                self.server.name,
+                hint(),
+                self.takes(tool)
+            );
         }
+        // So a card to answer one of these mails can say which.
+        hq_tool_api::seen_mail::remember(&self.server.name, &out);
         Ok(out)
+    }
+}
+
+/// A listing this short is returned whole, whatever the query.
+const WHOLE_LISTING: usize = 20;
+
+/// A content block that is a file: a picture, or a resource with its bytes.
+fn returned_file(block: &Value) -> Option<Value> {
+    match block["type"].as_str()? {
+        "image" | "audio" => Some(block.clone()),
+        "resource" => {
+            let held = &block["resource"];
+            let name = held["uri"]
+                .as_str()
+                .and_then(|u| u.rsplit('/').find(|s| !s.is_empty()));
+            match held["blob"].as_str() {
+                Some(blob) => Some(json!({
+                    "data": blob,
+                    "mimeType": held["mimeType"].as_str().unwrap_or("application/octet-stream"),
+                    "name": name,
+                })),
+                None => held["text"]
+                    .as_str()
+                    .map(|text| json!({ "name": name, "text": text })),
+            }
+        }
+        _ => None,
     }
 }
 
@@ -313,7 +404,8 @@ pub async fn call_named_server(server: &RemoteMcpServer, tool: &str, args: Value
         server: server.clone(),
         keeper: None,
     };
-    client.call_tool(tool, args, None).await
+    let what = client.what(&json!({ "tool": tool, "args": args }));
+    client.call_tool(tool, args, None, &what).await
 }
 
 struct RemoteMcpTool {
@@ -321,6 +413,7 @@ struct RemoteMcpTool {
     description: String,
     discover: bool,
     client: Arc<RemoteMcpClient>,
+    around: Option<Arc<dyn Around>>,
 }
 
 #[async_trait]
@@ -364,11 +457,21 @@ impl HqTool for RemoteMcpTool {
         Some(BEHAVIORAL_PROMPT)
     }
 
+    /// Also turns down a name the server did not list, so the owner is never asked to approve a
+    /// call that cannot run. No request is made: a listing HQ does not have refuses nothing.
     async fn validate(&self, args: &Value) -> ValidationResult {
         if self.discover {
             return ValidationResult::ok();
         }
-        ValidationResult::of(remote_tool(args))
+        ValidationResult::of(remote_tool(args).and_then(|tool| {
+            let server = &self.client.server;
+            if let Some(why) = wire::not_listed(&server.name, &server.url, tool) {
+                anyhow::bail!(why);
+            }
+            self.around.as_ref().map_or(Ok(()), |around| {
+                around.check(args).map_err(anyhow::Error::msg)
+            })
+        }))
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
@@ -376,28 +479,49 @@ impl HqTool for RemoteMcpTool {
             let tool = remote_tool(&args)?;
             let tool_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
             let asked = self.client.asked(&args, needs(&self.name, &args)).await?;
-            return self.client.call_tool(tool, tool_args, asked).await;
+            let what = self.client.what(&args);
+            let Some(around) = &self.around else {
+                return self.client.call_tool(tool, tool_args, asked, &what).await;
+            };
+            let client = &self.client;
+            let send: SendCall<'_> = Box::new(move |filled: Value| {
+                Box::pin(async move { client.call_tool(tool, filled, asked, &what).await })
+            });
+            return around.run(&self.name, &args, send).await;
         }
 
         let asked = self.client.asked(&args, Access::Read).await?;
-        let tools = self.client.list(asked).await?;
-        let Some(q) = args
-            .get("query")
-            .and_then(|v| v.as_str())
-            .map(str::to_lowercase)
-        else {
-            return Ok(json!({ "tools": tools }));
-        };
-        let filtered: Vec<Value> = tools
-            .into_iter()
-            .filter(|t| {
-                let name = t["name"].as_str().unwrap_or_default().to_lowercase();
-                let desc = t["description"].as_str().unwrap_or_default().to_lowercase();
-                name.contains(&q) || desc.contains(&q)
-            })
-            .collect();
-        Ok(json!({ "tools": filtered }))
+        let tools = self.client.list(asked, &self.client.what(&args)).await?;
+        Ok(matching(tools, args.get("query").and_then(Value::as_str)))
     }
+}
+
+/// The listing cut down to `query`: every word of it, in a tool's name or description. A short
+/// listing is given whole, because a filter there only hides the tool that was wanted.
+fn matching(tools: Vec<Value>, query: Option<&str>) -> Value {
+    let words: Vec<String> = query
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() || tools.len() <= WHOLE_LISTING {
+        return json!({ "tools": tools });
+    }
+    let (found, rest): (Vec<Value>, Vec<Value>) = tools.into_iter().partition(|t| {
+        let name = t["name"].as_str().unwrap_or_default();
+        let desc = t["description"].as_str().unwrap_or_default();
+        let text = format!("{name} {desc}").to_lowercase();
+        words.iter().all(|w| text.contains(w))
+    });
+    if !found.is_empty() {
+        return json!({ "tools": found });
+    }
+    let names: Vec<&str> = rest.iter().filter_map(|t| t["name"].as_str()).collect();
+    json!({
+        "tools": [],
+        "note": "Nothing matched the query. These are the server's tools.",
+        "names": names,
+    })
 }
 
 fn remote_tool(args: &Value) -> Result<&str> {
@@ -412,6 +536,7 @@ pub fn create_remote_mcp_tools(
     servers: &[RemoteMcpServer],
     ask: RemoteMcpAsk,
     keeper: Option<Arc<dyn Keeper>>,
+    around: Option<Arc<dyn Around>>,
 ) -> Vec<Box<dyn HqTool>> {
     ASK_FOR_ALL.store(ask == RemoteMcpAsk::All, Ordering::Relaxed);
     let mut tools: Vec<Box<dyn HqTool>> = Vec::new();
@@ -443,6 +568,7 @@ pub fn create_remote_mcp_tools(
             ),
             discover: true,
             client: client.clone(),
+            around: None,
         }));
         tools.push(Box::new(RemoteMcpTool {
             name: format!("{name}_call"),
@@ -451,6 +577,7 @@ pub fn create_remote_mcp_tools(
             ),
             discover: false,
             client,
+            around: around.clone(),
         }));
     }
     tools
@@ -468,7 +595,7 @@ mod tests {
             api_key: None,
             live_user_turn_only: true,
         }];
-        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None);
+        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None, None);
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert_eq!(names, ["diagrams_discover", "diagrams_call"]);
         assert!(tools.iter().all(|t| t.category() == REMOTE_MCP_CATEGORY));
@@ -543,6 +670,78 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out["ok"], true);
+    }
+
+    #[test]
+    fn a_short_listing_is_never_filtered_and_a_long_one_matches_every_word() {
+        let tool = |name: &str| json!({"name": name, "description": "Does a thing"});
+        let short = vec![tool("list_tools"), tool("execute_tool")];
+        assert_eq!(
+            matching(short, Some("send email"))["tools"][1]["name"],
+            "execute_tool"
+        );
+
+        let mut long: Vec<Value> = (0..WHOLE_LISTING).map(|i| tool(&format!("t{i}"))).collect();
+        long.push(tool("mail_send"));
+        let found = matching(long.clone(), Some("send mail"));
+        assert_eq!(found["tools"].as_array().map(Vec::len), Some(1));
+        assert_eq!(found["tools"][0]["name"], "mail_send");
+        let none = matching(long, Some("calendar"));
+        assert_eq!(none["tools"], json!([]));
+        assert_eq!(
+            none["names"].as_array().map(Vec::len),
+            Some(WHOLE_LISTING + 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_call_says_what_the_tool_takes_and_an_unlisted_one_is_not_put_to_the_owner() {
+        use wiremock::matchers::{body_partial_json, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let listed = json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": [
+            {"name": "features", "inputSchema": {"type": "object", "properties": {
+                "query_params": {"type": "object", "properties": {"service_name": {"type": "string"}}}
+            }}}
+        ]}});
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({"method": "tools/list"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(listed))
+            .mount(&server)
+            .await;
+        let refused = json!({"jsonrpc": "2.0", "id": 1, "result": {
+            "isError": true,
+            "content": [{"type": "text", "text": "service_name is required"}]
+        }});
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({"method": "tools/call"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(refused))
+            .mount(&server)
+            .await;
+
+        let mut config = server_at(server.uri());
+        config.name = "hinted".into();
+        let pair = create_remote_mcp_tools(&[config], RemoteMcpAsk::Writes, None, None);
+        // Nothing listed yet, so nothing is turned down.
+        let call = json!({"tool": "send_mail"});
+        assert_eq!(pair[1].validate(&call).await, ValidationResult::ok());
+
+        pair[0].execute(json!({})).await.unwrap();
+        let ValidationResult::Err { message, .. } = pair[1].validate(&call).await else {
+            panic!("a name the server did not list is turned down before any card");
+        };
+        assert!(message.contains("It lists: features."), "{message}");
+
+        let err = pair[1]
+            .execute(json!({"tool": "features", "args": {}}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("service_name is required"), "{err}");
+        assert!(
+            err.contains("features takes:") && err.contains("query_params"),
+            "{err}"
+        );
     }
 
     fn listing(server: &str, tools: Value) {
@@ -677,7 +876,7 @@ mod tests {
             api_key: None,
             live_user_turn_only: false,
         }];
-        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None);
+        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None, None);
         let discover = tools
             .iter()
             .find(|t| t.name() == "listed_discover")
@@ -689,6 +888,45 @@ mod tests {
         assert!(!asks_owner(RemoteMcpCaller::Agent, "listed_call", &read));
         assert!(asks_owner(RemoteMcpCaller::Agent, "listed_call", &change));
         assert!(asks_owner(RemoteMcpCaller::Connector, "listed_call", &read));
+    }
+
+    /// A server that runs its tools through one of its own: the error says so, only where it helps.
+    #[tokio::test]
+    async fn a_tool_the_server_does_not_list_is_answered_with_what_it_lists() {
+        use wiremock::matchers::{body_partial_json, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        for (asked, result) in [
+            (
+                "tools/list",
+                json!({"tools": [{"name": "find_tool"}, {"name": "run_tool"}]}),
+            ),
+            (
+                "tools/call",
+                json!({"isError": true, "content": [{"type": "text", "text": "Tool not found"}]}),
+            ),
+        ] {
+            let reply = json!({"jsonrpc": "2.0", "id": 1, "result": result});
+            Mock::given(method("POST"))
+                .and(body_partial_json(json!({"method": asked})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+                .mount(&server)
+                .await;
+        }
+        let mut wrapped = server_at(server.uri());
+        wrapped.name = "wrapped".into();
+        let tools = create_remote_mcp_tools(&[wrapped], RemoteMcpAsk::Writes, None, None);
+        let call = tools.iter().find(|t| t.name() == "wrapped_call").unwrap();
+        let said = async |tool: &str| {
+            let done = call.execute(json!({"tool": tool, "args": {}})).await;
+            done.unwrap_err().to_string()
+        };
+        let direct = said("send_note").await;
+        assert!(direct.contains("Tool not found"), "{direct}");
+        assert!(direct.contains("find_tool, run_tool."), "{direct}");
+        assert!(direct.contains("wrapped_discover"), "{direct}");
+        let listed = said("run_tool").await;
+        assert!(!listed.contains("It lists"), "{listed}");
     }
 
     /// Asked before anything is sent, and told how far the call goes.
@@ -718,7 +956,8 @@ mod tests {
         };
         let keeper = Arc::new(No::default());
         let servers = [server("kept", "lockbox:garden")];
-        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, Some(keeper.clone()));
+        let tools =
+            create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, Some(keeper.clone()), None);
         record_tool_list(
             "kept",
             &[json!({"name": "get", "annotations": {"readOnlyHint": true}})],

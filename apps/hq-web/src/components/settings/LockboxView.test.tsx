@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type GooglePlace, type Lockbox, type LockboxCaller } from '~/lib/lockboxApi'
-import { chosenFrom, companyOf, finishedSince, levelOf, levelsFor, whoKey } from '~/lib/lockboxLevels'
+import { afterEnd, chosenFrom, companyOf, finishedSince, levelOf, levelsFor, secondsFor, whoKey } from '~/lib/lockboxLevels'
 import { GoogleFound } from './ConnectGoogle'
 import { LockboxSignIn } from './LockboxSignIn'
 import { LockboxView, type LockboxSheet, type LockboxTab } from './LockboxView'
@@ -18,7 +18,7 @@ const box = (over: Partial<Lockbox> = {}): Lockbox => ({ items: [key], shut: fal
 interface At { tab?: LockboxTab; sheet?: LockboxSheet | null; wide?: boolean }
 const show = (b: Lockbox, { tab = 'tools', sheet = null, wide = false }: At = {}) =>
   renderToStaticMarkup(
-    <LockboxView box={b} tab={tab} onTab={none} wide={wide} busy={false} canChange error={null} sheet={sheet} onSheet={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onLevel={none} onDisallow={none} onImport={none} onBeginGoogle={async () => null} onFinishGoogle={none} onBeginTool={async () => null} onFinishTool={none} onSignIn={none} onAnswerSignIn={none} onCloseSignIn={none} />,
+    <LockboxView box={b} tab={tab} onTab={none} wide={wide} busy={false} canChange error={null} sheet={sheet} onSheet={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onLevel={none} onDisallow={none} onImport={none} onBeginGoogle={async () => null} onFinishGoogle={none} onBeginTool={async () => null} onFinishTool={none} onBeginGitHub={async () => null} onSignIn={none} onAnswerSignIn={none} onCloseSignIn={none} />,
   )
 
 describe('the Lockbox screen', () => {
@@ -89,6 +89,18 @@ describe('the Lockbox screen', () => {
     expect(again).toContain('Use another client ID')
     expect(again).not.toContain('Who may use it')
     expect(show(box({ items: [google] }), { sheet: { kind: 'item', name: 'google' } })).toContain('Sign in again')
+  })
+
+  test('GitHub is one press with nothing to type, and signs in again from its own sheet', () => {
+    expect(show(box())).toContain('GitHub')
+    const open = show(box(), { sheet: { kind: 'github', again: '' } })
+    for (const words of ['Continue to GitHub', 'Who may use it']) expect(open).toContain(words)
+    expect(open).not.toContain('<input')
+    const b = box({ items: [signIn('github', 'GitHub, octo', 'api.github.com')] })
+    expect(show(b, { wide: true })).toContain('Code, pull requests, issues')
+    expect(show(b)).not.toContain('class="lb-pick" type="button">GitHub')
+    expect(show(b, { sheet: { kind: 'item', name: 'github' } })).toContain('Sign in again')
+    expect(show(b, { sheet: { kind: 'github', again: 'github' } })).not.toContain('Who may use it')
   })
 
   test('a Google client HQ found on a computer is said by the computer it is on', () => {
@@ -165,6 +177,24 @@ describe('levels', () => {
     expect(chosenFrom(all, { [whoKey(claude.who)]: 'act' }, false)[0]).toEqual({ who: claude.who, access: 'act' })
     expect(chosenFrom(all, {}, true)).toEqual([{ who: chatgpt.who, access: 'off' }])
     expect(levelsFor(helpers, true)).toEqual(['off', 'read'])
+  })
+
+  test('a level with an end says what is left after it, and today ends at midnight', () => {
+    const lasting = box({ permissions: [{ who: claude.who, item: 'notes', access: 'read' }] })
+    expect(afterEnd(lasting, claude, 'notes', 'act', 0)).toBe('read')
+    expect(afterEnd(lasting, claude, 'notes', 'read', 0)).toBe('unset')
+    const ending = box({ permissions: [{ who: claude.who, item: 'notes', access: 'act', until: 100, then: 'off' }] })
+    expect(afterEnd(ending, claude, 'notes', 'read', 0)).toBe('off')
+    expect(secondsFor('always', 0)).toBeUndefined()
+    expect(secondsFor('hour', 0)).toBe(3600)
+    expect(secondsFor('today', Date.UTC(2026, 0, 1, 23, 0, 0), 'UTC')).toBe(3600)
+    expect(secondsFor('today', Date.UTC(2026, 0, 1, 23, 59, 59), 'UTC')).toBe(60)
+  })
+
+  test('one the owner stopped starts off on the next tool or key', () => {
+    const stopped = { ...claude, shut_out: true }
+    expect(chosenFrom([stopped, chatgpt], {}, false).map((c) => c.access)).toEqual(['off', 'read'])
+    expect(chosenFrom([stopped], {}, true)).toEqual([{ who: claude.who, access: 'off' }])
   })
 
   test('a finished sign-in is the new one, or the one being renewed, and not another that renewed itself', () => {

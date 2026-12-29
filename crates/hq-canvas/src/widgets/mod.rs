@@ -116,6 +116,17 @@ fn filled(color: Rgba, radius: f32) -> Paint {
     }
 }
 
+/// Gives a brand's corner radius to the surfaces of one element: cards, buttons, fields and
+/// pictures. Pills and circles keep their shape, and child elements see to their own.
+fn corners(block: &mut Block, radius: f32) {
+    if !block.ellipse && (8.0..=14.0).contains(&block.paint.radius) {
+        block.paint.radius = radius;
+    }
+    for child in block.children.iter_mut().filter(|c| c.owner.is_none()) {
+        corners(child, radius);
+    }
+}
+
 fn outlined(fill: Option<Rgba>, line: Rgba, radius: f32) -> Paint {
     Paint {
         fill,
@@ -367,6 +378,13 @@ impl Cx<'_> {
         }
         if let Some(r) = self.number(el, "radius") {
             block.paint.radius = r;
+        } else if let Some(r) = self.theme.radius
+            && !matches!(
+                el.kind,
+                Kind::Toggle | Kind::Radio | Kind::Checkbox | Kind::Circle | Kind::Avatar
+            )
+        {
+            corners(block, r);
         }
         if let Some(s) = el.attr("shadow") {
             block.paint.shadow = match s {
@@ -786,8 +804,16 @@ impl Cx<'_> {
                 self.icon(el, name, size, color)
             }
             Kind::Image => {
-                let src = el.attr("src").unwrap_or_default();
-                let cover = el.attr("fit") != Some("contain");
+                let asked = el.attr("src").unwrap_or_default();
+                // The logo of the board's brand, shown whole and small unless sized.
+                let logo = theme.brand.as_ref().filter(|_| asked == "brand:logo");
+                let shade = if theme.dark { "dark" } else { "light" };
+                let src = logo.map_or_else(
+                    || asked.to_string(),
+                    |brand| format!("brand:{brand}/{shade}"),
+                );
+                let src = src.as_str();
+                let cover = logo.is_none() && el.attr("fit") != Some("contain");
                 let mut block = match self.picture(el, src, cover) {
                     Some(block) => block,
                     None => {
@@ -809,7 +835,11 @@ impl Cx<'_> {
                         boxed(style, filled(theme.surface, 8.0), inside)
                     }
                 };
-                block.paint.radius = 8.0;
+                block.paint.radius = if logo.is_some() { 0.0 } else { 8.0 };
+                if logo.is_some() && el.attr("h").is_none() && el.attr("w").is_none() {
+                    block.style.size.height = Dimension::length(32.0);
+                    block.style.align_self = Some(AlignSelf::START);
+                }
                 block
             }
             Kind::Button => self.button(el),

@@ -2,9 +2,9 @@
 //!
 //! A tool returns JSON. One that wants its caller to see a picture puts the picture's file in an
 //! array under [`KEY`]; the session adapter lifts that key out of the text and attaches the files
-//! to the tool result as pictures (`ToolResultContent::image`). Only the tools in [`TOOLS`] may do
-//! it: any other tool's output, a remote connector's included, is text to the model whatever keys
-//! it carries, so a server cannot make HQ read a local file and send it to the model.
+//! to the tool result as pictures (`ToolResultContent::image`). Only the tools in [`TOOLS`] and the
+//! owner's connected tools may do it; a connected server's own keys are removed before HQ adds any,
+//! so a server cannot make HQ read a local file and send it to the model.
 
 use std::path::PathBuf;
 
@@ -32,7 +32,9 @@ pub const TOOLS: &[&str] = &[
 /// The picture files `tool` returned in `value`, taken out of it so they are not printed as text.
 /// Empty, and `value` untouched, for a tool that may not return pictures.
 pub fn take(tool: &str, value: &mut Value) -> Vec<PathBuf> {
-    if !TOOLS.contains(&tool) {
+    // A connected tool's key is HQ's own: whatever the server put there is removed on the way in
+    // (`hq_tools_web::remote_mcp`), and HQ adds the pictures it saved from the answer.
+    if !TOOLS.contains(&tool) && crate::connected::server_of(tool).is_none() {
         return Vec::new();
     }
     let Some(Value::Array(files)) = value.as_object_mut().and_then(|o| o.remove(KEY)) else {

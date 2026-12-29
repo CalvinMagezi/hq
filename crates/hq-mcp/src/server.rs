@@ -4,8 +4,9 @@ use hq_tool_api::registry::ToolRegistry;
 use rmcp::ErrorData;
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
-    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, Implementation, ListResourcesResult, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use std::borrow::Cow;
@@ -55,16 +56,21 @@ impl HqMcpServer {
 
 impl ServerHandler for HqMcpServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_protocol_version(ProtocolVersion::V_2024_11_05)
-            .with_server_info(Implementation::new("agent-hq", env!("CARGO_PKG_VERSION")))
-            .with_instructions(match self.allowed {
-                None => gateway::server_instructions(&self.registry),
-                Some(allowed) if allowed == gateway::tasks_allowlist() => {
-                    gateway::tasks_scope_instructions()
-                }
-                Some(_) => gateway::SCOPED_INSTRUCTIONS.to_string(),
-            })
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .build(),
+        )
+        .with_protocol_version(ProtocolVersion::V_2024_11_05)
+        .with_server_info(Implementation::new("agent-hq", env!("CARGO_PKG_VERSION")))
+        .with_instructions(match self.allowed {
+            None => gateway::server_instructions(&self.registry),
+            Some(allowed) if allowed == gateway::tasks_allowlist() => {
+                gateway::tasks_scope_instructions()
+            }
+            Some(_) => gateway::SCOPED_INSTRUCTIONS.to_string(),
+        })
     }
 
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
@@ -79,6 +85,25 @@ impl ServerHandler for HqMcpServer {
         Ok(ListToolsResult::with_all_items(
             gateway::create_gateway_tools_scoped(&self.registry, self.allowed),
         ))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let shown = crate::show::available(&self.registry, self.allowed, &Default::default());
+        from_value(crate::show::resources(shown))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let page = crate::show::read_resource(&request.uri)
+            .ok_or_else(|| ErrorData::resource_not_found("Resource not found", None))?;
+        from_value::<ReadResourceResult>(page).map(ReadResourceResponse::from)
     }
 
     async fn call_tool(
@@ -107,6 +132,11 @@ impl ServerHandler for HqMcpServer {
         .await
         .map(CallToolResponse::from)
     }
+}
+
+/// One of the answers `show` writes as JSON, as the type the stdio transport sends.
+fn from_value<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, ErrorData> {
+    serde_json::from_value(value).map_err(|e| ErrorData::internal_error(e.to_string(), None))
 }
 
 #[cfg(test)]

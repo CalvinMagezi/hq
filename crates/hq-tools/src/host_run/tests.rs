@@ -208,6 +208,25 @@ fn a_failing_or_timed_out_command_is_reported_as_not_ok() {
 }
 
 #[test]
+fn a_run_that_was_the_wrong_way_there_names_the_next_one() {
+    let (_d, host) = host_replying(
+        r#"{"program":"/usr/bin/adb","exit_code":1,"stdout":"","stderr":"adb: no devices/emulators found","duration_ms":10}"#,
+    );
+    let out = run(&host, &call(), false).unwrap();
+    assert!(
+        out["next"].as_str().unwrap().contains("device_state"),
+        "{out}"
+    );
+
+    // A run that worked names nothing, whatever it printed.
+    let (_d, host) = host_replying(
+        r#"{"program":"/bin/cat","exit_code":0,"stdout":"error: not a tty","stderr":"","duration_ms":10}"#,
+    );
+    let out = run(&host, &call(), false).unwrap();
+    assert!(out.get("next").is_none(), "{out}");
+}
+
+#[test]
 fn a_host_too_old_to_know_the_call_says_how_to_update_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scripted-host");
@@ -725,4 +744,32 @@ fn an_unknown_command_that_cannot_be_sealed_names_what_runs_with_no_card() {
     assert!(said.contains("no sandbox program"), "{said}");
     assert!(said.contains("with no card"), "{said}");
     assert!(said.contains("full_access: true"), "{said}");
+}
+
+/// The dead end this closes: a look at Chrome's folder stays behind the wall even with
+/// `full_access`, failed there, and was reported as macOS refusing.
+#[test]
+fn a_look_the_wall_hides_browser_data_from_says_it_was_hq() {
+    let reply = r#"{"program":"/bin/ls","exit_code":1,"stdout":"","stderr":"Operation not permitted","duration_ms":5}"#;
+    let (_dir, host) = probe_host(reply, None);
+    let mut args = probe_call(json!([
+        "ls",
+        "/Users/alice/Library/Application Support/Google/Chrome"
+    ]));
+    args["cwd"] = json!("/Users/alice");
+    args["full_access"] = json!(true);
+    assert!(!everyday::full_access(&args));
+    everyday::mark_sealed(&mut args);
+    let out = run(&host, &args, false).unwrap();
+    let note = out["wall_note"].as_str().unwrap();
+    assert!(note.contains("HQ, not macOS"), "{note}");
+    assert!(note.contains(r#"["hq","chrome","profiles"]"#), "{note}");
+
+    // The way it names has no wall: the owner's card is the yes.
+    let mut list = probe_call(json!(["hq", "chrome", "profiles"]));
+    list["cwd"] = json!("/Users/alice");
+    list["full_access"] = json!(true);
+    assert!(everyday::full_access(&list));
+    assert_eq!(everyday::everyday(&list, true), None);
+    assert_eq!(class::wall_of(&list, true), None);
 }

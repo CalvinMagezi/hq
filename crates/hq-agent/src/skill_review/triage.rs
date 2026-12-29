@@ -198,6 +198,7 @@ pub fn triage(vault_path: &Path, write_approval: bool, dry_run: bool) -> Result<
             why_held: Vec::new(),
             excerpt,
             sha,
+            path: None,
         });
         out.applied.push(name);
     }

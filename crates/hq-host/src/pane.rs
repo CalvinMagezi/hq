@@ -16,6 +16,9 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+mod follow;
+pub(crate) use follow::{Followed, Have};
+
 const READ_CHUNK: usize = 16 * 1024;
 /// After SIGHUP, how long a process group gets to exit before SIGKILL.
 const KILL_GRACE: Duration = Duration::from_secs(2);
@@ -42,6 +45,9 @@ struct Shared {
     emu: Mutex<Box<dyn Emulator>>,
     state: Mutex<State>,
     changed: Condvar,
+    /// The last output, for viewers that follow. Written only while the emulator is locked, and
+    /// never held while another lock here is taken.
+    tail: Mutex<follow::Tail>,
     /// Viewers attached to this pane. Locked only while the emulator is, in that order.
     viewers: Mutex<Vec<SyncSender<Frame>>>,
 }
@@ -159,6 +165,9 @@ pub(crate) struct Pane {
     pub(crate) agent: Option<String>,
     pub(crate) sandbox: Option<crate::sandbox::SandboxSpec>,
     pub(crate) idle_ttl: Option<std::time::Duration>,
+    /// When the host ends it by itself, in unix seconds, whoever can or cannot reach the host then.
+    /// Zero for a pane with no limit. Set at the start and moved only by [`Pane::keep_until`].
+    ends_at: std::sync::atomic::AtomicU64,
     /// Who started it and why, as the starter said (`spawned_by` and so on); shown, never acted on.
     pub(crate) meta: std::collections::BTreeMap<String, String>,
     pub(crate) cwd: PathBuf,
@@ -209,6 +218,7 @@ pub(crate) struct LaunchArgs {
     pub exec: Option<Vec<String>>,
     pub sandbox: Option<crate::sandbox::SandboxSpec>,
     pub idle_ttl: Option<std::time::Duration>,
+    pub ends_at: Option<u64>,
     pub meta: std::collections::BTreeMap<String, String>,
     pub resume: Option<Resume>,
     pub on_exit: Option<ExitHook>,
@@ -234,6 +244,7 @@ pub(crate) struct AdoptArgs {
     pub argv: Vec<String>,
     pub sandbox: Option<crate::sandbox::SandboxSpec>,
     pub idle_ttl: Option<Duration>,
+    pub ends_at: Option<u64>,
     pub meta: std::collections::BTreeMap<String, String>,
     pub resume: Option<Resume>,
     pub agent: Option<String>,
@@ -341,6 +352,7 @@ impl Pane {
             agent: args.agent,
             sandbox: args.sandbox,
             idle_ttl: args.idle_ttl,
+            ends_at: args.ends_at.unwrap_or(0).into(),
             meta: args.meta,
             cwd: args.cwd,
             pid,
@@ -388,6 +400,7 @@ impl Pane {
             agent: args.agent,
             sandbox: args.sandbox,
             idle_ttl: args.idle_ttl,
+            ends_at: args.ends_at.unwrap_or(0).into(),
             meta: args.meta,
             cwd: args.cwd,
             pid: args.pid,
@@ -691,6 +704,21 @@ impl Pane {
     /// Stops the process and everything it started: SIGHUP to the process
     /// group (the agent is its own session leader), then SIGKILL to the group
     /// if the leader is still alive after a grace period. Does nothing once
+    /// When the host ends it by itself, in unix seconds; `None` with no limit.
+    pub(crate) fn ends_at(&self) -> Option<u64> {
+        Some(self.ends_at.load(Ordering::SeqCst)).filter(|at| *at != 0)
+    }
+
+    /// Moves the end of a pane that already has one; whether it has one. A pane started with no
+    /// limit is never given one.
+    pub(crate) fn keep_until(&self, at: u64) -> bool {
+        let had = self.ends_at().is_some();
+        if had {
+            self.ends_at.store(at.max(1), Ordering::SeqCst);
+        }
+        had
+    }
+
     /// the process has exited, so a recycled pid is never signalled.
     pub(crate) fn kill(&self) {
         self.stopping.store(true, Ordering::SeqCst);
@@ -784,6 +812,7 @@ impl Shared {
                 reader_done: exit.is_some(),
             }),
             changed: Condvar::new(),
+            tail: Mutex::new(follow::Tail::starting_at(bytes)),
             viewers: Mutex::new(Vec::new()),
         })
     }
@@ -828,6 +857,7 @@ fn spawn_reader(mut tty: File, shared: Arc<Shared>) {
                     Err(_) => break,
                 };
                 emu.process(&buf[..n]);
+                lock(&shared.tail).push(&buf[..n]);
                 shared.broadcast(&buf[..n]);
                 n
             };

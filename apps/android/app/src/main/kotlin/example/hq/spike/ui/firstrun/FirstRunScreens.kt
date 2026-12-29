@@ -83,6 +83,7 @@ fun FirstRunHost(ui: FirstRunUi, actions: FirstRunActions) {
             Step.Gift -> actions.gift?.let { GiftStep(ui.gift, it) }
             Step.Join -> actions.join?.let { JoinStep(ui.join, it) }
             Step.Copilot -> CopilotStep(onNext = actions.onCopilotNext, onBack = actions.onBack)
+            Step.Chatgpt -> ChatgptStep(onNext = actions.onChatgptNext, onBack = actions.onBack)
         }
     }
 }
@@ -114,7 +115,9 @@ private fun ModelStep(ui: FirstRunUi, actions: FirstRunActions) {
     val context = LocalContext.current
     Heading(FirstRunWords.MODEL_TITLE, FirstRunWords.MODEL_BODY)
     ui.notice?.let { Message(it) }
-    // One tap for a GitHub Copilot seat, personal or an organization's: no key to find or paste.
+    // A ChatGPT plan or a GitHub Copilot seat, signed in to on this phone: no key to find or paste.
+    GreenPill(stringResource(R.string.chatgpt_connect), enabled = !ui.busy, onClick = actions.onChatgpt)
+    Text(stringResource(R.string.chatgpt_line), style = HqType.BodySm, color = Mts.InkMuted)
     GreenPill(CopilotWords.ENTRY, enabled = !ui.busy, onClick = actions.onCopilot)
     Text(CopilotWords.ENTRY_NOTE, style = HqType.BodySm, color = Mts.InkMuted)
     val service = if (ui.moved) ui.movedFacts?.service else null
@@ -273,7 +276,7 @@ private fun OldPhoneWarning() {
 
 /** One of a few choices, on its own line so its words are never broken; the picked one has a green edge and a tick. */
 @Composable
-private fun ChoiceRow(text: String, picked: Boolean, enabled: Boolean, onClick: () -> Unit) {
+internal fun ChoiceRow(text: String, picked: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).border(if (picked) 2.dp else 1.dp, if (picked) Mts.BrandGreen else Mts.Line, shape)

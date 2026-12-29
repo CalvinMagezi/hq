@@ -166,6 +166,14 @@ pub const BUILTIN_SKILLS: &[Shipped] = &[
         applies: every_install,
     },
     Shipped {
+        name: "research",
+        files: &[(
+            SKILL_FILE,
+            include_str!("../../assets/skills/research/SKILL.md"),
+        )],
+        applies: every_install,
+    },
+    Shipped {
         name: CONTACTS_LOOKUP_SKILL,
         files: &[(
             SKILL_FILE,
@@ -178,6 +186,14 @@ pub const BUILTIN_SKILLS: &[Shipped] = &[
         files: &[(
             SKILL_FILE,
             include_str!("../../assets/skills/finance-import/SKILL.md"),
+        )],
+        applies: every_install,
+    },
+    Shipped {
+        name: "kibiina",
+        files: &[(
+            SKILL_FILE,
+            include_str!("../../assets/skills/kibiina/SKILL.md"),
         )],
         applies: every_install,
     },

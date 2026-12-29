@@ -857,6 +857,11 @@ fn release_lease(
                 reason.unwrap_or("ended")
             ),
         };
+        // A claim is refused on a complete task, so one that is complete now was finished by
+        // someone else while this lease held it: a release must not reopen it.
+        let finished_elsewhere = status.is_some_and(|s| s != STATUS_COMPLETE)
+            && get_task(conn, &lease.task_id)?.is_some_and(|t| t.status == STATUS_COMPLETE);
+        let may_change_status = may_change_status && !finished_elsewhere;
         let ctx = WriteCtx {
             actor: Some(&lease.actor),
             work_session_id: Some(&lease.id),
@@ -901,7 +906,13 @@ fn release_lease(
             conn,
             &lease.task_id,
             &lease.actor,
-            &release_note(status, status_applied, verification_queued, summary),
+            &release_note(
+                status,
+                status_applied,
+                verification_queued,
+                finished_elsewhere,
+                summary,
+            ),
             None,
         )?;
         let session = conn.query_row(
@@ -935,12 +946,21 @@ fn first_line(summary: &str) -> String {
 
 /// The thread comment for a release: what HQ did, then the agent's own words
 /// quoted line by line so they cannot pass for HQ's.
-fn release_note(status: Option<&str>, applied: bool, queued: bool, summary: &str) -> String {
+fn release_note(
+    status: Option<&str>,
+    applied: bool,
+    queued: bool,
+    finished: bool,
+    summary: &str,
+) -> String {
     let head = match (status, applied) {
         (Some(s), true) if queued => format!(
             "Work lease released ({s}). Completion was requested; HQ completes it once it passes verification."
         ),
         (Some(s), true) => format!("Work lease released ({s})."),
+        (Some(s), false) if finished => format!(
+            "Work lease released. Status {s} was not applied: the task was already completed."
+        ),
         (Some(s), false) => format!(
             "Work lease released. Status {s} was not applied: the task moved on since this lease expired."
         ),

@@ -5,12 +5,13 @@ describe('the spine', () => {
   test('HQ first, the floors, then the rooms with Inbox first and Building last', () => {
     expect(new Set(PLACES.map((p) => p.view)).size).toBe(PLACES.length)
     expect(HQ.view).toBe('web:/chat')
-    expect(ROOMS.map((p) => p.label)).toEqual(['Inbox', 'Map', 'Tasks', 'Vault', 'Test lab', 'Building'])
+    expect(ROOMS.map((p) => p.label)).toEqual(['Inbox', 'Map', 'Screens', 'Tasks', 'Vault', 'Test lab', 'Building'])
   })
 
   test('a deep page is still its place', () => {
     expect(placeOf('web:/inbox/abc-1')?.label).toBe('Inbox')
     expect(placeOf('web:/helpers/h-1')?.view).toBe('terminals')
+    expect(placeOf('web:/screen')?.label).toBe('Screens')
     expect(placeOf('web:/nowhere')).toBeUndefined()
     expect(placeOf('web:/')).toBe(HQ)
     expect(placeOf('hub')?.label).toBe('Building')

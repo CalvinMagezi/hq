@@ -17,9 +17,11 @@ use objc2_core_graphics::{
     CGPreflightScreenCaptureAccess, CGRectMakeWithDictionaryRepresentation,
     CGRequestPostEventAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
     CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo, CGWindowListOption,
-    kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerName,
+    kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowNumber,
+    kCGWindowOwnerName, kCGWindowOwnerPID,
 };
 
+use crate::permissions::refused;
 use crate::{Button, Display, Element, Fail, Key, Modifier, Screen, mac_ax, private};
 
 const MAX_DISPLAYS: usize = 16;
@@ -30,8 +32,9 @@ const AWAKE_SECS: u64 = 30;
 pub(crate) struct Mac {
     source: Option<CFRetained<CGEventSource>>,
     flags: CGEventFlags,
-    /// The elements of the last read, to press by.
+    /// The elements of the last read, to press by, and the app they were read from.
     handles: Vec<mac_ax::Handle>,
+    read_from: Option<String>,
 }
 
 /// Puts hq in the list in System Settings. Once per run, since a page that polls the status would
@@ -53,6 +56,7 @@ impl Mac {
             source: CGEventSource::new(CGEventSourceStateID::HIDSystemState),
             flags: CGEventFlags::empty(),
             handles: Vec::new(),
+            read_from: None,
         })
     }
 
@@ -119,15 +123,54 @@ fn bounds(id: CGDirectDisplayID, index: usize, main: CGDirectDisplayID) -> Displ
     }
 }
 
+/// One JPEG from `screencapture`, of what `what` says.
+fn screencapture(what: &[&str]) -> Result<Vec<u8>, Fail> {
+    // Private to this user, and gone when this returns.
+    let dir = tempfile::tempdir().map_err(|e| no_picture(e.to_string()))?;
+    let file = dir.path().join("screen.jpg");
+    let mut child = Command::new("/usr/sbin/screencapture")
+        .args(["-x", "-t", "jpg"])
+        .args(what)
+        .arg(&file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| no_picture(e.to_string()))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| no_picture(e.to_string()))? {
+            Some(status) if status.success() => break,
+            Some(status) => return Err(no_picture(format!("screencapture ended with {status}"))),
+            None if started.elapsed() > CAPTURE_LIMIT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(no_picture("it took too long".into()));
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    std::fs::read(&file).map_err(|e| no_picture(e.to_string()))
+}
+
+fn no_picture(why: String) -> Fail {
+    (
+        "capture_failed",
+        format!("could not take the picture: {why}"),
+    )
+}
+
 /// One entry of the system's window list. Bounds are in the same points as the displays.
 fn window(entry: &CFDictionary<CFString, CFType>) -> Option<private::Window> {
     // SAFETY: these are constant strings of CoreGraphics, set before the process starts.
-    let (owner, bounds, layer, alpha) = unsafe {
+    let (owner, bounds, layer, alpha, id, pid) = unsafe {
         (
             kCGWindowOwnerName,
             kCGWindowBounds,
             kCGWindowLayer,
             kCGWindowAlpha,
+            kCGWindowNumber,
+            kCGWindowOwnerPID,
         )
     };
     let number = |key: &CFString| {
@@ -145,6 +188,7 @@ fn window(entry: &CFDictionary<CFString, CFType>) -> Option<private::Window> {
     if !read {
         return None;
     }
+    let solid = number(layer) == Some(0.0) && number(alpha).is_some_and(|a| a >= 0.99);
     Some(private::Window {
         app: entry
             .get(owner)
@@ -154,9 +198,51 @@ fn window(entry: &CFDictionary<CFString, CFType>) -> Option<private::Window> {
         y: rect.origin.y.floor() as i32,
         width: rect.size.width.ceil().max(0.0) as u32,
         height: rect.size.height.ceil().max(0.0) as u32,
-        solid: number(layer) == Some(0.0) && number(alpha).is_some_and(|a| a >= 0.99),
+        solid,
         focused: false,
+        // The Dock and the menu bar list windows far bigger than what they draw, so only
+        // ordinary windows count. A picture of one app is taken window by window anyway.
+        covers: solid,
+        id: number(id).map_or(0, |n| n as u64),
+        pid: number(pid).map_or(0, |n| n as u32),
     })
+}
+
+/// The system's list of windows on the screen, front to back.
+fn window_list() -> Option<CFRetained<CFArray<CFDictionary<CFString, CFType>>>> {
+    let list = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    // SAFETY: the window list holds dictionaries with CFString keys and CF values.
+    Some(unsafe { CFRetained::cast_unchecked(list) })
+}
+
+/// The process that owns the front app window, for when the system will not say which app is in
+/// front. Small windows are left out: an ordinary layer also holds indicators and badges.
+fn front_window_owner() -> Option<i32> {
+    // SAFETY: a constant string of CoreGraphics, set before the process starts.
+    let pid = unsafe { kCGWindowOwnerPID };
+    let list = window_list()?;
+    (0..list.len())
+        .filter_map(|i| list.get(i))
+        .find_map(|entry| {
+            let shown = window(&entry)?;
+            if !shown.solid || shown.width < 100 || shown.height < 100 {
+                return None;
+            }
+            let number = entry.get(pid)?.downcast_ref::<CFNumber>()?.as_i64()?;
+            i32::try_from(number).ok()
+        })
+}
+
+/// Also when the preflight passes and the accessibility interface itself refuses.
+fn no_accessibility_to_read() -> Fail {
+    let mut missing = vec!["accessibility"];
+    if !CGPreflightScreenCaptureAccess() {
+        missing.push("screen_recording");
+    }
+    ("accessibility_permission", refused(&missing, "read"))
 }
 
 /// Virtual key codes of the US (ANSI) layout, for shortcuts such as Command V.
@@ -233,7 +319,7 @@ fn key_code(key: Key) -> Option<u16> {
             .get(usize::from(n).checked_sub(1)?)?,
         Key::Char(c) => return char_code(c),
         // A phone's keys, refused before they get here.
-        Key::Back | Key::HomeScreen | Key::Recents | Key::Wake => return None,
+        Key::Back | Key::HomeScreen | Key::Recents | Key::Wake | Key::Lock => return None,
     })
 }
 
@@ -333,13 +419,7 @@ impl Screen for Mac {
 
     fn windows(&mut self) -> Result<Vec<private::Window>, Fail> {
         // Front to back. Owner names need no permission beyond the one for pictures.
-        let list = CGWindowListCopyWindowInfo(
-            CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
-            kCGNullWindowID,
-        )
-        .ok_or_else(|| failed("list the windows"))?;
-        // SAFETY: the window list holds dictionaries with CFString keys and CF values.
-        let list: &CFArray<CFDictionary<CFString, CFType>> = unsafe { list.cast_unchecked() };
+        let list = window_list().ok_or_else(|| failed("list the windows"))?;
         Ok((0..list.len())
             .filter_map(|i| list.get(i))
             .filter_map(|entry| window(&entry))
@@ -348,61 +428,91 @@ impl Screen for Mac {
 
     fn capture(&mut self, display: &Display) -> Result<RgbImage, Fail> {
         if !CGPreflightScreenCaptureAccess() {
-            ask_for_screen_recording();
             return Err((
                 "screen_recording_permission",
-                "HQ is not allowed to see this screen yet. On the Mac: System Settings, Privacy \
-                 and Security, Screen Recording, then turn on hq and restart the HQ host."
-                    .into(),
+                refused(&self.missing(), "see"),
             ));
         }
-        let broke = |e: String| ("capture_failed", format!("could not take the picture: {e}"));
-        // Private to this user, and gone when this returns.
-        let dir = tempfile::tempdir().map_err(|e| broke(e.to_string()))?;
-        let file = dir.path().join("screen.jpg");
         let area = format!(
             "{},{},{},{}",
             display.x, display.y, display.width, display.height
         );
-        let mut child = Command::new("/usr/sbin/screencapture")
-            .args(["-x", "-C", "-t", "jpg", "-R", &area])
-            .arg(&file)
+        let jpeg = screencapture(&["-C", "-R", &area])?;
+        crate::picture::read_capture(&jpeg).map_err(|e| no_picture(e.to_string()))
+    }
+
+    fn capture_window(&mut self, window: &private::Window) -> Option<Result<RgbImage, Fail>> {
+        // `-o` leaves out the shadow, so the picture is exactly the window's size.
+        // Not through the kept last picture: that one is for the screen itself.
+        Some(
+            screencapture(&["-o", "-l", &window.id.to_string()]).and_then(|jpeg| {
+                image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+                    .map(|picture| picture.into_rgb8())
+                    .map_err(|e| no_picture(e.to_string()))
+            }),
+        )
+    }
+
+    fn bring(&mut self, app: &str, window: Option<&private::Window>) -> Result<(), Fail> {
+        if let Some(window) = window {
+            return match mac_ax::bring(window.pid) {
+                true => Ok(()),
+                false => Err(failed("bring that app to the front")),
+            };
+        }
+        // The name is checked before it gets here (`only.rs`): it cannot be a path or a flag.
+        let opened = Command::new("/usr/bin/open")
+            .args(["-a", app])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| broke(e.to_string()))?;
-        let started = Instant::now();
-        loop {
-            match child.try_wait().map_err(|e| broke(e.to_string()))? {
-                Some(status) if status.success() => break,
-                Some(status) => return Err(broke(format!("screencapture ended with {status}"))),
-                None if started.elapsed() > CAPTURE_LIMIT => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(broke("it took too long".into()));
-                }
-                None => std::thread::sleep(Duration::from_millis(10)),
-            }
+            .status()
+            .is_ok_and(|s| s.success());
+        match opened {
+            true => Ok(()),
+            false => Err(failed("open that app")),
         }
-        let bytes = std::fs::read(&file).map_err(|e| broke(e.to_string()))?;
-        image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
-            .map(|picture| picture.into_rgb8())
-            .map_err(|e| broke(e.to_string()))
+    }
+
+    fn app_elements(&mut self, pid: u32) -> Option<Result<Vec<Element>, Fail>> {
+        if !CGPreflightPostEventAccess() {
+            return Some(Err(no_accessibility_to_read()));
+        }
+        Some(mac_ax::read_app(pid).map(|found| {
+            let (elements, handles) = found.into_iter().unzip();
+            self.handles = handles;
+            elements
+        }))
     }
 
     fn elements(&mut self, _: &Display) -> Result<Vec<Element>, Fail> {
         if !CGPreflightPostEventAccess() {
-            return Err((
-                "accessibility_permission",
-                "HQ is not allowed to read this screen by name yet. On the Mac: System Settings, \
-                 Privacy and Security, Accessibility, then turn on hq and restart the HQ host."
-                    .into(),
-            ));
+            return Err(no_accessibility_to_read());
         }
-        let (elements, handles) = mac_ax::read()?.into_iter().unzip();
+        let read = mac_ax::read(front_window_owner()).map_err(|why| match why {
+            mac_ax::Unread::NotAllowed => no_accessibility_to_read(),
+            mac_ax::Unread::NoFrontApp(code) => {
+                use crate::unlock::Lock;
+                let why = match crate::mac_lock::MacLock.locked() {
+                    Some(true) => {
+                        "This Mac is locked, so nothing on it can be read by name.".to_string()
+                    }
+                    _ => format!(
+                        "macOS did not say which app is in front (accessibility error {code}): \
+                         look at the picture instead"
+                    ),
+                };
+                ("screen_failed", why)
+            }
+        })?;
+        let (elements, handles) = read.elements.into_iter().unzip();
         self.handles = handles;
+        self.read_from = read.app;
         Ok(elements)
+    }
+
+    fn front_app(&self) -> Option<&str> {
+        self.read_from.as_deref()
     }
 
     fn press(&mut self, index: usize, _: &Element) -> Result<bool, Fail> {
@@ -506,6 +616,15 @@ impl Screen for Mac {
             .output()
             .map_err(|_| failed("read what was copied"))?;
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn idle_secs(&mut self) -> Option<u64> {
+        // `kCGAnyInputEventType`: any key, button or movement.
+        let secs = CGEventSource::seconds_since_last_event_type(
+            CGEventSourceStateID::CombinedSessionState,
+            CGEventType(u32::MAX),
+        );
+        (secs.is_finite() && secs >= 0.0).then_some(secs as u64)
     }
 
     fn lock(&mut self) -> Option<&'static dyn crate::unlock::Lock> {

@@ -1,0 +1,146 @@
+# Small phone updates. After a release, makes patches that turn earlier releases' APKs into this one's
+# (crates/hq-apkpatch) and adds them to the manifest phones on the main channel read. release.yml starts
+# it; it can be started by hand for a tag. Without it a release is whole, and phones download the APK.
+name: Android patches
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to make patches for, for example v1.2.3-main.4"
+        type: string
+        required: true
+
+permissions: {}
+
+# The newest waiting run replaces an older one: patches to a release nobody is offered are no use.
+concurrency:
+  group: android-patches
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.98.1"
+
+jobs:
+  # Builds and runs repository code, so it has no environment and no secrets.
+  make:
+    name: Make the patches
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout, and reading releases
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    outputs:
+      tree_sha256: ${{ steps.make.outputs.tree_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the patch tool
+        run: |
+          bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
+          cargo build --release -p hq-apkpatch --locked
+
+      - name: Make the patches
+        id: make
+        run: |
+          [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo "not a release tag: $TAG" >&2; exit 1; }
+          mkdir -p patches target-manifest
+          gh release download "$TAG" --dir target-manifest --pattern android-channel.json
+          # The releases published before this one, newest first.
+          gh api "repos/$GH_REPO/releases?per_page=100" \
+            --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == "android-channel.json")) | .tag_name] | .[]' |
+            awk -v tag="$TAG" 'found; $0 == tag { found = 1 }' > tags
+          bash scripts/release/android-patches.sh make --repo "$GH_REPO" --manifest target-manifest/android-channel.json \
+            --tags tags --out patches --tool target/release/hq-apkpatch --count 10
+          cp target-manifest/android-channel.json patches/target.json
+          tree=$(cd patches && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)
+          echo "tree_sha256=${tree%% *}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-patches
+          path: patches
+          if-no-files-found: error
+          retention-days: 1
+
+  # Runs no build code: checks what it was handed, adds it to the manifest and signs that.
+  publish:
+    name: Sign and publish the patches
+    needs: [make]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write # upload assets
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Refuse any ref but main
+        env:
+          REF: ${{ github.ref }}
+        run: '[ "$REF" = "refs/heads/main" ] || { echo "release runs from main only" >&2; exit 1; }'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release
+            release
+          sparse-checkout-cone-mode: false
+
+      - name: Install pinned minisign and jq
+        run: |
+          dir=$(bash scripts/release/install-tools.sh "$RUNNER_TEMP/tools")
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-patches
+          path: patches
+
+      - name: Add the patches to the main channel's manifest
+        env:
+          TREE_SHA256: ${{ needs.make.outputs.tree_sha256 }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo "not a release tag: $TAG" >&2; exit 1; }
+          tree=$(cd patches && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)
+          [ "${tree%% *}" = "$TREE_SHA256" ] || { echo "the patches are not the ones the make job built" >&2; exit 1; }
+          [ -z "$(find patches -mindepth 1 ! -type f)" ] || { echo "patches holds something other than files" >&2; exit 1; }
+          [ -n "$(find patches -name '*.patch')" ] || { echo "no patches to publish"; exit 0; }
+          mkdir current out
+          gh release download channel-main --dir current --pattern android-channel.json --pattern android-channel.json.minisig
+          minisign -V -p release/minisign.pub -m current/android-channel.json -x current/android-channel.json.minisig -q
+          # seq is the signing time, as in release.yml, so phones take this manifest over the one without patches.
+          status=0
+          bash scripts/release/android-patches.sh merge --current current/android-channel.json --manifest patches/target.json \
+            --repo "$GH_REPO" --tag "$TAG" --dir patches --seq "$(date -u +%s)" --out out/android-channel.json || status=$?
+          [ "$status" != 3 ] || exit 0
+          [ "$status" = 0 ] || exit "$status"
+          cat out/android-channel.json
+          echo "MERGED=true" >> "$GITHUB_ENV"
+
+      - name: Sign the manifest
+        if: env.MERGED == 'true'
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          bash scripts/release/sign.sh out/android-channel.json
+          minisign -V -p release/minisign.pub -m out/android-channel.json -x out/android-channel.json.minisig
+
+      - name: Attach to the release and the main channel
+        if: env.MERGED == 'true'
+        run: |
+          gh release upload "$TAG" patches/*.patch --clobber
+          gh release upload channel-main out/android-channel.json out/android-channel.json.minisig --clobber

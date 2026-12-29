@@ -41,6 +41,7 @@ import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.usage.UsageWords
 
 /**
  * The one place the owner picks which AI HQ uses: a sheet over Settings that lists the Copilot models HQ can reach
@@ -84,15 +85,20 @@ internal fun ModelSheetView(sheet: ModelSheet, actions: SettingsActions) {
                         val bg = sheet.background
                         // Background mode is a second, independent pick, so a row is on when it is the background model, and "same as the main AI" is the empty pick.
                         if (bg) ModelRow(stringResource(R.string.settings_background_same), "", list.models.none { it.background } && list.others.none { it.background }, sheet.picking == "", !busy && !sheet.offline) { actions.onModelPick("") }
+                        if (!bg && list.plan.isNotEmpty()) {
+                            Label(stringResource(R.string.settings_model_chatgpt_label))
+                            list.plan.forEach { m -> ModelRow(m.name, stringResource(R.string.chatgpt_title), m.active, sheet.picking == m.pickId, !busy && !sheet.offline) { actions.onModelPick(m.pickId) } }
+                        }
                         if (list.models.isNotEmpty()) {
                             Label(stringResource(R.string.settings_model_copilot_label))
                             list.byVendor().forEach { (_, models) ->
-                                models.forEach { m -> ModelRow(m.name, ModelWords.detail(w, m), if (bg) m.background else m.active, sheet.picking == m.id, !busy && !sheet.offline) { actions.onModelPick(m.id) } }
+                                models.forEach { m -> ModelRow(m.name, listOf(ModelWords.detail(w, m), UsageWords.COPILOT).filter { it.isNotEmpty() }.joinToString(" · "), if (bg) m.background else m.active, sheet.picking == m.id, !busy && !sheet.offline) { actions.onModelPick(m.id) } }
                             }
                         }
-                        if (list.others.isNotEmpty()) {
+                        val others = if (bg) list.others else list.mainOthers
+                        if (others.isNotEmpty()) {
                             Label(stringResource(R.string.settings_model_other_label))
-                            list.others.forEach { b -> ModelRow(b.model ?: b.backend, ModelWords.detail(b), if (bg) b.background else b.active, sheet.picking == b.backend, !busy && !sheet.offline) { actions.onModelPick(b.backend) } }
+                            others.forEach { b -> ModelRow(b.model ?: b.backend, ModelWords.detail(b), if (bg) b.background else b.active, sheet.picking == b.backend, !busy && !sheet.offline) { actions.onModelPick(b.backend) } }
                         }
                     }
                 }

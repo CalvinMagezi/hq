@@ -283,6 +283,58 @@ fn a_coder_child_in_a_vault_without_a_mirror_sees_the_active_built_ins() {
     }
 }
 
+/// HQ's reading tools go to an explorer only, and not to a confined one or one sent to a model
+/// the call named.
+#[test]
+fn only_an_explorer_on_the_parents_side_gets_the_lookup_tools() {
+    let vault = tempfile::tempdir().unwrap();
+    let told = |lookups: bool, adjust: &dyn Fn(&mut ChildRequest)| {
+        let mut service = AgentService::new(
+            Arc::new(DummyProvider),
+            vault.path().to_path_buf(),
+            vec![vault.path().to_path_buf()],
+            SessionConfig::default(),
+            SecurityProfile::Guarded,
+            0,
+            3,
+            Duration::from_secs(60),
+        );
+        if lookups {
+            service = service.with_lookup_tools(Arc::new(|| {
+                vec![Box::new(crate::coding::LsTool) as Box<dyn crate::tools::AgentTool>]
+            }));
+        }
+        let mut req = ChildRequest::new("t1", "look around");
+        req.agent_type = hq_core::types::SubagentType::Explorer;
+        adjust(&mut req);
+        let resolution = service.authorize_and_resolve(&req).unwrap();
+        let run_ctx = RunCtx {
+            parent_run_id: "parent-1".to_string(),
+            sink: None,
+            parent_messages: None,
+            seq: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            ledger: crate::agents::ledger::Ledger::open(
+                None,
+                &crate::agents::ChildPlan::single(req.clone()),
+                &crate::agents::ChildExecContext::default(),
+                false,
+            ),
+        };
+        let child = service.build_child_session(&req, &resolution, &run_ctx, "child-1");
+        let prompt = child.system_prompt().unwrap();
+        prompt.contains("vault, tasks and GitHub:")
+    };
+    assert!(told(true, &|_| {}));
+    assert!(!told(false, &|_| {}));
+    let general = |r: &mut ChildRequest| r.agent_type = hq_core::types::SubagentType::General;
+    assert!(!told(true, &general));
+    let named = |r: &mut ChildRequest| r.model = Some("another-model".to_string());
+    assert!(!told(true, &named));
+    let root = vault.path().to_path_buf();
+    let confined = |r: &mut ChildRequest| r.allowed_paths = Some(vec![root.clone()]);
+    assert!(!told(true, &confined));
+}
+
 /// A read-only parent must not be able to hand its work to a child that may write.
 #[test]
 fn children_run_under_the_parents_permission_mode_and_nested_ones_too() {
@@ -391,6 +443,25 @@ fn an_explorer_has_only_tools_that_look() {
 }
 
 #[test]
+fn only_a_confined_child_of_a_service_that_asks_for_it_can_check_pages() {
+    let provider: Arc<dyn LlmProvider> = Arc::new(DummyProvider);
+    let config = SessionConfig::default();
+    let root = [std::path::PathBuf::from("/tmp/hq-confined")];
+    let has = |service: AgentService, confined: bool| {
+        service
+            .build_inprocess_tools(&config, &provider, &root, confined, false, false)
+            .iter()
+            .any(|t| t.name() == "web_check")
+    };
+    assert_eq!(
+        has(service_with_fleet().with_page_checks(), true),
+        cfg!(unix)
+    );
+    assert!(!has(service_with_fleet().with_page_checks(), false));
+    assert!(!has(service_with_fleet(), true));
+}
+
+#[test]
 fn confining_a_service_limits_every_child_it_starts() {
     let root = std::path::PathBuf::from("/tmp/hq-confined");
     let service = service_with_fleet().confined_to(Some(root.clone()));
@@ -447,4 +518,41 @@ fn a_verifier_or_a_url_goal_gets_web_fetch() {
         "read https://example.com/price and summarize"
     )));
     assert!(!has_web(&ChildRequest::new("g", "refactor the parser")));
+}
+
+/// With the parent's search settings, a child looks things up as its parent does; a child kept
+/// to one folder still cannot leave it.
+#[test]
+fn a_child_can_search_the_web_unless_it_is_confined() {
+    use hq_core::types::SubagentType;
+
+    let provider: Arc<dyn LlmProvider> = Arc::new(DummyProvider);
+    let config = SessionConfig::default();
+    let root = [std::path::PathBuf::from("/tmp")];
+    let service = service_with_fleet().with_web_search(crate::agents::WebSearchSettings {
+        searxng_url: None,
+        brave_api_key: None,
+        native: true,
+    });
+    let web_tools = |req: &ChildRequest, confined: bool| -> Vec<String> {
+        service
+            .build_inprocess_tools(
+                &config,
+                &provider,
+                &root,
+                confined,
+                child_wants_web(req),
+                child_is_read_only(req),
+            )
+            .iter()
+            .map(|t| t.name().to_string())
+            .filter(|n| n.starts_with("web_"))
+            .collect()
+    };
+    let mut explorer = ChildRequest::new("e", "which lenders are licensed here");
+    explorer.agent_type = SubagentType::Explorer;
+    assert_eq!(web_tools(&explorer, false), ["web_search", "web_fetch"]);
+    let general = ChildRequest::new("g", "compare the two options");
+    assert_eq!(web_tools(&general, false), ["web_search", "web_fetch"]);
+    assert!(web_tools(&explorer, true).is_empty());
 }

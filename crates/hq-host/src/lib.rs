@@ -18,7 +18,7 @@ pub mod space_events;
 mod spawn_params;
 mod turn_record;
 pub use file_facts::{FileFact, FileState, MAX_HASHED_BYTES, MAX_PATHS as MAX_FILE_FACT_PATHS};
-pub use names::{TERMINAL_PREFIX, check_folder_name, is_terminal_name};
+pub use names::{DESK_OPENED_PREFIX, TERMINAL_PREFIX, check_folder_name, is_terminal_name};
 pub use session_mcp::{
     OPENCODE_CONFIG_ENV, SESSION_FILE_ENV, SESSION_MCP_SERVER, SESSION_TOKEN_ENV, SESSION_URL_ENV,
     SessionMcp, codex_flags, endpoint_in, opencode_config, session_mcp, supports_session_mcp,
@@ -38,11 +38,19 @@ mod browser;
 #[cfg(unix)]
 mod chrome_install;
 #[cfg(unix)]
+mod chrome_profiles;
+#[cfg(unix)]
+pub use chrome_profiles::{
+    ChromeProfile, ProfileExtension, chrome_data_dir, chrome_profile_of, chrome_profiles,
+    default_user_data_dir,
+};
+#[cfg(unix)]
 mod meet_journal;
 #[cfg(unix)]
 pub use chrome_install::{
     InstallPlan, InstallReport, default_hosts_dir, embedded_version as chrome_extension_version,
-    install as install_chrome_host, refresh_extension as refresh_chrome_extension,
+    extension_id as chrome_extension_id, install as install_chrome_host,
+    refresh_extension as refresh_chrome_extension,
 };
 #[cfg(unix)]
 mod claude_trust;
@@ -153,7 +161,11 @@ mod publish;
 #[cfg(unix)]
 mod screen_phone;
 #[cfg(unix)]
+mod screen_phone_pair;
+#[cfg(unix)]
 mod screen_phone_unlock;
+#[cfg(unix)]
+mod screen_state;
 #[cfg(unix)]
 pub use publish::check_outgoing;
 #[cfg(unix)]
@@ -240,6 +252,9 @@ pub use host::{
 /// See [`hq_screen::hold_reachable`].
 #[cfg(unix)]
 pub use hq_screen::hold_reachable as hold_screen_reachable;
+/// See [`hq_screen::serve_windows_link`] and [`hq_screen::ensure_link_file`].
+#[cfg(unix)]
+pub use hq_screen::{ensure_link_file, serve_windows_link};
 #[cfg(unix)]
 pub use keys::encode_key;
 #[cfg(unix)]

@@ -173,7 +173,8 @@ class OnDeviceRecognitionService : RecognitionService() {
         val dictating = recognizerIntent?.getBooleanExtra(EXTRA_DICTATE, false) == true
         job = scope.launch {
             try {
-                ears.prepare()
+                // No loading first: [Ears.hear] opens the microphone and keeps what is said while the model loads, so the
+                // keyboard listens at once even when the model was let go.
                 val text = ears.hear(
                     stop,
                     wait = false,

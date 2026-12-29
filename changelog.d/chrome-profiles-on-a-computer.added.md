@@ -1,0 +1,1 @@
+**HQ in every Chrome profile.** `hq chrome profiles` lists your Chrome profiles and which lack HQ's extension, and the extension's popup lets you name each one. A command HQ's own wall keeps from a browser's data now says so, not that macOS refused.

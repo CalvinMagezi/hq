@@ -61,6 +61,7 @@ fn request(thread: &str, from: Option<&str>, topic: Option<&str>, confirm: bool)
         shared: None,
         new_stream: false,
         talk: None,
+        adds_to: None,
     }
 }
 

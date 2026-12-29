@@ -7,9 +7,11 @@
 //! as a test: read a file into a record, render the record, read the render, and require the two
 //! records to be equal on headings, paragraphs, lists, tables, links and the pictures they hold.
 
+use std::sync::Arc;
+
 use hq_convert::ingest::ConvertOptions;
 use hq_export::doc::{Block, Document, Inline, ListItem};
-use hq_export::{ExportOptions, Format, RenderOptions};
+use hq_export::{BrandLook, ExportOptions, Format, RenderOptions};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DocsError {
@@ -30,6 +32,10 @@ pub struct DocxOptions {
     pub accent: Option<String>,
     /// A cover page: the lines under the title, separated by `|` (empty for the title alone).
     pub cover: Option<String>,
+    /// A letter, a one-pager or an ordinary document (`suite_layout`).
+    pub layout: hq_export::Layout,
+    /// The brand the note is for (`suite_brand`), which the caller loads from the vault.
+    pub brand: Option<Arc<BrandLook>>,
 }
 
 impl DocxOptions {
@@ -41,6 +47,11 @@ impl DocxOptions {
             header: meta.header.unwrap_or_default(),
             accent: meta.accent,
             cover: meta.cover,
+            layout: meta
+                .layout
+                .map(|l| hq_export::Layout::parse(l.as_str()))
+                .unwrap_or_default(),
+            brand: None,
         }
     }
 }
@@ -69,6 +80,11 @@ pub fn render_docx_with(
     // (every note `office_create` makes starts with one) would print it twice.
     let markdown = without_leading_title(title, &markdown);
     let doc = Document::from_markdown(title, &markdown);
+    let base = options
+        .brand
+        .clone()
+        .map(hq_export::Theme::branded)
+        .unwrap_or_default();
     let opts = ExportOptions {
         render: RenderOptions {
             asset_root: asset_root.map(std::path::Path::to_path_buf),
@@ -76,11 +92,12 @@ pub fn render_docx_with(
                 toc: options.toc,
                 header: options.header.clone(),
                 cover: options.cover.clone(),
+                layout: options.layout,
                 accent: options
                     .accent
                     .as_ref()
-                    .map_or_else(|| hq_export::Theme::default().accent, |c| format!("#{c}")),
-                ..hq_export::Theme::default()
+                    .map_or_else(|| base.accent.clone(), |c| format!("#{c}")),
+                ..base
             },
             ..RenderOptions::default()
         },
@@ -91,19 +108,13 @@ pub fn render_docx_with(
         .map_err(|e| DocsError::Render(e.to_string()))
 }
 
-/// `markdown` without its first line when that line is a level 1 heading equal to `title`
-/// (ignoring case and spacing). Anything else is returned as it was.
+/// `markdown` without its first line when that line is a level 1 heading that only says `title`
+/// again ([`hq_convert::note_pdf::restates_title`]). Anything else is returned as it was.
 fn without_leading_title(title: &str, markdown: &str) -> String {
-    let norm = |s: &str| {
-        s.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-    };
     let trimmed = markdown.trim_start_matches(['\n', '\r']);
     let (first, rest) = trimmed.split_once('\n').unwrap_or((trimmed, ""));
     match first.trim_end().strip_prefix("# ") {
-        Some(heading) if !title.trim().is_empty() && norm(heading) == norm(title) => {
+        Some(heading) if hq_convert::note_pdf::restates_title(title, heading) => {
             rest.trim_start_matches(['\n', '\r']).to_string()
         }
         _ => markdown.to_string(),

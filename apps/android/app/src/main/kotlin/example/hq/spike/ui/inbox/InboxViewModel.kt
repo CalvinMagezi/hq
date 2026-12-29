@@ -18,7 +18,9 @@ import example.hq.spike.ui.shell.UndoResult
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.ui.helpers.AnswerCheck
 import example.hq.spike.ui.helpers.HelperWords
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +38,6 @@ import example.hq.spike.data.markRead
 import example.hq.spike.data.answerDialog
 import example.hq.spike.data.answerAsk
 import example.hq.spike.data.snoozeAsk
-import example.hq.spike.data.markThreadReviewed
 import example.hq.spike.data.sendSessionKeys
 import example.hq.spike.data.download
 import example.hq.spike.data.helperScreen
@@ -148,6 +149,10 @@ class InboxActions(
     val onAllowPattern: (InboxCard) -> Unit = {},
     val onAllowRule: (InboxCard) -> Unit = {},
     val onNotNow: (InboxCard) -> Unit = {},
+    /** A no to a connection's request that says why. */
+    val onDeclineWith: (InboxCard, String) -> Unit = { _, _ -> },
+    /** Opens a vault file a request would send. */
+    val onOpenRequestFile: (InboxCard, String, String) -> Unit = { _, _, _ -> },
     val onSandboxGrantAnswer: (InboxCard, SandboxGrantAnswer) -> Unit = { _, _ -> },
     val onDetails: (InboxCard?) -> Unit = {},
     val onClear: (InboxCard) -> Unit = {},
@@ -180,6 +185,8 @@ class InboxActions(
     val onReadAll: () -> Unit = {},
     /** Marks one update read: the person opened it. */
     val onRead: (InboxCard) -> Unit = {},
+    /** Marks a screenful and more read at once: the person left the Inbox with these on it. */
+    val onSeen: (List<InboxCard>) -> Unit = { it.forEach(onRead) },
     /** Removes a site from the ones HQ reads without asking; HQ asks again next time. */
     val onForgetSite: (String) -> Unit = {},
     /** Empties the Done list. */
@@ -208,6 +215,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = InboxActions(
         onRefresh = { viewModelScope.launch { refresh() } }, onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onAllowRule = { answer(it, allow = true, action = InboxWords.ALLOW_RULE_ACTION) }, onNotNow = { answer(it, allow = false) },
+        onDeclineWith = { card, note -> answer(card, allow = false, note = note) }, onOpenRequestFile = { card, path, name -> openPath(card, path, name) },
         onSandboxGrantAnswer = ::answerSandboxGrant,
         onDetails = { c -> _state.update { it.copy(details = c) } }, onClear = { clear(listOf(it)) },
         onClearAll = { clear(_state.value.shownUpdates) }, onUndo = ::undo, onDismissLine = { queue.latest()?.let { queue.expire(it) }; _state.update { it.copy(line = null) } },
@@ -218,13 +226,15 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
         onAskAnswer = ::answerAsk, onAskNotNow = ::putOffAsk, onApproveLowRisk = ::approveLowRisk, onFileHandoffs = ::fileHandoffs,
         onSecretFulfill = { id, values -> client.fulfillSecret(id, values) }, onSecretCancel = { id -> client.cancelSecret(id) }, onSecretResolved = ::secretResolved,
-        onReadAll = ::readAll, onRead = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
+        onReadAll = ::readAll, onRead = ::markRead, onSeen = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
     )
 
     init {
-        // What waited at the last read shows at once; the read below replaces it.
-        InboxCache.load(app)?.let { kept ->
-            _state.update { it.copy(needs = inboxLists(kept.items, emptyList()).needs, ownerOnlyCount = kept.needsOwnerOnly, sectioned = kept.sectioned) }
+        // What waited at the last read shows first; the read below replaces it. Read off the main thread: the kept list can be
+        // hundreds of items long, and the first screen must not wait for it.
+        viewModelScope.launch {
+            val (kept, needs) = withContext(Dispatchers.IO) { InboxCache.load(app)?.let { it to inboxLists(it.items, emptyList()).needs } } ?: return@launch
+            _state.update { if (it.loaded || frozen) it else it.copy(needs = needs, ownerOnlyCount = kept.needsOwnerOnly, sectioned = kept.sectioned) }
         }
         // The socket says when something waiting moved, so a card shows with its notice. The timer is the fallback: with no
         // socket it reads every beat, with one only once a minute has passed without a read.
@@ -285,7 +295,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 return@coroutineScope
             }
             // The waiting cards show as soon as their own list is here: history is longer, and only Done and the counts below need it.
-            val waiting = inboxLists(pending.items, emptyList())
+            val waiting = withContext(Dispatchers.Default) { inboxLists(pending.items, emptyList()) }
             val needs = withGrantDetails(withDeviceNames(waiting.needs))
             if (frozen || !reads.lands(turn)) return@coroutineScope
             val leaving = queue.pending + answered.ids
@@ -302,9 +312,10 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             val handoffsSafe = if (needs.count { it.sourceTask == HandoffDesk.SOURCE } < HandoffDesk.MIN) 0 else
                 try { HandoffDesk.safeCount(client.handoffs(), needs) } catch (e: HqUnavailable) { 0 }
             val secrets = secretsRead.await()
+            val done = withContext(Dispatchers.Default) { inboxDone(history?.items.orEmpty()) }
             if (!reads.lands(turn)) return@coroutineScope
             // A poll that began before an answer landed must not bring its card back beside the receipt.
-            _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, done = inboxLists(pending.items, history?.items.orEmpty()).done, handoffsSafe = handoffsSafe, sandboxStarters = starters) }
+            _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, done = done, handoffsSafe = handoffsSafe, sandboxStarters = starters) }
         }
     }
 
@@ -397,33 +408,34 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Fetches the item's file to the app's cache with the owner's own sign-in and hands it to the app that opens that kind of file. */
     private fun openFile(card: InboxCard) {
-        val path = card.file ?: return
-        val name = card.fileName ?: return
+        openPath(card, card.file ?: return, card.fileName ?: return)
+    }
+
+    private fun openPath(card: InboxCard, path: String, name: String) {
         viewModelScope.launch {
             val app = getApplication<Application>()
             val failed = { _state.update { it.copy(line = InboxLine(app.getString(R.string.chat_file_link_missing))) } }
             try {
                 val dest = java.io.File(app.cacheDir, "chat-files/${name.replace('/', '_')}")
                 client.download(path, dest)
-                val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", dest)
-                val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
-                app.startActivity(
-                    android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
-                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-                actions.onRead(card)
+                if (example.hq.spike.ui.page.SealedPage.isPage(name)) {
+                    example.hq.spike.ui.page.SealedPage.open(app, dest)
+                } else {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", dest)
+                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+                    app.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+                // Opening what a request would send is not reading the request.
+                if (path == card.file) actions.onRead(card)
             } catch (e: HqUnavailable) {
                 failed()
             } catch (e: android.content.ActivityNotFoundException) {
                 failed()
             }
         }
-    }
-
-    /** Marks outside-text replies in [threadId] up to [through] as reviewed, then refreshes notifications. */
-    suspend fun markThreadReviewed(threadId: String, through: String) {
-        client.markThreadReviewed(threadId, through)
-        readAgain()
     }
 
     /**
@@ -543,7 +555,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun answer(card: InboxCard, allow: Boolean, action: String? = null) = submitAnswer(card, leavesAtOnce = true) {
+    private fun answer(card: InboxCard, allow: Boolean, action: String? = null, note: String? = null) = submitAnswer(card, leavesAtOnce = true) {
         if (card.dialog != null) {
             // The server answers the dialog it read, and refuses one that moved on (409, handled by submitAnswer).
             client.answerDialog(card.id, if (allow) "approve" else "decline")
@@ -552,7 +564,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             // A helper is answered in its own terminal first, and only if its screen still shows the dialog this card quoted.
             if (card.kind == CardKind.HelperAsks && card.sessionId != null && !answerHelper(card, if (allow) "enter" else "esc")) return@submitAnswer
-            client.answerNotification(card.id, action ?: InboxWords.actionFor(card.kind, allow))
+            client.answerNotification(card.id, action ?: InboxWords.actionFor(card.kind, allow), note = note)
         }
         val spoken = allow && card.kind == CardKind.Approval && card.quote != null && card.threadId != null
         // The card leaves now, not after the refresh below has read the lists again: that read is several requests one after another.
@@ -673,11 +685,16 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun markRead(card: InboxCard) {
-        if (card.read != false) return
-        _state.update { it.copy(updates = it.updates.map { u -> if (u.id == card.id) u.copy(read = true) else u }) }
+    private fun markRead(card: InboxCard) = markRead(listOf(card))
+
+    /** One change on screen however many there are: leaving the Inbox marks every line seen, which can be hundreds. */
+    private fun markRead(cards: List<InboxCard>) {
+        val unread = cards.filter { it.read == false }
+        if (unread.isEmpty()) return
+        val seen = unread.mapTo(HashSet()) { it.id }
+        _state.update { it.copy(updates = it.updates.map { u -> if (u.id in seen) u.copy(read = true) else u }) }
         viewModelScope.launch {
-            try { card.ids.forEach { client.markRead(it) } } catch (e: HqUnavailable) { /* the next poll shows what HQ holds */ }
+            try { unread.forEach { card -> card.ids.forEach { client.markRead(it) } } } catch (e: HqUnavailable) { /* the next poll shows what HQ holds */ }
         }
     }
 
@@ -747,15 +764,18 @@ fun inboxLists(pending: List<example.hq.spike.data.HqClient.InboxItem>, history:
     val cards = pending.filter { it.sourceTask != SECRET_REQUEST_SOURCE }.map(InboxWords::card)
     val needs = cards.filter { it.kind != CardKind.Update }
         .sortedWith(compareBy({ NEEDS_ORDER.indexOf(it.kind) }, { if (it.kind == CardKind.Approval || it.kind == CardKind.TaskReview) it.createdAt else "" }))
-    val done = history.filter { it.kind == "action_needed" && (it.state == "approved" || it.state == "dismissed" || it.expiredReason != null) }
+    return InboxLists(needs, foldUpdates(cards.filter { it.kind == CardKind.Update }), inboxDone(history))
+}
+
+/** The history's decided and gone entries, for Done. */
+fun inboxDone(history: List<example.hq.spike.data.HqClient.InboxItem>): List<DoneEntry> =
+    history.filter { it.kind == "action_needed" && (it.state == "approved" || it.state == "dismissed" || it.expiredReason != null) }
         .map {
             val card = InboxWords.card(it)
             val title = card.title
             if (it.expiredReason != null) DoneEntry(it.id, title, it.createdAt, expired = true, note = InboxWords.clearedNote(it.expiredReason))
             else DoneEntry(it.id, InboxWords.decidedWord(card.kind, it.state == "approved") + title, it.createdAt)
         }
-    return InboxLists(needs, foldUpdates(cards.filter { it.kind == CardKind.Update }), done)
-}
 
 private const val SAME_EVENT_SECS = 60L
 private const val MAX_SECRET_RECEIPTS = 5
@@ -763,14 +783,18 @@ private const val SECRET_RECEIPT_KEEP_MS = 120_000L
 
 /** One row per event: updates with the same words within a minute are one event. The row keeps every id, so clearing it clears them all. */
 fun foldUpdates(updates: List<InboxCard>): List<InboxCard> {
-    val kept = mutableListOf<InboxCard>()
+    val kept = ArrayList<InboxCard>(updates.size)
+    // The rows under each title and body, with each time read once. Looking through every row for every update, and reading two
+    // times for each pair, held the screen still for most of a second once a few hundred updates had piled up.
+    val rows = HashMap<Pair<String, String>, MutableList<Pair<Int, java.time.Instant>>>()
     for (u in updates) {
         val at = example.hq.spike.data.Instants.parse(u.createdAt)
-        val i = kept.indexOfFirst { o ->
-            val other = example.hq.spike.data.Instants.parse(o.createdAt)
-            o.title == u.title && o.body == u.body && at != null && other != null && kotlin.math.abs(java.time.Duration.between(at, other).seconds) <= SAME_EVENT_SECS
-        }
-        if (i < 0) kept += u else kept[i] = kept[i].copy(alsoIds = kept[i].alsoIds + u.ids, read = if (kept[i].read == false || u.read == false) false else kept[i].read ?: u.read)
+        val words = u.title to u.body
+        val i = if (at == null) null else rows[words]?.firstOrNull { kotlin.math.abs(java.time.Duration.between(at, it.second).seconds) <= SAME_EVENT_SECS }?.first
+        if (i == null) {
+            if (at != null) rows.getOrPut(words) { mutableListOf() }.add(kept.size to at)
+            kept += u
+        } else kept[i] = kept[i].copy(alsoIds = kept[i].alsoIds + u.ids, read = if (kept[i].read == false || u.read == false) false else kept[i].read ?: u.read)
     }
     return kept
 }

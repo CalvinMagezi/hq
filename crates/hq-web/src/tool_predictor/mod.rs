@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hq_agent::{native_hq::uses_vault_tool_tiering, tool_hint::likely_tools};
+use hq_agent::tool_hint::likely_tools;
 use hq_memory::local_embed::embed_cached_only;
 use hq_tool_api::traits::{self, Trait};
 use serde::Serialize;
@@ -63,22 +63,19 @@ fn make_report(state: &WsState, history: &History, vectors: Option<&[Vec<f32>]>)
             .hq_config
             .as_ref()
             .is_some_and(|config| config.sends_slim_prompt());
-        let catalog: Vec<_> = registry
+        let (loaded, catalog): (Vec<_>, Vec<_>) = registry
             .list()
             .into_iter()
-            .filter(|tool| !traits::has(&tool.name, Trait::EagerPhone))
-            .filter(|tool| mobile || !traits::has(&tool.name, Trait::CapabilityFloor))
             .filter_map(|summary| registry.get(&summary.name))
             .map(|tool| (tool.name().to_string(), tool.effective_hint().into_owned()))
-            .collect();
+            // What the chat sends in full, as the session builder decides it.
+            .partition(|(name, _)| {
+                traits::has(name, Trait::EagerPhone)
+                    || (!mobile && traits::has(name, Trait::CapabilityFloor))
+            });
         let mut score = Score::default();
         for turn in &history.turns {
-            let predictions = if mobile || uses_vault_tool_tiering(&turn.text) {
-                likely_tools(&turn.text, &catalog)
-            } else {
-                Vec::new()
-            };
-            score.add(predictions, turn);
+            score.add(likely_tools(&turn.text, &catalog, &loaded), turn);
         }
         score
     });

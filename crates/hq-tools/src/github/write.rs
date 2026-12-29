@@ -140,7 +140,7 @@ impl HqTool for GithubWriteTool {
         }
         env_token().is_err().then(|| {
             "HQ has no GitHub sign-in it may write with, so this cannot be published yet. The \
-             owner connects it once from the phone (Settings, Connect GitHub), or a helper on a \
+             owner connects it once in Settings, Lockbox, GitHub, or a helper on a \
              connected computer publishes with that computer's own login \
              (`harness_session_publish`)."
                 .to_string()

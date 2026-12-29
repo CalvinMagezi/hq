@@ -185,6 +185,20 @@ pub fn finish(
     Ok(changed > 0)
 }
 
+/// Cancels this grant's waiting tasks on one approval, when its card is taken back.
+pub fn cancel_for_key(
+    conn: &Connection,
+    grant_id: &str,
+    approval_key: &str,
+    now: i64,
+) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE mcp_tasks SET state = 'cancelled', call = NULL, stored = NULL, updated_at = ?3
+         WHERE grant_id = ?1 AND approval_key = ?2 AND state = 'waiting'",
+        params![grant_id, approval_key, now],
+    )?)
+}
+
 /// Cancels a waiting task and drops the call. A running one cannot be stopped: false.
 pub fn cancel(conn: &Connection, id: &str, now: i64) -> Result<bool> {
     let changed = conn.execute(

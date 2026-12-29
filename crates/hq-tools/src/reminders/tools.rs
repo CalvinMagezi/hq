@@ -317,7 +317,10 @@ impl HqTool for RemindCreate {
         )
     }
     async fn execute(&self, args: Value) -> Result<Value> {
-        let title = str_arg(&args, "title").ok_or_else(|| anyhow::anyhow!("title is required"))?;
+        // Models carry `text` over from other tools.
+        let title = str_arg(&args, "title")
+            .or_else(|| str_arg(&args, "text"))
+            .ok_or_else(|| anyhow::anyhow!("title is required"))?;
         let (tz, stand_in) = self.0.zone_for_new(&args)?;
         let now = Utc::now().timestamp();
         let due = time_from(&args, tz, now)?
@@ -332,7 +335,14 @@ impl HqTool for RemindCreate {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let file = str_arg(&args, "file")
-            .map(|f| crate::deliver::checked_vault_file(&self.0.vault_path, f))
+            .map(|f| {
+                anyhow::ensure!(
+                    !f.ends_with(".md"),
+                    "`file` is for an export the ping opens, such as a pdf or xlsx. Put the \
+                     words about a note, or its path, in `note` instead."
+                );
+                crate::deliver::checked_vault_file(&self.0.vault_path, f)
+            })
             .transpose()?;
         let origin = self.0.origin.clone().unwrap_or_default();
         let source = if origin.ui {
@@ -649,6 +659,13 @@ mod tests {
         assert_eq!(stored.file.as_deref(), Some("Exports/report.xlsx"));
         assert!(make("_data/secret.xlsx").await.is_err());
         assert!(make("Exports/missing.xlsx").await.is_err());
+        let note = make("Notebooks/Rent.md").await.unwrap_err();
+        assert!(note.to_string().contains("`note`"), "{note}");
+        let out = tool(&t, "remind_create")
+            .execute(json!({"text": "Call the landlord", "in_minutes": 9, "tz": "Africa/Kampala"}))
+            .await
+            .unwrap();
+        assert_eq!(out["title"], "Call the landlord");
     }
 
     #[test]

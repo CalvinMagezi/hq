@@ -60,7 +60,7 @@ private val FadeHeight = 40.dp
 
 /**
  * A note read in the chat, over a dimmed screen with its top edge 96 dp down. It is always the tall state of the
- * board; the half-height start the board mentions is not built (see TECHDEBT). Footer: Open in Notes, Ask about this.
+ * board; the half-height start the board mentions is not built. Footer: Open in Notes, Ask about this.
  */
 @Composable
 fun NoteSheetView(sheet: NoteSheet, blocks: BlockActions, onClose: () -> Unit, onOpenInNotes: () -> Unit, onAsk: () -> Unit, onMenu: () -> Unit) {

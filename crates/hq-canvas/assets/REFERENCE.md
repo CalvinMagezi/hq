@@ -27,6 +27,12 @@ own, or sit on a board.
 </canvas>
 ```
 
+## One product, one look
+
+`<canvas brand="name">` (or on one board) draws in that brand: its colours, corner radius and,
+with `<image src="brand:logo"/>`, its logo. `help` lists the brands there are. Use it for every
+screen of the same product, and name colours (accent, surface, muted) rather than hex.
+
 ## Boards
 
 `<board name size theme accent direction="row" pad gap align justify bg x y w h>`
@@ -179,10 +185,12 @@ radius,height turned around the upright axis: cups, bowls, knobs, bottles); `ext
 (a flat outline in x,y pushed `d` deep: brackets, letters, gables); `pipe points dia` (a round rod
 along points x,y or x,y,z, corners bent to `bend`: handles, bent legs, rails, hooks; repeat the
 first point to close it; the points give the rod's own shape, placed like any part).
-`holes="x,y,dia x,y,w,h"` cuts round or square-cornered holes (windows, slots), each with some edge left round it, through
+`holes="x,y,dia x,y,w,h"` cuts round or square-cornered holes (windows, slots), through
 an extrude,
 or through a box from the front (from above on a flat board such as a shelf), measured from
-its middle (x then y, or x then front on a flat board). A gable roof is an extrude with a triangle outline, `d` as long as the
+its middle (x then y, or x then front on a flat board). A square-cornered one that reaches a top or
+bottom edge is cut out of it, as a door at the foot of a wall; others leave some edge round them.
+A gable roof is an extrude with a triangle outline, `d` as long as the
 house, on `top`.
 
 The first part takes no placing or copying. Further parts written beside it attach to it.
@@ -190,7 +198,8 @@ The first part takes no placing or copying. Further parts written beside it atta
 Placing, against the part it is nested in: `side` = top (default), bottom, left, right, front,
 back or center. `align` = faces to line up (`"left front"`), with `inset` in from them. `gap`
 away from the face (negative sinks in). `align="floor"` stands a part and what is on it on the
-floor, as a stool beside a table. `offset="x y z"` is a last nudge. `turn="x y z"` turns
+floor, as a stool beside a table. `on="seat"` attaches a part to any part
+written before it, named with `id="seat"`, not the one it is written in. `offset="x y z"` is a last nudge. `turn="x y z"` turns
 the part itself, in degrees. `color` is a hex. `round="r"` rounds the edges of a box or the rims
 of a cylinder; use a little on anything a hand touches. `finish="gloss"` (paint, glaze, plastic)
 or `"metal"` shines; the default is matte.
@@ -199,3 +208,6 @@ Copies, each carrying what is nested in it: `mirror="x"`, `"z"` or `"xz"` reflec
 side; `repeat="4" axis="y"` spaces them evenly; `ring="6"` sets them round the upright axis, or
 round `axis="x"` or `"z"` for spokes and clock marks (move the first one off centre with `align` or
 `side`).
+
+Export the object as a file with canvas action `export`: `format="stl"` for 3D printing
+(millimetres, z up, no colour) or `"glb"` for 3D viewers and editors (parts named, with colours).

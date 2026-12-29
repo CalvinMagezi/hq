@@ -14,6 +14,49 @@ const NESTED_FRONTMATTER_MARKER: &str = "_system/.repairs/nested-frontmatter-v2"
 const SOURCE: &str = "note-repair";
 const EXAMPLES_SHOWN: usize = 10;
 
+const SOUL_NOTE: &str = "_system/SOUL.md";
+
+/// Every default HQ has shipped for `_system/SOUL.md` before the current one. A note that is still
+/// byte for byte one of these was never edited, so nothing of the owner's is lost by replacing it.
+const OLD_DEFAULT_SOULS: [&str; 3] = [
+    "b3:a6544972b619706a007f51e6292b164521caf07e1bbb9a892e129535a9c3ab41",
+    "b3:d46d28e2f4634c3b7c35d412da7e9fa119a1dd01cb835f86bf22d32a20e62874",
+    "b3:4f2ef461410195197f05dc744419649c0e9159379ac14827743dceec3ca1d025",
+];
+
+/// Brings an untouched default identity note up to the current one. An install keeps the text it
+/// was seeded with for good otherwise, however far HQ has moved since. The old text is kept in
+/// `_system/history/soul/`.
+pub fn refresh_default_soul(vault_path: &Path) {
+    replace_untouched_soul(vault_path, &OLD_DEFAULT_SOULS);
+}
+
+fn replace_untouched_soul(vault_path: &Path, old_defaults: &[&str]) {
+    let path = vault_path.join(SOUL_NOTE);
+    let Ok(old) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    if !old_defaults.contains(&hq_db::search::content_hash(&old).as_str()) {
+        return;
+    }
+    let history = vault_path.join("_system/history/soul");
+    let kept = history.join(format!(
+        "{}.md",
+        chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
+    ));
+    let saved = std::fs::create_dir_all(&history)
+        .and_then(|()| std::fs::write(&kept, &old))
+        .map_err(anyhow::Error::from)
+        .and_then(|()| {
+            hq_core::fs_atomic::write_atomic(&path, crate::commands::content::SOUL.as_bytes())
+                .map_err(anyhow::Error::from)
+        });
+    match saved {
+        Ok(()) => info!(kept = %kept.display(), "note-repair: updated the default identity note"),
+        Err(e) => warn!(error = %e, "note-repair: could not update the identity note"),
+    }
+}
+
 pub fn repair_nested_frontmatter_once(vault_path: &Path, db: &Database) {
     let marker = vault_path.join(NESTED_FRONTMATTER_MARKER);
     if marker.exists() {
@@ -86,6 +129,41 @@ fn summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_untouched_default_identity_note_is_replaced() {
+        let vault = tempfile::tempdir().unwrap();
+        let path = vault.path().join(SOUL_NOTE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let shipped = "---\npinned: true\n---\nan old default\n";
+        let hash = hq_db::search::content_hash(shipped);
+
+        std::fs::write(&path, format!("{shipped}a line of mine\n")).unwrap();
+        replace_untouched_soul(vault.path(), &[&hash]);
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .ends_with("a line of mine\n")
+        );
+
+        std::fs::write(&path, shipped).unwrap();
+        replace_untouched_soul(vault.path(), &[&hash]);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            crate::commands::content::SOUL
+        );
+        let kept: Vec<_> = std::fs::read_dir(vault.path().join("_system/history/soul"))
+            .unwrap()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(kept, [shipped]);
+
+        // The current default is not one of the old ones, so a later start leaves it alone.
+        assert!(
+            !OLD_DEFAULT_SOULS
+                .contains(&hq_db::search::content_hash(crate::commands::content::SOUL).as_str())
+        );
+    }
 
     #[test]
     fn the_repair_runs_once_and_reports_to_the_inbox() {

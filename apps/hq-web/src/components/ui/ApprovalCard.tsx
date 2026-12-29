@@ -1,7 +1,8 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { t } from '~/strings'
 import type { WaitingQuote } from '~/lib/waiting'
-import type { ApprovalSummaryRow } from '~/lib/notificationsApi'
+import type { ApprovalSummaryRow, RequestView } from '~/lib/notificationsApi'
+import { RequestBody, requestIsCut } from './RequestBody'
 import { isMacPlatform } from '~/lib/keyWords'
 
 const QUOTE_LIMIT = 600
@@ -85,6 +86,10 @@ export function allowTone(loses: boolean | undefined): 'danger' | 'ask' {
 }
 
 export interface ApprovalCardProps {
+  /** The request laid out to be read; shown in place of the call, which stays under "Show the exact request". */
+  request?: RequestView | null
+  /** The card's words as HQ wrote them, when there is no tool call to quote. */
+  exact?: string | null
   /** The tool name, when the server recorded a tool call. */
   tool?: string | null
   /** The arguments, or the command text when the request is a shell command. */
@@ -133,7 +138,10 @@ export function ApprovalCard(p: ApprovalCardProps) {
     setOpenRaw(v)
     if (v) setSeen(true)
   }
-  const reading = Boolean(p.requireDetailsFirst) && !seen
+  const request = p.request ?? null
+  const cutRequest = request !== null && requestIsCut(request)
+  // What is cut from a closed card is read before it can be allowed.
+  const reading = (Boolean(p.requireDetailsFirst) || cutRequest) && !seen
   const allowEnabled = p.canAllow !== false && !reading
   const raw = p.command ?? quoteArgs(p.args)
   const cut = raw.length > QUOTE_LIMIT
@@ -141,8 +149,8 @@ export function ApprovalCard(p: ApprovalCardProps) {
   const allow = allowLabel(p.loses, p.verb)
   const allowHint = allowKeyHint()
   // HQ quotes the message when the request is about sending words; the call itself sits under "Show the exact request".
-  const message = p.command ? null : p.message
-  const wordsOnly = p.runs === false && !p.tool && !raw && Boolean(p.inWords)
+  const message = p.command || p.request ? null : p.message
+  const wordsOnly = !p.request && p.runs === false && !p.tool && !raw && Boolean(p.inWords)
   const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
   // Words that only say the quoted command again tell the person nothing new.
   const repeats = raw !== '' && plain(raw).includes(plain(p.inWords ?? ''))
@@ -169,14 +177,18 @@ export function ApprovalCard(p: ApprovalCardProps) {
       {quote(raw || p.inWords || '', 'approval-full', false)}
     </details>
   )
-  const summary = p.summary?.length ? p.summary : null
+  const summary = !request && p.summary?.length ? p.summary : null
   const facts = (rows: ApprovalSummaryRow[]) => (
     <dl className="hq-approval-summary" data-testid="approval-summary">
       {rows.map((row) => (
         <div key={row.label}>
           <dt className="text-xs a-muted">{row.label}</dt>
           <dd className="a-body-sm">
-            <code className="whitespace-pre-wrap break-words">{row.value}</code>
+            {row.prose ? (
+              <span className="whitespace-pre-wrap break-words">{row.value}</span>
+            ) : (
+              <code className={`whitespace-pre-wrap break-words${row.clip && !open ? ' line-clamp-4' : ''}`}>{row.value}</code>
+            )}
           </dd>
         </div>
       ))}
@@ -187,7 +199,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
     <section
       className="a-card is-approval"
       tabIndex={0}
-      aria-label={[t('approval_head', { who: t('approval_who_hq') }), p.title].filter(Boolean).join(': ')}
+      aria-label={[t('approval_head', { who: p.request?.who ?? t('approval_who_hq') }), p.title].filter(Boolean).join(': ')}
       onKeyDown={(e) =>
         handleApprovalKeyDown(e, {
           busy: p.busy,
@@ -221,6 +233,17 @@ export function ApprovalCard(p: ApprovalCardProps) {
           </details>
         </>
       )}
+      {request && (
+        <>
+          <RequestBody view={request} full={open} />
+          {open && (
+            <details className="hq-approval-call" data-testid="approval-details">
+              <summary>{t('approval_show_call')}</summary>
+              {quote(raw || p.exact || p.inWords || '', 'approval-full', false)}
+            </details>
+          )}
+        </>
+      )}
       {!message && summary && (
         <>
           <p className="text-xs font-semibold">{p.quoteTitle}</p>
@@ -239,7 +262,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
         </>
       )}
       {wordsOnly && <p className="a-body-sm">{p.inWords}</p>}
-      {!message && !summary && !wordsOnly && (
+      {!request && !message && !summary && !wordsOnly && (
         <>
           <p className="text-xs font-semibold">{p.quoteTitle}</p>
           {call}
@@ -256,7 +279,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
           {t(p.readReason === 'outside_text' ? 'approval_read_outside' : 'approval_read_long')}
         </p>
       )}
-      {p.inWords && !wordsOnly && !repeats && (!summary || open) && (
+      {!request && p.inWords && !wordsOnly && !repeats && (!summary || open) && (
         <>
           <p className="text-xs font-semibold">{t('approval_in_words')}</p>
           <p className="text-xs">{p.inWords}</p>
@@ -291,9 +314,9 @@ export function ApprovalCard(p: ApprovalCardProps) {
             {t('approval_review_allow')}
           </button>
         )}
-        {summary && (
+        {(summary || request) && (
           <button type="button" className="a-btn quiet compact" aria-expanded={open} data-testid="approval-toggle" onClick={() => setOpen(!open)}>
-            {open ? t('approval_hide') : t('approval_details')}
+            {open ? t(request ? 'request_show_less' : 'approval_hide') : t(cutRequest ? 'request_read_all' : 'approval_details')}
           </button>
         )}
         {p.more}

@@ -223,7 +223,7 @@ class SafeModeActivity : Activity() {
             }
             val out = contentResolver.openOutputStream(uri, "w") ?: throw java.io.IOException("No output")
             val result = out.buffered(1 shl 16).use { stream ->
-                NotesCopy.write(p, stream, cancelled = { cancel }, onDatabaseCopied = { if (held) { release(); held = false } }) { pr -> main.post { progress(pr) } }
+                NotesCopy.write(p, stream, staging = cacheDir, cancelled = { cancel }, onDatabaseCopied = { if (held) { release(); held = false } }) { pr -> main.post { progress(pr) } }
             }
             NotesCopy.clearPending(filesDir)
             NotesCopy.recordCopy(filesDir, System.currentTimeMillis(), NotesCopy.onThisPhone(uri.authority, runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()))

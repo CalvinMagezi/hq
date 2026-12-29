@@ -175,6 +175,15 @@ fn inside(source: &mut String, el: &Element) -> Range<usize> {
     open_end..close
 }
 
+/// The attributes of this kind of element that hold another element's id.
+pub(crate) fn names_another(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::Link | Kind::Message => &["from", "to"],
+        Kind::Part => &["on"],
+        _ => &[],
+    }
+}
+
 /// The element's markup with a new id on everything in it, and links between them kept.
 fn copied(source: &str, canvas: &Canvas, el: &Element) -> (String, String) {
     let mut all = Vec::new();
@@ -208,8 +217,7 @@ fn copied(source: &str, canvas: &Canvas, el: &Element) -> (String, String) {
         let mut attrs = e.attrs.clone();
         attrs.retain(|(k, _)| k != "id");
         for (key, value) in &mut attrs {
-            let link = matches!(e.kind, Kind::Link | Kind::Message);
-            if link && (key == "from" || key == "to") {
+            if names_another(e.kind).contains(&key.as_str()) {
                 if let Some(new) = renamed.get(value.as_str()) {
                     value.clone_from(new);
                 }

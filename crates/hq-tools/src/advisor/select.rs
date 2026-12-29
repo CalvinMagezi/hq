@@ -32,7 +32,8 @@ impl Candidate {
 /// with no model or no credential is left out, as the chain does.
 pub fn from_config(config: &HqConfig) -> Vec<Candidate> {
     let creds = ConfigCredentials::from_config(config);
-    let backends = config.backends_in_force();
+    // HQ decides to consult, so a plan kept for the owner's own messages is left out.
+    let backends = config.backends_for(true);
     let mut out = Vec::new();
     for name in backends.chain_order() {
         let Some(entry) = backends.backend(&name).filter(|e| e.enabled) else {

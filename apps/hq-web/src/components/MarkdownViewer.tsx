@@ -12,7 +12,7 @@ import { blockRemoteImages } from '~/lib/remoteImages'
 import { chartSlot, fillChartSlots } from '~/lib/chartSlots'
 import { commentMarker, foldComments, isCommentLang } from '~/lib/commentView'
 import { parseChart, parseMermaidPie, renderChartHtml } from '~/lib/chart'
-import { codespanHtml, vaultFileLinkTarget, vaultLinkTarget } from '~/lib/noteRefs'
+import { codespanHtml, hasFilePage, vaultAnchorAttrs, vaultFileLinkTarget, vaultLinkTarget } from '~/lib/noteRefs'
 import { wikilinkExtension } from '~/lib/wikilinks'
 import { isHtmlPath } from '~/lib/htmlDashboard'
 import { downloadVaultFile, vaultFileExists } from '~/lib/vaultApi'
@@ -40,7 +40,8 @@ const drawn = new Map<string, string>()
 const DRAWN_MAX_CHARS = 2_000_000
 let drawnChars = 0
 
-function renderHtml(markdown: string, chipIds = false): string {
+/** `keep` is false for a reply still being written: each of its states is drawn once, and keeping them pushed out the saved ones. */
+function renderHtml(markdown: string, chipIds = false, keep = true): string {
     const key = `${chipIds ? 1 : 0}${markdown}`
     const kept = drawn.get(key)
     if (kept !== undefined) {
@@ -52,7 +53,7 @@ function renderHtml(markdown: string, chipIds = false): string {
     const html = drawHtml(markdown, chipIds)
     // Code still waiting for its colours is drawn again once they can be had.
     const size = key.length + html.length
-    if (!html.includes(PENDING_COLOUR) && size < DRAWN_MAX_CHARS / 4) {
+    if (keep && !html.includes(PENDING_COLOUR) && size < DRAWN_MAX_CHARS / 4) {
         drawn.set(key, html)
         drawnChars += size
         for (const [oldKey, oldHtml] of drawn) {
@@ -73,10 +74,10 @@ function drawHtml(markdown: string, chipIds: boolean): string {
 }
 
 /** A chat reply's first paint. An empty bubble would collapse the chat and throw the reader's place away. */
-function firstHtml(content: string, bare: boolean | undefined): string {
+function firstHtml(content: string, bare: boolean | undefined, live: boolean | undefined): string {
     if (!bare || !markedReady) return ''
     try {
-        return renderHtml(content || '', true)
+        return renderHtml(content || '', true, !live)
     } catch {
         return ''
     }
@@ -128,6 +129,8 @@ function configureMarked() {
                 return `<blockquote class="md-blockquote">${this.parser.parse(token.tokens)}</blockquote>`
             },
             link(this: any, token: any) {
+                const vault = vaultAnchorAttrs(token.href)
+                if (vault) return `<a ${vault} class="md-link">${this.parser.parseInline(token.tokens)}</a>`
                 return `<a href="${token.href}" class="md-link" target="_blank" rel="noopener noreferrer">${this.parser.parseInline(token.tokens)}</a>`
             },
             table(this: any, token: any) {
@@ -160,9 +163,9 @@ export function tableText(table: HTMLTableElement): string {
 /** Resolves once chat replies render on their first paint: now, since nothing is waited for. */
 export const markdownReady = () => Promise.resolve()
 
-/** `bare` drops the frontmatter panel and selection toolbar, for chat bubbles. */
-export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: { content: string; activePath?: string; zoom?: number; bare?: boolean; onOpenFile?: (path: string) => void }) {
-    const [html, setHtml] = useState(() => firstHtml(content, bare))
+/** `bare` drops the frontmatter panel and selection toolbar, for chat bubbles; a live one is a reply still being written. */
+export function MarkdownViewer({ content, activePath, zoom, bare, live, onOpenFile }: { content: string; activePath?: string; zoom?: number; bare?: boolean; live?: boolean; onOpenFile?: (path: string) => void }) {
+    const [html, setHtml] = useState(() => firstHtml(content, bare, live))
     // The same object while the html is the same: React 19 sets innerHTML again for a new `{ __html }`
     // object even when the text is equal, which redrew every message in the chat on each keystroke.
     const inner = useMemo(() => ({ __html: html }), [html])
@@ -202,12 +205,12 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
             }
             setFrontmatter(fm)
 
-            const result = renderHtml(md, !!bare)
+            const result = renderHtml(md, !!bare, !live)
             if (active) setHtml(result)
             // A code block drawn plain while the highlighter loaded is drawn again once it has.
             if (result.includes(PENDING_COLOUR)) {
                 await loadHighlighter()
-                if (active) setHtml(renderHtml(md, !!bare))
+                if (active) setHtml(renderHtml(md, !!bare, !live))
             }
         }
 
@@ -216,7 +219,7 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
             if (active) setHtml(`<div style="white-space: pre-wrap">${escapeHtml(content || '')}</div>`)
         })
         return () => { active = false }
-    }, [content, bare])
+    }, [content, bare, live])
 
     // A link to a file HQ says it made may name one that was never written: flag it before it is clicked.
     useEffect(() => {
@@ -224,7 +227,8 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
         if (!container) return
         let active = true
         container.querySelectorAll<HTMLAnchorElement>('a.md-link').forEach((link) => {
-            const file = vaultFileLinkTarget(link.getAttribute('href'))
+            if (link.hasAttribute('data-vault-note')) return
+            const file = link.getAttribute('data-vault-file') ?? vaultFileLinkTarget(link.getAttribute('href'))
             if (!file) return
             void vaultFileExists(file).then((exists) => {
                 if (!active || exists) return
@@ -287,8 +291,16 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
                     else useVaultNoteStore.getState().openNote(file, trigger)
                     return
                 }
-                const name = file.split('/').pop() ?? file
-                downloadVaultFile(file, name).catch(() => toastNotice(t('chat_file_link_missing')))
+                const missing = () => toastNotice(t('chat_file_link_missing'))
+                // What HQ can show opens in HQ: the shell owns the router, so it is told which file.
+                if (hasFilePage(file)) {
+                    void vaultFileExists(file).then((exists) => {
+                        if (exists) window.dispatchEvent(new CustomEvent('hq:open-file', { detail: file }))
+                        else missing()
+                    })
+                    return
+                }
+                downloadVaultFile(file, file.split('/').pop() ?? file).catch(missing)
             }
 
             const fileBtn = (e.target as Element).closest<HTMLElement>('[data-vault-file]')

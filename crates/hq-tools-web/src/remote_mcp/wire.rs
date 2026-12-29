@@ -18,10 +18,15 @@ use serde_json::{Value, json};
 use super::params::{self, ParamHeader};
 
 /// The most a server reply may be. A tool reply is cut far below this before a model
-/// sees it; the cap only keeps a hostile or broken server from filling memory.
-pub(super) const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+/// sees it; the cap only keeps a hostile or broken server from filling memory. An email with a
+/// few phone photos in it is well over ten megabytes.
+pub(super) const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 /// Pages of a listing that are read.
 const MAX_PAGES: usize = 20;
+/// Tool names in one hint: enough for a server that lists a few and runs the rest through them.
+const MAX_NAMES_SHOWN: usize = 20;
+/// The longest input schema a failed call is answered with.
+const MAX_SCHEMA_BYTES: usize = 2_000;
 const MAX_ERROR_CHARS: usize = 500;
 
 const NOW: &str = "2026-07-28";
@@ -117,6 +122,51 @@ pub(super) fn forget(name: &str) {
     known().retain(|(n, _), _| n != name);
 }
 
+/// The tools of one listing, in the server's order, each with its input schema.
+type Listing = Vec<(String, Value)>;
+type Listings = HashMap<(String, String), Arc<Listing>>;
+
+/// Each server's last listing. Kept apart from [`KNOWN`], which forgets a server after a refused
+/// call, the very moment its listing is wanted.
+static LISTED: LazyLock<Mutex<Listings>> = LazyLock::new(Default::default);
+
+/// What the server last listed, when it has been asked since HQ started.
+fn listed(name: &str, url: &str) -> Option<Arc<Listing>> {
+    let all = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+    all.get(&(name.to_string(), url.to_string())).cloned()
+}
+
+/// The arguments `tool` takes, so a refused call can be put right without guessing.
+pub(super) fn takes(name: &str, url: &str, tool: &str) -> Option<String> {
+    let listed = listed(name, url)?;
+    let (_, schema) = listed.iter().find(|(n, _)| n == tool)?;
+    let schema = (!schema.is_null()).then(|| schema.to_string())?;
+    (schema.len() <= MAX_SCHEMA_BYTES).then(|| format!("{tool} takes: {schema}"))
+}
+
+/// What to do instead, when the last listing of `name` has no `tool`. Some servers list a few tools
+/// that find and run the rest, and a model then calls one of those by its own name.
+pub(super) fn not_listed(name: &str, url: &str, tool: &str) -> Option<String> {
+    let listed = listed(name, url)?;
+    if listed.is_empty() || listed.iter().any(|(n, _)| n == tool) {
+        return None;
+    }
+    let shown = listed.iter().take(MAX_NAMES_SHOWN);
+    let shown = shown
+        .map(|(n, _)| n.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match listed.len().saturating_sub(MAX_NAMES_SHOWN) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Some(format!(
+        "`{tool}` is not a tool {name} can be asked for directly. It lists: {shown}{more}. If one of \
+         these runs other tools by name, call that one and put `{tool}` and its arguments inside \
+         `args`, as its schema in {name}_discover says."
+    ))
+}
+
 /// One server for one piece of work, with what opens it.
 pub(super) struct Wire<'a> {
     pub http: &'a Client,
@@ -181,6 +231,14 @@ impl Wire<'_> {
             }
         }
         known().insert(self.key(), Arc::new(Known { era, headers }));
+        let listing: Listing = good
+            .iter()
+            .filter_map(|t| Some((t["name"].as_str()?.to_string(), t["inputSchema"].clone())))
+            .collect();
+        LISTED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(self.key(), Arc::new(listing));
         Ok(good)
     }
 

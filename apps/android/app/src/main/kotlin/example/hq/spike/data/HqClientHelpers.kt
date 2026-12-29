@@ -26,6 +26,9 @@ suspend fun HqClient.helpers(): List<HqClient.HelperRow> = send(authed("/api/har
 /** Only the helpers HQ has down as running. For readers that drop the ended ones anyway: a long history makes [helpers] slow. */
 suspend fun HqClient.runningHelpers(): List<HqClient.HelperRow> = send(authed("/api/harness-sessions?status=running").build()) { helperRows(it) }
 
+/** How many chat replies HQ is writing now. */
+suspend fun HqClient.runningChatTurns(): Int = send(authed("/api/status/busy").build()) { JSONObject(it).optInt("chat_turns") }
+
 suspend fun HqClient.helperScreen(id: String, lines: Int = HqClient.SCREEN_LINES): HqClient.HelperScreen =
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/screen?lines=$lines").build()) {
         val o = JSONObject(it)

@@ -190,8 +190,7 @@ impl HqTool for OfficeCheckTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
-        let path = super::text(&args, "path")?.to_string();
-        run(&self.vault, &path).await
+        run(&self.vault, &super::note_path(&args)?).await
     }
 }
 

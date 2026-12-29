@@ -226,6 +226,11 @@ fn opening_on_a_yes_and_lending_a_pass_have_their_own_doors() {
             "hq-tools/src/lockbox/door/test_run.rs"
         ]
     );
+    // Narrowing gives nothing, but it does take away: only a change of a connection's access does it.
+    assert_eq!(
+        naming(".narrow_grants("),
+        ["hq-tools/src/lockbox/door/levels.rs"]
+    );
     assert_eq!(
         naming("looking_pass("),
         [
@@ -253,11 +258,26 @@ fn opening_on_a_yes_and_lending_a_pass_have_their_own_doors() {
     );
 }
 
+/// Sent text is the one thing kept here that comes back out, and only to the owner's page.
+#[test]
+fn sent_text_is_read_only_by_the_owners_page() {
+    let reading: Vec<_> = users()
+        .into_iter()
+        .filter(|(_, t)| t.contains(".sent()"))
+        .map(|(p, _)| p)
+        .collect();
+    assert_eq!(reading, ["hq-web/src/sent_api.rs"]);
+}
+
 #[test]
 fn values_are_opened_only_where_they_are_put_on_a_request() {
     const SENDERS: &[&str] = &[
         // Asks the door for a caller from outside, and hands what it opens to `remote_mcp`.
         "hq-tool-catalogue/src/keeper.rs",
+        // The owner's GitHub: the `github` tool puts its pass on a request, and `account` renews
+        // it and signs as the App for HQ's own repository passes.
+        "hq-tools/src/github_user/account.rs",
+        "hq-tools/src/github_user/api_tool.rs",
         "hq-tools/src/google/mod.rs",
         "hq-tools/src/google/lend.rs",
         "hq-tools/src/google/sign_in.rs",

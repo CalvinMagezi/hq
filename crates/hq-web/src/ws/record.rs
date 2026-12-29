@@ -113,6 +113,9 @@ pub(crate) struct TurnRecord {
     /// The source that first tainted the turn writing this reply. Always saved, as `null` for a
     /// clean turn, so a later turn can tell a clean reply from one saved before stamping.
     taint: Option<String>,
+    /// What this turn read itself. A reply with a `taint` and nothing read only carries an earlier
+    /// reply's mark (`hq_agent::fold::REPLY_CARRIED_KEY`).
+    read: Option<String>,
     /// Where the turn's message was written (`web`, `android`, `desktop`), saved on the reply too.
     via: Option<&'static str>,
     /// The turn's message went off the record, so its reply does too.
@@ -304,6 +307,10 @@ impl TurnRecord {
     /// Marks the reply off the record, as its question was.
     pub(super) fn set_off_record(&mut self, off_record: bool) {
         self.off_record = off_record;
+    }
+
+    pub(super) fn is_off_record(&self) -> bool {
+        self.off_record
     }
 
     /// Marks the turn as one that read the owner's screen text.
@@ -500,6 +507,11 @@ impl TurnRecord {
         self.vault = Some(vault);
     }
 
+    /// Records something the turn writing this reply read itself. The worst source is kept.
+    pub(super) fn set_read(&mut self, source: &str) {
+        hq_agent::governance::keep_worst_source(&mut self.read, source);
+    }
+
     /// Records what tainted the turn writing this reply. The first source is kept.
     pub(super) fn set_taint(&mut self, source: &str) {
         // The first source stays, unless it gives way to this one.
@@ -516,6 +528,8 @@ impl TurnRecord {
     fn collect_files(&mut self, tool: &str, result: &str) {
         let Some(vault) = &self.vault else { return };
         for entry in hq_tools::deliver::files_from_tool_result(vault, tool, result) {
+            self.files
+                .retain(|f| !hq_tools::deliver::replaces(&entry, f));
             let seen = self.files.iter().any(|f| f["path"] == entry["path"]);
             if !seen && self.files.len() < hq_tools::deliver::MAX_FILES_PER_REPLY {
                 self.files.push(entry);
@@ -824,10 +838,7 @@ impl TurnRecord {
         if let Some(driver) = &self.driver {
             meta.insert("driver".into(), driver.clone());
         }
-        meta.insert(
-            hq_agent::fold::REPLY_TAINT_KEY.into(),
-            self.taint.clone().map_or(Value::Null, Value::String),
-        );
+        hq_agent::fold::stamp_reply(&mut meta, self.read.as_deref(), self.taint.as_deref());
         Some(Value::Object(meta))
     }
 }
@@ -1207,6 +1218,32 @@ mod tests {
         assert_eq!(files[0]["kind"], "sheet");
     }
 
+    /// HQ draws a diagram, then fixes it: the reply shows the fixed one alone.
+    #[test]
+    fn a_redrawn_canvas_shows_once_in_the_reply() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(vault.path().join("Exports/2026-11")).unwrap();
+        std::fs::create_dir_all(vault.path().join("Notebooks/Design")).unwrap();
+        std::fs::write(vault.path().join("Notebooks/Design/Order.md"), b"x").unwrap();
+        for name in ["Order.png", "Order-2.png"] {
+            std::fs::write(vault.path().join("Exports/2026-11").join(name), b"x").unwrap();
+        }
+        let drawn = |name: &str| {
+            json!({"files": [{"path": format!("Exports/2026-11/{name}"),
+                "note": "Notebooks/Design/Order.md", "shows": true}]})
+            .to_string()
+        };
+
+        let mut rec = TurnRecord::default();
+        rec.set_vault(vault.path().to_path_buf());
+        rec.observe(&end_for("canvas", "1", &drawn("Order.png")));
+        rec.observe(&end_for("canvas", "2", &drawn("Order-2.png")));
+        let saved = rec.take(Some("Here is the order flow."), false).unwrap();
+        let files = saved.meta.unwrap()["files"].clone();
+        assert_eq!(files.as_array().unwrap().len(), 1, "{files}");
+        assert_eq!(files[0]["path"], "Exports/2026-11/Order-2.png");
+    }
+
     /// The owner asks for a spreadsheet: the agent's two calls leave a note, an xlsx under
     /// `Exports/`, one `files` card in the saved reply, and nothing outside the vault.
     #[cfg(feature = "suite")]
@@ -1357,6 +1394,7 @@ mod tests {
         r.observe(&SessionEvent::TextDelta("partial".into()));
         r.set_taint("vault_search");
         r.set_taint("web_fetch");
+        r.set_read("vault_search");
         // Stopped mid-turn: what was saved still says what the turn had read.
         let saved = r.take(None, true).unwrap();
         assert_eq!(saved.meta.unwrap()["taint"], "vault_search");

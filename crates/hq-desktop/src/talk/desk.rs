@@ -1,11 +1,13 @@
 //! HQ's own side of a talk, reached over `/api/talk` with the sign-in the rest of the app uses.
-//! It can save lines, look things up, hand over a line of the owner's and hear how that goes. It
-//! has no way to answer a request that waits for the owner.
+//! It can save lines, look things up, hand over a line of the owner's and hear how that goes. It can
+//! answer a question of HQ's or turn a request down, and has no way to say yes to one: HQ holds the
+//! rules (`talk_api/cards.rs`).
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
+use hq_talk::cards::Card;
 use hq_talk::front::Summary;
-use hq_talk::session::{Came, Desk, Job, Line, News};
+use hq_talk::session::{Came, Desk, Job, Line, News, Stopped};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -23,6 +25,8 @@ pub struct HubDesk {
     token: String,
     /// What was told last, so HQ knows it arrived.
     told: Mutex<Vec<(String, Came)>>,
+    /// The mark of what waited when it was last asked.
+    mark: Mutex<String>,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +86,7 @@ impl HubDesk {
             base: format!("{base}/{}", started.id),
             token,
             told: Mutex::default(),
+            mark: Mutex::default(),
         };
         Ok((desk, started.known))
     }
@@ -90,6 +95,8 @@ impl HubDesk {
         let answer = self
             .client
             .post(format!("{}/{what}", self.base))
+            // HQ wants it on whatever answers for the owner.
+            .header("x-hq-client", "desktop")
             .bearer_auth(&self.token)
             .json(body)
             .timeout(within)
@@ -148,6 +155,22 @@ impl Desk for HubDesk {
         Ok(found.found)
     }
 
+    async fn stop(&self, job: &str) -> Result<Stopped> {
+        #[derive(Deserialize)]
+        struct How {
+            stopped: Stopped,
+        }
+        let how: How = self
+            .ask("stop", json!({ "job": job }), ANSWER_WITHIN)
+            .await?;
+        Ok(how.stopped)
+    }
+
+    async fn change(&self, job: &str, line: u64) -> Result<Job> {
+        self.ask("change", json!({ "job": job, "line": line }), ANSWER_WITHIN)
+            .await
+    }
+
     async fn hand(&self, line: u64) -> Result<Job> {
         self.ask("hand", json!({ "line": line }), ANSWER_WITHIN)
             .await
@@ -175,6 +198,43 @@ impl Desk for HubDesk {
         }
     }
 
+    async fn waiting(&self) -> Result<Vec<Card>> {
+        #[derive(Deserialize)]
+        struct Waiting {
+            cards: Vec<Card>,
+            mark: String,
+        }
+        loop {
+            let mark = self.mark.lock().unwrap().clone();
+            let body = json!({ "mark": mark, "wait_secs": NEWS_WAIT.as_secs() });
+            let answer = self.post("cards", &body, NEWS_WAIT + ANSWER_WITHIN).await?;
+            // An older HQ answers a route it does not know with its web page. It cannot tell, so
+            // the talk goes on without.
+            let Ok(got) = serde_json::from_slice::<Waiting>(&answer) else {
+                return std::future::pending().await;
+            };
+            if got.mark != mark {
+                *self.mark.lock().unwrap() = got.mark;
+                return Ok(got.cards);
+            }
+        }
+    }
+
+    async fn answer(&self, card: &str, line: u64) -> Result<()> {
+        let body = json!({ "card": card, "line": line });
+        self.post("answer", &body, ANSWER_WITHIN).await.map(|_| ())
+    }
+
+    async fn pick(&self, card: &str, option: &str) -> Result<()> {
+        let body = json!({ "card": card, "option": option });
+        self.post("pick", &body, ANSWER_WITHIN).await.map(|_| ())
+    }
+
+    async fn decline(&self, card: &str) -> Result<()> {
+        let body = json!({ "card": card });
+        self.post("decline", &body, ANSWER_WITHIN).await.map(|_| ())
+    }
+
     async fn close(&self, summary: Summary) -> Result<()> {
         self.post("end", &json!(summary), ANSWER_WITHIN)
             .await
@@ -198,6 +258,9 @@ mod tests {
                     return Err(StatusCode::UNAUTHORIZED);
                 }
                 let path = uri.path().trim_start_matches("/api/talk").to_string();
+                if !path.is_empty() && !headers.contains_key("x-hq-client") {
+                    return Err(StatusCode::FORBIDDEN);
+                }
                 let body = serde_json::from_slice(&body).unwrap_or_default();
                 let first = {
                     let mut asked = asked.lock().unwrap();
@@ -214,6 +277,10 @@ mod tests {
                     "/a1/news" => json!({ "news": [
                         { "job": "4", "came": "needs_tap", "words": "send it" }
                     ]}),
+                    "/a1/cards" if first => json!({ "mark": "m1", "cards": [
+                        { "id": "val_1", "title": "Delete a note", "declines": true }
+                    ]}),
+                    "/a1/cards" => json!({ "mark": "m2", "cards": [] }),
                     _ => json!({}),
                 }))
             }
@@ -245,6 +312,32 @@ mod tests {
         assert_eq!(*news[0], json!([]));
         assert_eq!(*news[1], json!([{ "job": "3", "came": "done" }]));
         assert_eq!(asked.last().unwrap().0, "/a1/end");
+    }
+
+    #[tokio::test]
+    async fn what_waits_is_told_when_it_changes_and_settled_by_its_id() {
+        let asked = Asked::default();
+        let at = hq(asked.clone()).await;
+        let (desk, _) = HubDesk::begin(at, "t".into()).await.unwrap();
+        assert_eq!(desk.waiting().await.unwrap()[0].id, "val_1");
+        assert!(desk.waiting().await.unwrap().is_empty());
+        desk.answer("val_2", 4).await.unwrap();
+        desk.pick("val_2", "b").await.unwrap();
+        desk.decline("val_1").await.unwrap();
+        let asked = asked.lock().unwrap();
+        let sent: Vec<_> = asked[2..]
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.clone()))
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ("/a1/cards", json!({ "mark": "m1", "wait_secs": 20 })),
+                ("/a1/answer", json!({ "card": "val_2", "line": 4 })),
+                ("/a1/pick", json!({ "card": "val_2", "option": "b" })),
+                ("/a1/decline", json!({ "card": "val_1" })),
+            ]
+        );
     }
 
     #[tokio::test]

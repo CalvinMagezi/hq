@@ -24,6 +24,10 @@ pub fn reference() -> String {
     format!("{}\nIcons: {}\n", hq_canvas::REFERENCE, icons.join(" "))
 }
 
+/// Enough markup to draw a diagram at once, without `help`. Handed over when the tool loads, and
+/// cut at 280 characters.
+const QUICK_DIAGRAM: &str = r#"A diagram needs no `help`: `draw` a title and <flow><step id="a" shape="decision">Paid?</step><step id="b">Ship</step><link from="a" to="b" label="yes"/></flow>, or <mindmap><node text="Topic"><node text="Idea"/></node></mindmap>. Short words; it shows in your reply."#;
+
 /// The category both tools are listed under.
 const CATEGORY: &str = "creative";
 
@@ -59,19 +63,19 @@ impl HqTool for CanvasTool {
 
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Design UI/UX mockups, screens, wireframes, bar line and donut charts, tables, timelines, roadmaps, mind maps, flowcharts, sequence diagrams, posters, brainstorm boards, 3D models; export PNG JPG SVG",
+            "Draw a picture into your reply: flow, plan, mind map, screen mockup, diagram. Design UI/UX wireframes, bar line and donut charts, tables, timelines, roadmaps, flowcharts, sequence diagrams, posters, brainstorm boards, 3D models; export PNG JPG SVG, STL GLB for 3D printing",
         )
     }
 
     fn description(&self) -> &str {
-        "HQ's design canvas: screens, mockups, charts, tables, timelines, mind maps, flow and \
-         sequence diagrams, posters, 3D models. You write markup, never coordinates; kept in a vault note. \
-         Actions: `help` (the markup, call it first), `draw` (path or title, markup), `read` (path, \
-         id?), `edit` (path, changes by element id; `copy` a board to try a variant), `export` \
-         (path, format png|jpg|svg, board or `all` or `sheet`). HTML habits are read as the nearest \
-         part. Draw and edit return findings, and `left_out` for what was not drawn. Look with \
-         `canvas_look` before you say it is ready. Agents can share a canvas: `edit` by id is safe, \
-         and helpers each take a board with `office_part`."
+        "HQ's canvas, for showing what words say badly: a branching plan or process, how parts \
+         connect, a mind map, a screen to build, charts, timelines, posters, 3D models. You write \
+         markup, never coordinates; kept in a vault note. `draw` and `edit` put the picture in your \
+         reply. Actions: `help` (the markup, for anything past a simple diagram), `draw` (path or \
+         title, markup), `read` (path, id?), `edit` (path, changes by element id; `copy` a board to \
+         try a variant), `export` (only for a file to share, or stl/glb). HTML habits are read as the nearest \
+         part. Findings and `left_out` say what to fix. Agents can share a canvas: `edit` by id is \
+         safe, and helpers each take a board with `office_part`."
     }
 
     fn parameters(&self) -> Value {
@@ -103,7 +107,8 @@ impl HqTool for CanvasTool {
                         }
                     }
                 },
-                "format": { "type": "string", "enum": ["png", "jpg", "svg"], "description": "export: default png." },
+                "show": { "type": "boolean", "description": "draw, edit: put the picture in your reply. Default yes for up to four boards." },
+                "format": { "type": "string", "enum": ["png", "jpg", "svg", "stl", "glb"], "description": "export: default png. stl (to print) and glb (with colours) are for a 3D model." },
                 "board": { "type": "string", "description": "export: a board's name or id, `all` (default, one file each) or `sheet` (the whole canvas in one)." },
                 "scale": { "type": "number", "description": "export: pixels per unit; default is sharp." }
             }
@@ -112,6 +117,10 @@ impl HqTool for CanvasTool {
 
     fn category(&self) -> &str {
         CATEGORY
+    }
+
+    fn behavioral_prompt(&self) -> Option<&str> {
+        Some(QUICK_DIAGRAM)
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {

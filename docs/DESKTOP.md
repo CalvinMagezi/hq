@@ -37,7 +37,7 @@ clock (click it for While you were away). The left column, the spine, has three 
 |---|---|
 | HQ | HQ's own row at the top: the conversation with HQ (the web app's `/chat`; Option Cmd 0 goes there and back) |
 | Floors | your folders (Cmd N opens one), the helpers working in them, and the helpers HQ opened on this computer |
-| Rooms | Inbox (`/inbox`, Option Cmd 3), Map, Tasks (`/tasks`), Vault (`/notes`, Option Cmd 1), Test lab and Building (the control page described above) |
+| Rooms | Inbox (`/inbox`, Option Cmd 3), Map, Screens (`/screen`, Option Cmd 4: see and use your computers' screens), Tasks (`/tasks`), Vault (`/notes`, Option Cmd 1), Test lab and Building (the control page described above) |
 
 Inbox carries a small number when things wait for you. The room you are in has its icon in two tones.
 Choosing a place covers the right-hand part of the window with it; choosing a space, an agent or a terminal
@@ -141,7 +141,7 @@ missing note changes nothing) and a Mac host with this build.
 | Cmd 1 to 9 | The first to the eighth terminal of this space; 9 is the last. Always, whatever the window is showing |
 | Shift Cmd A | Ask HQ about the focused terminal: a panel on the right sends your question with what the terminal shows, and HQ answers there. Nothing is typed into the terminal |
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
-| Option Cmd 1, 2, 3 | Vault, HQ, Inbox |
+| Option Cmd 1, 2, 3, 4 | Vault, HQ, Inbox, Screens |
 | Option Cmd 0 | Go to HQ, or back to where you were |
 | Shift Cmd Y | Open While you were away (also clicking the clock in the signal bar). Esc or Cmd Esc leaves it |
 | Option Space | Show or hide the desk bar from any app: a small panel with the oldest request waiting for you (Enter takes the safe answer, Decline), and a box that sends a message to HQ's chat. Tab moves to the box, Esc or a click outside hides it. Also App menu, Show desk bar. See "The desk bar" in `docs/security/DESKTOP.md` |

@@ -92,6 +92,15 @@ pub(super) fn search_reply(results: &WebSearchResults, with_data: bool) -> Value
     out
 }
 
+/// Most text `find` brings back when the caller names no limit.
+pub const FIND_CHARS: usize = 8_000;
+
+/// The words a fetch is asked to look for, if any.
+pub fn find_arg(args: &Value) -> Option<&str> {
+    let find = args.get("find").and_then(Value::as_str)?.trim();
+    (!find.is_empty()).then_some(find)
+}
+
 /// Tool-level deadlines, shared with hq-agent's own web tool wrappers.
 /// Room for the 20s search and then 10s of reading pages.
 pub const SEARCH_TOOL_TIMEOUT_MS: u64 = 45_000;
@@ -218,6 +227,10 @@ impl HqTool for WebFetchHqTool {
                     "type": "integer",
                     "description": "Maximum characters to return (default 100000)"
                 },
+                "find": {
+                    "type": "string",
+                    "description": "Return only the parts of the page holding these words, for one detail in a long page or PDF"
+                },
                 "save": {
                     "type": "boolean",
                     "description": "Keep the file at this address in the vault"
@@ -268,11 +281,16 @@ impl HqTool for WebFetchHqTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("missing required parameter: url"))?;
 
-        let max_chars = args
+        let asked = args
             .get("max_chars")
             .and_then(|v| v.as_u64())
-            .map(|n| n as usize)
-            .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS);
+            .map(|n| n as usize);
+        let find = find_arg(&args);
+        // `find` looks through the whole page, then keeps what matched.
+        let max_chars = match find {
+            Some(_) => usize::MAX,
+            None => asked.unwrap_or(DEFAULT_MAX_OUTPUT_CHARS),
+        };
         let save = args.get("save").and_then(Value::as_bool).unwrap_or(false);
 
         let mut page = match &self.keeper {
@@ -280,6 +298,9 @@ impl HqTool for WebFetchHqTool {
             None if save => bail!("Files cannot be saved from here."),
             keeper => web_fetch(url, max_chars, keeper.as_ref()).await?,
         };
+        if let Some(find) = find {
+            page.keep_matching(find, asked.unwrap_or(FIND_CHARS));
+        }
         if let Some(reply) = page.saved_reply() {
             return Ok(reply);
         }

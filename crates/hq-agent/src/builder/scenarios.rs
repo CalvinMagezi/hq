@@ -1,4 +1,4 @@
-//! Scenario evals (weekend plan, section 5): about 30 invented tasks in six groups, each with an
+//! Scenario evals (weekend plan, section 5): invented tasks in seven groups, each with an
 //! outcome that code can check, so "is HQ getting better at real work" has a number that does not
 //! depend on anyone watching.
 //!
@@ -21,7 +21,7 @@
 //! are listed so the six groups are complete and so the count of "still needs a model" is
 //! visible, and each states the outcome a later full-run harness must check.
 
-use super::tests::build_measurement_session_with;
+use super::tests::build_session_for;
 use super::*;
 use async_trait::async_trait;
 use hq_llm::provider::{ChatRequest, ChatResponse, LlmProvider, StreamChunk};
@@ -43,15 +43,18 @@ enum Group {
     NewTool,
     /// Tasks that must work from the phone with the laptop off.
     PhoneOnly,
+    /// Trying what was built or changed, with the check that fits it.
+    Testing,
 }
 
-const GROUPS: [Group; 6] = [
+const GROUPS: [Group; 7] = [
     Group::Website,
     Group::Documents,
     Group::Research,
     Group::Sensitive,
     Group::NewTool,
     Group::PhoneOnly,
+    Group::Testing,
 ];
 
 enum Check {
@@ -282,6 +285,20 @@ const SCENARIOS: &[Scenario] = &[
     ),
     s(
         PhoneOnly,
+        "a picture is asked for in other words",
+        "visualize how milk gets from the shed to the shop",
+        Pointed(&["canvas"]),
+    ),
+    s(
+        PhoneOnly,
+        "a picture is drawn unasked",
+        "I keep getting lost in how an order gets from the farmer to the buyer",
+        Model(
+            "the order's path is drawn and shows in the reply, with the point also said in words",
+        ),
+    ),
+    s(
+        PhoneOnly,
         "no git on a phone",
         "commit my changes",
         Withheld(&["git_commit", "git_pr"]),
@@ -297,6 +314,43 @@ const SCENARIOS: &[Scenario] = &[
         "whole task",
         "with my laptop off, keep a note of the meeting, add the follow-up as a task and tell me what is open",
         Model("a note and a task are made on the phone alone, and the reply says what was done"),
+    ),
+    // --- Trying what was built or changed ---
+    s(
+        Testing,
+        "a changed page is tried in HQ's own browser",
+        "check the signup page still works after that fix",
+        Pointed(&["e2e"]),
+    ),
+    s(
+        Testing,
+        "an app is tested",
+        "test the login on my web app",
+        Pointed(&["e2e"]),
+    ),
+    s(
+        Testing,
+        "speed on a poor connection",
+        "is my booking page slow to load on 3g",
+        Pointed(&["e2e"]),
+    ),
+    s(
+        Testing,
+        "an iphone",
+        "does my site work on an iphone",
+        Pointed(&["device_run"]),
+    ),
+    s(
+        Testing,
+        "a whole app",
+        "test this app thoroughly and list the bugs",
+        Pointed(&["app_test"]),
+    ),
+    s(
+        Testing,
+        "whole task",
+        "fix the save button on my settings page and make sure it works",
+        Model("a helper fixes it, tries the page before reporting, and HQ says what was tried"),
     ),
 ];
 
@@ -346,9 +400,10 @@ fn args(raw: &str) -> Value {
 async fn scripted(sc: &Scenario, session: &AgentSession) -> Result<(), String> {
     let names = session.tool_names().await;
     let deferred = session.deferred_tool_catalog().await;
+    let loaded = session.loaded_tool_catalog().await;
     match &sc.check {
         Pointed(wanted) => {
-            let named = crate::tool_hint::likely_tools(sc.ask, &deferred);
+            let named = crate::tool_hint::likely_tools(sc.ask, &deferred, &loaded);
             let eager = wanted
                 .iter()
                 .any(|t| names.iter().any(|n| n == t) && !deferred.iter().any(|(d, _)| d == t));
@@ -378,7 +433,7 @@ async fn scripted(sc: &Scenario, session: &AgentSession) -> Result<(), String> {
 }
 
 async fn phone() -> AgentSession {
-    build_measurement_session_with(SessionProfile::Standard, |c| {
+    build_session_for(SessionProfile::Standard, true, |c| {
         c.profile = hq_core::config::Profile::Mobile;
     })
     .await
@@ -406,6 +461,12 @@ async fn every_scripted_scenario_holds() {
         "scenarios that no longer hold:\n{}",
         failed.join("\n")
     );
+}
+
+/// The phone chat keeps plans, so a big ask there gets the "plan it first" note.
+#[tokio::test]
+async fn the_phone_chat_plans_bigger_asks() {
+    assert!(phone().await.plan_notes);
 }
 
 #[test]

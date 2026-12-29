@@ -21,6 +21,7 @@ const LITE_API: &[&str] = &[
     "/api/tasks",
     // Watches the owner set up, and the phone's part in them. No model call.
     "/api/watches",
+    "/api/watching",
     // What the apps report about their own faults. Kept on this device, no model call.
     "/api/faults",
     "/api/spaces",
@@ -172,6 +173,14 @@ mod tests {
             (Method::POST, "/api/screen/h/act"),
             (Method::POST, "/api/screen/h/clipboard"),
             (Method::POST, "/api/screen/h/unlock"),
+            (Method::POST, "/api/screen/h/phone"),
+            (Method::POST, "/api/screen/h/phone/restore"),
+            (Method::POST, "/api/screen/h/keep-out"),
+            (Method::GET, "/api/terminals"),
+            (Method::POST, "/api/terminals/h/view"),
+            (Method::POST, "/api/terminals/h/input"),
+            (Method::POST, "/api/terminals/h/resize"),
+            (Method::POST, "/api/terminals/h/open"),
             (Method::POST, "/api/workbench/hosts/h/dirs"),
             (Method::POST, "/api/workbench/lockdown"),
             (Method::POST, "/api/desks/ask"),

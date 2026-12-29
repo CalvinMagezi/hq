@@ -16,12 +16,19 @@ use std::time::Duration;
 
 use hq_tool_api::registry::HqTool;
 
+use crate::github_user::account;
+use crate::github_user::http::{
+    API_HOST_URL, TRUNCATED_MARK, USER_AGENT, cap_to, pinned_client, read_capped, shared_client,
+};
+
 pub mod app;
 mod areas;
 mod changes;
 mod ci_failure;
+pub mod connect;
 pub mod device_run;
 pub mod edge;
+mod overview;
 mod preview;
 pub mod repos;
 mod runs;
@@ -49,18 +56,16 @@ pub mod ci {
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const CLONE_TIMEOUT: Duration = Duration::from_secs(300);
-const USER_AGENT: &str = "hq-github-read";
 const MAX_OUTPUT_CHARS: usize = 100_000;
 /// A diff read for verification may be longer than a tool reply; past this it is cut and says so.
 const MAX_DIFF_CHARS: usize = 2_000_000;
 /// What `cap` appends when it cuts, so a reader can tell a cut reply from a whole one.
-pub(crate) const TRUNCATED_MARK: &str = "\n[output truncated]";
 const DEFAULT_LIMIT: u64 = 20;
 const MAX_LIMIT: u64 = 100;
-const API_HOST_URL: &str = "https://api.github.com/";
 const API_PREFIXES: [&str; 5] = ["repos/", "search/", "orgs/", "users/", "rate_limit"];
 const SEARCH_KINDS: [&str; 4] = ["repos", "code", "issues", "prs"];
 const RUN_LIST_ACTION: &str = "run_list";
+const OVERVIEW_ACTION: &str = "overview";
 const WAIT_CI_ACTION: &str = "wait_ci";
 const CI_FAILURE_TAIL_ACTION: &str = "ci_failure_tail";
 const CI_POLL: Duration = Duration::from_secs(20);
@@ -218,14 +223,6 @@ fn cap(s: String) -> String {
     cap_to(s, MAX_OUTPUT_CHARS)
 }
 
-fn cap_to(mut s: String, max_chars: usize) -> String {
-    if s.chars().count() > max_chars {
-        s = s.chars().take(max_chars).collect();
-        s.push_str(TRUNCATED_MARK);
-    }
-    s
-}
-
 async fn run(program: &str, args: &[String], timeout: Duration) -> Result<String> {
     run_capped(program, args, timeout, MAX_OUTPUT_CHARS).await
 }
@@ -300,7 +297,25 @@ async fn http_get(path: &str) -> Result<String> {
 }
 
 async fn http_get_accepting(path: &str, accept: &str, max_chars: usize) -> Result<String> {
-    http_get_as(path, accept, max_chars, None).await
+    let token = connection_token(&app::AppClient::standard()?).await?;
+    let secret = token.as_ref().map(app::AppToken::secret);
+    http_get_as(path, accept, max_chars, secret).await
+}
+
+/// The owner's sign-in from the Lockbox, when GitHub is connected. It reads what they can, on the
+/// repositories HQ's App is installed on.
+async fn connection_token(app: &app::AppClient) -> Result<Option<app::AppToken>> {
+    let Some(lockbox) = app.store().lockbox() else {
+        return Ok(None);
+    };
+    let pass = account::own_pass(lockbox, "read GitHub").await?;
+    Ok(pass.map(|p| app::AppToken::of(&p)))
+}
+
+/// Whether to read through the `gh` on this machine: only while GitHub is not connected to HQ
+/// itself, so that one account and one Lockbox switch govern every read once it is.
+fn use_gh() -> bool {
+    app::Store::standard().signed_in().is_none() && which::which("gh").is_ok()
 }
 
 async fn http_get_as(
@@ -332,61 +347,6 @@ fn read_client() -> Result<reqwest::Client> {
     })
 }
 
-/// The one client in `cell`, built by `build` the first time. A `reqwest::Client` is a shared
-/// handle, so the copy returned shares the pool.
-fn shared_client(
-    cell: &'static OnceLock<reqwest::Client>,
-    build: impl FnOnce() -> reqwest::Result<reqwest::Client>,
-) -> Result<reqwest::Client> {
-    if let Some(client) = cell.get() {
-        return Ok(client.clone());
-    }
-    let built = build()?;
-    Ok(cell.get_or_init(|| built).clone())
-}
-
-/// A client that never follows a redirect, for calls that carry a token: `timeout` is how long
-/// one request may take. Shared by the GitHub App and the write path, one per timeout.
-fn pinned_client(timeout: Duration) -> Result<reqwest::Client> {
-    static SHORT: OnceLock<reqwest::Client> = OnceLock::new();
-    static LONG: OnceLock<reqwest::Client> = OnceLock::new();
-    let cell = if timeout <= Duration::from_secs(30) {
-        &SHORT
-    } else {
-        &LONG
-    };
-    shared_client(cell, || {
-        reqwest::Client::builder()
-            .timeout(timeout)
-            .user_agent(USER_AGENT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-    })
-}
-
-/// The response body as text, reading no more than `max_chars` worth of it. A UTF-8 character is
-/// at most four bytes, so four bytes a character is the most the cap can need; a huge answer
-/// (a diff of a whole repository) is dropped after that instead of being held in memory first.
-async fn read_capped(mut resp: reqwest::Response, max_chars: usize) -> Result<String> {
-    let max_bytes = max_chars.saturating_mul(4);
-    let mut bytes: Vec<u8> = Vec::new();
-    let mut cut = false;
-    while let Some(chunk) = resp.chunk().await? {
-        if bytes.len() + chunk.len() > max_bytes {
-            bytes.extend_from_slice(&chunk[..max_bytes - bytes.len()]);
-            cut = true;
-            break;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    let mut text = cap_to(text, max_chars);
-    if cut && !text.ends_with(TRUNCATED_MARK) {
-        text.push_str(TRUNCATED_MARK);
-    }
-    Ok(text)
-}
-
 /// The read tools, plus `github_write`: with a GitHub App it publishes to the repositories the
 /// owner picked on GitHub, without one only to those listed in `github_write.repos`.
 pub fn create_github_tools(write_repos: &[String]) -> Vec<Box<dyn HqTool>> {
@@ -406,13 +366,13 @@ impl HqTool for GithubReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read GitHub without changing anything: repo_view, pr_list, pr_view, pr_diff, issue_list, \
-         issue_view, release_list, run_list, search (kind: repos, code, issues, prs; give repo to search a private one), \
-         file (repo, path, optional ref), api (a GET path under repos/, search/, orgs/ or users/) and wait_ci (repo, ref: \
-         waits for CI on that branch or commit and answers passed, failed, none or running) and ci_failure_tail (repo and one of \
-         run_id, pr or ref: the failing step's last lines of each failed job, at most 150 per job, setup and passing steps \
-         left out; jobs is empty when CI passed). Uses the gh CLI when \
-         installed, otherwise HTTPS with HQ's GitHub App for repositories it covers. Cannot create, edit, comment or merge."
+        "Read GitHub without changing anything. Start on a repository with overview (repo, optional ref): \
+         branches, commits, pull requests, top files and CLAUDE.md or README in one call. Also repo_view, \
+         pr_list, pr_view, pr_diff, issue_list, issue_view, release_list, run_list, search (kind: repos, \
+         code, issues, prs; repo for a private one), file (repo, path, ref), api (GET path under repos/, \
+         search/, orgs/, users/), wait_ci (repo, ref: passed, failed, none or running) and ci_failure_tail \
+         (repo and run_id, pr or ref: last lines of each failed step). Uses the owner's GitHub \
+         connection, else gh when installed. Cannot create, edit, comment or merge."
     }
 
     fn category(&self) -> &str {
@@ -427,13 +387,13 @@ impl HqTool for GithubReadTool {
         json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["repo_view", "pr_list", "pr_view", "pr_diff", "issue_list", "issue_view", "release_list", "run_list", "search", "file", "api", "wait_ci", "ci_failure_tail"]},
+                "action": {"type": "string", "enum": ["overview", "repo_view", "pr_list", "pr_view", "pr_diff", "issue_list", "issue_view", "release_list", "run_list", "search", "file", "api", "wait_ci", "ci_failure_tail"]},
                 "repo": {"type": "string", "description": "owner/name"},
                 "number": {"type": "integer", "description": "PR or issue number"},
                 "query": {"type": "string"},
                 "kind": {"type": "string", "enum": ["repos", "code", "issues", "prs"]},
                 "path": {"type": "string", "description": "File path inside the repo, for action file"},
-                "ref": {"type": "string", "description": "Branch, tag or commit, for actions file, wait_ci and ci_failure_tail"},
+                "ref": {"type": "string", "description": "Branch, tag or commit, for actions overview, file, wait_ci and ci_failure_tail"},
                 "run_id": {"type": "integer", "description": "Workflow run id, for action ci_failure_tail"},
                 "pr": {"type": "integer", "description": "Pull request number, for action ci_failure_tail"},
                 "endpoint": {"type": "string", "description": "GET path for action api, for example repos/owner/name/contents/README.md"},
@@ -444,36 +404,46 @@ impl HqTool for GithubReadTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
-        if text(&args, "action") == Some(WAIT_CI_ACTION) {
-            return wait_ci(&args).await;
+        match read(&args).await {
+            Err(e) if overview::is_not_found(&e) => Err(overview::explain_404(&args, e).await),
+            read => read,
         }
-        if text(&args, "action") == Some(RUN_LIST_ACTION) {
-            return runs::run_list(&args).await;
-        }
-        if text(&args, "action") == Some(CI_FAILURE_TAIL_ACTION) {
-            return ci_failure::ci_failure_tail(&args).await;
-        }
-        let call = build_call(&args)?;
-        let have_gh = which::which("gh").is_ok();
-        let output = match (call, have_gh) {
-            (GhCall::Gh(argv), true) => run("gh", &argv, COMMAND_TIMEOUT).await?,
-            (GhCall::ApiGet(path), true) => {
-                run(
-                    "gh",
-                    &["api".into(), "--method".into(), "GET".into(), path],
-                    COMMAND_TIMEOUT,
-                )
-                .await?
-            }
-            (GhCall::ApiGet(path), false) => read_without_gh(&path, MAX_OUTPUT_CHARS).await?,
-            (GhCall::Gh(_), false) => {
-                let path = rest_path(&args)
-                    .with_context(|| "this action needs `repo`, and `number` where it applies")?;
-                read_rest(&args, &path).await?
-            }
-        };
-        Ok(json!({ "output": output }))
     }
+}
+
+async fn read(args: &Value) -> Result<Value> {
+    if text(args, "action") == Some(OVERVIEW_ACTION) {
+        return overview::overview(args).await;
+    }
+    if text(args, "action") == Some(WAIT_CI_ACTION) {
+        return wait_ci(args).await;
+    }
+    if text(args, "action") == Some(RUN_LIST_ACTION) {
+        return runs::run_list(args).await;
+    }
+    if text(args, "action") == Some(CI_FAILURE_TAIL_ACTION) {
+        return ci_failure::ci_failure_tail(args).await;
+    }
+    let call = build_call(args)?;
+    let have_gh = use_gh();
+    let output = match (call, have_gh) {
+        (GhCall::Gh(argv), true) => run("gh", &argv, COMMAND_TIMEOUT).await?,
+        (GhCall::ApiGet(path), true) => {
+            run(
+                "gh",
+                &["api".into(), "--method".into(), "GET".into(), path],
+                COMMAND_TIMEOUT,
+            )
+            .await?
+        }
+        (GhCall::ApiGet(path), false) => read_without_gh(&path, MAX_OUTPUT_CHARS).await?,
+        (GhCall::Gh(_), false) => {
+            let path = rest_path(args)
+                .with_context(|| "this action needs `repo`, and `number` where it applies")?;
+            read_rest(args, &path).await?
+        }
+    };
+    Ok(json!({ "output": output }))
 }
 
 /// The REST path of an action `gh` would serve, for a phone without it.
@@ -518,7 +488,7 @@ async fn read_rest(args: &Value, path: &str) -> Result<String> {
     let app = app::AppClient::standard()?;
     let token = match path_repo(path).or_else(|| repo(args).ok()) {
         Some(repo) => app_token(&app, &repo, step_for_path(path)).await?,
-        None => None,
+        None => connection_token(&app).await?,
     };
     let secret = token.as_ref().map(app::AppToken::secret);
     http_get_as(path, accept, MAX_OUTPUT_CHARS, secret).await
@@ -641,7 +611,7 @@ async fn read_without_gh(path: &str, max_chars: usize) -> Result<String> {
     let app = app::AppClient::standard()?;
     let token = match path_repo(path) {
         Some(repo) => app_token(&app, &repo, step_for_path(path)).await?,
-        None => None,
+        None => connection_token(&app).await?,
     };
     let secret = token.as_ref().map(app::AppToken::secret);
     http_get_as(path, "application/vnd.github+json", max_chars, secret).await
@@ -661,7 +631,7 @@ pub fn is_valid_repo(repo: &str) -> bool {
 /// HTTPS. The path is checked the way the tool checks `endpoint`.
 pub(crate) async fn api_get(path: &str) -> Result<String> {
     let path = endpoint(path)?;
-    if which::which("gh").is_ok() {
+    if use_gh() {
         run(
             "gh",
             &["api".into(), "--method".into(), "GET".into(), path],
@@ -679,7 +649,7 @@ pub(crate) async fn pr_diff_text(repo: &str, number: u64) -> Result<(String, boo
     if !is_valid_repo(repo) {
         bail!("repository must look like owner/name");
     }
-    let text = if which::which("gh").is_ok() {
+    let text = if use_gh() {
         run_capped(
             "gh",
             &[
@@ -822,13 +792,17 @@ pub fn records_root() -> PathBuf {
     crate::secret_paths::github_records_root()
 }
 
-/// A read token for `repo` from the App. `None` when the App is absent or does not cover it, so
-/// a public repository can still be read without one.
+/// A read token: the owner's sign-in when GitHub is connected, else one from the App for `repo`.
+/// `None` when the App is absent or does not cover it, so a public repository can still be read
+/// without one.
 async fn app_token(
     app: &app::AppClient,
     repo: &str,
     step: app::Step,
 ) -> Result<Option<app::AppToken>> {
+    if let Some(token) = connection_token(app).await? {
+        return Ok(Some(token));
+    }
     if app.store().load().is_none() {
         return Ok(None);
     }

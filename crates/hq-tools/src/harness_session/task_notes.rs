@@ -253,36 +253,54 @@ pub(super) fn folders_section(folders: &[String]) -> String {
     )
 }
 
+/// Where a task's helper saves what it makes when the task names no folder to put it in.
+const TASK_FOLDERS: &str = "Notebooks/Tasks";
+
 /// Marks `task_id` readable through the context gateway for exactly these notes and folders. A
 /// scope the owner or another path set is never replaced or widened, with one exception: a
 /// delegated sub-task has already inherited its delegator's scope (`inherit_scope`), and the notes
 /// its own text names are added to that, as they would have been had it started with none.
+///
+/// A task that names nowhere to put a new note (no folder, and no note inside one) also opens its
+/// own folder, returned here so the brief can name it. It is made only when a note is written.
 pub(super) fn mark_scope(
     db: &hq_db::Database,
     task_id: &str,
     notes: &[TaskNote],
     folders: &[String],
-) {
-    if notes.is_empty() && folders.is_empty() {
-        return;
-    }
-    let paths: Vec<String> = notes
+) -> Option<String> {
+    let mut paths: Vec<String> = notes
         .iter()
         .map(|n| n.path.clone())
         .chain(folders.iter().cloned())
         .collect();
+    let has_place = !folders.is_empty() || notes.iter().any(|n| n.path.contains('/'));
     let result = db.with_conn(
         |c| match hq_db::context_grants::allow_prefixes(c, task_id)? {
-            None => hq_db::context_grants::set_allow_prefixes(c, task_id, &paths),
-            Some(have) if is_delegated(c, task_id)? => {
-                hq_db::context_grants::set_allow_prefixes(c, task_id, &union(have, &paths))
+            None => {
+                let own = if has_place {
+                    None
+                } else {
+                    hq_db::tasks::get_task(c, task_id)?
+                        .and_then(|t| readable_path(&format!("{TASK_FOLDERS}/{}", t.display_id)))
+                };
+                paths.extend(own.clone());
+                if !paths.is_empty() {
+                    hq_db::context_grants::set_allow_prefixes(c, task_id, &paths)?;
+                }
+                Ok(own)
             }
-            Some(_) => Ok(()),
+            Some(have) if !paths.is_empty() && is_delegated(c, task_id)? => {
+                hq_db::context_grants::set_allow_prefixes(c, task_id, &union(have, &paths))?;
+                Ok(None)
+            }
+            Some(_) => Ok(None),
         },
     );
-    if let Err(e) = result {
+    result.unwrap_or_else(|e| {
         tracing::warn!(task = task_id, error = %e, "could not open the task's notes to its helper");
-    }
+        None
+    })
 }
 
 /// A task filed under another (what a delegation does), as opposed to one the owner or a chat made.
@@ -638,6 +656,37 @@ mod tests {
             .unwrap();
         assert_eq!(stored, Some(vec!["Notebooks/A.md".to_string()]));
     }
+    /// A task that names nowhere to put a note opens its own folder; one that names a place, or
+    /// whose scope is already set, gets nothing more.
+    #[test]
+    fn a_task_that_names_no_folder_opens_its_own() {
+        let db = family();
+        let top = TaskNote {
+            path: "Plan.md".into(),
+            body: String::new(),
+            truncated: false,
+            total_chars: 0,
+        };
+        let scope = |id: &str| {
+            db.with_conn(|c| hq_db::context_grants::allow_prefixes(c, id))
+                .unwrap()
+        };
+        assert_eq!(
+            mark_scope(&db, "solo", std::slice::from_ref(&top), &[]).as_deref(),
+            Some("Notebooks/Tasks/DEMO-003")
+        );
+        assert_eq!(
+            scope("solo"),
+            Some(vec![
+                "Plan.md".to_string(),
+                "Notebooks/Tasks/DEMO-003".to_string()
+            ])
+        );
+        let before = scope("lead");
+        assert_eq!(mark_scope(&db, "lead", &[], &[]), None);
+        assert_eq!(scope("lead"), before);
+    }
+
     /// A parent task with a scope, a sub-task under it, and a top-level task, in one database.
     fn family() -> hq_db::Database {
         use hq_db::tasks::{self, NewTask};

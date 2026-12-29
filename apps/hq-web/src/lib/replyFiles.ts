@@ -2,7 +2,7 @@
 // path against the vault and read its name, type and size from the file, so nothing here is
 // taken from the model's own words.
 
-export type FileKind = 'sheet' | 'doc' | 'slides' | 'pdf' | 'image' | 'file'
+export type FileKind = 'sheet' | 'doc' | 'slides' | 'pdf' | 'image' | 'page' | 'file'
 
 export interface ReplyFile {
   path: string
@@ -16,7 +16,7 @@ export interface ReplyFile {
   fidelity?: string
 }
 
-const KINDS: FileKind[] = ['sheet', 'doc', 'slides', 'pdf', 'image', 'file']
+const KINDS: FileKind[] = ['sheet', 'doc', 'slides', 'pdf', 'image', 'page', 'file']
 
 export function toReplyFiles(raw: unknown): ReplyFile[] | undefined {
   if (!Array.isArray(raw)) return undefined

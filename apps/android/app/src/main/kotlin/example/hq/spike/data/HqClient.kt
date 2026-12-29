@@ -9,6 +9,7 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import example.hq.spike.Loopback
 import example.hq.spike.ServerProof
 import example.hq.spike.finance.FinanceReview
+import example.hq.spike.talk.TalkAway
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -230,6 +231,10 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val waiting: WaitingFacts? = null,
         /** Where the Inbox shows it: `needs`, `away` or `quiet`; null when it shows nowhere, or from an older HQ. */
         val section: String? = null,
+        /** The request laid out to be read, when HQ kept the call behind the card. */
+        val request: RequestView? = null,
+        /** What became of a connection's request once answered, in a sentence. */
+        val outcome: String? = null,
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */
@@ -242,7 +247,14 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val words: String? = null)
 
     /** One fact an approval card shows in full ("Command", "$ git push"), read by HQ from the call it binds. */
-    data class SummaryRow(val label: String, val value: String)
+    data class SummaryRow(
+        val label: String,
+        val value: String,
+        /** A sentence from HQ, drawn as words and not in the fixed-width face. */
+        val prose: Boolean = false,
+        /** A long command that only reads: a closed card may shorten it, and its details page shows all of it. */
+        val clip: Boolean = false,
+    )
 
     /**
      * The dialog a helper's alert is about. [approveLabel] names the one answer a button may give (a plain yes, once),
@@ -515,6 +527,12 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         send(authed("/api/talk/${java.net.URLEncoder.encode(id, "UTF-8")}").delete().build()) { }
     }
 
+    /** Whether a provider's model may answer in a talk while no computer lends one. */
+    suspend fun talkAway(): TalkAway = send(authed("/api/talk/settings").build()) { TalkAway.of(JSONObject(it)) }
+
+    suspend fun setTalkAway(on: Boolean? = null, model: String? = null): TalkAway =
+        TalkAway.of(putJson("/api/talk/settings", JSONObject().apply { on?.let { put("cloud", it) }; model?.let { put("model", it) } }))
+
     /** The server wants this header on requests that change a helper, setup or a credential; sending it on every request is harmless. */
     internal fun authed(path: String) = Request.Builder().url(base + path).header("Authorization", "Bearer ${bearerToken()}").header("X-HQ-Client", "android")
         .apply { AppLock.token?.let { header(AppLock.HEADER, it) } }
@@ -653,7 +671,7 @@ internal fun ruleOffer(approval: JSONObject): String? =
 internal fun summaryRows(rows: JSONArray?): List<HqClient.SummaryRow> = rows.objects().mapNotNull { r ->
     val label = r.optString("label", "").trim()
     val value = if (r.isNull("value")) "" else r.optString("value", "")
-    if (label.isEmpty() || value.isBlank()) null else HqClient.SummaryRow(label, value)
+    if (label.isEmpty() || value.isBlank()) null else HqClient.SummaryRow(label, value, r.optBoolean("prose", false), r.optBoolean("clip", false))
 }
 
 internal fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }

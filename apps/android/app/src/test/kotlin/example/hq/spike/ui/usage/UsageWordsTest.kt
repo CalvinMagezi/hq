@@ -148,6 +148,7 @@ class UsageWordsTest {
         assertEquals("12.9k", UsageWords.compact(12_940.0))
         assertEquals("950", UsageWords.compact(950.0))
         assertEquals("1.3M", UsageWords.compact(1_250_000.0))
+        assertEquals("8.4B", UsageWords.compact(8_400_000_000.0))
         assertEquals("1.5k", UsageWords.compact(1500.0))
         assertEquals("$0.31", UsageWords.usd(0.31))
         assertEquals("$4.20", UsageWords.usd(4.2))
@@ -217,5 +218,35 @@ class UsageWordsTest {
         org.junit.Assert.assertEquals("-$12.50", UsageWords.usd(-12.5))
         org.junit.Assert.assertEquals("-$0.0001", UsageWords.usd(-0.0001))
         org.junit.Assert.assertEquals("$2.973", UsageWords.usd(2.973))
+    }
+
+    private val planSettings = JSONObject(
+        """{"model":{"active":"gpt-6-luna"},"backends":{"configured":true,"primary":"chatgpt","fallbacks":["copilot"],"entries":[
+          {"name":"chatgpt","kind":"chatgpt-plan","model":"gpt-6-luna","endpoint_host":null,"primary":true,"fallback_position":null},
+          ${entry("copilot", "api.githubcopilot.com", "claude-haiku-5.5", fallback = 0)}]}}""",
+    )
+
+    private fun planProviders(status: String) = JSONObject(
+        """{"backends":[{"backend":"chatgpt","adapter":"subscription","source":"ledger","status":"$status","plan":"chatgpt","tokens":{"today":42000,"week":120000},
+          "provider":null,"ledger":{"today":0.0,"week":0.0,"month":0.0,"unpriced_calls":3},"rate_limit":null,"note":"x"}]}""",
+    )
+
+    /** With ChatGPT first, the top left shows what HQ used on it, not what is left on the Copilot plan behind it. */
+    @Test fun aChatGptPlanShowsTheTokensHqUsedNotTheCopilotBalance() {
+        val w = testWords()
+        val snap = UsageSnapshot(settings = planSettings, providers = planProviders("subscription"), copilot = copilot)
+        assertEquals("ChatGPT", UsageWords.primaryProvider(planSettings, planProviders("subscription")))
+        assertEquals("ChatGPT 42k used", UsageWords.chip(w, snap)!!.label)
+        val detail = UsageSheetWords.detail(w, snap)!!
+        assertEquals("ChatGPT", detail.provider)
+        assertNull(detail.left)
+        assertEquals(listOf("42k tokens", "120k tokens"), detail.spent.map { it.amount })
+        assertEquals(UsageWords.CHATGPT_USAGE_URL, detail.planUsageUrl)
+    }
+
+    @Test fun aUsedUpChatGptPlanSaysSo() {
+        val chip = UsageWords.chip(testWords(), UsageSnapshot(settings = planSettings, providers = planProviders("empty"), copilot = copilot))!!
+        assertEquals(ChipTone.Exceeded, chip.tone)
+        assertTrue(chip.label, chip.label.startsWith("ChatGPT"))
     }
 }

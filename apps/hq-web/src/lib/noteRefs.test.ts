@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { codespanHtml, fileRefFromCode, noteRefFromCode, vaultFileLinkTarget, vaultLinkTarget } from './noteRefs'
+import { codespanHtml, fileRefFromCode, noteRefFromCode, vaultFileLinkTarget, vaultLinkTarget, hasFilePage, vaultAnchorAttrs } from './noteRefs'
 
 test('noteRefFromCode recognises a backticked vault path', () => {
   expect(
@@ -103,4 +103,27 @@ test('fileRefFromCode and codespanHtml turn vault file code spans into tappable 
   expect(xlsx).toContain('>Exports/x.xlsx</code>')
 
   expect(codespanHtml('crates/hq-web/src/lib.rs')).toBe('<code>crates/hq-web/src/lib.rs</code>')
+})
+
+test('vaultAnchorAttrs keeps a vault: link through the sanitiser as a data attribute', () => {
+  const pdf = vaultAnchorAttrs('vault:Exports/2026-12/Two%20Weeks%20%281%29.pdf')
+  expect(pdf).toBe('href="/notes/Exports/2026-12/Two%20Weeks%20(1).pdf" data-vault-file="Exports/2026-12/Two Weeks (1).pdf"')
+  expect(vaultAnchorAttrs('vault:Notebooks/Plan%20B.md')).toContain('data-vault-note="Notebooks/Plan B.md"')
+  expect(vaultAnchorAttrs('note:Notebooks/Plan.md#goals')).toContain('data-vault-note="Notebooks/Plan.md"')
+  expect(vaultAnchorAttrs('vault://Notebooks/Plan.md')).toContain('data-vault-note="Notebooks/Plan.md"')
+  expect(vaultAnchorAttrs('sandbox:/mnt/out/Exports/2026-12/a.xlsx')).toContain('data-vault-file="Exports/2026-12/a.xlsx"')
+})
+
+test('vaultAnchorAttrs leaves other links alone and refuses a way out of the vault', () => {
+  expect(vaultAnchorAttrs('https://example.com/a.pdf')).toBeNull()
+  expect(vaultAnchorAttrs('Exports/a.pdf')).toBeNull()
+  expect(vaultAnchorAttrs('javascript:alert(1)')).toBeNull()
+  expect(vaultAnchorAttrs('vault:../secret.pdf')).toBeNull()
+  expect(vaultAnchorAttrs('vault:%2e%2e/secret.md')).toBeNull()
+  expect(vaultAnchorAttrs(null)).toBeNull()
+})
+
+test('hasFilePage says which files open in HQ', () => {
+  for (const path of ['Exports/a.pdf', 'Exports/a.PNG', 'Exports/a.docx', 'Exports/a.xlsx', 'Exports/a.csv']) expect(hasFilePage(path)).toBe(true)
+  for (const path of ['Exports/a.zip', 'Exports/a.apk', 'Exports/a']) expect(hasFilePage(path)).toBe(false)
 })

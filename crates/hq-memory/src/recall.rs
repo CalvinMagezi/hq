@@ -194,8 +194,7 @@ const STOPWORDS: &[&str] = &[
     "yet",
     // Swahili question words and small particles (ya, wa, kwa, na, ni and the like). They carry
     // no subject, and left in they dilute how much of a question a note covers. Luganda is not
-    // here: its words want a native speaker's review first
-    // (`docs/techdebt/memory-recall-english-only.md`).
+    // here: its words want a native speaker's review first.
     "gani",
     "kwa",
     "la",

@@ -460,6 +460,8 @@ pub struct Signals {
     pub stale_work: StaleWork,
     /// Charters in force, with the tasks each one will start next (`HQ will do next`).
     pub charters: Vec<CharterRef>,
+    /// Full passes outside agents hold now: an id and the line that says who, where, until when.
+    pub passes: Vec<(String, String)>,
     /// Pull requests that are green and wait for the owner's Merge tap (waiting `pr_merge` cards).
     pub merge_cards: usize,
     /// The most replies running at once and the model calls of the busiest hour, past day.
@@ -879,6 +881,10 @@ fn evening(ctx: &Context, s: &Signals) -> Vec<Group> {
 /// Never the reason a brief is made. The goal is the one the owner approved; a task is named only
 /// when it passed the same checks as a start offer (`TaskRef::tainted` is never shown).
 fn add_charter_rows(groups: &mut Vec<Group>, s: &Signals) {
+    for (id, line) in &s.passes {
+        let shown = row(format!("pass:{id}"), one_line(line), Some("helpers"));
+        add_row(groups, Section::Lanes, Some(shown));
+    }
     for c in &s.charters {
         add_row(
             groups,

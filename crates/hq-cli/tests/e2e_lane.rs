@@ -900,6 +900,42 @@ fn an_ekyuma_run_with_only_a_data_limit_counts_its_data() {
     lanes.close(&json!({"lane": lane})).unwrap();
 }
 
+/// Our own engine says what a run cost and what broke, and can lose an answer the server gave.
+#[test]
+fn an_ekyuma_run_says_what_it_cost_and_what_broke_and_can_lose_answers() {
+    let app = site(|_| html("<h1>orders</h1><script>console.error('save failed')</script>"));
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "scripts": true}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let broke = call(&lanes, lane, json!({"op": "problems", "since": 0}));
+    assert_eq!(broke["ok"], true, "{broke}");
+    assert!(broke.to_string().contains("save failed"), "{broke}");
+    let cost = call(&lanes, lane, json!({"op": "usage"}));
+    assert_eq!(cost["ok"], true, "{cost}");
+    let lossy = call(&lanes, lane, json!({"op": "network", "network": "lossy"}));
+    assert_eq!(lossy["ok"], true, "{lossy}");
+    let lost = (0..8)
+        .map(|n| {
+            call(
+                &lanes,
+                lane,
+                json!({"op": "open", "url": format!("{app}/{n}")}),
+            )
+        })
+        .filter(|page| page["ok"] == false)
+        .count();
+    assert!(lost > 0, "a lossy link loses some answers");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
 /// HQ's own sign-in page has a one-time code box beside its password box. That box is another way
 /// in, so a login the site is still taking is not answered with "needs a code".
 #[test]
@@ -1004,4 +1040,283 @@ fn a_recorded_run_plays_again_without_asking_the_site() {
     ] {
         assert!(lanes.open(&bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn an_ekyuma_run_answers_a_pop_up_only_when_told_to_and_searches_a_page() {
+    let app = site(|_| {
+        let rows: String = (0..60).map(|n| format!("<li>sack {n}</li>")).collect();
+        html(&format!(
+            "<button onclick=\"document.querySelector('p').textContent = confirm('Empty the store?') ? 'emptied' : 'kept'\">Empty</button><p>full</p><ul>{rows}</ul>"
+        ))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "scripts": true}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    for (accept, answered, left) in [(false, "no", "kept"), (true, "yes", "emptied")] {
+        let button = ref_on(&text_of(&lanes, lane), "button \"Empty\"");
+        let mut press = json!({"op": "act", "action": {"type": "click", "reference": button}});
+        if accept {
+            press["accept_dialogs"] = json!(true);
+        }
+        let done = call(&lanes, lane, press);
+        assert_eq!(done["result"]["dialogs"][0]["answered"], answered, "{done}");
+        assert!(text_of(&lanes, lane).contains(left));
+    }
+    let found = call(&lanes, lane, json!({"op": "snapshot", "find": "sack 41"}));
+    let text = found["result"]["text"].as_str().unwrap();
+    assert!(
+        text.contains("sack 41") && !text.contains("sack 12"),
+        "{found}"
+    );
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// Branching, a download and a page as a PDF, through the host and the real engine.
+#[test]
+fn an_ekyuma_run_branches_and_hands_over_files() {
+    let app = site(|request| {
+        if request.starts_with("GET /totals.csv") {
+            return "HTTP/1.1 200 OK\r\ncontent-type: text/csv\r\ncontent-disposition: attachment; filename=\"totals.csv\"\r\nconnection: close\r\ncontent-length: 8\r\n\r\na,b\n1,2\n".to_string();
+        }
+        html("<input aria-label=\"Name\"><a href=\"/totals.csv\">Export</a>")
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "keep_files": true}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+
+    // Only Linux and Android can copy a process.
+    if cfg!(any(target_os = "linux", target_os = "android")) {
+        let forked = call(&lanes, lane, json!({"op": "fork"}));
+        let branch = forked["result"]["branches"][0]
+            .as_str()
+            .unwrap_or_else(|| panic!("no branch: {forked}"))
+            .to_string();
+        let name = ref_on(&text_of(&lanes, lane), "textbox \"Name\"");
+        let typed = call(
+            &lanes,
+            lane,
+            json!({"op": "act", "branch": branch, "action": {"type": "fill", "reference": name, "text": "only here"}}),
+        );
+        assert_eq!(typed["ok"], json!(true), "{typed}");
+        let there = call(&lanes, lane, json!({"op": "snapshot", "branch": branch}));
+        assert!(there.to_string().contains("only here"), "{there}");
+        assert!(!text_of(&lanes, lane).contains("only here"));
+        let closed = call(&lanes, lane, json!({"op": "close", "branch": branch}));
+        assert_eq!(closed["ok"], json!(true), "{closed}");
+    }
+
+    let link = ref_on(&text_of(&lanes, lane), "link \"Export\"");
+    let pressed = call(
+        &lanes,
+        lane,
+        json!({"op": "act", "action": {"type": "click", "reference": link}}),
+    );
+    let file = pressed["downloads"][0]["file"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("no download: {pressed}"));
+    let got = call(&lanes, lane, json!({"op": "download", "file": file}));
+    assert_eq!(got["result"]["name"], "totals.csv", "{got}");
+    let piece = call(&lanes, lane, json!({"op": "piece", "at": 0}));
+    assert_eq!(piece["result"]["data"], "YSxiCjEsMgo=");
+    let pdf = call(&lanes, lane, json!({"op": "pdf"}));
+    assert!(pdf["result"]["held"].as_u64().unwrap() > 100, "{pdf}");
+    let piece = call(&lanes, lane, json!({"op": "piece", "at": 0}));
+    assert!(
+        piece["result"]["data"]
+            .as_str()
+            .unwrap()
+            .starts_with("JVBERi")
+    );
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+#[test]
+fn an_ekyuma_run_keeps_the_zone_it_was_given_and_refuses_a_blocked_control() {
+    let app = site(|_| {
+        html(
+            "<button style=\"pointer-events:none\" onclick=\"document.querySelector('p').textContent = 'sent'\">Send</button><p></p><script>document.querySelector('p').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone</script>",
+        )
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "scripts": true, "time_zone": "Africa/Kampala"}))
+        .unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let page = text_of(&lanes, lane);
+    assert!(page.contains("Africa/Kampala"), "{page}");
+    let button = ref_on(&page, "button \"Send\"");
+    let press = json!({"op": "act", "action": {"type": "click", "reference": button}});
+    let refused = call(&lanes, lane, press.clone());
+    assert_eq!(refused["error"]["code"], "blocked", "{refused}");
+    let mut anyway = press;
+    anyway["force"] = json!(true);
+    let done = call(&lanes, lane, anyway);
+    assert_eq!(done["ok"], true, "{done}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// A test file given at `open`, put into a file box and sent, through the host and the real engine.
+#[test]
+fn an_ekyuma_run_uploads_a_test_file() {
+    let app = site(|request| {
+        if request.starts_with("POST /up") {
+            let got = request.contains("filename=\"totals.csv\"") && request.contains("a,b\n1,2\n");
+            return html(if got {
+                "<p>got the file</p>"
+            } else {
+                "<p>no file</p>"
+            });
+        }
+        html(
+            "<form method=post action=/up enctype=multipart/form-data><input type=file name=doc aria-label=\"Receipt\"><button>Send</button></form>",
+        )
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let opened = lanes
+        .open(&json!({"target": app, "uploads": [{"name": "totals.csv", "data": "YSxiCjEsMgo="}]}))
+        .unwrap();
+    assert_eq!(opened["uploads"], json!(["totals.csv"]));
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let text = text_of(&lanes, lane);
+    let chosen = call(
+        &lanes,
+        lane,
+        json!({"op": "act", "action": {"type": "attach", "reference": ref_on(&text, "\"Receipt\""), "files": ["totals.csv"]}}),
+    );
+    assert_eq!(chosen["ok"], json!(true), "{chosen}");
+    let button = ref_on(&text_of(&lanes, lane), "button \"Send\"");
+    call(
+        &lanes,
+        lane,
+        json!({"op": "act", "action": {"type": "click", "reference": button}}),
+    );
+    let after = text_of(&lanes, lane);
+    assert!(after.contains("got the file"), "{after}");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// Ekyuma's own checks of a page, through the host and the real engine: accessibility faults, other
+/// widths, load time, and a check saved from a run and played back.
+#[test]
+fn an_ekyuma_run_audits_measures_and_replays_a_check() {
+    let app = site(|request| {
+        if request.starts_with("GET /done") {
+            return html("<title>Done</title><p>saved</p>");
+        }
+        html(
+            "<html lang=en><title>Start</title><img src=/x.png><a href=/done>Save</a><p>ready</p></html>",
+        )
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        // With a limit on the lane, as the host program starts one.
+        [
+            env!("CARGO_BIN_EXE_hq"),
+            "e2e-worker",
+            "--max-cpu-secs",
+            "900",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    let opened = lanes.open(&json!({"target": app})).unwrap();
+    let lane = opened["lane"].as_str().unwrap();
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+
+    let audit = call(&lanes, lane, json!({"op": "audit"}));
+    assert_eq!(audit["ok"], json!(true), "{audit}");
+    assert!(
+        !audit["result"]["findings"].as_array().unwrap().is_empty(),
+        "{audit}"
+    );
+
+    let looked = call(&lanes, lane, json!({"op": "layout", "widths": [390, 1280]}));
+    assert_eq!(looked["ok"], json!(true), "{looked}");
+    let after = call(&lanes, lane, json!({"op": "layout_diff"}));
+    assert_eq!(after["result"]["verdict"], "same", "{after}");
+
+    let first = call(&lanes, lane, json!({"op": "speed"}));
+    assert_eq!(first["ok"], json!(true), "{first}");
+    assert!(first["result"].get("baseline").is_none(), "{first}");
+    let second = call(&lanes, lane, json!({"op": "speed"}));
+    assert_eq!(second["ok"], json!(true), "{second}");
+
+    call(&lanes, lane, json!({"op": "open", "url": app}));
+    let link = ref_on(&text_of(&lanes, lane), "link \"Save\"");
+    call(
+        &lanes,
+        lane,
+        json!({"op": "act", "action": {"type": "click", "reference": link}}),
+    );
+    let saved = call(
+        &lanes,
+        lane,
+        json!({"op": "save_check", "name": "save it", "expect": [{"expect_text": "saved"}]}),
+    );
+    assert_eq!(saved["ok"], json!(true), "{saved}");
+    let file = saved["result"]["check"].to_string();
+
+    let ran = call(&lanes, lane, json!({"op": "check", "file": file}));
+    assert_eq!(ran["ok"], json!(true), "{ran}");
+    assert_eq!(ran["result"]["ok"], json!(true), "{ran}");
+
+    let wrong = json!({
+        "base": app,
+        "steps": [{"open": "/"}, {"expect_text": "not there", "timeout_ms": 500}],
+    });
+    let ran = call(
+        &lanes,
+        lane,
+        json!({"op": "check", "file": wrong.to_string()}),
+    );
+    assert_eq!(ran["result"]["ok"], json!(false), "{ran}");
+    assert!(ran["result"]["failure"]["why"].is_string(), "{ran}");
+
+    // Somewhere the run's card never named, and a file the engine cannot read.
+    let away = json!({"base": "https://elsewhere.example.com", "steps": [{"open": "/"}]});
+    let refused = call(
+        &lanes,
+        lane,
+        json!({"op": "check", "file": away.to_string()}),
+    );
+    assert_eq!(refused["error"]["code"], "bad_check", "{refused}");
+    let odd = json!({"base": app, "steps": [{"dance": true}]});
+    let odd = call(
+        &lanes,
+        lane,
+        json!({"op": "check", "file": odd.to_string()}),
+    );
+    assert_eq!(odd["error"]["code"], "check_failed", "{odd}");
+    lanes.close(&json!({"lane": lane})).unwrap();
 }

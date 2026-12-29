@@ -76,6 +76,7 @@ fn at(item: &NotificationItem, surface: Surface) -> Reach {
 
 async fn answer(state: &Arc<WsState>, id: &str, action: &str, from: Option<&str>) -> u16 {
     let body = NotificationActionRequest {
+        note: None,
         action: action.into(),
         starter: None,
         minutes: None,
@@ -184,6 +185,34 @@ fn a_connection_request_is_allowed_only_where_its_whole_text_fits() {
     assert_eq!(at(&big, Surface::Shade), Reach::Decline);
     // HQ's own card opens to the whole text, so it needs no room.
     assert_eq!(at(&big, Surface::App), Reach::Allow);
+}
+
+#[test]
+fn words_about_a_command_never_cost_a_place_its_answer() {
+    let (_dir, state) = state();
+    let line = |argv: Value| {
+        let args = json!({"host": "laptop", "cwd": "/w", "argv": argv});
+        let db = &state.db;
+        let item = hq_core::types::ValueItem::new(
+            "owner-approval",
+            hq_core::types::ValueKind::ActionNeeded,
+            "t",
+            "b",
+        )
+        .with_dedup_key(format!("owner-approval:web:t1:host_run:{}", argv));
+        hq_db::owner_approvals::record(db, &item.id, "host_run", &args).unwrap();
+        hq_db::value_items::insert(db, &item).unwrap();
+        let item = item_of(&state, &format!("val_{}", item.id));
+        reach_json(&item, Utc::now()).unwrap()["line"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let short = line(json!(["cat", "a"]));
+    assert!(short.contains("What it does: Reads a."), "{short}");
+    let long = line(json!(["cat", "x".repeat(200)]));
+    assert!(!long.contains("What it does"), "{long}");
+    assert!(long.contains(&"x".repeat(200)), "{long}");
 }
 
 #[test]

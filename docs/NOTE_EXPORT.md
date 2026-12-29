@@ -99,8 +99,86 @@ boxes for those characters. To add fonts without installing them system-wide,
 put them in `~/.hq/fonts` or point `HQ_EXPORT_FONT_DIR` at a folder (several
 folders are separated like `PATH`).
 
-`--brand` applies a registered brand's accent colour, font and name in the footer
-(see `Notebooks/Projects/<Name>/Branding/brand.yaml`). Brand logos are not drawn yet.
+## Brands
+
+`--brand <slug>` puts a registered brand on the file: its logo in the page header (and on the cover,
+or the opening slide), its colours on titles, headings, tables and charts, its font, and its name in the
+footer. Without the option, a note that names a brand itself (`suite_brand: acme` in its frontmatter)
+gets that one. The Office tools take the same slug as `brand`.
+
+HQ's own tools also pick a kit that nobody named when it is plain which one is meant: `office_create`
+when the note is filed in the company's project folder, or when its title names that company and no
+other; `vault_export` when the note is in the company's folder. The result says which kit went on, and
+`brand: "none"` takes it off. The terminal, the HTTP routes and the app's Export button do not guess.
+
+A brand is a folder in the vault, `Notebooks/Projects/<Name>/Branding/`. Its settings are the first
+`yaml` block in `brand-kit.md` that has a `brand:` key, or a `brand.yaml` beside it:
+
+```yaml
+brand: acme                 # the slug
+name: Acme Supplies         # printed in the footer; the folder's name when left out
+primary_color: "#30B040"
+secondary_colors: ["#207A2C", "#E0F5E3"]
+font: Poppins
+logo_light: Assets/logo.png        # for white pages: PNG, JPEG, WebP or SVG
+logo_dark: Assets/logo-white.png   # for dark slides, optional
+title_rule: "#D9A441"              # a short line under titles, optional
+title_align: center                # left when left out
+contact:                           # optional: up to six short lines
+  - 1 Example Road, Kampala
+  - hello@example.com
+```
+
+- White text is never put on a colour too pale to carry it: the first secondary colour that is dark
+  enough takes table headers and dark slides, and the palest one the banded rows.
+- A dark slide shows `logo_dark` or no logo. The opening slide is white when the kit has
+  only a `logo_light`, dark otherwise.
+- Poppins is built in for PDF files and pictures. For another font, put its `.ttf` files in
+  `Branding/Fonts/`. Word, PowerPoint and Google files name the font and use the reader's own copy.
+- A kit with no readable logo, or a font this device does not have, is named in the export's warnings.
+- An Excel file takes the brand's colours only.
+- `contact` is printed at the head of a letter, at the foot of a one-pager and at the bottom of a cover.
+
+### Templates
+
+`office_create` takes a `template`: `proposal`, `one-pager`, `letter` or `deck`, besides the sheets
+(`invoice`, `stock` and so on). With `content`, HQ keeps the text as written and adds the template's
+standard parts (a proposal's signature table) where they belong. Without it, the note is an outline
+to fill. A letter has the letterhead on its first page and no title or page number there, and the
+check refuses a one-pager that runs to a second page.
+
+A company's own version is a note, `Branding/Templates/<name>.md` in its project folder, and it is used
+instead of the built-in one of that name whenever the company's brand is on the document. A note with
+another name is a template of its own. Write it as the document should look:
+
+```markdown
+---
+suite_kind: doc
+suite_cover: "{month}"
+---
+
+## Price
+
+<!-- also: Fees, Budget -->
+<!-- write: A table with a Total row, tax not included. -->
+
+## Payment terms
+
+Half on signing, half on delivery.
+```
+
+- Text under a heading is standard text: it goes into every document, unless the content has that
+  part already. A comment `write:` says what belongs there, `optional:` marks a part to leave out when there
+  is nothing real for it, and `also:` lists other headings that mean the same part.
+- `{date}`, `{month}` and `{year}` become today's.
+- A `.docx` or `.pptx` with the template's name beside the notes is not merged. The result names it,
+  so that HQ can change a copy of that file instead when the exact layout matters.
+
+## Saving to Google Drive
+
+In HQ's own chat, `drive_save` puts a finished note in the owner's Drive as a Google Doc and a PDF, private
+to them, and updates the same links when it is saved again. It needs the Google sign-in in Settings,
+Lockbox. What it may do unasked is in `docs/security/LOCKBOX.md`, Google.
 
 ## Older PDF engines
 

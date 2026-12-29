@@ -224,7 +224,7 @@ mod tests {
                 "spine.ts lists {view}, which the shell does not show"
             );
         }
-        assert_eq!(seen, 8, "spine.ts lists a different number of places");
+        assert_eq!(seen, 9, "spine.ts lists a different number of places");
     }
 
     #[test]

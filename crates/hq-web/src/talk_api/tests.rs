@@ -2,7 +2,7 @@ use super::*;
 use hq_agent::fold::REPLY_TAINT_KEY;
 use hq_db::streams;
 
-fn state() -> (Arc<WsState>, String) {
+pub(super) fn state() -> (Arc<WsState>, String) {
     let vault = std::env::temp_dir().join(format!("hq-talk-{}", uuid::Uuid::new_v4()));
     let mut state = WsState::new(vault, None);
     state.hq_config = Some(Arc::new(hq_core::config::HqConfig::default()));
@@ -22,13 +22,13 @@ async fn body(answer: Result<impl IntoResponse, ApiError>) -> Value {
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
-async fn begin(state: &Arc<WsState>) -> String {
+pub(super) async fn begin(state: &Arc<WsState>) -> String {
     let started = body(start_handler(State(state.clone())).await).await;
     assert!(started["known"].as_str().unwrap().starts_with("It is "));
     started["id"].as_str().unwrap().to_string()
 }
 
-async fn say(state: &Arc<WsState>, id: &str, n: u64, who: Who, text: &str) {
+pub(super) async fn say(state: &Arc<WsState>, id: &str, n: u64, who: Who, text: &str) {
     let line = hq_talk::session::Line {
         n,
         who,
@@ -42,7 +42,7 @@ async fn say(state: &Arc<WsState>, id: &str, n: u64, who: Who, text: &str) {
         .unwrap();
 }
 
-async fn hand(state: &Arc<WsState>, id: &str, line: i64) -> Value {
+pub(super) async fn hand(state: &Arc<WsState>, id: &str, line: i64) -> Value {
     body(
         hand_handler(
             State(state.clone()),
@@ -64,7 +64,7 @@ async fn end(state: &Arc<WsState>, id: &str, summary: Summary) -> Value {
     body(end_handler(State(state.clone()), AxumPath(id.into()), Json(summary)).await).await
 }
 
-fn messages(state: &WsState, thread: &str) -> Vec<StoredMessage> {
+pub(super) fn messages(state: &WsState, thread: &str) -> Vec<StoredMessage> {
     state
         .db
         .with_conn(|c| hq_db::chat::get_messages_page(c, thread, 50, None))
@@ -277,7 +277,7 @@ fn a_look_tells_the_passage_and_whether_it_is_all_ours() {
         { "kind": "note", "path": "../secret.md", "text": "a short bit" },
         { "kind": "task", "id": "T-1", "title": "Call the garage", "status": "to_do" },
     ]});
-    let (found, outside) = tell_hits(&state, &hits, "garage closes");
+    let (found, outside) = tell_hits(&state, &hits, "garage closes", false);
     assert!(
         found.contains("Note \"Garage\": It closes at five on Saturday."),
         "{found}"
@@ -289,8 +289,130 @@ fn a_look_tells_the_passage_and_whether_it_is_all_ours() {
     assert!(outside, "nobody recorded who wrote that note");
 }
 
+/// A reply at work in the main chat for `asked`, as a hand over starts one.
+async fn replying(state: &WsState, main: &str, asked: &str) {
+    let slot = crate::ws::ChatTurnSlot::never_ending_for(asked);
+    state
+        .active_chat_turns
+        .write()
+        .await
+        .insert(main.into(), slot);
+}
+
+/// Work as a hand over leaves it in a main chat that was free.
+fn handed_in_main(state: &WsState, main: &str, id: &str, line: i64) -> String {
+    state
+        .db
+        .with_conn(|c| {
+            let asked = hq_db::chat::add_message_with_meta(c, main, "user", "Quotes", None)?;
+            talks::add_job(c, id, line, &asked.message_id)?;
+            Ok(asked.message_id)
+        })
+        .unwrap()
+}
+
+async fn stop(state: &Arc<WsState>, id: &str, job: &str) -> Value {
+    body(
+        stop_handler(
+            State(state.clone()),
+            AxumPath(id.into()),
+            Json(Stop { job: job.into() }),
+        )
+        .await,
+    )
+    .await
+}
+
+async fn change(state: &Arc<WsState>, id: &str, job: &str, line: i64) -> Value {
+    let change = Change {
+        job: job.into(),
+        line,
+    };
+    body(change_handler(State(state.clone()), AxumPath(id.into()), Json(change)).await).await
+}
+
+#[tokio::test]
+async fn a_second_job_beside_the_first_does_not_make_the_first_read_as_failed() {
+    let (state, main) = state();
+    let id = begin(&state).await;
+    say(&state, &id, 1, Who::Owner, "Compare the quotes.").await;
+    say(&state, &id, 2, Who::Owner, "Book the van.").await;
+    let asked = handed_in_main(&state, &main, &id, 1);
+    replying(&state, &main, &asked).await;
+    handed(&state, &main, &id, 2);
+    assert!(news(&state, &id, Vec::new()).await.is_empty());
+}
+
+#[tokio::test]
+async fn stopping_work_in_the_main_chat_ends_its_reply_and_drops_it_from_the_talk() {
+    let (state, main) = state();
+    let id = begin(&state).await;
+    say(&state, &id, 1, Who::Owner, "Compare the quotes.").await;
+    let asked = handed_in_main(&state, &main, &id, 1);
+    replying(&state, &main, &asked).await;
+    assert_eq!(stop(&state, &id, "1").await["stopped"], "stopped");
+    assert!(state.active_chat_turns.read().await.is_empty());
+    assert!(news(&state, &id, Vec::new()).await.is_empty());
+    assert!(
+        state
+            .db
+            .with_conn(|c| talks::jobs(c, &id))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(stop(&state, &id, "1").await["stopped"], "over");
+}
+
+#[tokio::test]
+async fn a_reply_to_something_else_is_left_running() {
+    let (state, main) = state();
+    let id = begin(&state).await;
+    say(&state, &id, 1, Who::Owner, "Compare the quotes.").await;
+    handed_in_main(&state, &main, &id, 1);
+    replying(&state, &main, "another message").await;
+    assert_eq!(stop(&state, &id, "1").await["stopped"], "over");
+    assert_eq!(state.active_chat_turns.read().await.len(), 1);
+}
+
+#[tokio::test]
+async fn stopping_a_job_beside_the_chat_closes_it_and_leaves_the_chat_alone() {
+    let (state, main) = state();
+    let id = begin(&state).await;
+    say(&state, &id, 1, Who::Owner, "Book the van.").await;
+    let stream = handed(&state, &main, &id, 1);
+    replying(&state, &main, "what the chat is on").await;
+    replying(&state, &stream.thread_id, "its own copy").await;
+    assert_eq!(stop(&state, &id, "1").await["stopped"], "stopped");
+    let turns = state.active_chat_turns.read().await;
+    assert!(turns.contains_key(&main) && !turns.contains_key(&stream.thread_id));
+    let closed = state
+        .db
+        .with_conn(|c| Ok(streams::of(c, &stream.thread_id)?.unwrap()))
+        .unwrap();
+    assert_eq!(closed.status, streams::STOPPED);
+}
+
+#[tokio::test]
+async fn a_correction_of_work_that_is_over_is_handed_over_as_its_own() {
+    let (state, main) = state();
+    let id = begin(&state).await;
+    say(&state, &id, 1, Who::Owner, "Compare the quotes.").await;
+    say(&state, &id, 2, Who::Owner, "Only the two cheapest.").await;
+    let stream = handed(&state, &main, &id, 1);
+    answer(&state, &main, &stream, "Done.", Value::Null);
+    let job = change(&state, &id, "1", 2).await;
+    assert_eq!(job["id"], "2");
+    let last = messages(&state, &main)
+        .into_iter()
+        .rfind(|m| m.message.role == "user")
+        .unwrap();
+    assert_eq!(last.message.content, "Only the two cheapest.");
+    assert!(last.meta.unwrap().get("adds_to").is_none());
+}
+
 /// A spoken yes is never an answer to a request (`docs/LIVE_TALK.md`), so nothing on the server
-/// side of a talk may name what answers one.
+/// side of a talk may name what answers one. `cards.rs` may turn one down, and holds no way to say
+/// yes to it.
 #[test]
 fn nothing_in_a_talk_can_answer_a_request() {
     for (name, code) in [
@@ -308,5 +430,9 @@ fn nothing_in_a_talk_can_answer_a_request() {
         ] {
             assert!(!code.contains(word), "{name} names {word}");
         }
+    }
+    let cards = include_str!("cards.rs");
+    for word in ["approve", "attest", "allow", "resume", "standing", "raise"] {
+        assert!(!cards.contains(word), "cards.rs names {word}");
     }
 }

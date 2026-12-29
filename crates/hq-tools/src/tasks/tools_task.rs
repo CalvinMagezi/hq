@@ -519,6 +519,24 @@ fn version_arg(args: &Value) -> Result<Option<i64>> {
 
 // ─── task_update ────────────────────────────────────────────────────────
 
+/// An update's reply names a long description instead of repeating it: the caller has just read
+/// or written it, and a model reads every byte of it again on each later step. Left out whole,
+/// not cut short, so a part of it is never written back as the whole.
+fn leave_out_long_description(out: &mut Value) {
+    const REPEATED: usize = 600;
+    let chars = out["description"].as_str().map_or(0, |d| d.chars().count());
+    if chars <= REPEATED {
+        return;
+    }
+    if let Some(task) = out.as_object_mut() {
+        task.remove("description");
+        task.insert(
+            "description_left_out".into(),
+            json!(format!("{chars} characters, saved; task_get reads it")),
+        );
+    }
+}
+
 pub(super) struct TaskUpdateTool {
     pub(super) settings: TasksConfig,
     pub(super) vault_path: PathBuf,
@@ -773,6 +791,10 @@ impl HqTool for TaskUpdateTool {
                 }
                 super::field_ledger::record(c, &scope_args, &actor.name, &previous, &task);
                 let time_warning = record_time(c, &previous, &task, &actor.name, worked, asks_for_time)?;
+                // The writes above can move the row version after `task` was read, and the
+                // caller sends that version back as `if_version`.
+                task = t::get_task(c, &task.id)?
+                    .ok_or_else(|| anyhow::anyhow!("task vanished after update"))?;
                 Ok((task, previous, lease_warning, time_warning, queued, peer_review))
             })
         }).await?;
@@ -783,6 +805,7 @@ impl HqTool for TaskUpdateTool {
             notify_ready_for_review(self.vault_path.clone(), task.clone()).await;
         }
         let mut out = task_json_with_warnings(&task);
+        leave_out_long_description(&mut out);
         if let Some(warning) = lease_warning {
             add_warning(&mut out, warning);
         }

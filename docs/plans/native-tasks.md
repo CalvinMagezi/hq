@@ -306,7 +306,7 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
   `GET /api/tasks/{id}/work-sessions` returns up to 50 for the web UI. Neither ever returns a
   token or its hash. A restricted audience's `task_get` has `work_sessions`, `held_by` and the
   events' actor fields removed, since they carry host, directory and branch.
-- **Not here yet.** Reading the transport's `clientInfo` (see `TECHDEBT.md`), the resume packet
+- **Not here yet.** Reading the transport's `clientInfo`, the resume packet
   and staleness sweep (WS5), and time summaries (WS3).
 
 Rollback of 081 (SQLite 3.35+), then delete the `081_task_work_sessions` row from

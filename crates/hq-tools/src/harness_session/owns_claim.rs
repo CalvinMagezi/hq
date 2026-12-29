@@ -5,8 +5,7 @@
 //! `hq space` warns a session about to edit a claimed path, the delegator included. It is advice
 //! and nothing is locked, so the hard rules stay where they were: `checkout::check_writers`
 //! refuses overlapping writers at the start. A claim is written on the machine HQ runs on, in
-//! the folder the desktop app's space notes live in; a hub that is not that machine leaves none
-//! (docs/techdebt/owns-claim-same-machine.md).
+//! the folder the desktop app's space notes live in; a hub that is not that machine leaves none.
 
 use super::*;
 use hq_host::{presence, space_claims};

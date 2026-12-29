@@ -2,7 +2,7 @@
 audience: owner
 order: 18
 summary: "Talk with HQ out loud on your Mac or your phone: how to start, what it can do in a talk, and what stays on your devices."
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # Talk with HQ
@@ -31,8 +31,21 @@ the HQ you already use, which works on it while the two of you go on talking.
 - **Give it work**: "Compare the three solar quotes and write it up." HQ gets your own sentence, not
   the quick model's version of it, and does it as if you had typed it in the chat. The window shows
   what it is working on, and HQ tells you when it is done.
-- **Something needs your yes**: HQ says so, and it waits for your tap in HQ as always. A spoken yes
-  never counts.
+- **Take it back**: say "scratch that", "cancel that" or "stop that job" and HQ stops the last
+  work you gave it in this talk, and says which. Said before it has answered you, it just drops what
+  you said. Plain "stop" only quiets the voice.
+- **Change it**: say what is different while HQ is on it ("make that Thursday"), and HQ gets your
+  words for that work instead of starting a second job.
+- **What stopping does not do**: it is the same as the Stop button. A request that already waits for
+  your tap stays in HQ, so don't approve it there. Helpers already started are not stopped by voice.
+- **Answer HQ's questions**: when HQ asks you something while you talk, it reads the question
+  and its choices out in the next quiet moment. For what waited before, ask "what's waiting for me?"
+  Answer in your own words ("the
+  second one", "Thursday, please", "whatever you think is best") or tap a choice. HQ gets the words
+  you said. Say "not now" and the question stays where it is.
+- **Something needs your yes**: HQ says so, and its card shows in the talk. Turn it down by voice
+  ("decline it") or with a tap. To allow it, tap **Review** on the phone or **Open in HQ** on the
+  Mac and say yes there; on the phone the talk goes on meanwhile. A spoken yes never counts.
 - **Off the record**: nothing said while it is on is saved, and no work is passed on.
 - **Type instead** when a name is hard to hear or the room is not quiet.
 - Say "goodbye", press **End** or close the window to finish. A talk nobody speaks in for five
@@ -60,8 +73,30 @@ A talk goes as it does on the Mac, with these differences:
 - **Cutting in needs earbuds.** On the phone's speaker, tap **Stop speaking**. Android does not tell
   earbuds from a Bluetooth speaker, so HQ goes by the name and takes one it does not know for a speaker.
 - **One talk at a time.** The Mac thinks for the phone or for its own window, not for both.
-- **Without the Mac there is no talk** for now. The screen says so at once. Holding Home still
-  answers in text.
+- **Without the Mac** there is no talk until you allow one, see below. Holding Home still answers in
+  text.
+
+### Without the Mac
+
+On the talk screen, set **While no computer thinks along** to **Think online**. It is off until you
+do, only that screen can change it, and it can be turned off there again. From then on, when no
+computer lends its quick model (it is away, asleep, or in a talk already), one of the providers HQ's
+chat is set up with answers in its place. With more than one, pick which: a small, quick model is
+best here.
+
+- A computer that lends always comes first. HQ waits about two and a half seconds for one.
+- The screen says **Thinking online** and who gets your words for as long as such a talk goes on.
+- What goes there: your words, today's and tomorrow's calendar, tasks that are due, the last lines of
+  your chat, and what HQ looks up for you. **Never your sound.**
+- Your folder rules (`egress.rules`) hold as in the chat, and every note that goes out is in the same
+  record. Notes marked `audience: private` are not looked up. When a rule keeps any folder from that
+  provider, it is not told the last lines of the chat, HQ's results or HQ's questions either,
+  because they may repeat a note: HQ then only says that the answer is in the chat.
+- A talk keeps the model it began with. When the Mac goes away in the middle of one, end it and start
+  again.
+- **Off the record** still means that HQ saves nothing. The words do go to the provider.
+- With `local_only` on there is no such choice. In the config file it is `talk.cloud` and
+  `talk.cloud_model`.
 
 ## What stays on your devices
 
@@ -69,7 +104,7 @@ On the phone:
 
 - **Sound never leaves it**, and is kept nowhere.
 - **Words go to HQ on the phone**, which asks your Mac's quick model over the paired, encrypted
-  connection. The Mac gets what the front voice needs to answer (the last lines of the talk and what
+  connection, or a provider if you allowed that and no computer lends one. The Mac gets what the front voice needs to answer (the last lines of the talk and what
   HQ looked up for it) and keeps none of it.
 
 On the Mac:
@@ -108,8 +143,27 @@ after which it answers whatever the check says.
 | HQ answers itself | Choose **Speaker** under "Sound comes from" |
 | HQ interrupts you | Raise `pause_ms`, see above |
 | The phone is short of space | Settings, Speech model, **Delete HQ's voice** gives back about 140 MB. It comes back before the next talk |
-| The phone says no computer is lending its quick model | On the Mac, turn on **Think with this Mac** and leave AgentHQ open |
+| The phone says no computer is lending its quick model | On the Mac, turn on **Think with this Mac** and leave AgentHQ open, or allow **Think online** on the phone |
 | This build came without HQ's voice | Update AgentHQ. An app you built yourself needs `scripts/desktop/build-voice.sh` |
+
+## What a spoken word may settle
+
+The microphone hears whoever is near, and a small model can mishear or be talked into things. So
+words settle only what is safe to get wrong, and the server holds the rules
+(`crates/hq-web/src/talk_api/cards.rs`), not the model or the window:
+
+| What waits | By voice | By a tap in the talk |
+|---|---|---|
+| A question of HQ's from the chat, with one part and one choice, that HQ rates as easy to undo | Your saved line, matched to a choice, or passed on as you said it | A choice |
+| Any other question (several parts or choices, more at stake, asked by a helper or another agent) | Only "decline" | Opens its card |
+| A request for your yes, a connector to allow | Only "decline" | Opens its card |
+| A sign-in, or anything typed as a secret | Nothing | Opens its card |
+
+- The quick model can say that you answered. It cannot say what: that is read from your own line.
+- An answer by voice counts only for the question that was read out last, and only for the next few
+  things you say.
+- What a question says is told to the quick model as information, and is left out of what goes along
+  with later work.
 
 ## For whoever works on it
 
@@ -121,6 +175,8 @@ after which it answers whatever the check says.
 | `apps/desktop/src-tauri/src/talk_window.rs`, `apps/desktop/ui/src/talk` | The window |
 | `crates/hq-talk/src/loan.rs`, `crates/hq-desktop/src/talk/lend.rs` | The Mac's quick model, lent for one talk through the bridge |
 | `crates/hq-web/src/talk_api/live.rs` | `/api/talk/live`: a talk run by HQ for a phone that hears and speaks |
+| `crates/hq-web/src/talk_api/cards.rs`, `crates/hq-talk/src/cards.rs` | What waits, and what may be answered in a talk |
+| `crates/hq-web/src/talk_api/cloud.rs` | A provider's model in the place of a lent one, and what may be told to it |
 | `apps/android/.../talk` | The phone's ears, voice, turns and screen |
 | `crates/hq-web/src/talk_api.rs`, `ws/talk.rs` | `/api/talk`: the record, looking up, handing over, news and the card |
 

@@ -341,6 +341,26 @@ jobs:
           cargo test --locked -p hq-cli --bin hq -- lite
           if ($LASTEXITCODE -ne 0) { throw 'hq-cli Lite tests failed' }
 
+      # `hq-screen.exe` is the Windows side of screen control for an HQ in WSL2. The second run
+      # puts up a form on the runner's desktop and reads, clicks, types into and pictures it.
+      - name: Screen control on a real Windows desktop
+        shell: pwsh
+        run: |
+          function Test-Step([string[]]$CargoArgs) {
+            & cargo @CargoArgs 2>&1 | Tee-Object -Variable out
+            if ($LASTEXITCODE -ne 0) {
+              # The end of the output as an annotation, readable without opening the log.
+              $tail = (@($out | Select-Object -Last 30 | ForEach-Object { "$_" }) -join "`n") -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+              Write-Host "::error title=hq-screen::$tail"
+              throw "cargo $CargoArgs failed"
+            }
+          }
+          Test-Step @('build', '--locked', '-p', 'hq-screen')
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target\debug\hq-screen.exe"))
+          if ($text -match '(VCRUNTIME140|MSVCP140|CONCRT140)') { throw 'hq-screen.exe imports the Visual C++ runtime DLLs' }
+          Test-Step @('test', '--locked', '-p', 'hq-screen')
+          Test-Step @('test', '--locked', '-p', 'hq-screen', '--test', 'windows_desktop', '--', '--ignored', '--nocapture')
+
       - name: Smoke test as a standard user would run it
         shell: pwsh
         run: |
@@ -534,6 +554,8 @@ jobs:
         run: bash scripts/release/fallback-test.sh
       - name: A release re-attaches the Android apps that did not change (fake apksigner)
         run: bash scripts/release/android-reuse-test.sh
+      - name: Small phone updates are added only to the APKs they were made for
+        run: bash scripts/release/android-patches-test.sh
       - name: Android signing keeps the key to itself (fake apksigner)
         run: bash scripts/release/android-sign-test.sh
       - name: Android stable seq floor (fake gh)
@@ -542,6 +564,8 @@ jobs:
         run: bash scripts/release/pick-promotable-test.sh
       - name: The What's new list is built from release tags and pull request lines
         run: python3 -I scripts/release/whats_new_test.py
+      - name: The task score counts and checks what it says it does
+        run: python3 -I scripts/score/test_score.py
       - name: Mac app update description pins both downloads
         run: bash scripts/release/desktop-channel-test.sh
       - name: An incomplete release names what it lacks

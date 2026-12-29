@@ -42,6 +42,9 @@ terminal). One press, and HQ:
   helpers, every sandbox grant and every standing rule;
 - declines every request still waiting for your yes or no;
 - ends every approval to run a helper without its sandbox;
+- ends every full pass an agent holds over your computers;
+- ends every agent's access to your desktop app terminals, and presses ctrl+c twice in the ones HQ
+  opened for an agent, so a task running there stops. The terminals stay open: they are yours;
 - closes every terminal it keeps open on a computer, and what was running in it. A computer that is off
   or out of reach keeps its terminal, but HQ can no longer type into it without asking you;
 - stops every running helper. Helpers keep their work and can be resumed;
@@ -50,6 +53,8 @@ terminal). One press, and HQ:
 
 There is no list of things to keep: anything HQ needs again asks you again. A step that fails (a
 computer that does not answer) is named and the rest still run, and one Inbox line says what it did.
+A helper or background command on a computer that did not answer is not forgotten: HQ stops it as
+soon as that computer answers, and says so. Terminals there are not tried again.
 
 No model can press it. The route sits behind your own sign-in, and a test fails if any tool HQ's model
 can call ever names it. HQ can tell you where the button is.

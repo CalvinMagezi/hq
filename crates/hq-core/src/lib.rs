@@ -9,6 +9,7 @@ pub mod build_info;
 pub mod cargo_test;
 pub mod charter;
 pub mod command_policy;
+pub mod command_words;
 pub mod config;
 pub mod contributor;
 pub mod credential_finder;

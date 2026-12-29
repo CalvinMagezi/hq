@@ -39,6 +39,8 @@ fn rig() -> (Database, hq_lockbox::Who, test_run::Run) {
         network: false,
         ours: false,
         logins: Vec::new(),
+        uploads: Vec::new(),
+        join: None,
     };
     (db, who, run)
 }

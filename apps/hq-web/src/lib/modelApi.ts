@@ -1,6 +1,7 @@
 // The owner's model picker: what HQ can run on, and the one call that changes it. HQ keeps the
 // choice in its config, so every chat and task follows it from the next message.
 
+import { changeChatgpt } from './chatgptApi'
 import { hqJson } from './hqAuth'
 
 export interface PickModel {
@@ -26,6 +27,17 @@ export interface PickBackend {
   copilot: boolean
   active: boolean
   background?: boolean
+  /** Whose service it is, such as "ChatGPT"; absent when HQ does not say. */
+  service?: string | null
+  /** The ChatGPT plan's own entry. */
+  plan?: boolean
+}
+
+/** One model of the owner's ChatGPT plan. */
+export interface PlanPick {
+  id: string
+  name: string
+  active: boolean
 }
 
 export interface ModelList {
@@ -37,6 +49,8 @@ export interface ModelList {
   note: string | null
   copilot: PickModel[]
   chain: PickBackend[]
+  /** Empty without a ChatGPT sign-in; absent on an HQ that predates it. */
+  chatgpt?: PlanPick[]
   /** Absent on an HQ that predates the background model. */
   background?: { backend: string; model: string | null; scope: BackgroundScope }
 }
@@ -54,6 +68,9 @@ export const fetchModels = () => hqJson<ModelList>('/api/models')
 /** `model` is a Copilot model id or a configured service's name. */
 export const pickModel = (model: string) =>
   hqJson<{ ok: boolean; changed: boolean; active_model: string; active_backend: string }>('/api/model', 'POST', { model })
+
+/** A model of the ChatGPT plan, set on the plan and made the one HQ answers with. */
+export const pickPlanModel = (model: string) => changeChatgpt({ model, answer: true })
 
 /** What a row of the list says under its name. */
 export function contextTokensLabel(m: PickModel): { kind: 'm' } | { kind: 'k'; k: number } | null {

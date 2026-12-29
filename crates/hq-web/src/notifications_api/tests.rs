@@ -859,8 +859,8 @@ fn a_command_approval_carries_its_own_summary_and_a_fetch_one_made_from_its_argu
     assert_eq!(
         approval(&item.id)["summary"],
         serde_json::json!([
-            {"label": "Computer", "value": "laptop"},
-            {"label": "Folder", "value": "/w"},
+            {"label": "What it does", "value": "Sends your saved changes to the online copy.", "prose": true, "aid": true},
+            {"label": "Folder on laptop", "value": "/w"},
             {"label": "Command", "value": "$ git push"},
         ])
     );
@@ -1003,6 +1003,7 @@ async fn action_approves_known_items_and_404s_unknown_ones() {
             .unwrap();
     let act = |id: &str, action: &str| {
         let body = NotificationActionRequest {
+            note: None,
             action: action.into(),
             starter: None,
             minutes: None,
@@ -1038,6 +1039,7 @@ async fn approving_by_id_approves_exactly_that_item_and_signs_it() {
     ask("owner:b", "feed0002-bbbb");
     let act = |id: &str, action: &str| {
         let body = NotificationActionRequest {
+            note: None,
             action: action.into(),
             starter: None,
             minutes: None,
@@ -1122,6 +1124,7 @@ async fn an_open_dialog_is_not_approved_through_its_notice() {
 
     let act = |action: &str| {
         let body = NotificationActionRequest {
+            note: None,
             action: action.into(),
             starter: None,
             minutes: None,
@@ -1459,6 +1462,7 @@ async fn a_reminders_ping_offers_done_and_snooze_and_moves_the_reminder() {
 
     let act = |id: String, action: &str, minutes: Option<i64>| {
         let body = NotificationActionRequest {
+            note: None,
             action: action.into(),
             starter: None,
             minutes,
@@ -1690,6 +1694,7 @@ async fn answer_handler_time_on_a_store_with_history() {
     vi::set_delivered(&state.db, "beef0001-0000").unwrap();
     let started = std::time::Instant::now();
     let body = NotificationActionRequest {
+        note: None,
         action: "approve".into(),
         starter: None,
         minutes: None,
@@ -1784,6 +1789,7 @@ fn a_waiting_approval_carries_a_label_a_tier_and_a_wrist_line_with_no_arguments(
 
 async fn press(state: &Arc<WsState>, id: &str, action: &str) -> axum::http::StatusCode {
     let body = NotificationActionRequest {
+        note: None,
         action: action.into(),
         starter: None,
         minutes: None,

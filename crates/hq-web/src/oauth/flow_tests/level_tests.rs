@@ -170,6 +170,10 @@ async fn an_app_for_notes_uses_a_tool_as_far_as_the_owner_lets_it() {
     let tell = json!({"tool": "add-tasks", "args": {"content": "x", "notifyUsers": ["1"]}});
     let said = asked(&app, &token, through("hq_write", use_it, tell)).await;
     assert!(said.contains("look and save"), "{said}");
+    // A save that goes out later is no save.
+    let later = json!({"tool": "add-tasks", "args": {"content": "x", "isSchedule": true}});
+    let said = asked(&app, &token, through("hq_write", use_it, later)).await;
+    assert!(said.contains("look and save"), "{said}");
     assert_eq!(calls(&server).await, ["find-tasks", "add-tasks"]);
 
     // To act is leave to ask, for each exact call, and the approved call reaches the tool.

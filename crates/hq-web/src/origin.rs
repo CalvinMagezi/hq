@@ -170,10 +170,12 @@ const ALWAYS_NEEDS_HEADER: &[&str] = &[
     "/api/harness-sessions/*/answer",
     "/api/workbench/",
     "/api/screen/",
+    "/api/terminals/",
     "/api/notifications/*/answer",
     "/api/notifications/*/action",
-    // The owner's "I checked this, it is safe" clears what taints the chat's next turn.
-    "/api/chat/threads/*/reviewed",
+    "/api/talk/*/answer",
+    "/api/talk/*/pick",
+    "/api/talk/settings",
     "/api/setup/",
     "/api/settings/provider-key",
     "/api/oauth/",
@@ -459,7 +461,9 @@ mod tests {
         for path in [
             "/api/notifications/v1/answer",
             "/api/notifications/v1/action",
-            "/api/chat/threads/t-1/reviewed",
+            "/api/talk/t1/answer",
+            "/api/talk/t1/pick",
+            "/api/talk/settings",
         ] {
             assert!(post(path, false), "{path} without the header");
             assert!(!post(path, true), "{path} with the header");

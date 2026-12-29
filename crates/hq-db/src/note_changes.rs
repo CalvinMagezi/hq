@@ -236,6 +236,18 @@ pub fn before(conn: &Connection, cutoff: chrono::DateTime<chrono::Utc>) -> Resul
     }
 }
 
+/// When the oldest change in the list happened. Nothing before it is known.
+pub fn starts(conn: &Connection) -> Result<Option<String>> {
+    let first: Option<String> = conn
+        .query_row(
+            "SELECT at FROM note_changes ORDER BY seq LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(first)
+}
+
 /// Whether the note's front matter marks it private.
 pub fn is_private(raw: &str) -> bool {
     let front = hq_core::frontmatter_utils::split_frontmatter(raw.trim_start()).0;

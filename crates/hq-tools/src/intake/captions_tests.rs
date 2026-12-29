@@ -145,6 +145,22 @@ impl Env {
         std::fs::read_dir(self.dir.path().join(folder)).map_or(0, Iterator::count)
     }
 
+    /// What the owner was told: title, body and the page it opens.
+    fn told(&self) -> Vec<(String, String, Option<String>)> {
+        self.db
+            .with_conn(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT title, body, link FROM value_items \
+                     WHERE source_task = 'meet_notes' ORDER BY created_at",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .unwrap()
+    }
+
     fn tasks(&self) -> Vec<t::Task> {
         self.db
             .with_conn(|c| t::list_tasks(c, &t::TaskFilter::default()))
@@ -215,6 +231,50 @@ async fn a_finished_meeting_becomes_a_transcript_minutes_and_a_held_task() {
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].due_date.as_deref(), Some("2026-12-25"));
     assert_eq!(tasks[0].hold.as_deref(), Some(t::HOLD_PROPOSED));
+    assert_eq!(*mac.done.lock().unwrap(), [SESSION]);
+
+    let told = env.told();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].0, "Your meeting notes are ready");
+    assert!(told[0].1.contains("2026-12-23"), "{}", told[0].1);
+    assert!(
+        !told[0].1.contains("Pilot"),
+        "a push carries no meeting title: {}",
+        told[0].1
+    );
+    assert_eq!(
+        told[0].2.as_deref(),
+        Some("/notes/Notebooks/Meetings/2026-12-23%20-%20Pilot%20sync.md")
+    );
+}
+
+#[tokio::test]
+async fn minutes_go_beside_a_note_someone_else_wrote() {
+    let env = Env::new();
+    let theirs = "Notebooks/Meetings/2026-12-23 - Pilot sync.md";
+    std::fs::create_dir_all(env.dir.path().join("Notebooks/Meetings")).unwrap();
+    std::fs::write(env.dir.path().join(theirs), "Agenda for the pilot.\n").unwrap();
+    let mac = Mac::with(SESSION, "Pilot sync", TALK);
+
+    env.pass(&mac, &Model::answering(REPLY), NOW).await;
+
+    assert_eq!(env.read(theirs), "Agenda for the pilot.\n");
+    let minutes = env.read("Notebooks/Meetings/2026-12-23 - Pilot sync (minutes).md");
+    assert!(minutes.contains("One site first."));
+    assert!(minutes.contains("Other notes of this meeting: [[2026-12-23 - Pilot sync]]"));
+}
+
+#[tokio::test]
+async fn a_recording_with_no_captions_says_so_once() {
+    let env = Env::new();
+    let mac = Mac::with(SESSION, "Pilot sync", &[]);
+    let model = Model::answering(REPLY);
+    env.pass(&mac, &model, NOW).await;
+    env.pass(&mac, &model, NOW).await;
+    let told = env.told();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].0, "Nothing was captured in your meeting");
+    assert_eq!(told[0].2, None);
     assert_eq!(*mac.done.lock().unwrap(), [SESSION]);
 }
 

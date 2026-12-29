@@ -48,7 +48,7 @@ off everywhere.
 - other machines and agents: `host_add`, `host_send`, and starting a coding agent (`harness_session_spawn`, `work_intake`, `agent_delegate`), which is as strong as `bash`. Steering an agent already started (`harness_session_send`, `harness_session_answer`) does not ask in a clean session; see below for a tainted one
 - a line typed into a terminal HQ keeps open on one of the owner's computers (`host_terminal`): the computer, the terminal and the whole text, bound to the approval by `_hq_native_host_terminal`. An allow (`approve_pattern`, kind `typing`) covers one terminal on one computer for eight hours. It never covers what `host_terminal::asks_every_time` names, it pauses while the chat holds text from beyond the owner's own computers (`TaintTracker::read_beyond_own_computers`), and Stop everything takes it back and closes the terminal. See "A terminal that stays open" in `docs/AGENT_HOST.md`;
 - a file put on one of the owner's computers (`host_file`) that replaces one, or goes outside the owner's own folders or among programs and settings (`host_file::asks`); and any `put` while the chat holds text from beyond the owner's own computers. Governance sets `_hq_native_host_file` for every `put` it lets through, with or without a card, and the tool writes nothing without it;
-- a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head`, and `sed -n` printing numbered lines, inside a project folder or named in full under a home folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `sed -n`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise. A turn with nobody to ask runs only the computer facts and the file and `git` looks inside a work folder (`host_run/background.rs`), never `gh`, and runs no other command. It is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); a cloud command from a short list of programs can be allowed by its exact label (below); every other sensitive command (a push outside `hq/`, delete, anything that runs another program) never gets that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
+- a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head`, and `sed -n` printing numbered lines, inside a project folder or named in full under a home folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `sed -n`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise. A turn HQ started by itself (no one to ask) runs what a typed turn runs with no card: those looks, `gh` included, sealed commands, and project commands in a work folder. It runs no cloud read and no push; anything else goes on a card for the owner. It is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); a cloud command from a short list of programs can be allowed by its exact label (below); every other sensitive command (a push outside `hq/`, delete, anything that runs another program) never gets that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
 - moving an office file's original to the trash: `office_file` with `action: confirm` (the HQ Suite; the original stays recoverable for 30 days, and `status`, `shrink`, `abandon` and `undo` never ask)
 - exports to a path: `convert_from_markdown`, `vault_export` and `vault_export_pdf` when given `output`
 - the owner's other accounts: `google_workspace` and the tools of remote MCP servers (`remote_mcp:`) when they send, share, delete or cannot be told (see "Connected tools")
@@ -70,7 +70,7 @@ A call to a remote MCP server (`<name>_call`) is judged by `hq_tool_api::connect
 |------|----------------|-------------------------|
 | Looks | get, list, search, read, a service's own list of tools | runs |
 | Saves | folders, labels, moving, archiving, drafts, the owner's own tasks and pages | runs |
-| Acts | sending, sharing, commenting, inviting, deleting (to the trash too), forwarding rules, accounts, keys, spending, and whatever HQ cannot tell | asks |
+| Acts | sending, sharing, commenting, inviting, deleting (to the trash too), forwarding rules, accounts, keys, spending, anything that sends or deletes later by itself, and whatever HQ cannot tell | asks |
 
 1. **The tool's name is read first.** Services often leave the label out, and some set it wrong: a
    `sendEmail` labelled read-only still asks, and a `listTools` with no label runs.
@@ -79,7 +79,11 @@ A call to a remote MCP server (`<name>_call`) is judged by `hq_tool_api::connect
    HQ knows and no label asks.
 3. **Then the arguments.** A tool that runs another (`executeTools`, `hq_call`) goes as far as the tool
    named inside it. An `action` or `method` that deletes, a person named in a save (an assignee, a guest,
-   "@sam"), `send: true` and SQL that changes something all ask.
+   "@sam"), and SQL that changes something all ask. So does a save that goes out, now or later:
+   `send: true`, a schedule (`isSchedule`, `scheduleTime`), `status: "publish"` or `draft: false`.
+4. **What a save leaves behind.** Clean-up jobs, schedules, workflows and report generators keep
+   working with nobody there, and a signature or a display name goes out on later mail. Adding or
+   changing one asks.
 
 Whether a page or a project is already shared with others cannot be told from a call, so a save there runs.
 
@@ -88,6 +92,19 @@ A chat that has read outside text is no different (`remote_mcp_reason` in
 alone would ask at every step. What a look or a save carries goes only to the service the owner signed in
 to. The exception is a web address the chat made up, given to a tool as a field of its own: that asks.
 On a turn with nobody to ask, after outside text, a look runs and a save does not.
+
+**Files and earlier sends** (`hq_tools::connected_work`). An agent cannot retype a file into a call, so it
+writes `{"$hq_file": "<vault path>"}` where the tool wants the bytes in base64, and HQ puts them there. A
+file in `_data`, another private folder, a hidden folder or outside the vault is refused. A caller from
+outside needs `vault_read` and the folder rules (`docs/security/EGRESS.md`) for that path, and both are
+checked before anyone is asked. The card lists each file by name, vault path and size, also when a later
+send names only the handle an upload returned, and says `-` for a file HQ never saw. An approval is bound
+to the file's hash: if it changes, nothing is sent. Every call that acts is written down with who made it,
+whom it reached and which files went (`sent_log`), and a card for a send that already went out in the last
+seven days says so ("Already done: ..."). That line is a warning, not a block: the owner decides.
+
+A call that names a file always asks first, also a save that would otherwise run without a card, such as
+an upload to the owner's own mail or drive. A file from the vault leaves HQ only on a yes.
 
 The card says what happens in words ("HQ wants to send an email in Zoho") with the call's own facts under
 it, and the exact call under Details. An app connected from outside is held to the level the
@@ -277,7 +294,8 @@ safe spellings cannot say that, so what is on no list is held to it by the wall 
 Only governance marks a call as one of these (`_hq_native_sealed`, `_hq_native_private_save`,
 `_hq_native_own_repo` and the rule marker, each bound to the arguments; a caller's own is stripped), after the owner's allows and before the card. A
 sealed run fails closed: no wall, no run. Its output counts as outside text, softly, so what could
-carry it off the computer still asks. A turn HQ started by itself gets none of the four.
+carry it off the computer still asks. A turn HQ started by itself gets project work and sealed
+runs (no cloud command), and none of the private save, the own-repository push or the rules.
 
 What this does not hold back: work in a project runs the project's own code with the network on, as
 a test or a build always did, so a chat that read hostile text could have HQ write a script and run
@@ -287,7 +305,7 @@ it. The wall hides logins and HQ's own files from it, not the project.
 
 Three narrow rules for commands on a computer that talk to a cloud account as the owner
 (`crates/hq-tools/src/host_run/cloud.rs`). None of them is a workspace command, so none runs
-unasked in a work folder, and none runs on a turn with nobody to ask.
+unasked in a work folder, and none runs on a turn with nobody to ask (strict reads included).
 
 - **Strict reads, no card (attended chat only).** Probes like `gh ... view`, and tainting the
   chat the same way (hard, under `host_run`): `gws <service> ... get|list` with only `--params
@@ -446,8 +464,7 @@ How it runs:
   before anything runs. A list with a call that must be asked alone is refused without asking the
   owner. Each call then runs as its own `hq_call` would, stopping at the first failure.
 
-Turns HQ starts with nobody in the chat do not batch yet
-(`docs/techdebt/batch-unattended-turns-ask-one-by-one.md`).
+Turns HQ starts with nobody in the chat do not batch yet.
 
 ## Approve all (low risk)
 
@@ -709,7 +726,8 @@ in-process run; revokes every
 command allow, folder allow, helper folder grant, sandbox grant and standing rule (for every chat:
 there is one long chat, nothing is scoped to one); declines every request still waiting (each tool
 call that asked for approval, and a helper's access, folder, command, merge or publish request); ends every
-approval to run a helper without its sandbox, which stops that helper; stops every other
+approval to run a helper without its sandbox, which stops that helper; ends every full pass
+([Full pass](FULL_PASS.md)); stops every other
 running helper; and then ends the background commands (`host_run` with `background`) and the
 programs helpers left running (`host_fix/left_running.rs`: only ones whose environment carries a
 helper's mark, only this user's, and never HQ itself). There is no list of things to keep. A helper keeps its work and can be resumed, and
@@ -722,7 +740,10 @@ names it. HQ may tell the owner where the button is. One caveat: the chat `bash`
 when that shell can open the HQ database. It can only reduce what HQ may do, never widen it.
 
 Each step is independent: one that fails (a computer that does not answer) is named in the result
-and the rest still run. The Inbox line it leaves has counts only, never a path or a command. Not
+and the rest still run. A helper or a background command that could not be reached is written down
+(`helper_stops_owed`, `host_jobs.stop_asked_at`) and the daemon's minute tick tries it until it
+goes through, then says so. Terminals, desktop app terminals, browser permissions and leftover
+programs there are not tried again (`docs/techdebt/stop-owes-only-helpers-and-runs.md`). The Inbox line it leaves has counts only, never a path or a command. Not
 covered on purpose: a computer's own lockdown (`host_lockdown`, which also refuses new starts until
 someone unlocks it at that machine; use Stop every helper for that), the claude.ai connector's
 grants, and the sites HQ may fetch.

@@ -483,6 +483,43 @@ fn narrow_task(db: &Arc<Database>) -> String {
 }
 
 #[tokio::test]
+async fn a_helper_given_a_thin_prompt_is_also_told_what_its_task_says() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let task = narrow_task(&db);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE tasks SET description = 'Compare the two quotes and say which is cheaper.' WHERE id = ?1",
+            [&task],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let typed = async |id: &'static str, prompt: &str| {
+        let (dir, host) = fake_host(&[
+            ("workspace create", CREATED.into(), None),
+            ("agent start", OK.into(), None),
+            ("agent get", agent_json(id, "idle"), None),
+            ("agent prompt", OK.into(), None),
+        ]);
+        let l = Launch {
+            mission_id: Some(&task),
+            ..launch(host, id, Some(prompt))
+        };
+        launch_session(&db, &harness("claude-code"), l)
+            .await
+            .unwrap();
+        calls(&dir)
+    };
+
+    let thin = typed("hs-b1", "Check the price and report.").await;
+    assert!(thin.contains("Check the price and report."), "{thin}");
+    assert!(thin.contains("Compare the two quotes"), "{thin}");
+
+    let full = typed("hs-b2", "Compare the two quotes and say which is cheaper.").await;
+    assert!(!full.contains("HQ task note"), "{full}");
+}
+
+#[tokio::test]
 async fn a_narrowed_helper_that_cannot_be_kept_from_the_owners_servers_is_not_started() {
     let (dir, host) = fake_host(&[
         ("workspace create", CREATED.into(), None),
@@ -2774,6 +2811,22 @@ fn drive_on(db: &Arc<Database>, id: &str) {
     seed_watched(db, id, Some(goal_text()));
     db.with_conn(|c| registry::request_drive(c, id, true, registry::ACTOR_USER))
         .unwrap();
+}
+
+#[test]
+fn only_the_chat_that_drives_a_running_helper_is_told_it_will_be_woken() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    drive_on(&db, "hs-woken");
+    seed_watched(&db, "hs-watched", Some(goal_text()));
+    assert!(wakes_chat(&db, Some(&chat()), "hs-woken"));
+    assert!(!wakes_chat(&db, Some(&chat()), "hs-watched"));
+    assert!(!wakes_chat(&db, None, "hs-woken"));
+    let other = WatchingChat {
+        thread: "th-2".into(),
+        ..chat()
+    };
+    assert!(!wakes_chat(&db, Some(&other), "hs-woken"));
+    assert!(!wakes_chat(&db, Some(&chat()), "hs-none"));
 }
 
 #[tokio::test]

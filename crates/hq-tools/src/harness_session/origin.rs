@@ -274,6 +274,26 @@ impl WatchingChat {
     }
 }
 
+/// Said under a look at a working helper that this chat drives. Each further look in the same
+/// reply sends the whole chat to the model again, and the answer arrives without one.
+pub const WILL_WAKE: &str = "HQ wakes this chat when this helper finishes a turn or gets stuck. \
+    Do not check on it again in this reply: say what is running and end your reply.";
+
+/// Whether `chat` drives `session_id`, so its next event wakes the chat without being asked for.
+pub fn wakes_chat(db: &Database, chat: Option<&WatchingChat>, session_id: &str) -> bool {
+    let Some(chat) = chat else {
+        return false;
+    };
+    db.with_conn(|c| registry::get(c, session_id))
+        .ok()
+        .flatten()
+        .is_some_and(|row| {
+            row.drive
+                && row.status == registry::STATUS_RUNNING
+                && row.owner_thread.as_deref() == Some(chat.thread.as_str())
+        })
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct NewWatch<'a> {
     pub thread: &'a str,
@@ -420,7 +440,7 @@ pub struct GoalText<'a> {
 /// The definition of done a task-linked session gets when nobody wrote one: observable
 /// without judging the work's quality, so the gate passes and HQ can steer. The driver still
 /// never completes a task; the owner (or HQ's own task checks) does.
-pub const DEFAULT_DONE: &str = "The work the task describes is finished, the repository's own checks for it pass, and the helper's last message says what changed and what it did not verify.";
+pub const DEFAULT_DONE: &str = "The work the task describes is finished, any checks that apply to it pass (a repository's tests, for code), and the helper's last message says what changed and what it did not verify.";
 
 /// The longest launch prompt text kept as the goal of a session that has no task.
 const PROMPT_GOAL_CHARS: usize = 400;

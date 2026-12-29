@@ -1,0 +1,21 @@
+/* A wide window with a mouse: the whole screen of the other computer is in view with its controls, nothing below the
+   fold. Narrow and touch layouts do not read any of this. */
+.hq-screen-frame,.hq-screen-under,.hq-screen-bar{display:contents}
+.hq-screen .hq-screen-desk{display:none}
+@container app (min-width:768px){
+  @media (hover:hover) and (pointer:fine){
+    .hq-screen-frame{display:flex;flex:1 1 0;min-height:240px;align-items:center;justify-content:center;container-type:size}
+    .hq-screen .hq-screen-frame>.hq-screen-stage{width:min(100cqw,calc((100cqh - 2px) * var(--screen-shape,1.6) + 2px));max-width:none;min-height:0}
+    .hq-screen .hq-screen-stage:focus{border-color:var(--action-border);box-shadow:0 0 0 2px var(--action-border)}
+    .hq-screen-under{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px}
+    .hq-screen-under .hq-screen-data{margin-left:auto;gap:16px}
+    .hq-screen-under .hq-screen-data label{min-height:32px}
+    .hq-screen-under .hq-screen-copied{flex:1 0 100%}
+    .hq-screen-bar{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px}
+    .hq-screen-bar .hq-screen-keys{flex-wrap:wrap;overflow:visible;padding:0}
+    .hq-screen-bar .hq-screen-type{flex:1 1 360px;justify-content:flex-end}
+    .hq-screen .hq-screen-on-keyboard,.hq-screen .hq-screen-touch{display:none}
+    .hq-screen p.hq-screen-desk{display:block}
+    .hq-screen .a-btn.hq-screen-desk{display:inline-flex}
+  }
+}

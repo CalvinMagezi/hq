@@ -122,6 +122,11 @@ pub const PR_WATCH_SOURCE: &str = "pr_watch";
 /// own words, never text from a page or a message.
 pub const WATCHER_SOURCE: &str = "watcher";
 
+/// Source of the word that a meeting the owner pressed "Take notes" on is filed, or had nothing to
+/// file. The owner asked for the notes, so it is pushed like a reminder; it names a date, never a
+/// title, a person or anything that was said.
+pub const MEET_NOTES_SOURCE: &str = "meet_notes";
+
 /// Source of the weekly adoption digest: how the person uses HQ.
 pub const ADOPTION_DIGEST_SOURCE: &str = "adoption_digest";
 
@@ -184,6 +189,9 @@ pub const SELF_WATCH_SOURCE: &str = "self_watch";
 /// Source of the one item that says how a night of testing went (`hq_tools::night_tests`). It names
 /// the owner's projects and computers, and it is shown on the owner's devices only.
 pub const NIGHT_TESTS_SOURCE: &str = "night_tests";
+/// Source of the item that says a test of an app is over (`hq_tools::app_test`). It names the
+/// owner's project, so it is shown on their devices only.
+pub const APP_TEST_SOURCE: &str = "app_test";
 /// Source of the morning, midday and evening briefs. Task titles are in the stored brief, so they
 /// are shown on the owner's devices only. They keep their own daily cap and back-off
 /// (`hq_core::briefs`), so they are not in the shared nudge budget: a quiet day's brief can never
@@ -198,6 +206,7 @@ pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     HOST_DISK_SOURCE,
     SELF_WATCH_SOURCE,
     NIGHT_TESTS_SOURCE,
+    APP_TEST_SOURCE,
     DESK_WAIT_SOURCE,
     SUITE_REFRESH_SOURCE,
     VAULT_HEALTH_SOURCE,

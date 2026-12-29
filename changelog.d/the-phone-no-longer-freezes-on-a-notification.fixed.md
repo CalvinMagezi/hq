@@ -1,0 +1,1 @@
+**The phone app no longer freezes when a notification comes in.** The Inbox list was rebuilt on the screen's own thread each time, and it got slower the more updates had piled up. It is now many times quicker and built in the background, so leaving the Inbox is quicker too. If the app does freeze for over a second, it tells your HQ which line it was on.

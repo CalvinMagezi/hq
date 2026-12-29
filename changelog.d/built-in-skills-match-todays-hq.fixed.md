@@ -1,0 +1,1 @@
+**Calendar and engineering skills match what HQ does now.** The calendar editing skill no longer promises an approval request when Skip permissions is on, the calendar skills say how to load their tools, and HQ answers about your calendar only from the calendar itself. The engineering and planning skills dropped commands and agent names that may not exist on your computer.

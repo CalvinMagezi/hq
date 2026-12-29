@@ -201,7 +201,7 @@ itself and the sessions of its team.
 - Only an agent that was given the `hq-session` connection can send. Claude Code, Codex, opencode and
   Copilot get it for each run (`crates/hq-host/src/session_mcp.rs`), and any agent whose harness profile
   runs over ACP with `hq_mcp: true` does too, which covers Cursor and Antigravity
-  (`docs/AGENT_SESSIONS.md`). Pi has neither route yet (`docs/techdebt/session-tools-cursor-agy-pi.md`),
+  (`docs/AGENT_SESSIONS.md`). Pi has neither route yet,
   so a Pi session can receive messages but cannot send them or read `team_roster`.
 - A message waits for its recipient to be idle. There is no way to interrupt a busy agent, and the
   body is plain text.

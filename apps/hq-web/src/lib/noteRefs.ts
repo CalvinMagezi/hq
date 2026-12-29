@@ -69,6 +69,30 @@ export function vaultFileLinkTarget(href: string | null | undefined): string | n
   return sanitizeVaultPath(relative)
 }
 
+const VAULT_SCHEME = /^(?:vault|note|sandbox|file):\/*/i
+const FILE_PAGE_EXTENSIONS = /\.(?:pdf|png|jpe?g|gif|webp|svg|docx|xlsx|xls|pptx|csv|txt|json)$/i
+
+/** True for a vault file HQ's own Vault page can show, so a link to it opens there and is not downloaded. */
+export function hasFilePage(path: string): boolean {
+  return FILE_PAGE_EXTENSIONS.test(path)
+}
+
+/**
+ * The attributes for a chat link written as `vault:` (or `note:`, `sandbox:`, `file:`), or null for any
+ * other link. The sanitiser drops an address with a scheme it does not know, which left such a link
+ * looking right and doing nothing. So the path goes in a data attribute, which the click handler reads,
+ * and the address is the file's own Vault page.
+ */
+export function vaultAnchorAttrs(href: string | null | undefined): string | null {
+  const h = href?.trim() ?? ''
+  if (!VAULT_SCHEME.test(h)) return null
+  const file = vaultFileLinkTarget(h)
+  const path = file ?? vaultLinkTarget(h.replace(VAULT_SCHEME, 'vault:'))
+  if (!path) return null
+  const page = `/notes/${path.split('/').map(encodeURIComponent).join('/')}`
+  return `href="${escapeAttr(page)}" data-vault-${file ? 'file' : 'note'}="${escapeAttr(path)}"`
+}
+
 const VAULT_FILE_ROOTS = /^(?:Exports|Notebooks|Inbox|_attachments)\//
 const EXPLICIT_VAULT_PREFIX = /^(?:sandbox:|file:|vault:|note:|\/api\/vault-asset\?)/i
 

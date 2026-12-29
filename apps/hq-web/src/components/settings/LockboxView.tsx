@@ -1,7 +1,8 @@
 import { Lock, LockOpen } from 'lucide-react'
-import { isGoogle, isLogin, type Access, type BeginGoogle, type BeginTool, type BrowserChoice, type KnownTool, type Lockbox, type LockboxCaller, type LockboxItem, type LockboxPermission, type NewKey } from '~/lib/lockboxApi'
+import { isGitHub, isGoogle, isLogin, type Access, type BeginGitHub, type BeginGoogle, type BeginTool, type BrowserChoice, type KnownTool, type Lockbox, type LockboxCaller, type LockboxItem, type LockboxPermission, type NewKey } from '~/lib/lockboxApi'
 import { whoKey } from '~/lib/lockboxLevels'
 import { t, type StringKey } from '~/strings'
+import { ConnectGitHub } from './ConnectGitHub'
 import { ConnectGoogle } from './ConnectGoogle'
 import { ConnectTool } from './ConnectTool'
 import { AddKey } from './LockboxAddKey'
@@ -23,6 +24,7 @@ export type LockboxSheet =
   | { kind: 'key' | 'login' }
   /** A Google sign-in: the name of one to renew, empty for a new one. */
   | { kind: 'google'; again: string }
+  | { kind: 'github'; again: string }
   /** The same for another tool, or one HQ knows the address of. */
   | { kind: 'tool'; again?: string; known?: KnownTool }
 
@@ -42,11 +44,12 @@ export interface LockboxViewProps {
   onSwitch: (name: string, on: boolean) => void
   onShut: (shut: boolean) => void
   /** One caller's level for one item, or for all of them. */
-  onLevel: (caller: LockboxCaller, access: Access, item: string | undefined, back: LockboxSheet | null) => void
+  onLevel: (caller: LockboxCaller, access: Access, item: string | undefined, back: LockboxSheet | null, forSecs?: number) => void
   onDisallow: (p: LockboxPermission) => void
   onImport: (csv: string) => void
   onBeginGoogle: BeginGoogle
   onFinishGoogle: (address: string) => void
+  onBeginGitHub: BeginGitHub
   onBeginTool: BeginTool
   onFinishTool: (address: string) => void
   /** The login whose "Sign in" was pressed, and how that stands. */
@@ -101,6 +104,7 @@ export function LockboxView(props: LockboxViewProps) {
           onAgent={openAgent}
           onLevel={openLevel}
           onGoogle={() => onSheet({ kind: 'google', again: '' })}
+          onGitHub={() => onSheet({ kind: 'github', again: '' })}
           onTool={(known) => onSheet({ kind: 'tool', known: known ?? undefined })}
           onKey={() => onSheet({ kind: 'key' })}
         />
@@ -149,7 +153,7 @@ function OpenSheet({ sheet, off, nowMs, box, busy, error, onSheet, ...on }: Lock
           item={item}
           fresh={sheet.fresh === true}
           onLevel={(c) => onSheet({ kind: 'level', name: item.name, who: whoKey(c.who), from: sheet })}
-          onAgain={() => onSheet(isGoogle(item) ? { kind: 'google', again: item.name } : { kind: 'tool', again: item.name })}
+          onAgain={() => onSheet(isGoogle(item) ? { kind: 'google', again: item.name } : isGitHub(item) ? { kind: 'github', again: item.name } : { kind: 'tool', again: item.name })}
         />
       )
     }
@@ -168,13 +172,15 @@ function OpenSheet({ sheet, off, nowMs, box, busy, error, onSheet, ...on }: Lock
     case 'level': {
       const [item, caller] = [itemOf(sheet.name), callerOf(sheet.who)]
       if (!item || !caller) return null
-      return <LevelSheet {...shared} key={`${sheet.name} ${sheet.who}`} onClose={() => onSheet(sheet.from)} item={item} caller={caller} onLevel={(access) => on.onLevel(caller, access, item.name, sheet.from)} />
+      return <LevelSheet {...shared} key={`${sheet.name} ${sheet.who}`} onClose={() => onSheet(sheet.from)} item={item} caller={caller} onLevel={(access, forSecs) => on.onLevel(caller, access, item.name, sheet.from, forSecs)} />
     }
     case 'key':
     case 'login':
       return <AddKey box={box} login={sheet.kind === 'login'} busy={busy} error={error} onAdd={on.onAdd} onClose={close} />
     case 'google':
       return <ConnectGoogle again={sheet.again} hasClient={box.items.some(isGoogle)} callers={callers} busy={busy} error={error} onBegin={on.onBeginGoogle} onFinish={on.onFinishGoogle} onClose={close} />
+    case 'github':
+      return <ConnectGitHub again={sheet.again} callers={callers} busy={busy} error={error} onBegin={on.onBeginGitHub} onClose={close} />
     case 'tool':
       return <ConnectTool again={sheet.again === undefined ? undefined : itemOf(sheet.again)} known={sheet.known} callers={callers} busy={busy} error={error} onBegin={on.onBeginTool} onFinish={on.onFinishTool} onClose={close} />
   }

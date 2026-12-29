@@ -50,6 +50,7 @@ const KIND_LABEL = {
   slides: 'chat_file_kind_slides',
   pdf: 'chat_file_kind_pdf',
   image: 'chat_file_kind_image',
+  page: 'chat_file_kind_page',
   file: 'chat_file_kind_file',
 } as const
 
@@ -59,6 +60,7 @@ const KIND_FILE_ICON: Record<FileKind, typeof FileText> = {
   slides: Presentation,
   pdf: FileText,
   image: FileImage,
+  page: Globe,
   file: FileIcon,
 }
 

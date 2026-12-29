@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import example.hq.spike.data.Watched
 import example.hq.spike.data.WorkItem
 import example.hq.spike.ui.shell.Words
 import example.hq.spike.ui.theme.HqTheme
@@ -114,5 +115,34 @@ class WorkScreenTest {
         rule.onNodeWithText("Try again").performClick()
         rule.onNodeWithTag("skeleton", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(1, retried)
+    }
+
+    @Test fun whatHqWatchesIsListedAndStoppedOnTheSecondTap() {
+        val watched = Watched.list(
+            """{"items":[
+              {"source":"watch","id":"w1","title":"Zoho inbox","about":"something new appears in Zoho (list emails)","every_minutes":10,"last":null,"until":"27 Jan"},
+              {"source":"routine","id":"r1","title":"Morning post","about":"every day at 07:00"},
+              {"source":"unknown","id":"x"}
+            ]}""",
+        )
+        assertEquals(2, watched.size)
+        val stopped = mutableListOf<String>()
+        rule.setContent { HqTheme { Box(Modifier.fillMaxSize().background(Mts.Surface000)) { WorkScreen(WorkUi(loaded = true, watched = watched), {}, {}, {}, onStop = { stopped += it.id }) } } }
+        rule.onNodeWithText("Watching").assertIsDisplayed()
+        rule.onNodeWithText("Waiting until something new appears in Zoho (list emails)").assertIsDisplayed()
+        rule.onNodeWithText("Looks every 10 min · Ends 27 Jan").assertIsDisplayed()
+        rule.onNodeWithText("Pause").assertIsDisplayed()
+        picture("phone-watching.png")
+        rule.onNodeWithText("Stop").performClick()
+        assertEquals(emptyList<String>(), stopped)
+        rule.onNodeWithText("Tap again to stop").performClick()
+        assertEquals(listOf("w1"), stopped)
+    }
+
+    @Test fun aFailedReadNeverSaysNothingIsRunning() {
+        show(WorkUi(loaded = true, failed = true))
+        rule.onNodeWithText("HQ could not be asked what is running", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Nothing is running").assertDoesNotExist()
+        rule.onNodeWithText("Topics").assertIsDisplayed()
     }
 }

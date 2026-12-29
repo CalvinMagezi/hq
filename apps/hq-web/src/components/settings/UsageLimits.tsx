@@ -21,6 +21,7 @@ import {
   withLimit,
 } from '~/lib/spendLimits'
 import {
+  CHATGPT_USAGE_URL,
   budgetsQuery,
   forecastQuery,
   pct,
@@ -315,6 +316,10 @@ function AllowanceWindows({ windows }: { windows: UsageWindow[] }) {
 }
 
 export function ProviderCard({ p }: { p: ProviderRow }) {
+  return p.plan === 'chatgpt' ? <PlanCard p={p} /> : <MeteredCard p={p} />
+}
+
+function MeteredCard({ p }: { p: ProviderRow }) {
   const name = serviceName(p.backend)
   const r = p.provider
   const requests = p.rate_limit && outOf(p.rate_limit.requests_remaining, p.rate_limit.requests_limit)
@@ -354,6 +359,30 @@ export function ProviderCard({ p }: { p: ProviderRow }) {
         </Fact>
       )}
       {p.ledger.unpriced_calls > 0 && <p className="a-muted a-body-sm">{tn('spend_unpriced', p.ledger.unpriced_calls)}</p>}
+    </section>
+  )
+}
+
+/** The ChatGPT plan: no money and no balance to show, only what HQ used and where the rest is. */
+function PlanCard({ p }: { p: ProviderRow }) {
+  const name = serviceName(p.backend)
+  const today = t('usage_sheet_tokens', { amount: formatCompact(p.tokens?.today ?? 0) })
+  const week = t('usage_sheet_tokens', { amount: formatCompact(p.tokens?.week ?? 0) })
+  return (
+    <section className="a-card flex flex-col gap-1" data-testid="service-card">
+      <h3 className="a-h3">{name}</h3>
+      {p.status === 'empty' && (
+        <p className="a-warn-t flex items-center gap-1.5">
+          <AlertCircle className="a-ic" aria-hidden="true" />
+          {t('usage_line_limit', { provider: name })}
+        </p>
+      )}
+      <Fact label={t('usage_sheet_today')}>{today}</Fact>
+      <Fact label={t('usage_sheet_week')}>{week}</Fact>
+      <p className="a-muted a-body-sm">{t('usage_sheet_plan_note')}</p>
+      <a className="a-link" href={CHATGPT_USAGE_URL} target="_blank" rel="noopener noreferrer">
+        {t('usage_sheet_plan_link')}
+      </a>
     </section>
   )
 }

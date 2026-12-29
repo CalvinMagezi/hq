@@ -6,8 +6,11 @@ import androidx.lifecycle.viewModelScope
 import example.hq.spike.data.AFTER_RETURN_MS
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
+import example.hq.spike.data.Watched
 import example.hq.spike.data.WorkItem
 import example.hq.spike.data.pollWhileShown
+import example.hq.spike.data.stopWatched
+import example.hq.spike.data.watching
 import example.hq.spike.data.work
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +23,10 @@ data class WorkUi(
     val loaded: Boolean = false,
     /** The last read failed; what is shown is the one before. */
     val failed: Boolean = false,
+    /** What HQ is watching and running by itself. Empty from an HQ that has no such list. */
+    val watched: List<Watched> = emptyList(),
+    /** The last Stop did not take. */
+    val stopFailed: Boolean = false,
 )
 
 private const val LOOKING_MS = 3_000L
@@ -48,9 +55,31 @@ class WorkViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun refresh() {
         try {
             val items = client.work()
-            _state.value = WorkUi(items, loaded = true)
+            _state.update { it.copy(items = items, loaded = true, failed = false) }
         } catch (e: HqUnavailable) {
             _state.update { it.copy(failed = true) }
+            return
+        }
+        // Only for the screen: the count on the tab is of jobs and helpers.
+        if (!looking) return
+        try {
+            val watched = client.watching()
+            _state.update { it.copy(watched = watched) }
+        } catch (e: HqUnavailable) {
+            // An older HQ, or a dropped read: what was shown stays.
+        }
+    }
+
+    fun stop(item: Watched) {
+        viewModelScope.launch {
+            val done = try {
+                client.stopWatched(item)
+                true
+            } catch (e: HqUnavailable) {
+                false
+            }
+            _state.update { s -> s.copy(watched = if (done) s.watched - item else s.watched, stopFailed = !done) }
+            refresh()
         }
     }
 

@@ -1,8 +1,8 @@
 ---
 audience: owner
 order: 33
-summary: "See and control a computer's screen, or a phone plugged into one, yourself or through HQ."
-updated: 2026-12-25
+summary: "See and control a computer's or an Android phone's screen, yourself or through HQ."
+updated: 2026-12-28
 ---
 
 # Controlling screens
@@ -16,8 +16,14 @@ and no third-party remote desktop.
 
 **macOS.** Run `hq host install` once if you have not. It gives `hq` a signing identity that stays
 the same across updates, so macOS keeps the permissions. Then, in System Settings, Privacy and
-Security, turn on `hq` under **Screen Recording** and under **Accessibility**, and restart the
-host. The Screen page says which of the two is missing.
+Security, turn on `hq` under **Screen Recording** and under **Accessibility**, then run
+`hq host reload`, which keeps its terminals running. The Screen page says which of the two is missing.
+
+If `hq` is on in that list and the Screen page still says it is missing after a reload, the entry
+was probably made for an `hq` signed with an older certificate. macOS keeps showing it as on but
+refuses the new one. Select each `hq` entry and remove it with **−**, add the `hq` that the host
+runs (often `~/bin/hq`) with **+**, and run `hq host reload` again. `hq doctor` on that Mac reads macOS's privacy log
+and says so when this is what happened, if your user may read that log.
 
 **Linux.** The host needs an X11 session and must know where it is. If it runs as a user service
 and the Screen page says there is no screen, run
@@ -27,22 +33,55 @@ restart the service. Wayland is not supported yet.
 Install `tesseract-ocr` there too (`sudo apt install tesseract-ocr`). With it HQ can read the words on the screen, wait
 for them and press them by name.
 
+**Windows, with HQ in WSL2.** HQ inside WSL2 cannot see the Windows desktop, so a small program,
+`hq-screen.exe`, does the looking and clicking on the Windows side. It needs no administrator
+rights. In PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Screen
+```
+
+Add `-Distro <name>` if HQ is not in your default WSL distribution. The program copies itself to
+`%LOCALAPPDATA%\hq-screen`, starts now and again at each sign-in, and talks only to the HQ on the
+same PC: both sides must prove they hold a key that stays inside WSL. `hq host windows-screen` in
+WSL shows these steps, and `hq host windows-screen off` there turns it off.
+
+What is different on Windows:
+
+- A locked PC, the sign-in screen and a UAC prompt cannot be seen or clicked, and HQ cannot unlock it.
+- A window run as administrator can be seen, but not clicked or typed into.
+- It works while you are signed in, and needs a PC with WSL2. HQ Lite alone cannot do this.
+- `hq-screen.exe` does not update itself. Run the line above again after a release that changes it.
+
 A computer needs a release with screen control before it shows up as able to do it.
 
 ## Set up an Android phone, once
 
-A phone is reached through a computer that HQ is already connected to, over a cable or wireless
-debugging. Nothing is installed on the phone.
+A phone is reached through a computer that HQ is already connected to. That computer can be the phone itself (below).
+Nothing is installed on the phone. iPhones cannot be controlled this way.
+
+### With no cable (Android 11 or newer)
+
+The computer needs `adb` 30 or newer, and it and the phone must be on the same Wi-Fi or private network.
+
+1. On the phone, open Developer options and turn on **USB debugging**, **Wireless debugging** and
+   **Disable adb authorization timeout**.
+2. In HQ, open the Screen page and choose **Add a phone** (on a phone it is under the three dots).
+3. Type the **IP address & port** from the phone's Wireless debugging screen.
+4. On the phone tap **Pair device with pairing code**, and type the port and the six digits it shows.
+
+The phone then shows as "<model> on <computer>". A phone that computer has paired with before needs only the address.
+Both the port and Wireless debugging change when the phone restarts, so add it again by its new address. Only you can
+add a phone: HQ and other agents cannot. They ask to use it with the same approval card as for a computer.
+
+### With a cable
 
 1. On the computer, install `adb` (`brew install android-platform-tools` on a Mac).
 2. On the phone, turn on Developer options, then USB debugging.
 3. Plug it in, unlock it, and tap **Allow** on "Allow USB debugging" with "Always allow" ticked.
 
-It then shows on the Screen page as "<model> on <computer>". For no cable, pair it with Android's
-Wireless debugging and `adb connect`; that does not survive a reboot of the phone. iPhones cannot be
-controlled this way.
-
-On a phone, tap taps, hold is a long press, and there are keys for Back, Home, Recent apps and Wake.
+On a phone, tap taps, hold is a long press, and there are keys for Back, Home, Recent apps and Wake. HQ can also
+turn the screen off (`lock`).
 Typing takes plain English characters only. A banking app and some lock screens picture black.
 
 ## A phone that runs its own host
@@ -55,25 +94,32 @@ Read this first. `adb` can do almost anything on the phone, and it goes to every
 only HQ: coding helpers there run without a sandbox, so they can see and use the whole phone, money apps included, with no
 card. Take money apps off such a phone, or do not do this.
 
-Once, with the phone plugged into a computer that already has `adb` allowed on it:
+Once, with no cable:
 
-1. In the phone's Linux, install `adb` (Ubuntu: `apt install adb`) and name the port:
-   `mkdir -p ~/.hq/phone && echo 5555 > ~/.hq/phone/self`.
-2. On the computer: `adb tcpip 5555`.
-3. Look at the phone and tap **Allow** on "Allow USB debugging", with "Always allow" ticked. The question comes the first
-   time the host looks for the phone.
+1. In the phone's Linux, install `adb` (Ubuntu 24.04 or newer: `apt install adb`).
+2. Do the four steps of **With no cable** above, picking this phone's own host under **Add a phone**.
 
-It then shows on the Screen page as "<model> on <that host>", with or without the cable, on Wi-Fi or mobile data.
+HQ sees the address is the host's own, so it also moves `adb` to port 5555, which stays until the phone restarts, with
+or without Wireless debugging. It then shows on the Screen page as "<model> on <that host>", once: `adb`'s own second
+name for it (`emulator-5554`) is left out.
+
+With a cable instead: `mkdir -p ~/.hq/phone && echo 5555 > ~/.hq/phone/self` in the phone's Linux, then
+`adb tcpip 5555` on a computer the phone is plugged into, and tap **Allow** on the phone.
 
 While `adb` listens on a port, anyone on the same network can knock on it. The phone lets in only computers you allowed,
 so never tap Allow on a question you did not expect.
 
-- **A restart of the phone ends it.** Run `adb tcpip 5555` from the computer again, over the cable.
-- **Screen lock.** To let HQ open the phone by itself, on the phone's Linux run `hq host phone-pin` and type its PIN
+- **A restart of the phone ends it.** Unlock the phone, make sure its host is running, turn Wireless debugging on and
+  press **Restore phone** on the Screen page. The host finds the new port on the phone itself, so there is nothing to
+  type and no new code. Only you can press it.
+- **Screen lock.** To unlock it from the Screen page, or let HQ open it by itself, on the phone's Linux run `hq host phone-pin` and type its PIN
   (digits only). Ask HQ to unlock it, or let it: no card is shown, storing the PIN is your yes. The PIN is typed only
   while the phone says it is locked, twice at most if it is wrong, and is never sent to HQ or shown to the model. It is a
   file only that Linux user can read, so anything else running as that user can read it too. Outside agents and helpers
   cannot ask HQ to unlock. `hq host phone-pin forget` removes it. **Stop everything** does not.
+- **Lock.** A phone with its PIN stored has **Lock** beside **Unlock**. It turns the screen off, and the page stops
+  looking, since looking wakes the screen. The phone locks as its own settings say: keep "power button instantly locks"
+  on (Android's usual setting). A second Screens page left open on the same phone would wake it again.
 - **Android 12 and newer stop extra background programs**, which ends helpers part way. From that Linux, once:
   `adb -s 127.0.0.1:5555 shell device_config set_sync_disabled_for_tests persistent` and
   `adb -s 127.0.0.1:5555 shell device_config put activity_manager max_phantom_processes 2147483647`
@@ -85,6 +131,15 @@ so never tap Allow on a question you did not expect.
 - **Fewer cards.** You can [open that host to HQ](security/OPEN_COMPUTERS.md), so work on it from your chat stops
   asking. Read what that reaches first.
 - Not yet tried on a real phone.
+
+## Apps HQ stays out of
+
+HQ does not look at or touch an app whose package name has a word for money, passwords or sign-in codes in it, or is one
+of the banks, mobile money and money apps listed by name. No list covers them all. On a phone, open an app and choose
+**Keep HQ out of this app** (under the three dots on a phone) to add it. The list is `~/.hq/phone/keep_out` on the
+computer that reaches the phone, one package a line; only a person at that computer can take one off. It does not stop
+you, using the Screen page yourself, and it does not stop coding helpers that run `adb` on that computer. It does not
+apply to the phone HQ runs on through the HQ app.
 
 ## The phone HQ runs on, with no computer
 
@@ -105,7 +160,7 @@ notice is the bigger one: it turns screen control off.
 
 ## From your phone or the web
 
-Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer.
+In the phone app open **Settings, Computer screens**; on the web open `/screen`. Then pick a computer or phone.
 
 | Do this | To |
 |---|---|
@@ -116,8 +171,42 @@ Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer
 | Swipe | scroll |
 | Pinch with two fingers | zoom your view (nothing is sent) |
 
-Type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab, Escape,
-Backspace, copy, paste and the arrows.
+**On a phone or tablet** the picture takes the whole height and the controls sit under it:
+
+- **Keyboard** opens a typing box above your phone's keyboard, and closes in on the spot you last tapped so you can
+  read what you type. The send arrow types; Enter types and presses Enter.
+- **Cmd, Option, Ctrl and Shift** (Ctrl, Alt, Shift and Super off a Mac) stay held for the next click or key. Tap Cmd,
+  then type `l`, to send Command L.
+- **Unlock** shows for a computer or phone that has its password or PIN stored (see Unlocking below).
+- **Fill** zooms the picture to the full height in one tap, and **Fit** takes it back. **Display** moves to the next
+  screen of a computer with more than one.
+- The **three dots** hold copied text, Keep HQ out of this app, Use less data and Check again.
+- While HQ is using the screen, a bar above the picture says what it is doing and has **Stop**.
+
+**With a mouse and keyboard**, type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab,
+Escape, Backspace, copy, paste and the arrows.
+
+## From a computer
+
+In the Mac app, **Screens** is a row in the sidebar (Option Cmd 4). In a browser, search for **Go to Screens** (Cmd or
+Ctrl K), or open **Settings, Devices, Computer screens**.
+
+The whole screen of the other computer fits in your window. Click the picture, and your mouse and keyboard go to it until
+you click outside.
+
+| Do this | To |
+|---|---|
+| Click, double click, right click | the same there, with Cmd, Ctrl, Option or Shift held if you hold them |
+| Rest the pointer | move its pointer, so hover menus open |
+| Drag | drag (it moves when you let go) |
+| Scroll with the wheel or two fingers | scroll, sideways too |
+| Pinch the trackpad | zoom your view (nothing is sent); **Fit** goes back |
+| Type | type there. From a Mac to a Linux or Windows computer, Cmd is sent as Ctrl |
+| Cmd V | paste what was copied on that computer |
+| Cmd Shift V, or **Type my clipboard** | type what you copied on this one (up to 4,000 characters) |
+
+Your browser and your own system keep some keys, such as Cmd Tab and Cmd W, so there are buttons for them: **Switch app**,
+**Spotlight**, **Close window**, **Quit app** for a Mac.
 
 ## The live view, and data
 
@@ -162,16 +251,51 @@ What this means:
   itself; the screen still turns off and locks. On battery, or with the lid closed, it sleeps as usual.
 - After a restart, someone has to log in at the Mac once first.
 - After two tries that do not open it, HQ stops until you store the password again, so the account is not locked by retries.
-- Not yet tried on a real Mac. macOS could refuse typing on its lock screen; if it does, Unlock says it did not work.
+- Tried on one Mac so far, with macOS 27.2: it was locked, and Unlock on the phone opened it. Try it on yours before you
+  rely on it. If macOS refuses typing on its lock screen, Unlock says it did not work.
+
+## Locked, on battery, about to sleep
+
+The Screen page and HQ's list of computers say when a computer is locked (Mac only), when it runs on its battery, and when
+it is about to sleep. HQ reads this before anything is asked of you, so you know what you are saying yes to. A line that is
+missing means the computer could not tell, not that all is well. "About to sleep" is worked out from the Mac's sleep
+settings and how long it has sat idle, and is not shown while something is holding it awake.
+
+Each unlock made from afar is recorded on the computer that was unlocked, with the time and the device that asked, and the
+Screen page lists the latest ones. An unlock that is not listed was someone at the keyboard. The record is in
+`~/.hq/screen-unlocks.json` there and keeps the last 50.
+
+## One app only
+
+HQ, or an agent, can ask for one app on a computer instead of the whole screen, such as just the browser. The approval
+card then names the app, and the yes opens that app and nothing else for its thirty minutes.
+
+- The picture is the app's front window, with its open menus and dialogs. Other apps, the desktop, the Dock or taskbar
+  and notifications are left out or black.
+- Reading by name lists only what that app shows.
+- A click has to land on the app and typing has to go to it. Shortcuts that switch app or open a launcher are refused.
+  HQ brings the app to the front when it has to. On a Mac it also opens the app if it has no window.
+- It hides other apps, not the app's own contents: a browser still shows its tab titles.
+- On a Mac the menu bar is outside it, so HQ uses keyboard shortcuts there.
+- Phones have no such limit yet.
+- While an agent holds only one app, a call that does not name the app is refused. HQ's own chat can still give the
+  app up and then look at the whole screen, which it may do without a card, as before.
+
+Tried on Linux. Not yet on a real Mac or Windows PC. A computer needs a release with this before it can do it; an older
+one refuses and shows nothing.
 
 ## By name
 
 On a Mac, on an Android phone and on the phone HQ runs on, HQ can read what is on the screen as names (buttons, links, fields
 and words) and press or fill one by its name, such as **Authorize**. This needs no picture, so it is quicker and sends less to
-the model. A name has to match as a whole. When two things share it, HQ has to say which.
+the model. A name has to match as a whole, though not its case or its quote marks. A heading and a button that say the same
+mean the button; when two buttons share a name, HQ has to say which. A step by name waits up to a few seconds for something
+that is not there yet or is still greyed out. A read also says which app it came from, and when the front window is on
+another display.
 
-Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list only when
-asked, so the first read of a page may come back short.
+Some apps draw their own screen and name nothing; HQ then uses the picture and positions. Chrome builds its list of a page
+only when asked, so HQ reads an empty page once more. On a Mac, macOS sometimes will not say which app is in front; HQ
+then asks the app that owns the front window.
 
 A Linux computer cannot say what is a button or a field. With `tesseract-ocr` installed, HQ instead reads the lines of
 text off the picture, on that computer, and can wait for one or click one. It cannot fill a field by name there, and it
@@ -193,7 +317,7 @@ picture. An unchanged screen sends no picture for this check.
 
 ## Password apps on a computer
 
-On a Mac, and on a Linux computer with X11, the windows of password managers and authenticator apps (1Password,
+On a Mac, on Windows and on a Linux computer with X11, the windows of password managers and authenticator apps (1Password,
 Bitwarden, KeePassXC, Keychain Access, Passwords, Proton Pass, Dashlane, LastPass, Authy and the like) are blacked out in
 every picture HQ or an agent takes. HQ cannot click into them, and while one is in front it cannot type or read the screen
 by name. It can still switch away from it or close its popup with Escape. Your own Screen page shows them. This covers
@@ -220,12 +344,21 @@ good for 30 minutes on that computer. **Stop everything** ends it at once. HQ lo
 needs no card, and the picture goes to the model you are chatting with, like any other picture HQ
 looks at.
 
+Before a card, HQ asks the computer whether it could use your yes. A missing permission, both named at once, or a locked
+screen (on a computer whose build reports it) is said to you in chat, and no card is raised.
+
 Inside those 30 minutes HQ clicks and types as much as the task needs, with no card for each step, also when the chat has
 read a web page or a mail before. Such text could steer what HQ does there, so the card says so when it applies; watching
 the screen, moving the mouse or **Stop everything** are how you end it.
 
 A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes. Pressing a button by a
 name that says so (Send, Pay, Buy, Delete and the like) counts as such a step whether or not HQ marked it.
+A plain click at a point is looked at first: HQ reads what is under it, and if that is a button with such a name the
+click is held until HQ marks it, which asks you. This costs one reading of the screen for each such click.
+
+What this does not catch: a computer that cannot name what is on screen (Linux without the text reader, a remote
+desktop or drawing inside a window), a button with a picture and no name, Return pressed in a message box, and a
+drag onto a bin.
 
 While HQ is clicking or typing, and for five seconds after, HQ's server takes nothing that only you
 may do: an Approve or an answer, letting an app or device in, letting HQ ask or do more, spending,
@@ -264,6 +397,10 @@ A claude.ai connection, an agent with its own key, or a helper HQ launched can a
 `computer_screen` name over HQ's `/mcp` address, give a `reason`, and you get a card that names the agent, the screen and
 that reason. Say yes and that one agent may see and use that one screen for 30 minutes from its next call. Nobody else
 rides on it, HQ's own chat included.
+
+The agent's call holds for your answer and carries on by itself, so you need not tell it you approved. It holds for 45
+seconds, or up to two minutes if the agent asks; after that it is told you have not answered and calls again. As for HQ's
+own chat, a computer that could not use your yes is turned down before you are asked.
 
 - **Looking asks too.** For another agent the card covers seeing as well as clicking, since a picture leaves with it.
 - **Paying, sending and deleting ask again**, for exactly those steps, once.

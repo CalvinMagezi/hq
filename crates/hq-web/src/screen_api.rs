@@ -5,15 +5,19 @@
 //! These are the owner's routes. They sit behind the web credential, need the client header on
 //! anything that changes something (`origin`), and Lite does not serve them (`profile_gate`).
 
+use std::sync::Arc;
+
 use axum::{
-    Json,
-    extract::Path as AxumPath,
+    Extension, Json,
+    extract::{Path as AxumPath, State},
     response::{IntoResponse, Response},
 };
 use hq_tools::agent_host::{self, AgentHostError, Host};
 use hq_tools::phone_app;
 use serde_json::{Map, Value, json};
 
+use crate::WsState;
+use crate::auth::WebCredential;
 use crate::error::ApiError;
 
 const UNKNOWN_HOST: &str = "no such computer";
@@ -28,6 +32,7 @@ const LOOK_PARAMS: &[&str] = &[
     "wait_ms",
 ];
 const ACT_PARAMS: &[&str] = &["display", "actions"];
+const PHONE_PARAMS: &[&str] = &["address", "pair_port", "code"];
 
 /// What goes to the host for one look or act: the computer's own screen, or a phone plugged into
 /// it when the page names one. These routes are the owner's, which the host is told (a phone lets
@@ -179,18 +184,96 @@ async fn forward(name: String, method: &'static str, params: Value, owner: bool)
 
 /// `POST /api/screen/{host}/clipboard`: what was last copied on that computer, for the owner.
 pub(crate) async fn clipboard_handler(AxumPath(name): AxumPath<String>) -> Response {
-    owners_alone(name, "screen.clipboard").await
+    owners_alone(name, "screen.clipboard", json!({})).await
 }
 
-/// `POST /api/screen/{host}/unlock`: type the password stored on that computer into its lock screen.
-pub(crate) async fn unlock_handler(AxumPath(name): AxumPath<String>) -> Response {
-    owners_alone(name, "screen.unlock").await
+/// `POST /api/screen/{host}/unlock`: type the password stored on that computer into its lock screen,
+/// or with `phone` named, the PIN stored for that phone into the phone's. The computer records who
+/// asked, so its own unlocks can be told from someone at its keyboard.
+pub(crate) async fn unlock_handler(
+    State(state): State<Arc<WsState>>,
+    credential: Option<Extension<WebCredential>>,
+    AxumPath(name): AxumPath<String>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let from = asked_from(&state, credential.as_ref().map(|c| &c.0));
+    let driving = hq_tools::computer_screen::driving();
+    match unlocking(body.as_ref().map(|b| &b.0), &from, driving) {
+        Ok((method, params)) => forward(name, method, params, !driving).await,
+        Err(e) => e.into_response(),
+    }
+}
+
+/// What the host is asked in order to unlock. It is refused while HQ is at a screen, since it could
+/// be HQ pressing the button: a computer's host checks the mark itself, a phone's does not.
+fn unlocking(
+    body: Option<&Value>,
+    from: &str,
+    driving: bool,
+) -> Result<(&'static str, Value), ApiError> {
+    let phone = body
+        .and_then(|b| b.get("phone"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let mut params = json!({ "from": from, "owner": !driving });
+    if phone.is_empty() {
+        return Ok(("screen.unlock", params));
+    }
+    if driving {
+        return Err(ApiError::Conflict(
+            "only the owner can do that, not while HQ is using a screen".into(),
+        ));
+    }
+    params["phone"] = json!(phone);
+    Ok(("screen.phone_unlock", params))
+}
+
+/// The signed-in device as the owner named it.
+pub(crate) fn asked_from(state: &WsState, credential: Option<&WebCredential>) -> String {
+    match credential {
+        Some(WebCredential::Device(id)) => {
+            hq_db::web_auth::list(&state.db, chrono::Utc::now().timestamp())
+                .ok()
+                .and_then(|all| all.into_iter().find(|d| &d.id == id))
+                .map(|d| d.label)
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or_else(|| "a signed-in device".into())
+        }
+        // The HQ app on a phone signs in with the configured token.
+        _ if hq_tools::machines::on_phone_hub() => "the HQ phone app".into(),
+        Some(WebCredential::Configured) => "the first sign-in link".into(),
+        None => "this computer".into(),
+    }
 }
 
 /// A method the host does for the owner and nobody else, so not while HQ is at a screen.
-async fn owners_alone(name: String, method: &'static str) -> Response {
+async fn owners_alone(name: String, method: &'static str, mut params: Value) -> Response {
     let owner = !hq_tools::computer_screen::driving();
-    forward(name, method, json!({ "owner": owner }), owner).await
+    params["owner"] = json!(owner);
+    forward(name, method, params, owner).await
+}
+
+/// `POST /api/screen/{host}/phone`: join that computer to a phone over Wi-Fi, from what the
+/// phone's Wireless debugging screen shows.
+pub(crate) async fn add_phone_handler(
+    AxumPath(name): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    owners_alone(name, "screen.phone_pair", only(&body, PHONE_PARAMS)).await
+}
+
+/// `POST /api/screen/{host}/phone/restore`: join a phone that runs its own host again after it
+/// restarted, once Wireless debugging is on.
+pub(crate) async fn restore_phone_handler(AxumPath(name): AxumPath<String>) -> Response {
+    owners_alone(name, "screen.phone_restore", json!({})).await
+}
+
+/// `POST /api/screen/{host}/keep-out`: keep HQ out of the app now in front on that phone.
+pub(crate) async fn keep_out_handler(
+    AxumPath(name): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    owners_alone(name, "screen.phone_keep_out", only(&body, &["phone"])).await
 }
 
 /// `GET /api/screen/activity`: the screens HQ or an agent is using now, the latest first, for the
@@ -213,7 +296,7 @@ pub(crate) async fn stop_handler(AxumPath(name): AxumPath<String>) -> Response {
 
 /// Tells open pages whenever what is being done on a screen changes. Nothing from the screen goes
 /// with it: a page asks [`activity_handler`].
-pub(crate) fn announce_activity(state: std::sync::Arc<crate::WsState>) {
+pub(crate) fn announce_activity(state: Arc<WsState>) {
     hq_tools::computer_screen::on_change(move || state.broadcast(r#"{"type":"screen:change"}"#));
 }
 
@@ -271,6 +354,28 @@ mod tests {
         let (method, params) = route(&json!({"owner": true}), false, false);
         assert_eq!((method, params), ("screen.look", json!({"owner": true})));
         assert_eq!(route(&json!({}), false, true).1["owner"], json!(false));
+    }
+
+    #[test]
+    fn unlock_opens_the_named_phone_and_not_while_hq_drives() {
+        let (method, params) = unlocking(Some(&json!({})), "laptop", false).unwrap();
+        assert_eq!(
+            (method, params),
+            ("screen.unlock", json!({"from": "laptop", "owner": true}))
+        );
+        // The page cannot say who it is: only the phone's serial is taken from it.
+        let body = json!({"phone": "R58AB12", "from": "someone else", "owner": true});
+        let (method, params) = unlocking(Some(&body), "laptop", false).unwrap();
+        assert_eq!(method, "screen.phone_unlock");
+        assert_eq!(
+            params,
+            json!({"from": "laptop", "owner": true, "phone": "R58AB12"})
+        );
+        assert!(unlocking(Some(&body), "laptop", true).is_err());
+        assert_eq!(
+            unlocking(None, "laptop", true).unwrap().1["owner"],
+            json!(false)
+        );
     }
 
     #[test]

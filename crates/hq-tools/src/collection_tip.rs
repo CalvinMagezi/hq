@@ -93,7 +93,7 @@ fn plain_name(path: &str) -> String {
 }
 
 /// A web app path to the note, each byte outside the plain path characters percent-encoded.
-fn note_link(path: &str) -> String {
+pub(crate) fn note_link(path: &str) -> String {
     let mut link = String::from("/notes/");
     for b in path.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_') {

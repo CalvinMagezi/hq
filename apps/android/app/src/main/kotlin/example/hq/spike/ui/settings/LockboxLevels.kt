@@ -8,7 +8,9 @@ import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxPermission
 import example.hq.spike.data.LockboxState
 import example.hq.spike.data.LockboxWho
+import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Who may go how far with what in the Lockbox, worked out from what HQ answered. HQ itself decides; this only says it on
@@ -23,7 +25,34 @@ internal object LockboxLevels {
     private fun unsaid(caller: LockboxCaller): LockboxAccess? = if (caller.asks) null else LockboxAccess.Off
 
     fun of(box: LockboxState, caller: LockboxCaller, item: String, now: Instant): LockboxAccess? =
-        box.permissions.firstOrNull { it.item == item && it.who == caller.who && (it.until == null || now.epochSecond < it.until) }?.access ?: unsaid(caller)
+        current(box, caller, item, now)?.access ?: unsaid(caller)
+
+    /** The permission that counts now, when it is one that ends. */
+    fun ending(box: LockboxState, caller: LockboxCaller, item: String, now: Instant): LockboxPermission? = current(box, caller, item, now)?.takeIf { it.until != null }
+
+    private fun current(box: LockboxState, caller: LockboxCaller, item: String, now: Instant): LockboxPermission? =
+        box.permissions.firstOrNull { it.item == item && it.who == caller.who && (it.until == null || now.epochSecond < it.until) }
+
+    /** How long a level the owner picks lasts. */
+    enum class Lasts { Always, Hour, Today, Week }
+
+    /** The same as seconds from now, for HQ to count from its own clock. Today ends at midnight where the owner is. */
+    fun seconds(lasts: Lasts, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Long? = when (lasts) {
+        Lasts.Always -> null
+        Lasts.Hour -> 3600
+        Lasts.Week -> 7 * 86_400
+        Lasts.Today -> Duration.between(now, now.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()).seconds.coerceAtLeast(60)
+    }
+
+    /**
+     * What is left when a level with an end is over: the lasting one below it if there was one, else what holds when the
+     * owner said nothing. HQ keeps nothing that goes as far as the level that ends.
+     */
+    fun afterEnd(box: LockboxState, caller: LockboxCaller, item: String, picked: LockboxAccess, now: Instant): LockboxAccess? {
+        val ending = ending(box, caller, item, now)
+        val lasting = if (ending != null) ending.then else current(box, caller, item, now)?.access
+        return if (lasting != null && lasting < picked) lasting else unsaid(caller)
+    }
 
     private fun uses(level: LockboxAccess?) = level != null && level != LockboxAccess.Off
 
@@ -40,8 +69,12 @@ internal object LockboxLevels {
     /** Permissions for somebody with no line of their own: a device, one kind of helper, an app that is gone. */
     fun others(box: LockboxState): List<LockboxPermission> = box.permissions.filter { p -> box.callers.none { it.who == p.who } && p.who.kind !in NOT_LISTED }
 
-    /** Where the sheet that connects a tool starts: apps the owner connected may look, the rest are off. For a plain key nothing is said. */
+    /**
+     * Where the sheet that connects a tool starts: apps the owner connected may look, the rest are off. For a plain key
+     * nothing is said. One the owner shut out of everything stays off.
+     */
     fun start(caller: LockboxCaller, key: Boolean): LockboxAccess? = when {
+        caller.shutOut -> LockboxAccess.Off
         key -> unsaid(caller)
         caller.kind == LockboxCaller.Kind.Connection -> LockboxAccess.Look
         else -> LockboxAccess.Off

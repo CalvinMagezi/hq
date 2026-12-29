@@ -98,7 +98,7 @@ fn render_markdown_lists_missing_binaries() {
     let md = render_markdown(&fixture());
     assert!(md.contains("**Missing**"), "{md}");
     assert!(md.contains("gcloud"), "{md}");
-    assert!(md.contains("Never claim a capability listed"), "{md}");
+    assert!(md.contains("another of the owner's computers"), "{md}");
 }
 
 #[test]

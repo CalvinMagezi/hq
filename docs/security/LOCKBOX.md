@@ -54,6 +54,8 @@ Never in a chat. Three ways, and a value typed into any of them goes straight to
 itself, only for the item's own sites, over https, and follows no redirect. The reply has the value
 taken out before anybody reads it, and counts as text from outside. A look (a GET, a search or a filter
 query) runs without asking. Anything that changes something at the tool shows the owner a card first.
+A GET counts as a change when its address names the deed (`/sendsms`, `?action=delete`), since some
+services act on one.
 
 While **Skip permissions** is on, a change runs without a card too, except one that pays or writes to
 somebody else, judged by the site, the address and a GraphQL change's own words. Once the chat has read
@@ -93,11 +95,42 @@ delete mail.
 | The same in a folder or file others can open | yes |
 | Sending, sharing, inviting, deleting, and every method not listed in `google/care.rs` | yes |
 
+`drive_save` (HQ's own chat only, `google/save.rs`) saves a finished document in one step: it makes a
+Google Doc and a PDF from the note (Google Slides and a PDF for a deck, an Excel file for a sheet) and puts
+them in "HQ documents", in a folder per company that HQ made itself. The note keeps the ids
+(`drive_id`, `drive_pdf_id`, `drive_link`, `drive_saved`), so the next save is a new version behind the
+same links. It goes through the same checks as `google`: a file others can open changes only on the
+owner's card, which covers the files the call names and no others. A document somebody edited in Google
+since the last save is not written over unless the owner says so.
+
 HQ asks Google whether a file or folder is shared before each unasked save. What makes Google fetch an
 address (a picture by link, a formula) also asks, since an address can carry text out.
 
 While **Skip permissions** is on, only what reaches somebody else waits: sending, sharing, inviting,
 forwarding, commenting. Once the chat has read text from outside, deleting for good waits too.
+
+### GitHub
+
+Settings, Lockbox, **GitHub** connects the owner's own account. There is nothing to type or register.
+The first time, GitHub shows three pages: make the owner's private HQ App, install it (on all
+repositories, or the ones picked), and sign in. After that, signing in again is one press. The browser
+comes back to HQ on the machine that runs it.
+
+What is kept is one item: the pass GitHub gave HQ to act as the owner, which HQ renews, and the App's own
+key. Switching it off, shutting the Lockbox or removing it cuts HQ off. A sign-in by any account other than
+the App's owner is not kept. The App stays on GitHub until the owner deletes it there.
+
+The `github` tool makes any call of GitHub's REST or GraphQL API, on any machine, with no `gh` and no
+checkout. `github_read` and `github_clone` use the same sign-in. `lockbox_call` refuses this item.
+
+Looking at anything runs at once. **Every change asks the owner first**, whatever it is and wherever it
+goes: an issue or a comment in a private repository as much as a merge or a delete. A call from outside
+HQ's own chat that changes something is refused unless the owner approved that call. While **Skip
+permissions** is on, only what reaches somebody else waits, and deleting for good once the chat has read
+text from outside.
+
+Code: `crates/hq-tools/src/github/connect.rs` (the browser steps) and `crates/hq-tools/src/github_user/`
+(`account.rs` the item, `api_tool.rs` the tool and what asks).
 
 ### Remote MCP servers
 
@@ -151,6 +184,9 @@ or later in Settings, Lockbox (`POST /api/lockbox/permissions`). `crates/hq-lock
 | Act | also sends, shares and deletes, with a card for that exact call each time |
 
 - **A level the owner set wins.** With none set, the table above applies: the first use asks.
+- **A level can end**: after an hour, today or 7 days (`for_secs`, a minute to 31 days; not for Off). A
+  lasting level below it holds again afterwards. A lasting level that goes as far or further is dropped,
+  so "Look for an hour" means the hour. A yes on a card gives a lasting permission, as the card says.
 - **A connection that may only use notes and tasks can be given one tool on top** (`hq_mcp::reach`). It gets
   that tool and nothing else, and its other limits stay as they were.
 - **A call past the level** is refused with words that say how the owner can raise it. A save files one card,
@@ -362,11 +398,33 @@ the first version, and only on a link that passes the rule above.
 Every use, and every refusal, is one line with the time, who, which item and what for. A value is never
 in it. Without that line the item is not opened.
 
+- **What for** says what was done in plain words. A send names who it goes to ("Send an email to
+  amy@example.com"). What was in it is never written: no subject, body or file.
+- **With your yes** marks a call the owner approved on a card.
+- **Refused** says why: more than the owner allows, the owner shut it out, the owner said no, or it needs
+  a yes each time. One caller that keeps trying is written once per thing every 10 minutes, and 20 times
+  at most in that time, so it cannot push everything else off the screen.
+- **A call that ended in an error** gets a second line. The screen folds the two into one, and folds a
+  call made over and over into one line with a count.
+
+## Stopping one agent
+
+"Stop {agent}" in Settings, Lockbox sets every tool and key to Off for it, and takes back the cards it
+had waiting, approvals included. A level set on one item takes back the cards that asked for it. While an
+agent is Off for everything, a tool or key connected next starts Off for it too.
+
 ## Shutting it
 
 **Stop everything** shuts the Lockbox, and so does the button in Settings or `hq lockbox shut`. It needs
 no key and no network. Only the owner opens it again. While it is shut nothing is used, and no single item
 goes in, not even one the owner had already said yes to.
+
+## Text sent between devices
+
+`sent/` in the Lockbox folder holds text the owner or an agent sent to the owner's devices
+(`docs/SEND_TO_DEVICES.md`). It borrows the sealing, the record and Stop everything, and nothing else:
+it is not an item, no permission opens it, and it is the one thing here that is meant to be read back,
+by the owner's own page only. Do not let an item's value into it.
 
 ## Rules for code that touches it
 

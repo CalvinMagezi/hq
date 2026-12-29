@@ -27,6 +27,9 @@ use crate::notifications_api::{NotificationItem, NotificationState, scan_value_r
 /// request in its text.
 const CONNECTOR_SOURCE: &str = "mcp-connector";
 
+/// Arguments longer than this are read with the card open before Allow is offered.
+const LONG_REQUEST_CHARS: usize = 3000;
+
 /// Keys of an item's metadata that carry its own plain line, and that a yes may be given away from the
 /// card. Set from the stored row only.
 pub(crate) const PLAIN_LINE: &str = "notice_line";
@@ -145,9 +148,15 @@ fn collapse(text: &str) -> String {
 /// The arguments of a connection's request, from its fixed wording, as one compact line, and any plain
 /// note HQ added after them. `None` when the text is not in the shape HQ wrote it, so nothing is guessed.
 fn connector_line(item: &NotificationItem) -> Option<String> {
-    const LEAD: &str = "with exactly these arguments:\n\n";
-    let after = item.description.split_once(LEAD)?.1;
+    let after = item
+        .description
+        .split_once(hq_tools::approval_note::ARGS_LEAD)?
+        .1;
     let (args_text, rest) = after.split_once("\n\n")?;
+    // A long email may be asked for, and it is read with the card open.
+    if args_text.chars().count() > LONG_REQUEST_CHARS {
+        return None;
+    }
     let args: Value = serde_json::from_str(args_text).ok()?;
     let note = collapse(hq_tools::approval_note::before_closing(rest)?);
     let head = collapse(&item.title);
@@ -168,26 +177,34 @@ fn tool_line(item: &NotificationItem, approval: &Value) -> Option<String> {
     {
         return None;
     }
-    let rows: Vec<String> = approval
-        .get("summary")?
-        .as_array()?
-        .iter()
-        .filter_map(|r| {
-            let label = r.get("label")?.as_str()?;
-            let value = r.get("value")?.as_str()?;
-            Some(collapse(&format!("{label}: {value}")))
-        })
-        .collect();
-    if rows.is_empty() {
-        return None;
-    }
+    let summary = approval.get("summary")?.as_array()?;
+    let rows = |aids: bool| -> Vec<String> {
+        summary
+            .iter()
+            .filter(|r| aids || r.get("aid").and_then(Value::as_bool) != Some(true))
+            .filter_map(|r| {
+                let label = r.get("label")?.as_str()?;
+                let value = r.get("value")?.as_str()?;
+                Some(collapse(&format!("{label}: {value}")))
+            })
+            .collect()
+    };
     let label = item
         .notice_words
         .as_ref()
         .and_then(|n| n.get("label"))
         .and_then(Value::as_str)
         .unwrap_or("A tool call");
-    Some(format!("{label}. {}", rows.join(" · ")))
+    let line =
+        |rows: Vec<String>| (!rows.is_empty()).then(|| format!("{label}. {}", rows.join(" · ")));
+    // A row that only explains must not make a request too long to answer from the shade or the
+    // home screen: there the facts alone are the line.
+    let fits = |l: &String| {
+        Surface::Home
+            .room()
+            .is_some_and(|room| l.chars().count() <= room)
+    };
+    line(rows(true)).filter(fits).or_else(|| line(rows(false)))
 }
 
 fn facts_of(item: &NotificationItem, now: DateTime<Utc>) -> Option<Facts> {

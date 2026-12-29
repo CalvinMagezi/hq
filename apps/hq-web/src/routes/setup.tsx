@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AlertTriangle, Check, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { ChatgptConnect } from '~/components/settings/ChatgptConnect'
 import { CopilotConnect } from '~/components/settings/CopilotConnect'
 import {
   KEY_ANSWER_STRING,
@@ -70,6 +71,7 @@ export function SetupForm(p: SetupFormProps) {
   }
   return (
     <Column>
+      <ChatgptConnect onOpen={p.onCopilotOpen} />
       <CopilotConnect onOpen={p.onCopilotOpen} />
       <p className="a-body-sm a-muted">{t('setup_or_copilot')}</p>
       <form onSubmit={submit} className="flex flex-col gap-5">

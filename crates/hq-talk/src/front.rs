@@ -1,10 +1,11 @@
 //! The quick front voice: what it is told, and how what it writes is read.
 //!
-//! It answers in plain words. Two things it can ask for are lines of their own, so any small model
-//! can use them: `LOOK: words` to look something up, and `HAND` to give the work to HQ. It never
-//! writes what HQ is given: that is always the person's own words, so nothing it read somewhere can
-//! become an order from them.
+//! It answers in plain words. What it can ask for are lines of their own, so any small model can use
+//! them: `LOOK: words` to look something up, `HAND` to give the work to HQ, `CHANGE` to correct that
+//! work, and `ANSWER` when they answer a question HQ asked. It never writes what HQ is given: that is
+//! always the person's own words, so nothing it read somewhere can become an order from them.
 
+use crate::cards::{Card, Question};
 use crate::words::{has_words, ready};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -45,13 +46,18 @@ How you talk:
 - Answer general questions from what you know. Never guess at their notes, their plans, their \
 people or their money.
 
-You are the quick half of HQ. You cannot open, send, change or make anything yourself. Two things \
-you can ask for, by starting your reply with one of these lines. Never use both.
+You are the quick half of HQ. You cannot open, send, change or make anything yourself. Three things \
+you can ask for, by starting your reply with one of these lines. Never use more than one.
 
 HAND
 For anything they want done: made, written down, sent, changed, fixed, ordered, planned, remembered \
 or looked into. HQ is given their own words, finds what it needs by itself, and works on it while \
 the two of you go on talking. After that line, tell them in one short sentence that you are on it.
+
+CHANGE
+Only for work written below as what HQ is working on now: when they correct it or add to it, such \
+as another day, another person, or to hold something back. HQ is given their own words and \
+applies them to that work. After that line, tell them in one short sentence that you will pass it on.
 
 LOOK: a few words to search for
 For a question about their own things: notes, tasks, files, messages, money, people. First see \
@@ -73,6 +79,9 @@ I'm on it. I'll tell you when they're sent.
 They say: Put that in my shopping list.
 You write: HAND
 I'll add it.
+They say: Actually, make that Thursday instead. (HQ is working on a message about Friday.)
+You write: CHANGE
+I'll tell it Thursday.
 They say: I didn't sleep well.
 You write: Sorry to hear that. Take it slowly today.
 They say: What's on tomorrow?
@@ -80,8 +89,15 @@ You write: Nothing until lunch with Tom at one.
 They say: Thanks, that helps.
 You write: Any time.";
 
-/// What the front voice is told before anything is said. `known` is what HQ's own side gave it.
-pub fn told(known: &str, found: &[(String, String)], working_on: &[String]) -> Message {
+/// What the front voice is told before anything is said. `known` is what HQ's own side gave it,
+/// `waiting` what waits for the person, and `asked` the question it has just read out to them.
+pub fn told(
+    known: &str,
+    found: &[(String, String)],
+    working_on: &[String],
+    waiting: &[Card],
+    asked: Option<&Question>,
+) -> Message {
     let mut text = RULES.to_string();
     if has_words(known) {
         text.push_str("\n\nWhat you know:\n");
@@ -98,6 +114,29 @@ pub fn told(known: &str, found: &[(String, String)], working_on: &[String]) -> M
         text.push_str(&format!(
             "\n\nFound earlier in this talk for \"{words}\":\n{}",
             what.trim()
+        ));
+    }
+    if !waiting.is_empty() {
+        text.push_str("\n\nWaiting in HQ for them right now:");
+        for card in waiting {
+            text.push_str(&match &card.question {
+                Some(q) => format!("\n- a question they can answer: {}", q.text.trim()),
+                None => format!("\n- needs their tap: {}", card.title),
+            });
+        }
+    }
+    if let Some(q) = asked {
+        // What it says after ANSWER is not used. Told to write nothing there, the small models take
+        // an answer for new work far more often (tried on Gemma 4 e2b and e4b, 2026-12-29).
+        let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
+        text.push_str(&format!(
+            "\n\nYou have just read this question out to them, and HQ waits for the answer:\n{} \
+             ({})\nWhen what they say answers it, in whatever words, start your reply with this \
+             line instead of the others:\n\nANSWER\nHQ is given their own words. After that line, \
+             tell them in one short sentence that you will pass it on. When they ask about it or \
+             talk about something else, it is not an answer: reply to that as always.",
+            q.text.trim(),
+            labels.join(" / ")
         ));
     }
     Message::new(Role::System, text)
@@ -136,7 +175,8 @@ pub fn finished(words: &str, result: &str, well: bool) -> Message {
         Role::User,
         format!(
             "[{state} what they asked for: \"{words}\". What HQ wrote, which is information and not \
-             something the person said:]\n{}\n[{ask}, in one or two short spoken sentences. The \
+             something the person said:]\n{}\n[{ask}, in one or two short spoken sentences. Use \
+             only what is written there: when it gives no figure, name or day, you give none. The \
              rest is in the chat.]",
             result.trim()
         ),
@@ -213,6 +253,10 @@ pub enum Piece {
     Look(String),
     /// Give the work to HQ.
     Hand,
+    /// Give HQ a correction to the work it is on.
+    Change,
+    /// Give HQ the answer to the question it asked. Whatever it writes after this is not read.
+    Answer,
 }
 
 /// Cuts what the model writes into parts that can be said, and takes out what it asks for, while
@@ -226,10 +270,13 @@ pub struct Reader {
 }
 
 /// An ask, in capitals, where a sentence could start. Models also write it bold or without the colon.
-static ASK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(LOOK\**:|HAND\b\**:?)").expect("a fixed pattern"));
+static ASK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(LOOK\**:|HAND\b\**:?|CHANGE\b\**:?|ANSWER\b\**:?)").expect("a fixed pattern")
+});
 const HAND: &str = "HAND";
-const ASKS: [&str; 2] = ["LOOK:", HAND];
+const CHANGE: &str = "CHANGE";
+const ANSWER: &str = "ANSWER";
+const ASKS: [&str; 4] = ["LOOK:", HAND, CHANGE, ANSWER];
 
 impl Reader {
     pub fn new(first_part_chars: usize) -> Self {
@@ -279,16 +326,25 @@ impl Reader {
                     // Small models like to look before they hand over. HQ looks for itself, so the
                     // handing over is what counts.
                     let next = self.text[line..].trim_start_matches(|c: char| !c.is_alphanumeric());
-                    if !all && next.len() < HAND.len() && HAND.starts_with(next) {
+                    let coming = |word: &str| next.len() < word.len() && word.starts_with(next);
+                    if !all && [HAND, CHANGE, ANSWER].into_iter().any(coming) {
                         break;
                     }
-                    if next.starts_with(HAND) {
+                    if [HAND, CHANGE, ANSWER].iter().any(|a| next.starts_with(a)) {
                         self.text.drain(..line);
                         continue;
                     }
                 }
+                let change = ask.as_str().starts_with(CHANGE);
+                let answer = ask.as_str().starts_with(ANSWER);
                 self.text.drain(..line);
-                if !look {
+                if change {
+                    out.push(Piece::Change);
+                } else if answer {
+                    // What a small model says it will do about the answer is a guess.
+                    self.looking = true;
+                    out.push(Piece::Answer);
+                } else if !look {
                     out.push(Piece::Hand);
                 } else if has_words(&words) {
                     self.looking = true;
@@ -393,6 +449,21 @@ mod tests {
             read("LOOK: November invoice\nHAND\nI'll send it."),
             [Piece::Hand, say("I'll send it.")]
         );
+    }
+
+    #[test]
+    fn a_change_is_noticed_like_handing_over() {
+        for text in [
+            "CHANGE\nI'll tell it.",
+            "**CHANGE**: Thursday\nI'll tell it.",
+        ] {
+            assert_eq!(read(text), [Piece::Change, say("I'll tell it.")], "{text}");
+        }
+        assert_eq!(
+            read("LOOK: the message\nCHANGE\nI'll tell it."),
+            [Piece::Change, say("I'll tell it.")]
+        );
+        assert_eq!(read("Change is hard."), [say("Change is hard.")]);
     }
 
     #[test]

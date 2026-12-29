@@ -690,9 +690,7 @@ class ShellActivity : ComponentActivity() {
                 example.hq.spike.ui.secrets.receiptsOfChat(inboxState.secretReceipts, chatState.threadId).isNotEmpty()
             // The one chat screen: the main chat on the Chat tab, a topic's own chat on the Topics screen.
             val chatPlace: @androidx.compose.runtime.Composable () -> Unit = {
-                ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved, threadId = chatState.threadId, through = chatState.newestRenderedId, streaming = chatState.running, onMarkReviewed = inbox::markThreadReviewed, onRefreshThread = chat::reloadOpen) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq,
-                    onMarkReviewed = inbox::markThreadReviewed,
-                    onRefreshThread = chat::reloadOpen)
+                ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved, threadId = chatState.threadId) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq)
             }
             val inChat = { place: Place -> place == Place.Chat || (place == Place.Topics && chatState.topics.chat != null) || (place == Place.Work && jobOpen) }
             val blockedByOtherSlot = example.hq.spike.ui.chat.LaterAskDecider.blockedByOtherSlot(
@@ -755,7 +753,7 @@ class ShellActivity : ComponentActivity() {
                     onSearch = { openSearch(example.hq.spike.ui.search.SearchStart()) }, onOpenSearch = ::openSearch, onSettings = settings.actions.onOpen, updateDot = settingsState.updateDot,
                     subline = { place ->
                         when {
-                            place == Place.Work && !jobOpen && workState.loaded -> workState.items.size.let { n -> if (n == 0) getString(R.string.work_nothing_running) else resources.getQuantityString(R.plurals.work_running, n, n.toString()) }
+                            place == Place.Work && !jobOpen && workState.loaded && !(workState.failed && workState.items.isEmpty()) -> workState.items.size.let { n -> if (n == 0) getString(R.string.work_nothing_running) else resources.getQuantityString(R.plurals.work_running, n, n.toString()) }
                             place == Place.Tasks && tasksState.tab == TaskTab.All -> TaskFilterWords.bar(tasksState.scoped.count { TasksLogic.open(it) })
                             // The one chat has no name to show, so the bar says which AI is answering: the model Settings and the picker name.
                             inChat(place) && shown is Connection.Connected -> activeModel?.let { example.hq.spike.ui.usage.UsageWords.barModel(it) }
@@ -868,6 +866,7 @@ class ShellActivity : ComponentActivity() {
             onTopics = { go(Place.Topics) },
             newAnswers = example.hq.spike.ui.chat.TopicListRules.unreadCount(chatState.topics),
             onRetry = { lifecycleScope.launch { work.refresh() } },
+            onStop = work::stop,
         )
     }
 

@@ -1,10 +1,10 @@
 import { ChevronRight } from 'lucide-react'
-import { isGoogle, isKey, siteName, type KnownTool, type Lockbox, type LockboxCaller, type LockboxItem } from '~/lib/lockboxApi'
-import { levelOf, toConnect, toolsOf, usersOf, whoKey } from '~/lib/lockboxLevels'
+import { isGitHub, isGoogle, isKey, siteName, type KnownTool, type Lockbox, type LockboxCaller, type LockboxItem } from '~/lib/lockboxApi'
+import { endsAt, levelOf, toConnect, toolsOf, usersOf, whoKey } from '~/lib/lockboxLevels'
 import { t } from '~/strings'
 import { AgentMark, LEVEL_ICON, LEVEL_TONE, LEVEL_WORD, LevelChip, ToolMark } from './LockboxMarks'
 
-const about = (i: LockboxItem): string => (isGoogle(i) ? t('lockbox_google_is') : isKey(i) ? t('lockbox_key_typed') : siteName(i.origins[0] ?? ''))
+const about = (i: LockboxItem): string => (isGoogle(i) ? t('lockbox_google_is') : isGitHub(i) ? t('lockbox_github_is') : isKey(i) ? t('lockbox_key_typed') : siteName(i.origins[0] ?? ''))
 
 /** Every tool against every agent, where there is room for it. */
 function LevelTable({ box, off, nowMs, onOpen, onAgent, onLevel }: Pick<LockboxToolsProps, 'box' | 'off' | 'nowMs' | 'onOpen' | 'onAgent' | 'onLevel'>) {
@@ -39,7 +39,7 @@ function LevelTable({ box, off, nowMs, onOpen, onAgent, onLevel }: Pick<LockboxT
                 <td><span className="a-muted a-body-sm">{t('lockbox_always')}</span></td>
                 {callers.map((c) => (
                   <td key={whoKey(c.who)}>
-                    <LevelChip level={levelOf(box, c, i.name, nowMs)} who={c.name} name={i.label} disabled={off} onPress={() => onLevel(i, c)} />
+                    <LevelChip level={levelOf(box, c, i.name, nowMs)} until={endsAt(box, c, i.name, nowMs)} who={c.name} name={i.label} disabled={off} onPress={() => onLevel(i, c)} />
                   </td>
                 ))}
               </tr>
@@ -89,13 +89,14 @@ export interface LockboxToolsProps {
   onAgent: (caller: LockboxCaller) => void
   onLevel: (item: LockboxItem, caller: LockboxCaller) => void
   onGoogle: () => void
+  onGitHub: () => void
   /** A tool HQ knows the address of, or none to type one. */
   onTool: (known: KnownTool | null) => void
   onKey: () => void
 }
 
 /** The tools HQ is connected to, and one press for each it could be. */
-export function LockboxTools({ box, wide, off, nowMs, onOpen, onAgent, onLevel, onGoogle, onTool, onKey }: LockboxToolsProps) {
+export function LockboxTools({ box, wide, off, nowMs, onOpen, onAgent, onLevel, onGoogle, onGitHub, onTool, onKey }: LockboxToolsProps) {
   const tools = toolsOf(box)
   const List = wide ? LevelTable : ToolList
   const pick = (label: string, onPress: () => void, kind?: 'key' | 'more', mark = label) => (
@@ -116,6 +117,7 @@ export function LockboxTools({ box, wide, off, nowMs, onOpen, onAgent, onLevel, 
         <h3 id="lockbox-pick" className="a-grp">{t('lockbox_pick')}</h3>
         <div className="lb-picks">
           {pick(t(tools.some(isGoogle) ? 'lockbox_pick_google_more' : 'lockbox_pick_google'), onGoogle, undefined, t('lockbox_pick_google'))}
+          {!tools.some(isGitHub) && pick(t('lockbox_pick_github'), onGitHub)}
           {toConnect(box).map((k) => pick(k.label, () => onTool(k)))}
           {pick(t('lockbox_tool_other'), () => onTool(null), 'more')}
           {pick(t('lockbox_pick_key'), onKey, 'key')}
