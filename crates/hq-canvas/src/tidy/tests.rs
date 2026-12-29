@@ -285,3 +285,54 @@ fn one_element_can_be_read_back() {
     );
     assert!(crate::markup_of(src, Some("nope")).is_err());
 }
+
+struct Northwind;
+
+impl crate::Assets for Northwind {
+    fn read(&self, src: &str) -> Option<Vec<u8>> {
+        (src == "brand:northwind/light").then(|| {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(64, 16)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            png.into_inner()
+        })
+    }
+
+    fn brand(&self, name: &str) -> Option<crate::Brand> {
+        (name == "northwind").then(|| crate::Brand {
+            accent: "#7a1f5c".into(),
+            bg: Some("#fffaf0".into()),
+            radius: Some(2.0),
+            ..Default::default()
+        })
+    }
+}
+
+#[test]
+fn a_brand_dresses_every_board_and_an_unknown_one_is_said() {
+    let src = "<canvas brand=\"northwind\"><board><image src=\"brand:logo\"/><card><button>Pay</button></card></board></canvas>";
+    let laid = layout(&parse(src).unwrap(), &Northwind).unwrap();
+    assert!(laid.findings.is_empty(), "{:?}", laid.findings);
+    let picture = crate::render(
+        &laid,
+        None,
+        &crate::RenderOptions {
+            format: crate::Format::Svg,
+            scale: None,
+            max_side: None,
+            min_side: None,
+        },
+    )
+    .unwrap();
+    let svg = String::from_utf8(picture.bytes).unwrap().to_lowercase();
+    assert!(svg.contains("#7a1f5c") && svg.contains("#fffaf0"), "{svg}");
+    assert!(svg.contains("data:image/png"), "the logo is drawn");
+
+    let laid = layout(
+        &parse("<board brand=\"nobody\"><text>x</text></board>").unwrap(),
+        &Northwind,
+    )
+    .unwrap();
+    assert!(laid.findings[0].message.contains("no brand `nobody`"));
+}

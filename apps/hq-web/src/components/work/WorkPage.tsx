@@ -10,6 +10,8 @@ import { useWork, workDoing, workTitle, workWho, type WorkItem } from '~/lib/wor
 import { Panes } from '../ui/Panes'
 import { StreamPane } from '../chat/StreamPane'
 import { JobNow } from './JobNow'
+import { Watching } from './Watching'
+import { useWatching } from '~/lib/watchingApi'
 import { useChatOutbox } from '../chat/useChatOutbox'
 import './work.css'
 
@@ -21,6 +23,8 @@ export function WorkPage({ job }: { job?: string }) {
   const navigate = useNavigate()
   const { data: items, isError } = useWork(true)
   const newAnswers = useHQStore((s) => s.topicsUnread)
+  // An HQ without this list says nothing about it.
+  const { data: watched = [] } = useWatching()
   // A job that ends leaves the list while its chat is still being read: its name is kept.
   const names = useRef(new Map<string, string>())
   for (const item of items ?? []) if (item.kind === 'job') names.current.set(item.id, item.title)
@@ -33,7 +37,7 @@ export function WorkPage({ job }: { job?: string }) {
   const list = (
     <div className="hq-atwork">
       {isError && <p className="a-body-sm a-muted" role="alert">{t('work_failed')}</p>}
-      {items && items.length === 0 ? (
+      {items && items.length === 0 && watched.length === 0 ? (
         <div className="hq-atwork-none">
           <b className="a-body">{t('work_none_title')}</b>
           <p className="a-body-sm a-muted">{t('work_none_body')}</p>
@@ -45,6 +49,7 @@ export function WorkPage({ job }: { job?: string }) {
           ))}
         </ul>
       )}
+      <Watching items={watched} />
       <Link to="/topics" search={{}} className="hq-atwork-topics">
         <span>
           <b className="a-body-sm-b">{t('place_topics')}</b>

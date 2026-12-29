@@ -312,7 +312,7 @@ impl AppClient {
     fn reach_words(&self, repo: &str) -> String {
         let Some(record) = self.store().load() else {
             return format!(
-                "GitHub is not connected, so HQ has no way into {repo}. Connect GitHub from Settings."
+                "GitHub is not connected, so HQ has no way into {repo}. Connect it in Settings, Lockbox, GitHub."
             );
         };
         let (owner, name) = repo.split_once('/').unwrap_or((repo, repo));
@@ -323,9 +323,8 @@ impl AppClient {
             );
         }
         format!(
-            "HQ's GitHub App is connected to {} only, so it does not reach {repo}. Install it on {owner} from {}, add {name}, then ask again and the job starts.",
-            record.owner_login,
-            record.install_url()
+            "HQ's GitHub App reaches only {}'s own repositories, so not {repo}. A job on {owner}'s repository runs on a computer that is signed in to GitHub with access to it.",
+            record.owner_login
         )
     }
 

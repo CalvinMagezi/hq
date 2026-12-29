@@ -125,6 +125,9 @@ foreach ($ed in 'lite', 'full', 'auto') {
     Check "dry run -Edition $ed exits 0" $LASTEXITCODE 0
     Check "dry run -Edition $ed prints something" ($out.Trim().Length -gt 0) $true
 }
+$out = & (Get-Process -Id $PID).Path -NoProfile -File $script -Screen -DryRun 2>&1 | Out-String
+Check 'dry run -Screen exits 0' $LASTEXITCODE 0
+Check 'dry run -Screen names the program it would run' ($out -match 'hq-screen') $true
 $bad = & (Get-Process -Id $PID).Path -NoProfile -File $script -Edition nonsense 2>&1 | Out-String
 Check 'a bad edition is refused' ($LASTEXITCODE -ne 0) $true
 

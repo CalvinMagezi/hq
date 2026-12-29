@@ -381,7 +381,7 @@ The full workspace gates in root `CLAUDE.md` run once before each PR opens. No n
 - **A short or common name** (for example "May") lists many unrelated places. `locate` matches whole words and counts hits inside longer words apart, and the name must be at least 3 characters.
 - **The list is sensitive.** Paths contain the name. It stays in memory, has no `Serialize` and no revealing `Debug`, and is never written to disk.
 - **One erase sweeps every customer's snapshots.** Each snapshot holds the whole ledger, so all must go. HQ then forgets all published workbooks; the owner deletes or republishes each by hand.
-- **The look is not complete.** Compressed files, other letter case, renamed backups, BLOB values and places HQ does not see are not read. See `docs/techdebt/rights-locate-limits.md` for each limit.
+- **The look is not complete.** Compressed files, other letter case, renamed backups, BLOB values and places HQ does not see are not read. Known gaps are listed in `docs/techdebt/parked-rights-and-pack.md`.
 - **WS5 drift.** If `Row` gains a field, `export_has_one_column_per_row_field` stops compiling, which is the intended signal. If `remove_customer` changes signature, PR 1 changes with it.
 
 ## 11. Open questions, with the default taken

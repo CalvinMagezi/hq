@@ -43,8 +43,8 @@ jobs:
 ```
 
 `<owner>/hq` is the HQ repository you run, which must be public for another repository to call it.
-HQ cannot add this file itself: its GitHub App may not write workflow files, on purpose. A pull
-request from you or from a helper on a computer adds it.
+HQ's code publishing may not write workflow files, on purpose. A pull request from you or from a
+helper on a computer adds it, or HQ's `github` tool does after you approve its card.
 
 ## How a run goes
 

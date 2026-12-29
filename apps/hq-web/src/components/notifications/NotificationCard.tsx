@@ -2,6 +2,7 @@ import { InTopic } from './InTopic'
 import { peekOnClick } from '~/lib/peek'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
+import { DeclineWithReason } from '~/components/ui/RequestBody'
 import { t } from '~/strings'
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
@@ -142,6 +143,17 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
       answer = (
         <ApprovalCard
           title={notification.title}
+          request={notification.metadata.request}
+          exact={notification.description}
+          more={
+            notification.metadata.request?.who ? (
+              <DeclineWithReason
+                who={notification.metadata.request.who}
+                busy={loadingAction !== null}
+                onSend={(note) => void act(notification.id, 'reject', { note })}
+              />
+            ) : undefined
+          }
           quoteTitle={t('approval_quote_inbox')}
           summary={notification.metadata.approval?.summary}
           message={notification.waiting?.quote}
@@ -209,6 +221,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
         </p>
       )}
       {ranOut && <p className="a-cap a-muted">{t('inbox_request_ran_out')}</p>}
+      {notification.metadata.outcome && <p className="a-body-sm">{notification.metadata.outcome}</p>}
       {answer}
     </article>
   )

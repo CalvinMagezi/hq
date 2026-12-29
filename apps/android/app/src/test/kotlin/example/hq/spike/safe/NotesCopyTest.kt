@@ -119,6 +119,22 @@ class NotesCopyTest {
         assertEquals(1, calls)
     }
 
+    @Test fun stagedDatabaseIsCopiedBeforeAnythingIsWrittenOut() {
+        val d = phone()
+        val out = ByteArrayOutputStream()
+        var writtenAtRelease = -1
+        val stage = tmp.newFolder("cache")
+        NotesCopy.write(NotesCopy.plan(d), out, staging = stage, onDatabaseCopied = {
+            writtenAtRelease = out.size()
+            // HQ is running again from here, so the live database may change under the copy.
+            File(d, NotesCopy.VAULT + "/_data/vault.db").writeText("changed")
+        })
+        assertEquals(0, writtenAtRelease)
+        val f = tmp.newFile("staged.zip").also { it.writeBytes(out.toByteArray()) }
+        ZipFile(f).use { z -> assertEquals("db", z.getInputStream(z.getEntry("_data/vault.db")).readBytes().decodeToString()) }
+        assertTrue(stage.list()!!.isEmpty())
+    }
+
     @Test fun progressIsThrottledButEndsComplete() {
         val seen = ArrayList<NotesCopy.Progress>()
         var t = 0L

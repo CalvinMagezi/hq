@@ -297,7 +297,7 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
   `GET /api/tasks/{id}/work-sessions` returns up to 50 for the web UI. Neither ever returns a
   token or its hash. A restricted audience's `task_get` has `work_sessions`, `held_by` and the
   events' actor fields removed, since they carry host, directory and branch.
-- **Not here yet.** Reading the transport's `clientInfo` (see `TECHDEBT.md`), the resume packet
+- **Not here yet.** Reading the transport's `clientInfo`, the resume packet
   and staleness sweep (WS5), and time summaries (WS3).
 
 Rollback of 081 (SQLite 3.35+), then delete the `081_task_work_sessions` row from
@@ -452,6 +452,11 @@ status on its own: staleness is reported, never acted on.
   returns an idle in-progress task to `to_do` unless it has open sub-tasks or a checkpoint, as actor
   `hq-stale-pass`. It only counts old `to_do` and review work per list, keeping anything assigned, dated, linked,
   long-horizon, high priority or tagged sensitive; parking a list stays `initiative_shelve`.
+- **Blocked tasks are watched.** The hourly `unblock-watch` reads what a blocked task waits on
+  (`hq_core::unblock`): a date, task ids or a paired computer in `waiting_on`, pull requests there or
+  in `blocked_reason`, or, with neither saying anything, its dependencies. When all of it has
+  happened it comments on the task once, and the morning message names the task for three days. It
+  never moves a task.
 - **Epics are initiatives.** Nesting stays one level. A large piece of work is its own initiative
   with a task per workstream and sub-tasks under those, as this epic is filed. `initiative_progress`
   rolls it up: tasks by status, share complete, summed

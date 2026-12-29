@@ -267,12 +267,9 @@ fn rounding_keeps_the_size_and_never_exceeds_half_of_it() {
         assert_eq!(s.bounds.size().map(f32::round), want, "{attrs}");
         assert!(s.pieces[0].triangles.len() > 12, "{attrs}");
     }
-    let e = parse(r#"<model><part shape="sphere" dia="4" round="1"/></model>"#).unwrap_err();
-    assert!(e.to_string().contains("box or a straight cylinder"), "{e}");
-    assert!(
-        parse(r#"<model><part shape="cylinder" dia="4" top="2" h="4" round="1"/></model>"#)
-            .is_err()
-    );
+    // A shape that cannot be rounded is drawn as it is, its taper included.
+    let taper = solid(r#"<model><part shape="cylinder" dia="4" top="2" h="4" round="1"/></model>"#);
+    assert_eq!(taper.pieces[0].triangles.len(), 160);
 }
 
 #[test]
@@ -390,6 +387,8 @@ fn holes_go_right_through() {
     }
     let e = parse(r#"<model><part shape="sphere" dia="4" holes="0,0,1"/></model>"#).unwrap_err();
     assert!(e.to_string().contains("`holes` go through"), "{e}");
+    // A rounded box with holes is holed, with square edges.
+    solid(r#"<model><part w="40" h="40" d="4" round="1" holes="0,0,10"/></model>"#);
 }
 
 #[test]
@@ -529,4 +528,347 @@ fn a_hair_wide_notch_is_not_filled_twice() {
         .sum();
     let notch = f64::from(40000.004_f32 - 40000.0) / 2.0;
     assert!((area - (2.0 - notch)).abs() < 1e-6, "{area}");
+}
+
+fn low(s: &Solid, id: &str) -> f32 {
+    let these = s.pieces.iter().filter(|p| p.id == id);
+    let points = these.flat_map(|p| p.triangles.iter().flatten());
+    points.fold(f32::MAX, |low, p| low.min(p[1]))
+}
+
+#[test]
+fn a_part_stands_on_the_floor_with_what_is_on_it() {
+    let table = r#"<model><part id="top" w="800" h="30" d="600">
+        <part id="leg" w="40" h="700" d="40" side="bottom" align="left front" mirror="xz"/>
+        <part id="seat" w="300" h="40" d="300" side="left" gap="100" align="STAND">
+          <part id="stem" w="40" h="410" d="40" side="bottom"/>
+        </part>
+      </part></model>"#;
+    let stood = solid(&table.replace("STAND", "floor"));
+    assert!((low(&stood, "stem") - low(&stood, "leg")).abs() < 0.01);
+    assert!((low(&stood, "seat") - low(&stood, "stem") - 410.0).abs() < 0.01);
+    assert!(floating(&stood).is_empty());
+    // Left in the air, the whole stool is pointed out once.
+    let hung = solid(&table.replace("STAND", "center"));
+    assert_eq!(floating(&hung), [("seat", 1)]);
+}
+
+#[test]
+fn a_ring_turns_about_any_axis() {
+    let wheel = solid(
+        r#"<model><part id="hub" shape="sphere" dia="40">
+             <part id="spoke" w="4" h="100" d="4" side="top" ring="4" axis="z"/>
+           </part></model>"#,
+    );
+    let size = wheel.bounds.size();
+    assert!(
+        (size[0] - 240.0).abs() < 0.1 && (size[1] - 240.0).abs() < 0.1,
+        "{size:?}"
+    );
+    assert!((size[2] - 40.0).abs() < 0.1, "{size:?}");
+}
+
+#[test]
+fn square_holes_make_windows_and_a_flat_board_is_holed_from_above() {
+    let wall =
+        solid(r#"<model><part w="400" h="300" d="20" holes="-100,0,80,120 100,0,60"/></model>"#);
+    assert_eq!(wall.bounds.size().map(f32::round), [400.0, 300.0, 20.0]);
+    // Which of the faces looking along `axis` have their middle within the hole.
+    let across = |s: &Solid, axis: usize, at: [f32; 3]| {
+        s.pieces[0]
+            .triangles
+            .iter()
+            .filter(|t| {
+                let n = shapes::across(t);
+                n[axis].abs() > 0.0 && {
+                    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                    let side = |i: usize| {
+                        let (a, b) = (t[i], t[(i + 1) % 3]);
+                        (b[u] - a[u]) * (at[v] - a[v]) - (b[v] - a[v]) * (at[u] - a[u])
+                    };
+                    (0..3).all(|i| side(i) > 0.0) || (0..3).all(|i| side(i) < 0.0)
+                }
+            })
+            .count()
+    };
+    assert_eq!(across(&wall, 2, [-101.0, 151.0, 0.0]), 0);
+    assert!(across(&wall, 2, [1.0, 151.0, 0.0]) > 0);
+
+    let shelf = solid(r#"<model><part w="400" h="10" d="300" holes="100,80,40,40"/></model>"#);
+    assert_eq!(shelf.bounds.size().map(f32::round), [400.0, 10.0, 300.0]);
+    // The second number is towards the front.
+    assert_eq!(across(&shelf, 1, [101.0, 0.0, 81.0]), 0);
+    assert!(across(&shelf, 1, [101.0, 0.0, -79.0]) > 0);
+
+    let post = solid(r#"<model><part w="10" h="200" d="100" holes="20,50,20"/></model>"#);
+    assert_eq!(post.bounds.size().map(f32::round), [10.0, 200.0, 100.0]);
+    assert_eq!(across(&post, 0, [0.0, 151.0, 20.0]), 0);
+}
+
+#[test]
+fn legs_written_to_the_floor_stay_under_the_top() {
+    let s = solid(
+        r#"<model><part id="top" w="800" h="30" d="600">
+             <part id="leg" w="40" h="700" d="40" side="bottom" align="floor left front"/>
+           </part></model>"#,
+    );
+    assert!((s.bounds.size()[1] - 730.0).abs() < 0.01);
+}
+
+#[test]
+fn a_part_of_a_model_is_changed_by_id() {
+    let written = r#"<model><part id="top" w="80" h="4" d="60"><part id="leg" w="4" h="40" d="4" side="bottom"/></part></model>"#;
+    let changed = crate::edit::apply(
+        written,
+        &[
+            crate::edit::Edit::Set {
+                id: "leg".into(),
+                attrs: vec![("h".into(), Some("70".into()))],
+            },
+            crate::edit::Edit::Copy {
+                id: "leg".into(),
+                place: None,
+            },
+            crate::edit::Edit::Set {
+                id: "leg-2".into(),
+                attrs: vec![("align".into(), Some("left".into()))],
+            },
+        ],
+    )
+    .unwrap();
+    let s = solid(&changed);
+    assert_eq!(s.pieces.len(), 3);
+    assert!((s.bounds.size()[1] - 74.0).abs() < 0.01);
+}
+
+#[test]
+fn what_is_stood_on_the_floor_goes_down_or_up_to_it() {
+    let room = solid(
+        r#"<model><part id="sofa" w="900" h="400" d="500">
+             <part id="lamp" w="50" h="1500" d="50" side="left" gap="50" align="floor"/>
+             <part id="stool" w="200" h="100" d="200" side="right" gap="50" align="floor"/>
+           </part></model>"#,
+    );
+    assert!((low(&room, "lamp") - low(&room, "sofa")).abs() < 0.01);
+    assert!((low(&room, "stool") - low(&room, "sofa")).abs() < 0.01);
+    assert!(floating(&room).is_empty());
+}
+
+#[test]
+fn a_stool_written_to_the_floor_all_over_stays_in_one() {
+    let s = solid(
+        r#"<model><part id="top" w="800" h="30" d="600">
+             <part id="leg" w="40" h="700" d="40" side="bottom" align="left front" mirror="xz"/>
+             <part id="seat" w="300" h="40" d="300" side="left" gap="100" align="floor">
+               <part id="stem" w="40" h="410" d="40" side="bottom" align="floor"/>
+             </part>
+           </part></model>"#,
+    );
+    assert!((low(&s, "seat") - low(&s, "stem") - 410.0).abs() < 0.01);
+    assert!((low(&s, "stem") - low(&s, "leg")).abs() < 0.01);
+}
+
+#[test]
+fn a_chunky_box_is_holed_from_the_front() {
+    let stove = solid(r#"<model><part w="400" h="300" d="400" holes="0,0,160,30"/></model>"#);
+    let through = stove.pieces[0].triangles.iter().filter(|t| {
+        t.iter()
+            .all(|p| (p[0].abs() - 80.0).abs() < 0.1 && p[2].abs() > 199.0)
+    });
+    assert!(through.count() > 0);
+}
+
+#[test]
+fn a_ring_of_a_row_stays_round_the_upright() {
+    let s = solid(
+        r#"<model><part w="100" h="10" d="100">
+             <part w="10" h="10" d="10" side="top" repeat="3" axis="x" ring="4"/>
+           </part></model>"#,
+    );
+    assert!(
+        (s.bounds.size()[1] - 20.0).abs() < 0.01,
+        "{:?}",
+        s.bounds.size()
+    );
+}
+
+#[test]
+fn a_hole_far_outside_a_huge_outline_is_refused() {
+    let written = r#"<model><part shape="extrude" points="-50000,-50000 50000,-49999 0,50000" d="10" holes="16965.501953125,16070.8388671875,1,1"/></model>"#;
+    assert!(parse(written).is_err());
+}
+
+#[test]
+fn a_part_goes_on_any_part_named_before_it() {
+    let s = solid(
+        r#"<model><part id="top" w="800" h="30" d="600">
+             <part id="leg" w="40" h="700" d="40" side="bottom" align="left front" mirror="xz"/>
+             <part id="seat" w="300" h="40" d="300" side="left" gap="100" align="floor">
+               <part id="stem" w="40" h="400" d="40" side="bottom"/>
+             </part>
+           </part>
+           <part id="cushion" w="280" h="50" d="280" on="seat"/></model>"#,
+    );
+    let high = |id: &str| low(&s, id);
+    // It sits on the seat where the seat ended up, not where it was before standing on the floor.
+    assert!((high("cushion") - high("seat") - 40.0).abs() < 0.01);
+    assert!(floating(&s).is_empty());
+}
+
+#[test]
+fn on_has_to_name_a_part_already_written() {
+    for written in [
+        r#"<model><part id="a" w="4" h="4" d="4"><part id="b" w="4" h="4" d="4" on="later"/><part id="later" w="4" h="4" d="4"/></part></model>"#,
+        r#"<model><part id="a" w="4" h="4" d="4"><part id="b" w="4" h="4" d="4" on="b"/></part></model>"#,
+        r#"<model><part id="a" w="4" h="4" d="4" on="a"/></model>"#,
+    ] {
+        assert!(parse(written).is_err(), "{written}");
+    }
+}
+
+#[test]
+fn a_copy_stays_on_the_copy_of_what_it_was_on() {
+    let written = r#"<model><part id="base" w="80" h="4" d="60"><part id="post" w="4" h="40" d="4"><part id="cap" w="8" h="2" d="8" on="post"/></part></part></model>"#;
+    let copied = crate::edit::apply(
+        written,
+        &[crate::edit::Edit::Copy {
+            id: "post".into(),
+            place: None,
+        }],
+    )
+    .unwrap();
+    assert!(copied.contains(r#"on="post-2""#), "{copied}");
+}
+
+#[test]
+fn a_door_is_cut_out_of_the_foot_of_a_wall() {
+    let wall = solid(
+        r#"<model><part w="4000" h="2800" d="200" holes="-1000,-350,900,2100 800,200,900,900"/></model>"#,
+    );
+    let points: Vec<_> = wall.pieces[0].triangles.iter().flatten().collect();
+    // Nothing is left across the doorway at floor level.
+    let across = wall.pieces[0].triangles.iter().filter(|t| {
+        t.iter().all(|p| p[1].abs() < 0.1)
+            && t.iter().any(|p| p[0] < -1000.0)
+            && t.iter().any(|p| p[0] > -1000.0)
+    });
+    assert_eq!(across.count(), 0);
+    assert!(
+        points
+            .iter()
+            .any(|p| (p[0] + 1450.0).abs() < 0.1 && p[1].abs() < 0.1)
+    );
+    assert!(
+        points
+            .iter()
+            .any(|p| (p[0] + 550.0).abs() < 0.1 && (p[1] - 2100.0).abs() < 0.1)
+    );
+    // Two doors, a notched outline and a tray with a lip cut all draw.
+    solid(
+        r#"<model><part w="4000" h="2800" d="200" holes="-1000,-350,900,2100 1000,-350,900,2100"/></model>"#,
+    );
+    solid(
+        r#"<model><part shape="extrude" points="0,0 400,0 400,300 0,300" d="10" holes="200,300,100,100"/></model>"#,
+    );
+    solid(r#"<model><part w="400" h="10" d="300" holes="0,150,100,80"/></model>"#);
+    for refused in [
+        "0,0,900,2800",
+        "-2000,-350,900,2100",
+        "0,-1400,500",
+        "0,-350,900,2100 200,-350,900,2100",
+    ] {
+        let written =
+            format!(r#"<model><part w="4000" h="2800" d="200" holes="{refused}"/></model>"#);
+        assert!(parse(&written).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn what_is_on_a_part_elsewhere_stays_with_it() {
+    let s = solid(
+        r#"<model><part id="table" w="800" h="30" d="600">
+             <part id="a" w="40" h="40" d="40"/>
+           </part>
+           <part id="stool" w="300" h="300" d="300" side="left" align="floor">
+             <part id="b" w="20" h="20" d="20" on="a"/>
+           </part></model>"#,
+    );
+    assert!((low(&s, "b") - low(&s, "a") - 40.0).abs() < 0.01);
+}
+
+#[test]
+fn a_part_of_a_model_can_be_renamed_with_what_is_on_it() {
+    let canvas = r#"<canvas><board id="a"/><board id="m" name="M"><model><part id="x" w="4" h="4" d="4"/></model></board></canvas>"#;
+    let out = crate::replace_part(
+        canvas,
+        "board:M",
+        r#"<board name="M"><model><part id="a" w="4" h="4" d="4"><part id="b" w="4" h="4" d="4" on="a"/></part></model></board>"#,
+    )
+    .unwrap();
+    assert!(out.markup.contains(r#"on="a-2""#), "{}", out.markup);
+}
+
+#[test]
+fn a_door_needs_a_level_side_and_a_real_width() {
+    let doorway = r#"<model><part shape="extrude" points="0,0 200,0 400,0 400,300 0,300" d="10" holes="200,50,100,100"/></model>"#;
+    solid(doorway);
+    for refused in [
+        r#"<model><part shape="extrude" points="0,0 100000,-10 100000,2000 0,2000" d="10" holes="50000,-50,1000,200"/></model>"#,
+        r#"<model><part w="100000" h="100000" d="10" holes="49990,-40000,0.001,50000"/></model>"#,
+    ] {
+        assert!(parse(refused).is_err(), "{refused}");
+    }
+    // A hole near the edge of a face written far from the middle stays a hole.
+    let sill = solid(
+        r#"<model><part shape="extrude" points="99950,0 100000,0 100000,100 99950,100" d="10" holes="99975,49,10,80"/></model>"#,
+    );
+    let edge = sill.pieces[0]
+        .triangles
+        .iter()
+        .filter(|t| t.iter().all(|p| (p[1] - sill.bounds.min[1]).abs() < 0.01));
+    assert!(edge.count() >= 2);
+}
+
+#[test]
+fn a_chain_of_on_goes_where_its_first_link_goes() {
+    let s = solid(
+        r#"<model><part id="table" w="800" h="30" d="600">
+             <part id="a" w="40" h="40" d="40"/>
+           </part>
+           <part id="stool" w="300" h="300" d="300" side="left" align="floor">
+             <part id="b" w="20" h="20" d="20" on="a"><part id="e" w="6" h="6" d="6" on="stool"/></part>
+             <part id="c" w="10" h="10" d="10" on="b"/>
+           </part></model>"#,
+    );
+    assert!((low(&s, "c") - low(&s, "b") - 20.0).abs() < 0.01);
+    assert!((low(&s, "e") - low(&s, "stool") - 300.0).abs() < 0.01);
+}
+
+#[test]
+fn a_narrow_door_in_a_very_long_wall_still_cuts() {
+    solid(r#"<model><part w="100000" h="2800" d="200" holes="-1000,-350,1.5,2100"/></model>"#);
+    let step = r#"<model><part shape="extrude" points="0,0 50000,0 50000.5,0.5 100000,0.5 100000,100 0,100" d="10" holes="20000,50,100,40"/></model>"#;
+    assert_eq!(solid(step).bounds.size()[1], 100.0);
+}
+
+#[test]
+fn what_stands_beside_a_stood_part_finds_the_floor_itself() {
+    let s = solid(
+        r#"<model><part id="sofa" w="900" h="400" d="500">
+             <part id="table" w="800" h="30" d="600" side="right" gap="50" align="floor"/>
+             <part id="lamp" w="40" h="300" d="40" on="table" side="right" gap="50" align="floor"/>
+           </part></model>"#,
+    );
+    assert!((low(&s, "table") - low(&s, "sofa")).abs() < 0.01);
+    assert!((low(&s, "lamp") - low(&s, "sofa")).abs() < 0.01);
+}
+
+#[test]
+fn a_refused_hole_is_told_the_size_of_the_face() {
+    let e = parse(r#"<model><part w="380" h="180" d="20" holes="190,90,120,30"/></model>"#)
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("runs -190 to 190 and -90 to 90"),
+        "{e}"
+    );
 }

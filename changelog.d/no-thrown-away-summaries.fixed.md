@@ -1,0 +1,1 @@
+**Long chats stop paying for summaries nobody reads.** Once a chat filled half the model's window, most replies started writing a summary ahead of need and threw it away when the reply ended. Only a reply that is already several steps long writes one now.

@@ -10,7 +10,7 @@ use tower::ServiceExt;
 use crate::WsState;
 use crate::router::create_router;
 
-pub(super) const TOKEN: &str = "owner-secret-token";
+pub(crate) const TOKEN: &str = "owner-secret-token";
 const VALUE: &str = "planted-fake-key-0123456789";
 
 /// One Lockbox for this test process, as in a real one. Each test uses names of its own; the ones
@@ -30,14 +30,14 @@ pub(crate) fn lockbox() -> (Arc<Lockbox>, std::path::PathBuf) {
 
 pub(crate) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub(super) struct Rig {
-    pub(super) state: Arc<WsState>,
-    pub(super) app: axum::Router,
-    pub(super) vault: tempfile::TempDir,
-    pub(super) db: hq_db::Database,
+pub(crate) struct Rig {
+    pub(crate) state: Arc<WsState>,
+    pub(crate) app: axum::Router,
+    pub(crate) vault: tempfile::TempDir,
+    pub(crate) db: hq_db::Database,
 }
 
-pub(super) fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     lockbox();
     let vault = tempfile::TempDir::new().unwrap();
     let mut state = WsState::new(vault.path().to_path_buf(), None);
@@ -52,7 +52,7 @@ pub(super) fn rig() -> Rig {
     }
 }
 
-pub(super) async fn call(
+pub(crate) async fn call(
     app: &axum::Router,
     method: &str,
     uri: &str,

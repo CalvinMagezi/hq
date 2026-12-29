@@ -42,6 +42,8 @@ pub(super) fn refusal(
             digest: hq_core::approval_key::args_digest(args),
             via_hq_call: true,
             through_read: false,
+            approved: Default::default(),
+            why: None,
         };
         let on_its_own =
             !run_steps::batchable(tool, args) || !matches!(stored_text(state, &one), Some(None));
@@ -64,13 +66,19 @@ pub(super) fn title(label: &str, call: &Call) -> String {
         Ok(steps) if call.tool == run_steps::TOOL => {
             format!("{label} wants to run {} steps", steps.len())
         }
-        _ => format!("{label} wants to run {}", call.tool),
+        _ => match hq_tools::request_view::headline(&call.tool, &call.args) {
+            Some(does) => format!("{label} wants to {does}"),
+            None => format!("{label} wants to run {}", call.tool),
+        },
     }
 }
 
 /// Added to a "waiting for the owner" answer, so the next approvals come as one.
 pub(super) fn hint(tool: &str) -> &'static str {
-    if run_steps::batchable(tool, &serde_json::Value::Null) {
+    if tool == hq_tools::skill_batch::TOOL {
+        " If more skill changes are coming, send them together as one skill_manage call with \
+         action batch: the owner approves once."
+    } else if run_steps::batchable(tool, &serde_json::Value::Null) {
         " If more calls like this are coming, send them together as one hq_call to run_steps: \
          the owner approves once."
     } else {

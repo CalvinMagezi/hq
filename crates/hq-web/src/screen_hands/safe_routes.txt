@@ -16,9 +16,10 @@ post /api/briefs/{id}/undo
 delete /api/chat-apps/{platform}
 delete /api/chat-folders/{thread}/{id}
 post /api/chat/messages/{id}/scrub-secret
-post /api/chat/threads/{thread_id}/reviewed
 post /api/chat/uploads
+delete /api/chatgpt/signin
 delete /api/copilot/signin
+post /api/chatgpt/signout
 post /api/copilot/signout
 post /api/desks/ask
 post /api/desktop/pairing-pending
@@ -108,11 +109,14 @@ post /api/suite/sinks/check
 post /api/suite/undo
 post /api/system/restart
 post /api/talk
+post /api/talk/{id}/cards
+post /api/talk/{id}/change
 post /api/talk/{id}/end
 post /api/talk/{id}/hand
 post /api/talk/{id}/lines
 post /api/talk/{id}/look
 post /api/talk/{id}/news
+post /api/talk/{id}/stop
 post /api/tasks
 post /api/tasks/shelve
 post /api/tasks/shelve-completed
@@ -163,6 +167,7 @@ post /api/verification/sweeps/{id}/undo
 post /api/walk-away/stop
 post /api/watches/{id}/fired
 post /api/watches/{id}/stop
+post /api/watching/{source}/{id}/stop
 post /api/workbench/hosts/{host}/dirs
 post /api/workbench/lockdown
 post /api/ws-ticket
@@ -175,3 +180,6 @@ any /mcp/{*rest}
 post /oauth/revoke
 post /oauth/token
 any /ws/{*rest}
+post /api/sent
+delete /api/sent
+delete /api/sent/{id}

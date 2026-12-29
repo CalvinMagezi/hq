@@ -23,7 +23,12 @@ data class Item(
     val unpacked: Long,
     val dest: String,
     val speech: Boolean = false,
+    /** Set when this file is a patch: what it is turned into once it is here. */
+    val makes: Rebuilt? = null,
 )
+
+/** The APK a patch makes out of the installed [packageName]: saved as [dest], and kept only with this size and SHA-256. */
+data class Rebuilt(val packageName: String, val dest: String, val size: Long, val sha256: String)
 
 /** Every state a download row or notice can be in. */
 sealed interface DlState {
@@ -58,6 +63,8 @@ interface DownloadEnv {
     fun rememberWifi(paid: Boolean)
     fun later(delayMs: Long, run: () -> Unit)
     fun spawn(run: () -> Unit)
+    /** Turns a finished patch into the file it [Item.makes]; false when it did not. */
+    fun finish(item: Item, patch: File): Boolean = true
 }
 
 /**
@@ -75,6 +82,9 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
 
     @Volatile private var stop = Stop.None
     @Volatile private var running = false
+
+    /** True while bytes are being fetched, checked or waited for by this process. */
+    val active: Boolean get() = running || flow.value is DlState.Checking
     private var consent = false
     private var paidBytes = 0L
     private var etag: String? = null
@@ -111,10 +121,11 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
 
     /**
      * An app update HQ fetches by itself. The owner said these may use mobile data or a paid Wi-Fi, so nothing is asked; roaming
-     * still waits, and so does an owner who asks to be asked about every network. One they paused or cancelled stays that way.
+     * still waits, and so does an owner who asks to be asked about every network. One they paused or cancelled stays that way,
+     * and a file that did not match waits for their Try again. One that gave up on a bad connection is tried again.
      */
     @Synchronized fun requestByItself() {
-        if (flow.value is DlState.PausedOwner || flow.value is DlState.Cancelled) return
+        if (flow.value is DlState.PausedOwner || flow.value is DlState.Cancelled || flow.value is DlState.Mismatch) return
         if (!env.askAnyNetwork()) consent = true
         request()
     }
@@ -235,6 +246,8 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
             "running" -> { set(DlState.CutOff(kept())); networkChanged() }
             "waiting" -> { set(DlState.WaitingWifi); networkChanged() }
             "paused" -> set(DlState.PausedOwner(kept()))
+            // Gave up on a bad connection: not the owner's pause, so an update fetched by itself may try again.
+            "failed" -> set(DlState.ServerFailing(kept()))
             else -> if (kept() > 0) set(DlState.PausedOwner(kept()))
         }
     }
@@ -253,32 +266,53 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
         data object Full : Outcome
         data object Stopped : Outcome
         data object Left : Outcome
-        data object Failed : Outcome
+        /** The server answered, but not with the file. */
+        data object Refused : Outcome
+        /** The connection failed or ended early. */
+        data object Dropped : Outcome
         data object Mismatch : Outcome
     }
 
     private fun transfer() {
         try {
             var attempt = 0
+            // The furthest this run has got: tries are counted only since the last time it moved on.
+            var mark = kept()
             while (true) {
                 if (!pathOk()) return
-                when (attemptOnce()) {
+                val outcome = attemptOnce()
+                when (outcome) {
                     Outcome.Full -> { verify(); return }
                     Outcome.Stopped -> { stopped(); return }
                     Outcome.Left -> return
                     Outcome.Mismatch -> { part.delete(); meta.delete(); set(DlState.Mismatch); return }
-                    Outcome.Failed -> {
+                    Outcome.Refused, Outcome.Dropped -> {
                         if (env.net() == NetKind.None) { set(DlState.CutOff(kept())); return }
-                        val wait = DownloadRules.retryAfter(attempt++)
-                        if (wait == null) { save("none"); set(DlState.ServerFailing(kept())); return }
-                        try { env.sleep(wait) } catch (_: InterruptedException) { return }
-                        if (stop != Stop.None) { stopped(); return }
+                        if (kept() >= mark + DownloadRules.PROGRESS_BYTES) { attempt = 0; mark = kept() }
+                        val wait = DownloadRules.retryAfter(attempt++, dropped = outcome == Outcome.Dropped)
+                        if (wait == null) { save("failed"); set(DlState.ServerFailing(kept())); return }
+                        if (!waitToRetry(wait)) return
                     }
                 }
             }
         } finally {
             running = false
         }
+    }
+
+    /**
+     * Waits before the next try, a second at a time so the owner's Pause or Cancel and a lost connection are seen at
+     * once. False when the run ends here.
+     */
+    private fun waitToRetry(ms: Long): Boolean {
+        var left = ms
+        while (left > 0) {
+            try { env.sleep(minOf(left, SLICE_MS)) } catch (_: InterruptedException) { return false }
+            left -= SLICE_MS
+            if (stop != Stop.None) { stopped(); return false }
+            if (env.net() == NetKind.None) { set(DlState.CutOff(kept())); return false }
+        }
+        return true
     }
 
     /** False when the connection is gone or may not be used: the bytes stay and the row says why. */
@@ -299,7 +333,7 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
         var from = kept()
         if (from > item.size) { part.delete(); from = 0 }
         if (from == item.size) return Outcome.Full
-        val opened = try { env.open(item.url, from, if (from > 0) etag else null) } catch (_: IOException) { return Outcome.Failed }
+        val opened = try { env.open(item.url, from, if (from > 0) etag else null) } catch (_: IOException) { return Outcome.Dropped }
         var segment = 0L
         var paidSegment = false
         try {
@@ -317,10 +351,10 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
                     }
                     part.delete(); from = 0; append = false
                 }
-                else -> return Outcome.Failed
+                else -> return Outcome.Refused
             }
             etag = opened.etag ?: etag
-            val body = opened.body ?: return Outcome.Failed
+            val body = opened.body ?: return Outcome.Refused
             var netNow = env.net()
             var checked = env.now()
             java.io.FileOutputStream(part, append).use { out ->
@@ -330,7 +364,7 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
                         Stop.None -> {}
                         else -> return Outcome.Stopped
                     }
-                    val n = try { body.read(buffer) } catch (_: IOException) { return Outcome.Failed }
+                    val n = try { body.read(buffer) } catch (_: IOException) { return Outcome.Dropped }
                     if (n < 0) break
                     if (part.length() + n > item.size) return Outcome.Mismatch
                     out.write(buffer, 0, n)
@@ -350,7 +384,7 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
                     if (t - lastEmit >= EMIT_MS) { lastEmit = t; set(DlState.Downloading(from + segment, DownloadRules.isPaid(netNow))) }
                 }
             }
-            return if (kept() == item.size) Outcome.Full else Outcome.Failed
+            return if (kept() == item.size) Outcome.Full else Outcome.Dropped
         } finally {
             if (segment > 0) env.count(item.purpose, paidSegment, segment)
             opened.close()
@@ -371,8 +405,15 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
             set(DlState.Mismatch)
             return
         }
-        file.delete()
-        if (!part.renameTo(file)) { part.delete(); set(DlState.ServerFailing(0)); return }
+        if (item.makes != null) {
+            // Made from the part, so a process that dies here makes it again without a second download.
+            val made = env.finish(item, part)
+            part.delete()
+            if (!made) { meta.delete(); set(DlState.Mismatch); return }
+        } else {
+            file.delete()
+            if (!part.renameTo(file)) { part.delete(); set(DlState.ServerFailing(0)); return }
+        }
         meta.delete()
         set(DlState.Done(paidBytes))
     }
@@ -385,6 +426,7 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
         val o = JSONObject().put("wanted", wanted).put("consent", consent).put("paid", paidBytes).put("etag", etag ?: JSONObject.NULL)
             .put("id", item.id).put("name", item.name).put("url", item.url).put("size", item.size).put("sha256", item.sha256)
             .put("purpose", item.purpose.name).put("unpacked", item.unpacked).put("dest", item.dest).put("speech", item.speech)
+        item.makes?.let { o.put("makes", JSONObject().put("package", it.packageName).put("dest", it.dest).put("size", it.size).put("sha256", it.sha256)) }
         meta.writeText(o.toString())
     }
 
@@ -403,11 +445,13 @@ class LargeDownload(val item: Item, private val dir: File, private val env: Down
         private const val BUFFER_BYTES = 64 * 1024
         private const val EMIT_MS = 250L
         private const val NET_CHECK_MS = 1000L
+        private const val SLICE_MS = 1000L
 
         /** The item a saved request describes, or null when its file is unreadable. */
         fun readItem(meta: File): Item? = try {
             val o = JSONObject(meta.readText())
-            Item(o.getString("id"), o.getString("name"), o.getString("url"), o.getLong("size"), o.getString("sha256"), DataPurpose.valueOf(o.getString("purpose")), o.getLong("unpacked"), o.getString("dest"), o.optBoolean("speech", false))
+            Item(o.getString("id"), o.getString("name"), o.getString("url"), o.getLong("size"), o.getString("sha256"), DataPurpose.valueOf(o.getString("purpose")), o.getLong("unpacked"), o.getString("dest"), o.optBoolean("speech", false),
+                o.optJSONObject("makes")?.let { Rebuilt(it.getString("package"), it.getString("dest"), it.getLong("size"), it.getString("sha256")) })
         } catch (_: IOException) {
             null
         } catch (_: JSONException) {

@@ -1,15 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { PaneHead, Panes } from '~/components/ui/Panes'
 import { disconnect, fetchActivity, fetchReach, setKeyPaused, type When } from '~/lib/agentActivityApi'
 import { toastNotice } from '~/lib/toast'
+import { allowNewConnection, closeConnectionWindow, fetchConnectorStatus, setGrantScope } from '~/lib/connectorApi'
 import { t } from '~/strings'
 import { DoneView, ReachView } from './ActivityViews'
+import { NEW_CONNECTION } from './Connections'
 import { LoadFailed } from '~/components/ui/LoadFailed'
 import { failWords } from '~/lib/failWords'
 
 const POLL_MS = 30_000
+const ARMED_POLL_MS = 3_000
 
 type Tab = 'done' | 'reach'
 
@@ -41,6 +44,17 @@ export function ActivityPage({ search, onSearch }: { search: ActivitySearch; onS
     refetchInterval: when === 'today' ? POLL_MS : false,
   })
   const reach = useQuery({ queryKey: ['agent-reach'], queryFn: fetchReach, enabled: tab === 'reach' })
+  // Read again while a window is open, so the new connection shows up by itself.
+  const connector = useQuery({
+    queryKey: ['agent-connector'],
+    queryFn: fetchConnectorStatus,
+    enabled: tab === 'reach',
+    refetchInterval: (q) => (q.state.data?.armed_until ? ARMED_POLL_MS : false),
+  })
+  const armed = connector.data?.armed_until ?? null
+  useEffect(() => {
+    void qc.invalidateQueries({ queryKey: ['agent-reach'] })
+  }, [armed, qc])
   const change = useMutation({
     mutationFn: async ({ id, run }: Change) => {
       setBusy(id)
@@ -48,7 +62,7 @@ export function ActivityPage({ search, onSearch }: { search: ActivitySearch; onS
     },
     onError: (e) => toastNotice(t('act_change_failed', { reason: why(e) })),
     onSettled: async () => {
-      await qc.invalidateQueries({ queryKey: ['agent-reach'] })
+      await Promise.all([qc.invalidateQueries({ queryKey: ['agent-reach'] }), qc.invalidateQueries({ queryKey: ['agent-connector'] })])
       setBusy(null)
     },
   })
@@ -93,7 +107,13 @@ export function ActivityPage({ search, onSearch }: { search: ActivitySearch; onS
                     nowMs={nowMs}
                     busy={busy}
                     onPause={(k) => change.mutate({ id: k.id, run: () => setKeyPaused(k.id, !k.paused) })}
-                    onDisconnect={(c) => change.mutate({ id: c.id, run: () => disconnect(c.id) })}
+                    connections={{
+                      connector: connector.data,
+                      onDisconnect: (c) => change.mutate({ id: c.id, run: () => disconnect(c.id) }),
+                      onScope: (c, scope) => change.mutate({ id: c.id, run: () => setGrantScope(c.id, c.can, scope) }),
+                      onAllowNew: () => change.mutate({ id: NEW_CONNECTION, run: allowNewConnection }),
+                      onCloseNew: () => change.mutate({ id: NEW_CONNECTION, run: closeConnectionWindow }),
+                    }}
                   />
                 )
               )}

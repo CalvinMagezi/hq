@@ -13,7 +13,9 @@ use hq_convert::ingest::sniff::{Kind, sniff};
 use serde_json::{Value, json};
 
 pub use hq_tool_api::files::{EXPORTS_DIR, clean_stem, exports_month_dir, file_entry, unique_path};
-use hq_tool_api::files::{FILE_TYPES, FileType, extension_of, file_type};
+use hq_tool_api::files::{
+    FILE_TYPES, FileType, extension_of, file_type, is_sealed_page, sealed_page,
+};
 
 use hq_tool_api::registry::HqTool;
 
@@ -51,9 +53,11 @@ pub const FILE_TOOLS: &[&str] = &[
     "pdf_form",
     "pdf_sign",
     "web_fetch",
+    "e2e",
 ];
 
-/// The one folder a `web_fetch` result may name a file in: where it saves them.
+/// The one folder a `web_fetch` or `e2e` result may name a file in: where they save them, since both
+/// carry what a website sent.
 const DOWNLOADS_PREFIX: &str = "Exports/Downloads/";
 /// Longest fidelity sentence kept on a card.
 const MAX_FIDELITY_CHARS: usize = 300;
@@ -77,11 +81,31 @@ pub fn files_from_tool_result(vault: &Path, tool: &str, result: &str) -> Vec<Val
         .iter()
         .filter_map(|e| {
             let rel = e.get("path").and_then(Value::as_str)?;
-            let within = tool != "web_fetch" || rel.starts_with(DOWNLOADS_PREFIX);
-            (within && vault_file_is_shareable(vault, rel)).then(|| described(vault, rel, e))
+            let within = !matches!(tool, "web_fetch" | "e2e") || rel.starts_with(DOWNLOADS_PREFIX);
+            (within && vault_file_is_shareable(vault, rel)).then(|| {
+                let mut entry = described(vault, rel, e);
+                if tool == "canvas" && e.get("shows") == Some(&Value::Bool(true)) {
+                    entry["shows"] = json!(true);
+                }
+                entry
+            })
         })
         .take(MAX_FILES_PER_REPLY)
         .collect()
+}
+
+/// Whether `newer` takes `earlier`'s place in a reply: `earlier` is the picture a canvas write
+/// showed, and `newer` is a later picture of the same note. A reply that drew a diagram and then
+/// fixed it shows only the fixed one.
+pub fn replaces(newer: &Value, earlier: &Value) -> bool {
+    let pictured = newer
+        .get("path")
+        .and_then(Value::as_str)
+        .is_some_and(|p| p.ends_with(".png") || p.ends_with(".jpg"));
+    pictured
+        && earlier.get("shows") == Some(&Value::Bool(true))
+        && newer.get("note").is_some()
+        && newer.get("note") == earlier.get("note")
 }
 
 /// The entry for a checked file, with the source note and the one-line statement of what the
@@ -119,7 +143,16 @@ pub fn checked_vault_file(vault: &Path, rel: &str) -> Result<String> {
     if std::fs::metadata(&abs).map_or(true, |m| m.len() > MAX_DELIVER_BYTES) {
         bail!("file can't be read or is larger than 50 MB");
     }
+    if is_page(&extension_of(&abs))
+        && !std::fs::read_to_string(&abs).is_ok_and(|html| is_sealed_page(&html))
+    {
+        bail!("run file_deliver on this page first, then hand over the path it returns");
+    }
     Ok(rel.to_string())
+}
+
+fn is_page(ext: &str) -> bool {
+    file_type(ext).is_some_and(|t| t.kind == "page")
 }
 
 /// Whether `rel` is a plain vault-relative file outside HQ's own folders (`_`- and `.`-folders).
@@ -204,7 +237,29 @@ fn check_source(vault: &Path, raw: &Path) -> Result<(PathBuf, &'static FileType)
     Ok((abs, kind))
 }
 
+/// Whether `bytes` are a 3D model of the kind `ext` names: the header of a GLB, or an STL in its
+/// text form or with as many triangles as its count says.
+fn is_model(bytes: &[u8], ext: &str) -> bool {
+    match ext {
+        "glb" => bytes.starts_with(b"glTF"),
+        _ => {
+            let counted = bytes
+                .get(80..84)
+                .and_then(|n| n.try_into().ok())
+                .map(|n| u64::from(u32::from_le_bytes(n)));
+            counted.is_some_and(|n| n * 50 + 84 == bytes.len() as u64)
+                || (bytes.starts_with(b"solid") && std::str::from_utf8(bytes).is_ok())
+        }
+    }
+}
+
 fn check_content(bytes: &[u8], ext: &str) -> Result<()> {
+    if matches!(ext, "stl" | "glb") {
+        if !is_model(bytes, ext) {
+            bail!("the file's content is not a real .{ext} file");
+        }
+        return Ok(());
+    }
     match expected_content(ext) {
         Some(kind) if sniff(bytes, ext).kind != kind => {
             bail!("the file's content is not a real .{ext} file")
@@ -222,8 +277,17 @@ fn deliver(vault: &Path, raw: &Path, name: Option<&str>) -> Result<Value> {
     let (abs, kind) = check_source(&vault, raw)?;
     let bytes = std::fs::read(&abs)?;
     check_content(&bytes, kind.ext)?;
+    // A page is handed over sealed; a vault file that is not sealed yet gets a sealed copy.
+    let (bytes, rewritten) = match std::str::from_utf8(&bytes) {
+        Ok(html) if is_page(kind.ext) && !is_sealed_page(html) => {
+            (sealed_page(html).into_bytes(), true)
+        }
+        _ => (bytes, false),
+    };
 
-    if let Ok(rel) = abs.strip_prefix(&vault) {
+    if let Ok(rel) = abs.strip_prefix(&vault)
+        && !rewritten
+    {
         let rel = rel.to_string_lossy().into_owned();
         return Ok(result(&vault, &rel));
     }
@@ -269,15 +333,16 @@ impl HqTool for FileDeliverTool {
     /// person asks with (send me the file, attach, download), since the description speaks of the vault.
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Hand the owner a file you made with a script. Send me the file, attach, download, email xlsx docx pptx pdf csv image",
+            "Hand the owner a file you made with a script. Send me the file, attach, download, email xlsx docx pptx pdf csv image, web page html dashboard",
         )
     }
 
     fn description(&self) -> &str {
         "Bring a file you made (with a script or a shell) into the vault so the owner can open it: \
          copies it to Exports/<yyyy-mm>/ and returns a `files` entry the chat shows as a card. Only \
-         xlsx, docx, pptx, pdf, csv, tsv and common images, up to 50 MB, from your own working or temp \
-         folder; macro-enabled files are refused and nothing is overwritten. A file left anywhere else \
+         xlsx, docx, pptx, pdf, csv, tsv, html pages and common images, up to 50 MB, from your own \
+         working or temp folder, or the vault. A page is sealed: it loads nothing from the network, so \
+         put its style, script and pictures inside the one file; macro-enabled files are refused and nothing is overwritten. A file left anywhere else \
          is invisible to the owner."
     }
 
@@ -360,6 +425,47 @@ mod tests {
         assert_eq!(file["kind"], "sheet");
         assert!(vault.path().join(rel).exists());
         assert!(src.exists(), "the source is copied, not moved");
+    }
+
+    #[test]
+    fn a_page_is_handed_over_sealed_and_the_original_is_left_alone() {
+        let (vault, _scratch) = setup();
+        let dir = vault.path().join("Exports");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("prices.html"), "<html><body>prices</body></html>").unwrap();
+        let err = checked_vault_file(vault.path(), "Exports/prices.html")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("file_deliver"), "{err}");
+
+        let out = deliver(vault.path(), &dir.join("prices.html"), None).unwrap();
+        let file = &out["files"][0];
+        assert_eq!(file["kind"], "page");
+        assert_eq!(file["mime"], "text/html");
+        let rel = file["path"].as_str().unwrap();
+        assert_ne!(rel, "Exports/prices.html");
+        let sealed = std::fs::read_to_string(vault.path().join(rel)).unwrap();
+        assert!(is_sealed_page(&sealed) && sealed.contains("prices"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("prices.html")).unwrap(),
+            "<html><body>prices</body></html>"
+        );
+        assert_eq!(checked_vault_file(vault.path(), rel).unwrap(), rel);
+        // A sealed page already in the vault is described, not copied again.
+        let again = deliver(vault.path(), &vault.path().join(rel), None).unwrap();
+        assert_eq!(again["web_path"], rel);
+    }
+
+    #[test]
+    fn a_3d_file_is_handed_over_only_when_it_is_one() {
+        let mut stl = vec![0u8; 80];
+        stl.extend_from_slice(&1u32.to_le_bytes());
+        stl.extend_from_slice(&[0; 50]);
+        assert!(check_content(&stl, "stl").is_ok());
+        assert!(check_content(b"solid part\nendsolid part\n", "stl").is_ok());
+        assert!(check_content(b"glTF\x02\x00\x00\x00", "glb").is_ok());
+        assert!(check_content(&stl[..100], "stl").is_err());
+        assert!(check_content(b"<html></html>", "glb").is_err());
     }
 
     #[test]
@@ -468,5 +574,24 @@ mod tests {
         std::fs::write(vault.path().join("Exports/b.zip"), b"x").unwrap();
         let elsewhere = json!({"files": [{"path": "Exports/b.zip"}]}).to_string();
         assert!(files_from_tool_result(vault.path(), "web_fetch", &elsewhere).is_empty());
+    }
+
+    #[test]
+    fn only_a_later_picture_of_the_same_note_takes_a_shown_ones_place() {
+        let shown = json!({"path": "Exports/a.png", "note": "Notebooks/a.md", "shows": true});
+        let later = |path: &str, note: &str| json!({"path": path, "note": note});
+        assert!(replaces(
+            &later("Exports/a-2.png", "Notebooks/a.md"),
+            &shown
+        ));
+        assert!(!replaces(&later("Exports/b.png", "Notebooks/b.md"), &shown));
+        // A file that is not a picture to look at leaves the drawing where it is.
+        assert!(!replaces(&later("Exports/a.svg", "Notebooks/a.md"), &shown));
+        // A file the owner asked for is never dropped.
+        let exported = later("Exports/a.png", "Notebooks/a.md");
+        assert!(!replaces(
+            &later("Exports/a-2.png", "Notebooks/a.md"),
+            &exported
+        ));
     }
 }

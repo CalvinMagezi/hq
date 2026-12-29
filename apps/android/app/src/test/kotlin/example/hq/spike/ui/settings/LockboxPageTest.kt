@@ -75,7 +75,7 @@ class LockboxPageTest {
         val actions = LockboxActions(
             onAdd = { added = it; true }, onRemove = { done += "remove $it" }, onSwitch = { n, on -> done += "$n $on" },
             onShut = { done += "shut $it" }, onTakeBack = { done += "back ${it.who.name}" }, onRetry = { done += "retry" },
-            onLevel = { c, access, item, back -> done += "${c.name} ${access.wire} $item"; sheet = back },
+            onLevel = { c, access, item, back, forSecs -> done += "${c.name} ${access.wire} $item" + (forSecs?.let { " for $it" } ?: ""); sheet = back },
             onGoogle = { signIn = it; true }, onFinishGoogle = { done += it; true }, googleFound = { places }, onImport = { done += "import" },
             onTool = { tool = it; toolStep }, onFinishTool = { done += it; true }, onOpenAgain = { done += "again" },
             onSignIn = { name, _ -> done += "sign in $name" }, onAnswerSignIn = { card, yes -> done += "$card $yes" },
@@ -196,6 +196,12 @@ class LockboxPageTest {
         assertFalse(SecretEntryWindow.held(rule.activity.window))
     }
 
+    @Test fun gitHubIsOnePressWithNothingToType() {
+        show(box)
+        press("pick-github")
+        rule.onNodeWithTag("github-go").assertIsEnabled()
+    }
+
     @Test fun googleOpensInTheBrowserAndIsFinishedByItsAddress() {
         show(box.copy(items = emptyList(), permissions = emptyList(), uses = emptyList()))
         press("pick-google")
@@ -291,6 +297,6 @@ class LockboxPageTest {
     }
 
     @Test fun theLockboxIsUnderWhatHqMayDo() {
-        assertEquals(listOf(SettingsPage.Safety, SettingsPage.Lockbox), SettingsRoutes.stack("lockbox"))
+        assertEquals(listOf(SettingsPage.Lockbox), SettingsRoutes.stack("lockbox"))
     }
 }

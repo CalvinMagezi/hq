@@ -1,6 +1,7 @@
 package example.hq.spike.update
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -143,5 +144,31 @@ class UpdateLogicTest {
         assertTrue(UpdateLogic.sessionStale(t, t + UpdateLogic.SESSION_FRESH_MS))
         assertTrue(UpdateLogic.sessionStale(0, t))
         assertTrue(UpdateLogic.sessionStale(t, t - 1))
+    }
+
+    @Test fun aDroppedManifestFetchIsAskedAgain() {
+        val waits = ArrayList<Long>()
+        var left = 2
+        assertEquals("ok", UpdateLogic.retrying({ waits.add(it) }) { if (left-- > 0) throw java.io.IOException("drop") else "ok" })
+        assertEquals(listOf(1_500L, 4_000L), waits)
+        var asked = 0
+        assertThrows(java.io.IOException::class.java) { UpdateLogic.retrying<String>({}) { asked++; throw java.io.IOException("down") } }
+        assertEquals(3, asked)
+    }
+
+    @Test fun patchesAreReadAndOnlyTheOneForThisBuildIsUsed() {
+        UpdateLogic.repo = "example/hq"
+        val sha = "a".repeat(64)
+        val base = "https://github.com/example/hq/releases/download/v1"
+        val good = """{"from":10,"url":"$base/a.from-10.patch","size":100,"sha256":"$sha"}"""
+        val elsewhere = """{"from":11,"url":"https://example.com/a.patch","size":100,"sha256":"$sha"}"""
+        val m = UpdateLogic.parse(
+            """{"version":"1","versionCode":12,"url":"$base/a.apk","sha256":"$sha","minSdk":26,"size":5000,"patches":[$good,$elsewhere,7]}""",
+        )!!
+        assertEquals(listOf(10L), m.patches.map { it.from })
+        assertEquals(10L, UpdateLogic.patchFor(m.patches, 10, m.size)?.from)
+        assertEquals(null, UpdateLogic.patchFor(m.patches, 9, m.size))
+        assertEquals(null, UpdateLogic.patchFor(m.patches, null, m.size))
+        assertEquals(null, UpdateLogic.patchFor(m.patches, 10, 100))
     }
 }

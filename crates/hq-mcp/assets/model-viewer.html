@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HQ 3D model</title>
+<style>
+  :root { --ink: #1f2937; --soft: #6b7280; --ground: #f3f4f6; --line: #d1d5db; }
+  :root.dark { --ink: #e5e7eb; --soft: #9ca3af; --ground: #232833; --line: #3f4654; }
+  body { margin: 0; padding: 8px; font: 14px/1.4 system-ui, sans-serif; color: var(--ink); background: transparent; }
+  canvas { display: block; width: 100%; height: 340px; background: var(--ground); border-radius: 10px; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+  p { margin: 8px 2px 0; }
+  .soft { color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="3D model. Drag to turn it, scroll or pinch to zoom."></canvas>
+<div class="bar">
+  <button type="button" data-view="-35 25">Angled</button>
+  <button type="button" data-view="0 0">Front</button>
+  <button type="button" data-view="-90 0">Side</button>
+  <button type="button" data-view="0 90">Top</button>
+</div>
+<p id="about">Waiting for the model…</p>
+<p id="where" class="soft"></p>
+<script>
+(function () {
+  'use strict'
+  // One corner of the mesh: position (3 x int16), normal (3 x int8), a pad byte, then RGB and finish.
+  var STRIDE = 14
+  var canvas = document.getElementById('view')
+  var about = document.getElementById('about')
+  var where = document.getElementById('where')
+  var gl = canvas.getContext('webgl', { antialias: true, preserveDrawingBuffer: false })
+  var corners = 0, yaw = -35, pitch = 25, zoom = 1, turnAt, scaleAt
+
+  var VERTEX = [
+    'attribute vec3 position; attribute vec3 normal; attribute vec4 color;',
+    'uniform mat3 turn; uniform vec2 scale; varying vec3 front; varying vec3 back;',
+    // The same light as the drawn pictures (hq-canvas solid/raster.rs).
+    'vec3 lit(vec3 n) {',
+    '  float key = max(dot(n, vec3(-0.37, 0.56, 0.74)), 0.0);',
+    '  vec3 base = color.rgb * (0.45 + 0.48 * key + 0.15 * (0.5 + 0.5 * n.y));',
+    '  float shine = max(dot(n, vec3(-0.198, 0.299, 0.933)), 0.0);',
+    '  if (color.a > 0.9) return base + 0.10 * key * key;',
+    '  if (color.a > 0.5) return base + 0.5 * pow(shine, 30.0);',
+    '  float mirrored = 0.2 * max(n.y, 0.0) + 0.6 * pow(shine, 6.0);',
+    '  return color.rgb * (0.7 * (0.45 + 0.48 * key + 0.15 * (0.5 + 0.5 * n.y)) + mirrored) + 0.35 * pow(shine, 30.0);',
+    '}',
+    'void main() {',
+    '  vec3 at = turn * position; vec3 facing = turn * normalize(normal);',
+    '  front = lit(facing); back = lit(-facing);',
+    '  gl_Position = vec4(at.xy * scale, -at.z * 0.5, 1.0);',
+    '}'
+  ].join('\n')
+  var FRAGMENT = 'precision mediump float; varying vec3 front; varying vec3 back;' +
+    'void main() { gl_FragColor = vec4(gl_FrontFacing ? front : back, 1.0); }'
+
+  function turnMatrix() {
+    var d = Math.PI / 180
+    var sy = Math.sin(yaw * d), cy = Math.cos(yaw * d), sp = Math.sin(pitch * d), cp = Math.cos(pitch * d)
+    return new Float32Array([cy, sy * sp, -sy * cp, 0, cp, sp, sy, -cy * sp, cy * cp])
+  }
+
+  function draw() {
+    if (!gl || !corners) return
+    var ratio = Math.min(window.devicePixelRatio || 1, 2)
+    var w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio)
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+    var fit = 0.92 * zoom * Math.min(w, h)
+    gl.viewport(0, 0, w, h)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    gl.uniformMatrix3fv(turnAt, false, turnMatrix())
+    gl.uniform2f(scaleAt, fit / w, fit / h)
+    gl.drawArrays(gl.TRIANGLES, 0, corners)
+  }
+
+  function load(bytes) {
+    if (!gl) return false
+    var program = gl.createProgram()
+    ;[[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]].forEach(function (s) {
+      var shader = gl.createShader(s[0])
+      gl.shaderSource(shader, s[1])
+      gl.compileShader(shader)
+      gl.attachShader(program, shader)
+    })
+    gl.linkProgram(program)
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false
+    gl.useProgram(program)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW)
+    ;[['position', 3, gl.SHORT, 0], ['normal', 3, gl.BYTE, 6], ['color', 4, gl.UNSIGNED_BYTE, 10]].forEach(function (a) {
+      var at = gl.getAttribLocation(program, a[0])
+      gl.enableVertexAttribArray(at)
+      gl.vertexAttribPointer(at, a[1], a[2], true, STRIDE, a[3])
+    })
+    gl.enable(gl.DEPTH_TEST)
+    turnAt = gl.getUniformLocation(program, 'turn')
+    scaleAt = gl.getUniformLocation(program, 'scale')
+    corners = bytes.length / STRIDE
+    return true
+  }
+
+  function show(model) {
+    var text = atob(model.mesh), bytes = new Uint8Array(text.length)
+    for (var i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i)
+    about.textContent = model.name + ': ' + model.size
+    where.textContent = 'In HQ: ' + model.path
+    if (load(bytes)) draw()
+    else about.textContent += '. This screen cannot draw 3D; open the note in HQ.'
+    resized()
+  }
+
+  var drags = new Map(), pinch = 0
+  function spread() {
+    var p = Array.from(drags.values())
+    return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y)
+  }
+  function scaleBy(k) { zoom = Math.max(0.4, Math.min(6, zoom * k)); draw() }
+  canvas.addEventListener('pointerdown', function (e) {
+    canvas.setPointerCapture(e.pointerId)
+    drags.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (drags.size === 2) pinch = spread()
+  })
+  canvas.addEventListener('pointermove', function (e) {
+    var from = drags.get(e.pointerId)
+    if (!from) return
+    drags.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (drags.size === 2) {
+      var now = spread()
+      if (pinch) scaleBy(now / pinch)
+      pinch = now
+      return
+    }
+    yaw += (e.clientX - from.x) * 0.5
+    pitch = Math.max(-90, Math.min(90, pitch + (e.clientY - from.y) * 0.5))
+    draw()
+  })
+  ;['pointerup', 'pointercancel'].forEach(function (name) {
+    canvas.addEventListener(name, function (e) { drags.delete(e.pointerId); pinch = 0 })
+  })
+  canvas.addEventListener('wheel', function (e) { e.preventDefault(); scaleBy(Math.exp(-e.deltaY * 0.001)) }, { passive: false })
+  Array.from(document.querySelectorAll('button[data-view]')).forEach(function (b) {
+    b.addEventListener('click', function () {
+      var v = b.getAttribute('data-view').split(' ')
+      yaw = Number(v[0]); pitch = Number(v[1]); zoom = 1; draw()
+    })
+  })
+  window.addEventListener('resize', draw)
+
+  // The MCP Apps bridge: JSON-RPC with the chat that holds this frame.
+  function send(message) {
+    message.jsonrpc = '2.0'
+    window.parent.postMessage(message, '*')
+  }
+  var ready = false
+  function resized() {
+    if (ready) send({ method: 'ui/notifications/size-changed', params: { width: document.documentElement.scrollWidth, height: document.body.scrollHeight } })
+  }
+  function themed(context) {
+    if (context && context.theme) document.documentElement.classList.toggle('dark', context.theme === 'dark')
+  }
+  window.addEventListener('message', function (event) {
+    var m = event.data
+    if (event.source !== window.parent || !m || m.jsonrpc !== '2.0') return
+    if (m.id === 1 && !m.method) {
+      themed(m.result && m.result.hostContext)
+      ready = true
+      send({ method: 'ui/notifications/initialized', params: {} })
+      resized()
+    } else if (m.method === 'ui/notifications/tool-result') {
+      var result = m.params || {}
+      var model = result._meta && result._meta['hq/view']
+      if (model) show(model)
+      else {
+        var said = (result.content || []).filter(function (c) { return c.type === 'text' })[0]
+        about.textContent = said ? said.text : 'There is no model to show.'
+        resized()
+      }
+    } else if (m.method === 'ui/notifications/host-context-changed') {
+      themed(m.params)
+    } else if (m.method && m.id !== undefined) {
+      // Teardown and ping: nothing to save, so say yes.
+      send({ id: m.id, result: {} })
+    }
+  })
+  send({ id: 1, method: 'ui/initialize', params: { protocolVersion: '2026-01-26', appInfo: { name: 'hq-model-viewer', version: '1' }, appCapabilities: {} } })
+})()
+</script>
+</body>
+</html>

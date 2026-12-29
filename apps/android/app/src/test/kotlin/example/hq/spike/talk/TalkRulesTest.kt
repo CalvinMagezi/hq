@@ -53,6 +53,7 @@ class TalkRulesTest {
         assertNull(TalkWire.read("""{"do":"dance"}"""))
         assertTrue(TalkWire.read("""{"show":"muted","on":true}""") is TalkLine.Show)
         assertEquals(TalkLine.On("t"), TalkWire.read("""{"on":"t"}"""))
+        assertEquals(TalkLine.On("t", "vendor"), TalkWire.read("""{"on":"t","cloud":"vendor"}"""))
     }
 
     /** The names `crates/hq-talk/src/wire.rs` reads. `live_tests.rs` in hq-web sends the same lines to the real thing. */

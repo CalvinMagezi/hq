@@ -10,6 +10,10 @@ provenance:
 
 You read the owner's phone calendar with `calendar_list_events`. The phone answers with the events in the window you ask for; you report them. Reading changes nothing. The tool shows only title, time and calendar name, never places, notes, guests or links.
 
+These tools load on demand. If it is not in your tool list, call `tool_search` with `calendar` first. Do not say it is unavailable until a search and a real call have both failed, and then quote the error.
+
+Only a result from this tool is the calendar. Never answer from notes, memory or an earlier message, and never say you checked unless the call returned. To confirm that an event was saved, list its day and match the title and time.
+
 ## Before you call the tool
 
 1. **Window.** Take today's date and the phone's time zone from the tool context. If the context has none, ask; never guess "today" from memory. Pass `start_local` and `end_local` as `YYYY-MM-DDTHH:MM` or `YYYY-MM-DD`, with no offset. The end is exclusive: for "Tuesday" send start Tuesday and end Wednesday. With no arguments the tool reads today.

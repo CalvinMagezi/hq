@@ -30,6 +30,7 @@ import {
   folderLabel,
   folderTrail,
   matchChats,
+  messageRow,
   matchHelpers,
   matchTasks,
   readRecent,
@@ -48,6 +49,9 @@ import { rememberSearch } from '~/lib/searchBack'
 import { parseTagQuery, searchByTag } from '~/lib/tagSearch'
 import { useVaultTopicsOn } from '~/lib/vaultTopics'
 import { useKeyWords } from '~/lib/keyWords'
+import { MIN_SEARCH_CHARS, searchThreads, type MessageHit } from '~/lib/threadSearchApi'
+import { useTopicsConfig } from '~/components/chat/useTopicsFeed'
+import { lockNow, unlockToken } from '~/lib/appLock'
 import { snippetWords } from '~/lib/snippetWords'
 
 type Kind = Exclude<SearchScope, 'all'> | 'do'
@@ -71,6 +75,8 @@ interface Row {
   preview?: { kind: string; note?: string; text?: string }
   /** The action's chord, drawn on its row. */
   keys?: string
+  /** Opens over the page without leaving it, so there is no Back to mark. */
+  stays?: boolean
 }
 
 export interface OpenDetail {
@@ -112,7 +118,15 @@ function Found({ text, query }: { text: string; query: string }) {
 }
 
 
-export function SearchPanel({ start, close }: { start: OpenDetail; close: () => void }) {
+/** What `SearchPanel` needs from its host: a found message is shown over the page after the panel closes. */
+interface Props {
+  start: OpenDetail
+  close: () => void
+  /** `back` is the search as it was left, so closing the message returns to the list. */
+  showMessage: (hit: MessageHit, back: OpenDetail) => void
+}
+
+export function SearchPanel({ start, close, showMessage }: Props) {
   const keys = useKeyWords()
   const lite = useEdition() === 'lite'
   const scopes = lite ? LITE_SCOPES : SCOPES
@@ -183,6 +197,23 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
     staleTime: 10_000,
   })
 
+  // What was said, found by its words: a chat's title alone says nothing about one long chat.
+  const said = debouncedQuery.trim()
+  const chatQuery = useQuery({
+    queryKey: ['search', 'messages', said],
+    queryFn: async () => {
+      const result = await searchThreads(said)
+      // Private chats were left out though this app holds an unlock: the server ended it, so lock.
+      if (result.privateHidden && unlockToken()) lockNow()
+      return result
+    },
+    enabled: wantsChats && said.length >= MIN_SEARCH_CHARS && !said.startsWith('#'),
+    staleTime: 10_000,
+    retry: false,
+  })
+  const chatsWaiting = wantsChats && typed && query.trim().length >= MIN_SEARCH_CHARS && (said !== query.trim() || chatQuery.isFetching)
+  const topicsShown = useTopicsConfig(wantsChats).on
+
   // `#tag` makes the field a topic search: the topic, its notes and its messages, grouped.
   const topicsOn = useVaultTopicsOn()
   const tagQuery = topicsOn && !lite ? parseTagQuery(query) : null
@@ -204,7 +235,9 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
     () => (typed && wantsHelpers ? matchHelpers(helpersQuery.data ?? [], query) : []),
     [typed, wantsHelpers, helpersQuery.data, query],
   )
-  const chatHits = useMemo(() => (typed && wantsChats ? matchChats(threads, query) : []), [typed, wantsChats, threads, query])
+  // The one main chat is left out by title: its messages are what is searched.
+  const chatHits = useMemo(() => (typed && wantsChats ? matchChats(threads, query).filter((x) => !x.main) : []), [typed, wantsChats, threads, query])
+  const messageHits = typed && wantsChats && said === query.trim() ? (chatQuery.data?.messages ?? []) : []
   const noteHits: SearchHit[] = typed && wantsNotes && !notes.failed ? notes.results : []
   const folderHits = useMemo(() => (typed && wantsNotes ? matchFolders(treeQuery.data?.tree, query) : []), [typed, wantsNotes, treeQuery.data, query])
 
@@ -216,7 +249,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
   const go = useCallback(
     (row: Row) => {
       setRecent((r) => writeRecent(hqId, withRecent(r, query)))
-      if (query.trim()) rememberSearch({ q: query, scope, folder, scroll: listRef.current?.scrollTop ?? 0 })
+      if (query.trim() && !row.stays) rememberSearch({ q: query, scope, folder, scroll: listRef.current?.scrollTop ?? 0 })
       close()
       row.open()
     },
@@ -247,6 +280,9 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
           break
         case 'go-inbox':
           void navigate({ to: '/inbox' })
+          break
+        case 'go-screens':
+          void navigate({ to: '/screen' })
           break
         case 'go-settings':
           void navigate({ to: '/settings' })
@@ -306,12 +342,28 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
         sub: t('search_task_line', { id: x.display_id, status: STATUS_LABELS[x.status] }),
         open: () => void navigate({ to: '/tasks/$id', params: { id: x.id } }),
       })),
-      chats: chatHits.map((x) => ({
-        id: `chat:${x.threadId}`,
-        title: x.title,
-        sub: [relTime(x.updatedAt), x.lastMessagePreview].filter(Boolean).join(' · '),
-        open: () => void navigate({ to: '/chat/$id', params: { id: x.threadId } }),
-      })),
+      chats: [
+        ...chatHits.map((x) => ({
+          id: `chat:${x.threadId}`,
+          title: x.title,
+          sub: [relTime(x.updatedAt), x.lastMessagePreview].filter(Boolean).join(' · '),
+          open: () => void navigate({ to: '/chat/$id', params: { id: x.threadId } }),
+        })),
+        ...messageHits.map((m) => {
+          const words = messageRow(m)
+          const topic = topicsShown ? m.topic : undefined
+          return {
+            id: `message:${m.messageId}`,
+            ...words,
+            stays: !topic,
+            open: () =>
+              topic
+                ? void navigate({ to: '/topics/$id', params: { id: topic.id }, search: { at: m.messageId } })
+                : showMessage(m, { q: query, scope, scroll: listRef.current?.scrollTop ?? 0 }),
+            preview: { kind: t('search_chip_messages'), text: words.sub },
+          }
+        }),
+      ],
       do: doRows,
       helpers: [
         ...(typed && wantsHelpers ? (helperRunsQuery.data?.runs ?? []) : []).map((run) => {
@@ -344,7 +396,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
         }),
       ],
     }),
-    [noteHits, folderHits, taskHits, chatHits, helperHits, helperRunsQuery.data, typed, wantsHelpers, doRows, navigate, inChat, activeThreadId],
+    [noteHits, folderHits, taskHits, chatHits, messageHits, helperHits, helperRunsQuery.data, typed, wantsHelpers, doRows, navigate, inChat, activeThreadId, topicsShown, showMessage, query, scope],
   )
 
   const tagData = tagQuery ? tagFound.data : undefined
@@ -449,7 +501,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
         : t(FIELD_KEYS[scope])
   const savedAt = helpersQuery.dataUpdatedAt ? clockTime(helpersQuery.dataUpdatedAt) : null
   const countOf = (s: SearchScope) => (s === 'all' ? total : rows[s].length)
-  const countKnown = (s: SearchScope) => typed && !(notesFailed && (s === 'notes' || s === 'chats'))
+  const countKnown = (s: SearchScope) => typed && !(notesFailed && (s === 'notes' || s === 'chats')) && !(chatsWaiting && (s === 'chats' || s === 'all'))
   const listId = 'hq-search-list'
 
   return (
@@ -592,7 +644,13 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
           {tagQuery && !tagWorking && tagData?.topic && total === 1 && tagRows.notes.length === 0 && tagRows.messages.length === 0 && (
             <p className="a-body-sm a-muted sr-pad">{t('search_tag_nothing', { tag: tagQuery.tag })}</p>
           )}
-          {typed && !tagQuery && !notes.isLoading && total === 0 && !notesFailed && (
+          {!tagQuery && chatQuery.data?.partial && messageHits.length > 0 && <p className="a-cap a-muted sr-pad">{t('search_messages_partial')}</p>}
+          {!tagQuery && chatQuery.isError && wantsChats && !notesFailed && (
+            <p className="a-warn-t sr-pad" role="alert">
+              {t('chat_search_failed')}
+            </p>
+          )}
+          {typed && !tagQuery && !notes.isLoading && !chatsWaiting && total === 0 && !notesFailed && (
             <div className="a-empty">
               {scope === 'all' ? (
                 <>

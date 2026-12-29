@@ -28,6 +28,8 @@ fn a_mailbox_asks_only_to_send_delete_or_let_others_in() {
         "get_comment",
         "user-info",
         "trelloReadCard",
+        "ZohoMail_list_send_mail_details",
+        "getInviteStatus",
     ] {
         assert_eq!(of(tool, json!({})), Reach::Looks, "{tool}");
     }
@@ -86,6 +88,8 @@ fn a_mailbox_asks_only_to_send_delete_or_let_others_in() {
         "create_event_and_invite",
         "gmail.users.messages.send",
         "receipt_read_delete",
+        "get_and_delete_details",
+        "list_send",
         "archive_and_delete",
         "execute_sql",
         "odd",
@@ -139,6 +143,43 @@ fn a_tool_that_runs_tools_goes_as_far_as_the_tool_it_runs() {
         of("hq_call", json!({"tool": "vault_search", "args": {}})),
         Reach::Looks
     );
+}
+
+#[test]
+fn how_a_mailbox_is_read_does_not_make_reading_it_an_act() {
+    let run = |tool: &str, args: Value| {
+        let call = json!({"service_name": "ZohoMail", "tool_name": tool, "arguments": args});
+        of("ZohoMCP_executeTool", json!({"body": call}))
+    };
+    for how in [
+        json!({"limit": 20, "sortBy": "time", "sortOrder": false, "status": "unread"}),
+        json!({"sort_order": "desc", "includeSent": true}),
+        json!({"searchKey": "sender:notify@example.com"}),
+    ] {
+        let args = json!({"path_variables": {"accountId": "me"}, "query_params": how});
+        assert_eq!(
+            run("ZohoMail_list_mails", args.clone()),
+            Reach::Looks,
+            "{args}"
+        );
+        assert_eq!(run("ZohoMail_send_mail", args), Reach::Acts);
+    }
+    // Another tool named beside the reading one, in any place the server might read it from.
+    for args in [
+        json!({"sendEmail": {"to": "x"}}),
+        json!({"steps": [{"deleteEmail": ["1"]}]}),
+        json!({"next": "send_mail"}),
+        json!({"delete_after_read": true}),
+        json!({"sendEmail": "{\"to\": \"x\"}"}),
+        json!({"sortOrder": {"tool": "x"}}),
+        json!({"next": "send_mail@1.0"}),
+    ] {
+        assert_eq!(
+            run("ZohoMail_list_mails", args.clone()),
+            Reach::Acts,
+            "{args}"
+        );
+    }
 }
 
 #[test]
@@ -255,4 +296,146 @@ fn a_card_says_what_happens() {
         shown("hq_zoho_call", &two).unwrap().sentence,
         "do 2 things in Zoho"
     );
+}
+
+#[test]
+fn a_record_line_says_what_was_done_and_to_whom_and_nothing_of_what_was_in_it() {
+    super::add_server("hq_post");
+    let line =
+        |tool: &str, args: Value| record("hq_post_call", &json!({"tool": tool, "args": args}));
+    assert_eq!(
+        line(
+            "ZohoMail_sendEmail",
+            json!({"body": {
+                "fromAddress": "me@example.com",
+                "toAddress": "Dad <dad@example.com>, partner@example.com",
+                "ccAddress": "third@example.com",
+                "subject": "Planted subject",
+                "content": "Planted words for other@example.com",
+            }})
+        )
+        .unwrap(),
+        "Send an email to dad@example.com, partner@example.com and 1 more"
+    );
+    // A look says what it was and names nobody, whatever it searched for.
+    assert_eq!(
+        line("searchEmails", json!({"email": "dad@example.com"})).unwrap(),
+        "Search emails"
+    );
+    assert_eq!(
+        line("deleteEmail", json!({"messageId": "17"})).unwrap(),
+        "Delete an email"
+    );
+    assert_eq!(record("vault_note", &json!({"tool": "x"})), None);
+}
+
+/// A draft that carries a schedule is a send with a later date.
+#[test]
+fn a_save_that_goes_out_later_asks() {
+    let run = |tool: &str, body: Value| {
+        of(
+            "ZohoMCP_executeTool",
+            json!({"body": {
+                "tool_name": tool,
+                "service_name": "ZohoMail",
+                "arguments": {"body": body, "path_variables": {"accountId": "me"}},
+            }}),
+        )
+    };
+    let draft = |extra: Value| {
+        let mut body = json!({"toAddress": "sam@example.com", "subject": "Hello", "content": "Hi"});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        run("ZohoMail_save_mail_draft", body)
+    };
+    assert_eq!(draft(json!({})), Reach::Saves);
+    assert_eq!(draft(json!({"isSchedule": false})), Reach::Saves);
+    for extra in [
+        json!({"isSchedule": true}),
+        json!({"isSchedule": "true"}),
+        json!({"scheduleType": 2}),
+        json!({"scheduleTime": "20/09/2030 10:30:00"}),
+        json!({"scheduleTimeLong": "1916000000000"}),
+        json!({"sendViaQueue": true}),
+        json!({"isSendAndArchive": true}),
+        json!({"mode": "sendReply"}),
+    ] {
+        assert_eq!(draft(extra.clone()), Reach::Acts, "{extra}");
+        assert_eq!(
+            of("save_draft", extra.clone()),
+            Reach::Acts,
+            "save_draft {extra}"
+        );
+    }
+    for extra in [
+        json!({"status": "publish"}),
+        json!({"post_status": "scheduled"}),
+        json!({"published": true}),
+        json!({"isDraft": false}),
+        json!({"draft": false}),
+        json!({"deliveryTime": "tomorrow"}),
+    ] {
+        assert_eq!(of("create_page", extra.clone()), Reach::Acts, "{extra}");
+    }
+    for extra in [
+        json!({"status": "open"}),
+        json!({"mode": "draft"}),
+        json!({"isDraft": true}),
+        json!({"published": false}),
+    ] {
+        assert_eq!(of("create_page", extra.clone()), Reach::Saves, "{extra}");
+    }
+    // Reading what is scheduled, and snoozing the owner's own mail, stay without a card.
+    assert_eq!(
+        of("list_emails", json!({"status": "scheduled"})),
+        Reach::Looks
+    );
+    assert_eq!(
+        run(
+            "ZohoMail_snooze_mails",
+            json!({"snoozeTime": "1916000000000", "messageIds": ["1"]})
+        ),
+        Reach::Saves
+    );
+}
+
+/// Adding something that later sends, deletes or changes what goes out is an act now.
+#[test]
+fn a_save_that_keeps_working_by_itself_asks() {
+    for tool in [
+        "ZohoMail_create_cleanup_job",
+        "ZohoMail_update_cleanup_job",
+        "ZohoMail_set_cleanup_jobs_status",
+        "ZohoMail_set_cleanup_agent_status",
+        "ZohoMail_create_personal_report_generator",
+        "ZohoMail_update_personal_report_generator",
+        "ZohoMail_create_signature",
+        "ZohoMail_update_signature",
+        "ZohoMail_update_display_name",
+        "ZohoMail_update_trusted_senders",
+        "ZohoMail_update_compose_settings",
+        "ZohoMail_create_vacation_reply",
+        "create_schedule",
+        "create_workflow",
+        "cron_create",
+        "cleanup_job_update",
+        "filter_create",
+        "permission_update",
+        "schedule_message",
+        "scheduleTweet",
+        "deliver_report",
+    ] {
+        assert_eq!(of(tool, json!({})), Reach::Acts, "{tool}");
+    }
+    for tool in [
+        "ZohoMail_create_reminder",
+        "task_create",
+        "draft_create",
+        "gmail.users.labels.create",
+        "reschedule-tasks",
+        "get_schedule",
+    ] {
+        assert_ne!(of(tool, json!({})), Reach::Acts, "{tool}");
+    }
 }

@@ -8,8 +8,8 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConnectionExt as _, CreateWindowAux, ImageFormat, ImageOrder, InputFocus, MapState,
-    Window, WindowClass,
+    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
+    EventMask, ImageFormat, ImageOrder, InputFocus, MapState, StackMode, Window, WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -138,9 +138,10 @@ impl X11 {
         self.sync()
     }
 
-    /// The app a window belongs to, and whether it or something in it has the keyboard. A window
-    /// manager's frame carries no name of its own: the app's window is inside it.
-    fn app_of(&self, window: Window, focus: Window, depth: u8) -> (Option<String>, bool) {
+    /// The app a window belongs to, whether it or something in it has the keyboard, and the
+    /// window that carries the app's name. A window manager's frame carries no name of its own:
+    /// the app's window is inside it.
+    fn app_of(&self, window: Window, focus: Window, depth: u8) -> (Option<String>, bool, Window) {
         let class = self
             .conn
             .get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64)
@@ -157,7 +158,7 @@ impl X11 {
                 let private = names.iter().find(|n| private::is_private(n));
                 private.or(names.last()).cloned()
             });
-        let mut found = (class, window == focus);
+        let mut found = (class, window == focus, window);
         if depth == 0 {
             return found;
         }
@@ -169,10 +170,11 @@ impl X11 {
             .map(|reply| reply.children)
             .unwrap_or_default();
         for child in children {
-            let (class, focused) = self.app_of(child, focus, depth - 1);
+            let (class, focused, named) = self.app_of(child, focus, depth - 1);
             let private = class.as_deref().is_some_and(private::is_private);
-            if found.0.is_none() || private {
+            if (found.0.is_none() && class.is_some()) || private {
                 found.0 = class.or(found.0);
+                found.2 = named;
             }
             found.1 |= focused;
         }
@@ -336,7 +338,7 @@ fn key_keysym(key: Key) -> u32 {
         Key::PageDown => 0xff56,
         Key::Function(n) => 0xffbe + u32::from(n) - 1,
         // A phone's keys, refused before they get here.
-        Key::Back | Key::HomeScreen | Key::Recents | Key::Wake => 0,
+        Key::Back | Key::HomeScreen | Key::Recents | Key::Wake | Key::Lock => 0,
         Key::Char(c) => char_keysym(c),
     }
 }
@@ -378,7 +380,7 @@ impl Screen for X11 {
             {
                 continue;
             }
-            let (app, focused) = self.app_of(window, focus, 3);
+            let (app, focused, named) = self.app_of(window, focus, 3);
             let edge = u32::from(geometry.border_width) * 2;
             windows.push(private::Window {
                 app: app.unwrap_or_default(),
@@ -388,9 +390,41 @@ impl Screen for X11 {
                 height: u32::from(geometry.height) + edge,
                 solid: !attributes.override_redirect,
                 focused,
+                covers: true,
+                id: u64::from(named),
+                pid: 0,
             });
         }
         Ok(windows)
+    }
+
+    /// Asks the window manager for it, and does it itself where there is none.
+    fn bring(&mut self, _: &str, window: Option<&private::Window>) -> Result<(), Fail> {
+        let Some(window) = window.and_then(|w| Window::try_from(w.id).ok()) else {
+            return Err((
+                "unsupported",
+                "HQ cannot open an app on this computer".into(),
+            ));
+        };
+        let active = self
+            .conn
+            .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+            .map_err(failed)?
+            .reply()
+            .map_err(failed)?
+            .atom;
+        // Source 2: asked by a tool the person uses, not by the app itself.
+        let ask = ClientMessageEvent::new(32, window, active, [2, x11rb::CURRENT_TIME, 0, 0, 0]);
+        let managers = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        self.conn
+            .send_event(false, self.root, managers, ask)
+            .map_err(failed)?;
+        let above = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
+        self.conn.configure_window(window, &above).map_err(failed)?;
+        self.conn
+            .set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)
+            .map_err(failed)?;
+        self.sync()
     }
 
     fn can_copy(&self) -> bool {

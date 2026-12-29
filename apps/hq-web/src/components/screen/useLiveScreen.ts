@@ -21,6 +21,8 @@ export function useLiveScreen(
   { host, phone, display, zoomed, saver }: LiveScreenAsk,
   stage: RefObject<HTMLElement | null>,
   image: RefObject<HTMLCanvasElement | null>,
+  /** Ask for nothing: every look wakes a phone, which would light one that was just locked. */
+  paused = false,
 ) {
   const [seen, setSeen] = useState(false)
   /** Bytes of picture received since this screen was opened. */
@@ -32,6 +34,7 @@ export function useLiveScreen(
   const poke = useRef<() => void>(() => {})
 
   useEffect(() => {
+    if (paused) return
     let alive = true
     let since: string | undefined
     let timer: number | undefined
@@ -87,7 +90,7 @@ export function useLiveScreen(
       alive = false
       wake?.()
     }
-  }, [host, phone, display, zoomed, saver, stage, image])
+  }, [host, phone, display, zoomed, saver, stage, image, paused])
 
   return { seen, received, shape, failure, setFailure, poke }
 }

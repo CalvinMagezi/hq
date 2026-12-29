@@ -14,7 +14,8 @@
 #
 # Read the result in <folder>/latest.md. HQ_BENCH_REF picks what to test (default: main), HQ_BENCH_REPO
 # where from (default: this checkout's origin).
-# Exit status: 0 passed, 1 something failed, 3 nothing could be run.
+# Exit status: 0 passed, 1 something failed, 3 nothing could be run. Run inside a sandbox, the tests named
+# in sandbox_failures are listed apart and do not by themselves make the run a failed one.
 # Works with the bash 3.2 that macOS ships.
 set -u -o pipefail
 
@@ -189,9 +190,52 @@ inside_sandbox() {
   command -v sandbox-exec >/dev/null 2>&1 && ! sandbox-exec -p '(version 1)(allow default)' true >/dev/null 2>&1
 }
 
+# Tests seen to fail inside a helper's sandbox on a Mac and pass on a Mac with none: it refuses `ps` and a
+# sandbox inside a sandbox. They still run. Named one by one, so any other failure stands out, and only
+# for a run that is inside a sandbox. Take a name out when the test no longer needs what is refused.
+sandbox_failures() {
+  cat <<'LIST'
+hq-agent bash_sandbox::tests::required_sandbox_runs_real_commands_with_spaced_paths
+hq-agent bash_sandbox::tests::seatbelt_allows_work_but_blocks_masked_reads
+hq-agent bash_sandbox::tests::seatbelt_keeps_a_command_off_the_hosts_socket_and_token
+hq-agent bash_sandbox::tests::seatbelt_lets_a_command_read_a_read_only_directory_but_not_write_into_it
+hq-cli::bin/hq commands::processes::tests::real::a_program_gets_time_to_finish_and_no_more_than_that
+hq-cli::space_status a_pane_calls_space_status_with_the_secret_its_host_holds_for_it
+hq-desktop helpers::tests::try_it::a_real_host_runs_a_try_and_a_stop_removes_it
+hq-desktop terminals::procs::tests::the_real_process_list_can_be_read
+hq-desktop::handover a_running_agent_is_found_with_its_real_folder_and_the_line_that_continues_it
+hq-desktop::terminals_agents a_pane_with_claude_in_it_reads_as_working_and_a_plain_one_does_not
+hq-host::attach a_viewer_that_stops_reading_is_cut_loose_and_the_pane_carries_on
+LIST
+}
+
+# Splits the failures into the ones to look at and the known ones.
+split_failures() { # all-failures inside-sandbox(0|1) new-out known-out
+  if [ "$2" = 1 ]; then
+    grep -Fxv -f <(sandbox_failures) "$1" >"$3"
+    grep -Fx -f <(sandbox_failures) "$1" >"$4"
+  else
+    cp "$1" "$3"
+    : >"$4"
+  fi
+}
+
+# Adds a list of tests to the report, if there is one.
+report_list() { # heading file
+  [ -s "$2" ] || return 0
+  report ""
+  report "$1 ($(wc -l <"$2" | tr -d ' ')):"
+  head -60 "$2" | sed 's/^/- /' >>"$OUT/report.md"
+}
+
 failed_tests() { # log
   grep -E '^ *(FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGKILL|SIGBUS|SIGTRAP|ABORT) +\[' "$1" |
     sed -E 's/^.*\] +(\([ 0-9\/]+\) +)?//' | sort -u
+}
+
+remove_short_tmp() {
+  [ -n "${SHORT_TMP:-}" ] && rm -rf "$SHORT_TMP"
+  SHORT_TMP=""
 }
 
 run_mac() {
@@ -208,13 +252,18 @@ run_mac() {
 
   # Tests get an empty home, so none can read or change the real one.
   mkdir -p "$BENCH/test-home"
+  # Tests make unix sockets under the temporary folder, and macOS takes 103 bytes of path at most. The
+  # usual one, or one a sandbox hands out, can be too deep: most tests then fail for that alone.
+  if ! SHORT_TMP="$(mktemp -d /tmp/hqb.XXXXXX)"; then report "Not run: cannot make a folder under /tmp."; return 3; fi
+  SHORT_TMP="$(cd "$SHORT_TMP" && pwd -P)"
   local start mins code
   start="$(date +%s)"
-  (cd "$SRC" && HOME="$BENCH/test-home" HQ_REQUIRE_BUILT_APP=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  (cd "$SRC" && HOME="$BENCH/test-home" TMPDIR="$SHORT_TMP" HQ_REQUIRE_BUILT_APP=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
     nice -n 5 cargo nextest run --workspace --locked --profile ci --no-fail-fast --build-jobs "$JOBS" --color never) \
     >"$OUT/mac-tests.log" 2>&1
   code=$?
   mins=$((($(date +%s) - start) / 60))
+  remove_short_tmp
 
   local summary previous="$BENCH/mac-failures.txt"
   summary="$(grep -E '^ *Summary +\[' "$OUT/mac-tests.log" | tail -1 | sed -E 's/^ *//')"
@@ -227,22 +276,24 @@ run_mac() {
   fi
   report "$summary"
   report "Took $mins min with $JOBS build jobs."
+  local sandboxed=0
   if inside_sandbox; then
-    report "Run inside a sandbox: tests that start HQ's own sandbox fail here for that reason."
+    sandboxed=1
+    report "Run inside a sandbox."
   fi
   failed_tests "$OUT/mac-tests.log" >"$OUT/mac-failures.txt"
-  if [ -s "$OUT/mac-failures.txt" ]; then
+  split_failures "$OUT/mac-failures.txt" "$sandboxed" "$OUT/mac-failures-new.txt" "$OUT/mac-failures-known.txt"
+  report_list "Failing" "$OUT/mac-failures-new.txt"
+  if [ -s "$OUT/mac-failures-new.txt" ] && [ -f "$previous" ]; then
     report ""
-    report "Failing ($(wc -l <"$OUT/mac-failures.txt" | tr -d ' ')):"
-    head -60 "$OUT/mac-failures.txt" | sed 's/^/- /' >>"$OUT/report.md"
-    if [ -f "$previous" ]; then
-      report ""
-      report "New since the last run: $(comm -13 "$previous" "$OUT/mac-failures.txt" | wc -l | tr -d ' ')"
-      comm -13 "$previous" "$OUT/mac-failures.txt" | head -40 | sed 's/^/- /' >>"$OUT/report.md"
-    fi
+    report "New since the last run: $(comm -13 "$previous" "$OUT/mac-failures-new.txt" | wc -l | tr -d ' ')"
+    comm -13 "$previous" "$OUT/mac-failures-new.txt" | head -40 | sed 's/^/- /' >>"$OUT/report.md"
   fi
+  report_list "Known to fail inside a sandbox, nothing to do" "$OUT/mac-failures-known.txt"
   cp "$OUT/mac-failures.txt" "$previous"
-  [ "$code" -eq 0 ]
+  [ "$code" -eq 0 ] && return 0
+  # Passed apart from the known ones. A run that failed and names no test is still a failure.
+  [ -s "$OUT/mac-failures-known.txt" ] && [ ! -s "$OUT/mac-failures-new.txt" ]
 }
 
 # ---------------------------------------------------------------- phone
@@ -315,6 +366,7 @@ leave_phone_as_found() {
 # shellcheck disable=SC2329 # run by the trap in main
 cleanup() {
   leave_phone_as_found
+  remove_short_tmp
   rm -rf "$BENCH/lock"
 }
 

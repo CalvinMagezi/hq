@@ -15,7 +15,8 @@
 //! into pressing it. HQ can write the owner a chat line pointing at the button, not run it.
 //!
 //! The steps do not depend on each other: one that fails is reported and the rest still run. A
-//! helper that cannot be reached is named, not skipped silently.
+//! helper that cannot be reached is named, not skipped silently, and it and any background command
+//! there are stopped once that computer answers (the daemon's minute tick).
 
 use std::sync::Arc;
 
@@ -27,6 +28,7 @@ use axum::{
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
+use hq_tools::harness_session::owed_stops;
 use serde::Serialize;
 use serde_json::json;
 
@@ -86,6 +88,10 @@ pub struct Report {
     pub screens: usize,
     /// Passes outside agents held to run commands. Their commands close with the background runs.
     pub work_passes: usize,
+    /// Full passes outside agents held over whole computers. Their commands close the same way.
+    pub full_passes: usize,
+    /// The owner's desktop terminals that agents were allowed to use, now theirs alone again.
+    pub desk_terminals: usize,
     /// Keys and sign-ins in the Lockbox, which is now shut until the owner opens it.
     pub lockbox_items: usize,
     /// Terminals HQ had open on a computer, now closed.
@@ -122,6 +128,8 @@ impl Report {
             && self.phone_sessions == 0
             && self.screens == 0
             && self.work_passes == 0
+            && self.full_passes == 0
+            && self.desk_terminals == 0
             && self.lockbox_items == 0
             && self.terminals_closed == 0
             && self.waiting_starts == 0
@@ -251,6 +259,18 @@ impl Report {
                 n => format!("ended {n} passes agents held to run commands"),
             });
         }
+        if self.full_passes > 0 {
+            done.push(match self.full_passes {
+                1 => "ended 1 agent's full pass".to_string(),
+                n => format!("ended {n} full passes agents held"),
+            });
+        }
+        if self.desk_terminals > 0 {
+            done.push(format!(
+                "ended agents' access to {}",
+                count(self.desk_terminals, "desktop terminal")
+            ));
+        }
         if self.lockbox_items > 0 {
             done.push(format!(
                 "shut the Lockbox with {} in it",
@@ -329,7 +349,7 @@ pub fn run(db: &Database) -> Report {
 
     // The Lockbox first: one small file, and from here on no key of the owner's is used.
     step(&mut report, "the Lockbox", |r| {
-        r.lockbox_items = shut_lockbox()?;
+        r.lockbox_items = shut_lockbox(db)?;
         Ok(())
     });
     // Work inside HQ stops first, so nothing it does next races the steps below.
@@ -459,6 +479,22 @@ pub fn run(db: &Database) -> Report {
         r.work_passes = hq_tools::work_pass::end_all();
         Ok(())
     });
+    step(&mut report, "the full passes", |r| {
+        r.full_passes = hq_tools::full_pass::end_all(db)?;
+        Ok(())
+    });
+
+    // While the grants still say which terminals HQ opened.
+    step(&mut report, "the tasks in desktop terminals", |r| {
+        r.failed
+            .extend(hq_tools::desk_terminal::interrupt_opened(db)?);
+        Ok(())
+    });
+
+    step(&mut report, "the access to desktop terminals", |r| {
+        r.desk_terminals = hq_tools::desk_terminal::end_all(db)?;
+        Ok(())
+    });
 
     // A terminal is the owner's own shell: whatever HQ left running in it stops here.
     step(&mut report, "the open terminals", |r| {
@@ -489,9 +525,16 @@ pub fn run(db: &Database) -> Report {
     });
     step(&mut report, "the running helpers", |r| {
         let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 1000))?;
+        // Written down first: one whose computer does not answer is stopped when it does.
+        owed_stops::record(db, &running, now)?;
         let (stopped, failed) = stop_all(&shared, running);
+        owed_stops::settle(db)?;
         r.helpers_stopped += stopped;
-        r.failed.extend(failed);
+        r.failed.extend(
+            failed
+                .into_iter()
+                .map(|why| format!("{why}; HQ stops it when its computer answers")),
+        );
         Ok(())
     });
     step(&mut report, "the background commands", |r| {
@@ -511,12 +554,14 @@ pub fn run(db: &Database) -> Report {
     report
 }
 
-/// Shuts the Lockbox. Returns how many items that shut in: none when it was shut already, is empty
+/// Shuts the Lockbox and removes sent text. Returns how many items that shut in: none when it was shut already, is empty
 /// or is not on this machine.
-fn shut_lockbox() -> anyhow::Result<usize> {
+fn shut_lockbox(db: &Database) -> anyhow::Result<usize> {
     let Ok(lockbox) = hq_lockbox::installed() else {
         return Ok(0);
     };
+    // Text waiting to be copied goes too, also from a Lockbox that holds nothing else.
+    hq_tools::send_to_devices::clear(db, &lockbox)?;
     if lockbox.is_frozen() || lockbox.list().is_empty() {
         return Ok(0);
     }

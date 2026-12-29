@@ -53,6 +53,8 @@ const ALWAYS_PUSHED_SOURCES: &[&str] = &[
     // A CI watch the owner asked for in chat: "ping me when green" is only useful if it reaches them.
     hq_core::types::PR_WATCH_SOURCE,
     hq_core::types::WATCHER_SOURCE,
+    // Notes the owner pressed "Take notes" for: they are waiting to hear where those went.
+    hq_core::types::MEET_NOTES_SOURCE,
     // The one message that says a walk-away or a charter is over, with what waits.
     hq_tools::charter::BRIEF_SOURCE,
     // A question with a deadline: a default may fire if it is not seen.
@@ -509,6 +511,7 @@ pub(crate) fn walk_away_rings(source: &str) -> bool {
         || source == hq_core::types::REMINDER_SOURCE
         || source == hq_core::types::PR_WATCH_SOURCE
         || source == hq_core::types::WATCHER_SOURCE
+        || source == hq_core::types::MEET_NOTES_SOURCE
 }
 
 /// Approvals, `notify_owner` messages and due reminders: never held by the budget or the hourly fold.

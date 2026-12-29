@@ -657,6 +657,9 @@ impl ScriptedHost {
         if let Some(confine) = &run.confine {
             params["confine"] = serde_json::json!(confine);
         }
+        if let Some(life) = run.max_life {
+            params["max_life"] = serde_json::json!(life);
+        }
         let params = params.to_string();
         self.text(&["run", &params], self.command_timeout)
             .map(|_| ())
@@ -924,6 +927,15 @@ impl HostBackend for ScriptedHost {
     }
     fn run_command(&self, run: &super::backend::CommandRun) -> Result<(), AgentHostError> {
         ScriptedHost::run_command(self, run)
+    }
+    fn keep(&self, name: &str, secs: u64) -> Result<(), AgentHostError> {
+        let secs = secs.to_string();
+        self.json(&["agent", "keep", name, &secs], self.command_timeout)
+            .map(|_| ())
+    }
+    fn paste_enter(&self, target: &str, text: &str) -> Result<(), AgentHostError> {
+        self.json(&["pane", "paste-enter", target, text], self.command_timeout)
+            .map(|_| ())
     }
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         ScriptedHost::head(self, target)

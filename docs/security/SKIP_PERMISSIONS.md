@@ -42,9 +42,17 @@ reply. No card rings your phone while the switch is on.
 |------|------|
 | Spending money | Always |
 | A message, mail or post to somebody else in your name | Always |
+| Deleting a calendar event, or a calendar | Always |
 | Sending a key or a password out | Once the chat has read text from outside |
 | Deleting something outside a project | Once the chat has read text from outside |
 | Changing what HQ itself may do | Once the chat has read text from outside |
+
+A connected app that runs its other tools through one is judged by the tool it runs. A draft with a send
+time or a send switch counts as a message.
+
+A calendar delete is known by the phone's tool, the Google method, a connected app's tool name, a saved
+key sent with `DELETE` to a calendar address, or a command such as `gws calendar events delete`. A click on a
+screen or on a website does not say what it removes.
 
 A `git` command that only works on the computer (`grep`, `log`, `show`, `commit`) sends nothing, whatever
 file it names, and an `.env.example` is not a file of secrets.

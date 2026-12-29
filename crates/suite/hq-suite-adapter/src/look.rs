@@ -34,6 +34,10 @@ pub fn page_look(text: &str, landscape: bool) -> hq_export::PageLook {
         cover: meta.cover,
         toc: meta.toc.unwrap_or(false),
         header: meta.header.unwrap_or_default(),
+        layout: meta
+            .layout
+            .map(|l| hq_export::Layout::parse(l.as_str()))
+            .unwrap_or_default(),
     }
 }
 
@@ -88,6 +92,11 @@ pub fn render(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Looked> 
             (images, pages, Vec::new())
         }
     };
+    if kind != "slides"
+        && let Some(brand) = hq_export::BrandLook::of_note(vault, &text)?
+    {
+        warnings.extend(brand.gaps(true));
+    }
     if pages > images.len() {
         warnings.push(format!(
             "Only the first {} of {pages} pages are shown.",

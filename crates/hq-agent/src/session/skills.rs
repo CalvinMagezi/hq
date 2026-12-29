@@ -77,7 +77,7 @@ impl AgentSession {
             match run.await {
                 Ok(applied) => {
                     for a in applied {
-                        tracing::info!(skill = %a.name, change = ?a.change, held = a.held, "skill review changed a skill");
+                        tracing::info!(skill = %a.name, change = ?a.change, held = a.held, "skill review made a change");
                     }
                 }
                 Err(e) => tracing::warn!(%e, "skill review skipped"),
@@ -105,35 +105,45 @@ impl AgentSession {
         });
     }
 
+    /// What goes in this message's note about skills: the bodies of the ones it auto-loads
+    /// (once per session) and a line naming the others that fit it.
+    ///
+    /// Both stay out of the system prompt. It is the cached prefix, and text that depends on
+    /// the message would make the model read everything after it again on the next one.
+    pub(super) fn skill_note(&mut self, instruction: &str) -> Option<String> {
+        let index = self.skill_index.clone()?;
+        if instruction.trim().is_empty() {
+            return None;
+        }
+        let loaded = self.auto_load_matching_skills(&index, instruction);
+        // A report a helper sent is not an ask: naming skills after its words only adds noise.
+        let typed = self.taint.as_ref().is_none_or(|t| t.owner_started());
+        let fitting = typed
+            .then(|| index.suggestion_line(instruction, &self.skills_in_play))
+            .flatten();
+        let parts: Vec<String> = [loaded, fitting].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    }
+
     /// Auto-load skills whose hints match this instruction, once per session.
     ///
     /// Skill matching needs the user's instruction, which does not exist when
-    /// `SessionBuilder` assembles the prompt — it passed an empty string, so
-    /// the match loop was skipped and no skill had ever auto-loaded on this
-    /// path. Running it here fixes that; latching after the first turn keeps
-    /// the system prompt stable so the cached prefix survives.
-    pub(super) fn enrich_with_matching_skills(&mut self, instruction: &str) {
-        if self.skills_enriched || instruction.trim().is_empty() {
-            return;
+    /// `SessionBuilder` assembles the prompt, so it runs here.
+    fn auto_load_matching_skills(
+        &mut self,
+        index: &hq_tools::skills::SkillHintIndex,
+        instruction: &str,
+    ) -> Option<String> {
+        if self.skills_enriched {
+            return None;
         }
-        let (Some(index), Some(base)) = (self.skill_index.clone(), self.system_prompt.clone())
-        else {
-            return;
-        };
         self.skills_enriched = true;
 
-        let (enriched, loaded) = hq_tools::skills::enrich_system_prompt(
-            &index,
-            &base,
-            instruction,
-            None,
-            Some(self.max_skill_tokens),
-        );
+        let (content, loaded) = index.matched_content(instruction, Some(self.max_skill_tokens));
         if loaded.is_empty() {
-            return;
+            return None;
         }
         tracing::debug!(skills = ?loaded, "auto-loaded skills for this session");
-        self.set_system_prompt(enriched);
         self.skills_in_play.extend(loaded.iter().cloned());
 
         // Record the auto-loads. Only explicit `load_skill` calls were ever
@@ -175,5 +185,6 @@ impl AgentSession {
                 }
             });
         }
+        Some(content)
     }
 }

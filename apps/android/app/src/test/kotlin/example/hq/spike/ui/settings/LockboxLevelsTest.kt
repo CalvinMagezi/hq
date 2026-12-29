@@ -9,6 +9,7 @@ import example.hq.spike.data.LockboxPermission
 import example.hq.spike.data.LockboxState
 import example.hq.spike.data.LockboxWho
 import java.time.Instant
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -43,6 +44,23 @@ class LockboxLevelsTest {
             LockboxLevels.chosen(box.callers, mapOf(notes.who to LockboxAccess.Off), key = false),
         )
         assertEquals(listOf(LockboxChosen(notes.who, LockboxAccess.Off)), LockboxLevels.chosen(box.callers, emptyMap(), key = true))
+    }
+
+    @Test fun aLevelWithAnEndSaysWhatIsLeftAndTodayEndsAtMidnight() {
+        val lasting = box.copy(permissions = listOf(LockboxPermission(claude.who, "wiki", LockboxAccess.Look)))
+        assertEquals(LockboxAccess.Look, LockboxLevels.afterEnd(lasting, claude, "wiki", LockboxAccess.Act, now))
+        assertNull(LockboxLevels.afterEnd(lasting, claude, "wiki", LockboxAccess.Look, now))
+        val ending = box.copy(permissions = listOf(LockboxPermission(claude.who, "wiki", LockboxAccess.Act, until = 200, then = LockboxAccess.Off)))
+        assertEquals(LockboxAccess.Off, LockboxLevels.afterEnd(ending, claude, "wiki", LockboxAccess.Look, now))
+        assertNull(LockboxLevels.seconds(LockboxLevels.Lasts.Always, now))
+        assertEquals(3600L, LockboxLevels.seconds(LockboxLevels.Lasts.Today, Instant.parse("2026-01-01T23:00:00Z"), ZoneId.of("UTC")))
+        assertEquals(60L, LockboxLevels.seconds(LockboxLevels.Lasts.Today, Instant.parse("2026-01-01T23:59:59Z"), ZoneId.of("UTC")))
+    }
+
+    @Test fun oneTheOwnerStoppedStartsOffOnTheNextToolOrKey() {
+        val stopped = claude.copy(shutOut = true)
+        assertEquals(listOf(LockboxChosen(claude.who, LockboxAccess.Off)), LockboxLevels.chosen(listOf(stopped), emptyMap(), key = false))
+        assertEquals(listOf(LockboxChosen(claude.who, LockboxAccess.Off)), LockboxLevels.chosen(listOf(stopped), emptyMap(), key = true))
     }
 
     @Test fun aSignInIsDoneWhenTheRightOneIsThere() {

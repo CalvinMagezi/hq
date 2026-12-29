@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use hq_tool_api::registry::HqTool;
+use hq_tools::connected_work;
 use hq_tools::lockbox::door::Door;
 use hq_tools_coding::coding;
 use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
 use hq_tools_web::{imagegen, remote_mcp, web};
 
+use crate::hands::Hands;
 use crate::keeper::AtTheDoor;
 use crate::{Surface, Surfaces, ToolServices, ToolSpec};
 
@@ -42,18 +44,23 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("look_at_image", Surfaces::Chat, look_at_image),
     spec("pdf_form", Surfaces::Chat, pdf_form),
     spec("office", Surfaces::Both, office),
+    // HQ's own chat only: it reads the vault and saves with the owner's Google sign-in.
+    spec("drive_save", Surfaces::Chat, drive_save),
     spec("canvas", Surfaces::Both, canvas),
     spec("prose_lint", Surfaces::Both, prose_lint),
     spec("brand", Surfaces::Both, brand),
     // Sessions, hosts and helpers.
     spec("session_history", Surfaces::Both, session_history).db(),
     spec("topics", Surfaces::Chat, topics).db(),
+    spec("split_work", Surfaces::Chat, split_work).db(),
     spec("topic_read", Surfaces::Mcp, topic_read).db(),
     spec("self_update", Surfaces::Both, self_update).db(),
     spec("harness_session", Surfaces::Both, harness_session).db(),
     spec("host", Surfaces::Both, host).db(),
     spec("night", Surfaces::Chat, night).db(),
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
+    // A connected app's own requests for the owner's yes.
+    spec("own_approvals", Surfaces::Mcp, own_approvals).db(),
     // Outside agents only: HQ's own chat has its own `run_steps` (`hq-agent`).
     spec("run_steps", Surfaces::Mcp, run_steps),
     spec("trace", Surfaces::Mcp, trace).db(),
@@ -64,8 +71,18 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("outside_screen", Surfaces::Mcp, outside_screen).db(),
     // Outside agents only: HQ's own chat runs commands with `host_run`.
     spec("work_pass", Surfaces::Mcp, work_pass).db(),
+    spec("full_pass", Surfaces::Chat, full_pass).db(),
+    spec("outside_full_pass", Surfaces::Mcp, outside_full_pass).db(),
+    spec("desk_terminal", Surfaces::Chat, desk_terminal).db(),
+    spec(
+        "outside_desk_terminal",
+        Surfaces::Mcp,
+        outside_desk_terminal,
+    )
+    .db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("test_browser", Surfaces::Mcp, test_browser).db(),
+    spec("app_test", Surfaces::Both, app_test).db(),
     spec("lockbox_request", Surfaces::Mcp, lockbox_request).db(),
     spec("lockbox_from_file", Surfaces::Both, lockbox_from_file).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
@@ -155,6 +172,26 @@ fn computer_screen(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::computer_screen::ComputerScreenTool)]
 }
 
+fn desk_terminal(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::desk_terminal::DeskTerminalTool::chat(
+        s.db(),
+    ))]
+}
+
+fn outside_desk_terminal(s: &ToolServices) -> Tools {
+    vec![Box::new(
+        hq_tools::desk_terminal::DeskTerminalTool::outside(s.db()),
+    )]
+}
+
+fn full_pass(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::full_pass::FullPassTool::chat(s.db()))]
+}
+
+fn outside_full_pass(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::full_pass::FullPassTool::outside(s.db()))]
+}
+
 fn work_pass(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::work_pass::WorkPassTool::new(s.db()))]
 }
@@ -185,6 +222,23 @@ fn office(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
             hq_tools::provenance::office_seam(s.db.as_ref(), &s.vault_path),
         )
+    }
+    #[cfg(not(feature = "suite"))]
+    {
+        let _ = s;
+        Vec::new()
+    }
+}
+
+fn drive_save(s: &ToolServices) -> Tools {
+    #[cfg(feature = "suite")]
+    {
+        vec![Box::new(hq_tools::google::save::DriveSaveTool::new(
+            s.vault_path.clone(),
+            Box::new(hq_tools_office::author::OfficeExportTool::new(
+                s.vault_path.clone(),
+            )),
+        ))]
     }
     #[cfg(not(feature = "suite"))]
     {
@@ -253,8 +307,20 @@ fn topics(s: &ToolServices) -> Tools {
     tools
 }
 
+/// Jobs beside the chat are started only from a turn the owner typed in the main chat, so a job
+/// cannot split again.
+fn split_work(s: &ToolServices) -> Tools {
+    let Some(main) = typed_in_main(s, &s.db()) else {
+        return Vec::new();
+    };
+    vec![Box::new(hq_tools::split_work::SplitWorkTool::new(
+        main,
+        hq_tools::split_work::shared_starter_cell(),
+    ))]
+}
+
 /// The main chat's id, when this is a turn the owner typed there. A topic chat, a helper, a
-/// routine and another program's question do not pass work to a topic.
+/// routine and another program's question do not pass work to a topic or start a job.
 fn typed_in_main(s: &ToolServices, db: &hq_db::Database) -> Option<String> {
     let chat = s.chat.as_ref()?;
     if chat.provenance != hq_core::self_management::Provenance::OwnerTyped {
@@ -283,14 +349,30 @@ fn self_update(s: &ToolServices) -> Tools {
     }
 }
 
+/// Tools that answer only a session HQ launched: they read the caller from what the MCP gateway
+/// attests, which HQ's own chat never carries, so there every call is refused. A small model that
+/// is shown them calls them.
+const LAUNCHED_SESSION_ONLY: &[&str] = &[
+    "command_request",
+    "harness_session_pr_checks",
+    "harness_session_publish",
+    "harness_session_request_merge",
+    "report_blocked",
+    "report_done",
+    "report_review",
+    "sandbox_denials",
+    "sandbox_request",
+];
+
 fn harness_session(s: &ToolServices) -> Tools {
     let db = s.db();
     let chat = s
         .identity()
         .and_then(|identity| crate::chat::watching_chat(identity, &db));
-    let tools = hq_tools::harness_session::tools::create_harness_session_tools(db, chat);
+    let mut tools = hq_tools::harness_session::tools::create_harness_session_tools(db, chat);
     if s.surface == Surface::Chat {
         hq_tools::a2a::install_delegation();
+        tools.retain(|tool| !LAUNCHED_SESSION_ONLY.contains(&tool.name()));
     }
     tools
 }
@@ -317,6 +399,15 @@ fn approvals_census(s: &ToolServices) -> Tools {
     vec![Box::new(
         hq_tools::approvals_census::ApprovalsCensusTool::new(s.db()),
     )]
+}
+
+fn own_approvals(s: &ToolServices) -> Tools {
+    use hq_tools::own_approvals as own;
+    vec![
+        Box::new(own::ApprovalStatusTool::new(s.db())),
+        Box::new(own::ApprovalWithdrawTool::new(s.db())),
+        Box::new(own::ApprovalRunTool),
+    ]
 }
 
 /// What agents did, from the append-only ledger: over MCP, on the owner's full key.
@@ -352,6 +443,14 @@ fn helper_browser(_: &ToolServices) -> Tools {
 /// A browser HQ runs for a test, for helpers and outside agents. HQ's own chat has `e2e`.
 fn test_browser(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::e2e::TestBrowserTool::new(s.db()))]
+}
+
+/// "Test this app": the shared list several testers of one app work from.
+fn app_test(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::app_test::AppTestTool::new(
+        s.db(),
+        s.vault_path.clone(),
+    ))]
 }
 
 /// A card for the owner to put a login or key in the Lockbox, for helpers and outside agents. HQ's
@@ -396,8 +495,13 @@ fn subagent_runs(s: &ToolServices) -> Tools {
     hq_tools::subagent_runs::create_subagent_run_tools(s.db(), origin)
 }
 
+/// `watch_create` and its pair run a model turn on a timer and answer a Telegram or Discord chat,
+/// so only those chats have them. Elsewhere they could only fail, and `watcher` answers.
 fn watches(s: &ToolServices) -> Tools {
-    hq_tools::background_turns::create_watch_tools(s.db(), watch_origin(s))
+    match watch_origin(s) {
+        Some(origin) => hq_tools::background_turns::create_watch_tools(s.db(), Some(origin)),
+        None => Vec::new(),
+    }
 }
 
 fn tasks(s: &ToolServices) -> Tools {
@@ -518,8 +622,11 @@ fn routines(s: &ToolServices) -> Tools {
 
 /// `watcher`: waits for a page, mail, a computer, a note or the phone, with no model call.
 fn watcher(s: &ToolServices) -> Tools {
-    let senses =
-        hq_tools::watcher::senses(std::sync::Arc::new(web::WatchReach), s.vault_path.clone());
+    let senses = hq_tools::watcher::senses(
+        std::sync::Arc::new(web::WatchReach),
+        crate::watch_apps(s.vault_path.clone()),
+        s.vault_path.clone(),
+    );
     hq_tools::watcher::create_watcher_tools(s.db(), senses, s.web_thread())
 }
 
@@ -534,7 +641,26 @@ fn remote_mcp_tools(s: &ToolServices) -> Tools {
         Door::Chat => None,
         door => Some(Arc::new(AtTheDoor(door))),
     };
-    remote_mcp::create_remote_mcp_tools(&remotes, config.governance.remote_mcp_ask, keeper)
+    for server in &remotes {
+        connected_work::set_vault(&server.name, &s.vault_path);
+    }
+    let around = Arc::new(Hands(connected_work::Around {
+        vault: s.vault_path.clone(),
+        db: s.db.clone(),
+    }));
+    let mut tools = remote_mcp::create_remote_mcp_tools(
+        &remotes,
+        config.governance.remote_mcp_ask,
+        keeper,
+        Some(around),
+    );
+    // Only where there is something connected, so an install without any carries no extra tool.
+    if !tools.is_empty()
+        && let Some(db) = s.db.clone()
+    {
+        tools.push(Box::new(connected_work::sent::SentLogTool { db }));
+    }
+    tools
 }
 
 /// `web_search`: SearxNG when configured, then the built-in keyless engines, then Brave. The chat
@@ -608,6 +734,9 @@ fn lockbox(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
             door.clone(),
         )),
+        Box::new(hq_tools::github_user::api_tool::GithubTool::new(
+            door.clone(),
+        )),
         Box::new(hq_tools::lockbox::LockboxTool { door: door.clone() }),
         Box::new(hq_tools::lockbox::LockboxCallTool { door }),
     ]
@@ -657,7 +786,12 @@ fn system_info(s: &ToolServices) -> Tools {
 }
 
 fn notify(s: &ToolServices) -> Tools {
-    hq_tools::notify::create_notify_tools(s.db(), s.vault_path.clone(), s.config)
+    let mut tools = hq_tools::notify::create_notify_tools(s.db(), s.vault_path.clone(), s.config);
+    tools.push(Box::new(hq_tools::send_to_devices::SendToDevicesTool::new(
+        s.db(),
+        lockbox_door(s),
+    )));
+    tools
 }
 
 fn wake(s: &ToolServices) -> Tools {

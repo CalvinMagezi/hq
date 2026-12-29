@@ -20,6 +20,7 @@ internal val ROUTE_LINKS: List<Pair<String, String>> = listOf(
     "hq://settings/reminders" to "/reminders",
     "hq://web/activity" to "/activity",
     "hq://web/screen" to "/screen",
+    "hq://web/send" to "/send",
     "hq://helpers" to "/helpers",
     "hq://helpers/x-1" to "/helpers/x-1",
     "hq://inbox" to "/inbox",

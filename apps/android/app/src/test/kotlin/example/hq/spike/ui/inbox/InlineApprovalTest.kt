@@ -43,6 +43,11 @@ class InlineApprovalTest {
         assertTrue(summaryRows(null).isEmpty())
     }
 
+    @Test fun aRowSaysWhetherItIsASentenceAndWhetherAClosedCardMayShortenIt() {
+        val parsed = summaryRows(JSONArray("""[{"label":"What it does","value":"Reads a.","prose":true,"aid":true},{"label":"Command","value":"x","clip":true}]"""))
+        assertEquals(listOf(HqClient.SummaryRow("What it does", "Reads a.", prose = true), HqClient.SummaryRow("Command", "x", clip = true)), parsed)
+    }
+
     @Test fun aLongRequestWithASummaryIsAnsweredOnItsCard() {
         val card = InboxWords.card(item(rows))
         assertTrue(card.canAllow)
@@ -156,66 +161,5 @@ class InlineApprovalTest {
         val others = (1..5).map { i -> InboxCard("o$i", CardKind.Approval, "Other $i", "b", "", "", CardIcon.Info, null, false, "Allow", null, "", "pending", chat = null, hasChat = true) }
         val all = listOf(dlg, cmd) + others
         assertEquals(listOf("d1", "c1"), needsOfChat(all, "th-1").map { it.id })
-    }
-
-    @Test fun taintedCardShowsReviewedSafeButton() {
-        val card = InboxWords.card(tainted(loses = false))
-        var reviewed: Pair<String, String>? = null
-        rule.setContent {
-            HqTheme {
-                ChatNeeds(
-                    listOf(card),
-                    InboxUi(loaded = true, needs = listOf(card)),
-                    InboxActions(),
-                    threadId = "th-1",
-                    through = "msg-9",
-                    onMarkReviewed = { tid, through -> reviewed = tid to through },
-                )
-            }
-        }
-        rule.onNodeWithText("I checked this, it's safe").assertIsDisplayed().performClick()
-        rule.waitForIdle()
-        assertEquals("th-1" to "msg-9", reviewed)
-    }
-
-    @Test fun taintedCardHidesReviewedSafeButtonWhileStreaming() {
-        val card = InboxWords.card(tainted(loses = false))
-        rule.setContent {
-            HqTheme {
-                ChatNeeds(
-                    listOf(card),
-                    InboxUi(loaded = true, needs = listOf(card)),
-                    InboxActions(),
-                    threadId = "th-1",
-                    through = "msg-9",
-                    streaming = true,
-                    onMarkReviewed = { _, _ -> },
-                )
-            }
-        }
-        assertEquals(0, rule.onAllNodesWithText("I checked this, it's safe").fetchSemanticsNodes().size)
-    }
-
-    @Test fun reviewedSafeButtonOn409RefreshesThreadAndSaysChatChanged() {
-        val card = InboxWords.card(tainted(loses = false))
-        var refreshes = 0
-        rule.setContent {
-            HqTheme {
-                ChatNeeds(
-                    listOf(card),
-                    InboxUi(loaded = true, needs = listOf(card)),
-                    InboxActions(),
-                    threadId = "th-1",
-                    through = "msg-old",
-                    onMarkReviewed = { _, _ -> throw example.hq.spike.data.HqUnavailable("conflict", status = HqClient.HTTP_CONFLICT) },
-                    onRefreshThread = { refreshes++ },
-                )
-            }
-        }
-        rule.onNodeWithText("I checked this, it's safe").assertIsDisplayed().performClick()
-        rule.waitForIdle()
-        assertEquals(1, refreshes)
-        rule.onNodeWithText("The chat changed, check again.").assertIsDisplayed()
-        rule.onNodeWithText("I checked this, it's safe").assertIsDisplayed()
     }
 }

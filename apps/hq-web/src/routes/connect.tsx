@@ -6,7 +6,6 @@ import { Loader2 } from 'lucide-react'
 import { HqHttpError } from '~/lib/hqAuth'
 import { openSignIn } from '~/components/SignInPrompt'
 import {
-  SCOPE_CHOICES,
   approveConnectRequest,
   denyConnectRequest,
   fetchConnectRequest,
@@ -15,6 +14,7 @@ import {
   type ConnectRequest,
   type GrantScope,
 } from '~/lib/connectorApi'
+import { ScopeChoices, scopeTitle } from '~/components/ScopeChoices'
 import { clockTime } from '~/lib/time'
 
 const HTTP_UNAUTHORIZED = 401
@@ -63,7 +63,7 @@ export function ConnectNotice({ kind }: { kind: 'none' | 'loading' | 'expired' |
   return (
     <Card title={t('connect_closed_title')}>
       <p className="a-body-sm">{t('connect_closed_line')}</p>
-      <Link to="/settings" hash="connector" className="a-btn">{t('connect_closed_open')}</Link>
+      <Link to="/activity" search={{ tab: 'reach' }} className="a-btn">{t('connect_closed_open')}</Link>
     </Card>
   )
 }
@@ -137,30 +137,13 @@ export function ConsentForm(p: ConsentFormProps) {
           <div className="a-drow" style={{ padding: 0 }}><span>{t('connect_open_until', { time: clockTime(unixToMs(req.expires_at)) })}</span></div>
         </div>
 
+        {req.previous_scope && (
+          <p className="a-body-sm a-muted">{t('connect_before', { level: scopeTitle(req.previous_scope) })}</p>
+        )}
+
         <fieldset className="flex flex-col gap-2">
           <legend className="a-field-label mb-1">{t('connect_what_may')}</legend>
-          <div role="radiogroup" aria-label={t('connect_what_may')} className="flex flex-col gap-2">
-            {SCOPE_CHOICES.map((choice) => {
-              const chosen = p.scope === choice.id
-              return (
-                <button
-                  key={choice.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={chosen}
-                  className="a-rcard"
-                  style={chosen ? { borderColor: 'var(--ink)' } : undefined}
-                  onClick={() => p.onScope(choice.id)}
-                >
-                  <i className="a-radio" aria-hidden="true" />
-                  <span>
-                    <b>{t(choice.title)}</b>
-                    <span>{t(choice.line)}</span>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
+          <ScopeChoices value={p.scope} onPick={p.onScope} label={t('connect_what_may')} />
         </fieldset>
 
         <div className="a-field">

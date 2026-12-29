@@ -128,6 +128,12 @@ fn answer(conn: &rusqlite::Connection, ask: &Ask) -> Result<Value> {
         "cursor": cursor,
         "more": total > shown.len(),
     });
+    // Read from the very beginning: say when that is, so an earlier time is not taken as quiet.
+    if start == 0
+        && let Some(at) = note_changes::starts(conn)?
+    {
+        out["list_starts"] = json!(at);
+    }
     for (name, count) in [
         ("housekeeping", housekeeping),
         ("your_own", own),
@@ -193,7 +199,7 @@ impl HqTool for VaultChangesTool {
                 .and_then(|n| usize::try_from(n).ok())
                 .unwrap_or(PAGE)
                 .clamp(1, PAGE_MAX),
-            me: crate::provenance::resolve(&args, &self.db).actor_id,
+            me: crate::provenance::own_actor(&args, &self.db),
             outside: args.get(OUTSIDE_ARG).and_then(Value::as_bool) == Some(true),
         };
         if ask.seen.is_some() && ask.reader.is_none() {
@@ -296,6 +302,19 @@ mod tests {
         assert_eq!(paths(&out), ["Notebooks/b.md"]);
         assert_eq!(out["your_own"], 1);
         assert_eq!(out["housekeeping"], 1);
+    }
+
+    #[tokio::test]
+    async fn one_connector_agent_sees_what_another_wrote_under_the_same_name() {
+        let fx = Fixture::new();
+        let asking = json!({"reader": "scout", "_hq_connector": "Lantern app"});
+        let mut other = Writer::unknown();
+        other.actor_id = Some(crate::harness_session::connector_actor("Lantern app"));
+        fx.write("Notebooks/a.md", "from another chat", &other);
+        let out = fx.ask(asking).await;
+        assert_eq!(paths(&out), ["Notebooks/a.md"]);
+        assert_eq!(out.get("your_own"), None);
+        assert!(out["list_starts"].is_string());
     }
 
     #[tokio::test]

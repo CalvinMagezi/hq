@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tracing::info;
 
-use hq_convert::brand::load_brand_kit;
+use hq_convert::brand::{BrandKit, load_brand_kit};
 use hq_convert::inbound::InboundConverter;
 use hq_convert::ingest::{ConvertOptions, OcrMode};
 use hq_convert::note_pdf::resolve_note;
@@ -380,11 +380,12 @@ pub(crate) async fn run_note_export(
     let note = resolve_note(vault_path, reference)
         .ok_or_else(|| anyhow::anyhow!("note not found in the vault: {reference}"))?;
     let brand_kit = match args.get("brand").and_then(|v| v.as_str()) {
+        Some("none") => None,
         Some(slug) => Some(
             load_brand_kit(vault_path, slug)
                 .map_err(|e| anyhow::anyhow!("brand resolution failed: {e}"))?,
         ),
-        None => None,
+        None => folder_brand(vault_path, &note),
     };
 
     info!(note = %note.display(), %format, "vault_export: exporting");
@@ -433,6 +434,7 @@ pub(crate) async fn run_note_export(
         "files": files,
         "in_vault": in_vault,
         "note": outside_note,
+        "brand": brand_kit.as_ref().map(|k| &k.brand),
         "title": done.title,
         "format": format.name(),
         "mime": done.output.mime,
@@ -440,13 +442,41 @@ pub(crate) async fn run_note_export(
     }))
 }
 
+/// The kit of the company whose project folder the note is filed in, for an export that names
+/// none. A note that says its own brand (`suite_brand`) is left to the exporter.
+fn folder_brand(vault_path: &std::path::Path, note: &std::path::Path) -> Option<BrandKit> {
+    let raw = std::fs::read_to_string(note).ok()?;
+    if hq_convert::brand::note_brand(&raw).is_some() {
+        return None;
+    }
+    let root = vault_path
+        .canonicalize()
+        .unwrap_or_else(|_| vault_path.into());
+    let folder = note
+        .strip_prefix(vault_path)
+        .or_else(|_| note.strip_prefix(&root))
+        .ok()?
+        .parent()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let (slug, _) = hq_convert::brand::brand_for(vault_path, &folder, "")?;
+    load_brand_kit(vault_path, &slug).ok()
+}
+
 fn export_params(vault_path: &std::path::Path, with_format: bool) -> Value {
     let mut brand_schema = brand_param_schema(vault_path);
     if let Some(obj) = brand_schema.as_object_mut() {
         obj.insert(
             "description".into(),
-            json!("Brand slug: applies that brand's accent colour, font and footer."),
+            json!(
+                "Brand slug: the file gets that brand's logo, colours, font and footer. Left out, \
+                 the note's own `suite_brand` is used, else the kit of the company folder the note \
+                 is in. `none` for the house look."
+            ),
         );
+        if let Some(known) = obj.get_mut("enum").and_then(Value::as_array_mut) {
+            known.push(json!("none"));
+        }
     }
     let mut props = json!({
         "path": {
@@ -732,6 +762,36 @@ mod export_tests {
         VaultExportTool {
             vault_path: v.path().to_path_buf(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_note_in_a_companys_folder_goes_out_as_that_companys() {
+        let v = vault();
+        let dir = v.path().join("Notebooks/Projects/Northwind");
+        std::fs::create_dir_all(dir.join("Branding")).unwrap();
+        std::fs::write(
+            dir.join("Branding/brand.yaml"),
+            "brand: northwind\nprimary_color: \"#207A2C\"\nfont: Poppins\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("Offer.md"), "# Offer\n\nText\n").unwrap();
+        let tool = tool(&v);
+        let note = "Notebooks/Projects/Northwind/Offer.md";
+        let own = tool
+            .execute(json!({"path": note, "format": "pdf"}))
+            .await
+            .unwrap();
+        assert_eq!(own["brand"], "northwind", "{own}");
+        let plain = tool
+            .execute(json!({"path": note, "format": "pdf", "brand": "none"}))
+            .await
+            .unwrap();
+        assert!(plain["brand"].is_null(), "{plain}");
+        let elsewhere = tool
+            .execute(json!({"path": "Plan", "format": "pdf"}))
+            .await
+            .unwrap();
+        assert!(elsewhere["brand"].is_null(), "{elsewhere}");
     }
 
     #[tokio::test]

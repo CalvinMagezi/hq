@@ -103,6 +103,11 @@ impl GovernedTool {
             .filter_map(|path| self.place_provenance(&resolved(path), &clones))
             .max();
         }
+        // A page file tried in the test browser counts as the same file read.
+        if tool == hq_tools::e2e::TOOL {
+            let path = args.get("path").and_then(Value::as_str)?;
+            return self.place_provenance(&resolved(Path::new(path)), &clones);
+        }
         if let Some(argument) = note_argument(tool) {
             let note = json!({ "path": args.get(argument).and_then(Value::as_str)? });
             // A note HQ wrote itself stays open to its own edits: only what came in counts here.

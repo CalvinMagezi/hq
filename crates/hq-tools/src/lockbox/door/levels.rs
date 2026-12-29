@@ -8,7 +8,7 @@ use hq_lockbox::{Access, Grant, Kind, Lockbox, Meta, Who};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Door, by_level, caller, shown};
+use super::{Door, by_level, caller, shown, why};
 
 /// What a level is called in front of a model and the owner.
 pub fn word(level: Access) -> &'static str {
@@ -42,9 +42,11 @@ pub(crate) fn too_far(who: &Who, item: &Meta, level: Access) -> String {
     }
 }
 
-/// A sign-in to a tool with an MCP server, as against Google or a plain key.
+/// A sign-in to a tool with an MCP server, as against Google, GitHub or a plain key.
 pub fn is_tool(item: &Meta) -> bool {
-    item.kind == Kind::SignIn && !crate::google::sign_in::is_google(item)
+    item.kind == Kind::SignIn
+        && !crate::google::sign_in::is_google(item)
+        && !crate::github_user::account::is_github(item)
 }
 
 /// Why a call that would put a card in front of the owner is refused instead: it goes further with the
@@ -57,11 +59,32 @@ pub fn refusal(db: &Database, actor: &str, item: &str, needs: Access) -> Option<
     (level == Access::Off || level < needs).then(|| too_far(&who, &item, level))
 }
 
-/// The item a `google` or `lockbox_call` call uses, and how far it goes with it.
+/// Writes in the record that a call was turned away by [`refusal`].
+pub fn note_too_far(db: &Database, actor: &str, item: &str, what: &str) {
+    let Ok(lockbox) = hq_lockbox::installed() else {
+        return;
+    };
+    let off = caller(db, Some(actor))
+        .ok()
+        .and_then(|who| lockbox.standing(&who, item).ok()?)
+        .is_some_and(|g| g.access == Access::Off);
+    let why = if off { why::SHUT_OUT } else { why::PAST_LEVEL };
+    super::note_refused(db, &lockbox, Some(actor), item, what, why);
+}
+
+/// Writes in the record that the owner said no to the card for this call.
+pub fn note_declined(db: &Database, actor: &str, item: &str, what: &str) {
+    if let Ok(lockbox) = hq_lockbox::installed() {
+        super::note_refused(db, &lockbox, Some(actor), item, what, why::SAID_NO);
+    }
+}
+
+/// The item a `google`, `github` or `lockbox_call` call uses, and how far it goes with it.
 pub fn wants(tool: &str, args: &Value) -> Option<(String, Access)> {
     let lockbox = hq_lockbox::installed().ok()?;
     let (item, needs) = match tool {
         crate::google::TOOL => crate::google::wants(&lockbox, args)?,
+        crate::github_user::api_tool::TOOL => crate::github_user::api_tool::wants(&lockbox, args)?,
         crate::lockbox::CALL_TOOL => crate::lockbox::wants(&lockbox, args)?,
         _ => return None,
     };
@@ -87,6 +110,7 @@ pub enum Level {
 pub struct Named {
     pub name: String,
     pub google: bool,
+    pub github: bool,
     /// A plain key, for `lockbox_call`.
     pub key: bool,
 }
@@ -110,6 +134,7 @@ pub fn of_caller(db: &Database, actor: &str) -> Vec<(Named, Level)> {
                     };
                     let named = Named {
                         google: crate::google::sign_in::is_google(&m),
+                        github: crate::github_user::account::is_github(&m),
                         key: m.kind == Kind::ApiKey,
                         name: m.name,
                     };
@@ -203,6 +228,71 @@ pub struct Caller {
     pub max: Access,
     /// Where the owner said nothing, its first use asks them. Otherwise it does not know the item.
     pub asks: bool,
+    /// The owner set it to Off for everything there is, so a tool connected next starts Off too.
+    pub shut_out: bool,
+}
+
+impl Caller {
+    /// Whether every one of `items` is Off for this caller.
+    pub fn is_shut_out(&self, grants: &[Grant], items: &[String], now: i64) -> bool {
+        !items.is_empty()
+            && items.iter().all(|item| {
+                hq_lockbox::standing(grants, &self.who, item, now)
+                    .is_some_and(|g| g.access == Access::Off)
+            })
+    }
+}
+
+/// Takes back the cards that ask whether `who` may use `item`: the owner has just said it in Settings,
+/// and a yes on the old card would count for nothing. Returns how many.
+pub fn withdraw_asked(db: &Database, who: &Who, item: &str) -> Result<usize> {
+    let mut closed = 0;
+    for card in hq_db::card_withdraw::open(db, &[super::KEY_PREFIX.to_string()])? {
+        let mut parts = card.dedup_key.split(super::KEY_SEP);
+        let (Some(asker), Some(of), Some(word)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let asker = asker.strip_prefix(super::KEY_PREFIX).unwrap_or(asker);
+        let theirs = match who {
+            Who::Helpers => is_one_kind_of_helper(&Who::Agent(asker.to_string())),
+            _ => asker == who.to_string(),
+        };
+        if theirs && of == item && matches!(word, "read" | "change") {
+            closed += hq_db::card_withdraw::withdraw_key(db, &card.dedup_key, ANSWERED)?;
+        }
+    }
+    Ok(closed)
+}
+
+/// Why such a card went, as Activity says it.
+pub const ANSWERED: &str = "you set it in Settings, Lockbox";
+
+/// The id of the connection the owner knows as `who`.
+pub fn connection_of(db: &Database, who: &Who) -> Result<Option<String>> {
+    let grants = db.with_conn(|c| hq_db::mcp_connector::list_grants(c, false, 0))?;
+    Ok(grants
+        .into_iter()
+        .map(|g| g.id)
+        .find(|id| caller(db, Some(&actors::grant(id))).is_ok_and(|w| w == *who)))
+}
+
+/// The furthest level a connection of `scope` can have, and whether its first use of an item asks
+/// the owner. `None` for one that may only work on tasks: it sits on a machine that is not the
+/// owner's, and uses nothing from the Lockbox.
+fn ceiling(scope: GrantScope) -> Option<(Access, bool)> {
+    match scope {
+        GrantScope::Tasks => None,
+        GrantScope::ReadOnly => Some((Access::Read, false)),
+        GrantScope::Notes => Some((Access::Act, false)),
+        GrantScope::Agent | GrantScope::Full => Some((Access::Act, true)),
+    }
+}
+
+/// Brings what the owner once gave `who` down to what a connection of `scope` may have, before its
+/// access is narrowed: a level left above it would keep opening that item's tools. Lines that shut
+/// it out stay. Returns how many lines changed.
+pub fn lower_to(lockbox: &Lockbox, who: &Who, scope: GrantScope) -> hq_lockbox::Result<usize> {
+    lockbox.narrow_grants(who, ceiling(scope).map(|(max, _)| max))
 }
 
 /// Everybody the owner can set a level for: the apps connected to HQ now, the agents with a key, and all
@@ -216,19 +306,14 @@ pub fn callers(db: &Database) -> Result<Vec<Caller>> {
     })?;
     let connections = grants.iter().filter_map(|g| {
         let scope = GrantScope::parse(&g.grant_scope)?;
-        // One that may only work on tasks sits on a machine that is not the owner's.
-        let (max, asks) = match scope {
-            GrantScope::Tasks => return None,
-            GrantScope::ReadOnly => (Access::Read, false),
-            GrantScope::Notes => (Access::Act, false),
-            GrantScope::Agent | GrantScope::Full => (Access::Act, true),
-        };
+        let (max, asks) = ceiling(scope)?;
         Some(Caller {
             who: caller(db, Some(&actors::grant(&g.id))).ok()?,
             name: shown(&g.label),
             kind: CallerKind::Connection,
             max,
             asks,
+            shut_out: false,
         })
     });
     let keys = keys.iter().filter(|p| p.revoked_at.is_none());
@@ -244,6 +329,7 @@ pub fn callers(db: &Database) -> Result<Vec<Caller>> {
             kind: CallerKind::Key,
             max,
             asks,
+            shut_out: false,
         })
     });
     Ok(connections
@@ -254,6 +340,7 @@ pub fn callers(db: &Database) -> Result<Vec<Caller>> {
             kind: CallerKind::Helpers,
             max: Access::Change,
             asks: true,
+            shut_out: false,
         }])
         .collect())
 }

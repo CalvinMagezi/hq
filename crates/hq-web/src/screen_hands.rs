@@ -33,6 +33,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             ["api", "budgets"]
                 // How often helpers ask is one of the preferences.
                 | ["api", "prefs"]
+                // Sends the words of a talk to a provider from then on.
+                | ["api", "talk", "settings"]
                 | ["api", "harness-sessions", _, "cap"]
         );
     }
@@ -47,6 +49,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "notifications", "approve-low-risk"]
             | ["api", "notifications", _, "action" | "answer"]
             | ["api", "asks", _, "answer"]
+            | ["api", "talk", _, "answer" | "pick" | "decline"]
             | ["api", "topics", "cards", _]
             | ["api", "offers", "answer"]
             | ["api", "suggestions", "now", "answer"]
@@ -72,6 +75,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "model", "background"]
             | ["api", "setup", "test" | "provider"]
             | ["api", "helper-setup", _, _]
+            // A shell on one of the owner's computers, and what is on it.
+            | ["api", "terminals", _, "view" | "input" | "resize" | "open"]
             | ["api", "harness-sessions"]
             | ["api", "harness-sessions", _, "send" | "answer" | "adopt" | "goal" | "resume"]
             | ["api", "agents", _, "resume"]
@@ -79,6 +84,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "oauth", "connector", "arm"]
             | ["api", "oauth", "clients"]
             | ["api", "oauth", "requests", _, "approve"]
+            | ["api", "oauth", "grants", _, "scope"]
             | ["api", "auth", "device-code"]
             | ["api", "auth", "devices", _, "keep"]
             | ["api", "chat-apps", _]
@@ -86,6 +92,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "github", "connect"]
             | ["api", "github", "repos", "confirm"]
             | ["api", "copilot", "signin"]
+            | ["api", "chatgpt", "signin" | "settings"]
+            | ["api", "chatgpt", "signin", "callback"]
             | ["api", "edge", "network"]
             | ["api", "suite", "sinks", "peer"]
             // Keys and the app lock.
@@ -93,6 +101,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "lockbox", "logins", "import"]
             | ["api", "lockbox", "items", _, "on"]
             | ["api", "lockbox", "google", "connect" | "finish"]
+            | ["api", "lockbox", "github", "connect"]
             | ["api", "lockbox", "tools", "connect" | "finish"]
             | ["api", "lock", "unlock" | "pin" | "remove" | "reset"]
             | ["api", "lock", "reset", "challenge"]
@@ -101,8 +110,10 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "suite", "confirm" | "offload"]
             // A click here is a click on another screen, without HQ's own card for that one.
             | ["api", "screen", _, "act"]
-            // What was copied there, and opening a locked computer, are the owner's alone.
-            | ["api", "screen", _, "clipboard" | "unlock"]
+            // What was copied there, opening a locked computer, adding or restoring a phone and
+            // the apps HQ stays out of are the owner's alone.
+            | ["api", "screen", _, "clipboard" | "unlock" | "phone" | "keep-out"]
+            | ["api", "screen", _, "phone", "restore"]
     )
 }
 

@@ -18,6 +18,7 @@ pub(crate) const LINKS: &[(&str, &str)] = &[
     ("settings/reminders", "/reminders"),
     ("web/activity", "/activity"),
     ("web/screen", "/screen"),
+    ("web/send", "/send"),
     ("helpers", "/helpers"),
     ("helpers/{id}", "/helpers/{id}"),
     ("inbox", "/inbox"),

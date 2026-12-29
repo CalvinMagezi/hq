@@ -30,6 +30,12 @@ object SettingsIndex {
         val extraAliases: List<String> = emptyList(),
     )
 
+    /** Other words a person looks for a row by. */
+    private val ROW_ALIASES: Map<String, List<String>> = mapOf(
+        SCREENS_ROW to listOf("screens", "unlock", "remote", "control"),
+        SEND_ROW to listOf("clipboard", "copy", "paste"),
+    )
+
     val SECTIONS: List<SectionSpec> = listOf(
         SectionSpec(SettingsPage.Keys, "model", { it.s(R.string.settings_label_model) }),
         SectionSpec(SettingsPage.Keys, "which_answers", { it.s(R.string.settings_label_which_answers) }),
@@ -56,7 +62,7 @@ object SettingsIndex {
         val pagesByName = SettingsWords.HOME_SPECS.associateBy { it.page }
 
         val pageEntries = SettingsWords.HOME_SPECS.map { spec ->
-            val routeAliases = spec.page?.let { p -> listOf(p.name.lowercase()) + pageAliases[p].orEmpty() }.orEmpty()
+            val routeAliases = spec.page?.let { p -> listOf(p.name.lowercase()) + pageAliases[p].orEmpty() }.orEmpty() + ROW_ALIASES[spec.key].orEmpty()
             SettingsIndexEntry(
                 page = spec.page,
                 rowKey = spec.key,

@@ -156,7 +156,7 @@ class HqServices private constructor(private val app: Context) {
                 HubService.wakeAlerts()
             }
             if (ChangeFrames.movesInbox(frame)) _inboxMoved.update { it + 1 }
-            if (example.hq.spike.WorkWakeRules.helpersMoved(frame)) example.hq.spike.WorkWake.poke()
+            if (example.hq.spike.WorkWakeRules.helpersMoved(frame) || example.hq.spike.WorkWakeRules.turnMoved(frame)) example.hq.spike.WorkWake.poke()
         }
         // Edge sessions arrive as frames the coordinator already reads; a change in its map is the work-wake loop's cue.
         scope.launch { edgeProgress.sessions.collect { example.hq.spike.WorkWake.poke() } }
@@ -215,6 +215,15 @@ class HqServices private constructor(private val app: Context) {
         scope.launch { while (true) { delay(beatMs(DOWN_POLL_MS, AWAY_BEAT_MS)); beat() } }
         scope.launch { AppVisibility.onScreen.drop(1).collect { if (it) { connection.kick(); beat() } } }
         scope.launch { connection.events.collect { chatSender.onEvent(it) } }
+        // "HQ replied" is posted here and not by the chat screen: the screen is gone once the app is swiped away.
+        val replyNotices = example.hq.spike.ui.chat.ReplyNotifier(app, scope) { thread ->
+            try {
+                background.messages(thread, limit = REPLY_PREVIEW_MESSAGES).lastOrNull { it.role != "user" }?.content
+            } catch (e: HqUnavailable) {
+                null
+            }
+        }
+        scope.launch { connection.events.collect { if (it is ChatEvent.ReplyNotice) replyNotices.show(it) } }
         scope.launch {
             kotlinx.coroutines.flow.combine(connection.connected, status) { up, s -> up && s !is Connection.Offline }
                 .collect { chatSender.setReady(it) }
@@ -318,6 +327,7 @@ class HqServices private constructor(private val app: Context) {
     companion object {
         private const val BACKGROUND_CALL_SECONDS = 10L
         const val CHAT_OUTBOX_FILE = "chat_outbox.json"
+        private const val REPLY_PREVIEW_MESSAGES = 10
         private const val LIVE_POLL_MS = 5_000L
         private const val DOWN_POLL_MS = 1_000L
         private const val HTTP_NOT_FOUND = 404

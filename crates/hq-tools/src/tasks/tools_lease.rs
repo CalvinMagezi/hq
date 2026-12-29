@@ -46,13 +46,24 @@ pub(super) fn ttl_secs(settings: &TasksConfig) -> i64 {
 }
 
 /// For an outside agent HQ can name: its proved actor id and the short name tasks are assigned
-/// to it by (`pr_codex` is `codex`). `None` for the owner, helpers and any caller with no proved
-/// actor, which still name their own queue.
+/// to it by (`pr_codex` is `codex`). A connection goes by the name the owner sees it under, not by
+/// its grant id, which nobody assigns a task to. `None` for the owner, helpers and any caller with
+/// no proved actor, which still name their own queue.
 fn own_queue_names(args: &Value) -> Option<(String, String)> {
     if !is_outside_agent(args) {
         return None;
     }
     let proved = proved_actor(args)?;
+    // An agent key carries a label too, and keeps its own id: only a grant's id names nobody.
+    let proved = match (
+        hq_db::actors::kind_of(&proved),
+        crate::harness_session::connector_label(args),
+    ) {
+        (Some(hq_db::actors::Kind::Grant), Some(label)) => {
+            crate::harness_session::connector_actor(label)
+        }
+        _ => proved,
+    };
     let short = t::name_forms(&proved).pop()?;
     Some((proved, short))
 }
@@ -1164,8 +1175,8 @@ impl HqTool for TaskReleaseTool {
         if asked_for_status && !done.status_applied {
             add_warning(
                 &mut out,
-                "Your lease had expired and the task has moved on, so its status was left as it is. \
-                 Your summary is on the task thread."
+                "The task's status was left as it is: it was already completed, or it moved on \
+                 after your lease expired. Your summary is on the task thread."
                     .to_string(),
             );
         }

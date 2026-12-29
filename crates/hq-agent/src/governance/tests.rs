@@ -1666,24 +1666,37 @@ async fn a_read_only_look_on_a_computer_needs_no_card_whatever_the_chat_read() {
     }
 }
 
-/// With nobody to ask (a watch, a follow-up turn), a look at files or git history in a work
-/// folder runs, a second one too once the first marked the chat. Everything else is still left for
-/// the owner: the same look elsewhere, GitHub (the owner's login), and running a program.
+/// A turn HQ started (a watch, a follow-up) looks wherever a typed one does, GitHub included,
+/// and builds and tests in a work folder. A push is still left for the owner.
 #[tokio::test]
-async fn a_turn_with_nobody_to_ask_runs_only_looks_inside_work_folders() {
+async fn a_turn_hq_started_looks_and_builds_as_a_typed_one_does() {
     let marker = hq_tools::host_run::MARKER_ARG;
     let work = "/home/alice/src/tool";
     let guardian = guardian_for(PermissionMode::Default, None);
     guardian.taint().set_unattended();
-    for argv in [
-        serde_json::json!(["git", "status"]),
-        serde_json::json!(["ls", "-la"]),
-        serde_json::json!(["git", "log", "--oneline"]),
-        serde_json::json!(["git", "-C", "/home/alice/src/other", "status"]),
-        serde_json::json!(["cat", "/home/alice/src/tool/README.md"]),
-        serde_json::json!(["df", "-h"]),
+    for (argv, folder) in [
+        (serde_json::json!(["git", "status"]), work),
+        (serde_json::json!(["ls", "-la"]), work),
+        (serde_json::json!(["git", "log", "--oneline"]), work),
+        (
+            serde_json::json!(["git", "-C", "/home/alice/src/other", "status"]),
+            work,
+        ),
+        (
+            serde_json::json!(["cat", "/home/alice/src/tool/README.md"]),
+            work,
+        ),
+        (serde_json::json!(["df", "-h"]), work),
+        (serde_json::json!(["git", "status"]), "/home/alice/notes"),
+        (
+            serde_json::json!(["cat", "/home/alice/Documents/tax.csv"]),
+            work,
+        ),
+        (serde_json::json!(["gh", "run", "view", "12"]), work),
+        (serde_json::json!(["widgetctl", "--version"]), work),
+        (serde_json::json!(["cargo", "test"]), work),
     ] {
-        let call = work_call(argv, work);
+        let call = work_call(argv, folder);
         let ran = run_on_computer(&guardian, &call).await;
         let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{call}: {ran}"));
         // `git -C <folder>` is that command run in that folder.
@@ -1694,23 +1707,12 @@ async fn a_turn_with_nobody_to_ask_runs_only_looks_inside_work_folders() {
             "{call}"
         );
     }
-    assert!(guardian.taint().is_tainted() && !guardian.taint().is_hard_tainted());
-    for (argv, folder) in [
-        (serde_json::json!(["git", "status"]), "/home/alice/notes"),
-        (
-            serde_json::json!(["cat", "/home/alice/Documents/tax.csv"]),
-            work,
-        ),
-        (
-            serde_json::json!(["git", "-C", "/home/alice/notes", "log"]),
-            work,
-        ),
-        (serde_json::json!(["gh", "run", "view", "12"]), work),
-        (serde_json::json!(["widgetctl", "--version"]), work),
-        (serde_json::json!(["cargo", "test"]), work),
-        (serde_json::json!(["git", "push", "origin", "hq/x"]), work),
+    for argv in [
+        serde_json::json!(["git", "push", "origin", "hq/x"]),
+        serde_json::json!(["cat", "/home/alice/.ssh/id_ed25519"]),
+        serde_json::json!(["curl", "https://example.com"]),
     ] {
-        let call = work_call(argv, folder);
+        let call = work_call(argv, work);
         let text = run_on_computer(&guardian, &call).await;
         assert!(
             text.contains("nobody is here to approve") && !text.contains(marker),
@@ -1727,8 +1729,8 @@ fn work_call(argv: Value, folder: &str) -> Value {
 
 /// Building, testing and git bookkeeping in one of the owner's work folders run with no card, in
 /// a hard tainted chat too, because the shapes cannot carry anything out. A folder outside the
-/// work folders, and everything that can carry something out or destroy something, still asks, and
-/// a turn with nobody to ask runs none of it.
+/// work folders, and everything that can carry something out or destroy something, still asks, on
+/// a turn HQ started too.
 #[tokio::test]
 async fn project_commands_in_a_work_folder_need_no_card_and_the_rest_still_asks() {
     let marker = hq_tools::host_run::MARKER_ARG;
@@ -1786,12 +1788,12 @@ async fn project_commands_in_a_work_folder_need_no_card_and_the_rest_still_asks(
         );
         assert!(!text.contains(marker), "{call}: {text}");
     }
-    // Nobody to ask: none of it runs.
+    // Nobody to ask: a push is left for the owner.
     let alone = guardian_for(PermissionMode::Default, None);
     alone.taint().set_unattended();
     let text = run_on_computer(
         &alone,
-        &work_call(serde_json::json!(["cargo", "test"]), work),
+        &work_call(serde_json::json!(["git", "push", "origin", "x"]), work),
     )
     .await;
     assert!(text.contains("nobody is here to approve"), "{text}");
@@ -1960,25 +1962,17 @@ async fn an_allowed_kind_of_command_holds_in_a_tainted_chat_but_a_sensitive_one_
     assert!(!text.contains(marker), "{text}");
 }
 
-/// With nobody to ask, a read-only look does not run either: the owner's words started none.
+/// On a turn HQ started, a look that only prints runs as on a typed one, with or without a store.
 #[tokio::test]
-async fn a_read_only_look_never_runs_on_a_turn_with_nobody_to_ask() {
+async fn a_read_only_look_runs_on_a_turn_with_nobody_to_ask() {
     let version = probe_call(serde_json::json!(["widgetctl", "--version"]));
     let db = Arc::new(hq_db::Database::open_memory().unwrap());
     for store in [Some(&db), None] {
         let guardian = guardian_for(PermissionMode::Default, store);
         guardian.taint().set_unattended();
         let text = run_on_computer(&guardian, &version).await;
-        assert!(!text.contains(hq_tools::host_run::MARKER_ARG), "{text}");
+        assert!(text.contains(hq_tools::host_run::MARKER_ARG), "{text}");
     }
-    // Without a store the model is told what was left for the owner, and why.
-    let guardian = guardian_for(PermissionMode::Default, None);
-    guardian.taint().set_unattended();
-    assert!(
-        run_on_computer(&guardian, &version)
-            .await
-            .contains("nobody is here to approve")
-    );
 }
 
 /// A do-nothing tool under a real tool's name, so governance applies that tool's rules.
@@ -3168,7 +3162,7 @@ async fn an_unattended_turn_runs_no_cloud_command() {
             let guardian = guardian_for(PermissionMode::Default, store);
             guardian.taint().set_unattended();
             let text = run_on_computer(&guardian, &call).await;
-            assert!(!text.contains(marker), "{text}");
+            assert!(!text.contains(marker), "{call} {text}");
         }
     }
 }
@@ -3880,4 +3874,45 @@ fn a_find_that_names_a_task_from_outside_text_marks_the_chat() {
         .unwrap();
     assert!(found(&id));
     assert!(!found("SITE-999"));
+}
+
+/// A job split off reads nothing of the turn that wrote its instructions, so the runtime hands on
+/// what that turn had read. The model cannot say it for itself, in either direction.
+#[tokio::test]
+async fn a_split_carries_what_the_turn_read_and_never_the_models_word_for_it() {
+    let arg = hq_tools::split_work::TAINT_ARG;
+    for mode in [PermissionMode::Default, PermissionMode::BypassPermissions] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode, Some(&db));
+        let forged = serde_json::json!({"parts": [], arg: "nothing"});
+        let seen: Value =
+            serde_json::from_str(&run_echo(&guardian, "split_work", &forged).await).unwrap();
+        assert!(seen.get(arg).is_none(), "{seen}");
+        guardian.taint().mark("web_fetch");
+        let seen: Value =
+            serde_json::from_str(&run_echo(&guardian, "split_work", &forged).await).unwrap();
+        assert_eq!(seen[arg], "web_fetch", "{seen}");
+    }
+}
+
+/// Two chats share one screen. The second is turned back before the call reaches the tool.
+#[tokio::test]
+async fn two_chats_do_not_click_one_screen_at_once() {
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let chat = |scope: &str| {
+        let mut guardian = guardian_for(PermissionMode::BypassPermissions, None);
+        guardian.set_job_scope(Some(scope.to_string()));
+        guardian.set_owner_approval(Some(OwnerApproval::new(db.clone(), scope)));
+        guardian
+    };
+    let (one, two) = (chat("web:hands-one"), chat("web:hands-two"));
+    let click = serde_json::json!({"action": "act", "host": "hands-gate-desk"});
+    let busy = |text: &str| text.contains("another job beside this chat is using");
+    assert!(!busy(&run_echo(&one, "computer_screen", &click).await));
+    assert!(busy(&run_echo(&two, "computer_screen", &click).await));
+    let look = serde_json::json!({"action": "look", "host": "hands-gate-desk"});
+    assert!(!busy(&run_echo(&two, "computer_screen", &look).await));
+    hq_tools::hands::release("web:hands-one");
+    assert!(!busy(&run_echo(&two, "computer_screen", &click).await));
+    hq_tools::hands::release("web:hands-two");
 }

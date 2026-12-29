@@ -24,7 +24,9 @@ const CONTACTS: &str = CONTACTS_LOOKUP_SKILL;
 const FINANCE: &str = FINANCE_IMPORT_SKILL;
 const OFFICE: &str = "office-authoring";
 const PRICE_RESEARCH: &str = "local-price-research";
+const RESEARCH: &str = "research";
 const CANVAS: &str = "canvas-design";
+const KIBIINA: &str = "kibiina";
 
 fn assets_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/skills")
@@ -125,8 +127,10 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             OFFICE,
             "project-profiles",
             PRICE_RESEARCH,
+            RESEARCH,
             CONTACTS,
             FINANCE,
+            KIBIINA,
             CANVAS
         ],
         "every built-in is active on a fresh config"
@@ -149,8 +153,10 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             OFFICE,
             "project-profiles",
             PRICE_RESEARCH,
+            RESEARCH,
             CONTACTS,
             FINANCE,
+            KIBIINA,
             CANVAS
         ]
     );
@@ -171,8 +177,10 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             OFFICE,
             "project-profiles",
             PRICE_RESEARCH,
+            RESEARCH,
             CONTACTS,
             FINANCE,
+            KIBIINA,
             CANVAS
         ]
     );
@@ -715,6 +723,20 @@ fn local_price_research_fires_on_compare_requests_and_not_on_one_lookup() {
     ));
     assert!(fires("build a price comparison of rent by district"));
     assert!(!fires("how much is a litre of petrol today"));
+}
+
+#[test]
+fn research_fires_when_asked_to_look_into_something_and_not_on_small_talk() {
+    let dir = tempfile::tempdir().unwrap();
+    let _now = set_active_for_this_thread(Some(&[RESEARCH]));
+    sync_builtin_skills(dir.path(), &[RESEARCH]).unwrap();
+    let index = crate::skills::SkillHintIndex::build(dir.path());
+    let fires = |t: &str| index.matching(t).any(|n| n == RESEARCH);
+    assert!(fires(
+        "could you research which solar backup suits one laptop"
+    ));
+    assert!(fires("please look into whether that lender is licensed"));
+    assert!(!fires("remind me to call the bank tomorrow"));
 }
 
 #[test]

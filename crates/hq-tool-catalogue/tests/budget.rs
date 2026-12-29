@@ -27,7 +27,6 @@ const LONG_ON_PURPOSE: &[(&str, usize)] = &[
     ("charter", 1250),
     ("desktop_mod", 950),
     ("e2e", 1600),
-    ("github_read", 750),
     ("harness_session_events", 750),
     ("harness_session_send", 850),
     ("harness_session_spawn", 1450),

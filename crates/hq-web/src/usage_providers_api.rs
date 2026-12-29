@@ -10,7 +10,9 @@ use axum::{Json, extract::State, response::IntoResponse};
 use chrono::{DateTime, Utc};
 use futures::future::join_all;
 use hq_core::config::{BackendEntry, BackendKind, HqConfig};
-use hq_db::usage_ledger::{LedgerWindows, ledger_windows};
+use hq_db::usage_ledger::{
+    GroupBy, LedgerTokens, LedgerWindows, UsageRow, grouped_usage, ledger_tokens, ledger_windows,
+};
 use hq_llm::backend_chain::{ConfigCredentials, resolve_credential};
 use hq_llm::provider::LlmError;
 use hq_llm::provider_usage::{
@@ -30,6 +32,9 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 const DEFAULT_OPENROUTER_BASE: &str = "https://openrouter.ai/api/v1";
 const DEFAULT_ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
 const DEFAULT_OPENCODE_GO_BASE: &str = "https://opencode.ai/inference/go/openai/v1";
+/// The span the per-model token totals cover, and the most models they name.
+const MODEL_TOTALS_SECS: i64 = 30 * 24 * 60 * 60;
+const MODEL_TOTALS_MAX: usize = 12;
 
 type Fetched = Result<ProviderReading, Failure>;
 
@@ -53,6 +58,22 @@ struct Row {
     /// What the latest ordinary response said about the remaining quota, with no extra request.
     rate_limit: Option<hq_llm::ratelimit::RateLimitReading>,
     note: Option<String>,
+    /// `chatgpt` for the owner's ChatGPT plan, so a screen can name it and show what HQ used.
+    plan: Option<&'static str>,
+    /// Tokens HQ sent to and read from this backend.
+    tokens: LedgerTokens,
+}
+
+const CHATGPT_PLAN_NOTE: &str = "OpenAI does not tell apps how much of your ChatGPT plan is left. These are the tokens HQ used. ChatGPT's settings show the rest.";
+
+/// The plan reports no numbers: HQ adds what it used itself, and that the limit was hit.
+fn as_chatgpt_plan(mut row: Row, limit_reached: bool) -> Row {
+    row.plan = Some("chatgpt");
+    row.note = Some(CHATGPT_PLAN_NOTE.to_string());
+    if limit_reached {
+        row.status = "empty";
+    }
+    row
 }
 
 fn note_for(adapter: Adapter) -> Option<&'static str> {
@@ -145,6 +166,8 @@ fn row(
         provider,
         ledger,
         note,
+        plan: None,
+        tokens: LedgerTokens::default(),
     }
 }
 
@@ -272,6 +295,38 @@ fn anthropic_api_entry(config: &HqConfig, env_key: Option<&str>) -> Option<Backe
     .ok()
 }
 
+/// What one model used. `input_tokens` includes what was served from the provider's cache.
+#[derive(Debug, Serialize, PartialEq)]
+struct ModelTotal {
+    model: String,
+    calls: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    cache_read_tokens: i64,
+}
+
+/// The models that used the most tokens, most first. Placeholder names (`<synthetic>`) and the
+/// on-device embedding model are not models the owner chose, so they are left out.
+fn model_totals(rows: Vec<UsageRow>) -> Vec<ModelTotal> {
+    let mut totals: Vec<ModelTotal> = rows
+        .into_iter()
+        .filter(|r| r.input_tokens + r.output_tokens > 0)
+        .filter(|r| !(r.key.is_empty() || r.key.starts_with('<') || r.key.starts_with("model2vec")))
+        .map(|r| ModelTotal {
+            model: r.key,
+            calls: r.calls,
+            input_tokens: r.input_tokens,
+            output_tokens: r.output_tokens,
+            cache_read_tokens: r.cache_read_tokens,
+        })
+        .collect();
+    totals.sort_by(|a, b| {
+        (b.input_tokens + b.output_tokens).cmp(&(a.input_tokens + a.output_tokens))
+    });
+    totals.truncate(MODEL_TOTALS_MAX);
+    totals
+}
+
 pub(crate) async fn usage_providers_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -295,10 +350,31 @@ pub(crate) async fn usage_providers_handler(
             .db
             .with_conn(|conn| ledger_windows(conn, &entry.name, now.timestamp()))
             .unwrap_or_default();
-        pending.push(row_for(entry, &config, &creds, ledger, now));
+        let tokens = state
+            .db
+            .with_conn(|conn| ledger_tokens(conn, &entry.name, now.timestamp()))
+            .unwrap_or_default();
+        let is_plan = entry.kind == BackendKind::ChatgptPlan;
+        let row = row_for(entry, &config, &creds, ledger, now);
+        pending.push(async move {
+            let mut row = row.await;
+            row.tokens = tokens;
+            if is_plan {
+                row = as_chatgpt_plan(row, hq_llm::chatgpt::limit_reached());
+            }
+            row
+        });
     }
     let rows = join_all(pending).await;
-    Ok(Json(json!({ "generated_at": now, "backends": rows })))
+    let since = now.timestamp() - MODEL_TOTALS_SECS;
+    let models = state
+        .db
+        .with_conn(|conn| grouped_usage(conn, since, GroupBy::Model))
+        .map(model_totals)
+        .unwrap_or_default();
+    Ok(Json(
+        json!({ "generated_at": now, "backends": rows, "models": models }),
+    ))
 }
 
 #[cfg(test)]
@@ -317,6 +393,26 @@ mod tests {
             today,
             ..LedgerWindows::default()
         }
+    }
+
+    #[test]
+    fn model_totals_name_the_heaviest_first_and_skip_what_no_one_chose() {
+        let used = |key: &str, input, output| UsageRow {
+            key: key.into(),
+            calls: 1,
+            input_tokens: input,
+            output_tokens: output,
+            ..UsageRow::default()
+        };
+        let totals = model_totals(vec![
+            used("small-model", 10, 1),
+            used("big-model", 1_000, 50),
+            used("<synthetic>", 900, 9),
+            used("model2vec/embedder", 5_000, 0),
+            used("never-answered", 0, 0),
+        ]);
+        let names: Vec<&str> = totals.iter().map(|t| t.model.as_str()).collect();
+        assert_eq!(names, ["big-model", "small-model"]);
     }
 
     #[test]
@@ -367,6 +463,15 @@ mod tests {
         let mut declared = HqConfig::default();
         declared.backends.backends.push(entry);
         assert!(anthropic_api_entry(&declared, Some("sk-test")).is_none());
+    }
+
+    #[test]
+    fn a_chatgpt_plan_row_says_what_it_cannot_know_and_when_it_is_used_up() {
+        let subscription = || row(&entry("a"), Adapter::Subscription, None, ledger(0.0));
+        let open = as_chatgpt_plan(subscription(), false);
+        assert_eq!((open.status, open.plan), ("subscription", Some("chatgpt")));
+        assert!(open.note.unwrap().contains("does not tell apps"));
+        assert_eq!(as_chatgpt_plan(subscription(), true).status, "empty");
     }
 
     #[test]

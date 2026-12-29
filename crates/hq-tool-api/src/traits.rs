@@ -288,6 +288,7 @@ mod tests {
             "canvas_look",
             // The owner's keys and sign-ins. Neither answers an outside agent until the owner has
             // tapped a card for that item (`hq_tools::lockbox::door`), and then it only looks.
+            "github",
             "google",
             "lockbox",
             "lockbox_call",
@@ -297,10 +298,17 @@ mod tests {
             "lockbox_from_file",
             // A browser HQ runs for a test. It starts only on the owner's card for that very run.
             "test_browser",
+            // The shared list of one app test: areas, bugs and second tries. It drives no browser.
+            "app_test",
+            // Text for the owner to copy on another device. Nothing can be read back.
+            "send_to_devices",
             // What one agent warns the next about. An agent with its own key is who it is for.
             "trail_marks",
             // The owner's screens. Nothing is seen or touched before a card that names the agent.
             "computer_screen",
+            // Full control of named computers for a named agent, on the owner's card (the owner's choice,
+            // 2026-12-29). Nothing runs before it.
+            "full_pass",
         ];
         for name in names(Trait::KeyNotes) {
             assert_eq!(
@@ -337,7 +345,7 @@ mod tests {
         // Nothing the owner must approve, nothing that starts or reaches outside HQ. The two that use
         // the owner's keys can do both for HQ itself; for an agent's key they refuse every call that
         // sends, shares, changes or deletes (`hq-mcp/tests/lockbox_from_outside.rs`).
-        let refuses_outsiders = ["google", "lockbox_call"];
+        let refuses_outsiders = ["github", "google", "lockbox_call"];
         for name in names(Trait::KeyAgent) {
             if refuses_outsiders.contains(name) {
                 assert!(has(name, Trait::OwnerAttested), "{name}");

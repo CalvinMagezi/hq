@@ -27,9 +27,9 @@ mod batch_approve;
 mod brief_asks;
 mod briefs_api;
 mod chat_folders_api;
-mod chat_reviewed_api;
 mod chat_scrub_api;
 mod chat_uploads;
+mod chatgpt_signin_api;
 mod copilot_signin_api;
 mod copilot_usage_api;
 mod desk_cap_api;
@@ -56,6 +56,7 @@ mod lane_quotas_api;
 mod list_etag;
 mod lock_guard;
 mod lockbox_api;
+mod lockbox_cards;
 mod lockbox_pass;
 mod lockbox_picks;
 mod lockbox_sign_in_api;
@@ -98,6 +99,7 @@ mod screen_hands;
 mod secrets_api;
 mod security_headers;
 mod self_watch_api;
+mod sent_api;
 mod session_driver;
 mod session_folders_api;
 mod sessions_api;
@@ -121,6 +123,7 @@ mod task_claims_api;
 mod tasks_api;
 mod tasks_watch;
 mod teams_api;
+mod terminals_api;
 mod thread_search_api;
 mod threads_api;
 pub mod tls;
@@ -440,6 +443,10 @@ pub fn install_ask_runner(state: &Arc<WsState>) {
     ws::report_streams_after_restart(state);
     if !hq_tools::send_to_topic::install_sender(Arc::new(ws::WebTopicSender::new(state))) {
         tracing::warn!("a topic sender was already installed; keeping it");
+    }
+    // And `split_work`, which starts jobs beside the chat.
+    if !hq_tools::split_work::install_starter(Arc::new(ws::WebJobStarter::new(state))) {
+        tracing::warn!("a job starter was already installed; keeping it");
     }
     // The advisor behind the pre-PR review in `harness_session_publish`.
     hq_tools::advisor::install_for_publish();

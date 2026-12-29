@@ -14,7 +14,7 @@ fn requests(db: &hq_db::Database) -> usize {
     hq_db::value_items::list_filtered(db, None, None, 50)
         .unwrap()
         .iter()
-        .filter(|i| i.source_task == "mcp-connector" && i.title.contains(" wants to run "))
+        .filter(|i| i.source_task == "mcp-connector" && i.title.contains(" wants to "))
         .count()
 }
 
@@ -109,4 +109,38 @@ async fn hq_read_refuses_a_batch() {
         "{read}"
     );
     assert_eq!(requests(&state.db), 0);
+}
+
+#[tokio::test]
+async fn a_list_of_skill_changes_is_one_card_and_one_yes() {
+    let (app, state, vault) = app_and_db();
+    let db = &state.db;
+    let token = full_access(&app).await;
+    let skill = |name: &str| vault.path().join("skills").join(name).join("SKILL.md");
+    for name in ["first", "second"] {
+        std::fs::create_dir_all(skill(name).parent().unwrap()).unwrap();
+        std::fs::write(skill(name), "---\ndescription: \"d\"\n---\nBody\n").unwrap();
+    }
+    // Longer than an ordinary card holds: a card for this list may carry it.
+    let text = format!("---\ndescription: \"d\"\n---\n{}\n", "A rule. ".repeat(600));
+    let list = call_with(
+        "skill_manage",
+        json!({"action": "batch", "changes": [
+            {"action": "delete", "name": "first"},
+            {"action": "write_file", "name": "second", "content": text},
+        ]}),
+    );
+
+    let (_, _, wait) = send(&app, mcp(&token, list.clone())).await;
+    assert!(text_of(&wait).contains("Waiting for the owner"), "{wait}");
+    let ask = newest_request(db);
+    assert_eq!(ask.title, "Claude on the web wants to change 2 skills");
+    assert_eq!(requests(db), 1, "one card for both changes");
+    assert!(skill("first").exists(), "nothing runs before the yes");
+
+    assert!(hq_db::value_items::approve_by_id(db, &ask.id).unwrap());
+    let (_, _, ran) = send(&app, mcp(&token, list)).await;
+    assert_eq!(ran["result"]["isError"], false, "{ran}");
+    assert!(!skill("first").exists());
+    assert_eq!(std::fs::read_to_string(skill("second")).unwrap(), text);
 }

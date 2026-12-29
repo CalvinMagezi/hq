@@ -1,0 +1,1 @@
+**Desktop terminals work better from other apps.** Waits no longer outlast the connection, reading "since" gives only what changed, and the list says which tool runs in each terminal and why a computer did not answer.

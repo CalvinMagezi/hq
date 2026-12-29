@@ -50,6 +50,7 @@ import example.hq.spike.R
 import example.hq.spike.data.BrowserChoice
 import example.hq.spike.data.GooglePlace
 import example.hq.spike.data.GoogleSignIn
+import example.hq.spike.data.LockboxChosen
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
@@ -62,6 +63,7 @@ import example.hq.spike.data.LockboxWho
 import example.hq.spike.data.NewLockboxKey
 import example.hq.spike.data.ToolSignIn
 import example.hq.spike.data.answerNotification
+import example.hq.spike.data.connectGitHub
 import example.hq.spike.data.connectGoogle
 import example.hq.spike.data.connectTool
 import example.hq.spike.data.finishGoogle
@@ -107,12 +109,15 @@ internal class LockboxActions(
     val onSwitch: (String, Boolean) -> Unit,
     val onShut: (Boolean) -> Unit,
     /** One caller's level for one item, or for every tool when none is named; then back to the sheet it came from. */
-    val onLevel: (LockboxCaller, LockboxAccess, String?, LockboxSheet) -> Unit,
+    /** The last one is how many seconds the level lasts, null for until changed. */
+    val onLevel: (LockboxCaller, LockboxAccess, String?, LockboxSheet, Long?) -> Unit,
     val onTakeBack: (LockboxPermission) -> Unit,
     val onRetry: () -> Unit,
     /** Begins a sign-in and opens Google; whether it got that far. */
     val onGoogle: suspend (GoogleSignIn) -> Boolean = { false },
     val onFinishGoogle: suspend (String) -> Boolean = { false },
+    /** Opens GitHub to connect it, or to sign in again to the item named. */
+    val onGitHub: suspend (String, List<LockboxChosen>) -> Boolean = { _, _ -> false },
     /** Where the owner has a Google client already; none when HQ cannot say. */
     val googleFound: suspend () -> List<GooglePlace> = { emptyList() },
     /** The same for another tool, which may want no sign-in at all. */
@@ -140,6 +145,8 @@ internal sealed interface LockboxSheet {
 
     /** A Google sign-in: the name of one to renew, empty for a new one. */
     data class Google(val again: String = "") : LockboxSheet
+
+    data class GitHub(val again: String = "") : LockboxSheet
 
     /** The same for another tool, or one HQ knows the address of. */
     data class Tool(val again: String = "", val known: KnownTool? = null) : LockboxSheet
@@ -263,11 +270,12 @@ internal fun LockboxPage() {
             onRemove = { name -> scope.launch { if (change { removeLockboxKey(name) }) sheet = null } },
             onSwitch = { name, on -> scope.launch { change { switchLockboxKey(name, on) } } },
             onShut = { shut -> scope.launch { change { shutLockbox(shut) } } },
-            onLevel = { caller, access, item, back -> scope.launch { if (change { setLockboxLevel(caller.who, access, item) }) sheet = back } },
+            onLevel = { caller, access, item, back, forSecs -> scope.launch { if (change { setLockboxLevel(caller.who, access, item, forSecs) }) sheet = back } },
             onTakeBack = { p -> scope.launch { change { takeBackLockbox(p) } } },
             onRetry = { scope.launch { load() } },
             onGoogle = { s -> begin(s.again) { connectGoogle(s) } == ToolStep.SignIn },
             onFinishGoogle = { address -> change { finishGoogle(address) } },
+            onGitHub = { again, agents -> begin(again) { connectGitHub(agents) } == ToolStep.SignIn },
             googleFound = { try { client.googleFound() } catch (e: HqUnavailable) { emptyList() } },
             onTool = { s -> begin(s.again) { connectTool(s) } },
             onFinishTool = { address -> change { finishTool(address) } },
@@ -366,6 +374,7 @@ private fun OpenSheet(s: SheetScope, sheet: LockboxSheet) {
         }
         is LockboxSheet.Key -> AddKeySheet(s, sheet.login)
         is LockboxSheet.Google -> ConnectGoogle(s, sheet.again)
+        is LockboxSheet.GitHub -> ConnectGitHub(s, sheet.again)
         is LockboxSheet.Tool -> ConnectTool(s, itemOf(sheet.again), sheet.known)
     }
 }
@@ -411,8 +420,10 @@ private fun Tools(s: SheetScope) {
     }
     Head(stringResource(R.string.lockbox_pick))
     val google = stringResource(R.string.lockbox_pick_google)
+    val github = stringResource(R.string.lockbox_pick_github)
     val picks = buildList {
         add(PickOne("google", if (tools.any { it.isGoogle }) stringResource(R.string.lockbox_pick_google_more) else google, google, null, LockboxSheet.Google()))
+        if (tools.none { it.isGitHub }) add(PickOne("github", github, github, null, LockboxSheet.GitHub()))
         LockboxLevels.toConnect(s.box).forEach { add(PickOne(it.label, it.label, it.label, null, LockboxSheet.Tool("", it))) }
         add(PickOne("other", stringResource(R.string.lockbox_tool_other), "", HqIcons.Plus, LockboxSheet.Tool()))
         add(PickOne("key", stringResource(R.string.lockbox_pick_key), "", HqIcons.Key, LockboxSheet.Key(login = false)))
@@ -463,23 +474,4 @@ private fun Agents(s: SheetScope) {
         }
     }
     if (!s.box.shut && s.box.items.isNotEmpty()) OutlineButton(stringResource(R.string.lockbox_shut_now), enabled = !s.busy, color = Mts.DangerText) { s.actions.onShut(true) }
-}
-
-/** The row on What HQ may do that opens the Lockbox. */
-@Composable
-internal fun LockboxRow(onOpen: () -> Unit) {
-    Column(Modifier.padding(top = 12.dp)) {
-        Group {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.row_lockbox), style = HqType.BodyBold, color = Mts.Ink)
-                    Text(stringResource(R.string.sethint_lockbox), style = Small, color = Mts.InkMuted)
-                }
-                Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
-            }
-        }
-    }
 }

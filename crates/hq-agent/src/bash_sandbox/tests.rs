@@ -13,7 +13,6 @@ fn ctx(network: bool) -> SandboxContext {
         hidden_dirs: vec![PathBuf::from("/home/u/.hq/run")],
         hidden_sockets: vec![PathBuf::from("/home/u/.hq/run/host/host.sock")],
         network,
-        read_only: false,
     }
 }
 
@@ -42,7 +41,6 @@ fn unsandboxed(passthrough: &[&str]) -> BashSettings {
         sandbox: BashSandboxMode::Off,
         network: true,
         writable_paths: Vec::new(),
-        read_only: false,
         vault: None,
         confined_to: None,
         free: false,
@@ -171,7 +169,6 @@ fn run_wrapped(backend: &Backend, dir: &Path, secret: &Path, command: &str) -> (
         hidden_dirs: Vec::new(),
         hidden_sockets: Vec::new(),
         network: false,
-        read_only: false,
     };
     let Launch::Wrapped { program, args } = wrap(backend, &ctx, command) else {
         panic!("expected a wrapped launch");
@@ -234,7 +231,6 @@ async fn seatbelt_lets_a_command_read_a_read_only_directory_but_not_write_into_i
         hidden_dirs: Vec::new(),
         hidden_sockets: Vec::new(),
         network: false,
-        read_only: false,
     };
     let run = |command: &str| {
         let Launch::Wrapped { program, args } = wrap(backend, &ctx, command) else {
@@ -283,7 +279,6 @@ async fn required_sandbox_runs_real_commands_with_spaced_paths() {
         sandbox: BashSandboxMode::Required,
         network: true,
         writable_paths: vec![spaced.clone()],
-        read_only: false,
         vault: None,
         confined_to: None,
         free: false,
@@ -366,8 +361,6 @@ fn a_free_command_reaches_everything_but_hqs_own_places() {
         "a second bind of the root would cover /proc: {args:?}"
     );
 
-    let looks = BashSettings::read_only(&Default::default()).free();
-    assert!(!looks.free);
     let bound = settings.confined_to(vec![PathBuf::from("/tmp")]).free();
     assert!(!bound.free);
 }
@@ -603,88 +596,6 @@ fn working_or_opted_out_sandbox_files_nothing() {
     );
 }
 
-#[test]
-fn read_only_context_leaves_only_scratch_writable() {
-    let mut settings = BashSettings::read_only(&BashConfig::default());
-    settings.writable_paths = vec![PathBuf::from("/should/not/appear")];
-    let ctx = SandboxContext::for_process(&settings);
-    let home = dirs::home_dir().and_then(|h| h.canonicalize().ok());
-    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
-    assert!(
-        !ctx.writable
-            .iter()
-            .any(|p| Some(p) == home.as_ref() || *p == cwd)
-    );
-    assert!(!ctx.network);
-}
-
-#[test]
-fn read_only_settings_refuse_without_a_backend() {
-    let settings = BashSettings::read_only(&BashConfig::default());
-    assert!(matches!(
-        plan_launch_with(&settings, "ls", None),
-        Launch::Refused(_)
-    ));
-}
-
-#[tokio::test]
-async fn read_only_bash_cannot_write_to_cwd_or_home() {
-    if available_backend().is_none() {
-        eprintln!("skipped: no sandbox backend on this host");
-        return;
-    }
-    let probe = format!("hq-ro-probe-{}", std::process::id());
-    let in_home = dirs::home_dir().unwrap().join(&probe);
-    let command = format!("touch ./{probe}; touch '{}'; ls", in_home.display());
-    let out = run_bash(BashSettings::read_only(&BashConfig::default()), &command).await;
-    let cwd_file = std::env::current_dir().unwrap().join(&probe);
-    let leaked = cwd_file.exists() || in_home.exists();
-    let _ = std::fs::remove_file(&cwd_file);
-    let _ = std::fs::remove_file(&in_home);
-    assert!(!leaked, "read-only bash wrote to disk: {out}");
-}
-
-#[test]
-fn read_only_seatbelt_profile_closes_local_ipc_and_app_launchers() {
-    let mut context = ctx(false);
-    context.read_only = true;
-    let profile = seatbelt_profile(&context);
-    assert!(profile.contains("(deny network*)"));
-    assert!(profile.contains("/usr/bin/open") && profile.contains("launchctl"));
-    assert!(
-        !seatbelt_profile(&ctx(false)).contains("(deny network*)"),
-        "normal bash keeps unix sockets"
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn read_only_bash_still_investigates_but_cannot_launch_apps() {
-    if available_backend().is_none() {
-        return;
-    }
-    let out = run_bash(
-        BashSettings::read_only(&BashConfig::default()),
-        "ls / >/dev/null && echo listed; git --version; /usr/bin/open -a Calculator; echo after",
-    )
-    .await;
-    assert!(
-        out.contains("listed") && out.contains("git version"),
-        "{out}"
-    );
-    assert!(out.contains("after"), "{out}");
-    assert!(!out.to_lowercase().contains("calculator.app"), "{out}");
-    let launched = run_bash(
-        BashSettings::read_only(&BashConfig::default()),
-        "/usr/bin/open -a Calculator; echo rc=$?; cp /usr/bin/true /tmp/hq-ro-exec && /tmp/hq-ro-exec; echo copied_rc=$?; rm -f /tmp/hq-ro-exec",
-    )
-    .await;
-    assert!(
-        !launched.contains("rc=0"),
-        "open or a copied binary ran: {launched}"
-    );
-}
-
 /// HQ's control plane: the host's token and sockets, the ssh multiplex sockets, the pairing key and
 /// the web sign-in. A command that reached any of them would act as HQ outside the sandbox.
 #[cfg(unix)]
@@ -806,7 +717,6 @@ fn assert_control_plane_unreachable(backend: &Backend) {
         hidden_sockets: sockets_under(&hidden),
         hidden_dirs: hidden,
         network: true,
-        read_only: false,
     };
     let run = |command: &str| {
         let Launch::Wrapped { program, args } = wrap(backend, &ctx, command) else {
@@ -925,7 +835,6 @@ async fn bwrap_keeps_a_command_off_the_vaults_database_and_loaded_folders() {
         hidden_sockets: Vec::new(),
         hidden_dirs: existing_canonical(vec![layout.data.clone()]),
         network: false,
-        read_only: false,
     };
     let Launch::Wrapped { program, args } = wrap(
         backend,

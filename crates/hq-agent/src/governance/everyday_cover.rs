@@ -56,9 +56,9 @@ impl GovernedTool {
     }
 
     /// Ordinary project work and a private save (`host_run::everyday`).
-    fn everyday_kind(&self, args: &mut Value) -> bool {
+    pub(super) fn everyday_kind(&self, args: &mut Value) -> bool {
         use hq_tools::host_run::everyday::{Everyday, mark_private_save};
-        if self.inner.name() != hq_tools::host_run::TOOL || self.taint.is_unattended() {
+        if self.inner.name() != hq_tools::host_run::TOOL {
             return false;
         }
         match hq_tools::host_run::everyday_here(args) {
@@ -66,11 +66,12 @@ impl GovernedTool {
                 Self::mark_host_run(args);
                 hq_tools::host_run::restore::mark_cover(args);
             }
-            Some(Everyday::PrivateSave) => {
+            // Saving into a Drive stays with a turn the owner is in.
+            Some(Everyday::PrivateSave) if !self.taint.is_unattended() => {
                 Self::mark_host_run(args);
                 mark_private_save(args);
             }
-            Some(Everyday::Sealed) | None => return false,
+            Some(Everyday::PrivateSave | Everyday::Sealed) | None => return false,
         }
         true
     }
@@ -79,8 +80,9 @@ impl GovernedTool {
     /// send or see a login. What it prints counts as outside text, like any other look's.
     pub(super) fn runs_sealed(&self, args: &mut Value) -> bool {
         use hq_tools::host_run::everyday::{Everyday, mark_sealed};
+        // A cloud account's data stays with a turn the owner is in.
         let covers = self.inner.name() == hq_tools::host_run::TOOL
-            && !self.taint.is_unattended()
+            && !(self.taint.is_unattended() && hq_tools::host_run::cloud_read(args))
             && hq_tools::host_run::everyday_here(args) == Some(Everyday::Sealed);
         if covers {
             Self::mark_host_run(args);

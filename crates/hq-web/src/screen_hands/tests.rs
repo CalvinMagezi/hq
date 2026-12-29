@@ -177,12 +177,15 @@ fn letting_something_in_is_stopped_and_taking_it_back_is_not() {
     for (method, path) in [
         ("post", "/api/oauth/requests/{id}/approve"),
         ("post", "/api/oauth/connector/arm"),
+        ("post", "/api/oauth/grants/{id}/scope"),
         ("post", "/api/sandbox-grants/profile"),
         ("post", "/api/settings/cards/{id}"),
         ("post", "/api/chat-apps/{platform}/pair"),
         ("post", "/api/skip-permissions"),
         ("delete", "/api/lockbox/items/{name}"),
         ("delete", "/api/talk/{id}"),
+        ("post", "/api/talk/{id}/answer"),
+        ("put", "/api/talk/settings"),
     ] {
         assert!(stopped(method, path), "{method} {path}");
         assert!(!is_a_yes(&Method::GET, path), "{path}");

@@ -12,7 +12,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import example.hq.spike.R
 import example.hq.spike.ShellActivity
 import example.hq.spike.data.Clip
+import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.download.DlState
@@ -28,12 +31,17 @@ import example.hq.spike.download.Downloads
 import example.hq.spike.download.Item
 import example.hq.spike.download.Op
 import example.hq.spike.download.perform
+import example.hq.spike.ui.inbox.InboxDetails
+import example.hq.spike.ui.inbox.InboxViewModel
+import example.hq.spike.ui.inbox.NeedsTray
+import example.hq.spike.ui.inbox.NeedsTrayPage
 import example.hq.spike.ui.shell.Links
 import example.hq.spike.ui.shell.Words
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.voice.AssistantRole
 import example.hq.spike.voice.SheetLock
 import example.hq.spike.voice.VoiceEngines
+import example.hq.spike.update.AppVisibility
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,7 +56,12 @@ class TalkActivity : ComponentActivity() {
     private val usual = mutableStateOf<TalkUsual.Usual?>(null)
     private val micOff = mutableStateOf(false)
     private val note = mutableStateOf<String?>(null)
+    private val away = mutableStateOf<TalkAway?>(null)
     private var beginOnResume = false
+    /** The app's own cards, read only once something waits: a yes is given on them, over the talk. */
+    private val inbox: InboxViewModel by viewModels()
+    /** The card shown over the talk: its id, or empty for whatever has waited longest. */
+    private val cardAt = mutableStateOf<String?>(null)
 
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micOff.value = !granted
@@ -76,16 +89,37 @@ class TalkActivity : ComponentActivity() {
                 val arrived = downloads.filterKeys { it in TalkParts.IDS }.filterValues { it is DlState.Done }.keys
                 LaunchedEffect(arrived) { if (arrived.isNotEmpty()) look(goOn = true) }
                 if (lock.open.value) TalkScreen(
-                    state, TalkSetup(missing.value, missing.value?.firstOrNull()?.let { downloads[it.id] } ?: DlState.Ready, voice.value, usual.value, micOff.value), note.value,
+                    state, TalkSetup(missing.value, missing.value?.firstOrNull()?.let { downloads[it.id] } ?: DlState.Ready, voice.value, usual.value, micOff.value, away.value), note.value,
                     TalkActions(
-                        onClose = ::finish, onStart = ::startPressed, onOp = ::download, onVoice = { Talks.setVoice(this, it); voice.value = it }, onAct = session::act, onEnd = session::end,
-                        onOpenChat = { openChat("hq://chat") }, onWaiting = { openChat("hq://inbox") }, onForget = ::forget, onCopy = ::copy, onAppInfo = ::appInfo,
+                        onClose = ::finish, onStart = ::startPressed, onOp = ::download, onVoice = { Talks.setVoice(this, it); voice.value = it }, onAway = { on -> away { it.setTalkAway(on = on) } }, onAwayModel = { id -> away { it.setTalkAway(model = id) } }, onAct = session::act, onEnd = session::end,
+                        onOpenChat = { openChat("hq://chat") }, onWaiting = { cardAt.value = it.orEmpty() }, onForget = ::forget, onCopy = ::copy, onAppInfo = ::appInfo,
                     ),
                 )
+                if (lock.open.value) cardAt.value?.let { Cards(it) }
             }
         }
+        away { it.talkAway() }
         beginOnResume = true
         usual.value = Talks.usual(this)
+    }
+
+    /** What waits, on the cards the rest of the app uses. The talk goes on under them. */
+    @Composable
+    private fun Cards(at: String) {
+        val ui by inbox.state.collectAsState()
+        val close = { cardAt.value = null }
+        val waits = NeedsTray.ids(ui).isNotEmpty()
+        LaunchedEffect(Unit) {
+            inbox.refreshNow()
+            // Answered in the meantime, so there is nothing to show.
+            if (NeedsTray.ids(inbox.state.value).isEmpty()) close()
+        }
+        if (waits) NeedsTrayPage(ui, inbox.actions, at, onAt = { cardAt.value = it }, onClose = close)
+        ui.details?.let { card ->
+            InboxDetails(card, ui.answering[card.id], ui.offline, inbox.actions, starters = ui.sandboxStarters) { inbox.actions.onDetails(null) }
+        }
+        // The page that offers more of the same belongs to Needs you, not to a talk.
+        LaunchedEffect(ui.allowed) { if (ui.allowed != null) inbox.actions.onAllowedDone() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -95,6 +129,7 @@ class TalkActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        AppVisibility.talking = true
         if (lock.asking) return
         lock.openThen {
             if (AssistantRole.micAllowed(this)) micOff.value = false
@@ -110,6 +145,7 @@ class TalkActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        AppVisibility.talking = false
         if (!isChangingConfigurations) session.end()
         VoiceEngines.speechReady(this).left()
     }
@@ -156,6 +192,17 @@ class TalkActivity : ComponentActivity() {
                 getString(R.string.talk_over_forgotten)
             } catch (_: HqUnavailable) {
                 getString(R.string.talk_phone_no_hq)
+            }
+        }
+    }
+
+    /** What HQ holds for a talk without a computer, asked or changed. Left as it is when HQ does not answer. */
+    private fun away(ask: suspend (HqClient) -> TalkAway) {
+        lifecycleScope.launch {
+            try {
+                away.value = ask(HqServices.get(applicationContext).client)
+            } catch (_: HqUnavailable) {
+                // The choice stays where it was, which is what holds.
             }
         }
     }

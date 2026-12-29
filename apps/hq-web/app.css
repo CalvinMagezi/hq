@@ -480,6 +480,7 @@ dialog.hq-sheet.hq-peek .a-sheet-foot{position:sticky;bottom:-24px;margin-bottom
 .hq-who b a:hover{text-decoration:underline}
 .a-card.needs>.a-card{border:0;padding:0;background:none}
 .a-msg:has(>.a-msg-main[aria-current="true"]){background:var(--surface-200)}
+.a-card[aria-current="true"]{outline:3px solid var(--focus-ring);outline-offset:3px}
 .hq-inbox-body{flex:1 1 auto;min-height:0;overflow:auto;padding:24px 0}
 .hq-inbox-wrap{display:flex;flex-direction:column;gap:16px;max-width:720px}
 /* The facts under an item's words start where the words start. */

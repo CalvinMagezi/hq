@@ -24,6 +24,17 @@ pub const META_KEY: &str = "stream";
 /// tools and its memory, and more than a few answers at once are hard to follow anyway.
 pub const MAX_RUNNING: i64 = 3;
 
+/// How many of those places HQ may take when it splits work itself. One stays free, so the owner
+/// can still give HQ the next job while it runs.
+pub const MAX_SPLIT: i64 = 2;
+
+/// Set in the mark of a job HQ started itself. Its mark sits on a line HQ wrote, not on the
+/// owner's message, and the apps draw the job card there.
+pub const STARTED_KEY: &str = "started";
+
+/// The message meta key that ties together the jobs one split started.
+pub const SPLIT_KEY: &str = "split";
+
 /// One stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stream {
@@ -46,6 +57,89 @@ impl Stream {
 /// The mark written on a message about a stream.
 pub fn mark(thread_id: &str, title: &str, status: &str) -> Value {
     json!({ "thread_id": thread_id, "title": title, "status": status })
+}
+
+/// The mark on the line that starts a job HQ split off.
+pub fn started_mark(thread_id: &str, title: &str) -> Value {
+    let mut mark = mark(thread_id, title, RUNNING);
+    mark[STARTED_KEY] = Value::Bool(true);
+    mark
+}
+
+/// What one split leaves on each of its jobs: `then` is what to do with the results once every job
+/// has ended, `taint` the outside source the splitting turn had read.
+pub fn split_note(group: &str, then: Option<&str>, taint: Option<&str>) -> Value {
+    json!({ "group": group, "then": then, "taint": taint })
+}
+
+/// A split whose jobs have all ended, with something still to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Joined {
+    pub then: String,
+    pub taint: Option<String>,
+    /// Title and state of each job, in the order they were started.
+    pub parts: Vec<(String, String)>,
+}
+
+/// How many jobs HQ split off itself are at work.
+pub fn split_running_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM work_streams w JOIN chat_messages m ON m.message_id = w.fork_message_id
+          WHERE w.status = ?1 AND json_valid(m.meta) AND json_extract(m.meta, '$.split.group') IS NOT NULL",
+        [RUNNING],
+        |r| r.get(0),
+    )?)
+}
+
+/// Called after `stream` ended: when it was the last job of a split that has something left to do,
+/// says what, and marks the split so it is said once. None while a job of the split is unfinished,
+/// and when no job of it finished.
+pub fn join_split(conn: &Connection, stream: &Stream) -> Result<Option<Joined>> {
+    let split: Option<(Option<String>, Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT json_extract(meta, '$.split.group'), json_extract(meta, '$.split.then'),
+                    json_extract(meta, '$.split.taint')
+               FROM chat_messages WHERE message_id = ?1 AND json_valid(meta)",
+            [&stream.fork_message_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((Some(group), Some(then), taint)) = split else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT w.title, w.status, json_extract(m.meta, '$.split.joined')
+           FROM work_streams w JOIN chat_messages m ON m.message_id = w.fork_message_id
+          WHERE w.home_thread = ?1 AND json_valid(m.meta)
+            AND json_extract(m.meta, '$.split.group') = ?2
+          ORDER BY w.rowid",
+    )?;
+    let rows = stmt
+        .query_map(params![stream.home_thread, group], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<bool>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let open = rows
+        .iter()
+        .any(|r| matches!(r.1.as_str(), RUNNING | WAITING));
+    let done = rows.iter().any(|r| r.1 == DONE);
+    if open || !done || rows.iter().any(|r| r.2 == Some(true)) {
+        return Ok(None);
+    }
+    conn.execute(
+        "UPDATE chat_messages SET meta = json_set(meta, '$.split.joined', json('true'))
+          WHERE thread_id = ?1 AND json_valid(meta) AND json_extract(meta, '$.split.group') = ?2",
+        params![stream.home_thread, group],
+    )?;
+    Ok(Some(Joined {
+        then,
+        taint,
+        parts: rows.into_iter().map(|r| (r.0, r.1)).collect(),
+    }))
 }
 
 /// Makes the chat a stream runs in. It becomes a stream with [`add`], once the message that

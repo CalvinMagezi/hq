@@ -4,10 +4,15 @@
 //!
 //! The quick model on the owner's computer decides that something is handed over. It never writes
 //! what: `hand` names a saved line of the owner's, and that line is what HQ gets. Nothing here can
-//! answer a request that waits for the owner (a test reads this file and `ws/talk.rs` for it).
+//! answer a request that waits for the owner (a test reads this file and `ws/talk.rs` for it). What
+//! a spoken word may settle is in `cards`, with its rules.
 
+mod cards;
+mod cloud;
 mod live;
 
+pub(crate) use cards::{answer_handler, cards_handler, decline_handler, pick_handler};
+pub(crate) use cloud::{change_settings_handler, settings_handler};
 pub(crate) use live::live_handler;
 
 use std::path::{Component, Path};
@@ -23,13 +28,14 @@ use hq_db::chat::StoredMessage;
 use hq_db::chat_snippet;
 use hq_db::talks::{self, Line, Talk};
 use hq_talk::front::Summary;
-use hq_talk::session::{Came, Job, News, Who};
+use hq_talk::session::{Came, Job, News, Stopped, Who};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::WsState;
 use crate::error::ApiError;
-use crate::ws::{Standing, TalkPart, hand_from_talk, standing};
+use crate::ws::{Standing, TalkPart, add_to_handed, hand_from_talk, standing, take_back_handed};
+use cloud::Door;
 
 const MOST_LINES: usize = 200;
 const LINE_CHARS: usize = 4_000;
@@ -80,19 +86,20 @@ fn going_on(state: &WsState, id: &str) -> Result<Talk, ApiError> {
 pub(crate) async fn start_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let (id, known) = start(&state)?;
+    let (id, known) = start(&state, None)?;
     Ok(Json(json!({ "id": id, "known": known })))
 }
 
-/// Opens the record of a new talk. Gives its id and what the front voice should know.
-fn start(state: &WsState) -> Result<(String, String), ApiError> {
+/// Opens the record of a new talk. Gives its id and what the front voice should know. `door` is
+/// set when a provider's model is the front voice, and then holds back what may not go there.
+fn start(state: &WsState, door: Option<&Door>) -> Result<(String, String), ApiError> {
     close_left_open(state);
     let now = Utc::now();
     let id = uuid::Uuid::new_v4().simple().to_string();
     state
         .db
         .with_conn(|c| talks::start(c, &id, now.timestamp()))?;
-    let known = known(state, now);
+    let known = known(state, now, door);
     Ok((id, known))
 }
 
@@ -108,7 +115,7 @@ fn close_left_open(state: &WsState) {
 }
 
 /// What the front voice knows before anybody has spoken. Titles and short lines only.
-fn known(state: &WsState, now: DateTime<Utc>) -> String {
+fn known(state: &WsState, now: DateTime<Utc>, door: Option<&Door>) -> String {
     let local = hq_db::owner_clock::local(&state.db, now);
     let mut out = vec![format!("It is {}.", local.format("%A %-d %B %Y, %H:%M"))];
     let name = state
@@ -164,10 +171,12 @@ fn known(state: &WsState, now: DateTime<Utc>) -> String {
             out.push(format!("Their tasks due by tomorrow: {}.", due.join("; ")));
         }
         let main = hq_db::chat::main_thread(c)?.thread_id;
-        let latest = hq_db::chat::get_messages_page(c, &main, CHAT_KNOWN, None)?;
-        let latest: Vec<String> = latest.iter().filter_map(chat_line).collect();
-        if !latest.is_empty() {
-            out.push(format!("Last in the written chat:\n{}", latest.join("\n")));
+        if door.is_none_or(|d| d.repeats() && !hq_db::chat::thread_is_private(c, &main)) {
+            let latest = hq_db::chat::get_messages_page(c, &main, CHAT_KNOWN, None)?;
+            let latest: Vec<String> = latest.iter().filter_map(chat_line).collect();
+            if !latest.is_empty() {
+                out.push(format!("Last in the written chat:\n{}", latest.join("\n")));
+            }
         }
         Ok(out)
     });
@@ -249,11 +258,16 @@ pub(crate) async fn look_handler(
     AxumPath(id): AxumPath<String>,
     Json(look): Json<Look>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let found = look_for(&state, &id, &look.words).await?;
+    let found = look_for(&state, &id, &look.words, None).await?;
     Ok(Json(json!({ "found": found })))
 }
 
-async fn look_for(state: &WsState, id: &str, words: &str) -> Result<String, ApiError> {
+async fn look_for(
+    state: &WsState,
+    id: &str,
+    words: &str,
+    door: Option<&Door>,
+) -> Result<String, ApiError> {
     going_on(state, id)?;
     let words: String = words.trim().chars().take(LOOK_CHARS).collect();
     if words.is_empty() {
@@ -265,8 +279,11 @@ async fn look_for(state: &WsState, id: &str, words: &str) -> Result<String, ApiE
     let find = registry
         .get("find")
         .ok_or_else(|| ApiError::Unavailable("HQ cannot look things up here".into()))?;
-    let hits = find.execute(json!({ "query": words, "limit": 8 })).await?;
-    let (found, outside) = tell_hits(state, &hits, &words);
+    let mut hits = find.execute(json!({ "query": words, "limit": 8 })).await?;
+    if let Some(door) = door {
+        hits = door.hits(hits)?;
+    }
+    let (found, outside) = tell_hits(state, &hits, &words, door.is_some());
     if outside {
         state.db.with_conn(|c| talks::read_outside(c, id))?;
     }
@@ -274,8 +291,9 @@ async fn look_for(state: &WsState, id: &str, words: &str) -> Result<String, ApiE
 }
 
 /// The hits as plain lines, with the passage of the best notes that is about the words. Also
-/// whether any of it was not written by the owner or HQ.
-fn tell_hits(state: &WsState, hits: &Value, words: &str) -> (String, bool) {
+/// whether any of it was not written by the owner or HQ. With `leaves`, it goes to a provider, and
+/// notes marked private are left out, as they are when the chat looks something up by itself.
+fn tell_hits(state: &WsState, hits: &Value, words: &str, leaves: bool) -> (String, bool) {
     let mut out = Vec::new();
     let mut outside = false;
     let mut notes = 0;
@@ -287,6 +305,9 @@ fn tell_hits(state: &WsState, hits: &Value, words: &str) -> (String, bool) {
         };
         if word("kind") == "note" {
             let path = word("path");
+            if leaves && !is_open(state, path) {
+                continue;
+            }
             let name = path
                 .rsplit('/')
                 .next()
@@ -329,12 +350,24 @@ fn tell_hits(state: &WsState, hits: &Value, words: &str) -> (String, bool) {
     (out.join("\n"), outside)
 }
 
+/// Whether a note can be read and is not marked private.
+fn is_open(state: &WsState, path: &str) -> bool {
+    plain(path)
+        && std::fs::read_to_string(state.vault_path.join(path))
+            .is_ok_and(|raw| !hq_db::note_changes::is_private(&raw))
+}
+
+/// A path that stays inside the vault.
+fn plain(path: &str) -> bool {
+    !path.is_empty()
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+}
+
 /// The passage of a note that is about `words`, and whether the owner or HQ wrote all of it.
 fn read_note(state: &WsState, path: &str, words: &str) -> Option<(String, bool)> {
-    let plain = Path::new(path)
-        .components()
-        .all(|c| matches!(c, Component::Normal(_)));
-    if path.is_empty() || !plain {
+    if !plain(path) {
         return None;
     }
     let raw = std::fs::read_to_string(state.vault_path.join(path)).ok()?;
@@ -399,6 +432,9 @@ fn before(talk: &Talk, lines: &[Line]) -> String {
         .map(|l| {
             if l.who == talks::OWNER {
                 format!("Owner: {}", l.text)
+            } else if l.text.contains(hq_talk::cards::QUESTION_OPENS) {
+                // Whatever the question holds came from the chat that asked it, not from this talk.
+                "HQ: (read out a question that was waiting)".into()
             } else if talk.outside_from.is_some_and(|from| l.n >= from) {
                 "HQ: (answered from something it had looked up)".into()
             } else {
@@ -407,6 +443,96 @@ fn before(talk: &Talk, lines: &[Line]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Change {
+    job: String,
+    line: i64,
+}
+
+/// `POST /api/talk/{id}/change`: gives handed work the correction said in a line of the owner's.
+pub(crate) async fn change_handler(
+    State(state): State<Arc<WsState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(change): Json<Change>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(json!(
+        change_job(&state, &id, &change.job, change.line).await?
+    )))
+}
+
+/// The work a talk calls `job`: the line it was handed over in, and the message it became.
+fn handed_job(state: &WsState, id: &str, job: &str) -> Result<Option<talks::Job>, ApiError> {
+    let jobs = state.db.with_conn(|c| talks::jobs(c, id))?;
+    Ok(jobs.into_iter().find(|j| j.line.to_string() == job))
+}
+
+async fn change_job(state: &Arc<WsState>, id: &str, job: &str, line: i64) -> Result<Job, ApiError> {
+    let talk = going_on(state, id)?;
+    let lines = state.db.with_conn(|c| talks::lines(c, id))?;
+    let Some(at) = lines
+        .iter()
+        .position(|l| l.n == line && l.who == talks::OWNER)
+    else {
+        return Err(ApiError::bad_request("that is not a line of the owner's"));
+    };
+    if let Some(work) = handed_job(state, id, job)? {
+        let part = TalkPart {
+            id: id.to_string(),
+            before: before(&talk, &lines[..at]),
+        };
+        let words = lines[at].text.clone();
+        let added = add_to_handed(state, &work.message_id, words, line, part)
+            .await
+            .map_err(|e| {
+                tracing::warn!("talk: a correction was not passed on: {e:#}");
+                ApiError::Unavailable("HQ could not pass that on".into())
+            })?;
+        if added {
+            return Ok(Job {
+                id: job.to_string(),
+                words: cut(&work.words, JOB_CHARS),
+            });
+        }
+    }
+    // It is over, so what they said is work of its own.
+    hand_line(state, id, line).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Stop {
+    job: String,
+}
+
+/// `POST /api/talk/{id}/stop`: stops work handed over in this talk.
+pub(crate) async fn stop_handler(
+    State(state): State<Arc<WsState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(stop): Json<Stop>,
+) -> Result<impl IntoResponse, ApiError> {
+    let how = stop_job(&state, &id, &stop.job).await?;
+    Ok(Json(json!({ "stopped": how })))
+}
+
+async fn stop_job(state: &Arc<WsState>, id: &str, job: &str) -> Result<Stopped, ApiError> {
+    going_on(state, id)?;
+    let Some(work) = handed_job(state, id, job)? else {
+        return Ok(Stopped::Over);
+    };
+    let how = take_back_handed(state, &work.message_id)
+        .await
+        .map_err(|e| {
+            tracing::warn!("talk: work was not stopped: {e:#}");
+            ApiError::Unavailable("HQ could not stop that".into())
+        })?;
+    // Off the talk, so it is neither told as finished nor listed on the card.
+    if matches!(how, Stopped::Stopped | Stopped::CardLeft) {
+        state.db.with_conn(|c| talks::drop_job(c, id, work.line))?;
+    }
+    Ok(how)
 }
 
 #[derive(Deserialize)]

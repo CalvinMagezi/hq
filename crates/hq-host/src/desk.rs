@@ -1,5 +1,6 @@
-//! `desktop.*`: what the host on a person's computer can say about the desktop app there. Today
-//! one read-only method, `desktop.look`: the spaces of the app's terminals, the folder of each
+//! `desktop.*`: what the host on a person's computer can do with the desktop app there. Its
+//! terminals are reached and opened by `desk_term`, its mods by `desk_mods`. `desktop.look` here
+//! is the read-only summary: the spaces of the app's terminals, the folder of each
 //! pane, the agent found in it and its state, from the presence notes the app keeps
 //! (`presence/<space>.json`, see [`crate::presence`]). HQ asks it from wherever it runs, so the
 //! owner can ask "what is my Mac doing" from the phone.
@@ -38,6 +39,7 @@ pub(crate) fn call(method: &str, params: &Value) -> Result<Value, (&'static str,
             Ok(seen)
         }
         "desktop.term" => crate::desk_term::call(params, now()),
+        "desktop.term_open" => crate::desk_term::open(params, now()),
         m if m.starts_with("e2e.") => crate::e2e_lanes::call(m, params),
         m if m.starts_with("desktop.mod_") => crate::desk_mods::call(m, params)
             .unwrap_or_else(|| Err(("unknown_method", format!("no method {m:?}")))),
@@ -116,6 +118,9 @@ fn space(p: &Presence, now: i64) -> Value {
         .map(|x| {
             json!({
                 "pane": text(&x.pane),
+                "tab": text(&x.tab),
+                "tab_name": x.tab_name.as_deref().map(text),
+                "program": x.program.as_deref().map(text),
                 "folder": text(&x.cwd),
                 "agent": x.agent.as_deref().map(text),
                 "state": text(&x.state),
@@ -141,6 +146,8 @@ mod tests {
     fn pane(id: &str, agent: Option<&str>, state: &str, title: &str) -> PanePresence {
         PanePresence {
             asks: None,
+            program: None,
+            tab_name: None,
             pane: id.into(),
             tab: "t1".into(),
             cwd: "/Users/alice/code/app/src".into(),

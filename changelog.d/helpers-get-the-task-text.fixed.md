@@ -1,0 +1,1 @@
+**Helpers now know what their task asks for.** When HQ started a helper on a task and wrote a short instruction of its own, the helper never saw the task's description. It now gets both, and the instruction wins where they differ.

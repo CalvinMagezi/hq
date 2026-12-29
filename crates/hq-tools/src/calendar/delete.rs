@@ -18,8 +18,8 @@ const KNOWN_FIELDS: &[&str] = &["open_link", "title", "start_local"];
 
 const DELETE_TOOL_DESCRIPTION: &str = "Delete one event from the owner's phone calendar. Load \
     the calendar-editing skill first. Name the event with the open_link, title and start_local \
-    that calendar_list_events returned; never build a link. The owner is always asked to approve. \
-    Recurring events are not supported.";
+    that calendar_list_events returned; never build a link. The owner approves first, also when Skip \
+    permissions is on. Recurring events are not supported.";
 
 /// Validates `args` against the phone's `zone`. `Err` is the outcome to return.
 pub(super) fn check_delete(args: &Value, zone: Tz) -> Result<Target, Value> {

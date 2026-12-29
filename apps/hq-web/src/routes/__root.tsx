@@ -20,6 +20,7 @@ import { SearchOverlay } from '~/components/SearchOverlay'
 import { QuickNoteOverlay } from '~/components/QuickNoteOverlay'
 import { ScreenWatch } from '~/components/screen/ScreenWatch'
 import { VaultNoteDrawer } from '~/components/VaultNoteDrawer'
+import { useVaultNoteStore } from '~/store/vaultNoteStore'
 import { InstallPrompt } from '~/components/InstallPrompt'
 import { WhatsNewPopup } from '~/components/WhatsNew'
 import { AppLockGate } from '~/components/AppLockGate'
@@ -47,8 +48,12 @@ import appCss from '../../app.css?url'
 // is in the head only on /tasks, which the shell (made once, for the home address) lacks: React
 // reports the differing <link> as hydration error 418 and redraws the page.
 import '~/components/tasks/leaf.css'
-// The Screen page's styles, here for the same reason.
+// The Screen and Work pages' styles, here for the same reason.
 import '~/components/screen/screen.css'
+import '~/components/screen/screen.desk.css'
+import '~/components/screen/screen.phone.css'
+import '~/components/work/work.css'
+import '~/components/terminals/terminals.css'
 import { t } from '~/strings'
 import { startDataCounter } from '~/lib/dataUsage'
 import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'
@@ -386,6 +391,17 @@ function VaultShell({ embedded }: { embedded: boolean }) {
     window.addEventListener('hq:open-chat', open)
     return () => window.removeEventListener('hq:open-chat', open)
   }, [navigate, lite])
+
+  // A file link in a chat or a note opens on the file's own page in HQ (PDF, picture, office file).
+  useEffect(() => {
+    const open = (e: Event) => {
+      const path = (e as CustomEvent<string>).detail
+      useVaultNoteStore.getState().closeNote()
+      void navigate({ to: '/notes/$', params: { _splat: path } })
+    }
+    window.addEventListener('hq:open-file', open)
+    return () => window.removeEventListener('hq:open-file', open)
+  }, [navigate])
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return

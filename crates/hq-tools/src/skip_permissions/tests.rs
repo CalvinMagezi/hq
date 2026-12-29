@@ -506,3 +506,153 @@ fn a_waiting_call_passes_only_when_every_step_of_it_would_run() {
     let app = json!({"tool": "send_message", "args": {}});
     assert!(!passes_now("remote_mcp_call", &app, false, None));
 }
+
+/// Some apps have one tool that runs their others, and the deed is in the one named inside.
+#[test]
+fn a_message_or_payment_run_through_another_tool_waits_too() {
+    let run = |tool: &str, inner: Value| {
+        judge(
+            "remote_example_call",
+            true,
+            &json!({"tool": "ExampleMCP_executeTool", "args": {"body": {
+                "tool_name": tool,
+                "arguments": {"body": inner},
+            }}}),
+            false,
+            VAULT,
+        )
+    };
+    let message = Verdict::Hold(Step::Message);
+    for tool in [
+        "ExampleMail_send_mail",
+        "ExampleMail_reply_to_mail",
+        "ExampleMail_forward_mail",
+        "ExampleMail_send_draft",
+        "ExampleMail_send_to_list",
+    ] {
+        assert_eq!(run(tool, json!({})), message, "{tool}");
+    }
+    assert_eq!(
+        run("ExampleBooks_create_payment", json!({})),
+        Verdict::Hold(Step::Money)
+    );
+    for tool in [
+        "ExampleMail_list_messages",
+        "ExampleMail_save_mail_draft",
+        "ExampleMail_move_mails",
+    ] {
+        assert_eq!(run(tool, json!({})), Verdict::Run, "{tool}");
+    }
+    // A draft with a send time is a message.
+    assert_eq!(
+        run("ExampleMail_save_mail_draft", json!({"isSchedule": true})),
+        message
+    );
+    assert_eq!(
+        run("ExampleMail_list_messages", json!({"status": "scheduled"})),
+        Verdict::Run
+    );
+}
+
+/// Some services send on a GET, so the method alone does not say a key call only looks.
+#[test]
+fn a_saved_key_address_that_sends_waits_as_a_message() {
+    let call = |url: &str| {
+        judge(
+            "lockbox_call",
+            false,
+            &json!({"item": "a", "url": url}),
+            false,
+            VAULT,
+        )
+    };
+    for url in [
+        "https://sms.example.com/sendsms.php?to=1&msg=hi",
+        "https://sms.example.com/api?cmd=sendsms&to=1",
+    ] {
+        assert_eq!(call(url), Verdict::Hold(Step::Message), "{url}");
+    }
+    assert_eq!(call("https://sms.example.com/balance"), Verdict::Run);
+}
+
+#[test]
+fn a_calendar_delete_waits_however_it_is_asked_for() {
+    let hold = Verdict::Hold(Step::CalendarDelete);
+    let call = |tool: &str, args: Value| judge(tool, false, &args, false, VAULT);
+    assert_eq!(call("calendar_delete_event", json!({})), hold);
+    for method in [
+        "calendar.events.delete",
+        "calendar.calendars.delete",
+        "calendar.calendars.clear",
+    ] {
+        let args = json!({"method": method, "params": {"calendarId": "primary", "eventId": "e1"}});
+        assert_eq!(call(google::TOOL, args), hold, "{method}");
+    }
+    let cancel = json!({"method": "calendar.events.patch",
+        "params": {"calendarId": "primary", "eventId": "e1"}, "body": {"status": "cancelled"}});
+    assert_eq!(call(google::TOOL, cancel), hold);
+
+    for tool in [
+        "delete_event",
+        "deleteCalendarEvent",
+        "calendar_cancel_appointment",
+        "events.delete",
+    ] {
+        let args = json!({"tool": tool, "args": {}});
+        assert_eq!(
+            judge("hq_app_call", true, &args, false, VAULT),
+            hold,
+            "{tool}"
+        );
+    }
+    for argv in [
+        vec!["gws", "calendar", "events", "delete", "--params", "{}"],
+        vec!["ssh", "air", "gws calendar events delete"],
+        vec!["gcalcli", "delete", "standup"],
+        vec![
+            "curl",
+            "-X",
+            "DELETE",
+            "https://www.googleapis.com/calendar/v3/calendars/primary/events/e1",
+        ],
+    ] {
+        assert_eq!(clean(&argv), hold, "{argv:?}");
+    }
+    assert_eq!(
+        crate::skip_rules::judge_line("gws calendar events delete"),
+        hold
+    );
+}
+
+#[test]
+fn other_calendar_work_still_runs() {
+    let call = |tool: &str, args: Value| judge(tool, false, &args, false, VAULT);
+    for tool in [
+        "calendar_update_event",
+        "calendar_create_event",
+        "task_delete",
+    ] {
+        assert_eq!(call(tool, json!({})), Verdict::Run, "{tool}");
+    }
+    let moved = json!({"method": "calendar.events.patch",
+        "params": {"calendarId": "primary", "eventId": "e1"}, "body": {"summary": "Standup"}});
+    assert_eq!(call(google::TOOL, moved), Verdict::Run);
+    for tool in ["list_events", "update_event", "delete_record"] {
+        let args = json!({"tool": tool, "args": {}});
+        assert_eq!(
+            judge("hq_app_call", true, &args, false, VAULT),
+            Verdict::Run,
+            "{tool}"
+        );
+    }
+    for argv in [
+        vec!["gws", "calendar", "events", "list"],
+        vec!["rm", "events.ics.bak"],
+        vec![
+            "curl",
+            "https://www.googleapis.com/calendar/v3/users/me/calendarList",
+        ],
+    ] {
+        assert_eq!(clean(&argv), Verdict::Run, "{argv:?}");
+    }
+}

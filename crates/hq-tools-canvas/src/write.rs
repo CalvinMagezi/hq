@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use hq_canvas::{Edit, Format, Layout, Place, RenderOptions};
+use hq_canvas::{Edit, Format, Layout, ModelFile, Place, RenderOptions};
 use hq_tool_api::office::SharedSeam;
 use serde_json::{Value, json};
 
@@ -15,10 +15,15 @@ use crate::{look, shared, text};
 pub(crate) const MAX_FINDINGS: usize = 40;
 /// Most files one export makes: a reply shows no more.
 const MAX_EXPORTS: usize = 10;
+/// Most boards a write shows without being asked. Past this it is a design in progress, and the
+/// owner sees it when it is exported.
+const SHOWN_BOARDS: usize = 4;
+/// The long side of a shown picture: it stays readable zoomed on a phone and is quick to draw.
+const SHOWN_SIDE: u32 = 2000;
 
 pub(crate) fn run(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> {
     match text(args, "action")? {
-        "help" => Ok(help()),
+        "help" => Ok(help(vault)),
         "draw" => draw(vault, seam, args),
         "edit" => edit(vault, seam, args),
         "read" => read(vault, args),
@@ -27,9 +32,19 @@ pub(crate) fn run(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Resu
     }
 }
 
-fn help() -> Value {
+fn help(vault: &Path) -> Value {
     let icons: Vec<&str> = hq_canvas::icon_names().collect();
-    json!({ "reference": hq_canvas::REFERENCE, "icons": icons.join(" ") })
+    let mut out = json!({ "reference": hq_canvas::REFERENCE, "icons": icons.join(" ") });
+    // Only the brands whose kit reads: the others would be refused.
+    let brands: Vec<String> = hq_convert::brand::discover_brands(vault)
+        .into_iter()
+        .filter(|b| hq_convert::brand::load_brand_kit(vault, &b.slug).is_ok())
+        .map(|b| b.slug)
+        .collect();
+    if !brands.is_empty() {
+        out["brands"] = json!(brands.join(", "));
+    }
+    out
 }
 
 fn lay(vault: &Path, markup: &str) -> Result<Layout> {
@@ -37,8 +52,15 @@ fn lay(vault: &Path, markup: &str) -> Result<Layout> {
     Ok(hq_canvas::layout(&canvas, &VaultPictures(vault))?)
 }
 
-/// What a write answers with: the boards, what is wrong on them and the note's new version.
-fn report(vault: &Path, rel: &str, laid: &Layout, mut left_out: Vec<String>) -> Value {
+/// What a write answers with: the boards, what is wrong on them, the note's new version and the
+/// picture the reply shows.
+fn report(
+    vault: &Path,
+    rel: &str,
+    laid: &Layout,
+    mut left_out: Vec<String>,
+    args: &Value,
+) -> Value {
     let boards: Vec<Value> = laid
         .boards
         .iter()
@@ -57,12 +79,77 @@ fn report(vault: &Path, rel: &str, laid: &Layout, mut left_out: Vec<String>) -> 
         left_out.truncate(MAX_FINDINGS);
         out["left_out"] = json!(left_out);
     }
-    out["next"] = json!(if clean {
-        "Look at it with canvas_look before you say it is ready."
-    } else {
-        "Fix what is listed with action edit, then look with canvas_look."
+    let wanted = args
+        .get("show")
+        .and_then(Value::as_bool)
+        .unwrap_or(laid.boards.len() <= SHOWN_BOARDS);
+    let shown = wanted && !laid.boards.is_empty() && {
+        // The note is already saved, so a picture that cannot be made is only reported.
+        match picture(vault, rel, laid) {
+            Ok(entry) => {
+                out["files"] = json!([entry]);
+                true
+            }
+            Err(e) => {
+                out["not_shown"] = json!(format!("{e:#}"));
+                false
+            }
+        }
+    };
+    out["next"] = json!(match (clean, shown) {
+        (true, true) =>
+            "The picture is in your reply: no export needed. For a screen or a design, check it \
+             with canvas_look.",
+        (true, false) => "Look at it with canvas_look before you say it is ready.",
+        (false, true) =>
+            "Fix what is listed with action edit: the new picture replaces this one in your reply.",
+        (false, false) => "Fix what is listed with action edit, then look with canvas_look.",
     });
     out
+}
+
+/// One PNG of the whole canvas under `Exports/`, described as a file the reply shows.
+fn picture(vault: &Path, rel: &str, laid: &Layout) -> Result<Value> {
+    let opts = RenderOptions {
+        format: Format::Png,
+        scale: None,
+        max_side: Some(SHOWN_SIDE),
+        min_side: Some(SHOWN_SIDE),
+    };
+    let only = match laid.boards.as_slice() {
+        [board] => Some(board.id.as_str()),
+        _ => None,
+    };
+    let drawn = hq_canvas::render(laid, only, &opts)?;
+    let mut entry = keep(vault, rel, stem(rel), &drawn)?;
+    // A later picture of the same note takes this one's place in the reply.
+    entry["shows"] = json!(true);
+    Ok(entry)
+}
+
+fn stem(rel: &str) -> &str {
+    Path::new(rel)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("canvas")
+}
+
+/// Writes a picture of the note `rel` to this month's exports as `name`, never over another file.
+fn keep(vault: &Path, rel: &str, name: &str, drawn: &hq_canvas::Picture) -> Result<Value> {
+    let month = hq_tool_api::files::exports_month_dir();
+    std::fs::create_dir_all(vault.join(&month))?;
+    let path = hq_tool_api::files::unique_path(
+        &vault.join(&month),
+        &hq_tool_api::files::clean_stem(name),
+        drawn.format.extension(),
+    );
+    std::fs::write(&path, &drawn.bytes)?;
+    let file = path.file_name().context("an export has a name")?;
+    let out = format!("{}/{}", month.to_string_lossy(), file.to_string_lossy());
+    let mut entry = hq_tool_api::files::file_entry(vault, &out);
+    entry["note"] = json!(rel);
+    entry["pixels"] = json!(format!("{}x{}", drawn.width, drawn.height));
+    Ok(entry)
 }
 
 /// Refuses a write when the note moved on since the caller read it. Drawing over a canvas
@@ -175,7 +262,7 @@ fn draw(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
         }
     }
     told(&rel);
-    Ok(report(vault, &rel, &laid, tidied.left_out))
+    Ok(report(vault, &rel, &laid, tidied.left_out, args))
 }
 
 /// The most markup one `read` answers with.
@@ -302,13 +389,79 @@ fn edit(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
     })?;
     told(&rel);
     let laid = laid.context("the edit produced no result")?;
-    let mut out = report(vault, &rel, &laid, left_out);
+    let mut out = report(vault, &rel, &laid, left_out, args);
     if !copied.is_empty() {
         out["copied"] = copied
             .into_iter()
             .map(|(from, to)| (from, json!(to)))
             .collect::<serde_json::Map<_, _>>()
             .into();
+    }
+    Ok(out)
+}
+
+/// The 3D models of the boards asked for, each as a file another program opens.
+fn export_models(
+    vault: &Path,
+    rel: &str,
+    note_text: &str,
+    kind: ModelFile,
+    args: &Value,
+) -> Result<Value> {
+    let laid = lay(vault, note::markup(note_text, rel)?)?;
+    let asked = args.get("board").and_then(Value::as_str);
+    // A model file is one object, so the whole canvas means each of its models.
+    let asked = asked.filter(|b| b.trim() != "sheet");
+    let mut boards: Vec<&hq_canvas::Board> = chosen(&laid, asked)?
+        .into_iter()
+        .flatten()
+        .filter(|b| b.has_model())
+        .collect();
+    if boards.is_empty() {
+        bail!(
+            "there is no 3D <model> there to write as .{}",
+            kind.extension()
+        );
+    }
+    let left = boards.len().saturating_sub(MAX_EXPORTS);
+    boards.truncate(MAX_EXPORTS);
+
+    let stem = stem(rel);
+    let several = boards.len() > 1;
+    let month = hq_tool_api::files::exports_month_dir();
+    std::fs::create_dir_all(vault.join(&month))?;
+    let mut files = Vec::new();
+    for board in boards {
+        let bytes = board
+            .model_file(kind)
+            .context("the board's model was not built")?;
+        let name = if several {
+            format!("{stem} {}", board.name)
+        } else {
+            stem.to_string()
+        };
+        let path = hq_tool_api::files::unique_path(
+            &vault.join(&month),
+            &hq_tool_api::files::clean_stem(&name),
+            kind.extension(),
+        );
+        std::fs::write(&path, bytes)?;
+        let file = path.file_name().context("an export has a name")?;
+        let out = format!("{}/{}", month.to_string_lossy(), file.to_string_lossy());
+        let mut entry = hq_tool_api::files::file_entry(vault, &out);
+        entry["note"] = json!(rel);
+        if let Some((_, [w, h, d], units)) = board.model_about() {
+            entry["model_size"] = json!(format!("{w:.1} wide, {h:.1} high, {d:.1} deep ({units})"));
+        }
+        files.push(entry);
+    }
+    let mut out = json!({ "files": files });
+    if left > 0 {
+        out["not_exported"] = json!(format!("{left} more boards: ask for each by name"));
+    }
+    let found = look::findings(&laid);
+    if !found.is_empty() {
+        out["findings"] = json!(found);
     }
     Ok(out)
 }
@@ -326,10 +479,14 @@ fn export(vault: &Path, args: &Value) -> Result<Value> {
     let rel = note::note_path(vault, text(args, "path")?)?;
     let note_text = std::fs::read_to_string(vault.join(&rel))
         .with_context(|| format!("note not found in the vault: {rel}"))?;
-    let format = match args.get("format").and_then(Value::as_str) {
+    let asked = args.get("format").and_then(Value::as_str);
+    if let Some(kind) = asked.and_then(ModelFile::from_name) {
+        return export_models(vault, &rel, &note_text, kind, args);
+    }
+    let format = match asked {
         None => Format::Png,
         Some(name) => Format::from_name(name)
-            .with_context(|| format!("`{name}` is not a format; use png, jpg or svg"))?,
+            .with_context(|| format!("`{name}` is not a format; use png, jpg, svg, stl or glb"))?,
     };
     let scale = args
         .get("scale")
@@ -340,12 +497,7 @@ fn export(vault: &Path, args: &Value) -> Result<Value> {
     let left = boards.len().saturating_sub(MAX_EXPORTS);
     boards.truncate(MAX_EXPORTS);
 
-    let stem = Path::new(&rel)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("canvas");
-    let month = hq_tool_api::files::exports_month_dir();
-    std::fs::create_dir_all(vault.join(&month))?;
+    let stem = stem(&rel);
     let several = boards.len() > 1;
     let mut files = Vec::new();
     let mut smaller = false;
@@ -362,18 +514,7 @@ fn export(vault: &Path, args: &Value) -> Result<Value> {
             Some(b) if several => format!("{stem} {}", b.name),
             _ => stem.to_string(),
         };
-        let path = hq_tool_api::files::unique_path(
-            &vault.join(&month),
-            &hq_tool_api::files::clean_stem(&name),
-            format.extension(),
-        );
-        std::fs::write(&path, &picture.bytes)?;
-        let file = path.file_name().context("an export has a name")?;
-        let out = format!("{}/{}", month.to_string_lossy(), file.to_string_lossy());
-        let mut entry = hq_tool_api::files::file_entry(vault, &out);
-        entry["note"] = json!(rel);
-        entry["pixels"] = json!(format!("{}x{}", picture.width, picture.height));
-        files.push(entry);
+        files.push(keep(vault, &rel, &name, &picture)?);
     }
     let mut out = json!({ "files": files });
     if left > 0 {

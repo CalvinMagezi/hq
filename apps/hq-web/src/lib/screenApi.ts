@@ -13,6 +13,15 @@ export interface ScreenPhone {
   serial: string
   model: string
   state: 'ready' | 'unauthorized' | 'offline'
+  /** A PIN is stored for it, so its lock screen can be opened from here. */
+  unlock?: boolean
+}
+
+/** An unlock made from afar: when (unix seconds), by which device, and of which phone if it was one. */
+export interface ScreenUnlockRecord {
+  at: number
+  from: string
+  phone?: string
 }
 
 export interface ScreenComputer {
@@ -27,7 +36,18 @@ export interface ScreenComputer {
   note?: string
   can_copy?: boolean
   unlock?: boolean
+  /** Left out where the computer cannot tell. */
+  locked?: boolean
+  power?: { on_charger?: boolean; battery_percent?: number }
+  /** How soon it sleeps by itself, when it can tell that it will. */
+  sleeps_in_secs?: number
+  /** The latest first. */
+  unlocks?: ScreenUnlockRecord[]
   phones?: ScreenPhone[]
+  /** `adb` is there, so a phone can be added to it with no cable. */
+  adb?: boolean
+  /** The phone it runs on was added before and is lost, which is what restarting the phone does. */
+  restore?: boolean
 }
 
 export interface ScreenPicture {
@@ -47,6 +67,7 @@ export type ScreenModifier = 'cmd' | 'ctrl' | 'alt' | 'shift'
 
 /** What the computer is asked to do. Places are fractions of the picture, 0 to 1. */
 export type ScreenAction =
+  | { type: 'move'; x: number; y: number }
   | { type: 'click'; x: number; y: number; button?: ScreenButton; first?: number; mods?: ScreenModifier[] }
   | { type: 'drag'; x: number; y: number; to_x: number; to_y: number; button?: ScreenButton }
   | { type: 'scroll'; x: number; y: number; dx: number; dy: number }
@@ -72,7 +93,17 @@ export const lookAtScreen = (host: string, ask: LookAsk) =>
 
 export const copiedOnScreen = (host: string) => hqJson<{ text: string; cut: boolean }>(`${at(host)}/clipboard`, 'POST', {})
 
-export const unlockScreen = (host: string) => hqJson<{ was_locked: boolean }>(`${at(host)}/unlock`, 'POST', {})
+export const unlockScreen = (host: string, phone?: string) => hqJson<{ was_locked: boolean }>(`${at(host)}/unlock`, 'POST', { phone })
+
+/** Joins the phone a computer runs on again, once Wireless debugging is back on. */
+export const restorePhone = (host: string) => hqJson<{ serial: string }>(`${at(host)}/phone/restore`, 'POST', {})
+
+/** HQ stays out of the app now in front on that phone, from then on. */
+export const keepHqOut = (host: string, phone: string) => hqJson<{ app: string }>(`${at(host)}/keep-out`, 'POST', { phone })
+
+/** What the phone's Wireless debugging screen shows. A phone paired before needs only the address. */
+export const addPhone = (host: string, ask: { address: string; pair_port: string; code: string }) =>
+  hqJson<{ serial: string; this_phone: boolean }>(`${at(host)}/phone`, 'POST', ask)
 
 /** A screen HQ or an agent is using now (screen_api.rs, hq_tools::computer_screen::Watched). */
 export interface WatchedScreen {

@@ -7,7 +7,8 @@ use rusqlite::{Connection, params};
 
 pub fn mark_origin_tainted(conn: &Connection, task_id: &str) -> Result<()> {
     conn.execute(
-        "UPDATE tasks SET origin_tainted = 1 WHERE id = ?1 OR display_id = ?1",
+        // Only a first mark writes: any update of the row moves its version.
+        "UPDATE tasks SET origin_tainted = 1 WHERE (id = ?1 OR display_id = ?1) AND origin_tainted = 0",
         params![task_id],
     )?;
     Ok(())

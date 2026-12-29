@@ -20,6 +20,8 @@ use crate::WsState;
 
 /// Tasks named by id in one prompt, for each kind.
 const IDS: usize = 6;
+/// How long a wait that looks over stays in the morning message before it steps back.
+const WAIT_OVER_DAYS: i64 = 3;
 /// How far back a background task that did not finish is still the morning's news.
 const UNFINISHED_SECS: i64 = 86_400;
 /// How far back an overdue task still counts.
@@ -205,6 +207,10 @@ pub(super) fn prompt(state: &WsState, thread: &str, f: &Facts, since: i64) -> St
             &detail.finished,
         ));
         out.push_str(&id_line("In progress with nobody on them", &detail.idle));
+        out.push_str(&id_line(
+            "Blocked, but what they waited on looks over (a comment on each says what happened)",
+            &hq_db::tasks::waits_over(c, WAIT_OVER_DAYS, IDS)?,
+        ));
         let review = hq_db::tasks::review_queue(c)?.waiting;
         if review > 0 {
             out.push_str(&format!(

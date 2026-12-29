@@ -1,5 +1,7 @@
 package example.hq.spike.ui.inbox
 
+import example.hq.spike.ui.webhost.LocalOpenWeb
+import example.hq.spike.ui.webhost.WebPage
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -135,6 +137,8 @@ private fun AwayLine(card: InboxCard, actions: InboxActions) {
     var open by rememberSaveable(card.id) { mutableStateOf(false) }
     val trouble = card.icon == CardIcon.Warning
     val openFile = openItemFile(card, actions)
+    val openWeb = LocalOpenWeb.current
+    val sent = card.sourceTask == InboxWords.SENT_SOURCE
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
@@ -149,11 +153,18 @@ private fun AwayLine(card: InboxCard, actions: InboxActions) {
         }
         val word = when {
             card.fileName != null -> stringResource(R.string.inbox_open_line)
+            sent -> stringResource(R.string.send_see_copy)
             card.openLabel != null -> card.openLabel.ifBlank { stringResource(R.string.inbox_bring_back) }
             else -> null
         }
         word?.let {
-            val open: () -> Unit = { if (card.fileName != null) openFile() else actions.onBringBack(card) }
+            val open: () -> Unit = {
+                when {
+                    card.fileName != null -> openFile()
+                    sent -> { actions.onRead(card); openWeb(WebPage.Send) }
+                    else -> actions.onBringBack(card)
+                }
+            }
             Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = open).padding(start = 8.dp), contentAlignment = Alignment.Center) {
                 Text(it, style = HqType.BodySmBold, color = Mts.BrandBlue)
             }
@@ -170,5 +181,5 @@ private fun SeenOnLeave(away: List<InboxCard>, actions: InboxActions) {
     val context = LocalContext.current
     val activity = remember(context) { generateSequence(context) { (it as? ContextWrapper)?.baseContext }.firstOrNull { it is Activity } as? Activity }
     val latest by rememberUpdatedState(away)
-    DisposableEffect(Unit) { onDispose { if (activity?.isChangingConfigurations != true) latest.forEach(actions.onRead) } }
+    DisposableEffect(Unit) { onDispose { if (activity?.isChangingConfigurations != true) actions.onSeen(latest) } }
 }

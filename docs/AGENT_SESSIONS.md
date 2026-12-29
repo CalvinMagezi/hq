@@ -97,20 +97,30 @@ delegating with `harness: "auto"` chooses the same way among its own agent and t
 
 With more than one computer paired, a start that names no `host` is scored
 (`harness_session/placement.rs`) against what each computer last said about itself
-(`host.facts`, the machine registry; `hq machines list`). First the hard stops, each said in the
-reply's `placed.passed_over`: the machine is not set up as a helper host (when the owner gave it
-roles that leave `helper_host` out), it did not answer its last look, the agent the start needs is
-not usable on it, it may not hold the folder, its free disk is under `placement.min_free_gib`
+(`host.facts`, the machine registry; `hq machines list`). The tool tells the model to leave `host`
+out unless the work needs one computer, so several starts spread across computers. First the hard
+stops, each said in the reply's `placed.passed_over`: the machine is not set up as a helper host
+(when the owner gave it roles that leave `helper_host` out), it did not answer its last look, the
+agent the start needs is not usable on it, it has no sandbox program and the helper would start
+sealed off, it cannot take the start's folder, its free disk is under `placement.min_free_gib`
 (default 5 GB, doubled for heavy work), its memory is under critical pressure, or its battery is
 under 20% and off a charger. Then a score over the rest: the owner's `placement.repo_hosts` pick and
 the machine's `priority` (lower first), the default computer, headroom (disk, memory, load), power,
-a metered link, heat and the helpers already running there. Facts older than 30 minutes, or never
-taken, count for nothing: unknown is not a reason. A start that fits nowhere fails with words
-`choose::is_lane_wait` recognises ("no computer can take"), so the pipeline's refill queue retries
-it. Naming a `host` is always obeyed; a delegation stays on its lead's computer; with one computer,
-or no computer with a usable agent, nothing changes. A start in a folder is moved only to the
-default computer, a computer named in `repo_hosts`, or one that can be asked and holds the folder,
-so a move never makes a new folder-approval card. Off with `agent_host.placement.enabled: false`.
+a metered link, heat and the helpers already running or being started there. Facts older than 30
+minutes, or never taken, count for nothing: unknown is not a reason. A start that fits nowhere fails
+with words `choose::is_lane_wait` recognises ("no computer can take"), so the pipeline's refill
+queue retries it. Naming a `host` is always obeyed; a delegation stays on its lead's computer; a
+start without its sandbox is not placed; with one computer, or no computer with a usable agent,
+nothing changes. Off with `agent_host.placement.enabled: false`.
+
+**A start in a folder** (`harness_session/placement_folder.rs`). Each computer is asked for the
+folder as written, then for the same place under its own home (`/Users/<one>/Developer/app` is
+`/Users/<other>/Developer/app` on another). The work moves off the computer that has the folder as written
+only when the start asks for a `worktree`, and the other copy has the commit the work starts from
+with no branch of the same name pointing elsewhere; the worktree is then pinned to that commit, and
+the reply's `placed.folder` says where it went. Uncommitted and unpushed work is never left behind.
+A caller held to a folder list is only moved where it may already start, so a move never makes a new
+folder-approval card. A computer named in `repo_hosts` is taken without being asked.
 
 ### A helper that sits still, and one lost with its computer
 
@@ -149,7 +159,7 @@ called finished, its task is not sent to review, the review pipeline and the cha
   API call failing, and for a live helper only an error printed after HQ's last retry line.
   A helper that already called `report_done` is never held.
 - **Events:** `net_hold`, `net_retry`, `net_released`, `net_parked`. Known limit: the probe runs on the
-  machine HQ runs on (`docs/techdebt/network-hold-probes-the-hub.md`).
+  machine HQ runs on.
 
 ### When a lane fails before it starts (`agent_host.failover`)
 
@@ -688,7 +698,8 @@ There is no new table: it is an ordinary checkpoint under the actor `hq-finish-r
   host never looks outside that folder. A host that is older or does not answer is reported as "could
   not look", not guessed.
 - **`report_done`.** If the helper called it, its summary and output paths are included, quoted and
-  marked "The helper said ... not checked by HQ".
+  marked "The helper said ... not checked by HQ". With it goes how the helper says it tried its change,
+  or that it did not (see "HQ tries what it changes" in `E2E.md`).
 - **Never the screen.** Pane text is untrusted and a checkpoint is read back as notes.
 - **Nothing buried.** The newest checkpoint someone else wrote (a lease holder, the verifier) is carried
   into the record's summary, next step and open questions, so being the latest never hides what they asked for.
@@ -846,7 +857,7 @@ wins, and a role that only reads takes no `owns`. `team_template` lists the role
 shapes (research squad, build pair, feature team, editable as `Agents/templates/<name>.md`), returns
 a `plan.md` skeleton, and runs the formation gate on the parts a lead lists: fewer than two parts, a
 chain, writers whose paths meet, or low value all answer "one helper". Nothing starts a team from a
-template by itself. What is left: `docs/techdebt/team-roles-slice-one.md`.
+template by itself.
 
 ### Refusing working directories
 
@@ -1156,7 +1167,7 @@ A marked call also cannot use `harness_session_resume` or `config_edit`, and can
 (`harness_session_send`, `host_send`) only into its own session.
 
 **This depends on that client config, which HQ does not write, so containment fails open
-without it** (see `TECHDEBT.md`). HQ does not pass a per-pane `--mcp-config`. Without the marker
+without it**. HQ does not pass a per-pane `--mcp-config`. Without the marker
 these caps still hold, whatever the client says about itself: a watch past
 `agent_host.max_driven_sessions` does not drive; a session started from a chat that `hq_ask` created
 never starts driven, and is capped at `agent_host.max_ask_spawned_sessions`; sessions an MCP client

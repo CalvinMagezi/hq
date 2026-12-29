@@ -184,9 +184,27 @@ fn board_spec(el: &Element, findings: &mut Vec<Finding>) -> BoardSpec {
     spec
 }
 
-fn board_theme(canvas: &Element, board: &Element, findings: &mut Vec<Finding>) -> Theme {
+fn board_theme(
+    canvas: &Element,
+    board: &Element,
+    assets: &dyn Assets,
+    findings: &mut Vec<Finding>,
+) -> Theme {
     let pick = |name: &str| board.attr(name).or_else(|| canvas.attr(name));
-    let dark = pick("theme") == Some("dark");
+    let brand = pick("brand").and_then(|name| {
+        let found = assets.brand(name);
+        if found.is_none() {
+            findings.push(Finding::new(
+                &board.id,
+                format!("there is no brand `{name}`; canvas help lists the brands"),
+            ));
+        }
+        Some((name, found?))
+    });
+    let dark = match pick("theme") {
+        Some(t) => t == "dark",
+        None => brand.as_ref().is_some_and(|(_, b)| b.dark),
+    };
     if let Some(t) = pick("theme")
         && !matches!(t, "light" | "dark")
     {
@@ -205,7 +223,12 @@ fn board_theme(canvas: &Element, board: &Element, findings: &mut Vec<Finding>) -
         }
         c
     });
-    Theme::new(dark, accent)
+    let accent = accent.or_else(|| theme::parse_hex(brand.as_ref()?.1.accent.trim()));
+    let mut theme = Theme::new(dark, accent);
+    if let Some((name, brand)) = &brand {
+        theme.wear(name, brand);
+    }
+    theme
 }
 
 pub(crate) fn layout(canvas: &Canvas, assets: &dyn Assets) -> Result<Layout, CanvasError> {
@@ -222,7 +245,7 @@ pub(crate) fn layout(canvas: &Canvas, assets: &dyn Assets) -> Result<Layout, Can
     let (mut next_x, mut next_y, mut row_tall) = (0.0f32, 0.0f32, 0.0f32);
     for el in &root.children {
         let spec = board_spec(el, &mut findings);
-        let theme = board_theme(root, el, &mut findings);
+        let theme = board_theme(root, el, assets, &mut findings);
         let Drawn {
             w,
             h,

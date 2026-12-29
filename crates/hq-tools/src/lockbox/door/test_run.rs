@@ -23,6 +23,25 @@ pub(crate) fn card_line(browser: &str) -> String {
     )
 }
 
+/// A run somebody else started that the caller asks to get into.
+pub(crate) struct Joining {
+    pub lane: String,
+    /// Who started it, as HQ named them.
+    pub owner: String,
+    /// `watch`, `drive` or `take_over`.
+    pub role: &'static str,
+}
+
+impl Joining {
+    fn may(&self) -> &'static str {
+        match self.role {
+            "watch" => "watch it and change nothing",
+            "drive" => "watch it, and press and type when handed the turn",
+            _ => "take it over",
+        }
+    }
+}
+
 /// What a run may do: all the owner sees on the card, and all the yes covers.
 pub(crate) struct Run {
     /// Where it runs, in words: the computer, and the phone when it is on one.
@@ -34,7 +53,13 @@ pub(crate) struct Run {
     pub services: bool,
     /// A test of a poor connection: the app's service worker runs.
     pub network: bool,
+    /// HQ's own engine runs it, and not Chromium.
+    pub ours: bool,
     pub logins: Vec<Meta>,
+    /// Names of the test files it may put into the app's upload forms.
+    pub uploads: Vec<String>,
+    /// Set when the run is already going and the caller asks to get into it.
+    pub join: Option<Joining>,
 }
 
 impl Run {
@@ -48,7 +73,7 @@ impl Run {
             .map(|m| format!("{}@{}", m.name, m.created_at))
             .collect();
         logins.sort_unstable();
-        [
+        let mut key = vec![
             format!("{}test", prefix(who)),
             self.computer.clone(),
             self.addresses.first().cloned().unwrap_or_default(),
@@ -59,13 +84,27 @@ impl Run {
             self.phone
                 .as_ref()
                 .map_or(String::new(), |p| format!("{} {}", p.id, p.app)),
-        ]
-        .join(&KEY_SEP.to_string())
+        ];
+        // Said only for our engine, so a yes already given for Chromium still stands.
+        if self.ours {
+            key.push("ekyuma".to_string());
+        }
+        if !self.uploads.is_empty() {
+            key.push(format!("upload {}", self.uploads.join(",")));
+        }
+        // A yes to start a test is not a yes to get into somebody's run of it, nor the other way.
+        if let Some(j) = &self.join {
+            key.push(format!("join {} {}", j.lane, j.role));
+        }
+        key.join(&KEY_SEP.to_string())
     }
 
     fn title(&self, who: &Who) -> String {
         let site = self.addresses.first().map_or("a web app", String::as_str);
         let site = site.split_once("://").map_or(site, |(_, s)| s);
+        if let Some(j) = &self.join {
+            return format!("Let {who} join {}'s test of {site}?", j.owner);
+        }
         match self.labels().as_str() {
             "" => format!("Let {who} test {site}?"),
             labels => format!("Let {who} test {site}, signed in with {labels}?"),
@@ -92,6 +131,18 @@ impl Run {
         } else {
             ""
         };
+        if let Some(j) = &self.join {
+            return PlainLine {
+                text: opening(&format!(
+                    "{who} asks to join {}'s running test of {} on {}, {login}, to {}.",
+                    j.owner,
+                    hosts(&self.addresses),
+                    self.computer,
+                    j.may()
+                )),
+                may_allow: true,
+            };
+        }
         PlainLine {
             text: opening(&format!(
                 "{who} asks to test {} in a test browser on {}, {login}. Not your Chrome.{services} \
@@ -104,6 +155,27 @@ impl Run {
     }
 
     fn words(&self, who: &Who) -> String {
+        if let Some(j) = &self.join {
+            let files = match self.uploads.join(", ") {
+                none if none.is_empty() => none,
+                names => {
+                    format!(" The run has test files that can be uploaded to the app: {names}.")
+                }
+            };
+            let signed_in = match self.labels().as_str() {
+                "" => String::new(),
+                labels => format!(
+                    " It is signed in, or may sign in, with {labels}: {who} sees what that account shows, never the password."
+                ),
+            };
+            return format!(
+                "{} is testing a web app on {}, on {}, and invited {who} into the same browser, to {}. {who} will see the pages and what has happened in the run so far.{signed_in}{files} Your yes covers this one run, and Stop everything ends it. If you did not ask for this, dismiss it.",
+                j.owner,
+                self.addresses.join(", "),
+                self.computer,
+                j.may()
+            );
+        }
         let login = match self.labels().as_str() {
             "" => "It has no saved login, so it cannot sign in.".to_string(),
             labels => format!(
@@ -115,17 +187,34 @@ impl Run {
         } else {
             String::new()
         };
+        if !self.uploads.is_empty() {
+            services.push_str(&format!(
+                " It may put test files it wrote into the app's upload forms: {}. HQ takes none from your computer or vault.",
+                self.uploads.join(", ")
+            ));
+        }
         if self.network {
             services.push_str(" It tests a poor connection, and the app may keep a copy of itself in the browser until the test ends.");
         }
         let browser = self.phone.as_ref().map_or_else(
-            || "The browser is not your own Chrome: it starts empty and keeps nothing.".to_string(),
+            || {
+                if self.ours {
+                    "The browser is HQ's own engine (Ekyuma): it starts empty and keeps nothing. It runs the page's scripts, which can reach only that site and any others named here.".to_string()
+                } else {
+                    "The browser is not your own Chrome: it starts empty and keeps nothing.".to_string()
+                }
+            },
             |p| card_line(&p.browser),
         );
+        // Only Chromium needs a driver.
+        let fetches = if self.ours {
+            ""
+        } else {
+            "If that computer has no browser driver yet, HQ fetches one from npm the first time. "
+        };
         format!(
             "{who} asks to test a web app in a test browser on {}. There it can read pages, press \
-             buttons and fill in forms, only on {}.{services} {login} {browser} If that computer has no browser driver yet, HQ fetches \
-             one from npm the first time. Your yes covers the same test for {REQUEST_TTL_HOURS} hours, and \
+             buttons and fill in forms, only on {}.{services} {login} {browser} {fetches}Your yes covers the same test for {REQUEST_TTL_HOURS} hours, and \
              Stop everything ends it. If you did not ask for this, dismiss it.",
             self.computer,
             self.addresses.join(", ")

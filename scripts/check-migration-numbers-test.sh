@@ -59,5 +59,22 @@ run --fix >/dev/null 2>&1 || fail "--fix on twins failed"
 # 5. A base that does not exist is skipped, not failed.
 sh "$here/check-migration-numbers.sh" --base nowhere >/dev/null 2>&1 || fail "missing base should pass"
 
+# 6. A migration already on the base may not be edited or removed.
+git checkout -q -b edited main
+echo 'CREATE TABLE late (x);' >> crates/hq-db/sql/001_a.sql
+git commit -qam edit
+if out=$(run 2>&1); then fail "an edited migration passed: $out"; fi
+git checkout -q -b removed main
+git rm -q crates/hq-db/sql/002_b.sql
+git commit -qm remove
+if run >/dev/null 2>&1; then fail "a removed migration passed"; fi
+
+# 7. A renumber that migrations.rs records in RENAMED passes.
+mkdir -p crates/hq-db/src
+echo '    ("005_b", "002_b"),' > crates/hq-db/src/migrations.rs
+: > crates/hq-db/sql/005_b.sql
+git add -A && git commit -qm renamed
+run >/dev/null 2>&1 || fail "a recorded rename was refused"
+
 [ "$fails" -eq 0 ] && echo "check-migration-numbers-test: ok"
 exit "$fails"

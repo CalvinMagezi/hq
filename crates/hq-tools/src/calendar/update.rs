@@ -34,7 +34,7 @@ const UPDATE_TOOL_DESCRIPTION: &str = "Change the title, start or end of one eve
     phone calendar. Load the calendar-editing skill first. Name the event with the open_link, \
     title and start_local that calendar_list_events returned; never build a link. Give at least \
     one of new_title, new_start_local, new_end_local. Timed stays timed and all-day stays all-day. \
-    With only a new start the length is kept. The owner is always asked to approve. Recurring \
+    With only a new start the length is kept. The owner approves first unless Skip permissions is on. Recurring \
     events, places, notes, guests and reminders are not supported.";
 
 /// The changes HQ sends, already in epoch milliseconds. A new start always comes with its end.

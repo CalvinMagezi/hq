@@ -1479,6 +1479,30 @@ async fn an_agent_takes_work_assigned_to_either_of_its_names_and_is_told_to_clai
 /// comment all record the proved actor. A call with no proved actor (HQ's own chat) still writes
 /// under the name it gave.
 #[tokio::test]
+async fn a_connection_takes_the_task_another_one_gave_it_by_name() {
+    let fx = ScopeFixture::new();
+    let from = |label: &str, grant: &str, mut args: serde_json::Value| {
+        args["_hq_connector"] = json!(label);
+        args[hq_db::actors::ACTOR_ARG] = json!(hq_db::actors::grant(grant));
+        args
+    };
+    fx.tool("task_create")
+        .execute(from(
+            "Writer",
+            "gr-1",
+            json!({"title": "send the draft", "assignees": ["Sender"]}),
+        ))
+        .await
+        .unwrap();
+    let next = fx
+        .tool("task_next")
+        .execute(from("Sender", "gr-2", json!({"actor": "Sender"})))
+        .await
+        .unwrap();
+    assert_eq!(next["task"]["title"], "send the draft", "{next}");
+}
+
+#[tokio::test]
 async fn a_proved_actor_replaces_a_typed_name_on_task_writes() {
     let fx = ScopeFixture::new();
     let proved = |mut args: serde_json::Value| {
@@ -5901,6 +5925,28 @@ async fn task_update_refuses_a_stale_version_and_changes_single_tags() {
     .unwrap_err()
     .to_string();
     assert!(bad.contains("if_version"), "{bad}");
+}
+
+#[tokio::test]
+async fn the_version_an_update_returns_holds_after_the_task_is_marked() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Read a page" }))
+        .await
+        .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    let update = |title: &str, version: i64| {
+        let mut args = json!({ "id": id, "title": title, "if_version": version });
+        args[crate::tasks::TAINTED_SESSION_ARG] = json!(true);
+        args
+    };
+    let mut version = task["version"].as_i64().expect("a task shows its version");
+    // The first edit marks the task, the second finds it marked: both hand back a usable version.
+    for title in ["First", "Second", "Third"] {
+        let out = call_tool(&tools, "task_update", update(title, version))
+            .await
+            .unwrap();
+        version = out["version"].as_i64().unwrap();
+    }
 }
 
 #[tokio::test]

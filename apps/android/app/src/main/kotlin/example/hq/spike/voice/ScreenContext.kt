@@ -22,10 +22,16 @@ object ScreenContextRules {
     private const val MAX_ADDRESS = 400
     private const val MAX_TITLE = 100
 
-    /** Packages whose screens are never looked at, however the app answers. Words, so a bank HQ has never heard of is still covered. */
+    /** Packages whose screens are never looked at, however the app answers. Words, so a bank HQ has never heard of is still covered.
+     * Banks, mobile money and money apps whose names say none of the plain words are listed one by one. */
     private val DENIED_WORDS = listOf(
         "bank", "wallet", "momo", "money", "pay", "finance", "bitwarden", "keepass", "lastpass", "1password",
-        "agilebits", "dashlane", "authenticator", "proton.android.pass", "launcher", "systemui", "keyguard", "lockscreen",
+        "agilebits", "dashlane", "authenticator", "proton.android.pass",
+        "dfcu", "absa", "stanbic", "stanchart", "standardchartered", "centenary", "equity", "kcb", "pesa", "airtel", "mtn1app", "wendi",
+        "nssf", "chipper", "eversend", "squareup", "cash", "transferwise", "revolut", "remitly", "sendwave", "robinhood", "binance",
+        "coinbase", "kraken", "bybit", "kucoin", "metamask", "crypto", "invest", "loan", "credit", "oneauth", "okta", "authy",
+        "duosecurity", "twofas", "aegis", "nordpass", "enpass", "roboform", "callpod", "samsungpass", "securefolder",
+        "launcher", "systemui", "keyguard", "lockscreen",
     )
 
     /** The words above that name parts of Android rather than somebody's secrets. A screen being driven has to pass through them. */

@@ -29,10 +29,12 @@
 //! None of this decides on what the chat read before. A sealed command has no way out, and what it
 //! prints is outside text like any other look's, so what could carry it off still asks.
 
-use serde_json::Value;
+use serde_json::{Value, json};
+
+mod split;
 
 use super::probe::{at_home, look_folder, sensitive_name, system_folder};
-use super::{jobs, plain_look, private_save, walk_away, words};
+use super::{folders, jobs, plain_look, private_save, walk_away, words};
 
 /// The call says a sealed run is not enough: it must write, reach the network or use a login.
 pub const FULL_ARG: &str = "full_access";
@@ -271,12 +273,58 @@ pub(super) fn marked(args: &Value, name: &str) -> bool {
         .is_some_and(|m| m == hq_core::approval_key::args_digest(args))
 }
 
+/// The same for a line that would ask only because it makes or removes a folder among its looks
+/// (`folders.rs`).
+fn folders_apart(args: &Value) -> Option<String> {
+    let cwd = args.get("cwd").and_then(Value::as_str)?;
+    let argv = words(args)?;
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let line = shell_line(&argv)?;
+    if writes_a_file(line) || everyday(args, super::runs_unasked_here(cwd)).is_some() {
+        return None;
+    }
+    let mut apart = Vec::new();
+    let mut moves = false;
+    for part in folders::cut(line)? {
+        if let Some(step) = folders::step(part, cwd) {
+            apart.push(step);
+            continue;
+        }
+        for command in commands(part) {
+            if need(&command) != Need::Nothing {
+                return None;
+            }
+            moves |= command.first() == Some(&"cd");
+        }
+    }
+    // After a `cd`, a folder named from where the line began may be another one.
+    let relative = |step: &Vec<String>| {
+        step.iter()
+            .skip(1)
+            .any(|w| !w.starts_with('/') && w != "-p")
+    };
+    if apart.is_empty() || (moves && apart.iter().any(relative)) {
+        return None;
+    }
+    let calls: Vec<String> = apart.iter().map(|step| json!(step).to_string()).collect();
+    Some(format!(
+        "Not run, and nobody was asked. Call host_run with argv {} on its own, then run the rest of the line without it: making a folder or removing an empty one needs no card as a call of its own.",
+        calls.join(" and then ")
+    ))
+}
+
 /// How to run a shell line that only reads, but asks because a step in it reads GitHub or a cloud
 /// service: that step has its login, and needs no card, as a call of its own. Said to the model
 /// instead of a card, so the owner is not asked about a pipe.
 pub fn as_its_own_call(args: &Value) -> Option<String> {
+    if let Some(how) = split::script_of_reads(args) {
+        return Some(how);
+    }
     if full_access(args) {
         return None;
+    }
+    if let Some(how) = folders_apart(args) {
+        return Some(how);
     }
     let argv = words(args)?;
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
@@ -294,7 +342,7 @@ pub fn as_its_own_call(args: &Value) -> Option<String> {
         matches!(
             step.first(),
             Some(&("gh" | "gws" | "az" | "kubectl" | "vercel"))
-        ) && super::probe::classify(&serde_json::json!({ "cwd": cwd, "argv": step })).is_some()
+        ) && super::probe::classify(&json!({ "cwd": cwd, "argv": step })).is_some()
     });
     let first = looks.first()?;
     if others
@@ -305,19 +353,19 @@ pub fn as_its_own_call(args: &Value) -> Option<String> {
     }
     Some(format!(
         "Not run, and nobody was asked. Call host_run with argv {} on its own: a read like that needs no card, while a shell line with one in it does. Work on its output yourself, or use its own flags (--jq, --json, --limit).",
-        serde_json::json!(first)
+        json!(first)
     ))
 }
 
 /// The line a shell is given, however it is spelled.
-fn shell_line<'a>(argv: &[&'a str]) -> Option<&'a str> {
+pub(super) fn shell_line<'a>(argv: &[&'a str]) -> Option<&'a str> {
     let shell = matches!(name_of(argv.first()?), "sh" | "bash" | "zsh" | "dash");
     (shell && argv.len() > 1).then(|| *argv.last().unwrap_or(&""))
 }
 
 /// The words of each command in a shell line, split where one can start. A guess, and only ever
 /// used to spare a run that would fail: what the line may do is up to the wall.
-fn commands(line: &str) -> Vec<Vec<&str>> {
+pub(super) fn commands(line: &str) -> Vec<Vec<&str>> {
     line.split([';', '|', '&', '\n', '(', ')', '{', '}', '`'])
         .map(|part| {
             part.split_whitespace()
@@ -372,6 +420,8 @@ const NEEDS_OUT: &[&str] = &[
     "dig",
     "nslookup",
     "host",
+    // Keeps its files outside the project (`~/.kibiina`) and reaches the owner's other devices.
+    "kibiina",
     // Accounts.
     "gh",
     "gws",

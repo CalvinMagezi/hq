@@ -61,7 +61,7 @@ class TalkLiveTest {
         voice.close(); detector.close(); recognizer.release()
     }
 
-    /** Everything but the microphone, the speaker and Android itself. Each clip is said once HQ has gone quiet and, before the last, once its work is back. */
+    /** Everything but the microphone, the speaker and Android itself. Each clip is said once HQ has gone quiet and its work is back or asks something. */
     @Test fun aWholeTalkRunsThroughHq() {
         val hq = System.getenv("HQ_TALK_HQ")
         assumeTrue(models != null && clips != null && hq != null)
@@ -111,12 +111,14 @@ class TalkLiveTest {
             if (now != shown) {
                 now.lines.drop(shown.lines.size).forEach { log((if (it.owner) "owner: " else "hq: ") + it.text) }
                 if (now.jobs != shown.jobs) log("jobs: ${now.jobs}")
+                if (now.cards != shown.cards) log("waiting: ${now.cards}")
+                if (now.cloud != shown.cloud) log("the words go to ${now.cloud}")
                 if (now.phase != shown.phase || now.slip != shown.slip || now.looking != shown.looking) log("${now.phase} ${now.slip ?: ""} ${now.looking}")
                 shown = now
-                quiet = System.currentTimeMillis()
+                quiet = maxOf(quiet, System.currentTimeMillis())
             }
             val waits = if (left.size == 1 && now.jobs.isNotEmpty()) 12_000 else 2_000
-            if (now.phase == TalkPhase.On && now.mood == TalkMood.Listening && left.isNotEmpty() && System.currentTimeMillis() - quiet > waits && now.jobs.all { it.came != null }) {
+            if (now.phase == TalkPhase.On && now.mood == TalkMood.Listening && left.isNotEmpty() && System.currentTimeMillis() - quiet > waits && (now.cards.isNotEmpty() || now.jobs.all { it.came != null })) {
                 mic.add(left.removeFirst())
                 log("(speaks)")
                 quiet = System.currentTimeMillis() + 4_000

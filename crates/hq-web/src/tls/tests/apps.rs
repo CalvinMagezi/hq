@@ -40,10 +40,13 @@ async fn app(name: &'static str) -> u16 {
     port
 }
 
-/// A port nothing listens on.
+/// A port nothing listens on. It stays bound, so no server a test starts later is handed it.
 async fn dead_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    listener.local_addr().unwrap().port()
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    std::mem::forget(socket);
+    port
 }
 
 fn settings(ca: &TestCa, apps: Vec<EdgeAppSettings>, domain: &str) -> EdgeAppsSettings {

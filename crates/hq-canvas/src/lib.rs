@@ -34,6 +34,7 @@ pub use model::{Canvas, Element};
 pub use parse::{normalize, parse, tidy};
 pub use parts::{Part, Replaced, parts, pin, replace_part};
 pub use render::{Format, Picture, RenderOptions};
+pub use solid::ModelFile;
 
 pub use edit::{Applied, Place, apply, apply_noted, markup_of};
 pub use tidy::Tidied;
@@ -50,6 +51,26 @@ pub const REFERENCE: &str = include_str!("../assets/REFERENCE.md");
 /// what may be read; `None` means the picture is not available, which the check reports.
 pub trait Assets {
     fn read(&self, src: &str) -> Option<Vec<u8>>;
+
+    /// The look `<canvas brand="name">` asks for. A brand's logo is read as `brand:name/light`
+    /// or `brand:name/dark`.
+    fn brand(&self, _name: &str) -> Option<Brand> {
+        None
+    }
+}
+
+/// What every board of one product shares. Colours are hex; what is unset keeps the theme's own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Brand {
+    pub accent: String,
+    /// The colours charts and map branches take after the accent.
+    pub others: Vec<String>,
+    pub bg: Option<String>,
+    pub surface: Option<String>,
+    pub text: Option<String>,
+    /// Corner radius of cards, buttons, inputs and pictures.
+    pub radius: Option<f32>,
+    pub dark: bool,
 }
 
 /// No pictures at all.
@@ -102,17 +123,37 @@ impl Board {
     /// 28 bytes a corner (x, y, z, then the face's normal, as little-endian floats, then red,
     /// green, blue, 255), centred and fitting a ball of radius 1.
     pub fn mesh(&self) -> Option<Vec<u8>> {
-        self.scene.shapes.iter().find_map(|shape| match shape {
-            paint::Shape::Solid { solid, .. } => Some(solid::mesh_bytes(solid)),
-            _ => None,
-        })
+        self.solid().map(solid::mesh_bytes)
+    }
+
+    /// [`mesh`](Self::mesh) in half the bytes, for a view that is sent its model in a message:
+    /// 14 bytes a corner (x, y, z as 16-bit and the normal as 8-bit whole numbers, both scaled
+    /// to their full range, one unused byte, then red, green, blue and the finish).
+    pub fn view_mesh(&self) -> Option<Vec<u8>> {
+        self.solid().map(solid::small_mesh_bytes)
     }
 
     pub fn has_model(&self) -> bool {
-        self.scene
-            .shapes
-            .iter()
-            .any(|shape| matches!(shape, paint::Shape::Solid { .. }))
+        self.solid().is_some()
+    }
+
+    /// The first 3D model on the board as a file another program opens.
+    pub fn model_file(&self, kind: ModelFile) -> Option<Vec<u8>> {
+        self.solid().map(|solid| solid::model_file(solid, kind))
+    }
+
+    /// The first 3D model on the board: its name, its width, height and depth, and the word
+    /// its sizes are written in.
+    pub fn model_about(&self) -> Option<(&str, [f32; 3], &str)> {
+        self.solid()
+            .map(|s| (s.name.as_str(), s.bounds.size(), s.units.as_str()))
+    }
+
+    fn solid(&self) -> Option<&solid::Solid> {
+        self.scene.shapes.iter().find_map(|shape| match shape {
+            paint::Shape::Solid { solid, .. } => Some(solid.as_ref()),
+            _ => None,
+        })
     }
 }
 

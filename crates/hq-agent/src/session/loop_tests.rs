@@ -19,6 +19,8 @@ use crate::session::SessionConfig;
 mod cut_reply_tests;
 #[path = "loaded_tools_tests.rs"]
 mod loaded_tools_tests;
+#[path = "second_route_loop_tests.rs"]
+mod second_route_loop_tests;
 
 #[test]
 fn builders_into_tool_calls_defaults_unparseable_arguments_to_an_empty_object() {
@@ -1282,7 +1284,7 @@ async fn envelope_subscriber_receives_correlated_run_lifecycle() {
     )));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn read_only_tools_execute_concurrently_not_serialized_on_the_registry_lock() {
     // Two blocking read-only tools must run in parallel. If `execute_tool`
     // held the global registry mutex across the await, the second tool could
@@ -1316,7 +1318,8 @@ async fn read_only_tools_execute_concurrently_not_serialized_on_the_registry_loc
         },
     ];
 
-    let started = std::time::Instant::now();
+    // The paused clock moves only when every task is waiting, so a busy runner adds no time.
+    let started = tokio::time::Instant::now();
     let results = agent.execute_tools_parallel(&calls).await;
     let elapsed = started.elapsed();
 
@@ -1396,7 +1399,7 @@ async fn write_then_read_preserves_execution_order() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn contiguous_reads_parallelize_around_a_write_barrier() {
     // `[read_a, read_b, write, read_c]`: the two leading reads form a
     // contiguous group and run concurrently; the write is a barrier; and the
@@ -1458,7 +1461,8 @@ async fn contiguous_reads_parallelize_around_a_write_barrier() {
         },
     ];
 
-    let started = std::time::Instant::now();
+    // The paused clock moves only when every task is waiting, so a busy runner adds no time.
+    let started = tokio::time::Instant::now();
     let results = agent.execute_tools_parallel(&calls).await;
     let elapsed = started.elapsed();
 
@@ -2335,7 +2339,7 @@ async fn an_auto_loaded_skill_is_logged_with_its_version_the_task_and_a_purpose(
     agent.set_system_prompt("base prompt".into());
     agent.held_leases.lock().unwrap().push(lease);
 
-    agent.enrich_with_matching_skills("please tidy this spreadsheet");
+    let _ = agent.skill_note("please tidy this spreadsheet");
 
     // The log is written from a spawned task.
     let mut row = None;
@@ -2574,6 +2578,87 @@ async fn turn_context_goes_just_before_the_message_once_and_the_exchange_stays_c
     assert!(
         agent.turn_context().is_none(),
         "blank context is no context"
+    );
+}
+
+/// The turn notes the model was sent for one prompt, from a session set up by `set`.
+async fn notes_for(ask: &str, set: impl FnOnce(&mut AgentSession)) -> String {
+    let provider = Arc::new(MockProvider::new(
+        vec![BufferedReply::Complete("ok".to_string())],
+        vec![],
+    ));
+    let mut agent = session(provider.clone(), vec![]);
+    agent.set_system_prompt("stable prompt".into());
+    set(&mut agent);
+    agent.prompt(ask).await.unwrap();
+    assert_eq!(agent.system_prompt.as_deref(), Some("stable prompt"));
+    let requests = provider.requests.lock().unwrap();
+    notes_in(&requests).join("\n")
+}
+
+#[tokio::test]
+async fn a_big_ask_the_owner_typed_gets_the_plan_note_and_nothing_else_does() {
+    const BIG: &str = "Research which seed supplier would suit the allotment";
+    const MARK: &str = "settle your own plan";
+    let on = |a: &mut AgentSession| a.set_plan_notes(true);
+
+    assert!(notes_for(BIG, on).await.contains(MARK));
+    assert!(
+        !notes_for("Turn the volume down please", on)
+            .await
+            .contains(MARK)
+    );
+    assert!(
+        !notes_for(BIG, |_| {}).await.contains(MARK),
+        "does not plan"
+    );
+
+    // HQ wrote this one (a wake or a follow-up): there is nobody's ask to plan.
+    let written_by_hq = notes_for(BIG, |a| {
+        a.set_plan_notes(true);
+        let taint = crate::governance::TaintTracker::new();
+        taint.set_hq_prompted();
+        a.set_taint(taint);
+    })
+    .await;
+    assert!(!written_by_hq.contains(MARK));
+}
+
+#[tokio::test]
+async fn the_plan_note_hands_over_the_split_tool_it_names() {
+    async fn first_request(ask: &str, stable: bool) -> hq_llm::provider::ChatRequest {
+        let provider = Arc::new(MockProvider::new(
+            vec![BufferedReply::Complete("ok".to_string())],
+            vec![],
+        ));
+        let split = NamedTool {
+            name: "split_work",
+            hint: "Split work into parallel jobs",
+        };
+        let mut agent = session(provider.clone(), vec![Box::new(split)]);
+        agent.tools.lock().await.keep_eager_only(Vec::new());
+        agent.set_plan_notes(true);
+        agent.set_stable_tools(stable);
+        agent.prompt(ask).await.unwrap();
+        let mut requests = provider.requests.lock().unwrap();
+        requests.remove(0)
+    }
+    const BIG: &str = "I need three things ready for the market stall tomorrow";
+    let declared =
+        |r: &hq_llm::provider::ChatRequest| r.tools.iter().any(|t| t.name == "split_work");
+
+    assert!(declared(&first_request(BIG, false).await));
+    assert!(!declared(
+        &first_request("Turn the volume down please", false).await
+    ));
+
+    // With a tool list that must not change, the schema rides in the note instead.
+    let kept = first_request(BIG, true).await;
+    assert!(!declared(&kept));
+    assert!(
+        notes_in(&[kept])
+            .join("\n")
+            .contains("runs through `call_tool`")
     );
 }
 
@@ -3505,3 +3590,66 @@ fn the_runaway_token_guard_stops_a_run_at_its_line_and_never_before() {
 
 #[path = "steered_reply_tests.rs"]
 mod steered_reply;
+
+/// The system prompt is the cached prefix, so what a message pulls in goes in that message's
+/// note, and a turn the owner did not type is not told which skills its words suggest.
+#[test]
+fn skills_for_a_message_stay_out_of_the_system_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, extra) in [
+        (
+            "tidy-sheets",
+            "autoLoad: true\nloadFull: true\nhints:\n  - spreadsheet\n",
+        ),
+        ("invoice-pdf", "hints:\n  - invoice\n"),
+    ] {
+        let skill = dir.path().join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: \"{name}\"\n{extra}---\n# Body of {name}\n"),
+        )
+        .unwrap();
+    }
+    let index = Arc::new(hq_tools::skills::SkillHintIndex::build(dir.path()));
+    let ask = "tidy this spreadsheet and then make the invoice";
+
+    let mut agent = session(idle_provider(), vec![]);
+    agent.set_skill_index(index.clone(), 4000);
+    agent.set_system_prompt("base prompt".into());
+    let note = agent.skill_note(ask).expect("two skills fit");
+
+    assert_eq!(agent.system_prompt(), Some("base prompt"));
+    assert!(note.contains("# Body of tidy-sheets"), "{note}");
+    assert!(note.contains("`invoice-pdf`"), "{note}");
+    assert!(!note.contains("`tidy-sheets`"), "already loaded: {note}");
+
+    let mut woken = session(idle_provider(), vec![]);
+    woken.set_skill_index(index, 4000);
+    let taint = crate::governance::TaintTracker::new();
+    taint.set_hq_prompted();
+    woken.set_taint(taint);
+    let note = woken.skill_note(ask).unwrap_or_default();
+    assert!(!note.contains("`invoice-pdf`"), "{note}");
+}
+
+#[tokio::test]
+async fn a_short_reply_never_pays_for_a_summary_it_would_throw_away() {
+    let mock = Arc::new(MockProvider::new(
+        vec![BufferedReply::Complete("summary".to_string())],
+        vec![],
+    ));
+    let mut agent = session(mock, vec![]);
+    agent.config.context_window = 100_000;
+    for i in 0..20 {
+        agent.push_message(calling(&format!("c{i}")));
+        agent.push_message(big_tool_result(&format!("id-c{i}")));
+    }
+    // Past the point where a summary is written ahead, short of compacting now.
+    agent.config.preemptive_threshold = 0.0;
+    agent.config.compaction_threshold = 10.0;
+    agent.check_compaction(0).await;
+    assert!(agent.preemptive_handle.is_none());
+    agent.check_compaction(3).await;
+    assert!(agent.preemptive_handle.is_some());
+}

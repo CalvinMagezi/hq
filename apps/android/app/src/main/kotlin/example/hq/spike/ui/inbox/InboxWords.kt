@@ -62,6 +62,10 @@ data class InboxCard(
     val deviceLabel: String? = null,
     /** Its topic is silenced: it waits in the list without counting on the badge. */
     val silenced: Boolean = false,
+    /** The request laid out to be read: an email as an email, anything else value by value. */
+    val request: example.hq.spike.data.RequestView? = null,
+    /** What became of a connection's request once answered. */
+    val outcome: String? = null,
     /** HQ's word on where the Inbox shows it: see [InboxSections]. */
     val section: String? = null,
     /** From HQ's `source_group`: `you`, `helpers` or `system`. Null from an HQ that does not say, which keeps the list as it was. */
@@ -170,6 +174,9 @@ object InboxWords {
 
     private const val DIGEST_SOURCE = "fleet-digest"
 
+    /** The source of the line that says text was sent from another device (`send_to_devices` in HQ). */
+    const val SENT_SOURCE = "sent_to_devices"
+
     /** The source of a reminder's ping (`REMINDER_SOURCE` in HQ): the owner set it for this time, so it is something to do, not news. */
     const val REMINDER_SOURCE = "reminder"
     private val RUN_TITLE = Regex("^HQ wants to run (\\S+)$")
@@ -270,9 +277,11 @@ object InboxWords {
                             (hasTaintInfo && !tainted && full.length <= APPROVAL_BODY)
                         )
                 }
-                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, readFirst = item.approval?.readFirst, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = item.waiting?.let { w -> w.quoteLines.takeIf { it.isNotEmpty() }?.let { MessageQuote(w.quoteTo, it, w.quoteMore) } }, summary = summary, rule = item.approval?.rule, tainted = tainted, reach = item.reach)
+                // A closed card that leaves part of the request out never allows it.
+                val whole = item.request?.let { !RequestText.isCut(it) } ?: true
+                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, item.request?.who ?: whereOf(item, null), item.createdAt, CardIcon.Info, null, inline && whole, "Allow", item.link, item.request?.who ?: askedBy(item, null), item.state, fullBody = full, request = item.request, loses = item.approval?.loses == true, verb = item.approval?.verb, readFirst = item.approval?.readFirst, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = item.waiting?.let { w -> w.quoteLines.takeIf { it.isNotEmpty() }?.let { MessageQuote(w.quoteTo, it, w.quoteMore) } }, summary = summary, rule = item.approval?.rule, tainted = tainted, reach = item.reach)
             }
-            else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)
+            else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), item.outcome ?: Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, item.request?.who ?: askedBy(item, null), item.state, fullBody = item.outcome?.let { Plain.strip(item.description.trim()) }.orEmpty(), request = item.request, outcome = item.outcome)
         }
     }
 
@@ -361,7 +370,8 @@ object InboxWords {
     }
 
     private fun whereOf(item: InboxItem, host: String?): String = host ?: when (val s = item.sourceTask) {
-        null, "" -> "HQ"
+        // HQ's own approvals: the source's name says nothing to a person.
+        null, "", "owner-approval" -> "HQ"
         "session-supervisor", "session_chat", example.hq.spike.data.SANDBOX_GRANTS_SOURCE -> "A helper"
         else -> s.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
     }

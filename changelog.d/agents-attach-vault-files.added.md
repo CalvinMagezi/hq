@@ -1,0 +1,1 @@
+**Agents can attach a file from your vault.** An agent writes the file's path where a connected tool wants its contents, and your approval card names the file, where it is in the vault and its size. If the file changes after you say yes, nothing is sent.

@@ -10,6 +10,8 @@ provenance:
 
 You create one event on the owner's phone with `calendar_create_event`. The phone saves it to its own calendar and reports back; you pass on what it says. This version cannot add attendees, recurrence or reminders. If the owner asks for any of them, say so plainly and offer to create the event without them.
 
+These tools load on demand. If it is not in your tool list, call `tool_search` with `calendar` first. Do not say it is unavailable until a search and a real call have both failed, and then quote the error.
+
 ## Before you call the tool
 
 1. **Title.** Required. Use the owner's words, trimmed. Do not embellish it.

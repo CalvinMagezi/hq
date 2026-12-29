@@ -123,7 +123,7 @@ fn last_line(rows: &[String]) -> &str {
 }
 
 /// Whether the terminal waits for a password, a PIN or a key's passphrase. HQ has none to type.
-fn asks_for_password(rows: &[String]) -> bool {
+pub(crate) fn asks_for_password(rows: &[String]) -> bool {
     let line = last_line(rows).to_ascii_lowercase();
     let line = line.trim_end();
     (line.ends_with(':') || line.ends_with('?'))
@@ -135,7 +135,7 @@ fn asks_for_password(rows: &[String]) -> bool {
 /// What is on the screen and above it that was not there in `before`: `after.lines` scrolled off
 /// since, and the screen comes whole, so its unchanged top is cut. The line that was the last one
 /// is kept, because the typed text stands on it.
-fn new_output(before: &[String], after: &LogsSince) -> String {
+pub(crate) fn new_output(before: &[String], after: &LogsSince) -> String {
     let all: Vec<&str> = after
         .lines
         .iter()
@@ -158,7 +158,7 @@ fn new_output(before: &[String], after: &LogsSince) -> String {
     clip(new.trim_matches('\n'))
 }
 
-fn clip(text: &str) -> String {
+pub(crate) fn clip(text: &str) -> String {
     let text = redact_secrets(text);
     let count = text.chars().count();
     if count <= MAX_REPLY_CHARS {
@@ -169,17 +169,22 @@ fn clip(text: &str) -> String {
 }
 
 /// What waiting for the terminal to answer ended with.
-struct Seen {
-    logs: LogsSince,
+pub(crate) struct Seen {
+    pub(crate) logs: LogsSince,
     /// The prompt that stood there before is back, so the command is done.
-    at_prompt: bool,
+    pub(crate) at_prompt: bool,
     /// It stopped printing. False: it was still printing when the time was up.
-    quiet: bool,
+    pub(crate) quiet: bool,
 }
 
 /// Reads until the terminal has gone quiet or `limit` has passed. `before` is the screen the text
 /// was typed at.
-fn wait_quiet(host: &Host, pane: &str, before: &LogsSince, limit: Duration) -> Result<Seen> {
+pub(crate) fn wait_quiet(
+    host: &Host,
+    pane: &str,
+    before: &LogsSince,
+    limit: Duration,
+) -> Result<Seen> {
     let deadline = Instant::now() + limit;
     let prompt = last_line(&before.screen).to_string();
     let (mut last, mut since) = (before.clone(), Instant::now());
@@ -415,7 +420,8 @@ impl HqTool for HostTerminalTool {
 
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Work in an open terminal on your laptop: ssh to another computer, adb shell on a phone, a serial log",
+            "Work in an open terminal on your laptop: ssh to another computer, adb shell on a phone, a serial log. \
+             serial monitor board esp32 arduino boot interactive prompt",
         )
     }
 

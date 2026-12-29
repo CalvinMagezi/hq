@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -76,7 +77,12 @@ fun UsageSheet(detail: UsageDetail, onSpending: () -> Unit, onService: () -> Uni
             if (detail.windows.isNotEmpty()) AllowanceWindows(detail.windows)
             if (detail.spent.isNotEmpty()) Spent(detail.spent, detail.spentNote)
             detail.limit?.let { Limit(it) }
+            if (detail.models.isNotEmpty()) ModelTokens(detail.models)
             Column {
+                detail.planUsageUrl?.let { url ->
+                    val browser = LocalUriHandler.current
+                    LinkRow(stringResource(R.string.usage_sheet_plan_link)) { runCatching { browser.openUri(url) } }
+                }
                 LinkRow(stringResource(R.string.row_spending), onSpending)
                 LinkRow(stringResource(R.string.usage_sheet_service), onService)
             }
@@ -101,6 +107,21 @@ private fun Who(d: UsageDetail) {
                 d.leftWords?.let { Text(it, style = Small, color = Mts.InkMuted) }
             }
         }
+    }
+}
+
+/** The tokens each model used, the heaviest first. */
+@Composable
+private fun ModelTokens(rows: List<ModelTokensRow>) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("usage-models")) {
+        Text(stringResource(R.string.usage_models_title).uppercase(), style = HqType.Group, color = Mts.InkMuted)
+        rows.forEach { row ->
+            Column {
+                Text(row.model, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(row.line, style = Small, color = Mts.InkMuted)
+            }
+        }
+        Text(stringResource(R.string.usage_sheet_record), style = Small, color = Mts.InkMuted)
     }
 }
 

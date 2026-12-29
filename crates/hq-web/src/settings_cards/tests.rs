@@ -38,6 +38,7 @@ fn list(copilot: Vec<Value>, note: Option<&str>) -> PickerList {
         stale: false,
         note: note.map(str::to_string),
         copilot,
+        chatgpt: Vec::new(),
         chain: Vec::new(),
         background: serde_json::json!({"backend": "", "model": null, "scope": {}}),
     }

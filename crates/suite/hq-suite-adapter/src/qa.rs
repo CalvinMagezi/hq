@@ -111,13 +111,14 @@ pub fn check(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Qa> {
         qa.formula_error_total = total;
         // The workbook writer's own list repeats the error cells; keep what it adds (text in a
         // number column) and drop what the full scan already said.
-        if let Ok(found) = crate::author::sheet_warnings(&text, note_rel) {
+        if let Ok(found) = crate::author::sheet_warnings(vault, &text, note_rel) {
             qa.warnings.extend(
                 found
                     .into_iter()
                     .filter(|w| !w.contains('#') && !w.contains("more like these")),
             );
         }
+        qa.warnings.extend(sheet_totals(&text));
     } else if kind == "doc" {
         let title = crate::author::note_title(&text).unwrap_or_default();
         qa.warnings
@@ -134,6 +135,15 @@ pub fn check(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Qa> {
     match crate::look::render(vault, note_rel, max_pages) {
         Ok(looked) => {
             qa.pages = looked.pages;
+            if looked.pages > 1 && kind == "doc" && is_one_pager(&text) {
+                qa.warnings.push(format!(
+                    "This is a one-pager and it takes {} pages. Cut words (not type size) until it fits one.",
+                    looked.pages
+                ));
+            }
+            let letterhead = kind != "slides"
+                && hq_export::BrandLook::of_note(vault, &text)
+                    .is_ok_and(|b| b.is_some_and(|b| b.logo.is_some()));
             for w in looked.warnings {
                 if w.starts_with("Only the first") {
                     qa.notes.push(w);
@@ -145,7 +155,7 @@ pub fn check(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Qa> {
                 .images
                 .iter()
                 .enumerate()
-                .filter(|(_, png)| is_blank(png))
+                .filter(|(_, png)| is_blank(png, letterhead))
                 .map(|(i, _)| i + 1)
                 .collect();
             qa.images = looked.images;
@@ -153,6 +163,11 @@ pub fn check(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Qa> {
         Err(e) => qa.render_error = Some(format!("{e:#}")),
     }
     Ok(qa)
+}
+
+fn is_one_pager(text: &str) -> bool {
+    let (meta, _) = hq_suite_md::SuiteMeta::read(Document::parse(text).frontmatter());
+    meta.layout == Some(hq_suite_md::meta::PageLayout::OnePager)
 }
 
 /// Every formula of every sheet block that gives an error, the first few by cell and the total.
@@ -185,8 +200,22 @@ pub fn formula_errors(text: &str) -> (Vec<CellError>, usize) {
     (listed, total)
 }
 
+/// Totals that do not add up, or sums that stop short, in every sheet of the note.
+fn sheet_totals(text: &str) -> Vec<String> {
+    let doc = Document::parse(text);
+    let blocks: Vec<TypedBlock> = doc.typed_blocks().filter_map(|(_, b)| b.ok()).collect();
+    let note = crate::sheets::NoteBook::new(&blocks);
+    note.tables
+        .iter()
+        .zip(&note.names)
+        .filter_map(|(table, name)| Some((table.split_first()?, name)))
+        .flat_map(|((header, rows), name)| crate::totals::sheet(name, header, rows))
+        .collect()
+}
+
 /// Whether a drawn page has next to nothing on it.
-fn is_blank(png: &[u8]) -> bool {
+/// `letterhead` leaves the top tenth out, where a brand's logo is on every page.
+fn is_blank(png: &[u8], letterhead: bool) -> bool {
     let Ok(img) = image::load_from_memory(png) else {
         return false;
     };
@@ -194,9 +223,15 @@ fn is_blank(png: &[u8]) -> bool {
     let Some(&ground) = gray.as_raw().first() else {
         return false;
     };
+    let skip = if letterhead {
+        (gray.height() / 10 * gray.width()) as usize
+    } else {
+        0
+    };
     let marked = gray
         .as_raw()
         .iter()
+        .skip(skip)
         .filter(|p| p.abs_diff(ground) > 24)
         .count();
     (marked as f64) / (gray.as_raw().len() as f64) < BLANK_INK_SHARE
@@ -233,7 +268,7 @@ mod tests {
         let (listed, _) = formula_errors(&text);
         let names: Vec<&str> = listed.iter().map(|e| e.sheet.as_str()).collect();
         assert_eq!(names, ["Sheet1", "Plan", "Plan 2", "Sheet4"]);
-        let warned = crate::author::sheet_warnings(&text, "a.md")
+        let warned = crate::author::sheet_warnings(std::path::Path::new("."), &text, "a.md")
             .unwrap()
             .join("\n");
         for name in names {
@@ -341,10 +376,10 @@ mod tests {
                 .unwrap();
             b
         };
-        assert!(is_blank(&png(&white)));
-        assert!(!is_blank(&png(&inked)));
+        assert!(is_blank(&png(&white), false));
+        assert!(!is_blank(&png(&inked), false));
         assert!(
-            !is_blank(b"not a picture"),
+            !is_blank(b"not a picture", false),
             "what cannot be read is not called blank"
         );
     }

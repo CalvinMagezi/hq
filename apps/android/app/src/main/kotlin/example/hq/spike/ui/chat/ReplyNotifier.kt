@@ -1,7 +1,6 @@
 package example.hq.spike.ui.chat
 
 import android.Manifest
-import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -10,66 +9,59 @@ import example.hq.spike.AlertPoster
 import example.hq.spike.NoticeWords
 import example.hq.spike.R
 import example.hq.spike.data.ChatEvent
-import example.hq.spike.data.HqClient
-import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.TopicRef
 import example.hq.spike.ui.chat.blocks.Plain
 import example.hq.spike.update.AppVisibility
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
-/** The alert for a reply that finished while no device showed the chat: whether to post it, what it says, and where a tap goes. */
+/**
+ * The alert for a reply that finished while no device showed the chat: whether to post it, what it says, and where a tap goes.
+ * It lives with the process ([example.hq.spike.data.HqServices]), not with a screen: a reply must reach the owner after they
+ * swiped the app away or Android took its screen back, while the hub service still holds the socket.
+ */
 class ReplyNotifier(
-    private val app: Application,
-    private val client: HqClient,
-    private val state: MutableStateFlow<ChatUiState>,
+    private val app: Context,
     private val scope: CoroutineScope,
+    /** The newest answer in a thread, or null when HQ cannot say. */
+    private val lastReply: suspend (String) -> String?,
 ) {
     fun show(event: ChatEvent.ReplyNotice) {
         // HQ already checked; this only covers the moment between its decision and the owner opening the chat.
-        if (!shouldShowReplyNotice(AppVisibility.visible, AppVisibility.inChat)) return
+        if (!wanted()) return
         if (!hasNotificationPermission(app)) return
-        val link = event.threadId ?: state.value.threadId
+        val link = event.threadId
         val words = NoticeWords.replied(app, event.count, event.needs)
         aboutThread = if (event.topic != null) event.threadId else null
-        val channel = if (event.needs) AlertPoster.NEEDS else AlertPoster.UPDATES
+        val channel = if (event.needs) AlertPoster.NEEDS else AlertPoster.REPLIES
         // The reply's own words are the default, so the lock screen and a watch show what HQ said. The owner can switch them off in Settings.
         if (link == null || !AlertPoster.showReplyText(app)) {
             postReplyNotice(app, link, channel, words.title, words.body, null, event.topic)
             return
         }
         scope.launch {
-            val text = replyNoticeText(replyText(link))
+            val text = replyNoticeText(lastReply(link))
+            if (!wanted()) return@launch
             val title = event.topic?.let { app.getString(R.string.topic_notice_in, words.title, it.name) } ?: words.title
             postReplyNotice(app, link, channel, title, text?.line ?: words.body, text?.expanded, event.topic)
         }
     }
 
-    /** The newest answer in [threadId], from what the chat already holds, else from HQ; null when neither has one. */
-    private suspend fun replyText(threadId: String): String? {
-        val local = if (threadId == state.value.threadId) state.value.messages.lastOrNull { it.speaker == Speaker.Reply }?.text else null
-        return local ?: try {
-            client.messages(threadId, limit = REPLY_PREVIEW_MESSAGES).lastOrNull { it.role != "user" }?.content
-        } catch (e: HqUnavailable) {
-            null
-        }
-    }
+    private fun wanted(): Boolean = shouldShowReplyNotice(AppVisibility.visible, AppVisibility.inChat, AppVisibility.talking)
 
     private fun postReplyNotice(c: Context, threadId: String?, channel: String, title: String, body: String, expanded: String?, topic: TopicRef?) {
         val tap = AlertPoster.open(c, noticeLink(topic, threadId), counted = true)
         val notice = if (expanded != null) AlertPoster.replyNotice(c, channel, title, body, expanded, tap) else AlertPoster.simpleNotice(c, channel, title, body, tap)
+        val manager = c.getSystemService(NotificationManager::class.java)
+        // A voice question's own "answered" notice for this chat says less than this one does.
+        if (threadId != null) manager?.cancel(AlertPoster.notificationId("voice:$threadId"))
         // One id for every reply notice: the newest takes the place of the last, so the shade never fills up.
-        c.getSystemService(NotificationManager::class.java)?.notify(replyNoticeId(), notice)
+        manager?.notify(replyNoticeId(), notice)
     }
 
     private fun hasNotificationPermission(c: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
-    private companion object {
-        const val REPLY_PREVIEW_MESSAGES = 10
-    }
 }
 
 /** What a reply notice says of the reply: [line] for the collapsed shade and a watch, [expanded] for the open shade. */
@@ -114,5 +106,5 @@ fun clearReplyNotice(c: Context) {
     c.getSystemService(NotificationManager::class.java)?.cancel(replyNoticeId())
 }
 
-/** HQ's reply notice is shown unless the owner opened the chat since HQ decided to send it. */
-internal fun shouldShowReplyNotice(appVisible: Boolean, inChatPlace: Boolean): Boolean = !(appVisible && inChatPlace)
+/** HQ's reply notice is shown unless the owner opened the chat since HQ decided to send it, or is talking with HQ and hearing it. */
+internal fun shouldShowReplyNotice(appVisible: Boolean, inChatPlace: Boolean, talking: Boolean = false): Boolean = !talking && !(appVisible && inChatPlace)

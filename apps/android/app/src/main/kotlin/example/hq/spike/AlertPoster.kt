@@ -38,6 +38,8 @@ import org.json.JSONObject
 object AlertPoster {
     const val NEEDS = "needs"
     const val UPDATES = "updates"
+    /** HQ's answers. Its own channel so they sound and pop up, on the phone and a watch, while routine updates stay silent. */
+    const val REPLIES = "replies"
     const val APP_UPDATES = "app_updates"
     const val APP_BACK = "app_updates_back"
     const val DOWNLOADS = "downloads"
@@ -99,6 +101,7 @@ object AlertPoster {
             NotificationChannel(id, c.getString(name), importance).apply { this.description = c.getString(description); if (silent) setSound(null, null) }
         return listOf(
             channel(NEEDS, R.string.channel_needs_name, R.string.channel_needs_description, NotificationManager.IMPORTANCE_HIGH),
+            channel(REPLIES, R.string.channel_replies_name, R.string.channel_replies_description, NotificationManager.IMPORTANCE_HIGH),
             channel(UPDATES, R.string.channel_updates_name, R.string.channel_updates_description, NotificationManager.IMPORTANCE_DEFAULT, silent = true),
             channel(APP_UPDATES, R.string.channel_app_updates_name, R.string.channel_app_updates_description, NotificationManager.IMPORTANCE_LOW),
             channel(APP_BACK, R.string.channel_app_back_name, R.string.channel_app_back_description, NotificationManager.IMPORTANCE_HIGH, silent = true),
@@ -551,7 +554,7 @@ object AlertPoster {
     }
 
     internal fun linkFor(card: InboxCard): String =
-        card.chat?.takeIf { it.isNotBlank() }?.let { "hq://chat/$it" } ?: "hq://chat"
+        if (card.sourceTask == InboxWords.SENT_SOURCE) "hq://web/send" else card.chat?.takeIf { it.isNotBlank() }?.let { "hq://chat/$it" } ?: "hq://chat"
 
     /** The words a lock screen shows when the owner hides sensitive content; every notice carries them, whatever else it says. */
     internal fun publicVersion(c: Context, channel: String): Notification {

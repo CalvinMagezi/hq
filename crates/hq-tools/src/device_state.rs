@@ -112,12 +112,21 @@ fn group_value(f: &MachineFacts, group: &str) -> Option<Value> {
             let used = |t: Traffic| {
                 json!({ "mobile_mb": mb(t.mobile_bytes), "wifi_mb": mb(t.wifi_bytes) })
             };
-            json!({
+            let mut out = json!({
                 "today": used(d.today),
                 "last_7_days": used(d.last_7_days),
                 "this_month": used(d.this_month),
                 "counts": "hq_only",
-            })
+            });
+            if let Some(u) = d.updates {
+                // Already inside the totals above: what HQ's own new versions cost.
+                out["of_which_updates"] = json!({
+                    "today": used(u.today),
+                    "last_7_days": used(u.last_7_days),
+                    "this_month": used(u.this_month),
+                });
+            }
+            out
         }),
         "uptime" => f.uptime_secs.map(|s| json!({ "uptime_secs": s })),
         "tools" => (!f.installed.is_empty()).then(|| {
@@ -414,6 +423,12 @@ impl HqTool for DeviceStateTool {
     }
     fn description(&self) -> &str {
         "How a machine is doing and what is plugged into it. host is a name from host_overview (omit for this device; \"all\" for one line each). groups picks any of power, storage, memory, load, thermal, network, data (HQ's own use on a phone), uptime, tools (agent programs), attached (serial boards and Android devices on a computer; ask with host \"all\" to find which has one). Default: power, storage, memory, network. Each group says how old it is or why it is missing; an offline machine shows its last facts labelled offline. fresh asks the machine now."
+    }
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "How a computer or phone is doing and what is plugged into it. \
+             battery power disk memory usb serial board esp32 arduino attached device",
+        )
     }
     fn parameters(&self) -> Value {
         json!({

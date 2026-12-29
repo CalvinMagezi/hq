@@ -19,6 +19,7 @@ export const WORK_KEY: Record<WorkKind, StringKey> = {
 }
 
 const SERVICE_NAMES: Record<string, string> = {
+  chatgpt: 'ChatGPT',
   openrouter: 'OpenRouter',
   anthropic: 'Anthropic',
   google: 'Google AI',

@@ -122,7 +122,14 @@ impl LiveRegistry {
                 );
                 let mut tools = hq_tool_catalogue::build_group(REMOTE_MCP_CATEGORY, &services);
                 tools.retain(|t| keeps(profile, t.category()));
-                old.with_category(REMOTE_MCP_CATEGORY, tools)
+                // The record of sends comes with the connected tools and goes with the last.
+                let log = hq_tool_catalogue::WITH_THE_CONNECTED;
+                let logs = tools.iter().any(|t| t.name() == log);
+                let mut next = old.with_category(REMOTE_MCP_CATEGORY, tools);
+                if !logs {
+                    next.retain(|t| t.name() != log);
+                }
+                next
             }),
         };
         Self {
@@ -209,7 +216,8 @@ mod tests {
         }];
         let with = live.current();
         assert!(with.get("wiki_call").is_some() && with.get("wiki_discover").is_some());
-        assert_eq!(with.len(), before.len() + 2);
+        assert!(with.get("sent_log").is_some());
+        assert_eq!(with.len(), before.len() + 3);
 
         config.lock().unwrap().remote_mcp.clear();
         let after = live.current();

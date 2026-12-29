@@ -18,6 +18,8 @@ pub enum HostError {
     InvalidSize { rows: u16, cols: u16, max: u16 },
     #[error("resume_argv must not be empty")]
     InvalidResume,
+    #[error("'{0}' has no time limit to move")]
+    NoLimit(String),
     #[error("i/o error: {0}")]
     Io(String),
     #[error("timed out after {0:?}")]
@@ -70,6 +72,7 @@ impl HostError {
             HostError::Spawn { .. } => "spawn_failed",
             HostError::InvalidSize { .. } => "invalid_size",
             HostError::InvalidResume => "invalid_resume",
+            HostError::NoLimit(_) => "no_limit",
             HostError::Io(_) => "io",
             HostError::Timeout(_) => "timeout",
             HostError::Exited(_) => "agent_exited",

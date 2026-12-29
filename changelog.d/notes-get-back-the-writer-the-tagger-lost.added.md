@@ -1,0 +1,1 @@
+**Notes can get back the writer the old auto-tagger lost.** `vault_bulk` with `action=authors` lists the notes whose writer a kept version proves, changes nothing until you approve it, leaves every note's text alone and can be undone.

@@ -1,0 +1,1 @@
+**A follow-up task reaches the tool already running.** In a desktop terminal the app's list of panes leaves out, HQ typed a start command into a coding tool that was already open. It now sends the task as a message, and the list names such a terminal properly.

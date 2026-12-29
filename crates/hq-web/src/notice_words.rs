@@ -65,6 +65,7 @@ fn tool_label(tool: &str) -> &'static str {
         "github_write" => "Push to GitHub",
         "device_run" => "Test on iPhone or Windows",
         "pr_merge" => "Merge pull requests",
+        "github" => "Change something on GitHub",
         "google" => "Change something in your Google account",
         "lockbox_call" => "Change something in an online tool",
         "task_delete" => "Delete a task",

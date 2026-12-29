@@ -5,6 +5,7 @@ mod evidence_proposal;
 mod hints;
 pub mod hold;
 mod proposals;
+mod rank;
 mod security;
 mod telemetry;
 mod tools;

@@ -108,6 +108,8 @@ pub struct NativeHqHooks {
     /// Called once, with the source, when the turn is first tainted (see
     /// `SessionBuilder::on_taint`).
     pub on_taint: Option<crate::governance::TaintSink>,
+    /// Told each source this turn reads itself (`SessionBuilder::on_read`).
+    pub on_read: Option<crate::governance::TaintSink>,
     /// Nobody is there to approve a call: a watch firing, a turn the web driver or a follow-up
     /// started (see `SessionBuilder::unattended`).
     pub unattended: bool,
@@ -172,72 +174,21 @@ pub struct NativeHqResult {
     pub detached: bool,
 }
 
-/// Cheap local guard against a `TaskType::Vault` misclassification of an actual
-/// coding task (e.g. "Add a note explaining the recursion in fibonacci.rs" —
-/// `task_classifier::classify_task` matches the bare word "note" before it ever
-/// checks code signals). Mirrors the kind of signal `task_classifier.rs`'s own
-/// `CodeEditing` branch checks, without depending on that module's internals —
-/// deliberately not calling into `task_classifier` so this stays a narrow,
-/// local check scoped to the Weak-profile decision below, not a change to the
-/// shared classifier.
-fn prompt_has_code_signal(prompt: &str) -> bool {
-    let p = prompt.to_lowercase();
-    if p.contains(".rs")
-        || p.contains(".ts")
-        || p.contains(".py")
-        || p.contains(".js")
-        || p.contains("```")
-        || p.contains("fn ")
-        || p.contains("impl ")
-        || p.contains("def ")
-        || p.contains("function ")
-    {
-        return true;
-    }
-    // Whole-word fault vocabulary: "bug"/"error"/"crash"/"exception" are specific
-    // to software-fault contexts in a way generic verbs ("fix", "edit", "broken")
-    // are not — those verbs are common in ordinary, genuinely vault-only prompts
-    // ("remember to fix the note about mom's birthday"), so they're deliberately
-    // excluded here to avoid re-inflating the token cost this guard exists to cut.
-    // Word-set membership (not substring) mirrors `task_classifier::has_any` so
-    // "debugging" doesn't false-positive on "bug".
-    let words: std::collections::HashSet<&str> = p.split_whitespace().collect();
-    words.contains("bug")
-        || words.contains("error")
-        || words.contains("crash")
-        || words.contains("exception")
-}
-
-/// Whether the native chat defers extra tools for a vault-shaped message on a full profile.
-pub fn uses_vault_tool_tiering(prompt: &str) -> bool {
-    hq_tools::task_classifier::classify_task(prompt) == hq_tools::task_classifier::TaskType::Vault
-        && !prompt_has_code_signal(prompt)
-}
-
-/// Apply the standard hq harness configuration to a builder: vault-scoped tool
-/// tiering plus the base instructions. Exposed so callers that must build the
-/// session themselves still share the gating.
+/// Apply the standard hq harness configuration to a builder: tool tiering plus the base
+/// instructions. Exposed so callers that must build the session themselves still share the gating.
 pub fn configure_native_hq_builder(
     builder: SessionBuilder,
-    _config: &HqConfig,
-    prompt: &str,
     base_instructions: String,
 ) -> SessionBuilder {
-    let mut builder = builder;
-    // Vault-centric requests ("remember X", "save this note", "search my vault") rarely need
-    // the ~70-tool catalog, and every schema in it is serialized into the model request on every
-    // turn (a "Remember the code word" message once overran a 12,000 tokens-per-minute limit).
-    // So a message that reads as vault-shaped ships only the core schemas and defers the rest
-    // behind `tool_search`. It never removes a tool: the old `SessionProfile::Weak` downgrade did,
-    // and a word like "note" took helper, host, task and settings tools away from the owner's
-    // chat. A deferred tool stays in the catalog by name, one search away.
-    //
-    // `prompt_has_code_signal` keeps a real coding prompt that happens to say "note" (for
-    // instance "Add a note explaining the recursion in fibonacci.rs") on the full schemas.
-    if uses_vault_tool_tiering(prompt) {
-        builder = builder.slim_tools(true);
-    }
-    builder.harness_instructions(base_instructions)
+    // The chat sends full schemas for the core tools only, and the rest wait behind
+    // `tool_search`, on every profile. It never removes a tool: a deferred one stays in the
+    // catalog by name, one search away. A full profile used to send every schema unless the
+    // message read as vault-shaped, so "hello" cost about 100,000 tokens, a small model had
+    // some 240 tools to choose between, and the tool list, and with it the provider's prompt
+    // cache, changed from one message to the next.
+    builder
+        .slim_tools(true)
+        .harness_instructions(base_instructions)
 }
 
 /// What the owner themselves wrote in the messages the model is about to read, and all the text
@@ -294,6 +245,9 @@ fn native_builder(
     if let Some(hook) = &hooks.on_taint {
         base_builder = base_builder.on_taint(hook.clone());
     }
+    if let Some(hook) = &hooks.on_read {
+        base_builder = base_builder.on_read(hook.clone());
+    }
     if let Some(source) = &hooks.untrusted_input {
         base_builder = base_builder.untrusted_input(source.clone());
     } else if let Some(source) = &hooks.history_taint {
@@ -330,7 +284,7 @@ fn native_builder(
     if let Some(preset) = hooks.permission_preset {
         base_builder = base_builder.permission_preset(preset);
     }
-    let builder = configure_native_hq_builder(base_builder, config, prompt, base_instructions);
+    let builder = configure_native_hq_builder(base_builder, base_instructions);
 
     // Wire async child-completion delivery into the session's sub-agent tools: the
     // surface-supplied sink (chat message + registry attach).

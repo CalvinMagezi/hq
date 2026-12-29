@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { foundParts, GROUP_SIZE, SEARCH_DEBOUNCE_MS, RECENT_MAX, SCOPES, LITE_SCOPES, visibleRows, withRecent, readRecent, writeRecent, searchFailureLine, topFolders } from './search'
+import { foundParts, GROUP_SIZE, SEARCH_DEBOUNCE_MS, RECENT_MAX, SCOPES, LITE_SCOPES, visibleRows, withRecent, readRecent, writeRecent, searchFailureLine, topFolders, messageRow } from './search'
 import { searchPath } from './vaultApi'
 import { t } from '~/strings'
 
@@ -56,4 +56,25 @@ test('a failed notes search says why, by connection state', () => {
 test('folder facets count hits per top folder', () => {
   const hits = [{ notePath: 'A/x.md' }, { notePath: 'A/y.md' }, { notePath: 'B/z.md' }] as never
   expect(topFolders(hits)[0]).toEqual({ folder: 'A', count: 2 })
+})
+
+test('a found message reads as who said it, when, and the words around the match', () => {
+  const hit = {
+    messageId: 'm1',
+    threadId: 't1',
+    threadTitle: 'HQ',
+    role: 'assistant' as const,
+    snippet: [
+      { text: 'Order the ', match: false },
+      { text: 'mineral', match: true },
+      { text: ' lick.', match: false },
+    ],
+    createdAt: Date.now() - 60_000,
+    inMain: true,
+    recordedVia: 'web',
+  }
+  const row = messageRow(hit)
+  expect(row.title.startsWith(`${t('search_msg_hq')} · `)).toBe(true)
+  expect(row.sub).toBe('Order the mineral lick.')
+  expect(messageRow({ ...hit, role: 'user' }).title.startsWith(`${t('search_msg_you')} · `)).toBe(true)
 })

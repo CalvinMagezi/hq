@@ -35,6 +35,17 @@ describe('the live line', () => {
     expect(idleLine([step('spawn_subagents', 'done')], false).key).toBe('chat_live_after_helpers')
     expect(idleLine([step('spawn_subagents', 'done')], false, 2)).toEqual({ plural: 'chat_live_helpers_working', count: 2 })
   })
+  test('between steps it names what the last step was about', () => {
+    const ran: StepWords = { key: 'program_on', params: { program: 'git', host: 'laptop' } }
+    expect(idleLine([step('host_run', 'done', ran)], false).key).toBe('chat_live_after_computer')
+    expect(idleLine([step('vault_read', 'done', read)], false).key).toBe('chat_live_after_notes')
+    expect(idleLine([step('host_run', 'done', ran), step('web_fetch', 'done', fetched)], false).key).toBe('chat_live_after_web')
+  })
+  test('a helper that reports later has not reported back', () => {
+    expect(idleLine([step('harness_session_spawn', 'done')], false).key).toBe('chat_live_next_step')
+    const later = { ...step('spawn_subagents', 'done'), inputArgs: { blocking: false } }
+    expect(idleLine([later], false).key).toBe('chat_live_next_step')
+  })
 })
 
 test('a step running for ninety seconds is flagged, a short one or a finished one is not', async () => {

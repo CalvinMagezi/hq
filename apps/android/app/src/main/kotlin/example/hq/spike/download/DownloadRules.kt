@@ -28,6 +28,12 @@ object DownloadRules {
     /** Server errors retry after these waits, then the row says Try again. */
     val RETRY_MS = longArrayOf(30_000, 120_000, 600_000)
 
+    /** A dropped connection is ordinary on mobile data, so the first tries come quickly. */
+    val DROP_RETRY_MS = longArrayOf(2_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000)
+
+    /** A try that moved the file on by this much starts the count of tries again. */
+    const val PROGRESS_BYTES = 256_000L
+
     fun isBig(size: Long) = size > BIG_BYTES
 
     /** Roaming always asks; consent covers the rest; then the connection decides. Nothing is fetched before the answer. */
@@ -87,7 +93,7 @@ object DownloadRules {
     fun expired(lastByteAtMs: Long, nowMs: Long): Boolean = nowMs - lastByteAtMs > PARTIAL_DAYS * DAY_MS
 
     /** The wait before retry number [attempt] (0 based), or null once the row should say Try again. */
-    fun retryAfter(attempt: Int): Long? = RETRY_MS.getOrNull(attempt)
+    fun retryAfter(attempt: Int, dropped: Boolean = false): Long? = (if (dropped) DROP_RETRY_MS else RETRY_MS).getOrNull(attempt)
 
     /** The ask's buttons stack at font scale 1.5 and up, or when a label is over 18 characters. */
     fun stacks(waitLabel: String, downloadLabel: String, fontScale: Float) = fontScale >= 1.5f || maxOf(waitLabel.length, downloadLabel.length) > 18

@@ -32,6 +32,7 @@ fn request(tid: &str, text: &str, client_id: &str) -> ChatRequest {
         shared: None,
         new_stream: false,
         talk: None,
+        adds_to: None,
     }
 }
 
@@ -307,4 +308,70 @@ async fn send_now_with_nothing_waiting_leaves_the_reply_running() {
 
     assert!(state.active_chat_turns.read().await.contains_key(&tid));
     assert!(frames(&mut rx).is_empty());
+}
+
+#[tokio::test]
+async fn a_steer_is_saved_with_the_message_it_was_added_to() {
+    let state = state();
+    let tid = thread(&state);
+    let (record, _inbox) = running(&state, &tid, true, true).await;
+    record
+        .lock()
+        .unwrap()
+        .set_user_message(Some("first-ask".into()));
+
+    handle_chat(&state, request(&tid, "for Thursday", "local-9")).await;
+    applied(&record, "for Thursday");
+
+    let saved = state
+        .db
+        .with_conn(|c| hq_db::chat::get_messages_page(c, &tid, 10, None))
+        .unwrap();
+    assert_eq!(
+        saved.last().unwrap().meta.as_ref().unwrap()["adds_to"],
+        "first-ask"
+    );
+}
+
+#[tokio::test]
+async fn words_sent_while_hq_runs_a_reply_of_its_own_wait_for_a_reply_with_the_owners_tools() {
+    let state = state();
+    let tid = thread(&state);
+    let (record, inbox) = running(&state, &tid, true, true).await;
+    *record.lock().unwrap() =
+        TurnRecord::with_driver(serde_json::json!({"session_id": "s-1", "mode": "drive"}));
+    bind(&record, &state);
+    inbox_hook(&record)(inbox.clone());
+    let mut rx = state.tx.subscribe();
+
+    handle_chat(&state, request(&tid, "now start a helper", "local-1")).await;
+
+    // Held, not handed to the reply that lacks the owner's tools.
+    assert_eq!(*inbox.lock().unwrap(), None);
+    assert_eq!(waiting_count(&record), 1);
+    assert!(
+        frames(&mut rx)
+            .iter()
+            .any(|f| f["type"] == "steer_accepted")
+    );
+
+    // Something else reaching the inbox is not taken for the held message.
+    inject(&record, "a note".into());
+    applied(&record, "a note");
+    assert_eq!(saved_texts(&state, &tid), Vec::new());
+
+    state.active_chat_turns.write().await.clear();
+    requeue_unapplied(&record);
+    for _ in 0..50 {
+        if !saved_texts(&state, &tid).is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let start = frames(&mut rx)
+        .into_iter()
+        .find(|f| f["type"] == "turn_start")
+        .expect("a reply of its own started");
+    assert_eq!(start["client_id"], "local-1");
+    assert_eq!(start["user_message"]["content"], "now start a helper");
 }

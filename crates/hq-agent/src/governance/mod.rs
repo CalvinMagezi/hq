@@ -79,7 +79,7 @@ pub use taint::{
     AutoFixRoundTracker, INTERNAL_CI_FAILURE_SOURCE, INTERNAL_REVIEW_VERDICT_SOURCE,
     InternalRepoEvent, MAX_AUTO_FIX_ROUNDS, SOFT_SOURCE, TaintProvenance, TaintSink, TaintTracker,
     classify_source_provenance, is_hq_branch, is_own_computer_source, is_soft_source,
-    is_untrusted_source, source_gives_way,
+    is_untrusted_source, keep_worst_source, source_gives_way,
 };
 pub use tainted_calls::fetch_site;
 pub use trackers::{DenialTracker, RepeatCallTracker};
@@ -479,6 +479,8 @@ mod charter_host_run_tests;
 mod everyday_gate_tests;
 #[cfg(test)]
 mod host_file_tests;
+#[cfg(test)]
+mod page_file_tests;
 #[cfg(test)]
 mod skip_permissions_tests;
 #[cfg(test)]

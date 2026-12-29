@@ -481,6 +481,7 @@ fn run_startup_hooks(config: &HqConfig, vault_path: &Path, db: &Database) {
     ensure_dir(&vault_path.join("_system"));
 
     note_repair::repair_nested_frontmatter_once(vault_path, db);
+    note_repair::refresh_default_soul(vault_path);
 
     #[cfg(target_os = "linux")]
     unit_env_check::check(db);
@@ -691,6 +692,8 @@ fn default_tasks() -> Vec<DaemonTask> {
         // Quiet to-dos, stuck blocks and finished parents (`tasks.tidy`, report only by
         // default), and the weekly list of what waits on the owner.
         DaemonTask::with_default_timeout("task-tidy", Duration::from_secs(86400)),
+        // Says when what a blocked task waits on has happened. It only notices; no model call.
+        DaemonTask::with_default_timeout("unblock-watch", Duration::from_secs(3600)),
         // Switches off self-made tools unused for 14 days; the weekly digest says which.
         DaemonTask::with_default_timeout("self-tools-idle", Duration::from_secs(86400)),
     ]
@@ -848,6 +851,7 @@ async fn dispatch_task(
             tasks_periodic::session_supervisor::run_session_supervisor(db, config).await
         }
         "watchers" => tasks_periodic::run_watchers(vault_path, db).await,
+        "unblock-watch" => tasks_periodic::run_unblock_watch(db).await,
         "self-watch" => tasks_periodic::run_self_watch(vault_path, db).await,
         "night-tests" => tasks_periodic::run_night_tests(db).await,
         "stack-dispatch" => tasks_periodic::run_stack_dispatch(db, config).await,

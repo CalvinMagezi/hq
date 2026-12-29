@@ -130,6 +130,8 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         onNotesOnly = { prepareMoved(notesOnly = true) },
         onGift = { go(Step.Gift) },
         onJoin = { go(Step.Join) },
+        onChatgpt = { go(Step.Chatgpt) },
+        onChatgptNext = { go(Step.Start) },
         onCopilot = { go(Step.Copilot) },
         onCopilotNext = { go(Step.Start) },
         gift = GiftActions(
@@ -513,6 +515,8 @@ class FirstRunActions(
     val onNotesOnly: () -> Unit = {},
     val onGift: () -> Unit = {},
     val onJoin: () -> Unit = {},
+    val onChatgpt: () -> Unit = {},
+    val onChatgptNext: () -> Unit = {},
     val onCopilot: () -> Unit = {},
     val onCopilotNext: () -> Unit = {},
     val gift: GiftActions? = null,

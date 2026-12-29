@@ -125,10 +125,15 @@ pub(crate) fn model(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) ->
             return drawing;
         }
     };
-    for id in floating(&solid) {
+    for (id, more) in floating(&solid) {
+        let what = match more {
+            0 => "touches no other part".to_string(),
+            1 => "touches nothing else but the part joined to it".to_string(),
+            n => format!("touches nothing else but the {n} parts joined to it"),
+        };
         findings.push(Finding::new(
             id,
-            "touches no other part, so it would fall off; check `side`, `gap` and `offset`",
+            format!("{what}, so it would fall off; check `side`, `gap` and `offset`, or stand it with `align=\"floor\"`"),
         ));
     }
 
@@ -180,7 +185,7 @@ pub(crate) fn model(el: &Element, theme: &Theme, findings: &mut Vec<Finding>) ->
     }
 
     let [w, h, d] = measures(&solid.bounds);
-    let units = el.attr("units").unwrap_or("mm");
+    let units = &solid.units;
     let overall = format!("{w} wide, {h} high, {d} deep ({units})");
     bottom += GAP;
     bottom += words(&mut drawing, &overall, OVERALL_SIZE, theme.text, bottom);
