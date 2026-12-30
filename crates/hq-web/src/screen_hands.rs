@@ -64,6 +64,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "skip-permissions"]
             | ["api", "walk-away"]
             | ["api", "walk-away", "extend"]
+            | ["api", "goals", _, "resume" | "steer"]
             | ["api", "watches", _, "arm"]
             | ["api", "memory", _, "standing"]
             | ["api", "memory", "changes", _, _]

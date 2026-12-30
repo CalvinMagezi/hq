@@ -1,0 +1,1 @@
+**Follow a goal from your phone.** A Goals page shows each goal's done lines, steps, board and history, with Pause, Drop and Steer. It opens from Tasks on the web and the phone, and the morning brief says in two lines when a goal has moved.

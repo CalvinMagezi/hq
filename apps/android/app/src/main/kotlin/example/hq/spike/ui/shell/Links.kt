@@ -88,7 +88,7 @@ object Links {
     /** The web Home is retired: its links open Vault. */
     private val RETIRED_HOME = setOf("home", "vault")
 
-    /** Only the pages the host shows: hq://web/usage, board, timeline, activity (and /tasks?view= as the web app spells them). */
+    /** Only the pages the host shows: hq://web/usage, board, timeline, goals, activity (and /tasks?view= as the web app spells them). */
     private fun webPage(rest: String, query: String?): WebPage? = when (rest.lowercase()) {
         "tasks" -> when (query) { "view=board" -> WebPage.Board; "view=timeline" -> WebPage.Timeline; else -> null }
         else -> WebPage.fromSlug(rest)

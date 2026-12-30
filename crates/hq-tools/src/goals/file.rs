@@ -21,6 +21,8 @@ pub struct Filed {
     pub created: Vec<String>,
     /// Steps not filed, with why.
     pub refused: Vec<(String, String)>,
+    /// Steps the planner asked for that were already filed.
+    pub repeats: usize,
     /// Steps that reach outside the goal's scope: the owner is asked to widen it.
     pub outside: Vec<Step>,
 }
@@ -163,6 +165,7 @@ fn file_inner(c: &Connection, goal: &Goal, steps: &[Step], why: &str, now: i64) 
         ids.pop();
         ids.push(Some(task.id.clone()));
         if !created {
+            filed.repeats += 1;
             continue;
         }
         goals::add_task(

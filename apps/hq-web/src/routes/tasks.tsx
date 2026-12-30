@@ -1,8 +1,8 @@
 import { useNameTheTab } from '~/lib/docTitle'
 import { HqHttpError } from '~/lib/hqAuth'
-import { createFileRoute, useParams, useRouterState } from '@tanstack/react-router'
+import { createFileRoute, useParams, useRouterState, Link } from '@tanstack/react-router'
 import { useState, useMemo, useEffect, useRef } from 'react'
-import { ClipboardList, Filter, ListChecks, Plus, Search, List, Columns3, GanttChart, X, AlertTriangle, ChevronDown, Eye } from 'lucide-react'
+import { ClipboardList, Filter, ListChecks, Plus, Search, List, Columns3, GanttChart, X, AlertTriangle, ChevronDown, Eye, Target } from 'lucide-react'
 import {
   createTaskClient,
   updateTaskClient,
@@ -743,6 +743,9 @@ function TasksPage() {
         ))}
       </div>
       {showAs}
+      <Link to="/goals" search={{}} className="a-ib" aria-label={t('goals_title')} title={t('goals_title')}>
+        <Target className="a-ic" aria-hidden="true" />
+      </Link>
       {canSelect && (
         <button
           type="button"

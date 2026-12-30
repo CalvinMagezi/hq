@@ -5,6 +5,8 @@ post /api/admin/broadcast
 post /api/agents/{id}/pause
 delete /api/approval-rules/{id}
 post /api/asks/{ask_id}/snooze
+post /api/goals/{id}/drop
+post /api/goals/{id}/pause
 delete /api/auth/devices/current
 delete /api/auth/devices/{id}
 post /api/auth/exchange

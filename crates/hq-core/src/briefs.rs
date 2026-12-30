@@ -8,6 +8,10 @@
 //! the owner's device, and one that may have come from outside text is shown as its id with a tag.
 //! Nothing here is ever sent to a model or through a push service.
 
+mod charters;
+mod goals;
+pub use goals::GoalNews;
+
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -460,6 +464,8 @@ pub struct Signals {
     pub stale_work: StaleWork,
     /// Charters in force, with the tasks each one will start next (`HQ will do next`).
     pub charters: Vec<CharterRef>,
+    /// Goals that changed since yesterday, for the morning brief.
+    pub goals: Vec<GoalNews>,
     /// Full passes outside agents hold now: an id and the line that says who, where, until when.
     pub passes: Vec<(String, String)>,
     /// Pull requests that are green and wait for the owner's Merge tap (waiting `pr_merge` cards).
@@ -755,10 +761,11 @@ fn morning(s: &Signals) -> Vec<Group> {
     push(&mut g, lanes(s));
     push(&mut g, carry(s));
     push(&mut g, topic(s));
+    goals::add_goal_rows(&mut g, s);
     push(&mut g, unclaimed(s));
     // Like the night row, the headroom is never the reason a brief is made.
     if !g.is_empty() {
-        add_charter_rows(&mut g, s);
+        charters::add_charter_rows(&mut g, s);
         add_row(&mut g, Section::Unclaimed, unnamed_row(s));
         add_row(&mut g, Section::Allowance, merge_row(s));
         add_row(&mut g, Section::Allowance, room_row(s));
@@ -869,44 +876,11 @@ fn evening(ctx: &Context, s: &Signals) -> Vec<Group> {
         }
     }
     if !g.is_empty() {
-        add_charter_rows(&mut g, s);
+        charters::add_charter_rows(&mut g, s);
         add_row(&mut g, Section::Allowance, merge_row(s));
         add_row(&mut g, Section::Allowance, room_row(s));
     }
     g
-}
-
-/// What HQ will do next on its own, inside each charter in force, so the owner can stop it
-/// instead of having to approve it. One line per charter, then up to two tasks it will start.
-/// Never the reason a brief is made. The goal is the one the owner approved; a task is named only
-/// when it passed the same checks as a start offer (`TaskRef::tainted` is never shown).
-fn add_charter_rows(groups: &mut Vec<Group>, s: &Signals) {
-    for (id, line) in &s.passes {
-        let shown = row(format!("pass:{id}"), one_line(line), Some("helpers"));
-        add_row(groups, Section::Lanes, Some(shown));
-    }
-    for c in &s.charters {
-        add_row(
-            groups,
-            Section::Lanes,
-            Some(row(
-                format!("charter:{}", c.id),
-                format!("Charter until {}: {}", c.until, one_line(&c.goal)),
-                Some("helpers"),
-            )),
-        );
-        for t in c.next.iter().filter(|t| !t.tainted).take(2) {
-            add_row(
-                groups,
-                Section::Lanes,
-                Some(row(
-                    format!("charter-next:{}:{}", c.id, t.id),
-                    format!("HQ will start {} by itself", t.shown()),
-                    Some(&format!("task:{}", t.id)),
-                )),
-            );
-        }
-    }
 }
 
 /// Green pull requests waiting on the owner's Merge tap. HQ never merges, so this is the one thing

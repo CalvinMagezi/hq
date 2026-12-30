@@ -11,9 +11,9 @@ use anyhow::Result;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use hq_core::brief_words::{LaneRoom, RoomPace, RoomWindow};
 use hq_core::briefs::{
-    self, BRIEF_SOURCE, CharterRef, CiRef, Context, DueRef, HelperCounts, HelperRef, LaneLine,
-    LaneWhat, NOTICE_SOURCE, Plan, Pre, Rule, STALE_PARK_DAYS, Signals, Slot, StaleWork, TaskRef,
-    TopicRef, UnclaimedRef,
+    self, BRIEF_SOURCE, CharterRef, CiRef, Context, DueRef, GoalNews, HelperCounts, HelperRef,
+    LaneLine, LaneWhat, NOTICE_SOURCE, Plan, Pre, Rule, STALE_PARK_DAYS, Signals, Slot, StaleWork,
+    TaskRef, TopicRef, UnclaimedRef,
 };
 use hq_core::config::HqConfig;
 use hq_core::types::{ValueItem, ValueKind};
@@ -393,12 +393,69 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
             hq_db::helper_status::any_installed(db)? && hq_db::host_outages::list(db)?.is_empty();
         Ok(())
     });
+    ok_or_log("goals", || {
+        s.goals = goal_news(db, now.timestamp())?;
+        Ok(())
+    });
     ok_or_log("charters", || {
         charter_signals(db, now, &mut s);
         Ok(())
     });
     ok_or_log("work with no claim", || unclaimed_signals(db, &mut s));
     s
+}
+
+/// The kinds of goal event worth a line in the morning.
+const GOAL_NEWS: [&str; 7] = [
+    "passed",
+    "met",
+    "paused",
+    "stuck",
+    "line_false",
+    "widen",
+    "planned",
+];
+
+/// Goals with something to say from the past day, newest goal first. Nothing changed, no lines.
+fn goal_news(db: &Database, now: i64) -> Result<Vec<GoalNews>> {
+    use hq_db::goals;
+    let mut out = Vec::new();
+    db.with_conn(|c| {
+        for goal in goals::list(c, false)? {
+            let Some(event) = goals::events(c, &goal.id, 50)?
+                .into_iter()
+                .find(|e| GOAL_NEWS.contains(&e.kind.as_str()) && now - e.at < 24 * 3600)
+            else {
+                continue;
+            };
+            let states = goals::lines(c, &goal.id)?;
+            let total = goal.spec.done.iter().map(|d| d.target).sum();
+            let done = goal
+                .spec
+                .done
+                .iter()
+                .enumerate()
+                .filter_map(|(i, d)| {
+                    let s = states.iter().find(|s| s.line == i as i64 + 1)?;
+                    Some(if s.passed {
+                        d.target
+                    } else {
+                        s.value.min(d.target)
+                    })
+                })
+                .sum();
+            out.push(GoalNews {
+                id: goal.id.clone(),
+                title: goal.spec.title.clone(),
+                done,
+                total,
+                news: event.text,
+                at: event.at,
+            });
+        }
+        Ok(())
+    })?;
+    Ok(out)
 }
 
 /// The key every owner-approval card starts with (`governance::owner_approval`); this crate sits
