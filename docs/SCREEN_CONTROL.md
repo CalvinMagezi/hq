@@ -43,8 +43,12 @@ rights. In PowerShell:
 
 Add `-Distro <name>` if HQ is not in your default WSL distribution. The program copies itself to
 `%LOCALAPPDATA%\hq-screen`, starts now and again at each sign-in, and talks only to the HQ on the
-same PC: both sides must prove they hold a key that stays inside WSL. `hq host windows-screen` in
-WSL shows these steps, and `hq host windows-screen off` there turns it off.
+same PC: both sides must prove they hold a key that stays inside WSL. The install ends by having HQ
+look at the screen once; `hq host windows-screen test` in WSL repeats that check.
+`hq host windows-screen` there shows these steps, and `hq host windows-screen off` turns it off.
+
+If it does not answer and another antivirus than Windows' own is installed, add
+`%LOCALAPPDATA%\hq-screen\hq-screen.exe` to its exceptions: the program is not code-signed yet.
 
 What is different on Windows:
 

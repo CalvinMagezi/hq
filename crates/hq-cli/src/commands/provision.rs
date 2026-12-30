@@ -148,7 +148,7 @@ async fn give(
         "\"{}\" asks for model access.",
         printable(&request.name, SHOWN_CHARS)
     );
-    let accept = super::bridge::typed_digits_match(&request.sas).await;
+    let accept = super::bridge_input::typed_digits_match(&request.sas).await;
     if request.decide.send(accept).is_err() {
         println!("Too late: the other device gave up waiting. Nothing was handed over.");
     }
@@ -172,7 +172,7 @@ async fn receive(link: Option<String>, name: Option<String>, relay: &str) -> Res
     if already_keyed(&path, |n| std::env::var(n).ok())? {
         bail!("{ALREADY_KEYED}");
     }
-    let ticket = Ticket::parse(&super::bridge::read_link(link)?)?;
+    let ticket = Ticket::parse(&super::bridge_input::read_link(link)?)?;
     let got = provision::receive(
         &ticket,
         &machine_name(name),

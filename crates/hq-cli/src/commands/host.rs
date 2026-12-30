@@ -79,7 +79,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         "lockdown" => lockdown(&dir, arg.as_deref()),
         "unlock" => unlock(&dir),
         "screen-password" => screen_password(&dir, arg.as_deref()),
-        "windows-screen" => super::host_windows_screen::run(arg.as_deref()),
+        "windows-screen" => super::host_windows_screen::run(arg.as_deref(), &dir),
         "phone-pin" => phone_pin(arg.as_deref()),
         "report" => report(dir_arg),
         "policy-check" => policy_check(arg.as_deref()),

@@ -26,6 +26,26 @@ pub fn render(text: &str) -> Option<String> {
     Some(out)
 }
 
+/// The same code as a scalable picture, black on white, for a screen whose terminal font cannot
+/// draw it squarely.
+pub fn svg(text: &str) -> Option<String> {
+    let code = QrCode::encode_text(text, QrCodeEcc::Low).ok()?;
+    let size = code.size();
+    let mut path = String::new();
+    for y in 0..size {
+        for x in (0..size).filter(|x| code.get_module(*x, y)) {
+            path.push_str(&format!("M{x},{y}h1v1h-1z"));
+        }
+    }
+    // Scanners want a wider light border in a picture than a terminal needs.
+    let border = QUIET_ZONE * 2;
+    let width = size + border * 2;
+    Some(format!(
+        "<svg viewBox=\"-{border} -{border} {width} {width}\" shape-rendering=\"crispEdges\" \
+         style=\"width:min(75vmin,520px);background:#fff\"><path fill=\"#000\" d=\"{path}\"/></svg>"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

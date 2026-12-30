@@ -2,6 +2,7 @@
 //! (`docs/PAIRING.md`). Built only with the `bridge` feature, and nothing here runs at start-up:
 //! a command opens a listener when it is run and closes it when it ends.
 
+use super::bridge_input::{read_link, typed_digits_match};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use hq_bridge::{
@@ -32,8 +33,6 @@ const DEFAULT_PINGS: usize = 5;
 const SHOWN_CHARS: usize = 120;
 const MIN_TTL_SECS: u64 = 10;
 const MAX_TTL_SECS: u64 = 3_600;
-/// A pasted link is a few hundred characters; this is far more than any ticket.
-const LINK_READ_MAX: u64 = 4_096;
 /// How long a hub that just paired waits for the machine's setup.
 const SETUP_WAIT: Duration = Duration::from_secs(60);
 /// Any host name: only the directory of `gate_key_path` is wanted.
@@ -183,6 +182,7 @@ pub enum BridgeAction {
     /// Walk the chain that makes this computer a working helper host (paired, set up, gate, host,
     /// service, hub reachable) and stop at the first layer that fails, with the command that fixes
     /// it. Exits 1 when a layer fails
+    #[command(alias = "status")]
     Doctor,
     /// List the paired machines
     Peers {
@@ -912,24 +912,6 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
     }
 }
 
-/// The person types the digits shown on the other device, so a habitual "y" cannot pair it.
-pub(crate) async fn typed_digits_match(expected: &str) -> bool {
-    use std::io::Write;
-    print!(
-        "Type the {} digits shown on the other device (empty to decline): ",
-        expected.len()
-    );
-    let _ = std::io::stdout().flush();
-    let expected = expected.to_string();
-    tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        std::io::stdin().read_line(&mut line).ok();
-        line.trim() == expected
-    })
-    .await
-    .unwrap_or(false)
-}
-
 /// Whether pairing also sets this computer up as a helper host. A computer that pairs without
 /// that is paired but inert (no gate, no login service, and the hub is told it offers no gate),
 /// which is never what the person meant, so setup is the default for a machine; `--as hub` and
@@ -974,6 +956,10 @@ async fn pair(net: &NetArgs, db: Database, ttl: Duration) -> Result<bool> {
         println!("{art}");
     }
     println!("{link}\n");
+    let picture = super::bridge_windows::show(&link).await;
+    if let Some(note) = &open.note {
+        println!("note: {note}\n");
+    }
     // The channel closes when the ticket is spent, expired or burned and nothing is running.
     let request = tokio::select! {
         request = open.requests.recv() => request,
@@ -988,6 +974,12 @@ async fn pair(net: &NetArgs, db: Database, ttl: Duration) -> Result<bool> {
         "\"{}\" ({}) wants to pair.",
         printable(&request.name, SHOWN_CHARS),
         request.joiner
+    );
+    // The phone has the code, so the picture of it is no longer needed.
+    drop(picture);
+    println!(
+        "You have {} minutes to answer.",
+        Tuning::default().decision_timeout.as_secs() / 60
     );
     let accept = typed_digits_match(&request.sas).await;
     match request.decide.send(accept) {
@@ -1066,23 +1058,6 @@ fn report_setup(
         println!(
             "note: \"{name}\" kept the key it made for this machine earlier and this machine has no copy. Pair again to get a new one."
         );
-    }
-}
-
-pub(crate) fn read_link(arg: Option<String>) -> Result<String> {
-    use std::io::{BufRead, Read};
-    match arg.as_deref() {
-        Some(link) if link != "-" => Ok(link.to_string()),
-        _ => {
-            // One line: a person pastes the link and presses Enter, without an end of input.
-            eprintln!("Paste the pairing link, then press Enter:");
-            let mut text = String::new();
-            std::io::stdin()
-                .lock()
-                .take(LINK_READ_MAX)
-                .read_line(&mut text)?;
-            Ok(text)
-        }
     }
 }
 
