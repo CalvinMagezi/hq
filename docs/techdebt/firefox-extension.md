@@ -2,6 +2,7 @@
 
 **Reason skipped:** no Android Firefox in the cloud session, and signing needs the owner's Mozilla
 account. It was run in a desktop Firefox against the real bridge and link.
+**Where:** `packages/chrome-extension/firefox/`, `packages/chrome-extension/tools/build-firefox.py`, `crates/hq-host/src/browser_link.rs`.
 **Date:** 2026-12-30
 
 - Not run on Firefox for Android: install from file, the popup, pairing, and whether HarmonyOS or
