@@ -5295,6 +5295,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.8.2",
+ "tungstenite 0.28.0",
  "url",
  "vt100",
  "which",

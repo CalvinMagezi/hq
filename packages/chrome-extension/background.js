@@ -1,5 +1,9 @@
 // Agent HQ Browser Bridge (MV3 Service Worker)
 //
+// The same file runs in Firefox, as an event page. `tools/build-firefox.py` makes that build:
+// no Native Messaging there (`firefox/link.js` stands in as `hqLink`) and no `chrome.debugger`,
+// so trusted clicks and uploads are refused and screenshots come from `tabs.captureTab`.
+//
 // Host to extension: {type:"cmd", id, op, ...params}, op = tabs | focus | open | close | look | changes |
 //                    act | act_batch | screenshot | console_errors | network_errors |
 //                    describe | login_form | clear_filled.
@@ -13,9 +17,11 @@
 //   chrome-extension://jddbookhelkaogbnogonmockhfhafpbn/
 
 // Meeting notes from Meet's captions. Its listeners must be set as the worker starts.
-importScripts("meet-bg.js");
-// Message boxes, page errors and downloads while HQ acts.
-importScripts("watch.js");
+// Then message boxes, page errors and downloads while HQ acts. Firefox lists them in its manifest.
+if (typeof importScripts === "function") {
+  importScripts("meet-bg.js");
+  importScripts("watch.js");
+}
 
 const NATIVE_HOST = "online.agenthq.browser";
 const KEEPALIVE_ALARM = "hq-bridge-keepalive";
@@ -96,6 +102,9 @@ const RESTRICTED_SCHEMES = [
   "view-source:",
   "chrome-untrusted://",
   "chrome-error://",
+  "moz-extension://",
+  "resource://",
+  "https://addons.mozilla.org/",
   "https://chrome.google.com/webstore",
   "https://chromewebstore.google.com/",
 ];
@@ -210,6 +219,7 @@ async function popupState() {
     profile_label: madeUp && chrome_profile ? chrome_profile : profile_label,
     last_command,
     meet: await meetPopupState(),
+    ...(globalThis.hqLink ? { link: { paired: await hqLink.paired() } } : {}),
     version: chrome.runtime.getManifest().version,
   };
 }
@@ -276,7 +286,8 @@ function sendNative(message) {
 // An updated hq has already rewritten these files on disk; reloading picks them up. Once per
 // target version, so a host that is ahead of the files on disk cannot make this loop.
 async function reloadIfStale(expected) {
-  if (!expected || expected === chrome.runtime.getManifest().version) return;
+  // A signed Firefox add-on is not on this disk for a reload to pick up.
+  if (globalThis.hqLink || !expected || expected === chrome.runtime.getManifest().version) return;
   const { reloaded_for } = await chrome.storage.local.get("reloaded_for");
   if (reloaded_for === expected) return;
   // A reload would cut off a meeting's notes. The next connection asks again.
@@ -435,7 +446,9 @@ class CmdError extends Error {
 
 async function targetTab(tabId) {
   if (tabId === undefined || tabId === null) {
-    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    // Android has no windows to have focused.
+    const where = chrome.windows ? { active: true, lastFocusedWindow: true } : { active: true };
+    const [active] = await chrome.tabs.query(where);
     if (!active) {
       throw new CmdError("tab_not_found", "no active tab");
     }
@@ -714,6 +727,9 @@ async function inTurn(turns, key, ms, busy, fn) {
     });
   }
 }
+
+const noDebugger = (what) =>
+  new CmdError("unsupported_here", `${what} needs Chrome: this browser gives an extension no debugger.`);
 
 const debuggerBusy = () =>
   new CmdError("debugger_busy", "another Agent HQ step is still using the debugger on this tab");
@@ -1028,12 +1044,18 @@ async function actStep(tab, step, expectOrigin, sites) {
   const direct =
     !shortcut &&
     (step.trusted === true || step.kind === "upload" || (await isCrossOriginFrame(tab, frameId)));
-  if (!direct) {
+  if (direct && !chrome.debugger) {
+    // Without a debugger these are refused, not tried the weaker way.
+    const err = noDebugger("A trusted click, an upload or a step in another site's frame");
+    res = { ok: false, code: err.code, message: err.message };
+  } else if (!direct) {
     res = await frameStep(tab.id, frameId, local);
     // Nothing more to ask of a page that is not answering.
     if (res?.unanswered) return { tier, res, diff: null, watch: await collectWatch(tab.id, sites) };
   }
-  if (direct || res === null || res.retry_trusted) {
+  if (!chrome.debugger) {
+    res ??= { ok: false, code: "not_found", message: "the frame did not answer" };
+  } else if (direct || res === null || res.retry_trusted) {
     tier = "B";
     try {
       await cdpStep(tab, frameId, local);
@@ -1253,14 +1275,45 @@ async function screenshot(msg) {
   }
   await ensureReader(tab.id);
   // Masked only once it is this command's turn: the one before takes its own mask off when done.
-  return await withDebugger(tab.id, async (target) => {
+  const masked = async (take) => {
     await everyFrame(tab.id, { hq: "shot_mask" });
     try {
-      return await captureScreenshot(msg, tab, target);
+      return await take();
     } finally {
       await everyFrame(tab.id, { hq: "shot_unmask" });
     }
+  };
+  if (!chrome.debugger) {
+    return await inTurn(debuggerTurns, tab.id, TURN_MS, debuggerBusy, () => masked(() => captureTabShot(msg, tab)));
+  }
+  return await withDebugger(tab.id, (target) => masked(() => captureScreenshot(msg, tab, target)));
+}
+
+// Firefox's own capture: it takes a tab, shown or not, and a part of the page given in page points.
+async function captureTabShot(msg, tab) {
+  const [{ result: view }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => ({ x: scrollX, y: scrollY, width: innerWidth, height: innerHeight }),
   });
+  const clip = msg.clip ?? view;
+  const fit = Math.min(1, SHOT_MAX_WIDTH / clip.width);
+  for (const shrink of SHOT_RETRY_SCALES) {
+    const scale = fit * shrink;
+    const url = await chrome.tabs.captureTab(tab.id, {
+      format: "jpeg",
+      quality: SHOT_QUALITY,
+      rect: { x: clip.x, y: clip.y, width: clip.width, height: clip.height },
+      scale,
+    });
+    const data = url.slice(url.indexOf(",") + 1);
+    if (data.length <= MAX_IMAGE_B64_CHARS) {
+      return {
+        tab_id: tab.id, mime: "image/jpeg", data_b64: data,
+        width: Math.round(clip.width * scale), height: Math.round(clip.height * scale),
+      };
+    }
+  }
+  throw new CmdError("image_too_large", "the screenshot is too large: clip a smaller area");
 }
 
 async function captureScreenshot(msg, tab, target) {
@@ -1337,6 +1390,7 @@ async function listenOnTab(msg, domain, collect) {
 }
 
 async function consoleErrors(msg) {
+  if (!chrome.debugger) throw noDebugger("Reading the console (use the `page_errors` an act step returns)");
   const { tab, seen } = await listenOnTab(msg, "Runtime", (method, params, out) => {
     if (method === "Runtime.consoleAPICalled" && ["error", "assert"].includes(params.type)) {
       out.push({ type: params.type, text: eventText(params.args) });
@@ -1349,14 +1403,22 @@ async function consoleErrors(msg) {
 }
 
 async function networkErrors(msg) {
-  const { tab, seen } = await listenOnTab(msg, "Network", (method, params, out) => {
-    const res = params.response;
-    if (method === "Network.responseReceived" && res?.status >= 400) {
-      out.push({ url: stripQuery(res.url), status: res.status, type: params.type });
-    } else if (method === "Network.loadingFailed") {
-      out.push({ failed: String(params.errorText ?? "").slice(0, 80), type: params.type });
-    }
-  });
+  // With no debugger to listen with, what the page itself remembers is all there is.
+  const listen = chrome.debugger
+    ? listenOnTab(msg, "Network", (method, params, out) => {
+        const res = params.response;
+        if (method === "Network.responseReceived" && res?.status >= 400) {
+          out.push({ url: stripQuery(res.url), status: res.status, type: params.type });
+        } else if (method === "Network.loadingFailed") {
+          out.push({ failed: String(params.errorText ?? "").slice(0, 80), type: params.type });
+        }
+      })
+    : arrivedTab(msg.tab_id).then(async (tab) => {
+        if (!pageUrlOk(tab.url)) throw new CmdError("restricted_tab", `Cannot read this kind of page: ${tab.url}`);
+        await ensureReader(tab.id);
+        return { tab, seen: [] };
+      });
+  const { tab, seen } = await listen;
   const earlier = await frameCall(tab.id, FRAME_ID_TOP, { hq: "resource_errors" });
   return { tab_id: tab.id, errors: [...seen, ...(earlier?.errors ?? [])].slice(0, MAX_EVENTS) };
 }
@@ -1436,7 +1498,7 @@ async function runCommand(msg) {
     case "focus": {
       const tab = await targetTab(msg.tab_id);
       await chrome.tabs.update(tab.id, { active: true });
-      await chrome.windows.update(tab.windowId, { focused: true });
+      await chrome.windows?.update(tab.windowId, { focused: true });
       return { tab_id: tab.id };
     }
     case "open": {
@@ -1606,13 +1668,18 @@ async function doConnectNative() {
 
   let port;
   try {
-    port = chrome.runtime.connectNative(NATIVE_HOST);
+    port = globalThis.hqLink ? await hqLink.open() : chrome.runtime.connectNative(NATIVE_HOST);
   } catch (err) {
     console.warn("[hq-bridge] connectNative failed:", err);
     await scheduleReconnect();
     return;
   }
 
+  // The paired link takes a moment to open, and Pause may have come meanwhile.
+  if (await isPaused()) {
+    port.disconnect();
+    return;
+  }
   nativePort = port;
   void paintIcon();
 
@@ -1638,7 +1705,7 @@ chrome.tabs.onCreated.addListener((tab) => {
   if (createdTabs.length > MAX_CREATED_TABS) createdTabs.shift();
 });
 
-chrome.debugger.onDetach.addListener((source, reason) => {
+chrome.debugger?.onDetach.addListener((source, reason) => {
   if (source.tabId !== undefined) {
     attachedTabs.delete(source.tabId);
   }
@@ -1690,13 +1757,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     void meetLoaded(msg, sender).then(sendResponse);
     return true;
   }
-  // The popup is the only page of ours that asks; a content script has a tab.
-  if (!msg?.hq_popup || sender.tab) {
+  // The popup is the only page of ours that asks. A content script has a tab. Firefox can give the
+  // popup one too, so then it is told by its address, which a content script's never is.
+  if (!msg?.hq_popup || (sender.tab && sender.url !== chrome.runtime.getURL("popup.html"))) {
     return false;
   }
   void (async () => {
     if (msg.hq_popup === "toggle") {
       await setPaused(!(await isPaused()));
+    } else if (msg.hq_popup === "pair" && globalThis.hqLink) {
+      if (await hqLink.pair(msg.code)) {
+        nativePort?.disconnect();
+        nativePort = null;
+        await setReconnectAttempt(0);
+        await connectNative();
+      }
     } else if (msg.hq_popup === "rename") {
       await renameProfile(msg.label);
     } else if (msg.hq_popup === "meet_start") {

@@ -701,7 +701,7 @@ pub(crate) enum Commands {
 
     /// Set up the Agent HQ Chrome extension
     Chrome {
-        /// Subcommand: install, profiles, status
+        /// Subcommand: install, profiles, status, pair, unpair
         #[arg(default_value = "install")]
         sub: String,
         /// Chrome's NativeMessagingHosts folder (default: the per-user one for this system)

@@ -7,6 +7,7 @@ const toggleEl = $("toggle");
 const FAILURES = {
   paused: "paused",
   unknown_op: "not supported",
+  unsupported_here: "not supported here",
   scope_not_found: "nothing matched",
   invalid_url: "address refused",
 };
@@ -58,6 +59,12 @@ export function notesView(meet, paused) {
   };
 }
 
+// Firefox only: it pairs with a code instead of being started by the browser.
+function paintPair(state) {
+  const form = $("pair");
+  if (form) form.hidden = !state.link || state.connected || state.paused;
+}
+
 let notesAction = "meet_start";
 
 function paintNotes(state) {
@@ -91,6 +98,7 @@ export function render(state) {
   toggleEl.hidden = false;
   toggleEl.disabled = false;
   paintNotes(state);
+  paintPair(state);
   const name = $("profile");
   name.disabled = false;
   // The poll below must not wipe out a name half typed.
@@ -125,6 +133,15 @@ if (typeof document !== "undefined" && toggleEl) {
   // Enter or clicking away saves it: it is what Agent HQ calls this profile.
   $("profile")?.addEventListener("change", async () => {
     render(await ask({ hq_popup: "rename", label: $("profile").value }));
+  });
+  $("pair")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const state = await ask({ hq_popup: "pair", code: $("code").value });
+    const line = $("pair-line");
+    line.hidden = Boolean(state?.connected);
+    line.textContent = 'Not connected yet. Check the code, and that "hq host serve" is running.';
+    if (state?.connected) $("code").value = "";
+    render(state);
   });
   $("notes")?.addEventListener("click", async () => {
     $("notes").disabled = true;

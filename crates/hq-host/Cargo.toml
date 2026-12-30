@@ -35,6 +35,8 @@ zeroize = "1"
 hq-gate = { path = "../hq-gate" }
 hq-lease = { path = "../hq-lease" }
 nix = { version = "0.28", default-features = false, features = ["signal", "user", "poll"] }
+# The paired browser link (already in the lock file through tokio-tungstenite).
+tungstenite = { workspace = true }
 # Safe calls for a terminal's size, a child's exit and descriptor flags (already in the lock file).
 rustix = { version = "1", features = ["fs", "termios", "process"] }
 

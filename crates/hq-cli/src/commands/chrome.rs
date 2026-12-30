@@ -1,6 +1,7 @@
 //! `hq chrome install`: register the Native Messaging host and unpack the extension.
 //! `hq chrome profiles`: which Chrome profiles have it.
 //! `hq chrome status`: which of them are connected right now, by name.
+//! `hq chrome pair` / `unpair`: let a browser without Native Messaging (Firefox) connect, or stop.
 
 use anyhow::{Result, bail};
 use std::path::PathBuf;
@@ -17,6 +18,8 @@ pub fn run(sub: &str, hosts_dir: Option<PathBuf>, json: bool) -> Result<()> {
     match sub {
         "install" => {}
         "profiles" => return profiles(&home, &hq_core::config::HqConfig::hq_dir()),
+        "pair" => return pair(),
+        "unpair" => return unpair(),
         "status" => {
             let hosts_dir = hosts_dir.unwrap_or_else(|| hq_host::default_hosts_dir(&home));
             return status::run(
@@ -26,7 +29,9 @@ pub fn run(sub: &str, hosts_dir: Option<PathBuf>, json: bool) -> Result<()> {
                 json,
             );
         }
-        _ => bail!("unknown subcommand '{sub}': use `hq chrome install`, `profiles` or `status`"),
+        _ => bail!(
+            "unknown subcommand '{sub}': use `hq chrome install`, `profiles`, `status`, `pair` or `unpair`"
+        ),
     }
     let plan = hq_host::InstallPlan {
         hq_exe: std::env::current_exe().context("finding this hq binary")?,
@@ -47,6 +52,32 @@ pub fn run(sub: &str, hosts_dir: Option<PathBuf>, json: bool) -> Result<()> {
     // Best effort: a Mac that has no Chrome yet, or will not let us look, still installed.
     if profiles(&home, &plan.hq_dir).is_err() {
         println!("Repeat those steps in each Chrome profile you want HQ to reach.");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn pair() -> Result<()> {
+    use anyhow::Context;
+    let socket = hq_host::chrome_bridge::default_socket_path();
+    let code = hq_host::browser_link::pair(&socket).context("making the pairing code")?;
+    println!("Paste this into the Agent HQ extension's popup in Firefox, on this device only:");
+    println!();
+    println!("  {code}");
+    println!();
+    println!("Keep it to yourself: whoever has it on this device can stand in for your browser.");
+    println!("`hq host serve` listens within a few seconds. `hq chrome unpair` ends it.");
+    Ok(())
+}
+
+#[cfg(unix)]
+fn unpair() -> Result<()> {
+    use anyhow::Context;
+    let socket = hq_host::chrome_bridge::default_socket_path();
+    if hq_host::browser_link::unpair(&socket).context("removing the pairing code")? {
+        println!("Unpaired. Open links close within a few seconds.");
+    } else {
+        println!("Nothing was paired.");
     }
     Ok(())
 }
