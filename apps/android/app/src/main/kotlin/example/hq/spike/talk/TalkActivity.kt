@@ -27,6 +27,7 @@ import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.download.DlState
+import example.hq.spike.download.DownloadRules
 import example.hq.spike.download.Downloads
 import example.hq.spike.download.Item
 import example.hq.spike.download.Op
@@ -78,9 +79,11 @@ class TalkActivity : ComponentActivity() {
             HqTheme {
                 val state by session.state.collectAsState()
                 val downloads by Downloads.states.collectAsState()
+                val placing by TalkPlacing.state.collectAsState()
                 val live = state.phase == TalkPhase.Opening || state.phase == TalkPhase.On || state.phase == TalkPhase.Closing
-                LaunchedEffect(live) {
-                    if (live) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val awake = live || placing is TalkPlacing.State.On
+                LaunchedEffect(awake) {
+                    if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 LaunchedEffect(state.phase) {
                     if (state.phase == TalkPhase.Over) usual.value = Talks.usual(this@TalkActivity)
@@ -89,9 +92,9 @@ class TalkActivity : ComponentActivity() {
                 val arrived = downloads.filterKeys { it in TalkParts.IDS }.filterValues { it is DlState.Done }.keys
                 LaunchedEffect(arrived) { if (arrived.isNotEmpty()) look(goOn = true) }
                 if (lock.open.value) TalkScreen(
-                    state, TalkSetup(missing.value, missing.value?.firstOrNull()?.let { downloads[it.id] } ?: DlState.Ready, voice.value, usual.value, micOff.value, away.value), note.value,
+                    state, TalkSetup(missing.value, missing.value?.firstOrNull()?.let { downloads[it.id] } ?: DlState.Ready, voice.value, usual.value, micOff.value, away.value, placing), note.value,
                     TalkActions(
-                        onClose = ::finish, onStart = ::startPressed, onOp = ::download, onVoice = { Talks.setVoice(this, it); voice.value = it }, onAway = { on -> away { it.setTalkAway(on = on) } }, onAwayModel = { id -> away { it.setTalkAway(model = id) } }, onAct = session::act, onEnd = session::end,
+                        onClose = ::finish, onStart = ::startPressed, onOp = ::download, onPlaceAgain = { lifecycleScope.launch { look(goOn = true) } }, onVoice = { Talks.setVoice(this, it); voice.value = it }, onAway = { on -> away { it.setTalkAway(on = on) } }, onAwayModel = { id -> away { it.setTalkAway(model = id) } }, onAct = session::act, onEnd = session::end,
                         onOpenChat = { openChat("hq://chat") }, onWaiting = { cardAt.value = it.orEmpty() }, onForget = ::forget, onCopy = ::copy, onAppInfo = ::appInfo,
                     ),
                 )
@@ -136,9 +139,9 @@ class TalkActivity : ComponentActivity() {
             val begin = beginOnResume
             beginOnResume = false
             lifecycleScope.launch {
-                look()
-                // Opened to talk: with everything here there is nothing to press first.
-                if (begin && missing.value?.isEmpty() == true && AssistantRole.micAllowed(this@TalkActivity)) begin()
+                val waited = look()
+                // Opened to talk: with everything here there is nothing to press first. After a wait the owner may have left, so they press Start.
+                if (begin && !waited && missing.value?.isEmpty() == true && AssistantRole.micAllowed(this@TalkActivity)) begin()
             }
         }
     }
@@ -150,14 +153,30 @@ class TalkActivity : ComponentActivity() {
         VoiceEngines.speechReady(this).left()
     }
 
-    /** Looks at what is on the phone, and puts in place what has arrived. With [goOn] the next download starts: the owner asked for all of it. */
-    private suspend fun look(goOn: Boolean = false) {
-        val app = applicationContext
-        missing.value = withContext(Dispatchers.IO) { TalkParts(app).let { it.finish(); it.missing() } }
-        if (goOn && !TalkParts.busy(Downloads.states.value)) missing.value?.firstOrNull()?.let { download(it, Op.Download) }
+    /**
+     * Says what is on the phone, puts in place what has arrived, and says it again. True when there was something to wait for. With
+     * [goOn] the next download starts: the owner asked for all of it.
+     */
+    private suspend fun look(goOn: Boolean = false): Boolean {
+        val parts = TalkParts(applicationContext)
+        val arrived = withContext(Dispatchers.IO) {
+            missing.value = parts.missing()
+            parts.arrived()
+        }
+        if (arrived) {
+            TalkPlacing.run(applicationContext)
+            missing.value = withContext(Dispatchers.IO) { parts.missing() }
+        }
+        // Only one nobody has touched: a download the owner paused or cancelled stays that way.
+        if (goOn && !TalkParts.busy(Downloads.states.value)) missing.value?.firstOrNull()?.takeIf { (Downloads.states.value[it.id] ?: DlState.Ready) == DlState.Ready }?.let { download(it, Op.Download) }
+        return arrived
     }
 
-    private fun download(item: Item, op: Op) = Downloads.engine(this, item).perform(op)
+    /** What the owner tapped. A yes to the voice brings the small parts along beside it, so there is no second wait. */
+    private fun download(item: Item, op: Op) {
+        Downloads.engine(this, item).perform(op)
+        if (op == Op.Download) missing.value.orEmpty().filter { it.id != item.id && !DownloadRules.isBig(it.size) }.forEach { Downloads.engine(this, it).perform(op) }
+    }
 
     private fun startPressed() {
         if (AssistantRole.micAllowed(this)) return begin()

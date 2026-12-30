@@ -257,10 +257,29 @@ fn with_repeating_headers(document: Vec<u8>) -> Vec<u8> {
 impl Writer {
     fn blocks(&mut self, blocks: &[Block], ctx: Ctx) -> Vec<Child> {
         let mut out = Vec::new();
-        for block in blocks {
+        for (at, block) in blocks.iter().enumerate() {
             self.block(block, ctx, &mut out);
+            // The line that introduces a table goes to the next page with it.
+            if let (Block::Paragraph(_), Some(Block::Table(t))) = (block, blocks.get(at + 1))
+                && self.one_piece(t, ctx.indent)
+                && let Some(Child::P(p)) = out.last_mut()
+            {
+                **p = (**p).clone().keep_next(true);
+            }
         }
         out
+    }
+
+    /// The room a table has between the margins, less what it is indented or boxed in by.
+    fn table_room(&self, indent: i32) -> usize {
+        TEXT_WIDTH
+            .saturating_sub(indent.max(0) as usize)
+            .saturating_sub(self.nested * BOX_INSET)
+            .max(2000)
+    }
+
+    fn one_piece(&self, t: &Table, indent: i32) -> bool {
+        t.columns() > 0 && column_widths(t, self.table_room(indent), self.char_twips).2
     }
 
     fn block(&mut self, block: &Block, ctx: Ctx, out: &mut Vec<Child>) {
@@ -451,11 +470,7 @@ impl Writer {
             Some(Align::Center) => d::AlignmentType::Center,
             _ => d::AlignmentType::Left,
         };
-        let available = TEXT_WIDTH
-            .saturating_sub(indent.max(0) as usize)
-            .saturating_sub(self.nested * BOX_INSET)
-            .max(2000);
-        let (widths, size) = column_widths(t, available, self.char_twips);
+        let (widths, size, one_piece) = column_widths(t, self.table_room(indent), self.char_twips);
         let tight = d::LineSpacing::new().before(0).after(0);
         let mut rows = Vec::new();
         let header: Vec<d::TableCell> = (0..n)
@@ -502,7 +517,8 @@ impl Writer {
                     let p = self.fill(
                         d::Paragraph::new()
                             .align(align(i))
-                            .line_spacing(tight.clone()),
+                            .line_spacing(tight.clone())
+                            .keep_next(one_piece && at + 1 < t.rows.len()),
                         content,
                         &fmt,
                     );
@@ -692,7 +708,7 @@ const CHAR_TWIPS: f64 = 108.0;
 const CELL_PAD: usize = 220;
 
 /// Column widths for `t` that fit `available`, and the text size to use.
-fn column_widths(t: &Table, available: usize, char: f64) -> (Vec<usize>, usize) {
+fn column_widths(t: &Table, available: usize, char: f64) -> (Vec<usize>, usize, bool) {
     let fit = crate::table_fit::fit(
         t,
         available,
@@ -703,7 +719,7 @@ fn column_widths(t: &Table, available: usize, char: f64) -> (Vec<usize>, usize) 
         },
     );
     let size = [TABLE_TEXT, TABLE_TEXT_SMALL][fit.scale];
-    (fit.widths, size)
+    (fit.widths, size, fit.one_piece)
 }
 
 /// The small gap left after a table or box: an empty line 6 pt tall.
@@ -1006,6 +1022,19 @@ mod tests {
     }
 
     #[test]
+    fn a_short_table_moves_to_the_next_page_whole_with_the_line_before_it() {
+        let kept = |md: &str| {
+            part(&docx(md), "word/document.xml")
+                .matches("<w:keepNext")
+                .count()
+        };
+        let sign = "Signed.\n\n| Client | Us |\n|---|---|\n| Name: | Name: |\n| Date: | Date: |\n";
+        // The line before, two header cells and the first of the two rows.
+        assert_eq!(kept(sign), 5);
+        assert_eq!(kept(&format!("{sign}{}", "| a | b |\n".repeat(40))), 2);
+    }
+
+    #[test]
     fn each_list_gets_its_own_numbering_and_ordered_lists_keep_their_start() {
         let b = docx("3. c\n4. d\n\n- x\n  - y\n");
         let numbering = part(&b, "word/numbering.xml");
@@ -1285,7 +1314,7 @@ mod tests {
         let Block::Table(t) = &doc.blocks[0] else {
             panic!("{:?}", doc.blocks)
         };
-        let (w, _) = column_widths(t, TEXT_WIDTH, CHAR_TWIPS);
+        let (w, ..) = column_widths(t, TEXT_WIDTH, CHAR_TWIPS);
         assert_eq!(w.iter().sum::<usize>(), TEXT_WIDTH);
         assert!(w[0] >= 26 * 108 + CELL_PAD && w[1] < 1_000, "{w:?}");
     }

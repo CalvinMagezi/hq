@@ -23,7 +23,13 @@ pub(crate) struct Fit {
     pub roomy: bool,
     /// For each column, how many characters fit on a line, when its longest word is longer.
     pub break_after: Vec<Option<usize>>,
+    /// Short enough to go on one page whole, so a table for signatures is not cut in two.
+    pub one_piece: bool,
 }
+
+/// The most lines a table may have and still be kept on one page: about a third of it, which is
+/// the largest gap that moving it can leave.
+const ONE_PIECE: usize = 14;
 
 pub(crate) fn fit(t: &Table, available: usize, ty: &Type<'_>) -> Fit {
     let n = t.columns();
@@ -91,12 +97,32 @@ pub(crate) fn fit(t: &Table, available: usize, ty: &Type<'_>) -> Fit {
             (n > w).then_some((chars as usize).max(1))
         })
         .collect();
+    let lines = |row: &[Vec<Inline>]| -> usize {
+        (0..n)
+            .map(|i| {
+                let room = widths[i].saturating_sub(ty.pad) as f64 / (ty.char * scale);
+                let s = crate::doc::plain_text(row.get(i).map(Vec::as_slice).unwrap_or(&[]));
+                s.split('\n')
+                    .map(|l| (l.chars().count() as f64 / room.max(1.0)).ceil().max(1.0) as usize)
+                    .sum()
+            })
+            .max()
+            .unwrap_or(1)
+    };
+    // A picture has a height of its own, which is not known here.
+    let pictures = std::iter::once(&t.header)
+        .chain(&t.rows)
+        .flatten()
+        .any(|c| c.iter().any(|i| matches!(i, Inline::Image { .. })));
+    let one_piece =
+        !pictures && lines(&t.header) + t.rows.iter().map(|r| lines(r)).sum::<usize>() <= ONE_PIECE;
     let full: usize = text.iter().map(|t| twips(*t, 1.0)).sum();
     Fit {
         widths,
         scale: at,
         roomy: full <= available,
         break_after,
+        one_piece,
     }
 }
 
@@ -145,6 +171,22 @@ mod tests {
         assert_eq!((f.scale, f.break_after), (1, vec![None, None]));
         let f = fit(&t, 1_400, &TYPE);
         assert_eq!((f.scale, f.break_after), (1, vec![Some(6), Some(6)]));
+    }
+
+    #[test]
+    fn a_short_table_is_one_piece_and_a_long_or_wordy_one_is_not() {
+        let of = |rows: &str| {
+            fit(
+                &table(&format!("| A | B |\n|---|---|\n{rows}")),
+                9_000,
+                &TYPE,
+            )
+        };
+        assert!(of("| Name: | Name: |\n| Signature:<br><br> | Signature:<br><br> |\n").one_piece);
+        assert!(!of(&"| one | two |\n".repeat(20)).one_piece);
+        assert!(!of(&format!("| {} | x |\n", "word ".repeat(400))).one_piece);
+        assert!(!of(&format!("| {} | x |\n", "a<br>".repeat(20))).one_piece);
+        assert!(!of("| ![p](p.png) | x |\n").one_piece);
     }
 
     #[test]
