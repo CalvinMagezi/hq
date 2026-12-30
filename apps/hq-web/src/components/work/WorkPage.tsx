@@ -65,13 +65,18 @@ export function WorkPage({ job }: { job?: string }) {
     <Panes
       list={list}
       listLabel={t('place_work')}
-      detail={mark ? <OpenJob key={mark.threadId} mark={mark} item={open} onClose={close} /> : <p className="hq-topics-pick a-body-sm a-muted">{t('work_pick')}</p>}
+      detail={mark ? <OpenJob key={mark.threadId} mark={mark} item={open} onClose={close} /> : <PickJob none={items?.length === 0} />}
       detailLabel={mark?.title ?? t('place_work')}
       showDetail={!!job}
       className="hq-topics-panes"
       resizeKey="work"
     />
   )
+}
+
+// With no job at all there is nothing to pick, so nothing asks for it.
+function PickJob({ none }: { none: boolean }) {
+  return none ? null : <p className="hq-topics-pick a-body-sm a-muted">{t('work_pick')}</p>
 }
 
 function WorkRow({ item, current }: { item: WorkItem; current: boolean }) {

@@ -4,7 +4,7 @@ import { ArrowLeft, Plus } from 'lucide-react'
 import { Panes, PaneHead } from '~/components/ui/Panes'
 import { LoadFailed } from '~/components/ui/LoadFailed'
 import { fetchTerminals, openTerminal, type TerminalComputer, type TerminalRow } from '~/lib/terminalsApi'
-import { folderName, isSame, titleOf, type TerminalSearch } from '~/lib/terminalList'
+import { folderName, isSame, readableNote, titleOf, type TerminalSearch } from '~/lib/terminalList'
 import { failWords } from '~/lib/failWords'
 import { t } from '~/strings'
 import { TerminalView } from './TerminalView'
@@ -42,7 +42,7 @@ export function TerminalsPage({ search }: { search: TerminalSearch }) {
           </button>
         )}
       </div>
-      {!c.reachable && <p className="hq-terms-note a-body-sm">{c.note ?? t('terminals_lost')}</p>}
+      {!c.reachable && <p className="hq-terms-note a-body-sm">{readableNote(c.note) ?? t('screen_unreachable', { name: nameOf(c.host) })}</p>}
       {c.reachable && c.terminals.length === 0 && <p className="hq-terms-note a-body-sm">{t('terminals_none')}</p>}
       {open.isError && open.variables === c.host && (
         <p className="hq-terms-note a-body-sm" role="alert">

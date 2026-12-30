@@ -765,9 +765,9 @@ function TasksPage() {
       <button type="button" className="a-ib" aria-label={t('tasks_filter_by_list')} onClick={() => setListsOpen(true)}>
         <Filter className="a-ic" aria-hidden="true" />
       </button>
-      <button type="button" className="a-btn compact tk-new" onClick={() => setFormOpen(true)}>
+      <button type="button" className="a-btn compact tk-new" aria-label={t('tasks_new_task')} title={t('tasks_new_task')} onClick={() => setFormOpen(true)}>
         <Plus className="a-ic sm" aria-hidden="true" />
-        {t('tasks_new_task')}
+        <span className="tk-new-word">{t('tasks_new_task')}</span>
       </button>
     </>
   )

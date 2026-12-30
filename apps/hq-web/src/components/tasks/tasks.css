@@ -99,4 +99,7 @@
 .a-pane-list>*{max-width:100%;min-width:0;box-sizing:border-box}
 .a-pane-list .a-pane-head{flex-wrap:wrap}
 .a-pane-list .tk-viewsw{order:5;flex:1 0 100%;max-width:100%;overflow-x:auto}
+/* The list pane is narrow: New task is a round plus there, so the page's name is not cut to "Ta...". */
+.a-pane-list .tk-new{width:44px;padding:0}
+.a-pane-list .tk-new-word{display:none}
 .tk-full-title{margin:0;overflow-wrap:anywhere}

@@ -294,13 +294,14 @@ export async function refreshThreads(): Promise<Thread[]> {
 }
 
 /**
- * Load a chat's newest saved messages, unless a reply is streaming into it
- * right now. Older pages already loaded are kept.
+ * Load a chat's newest saved messages. Older pages already loaded are kept.
+ * A running reply is not saved yet, so it does not stop this: opening a busy chat shows what was said before.
+ * It waits only while a message sent from here is unconfirmed, which the saved page would show twice.
  */
 export async function loadMessages(threadId: string): Promise<void> {
   const remote = await threadApi.getMessages(threadId, MESSAGE_PAGE_SIZE)
   const store = useThreadStore.getState()
-  if (store.live[threadId]) return
+  if (store.live[threadId] && store.threadMessages[threadId]?.some((m) => m.messageId.startsWith('local-'))) return
   store.mergeLatest(threadId, remote.map(toThreadMessage), remote.length === MESSAGE_PAGE_SIZE)
 }
 

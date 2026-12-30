@@ -33,14 +33,21 @@ const DIRECTION_NOTE: Record<TaskLinkItem['direction'], string> = {
   related: '',
 }
 
+/** The words before a link's title, and the title. HQ's own "created in this chat" already says where the task came from. */
+export function linkWords(direction: TaskLinkItem['direction'], text: string): { note: string; text: string } {
+  if (direction === 'origin' && text.startsWith('created ')) return { note: '', text: `C${text.slice(1)}` }
+  return { note: DIRECTION_NOTE[direction], text }
+}
+
 function LinkRow({ link }: { link: TaskLinkItem }) {
   const target = linkTarget(link)
+  const words = linkWords(link.direction, linkText(link))
   const body = (
     <>
       <span className="mt-0.5">{ICONS[link.kind]}</span>
       <span className="l-grow l-break">
-        {DIRECTION_NOTE[link.direction] && <span className="a-muted">{DIRECTION_NOTE[link.direction]} </span>}
-        {linkText(link)}
+        {words.note && <span className="a-muted">{words.note} </span>}
+        {words.text}
       </span>
     </>
   )
