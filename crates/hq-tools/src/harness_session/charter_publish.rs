@@ -7,8 +7,6 @@
 use super::*;
 use hq_core::charter::{Act, Class, Target};
 
-const WEB_SCOPE: &str = "web:";
-
 /// Whether the charter in force for the chat that drives `session` covers publishing `branch` of
 /// `repo` (as the host observed the worktree's `origin`) from `host`. Any doubt is `false`.
 pub(super) fn allows_publish(
@@ -17,16 +15,9 @@ pub(super) fn allows_publish(
     (host, repo, branch): (&str, &str, &str),
     now: i64,
 ) -> bool {
-    let Some(thread) = db
-        .with_conn(|c| registry::get(c, session))
-        .ok()
-        .flatten()
-        .filter(|r| r.drive)
-        .and_then(|r| r.owner_thread)
-    else {
+    let Some(scope) = super::charter_grants::scope_of(db, session) else {
         return false;
     };
-    let scope = format!("{WEB_SCOPE}{thread}");
     let Ok(Some(row)) = hq_db::charters::active_for_scope(db, &scope, now) else {
         return false;
     };

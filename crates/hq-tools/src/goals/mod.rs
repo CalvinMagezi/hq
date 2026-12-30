@@ -5,11 +5,16 @@
 //! - [`answers`]: what the owner's taps on a goal's cards do. Only they start or widen a goal.
 //! - [`file`]: the only writer that puts a task in a goal.
 //! - [`checks`]: how evidence and done lines are tested.
+//! - [`pass`]: the loop: check what was handed in, stop when met, plan and hand out.
 
 pub mod answers;
 pub mod checks;
+pub mod crew;
 pub mod file;
 pub mod note;
+pub mod pass;
+pub mod plan;
+pub mod review;
 pub mod tools;
 pub mod view;
 
@@ -26,10 +31,7 @@ pub use tools::create_goal_tools;
 pub const KEY_PREFIX: &str = "goal-ask:";
 /// The scope a goal's own card carries; it belongs to no chat.
 pub const SCOPE: &str = "goal";
-/// The scope of the charter the owner's one yes opens for a goal.
-pub fn charter_scope(goal_id: &str) -> String {
-    format!("goal:{goal_id}")
-}
+pub use hq_db::goals::charter_scope;
 /// How long a card waits. No answer is a no.
 const CARD_DAYS: i64 = 14;
 

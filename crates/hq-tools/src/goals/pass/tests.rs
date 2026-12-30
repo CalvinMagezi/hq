@@ -1,0 +1,356 @@
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use anyhow::Result;
+use async_trait::async_trait;
+use hq_db::goals;
+use hq_db::tasks as t;
+use serde_json::{Value, json};
+
+use super::super::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
+use super::super::has_open_card;
+use super::super::tests::{World, guests, world};
+use super::{Env, run};
+
+/// Helpers that claim their step as HQ would, and a reviewer that passes a result only when its
+/// link belongs to it.
+struct Hands {
+    db: std::sync::Arc<hq_db::Database>,
+    jobs: Mutex<Vec<Job>>,
+    stopped: Mutex<Vec<String>>,
+    reviews: AtomicUsize,
+    reviewer_off: Mutex<bool>,
+}
+
+impl Hands {
+    fn new(w: &World) -> Self {
+        Self {
+            db: w.db.clone(),
+            jobs: Mutex::default(),
+            stopped: Mutex::default(),
+            reviews: AtomicUsize::new(0),
+            reviewer_off: Mutex::new(false),
+        }
+    }
+}
+
+#[async_trait]
+impl Crew for Hands {
+    async fn start(&self, job: &Job) -> Result<String, NotStarted> {
+        let session = format!("helper-{}", self.jobs.lock().unwrap().len() + 1);
+        let who = t::LeaseIdentity {
+            actor: &session,
+            harness: "codex",
+            external_session_ref: &session,
+            host: "",
+            cwd: "",
+            branch: "",
+        };
+        self.db
+            .with_conn(|c| t::claim(c, &job.task_id, &who, 1800, false))
+            .map_err(|e| NotStarted::Failed(e.to_string()))?;
+        self.jobs.lock().unwrap().push(job.clone());
+        Ok(session)
+    }
+
+    async fn stop(&self, session: &str) {
+        self.stopped.lock().unwrap().push(session.into());
+    }
+
+    async fn alive(&self, session: &str) -> bool {
+        !self.stopped.lock().unwrap().iter().any(|s| s == session)
+    }
+
+    async fn review(&self, check: &CheckJob) -> Reviewed {
+        self.reviews.fetch_add(1, Ordering::SeqCst);
+        if *self.reviewer_off.lock().unwrap() {
+            return Reviewed::Unavailable("no lane has room".into());
+        }
+        let name = check.title.split_whitespace().last().unwrap_or_default();
+        let fits = !check.title.starts_with("Guest")
+            || check
+                .evidence
+                .iter()
+                .any(|e| e.words().ends_with(&format!("/{name}")));
+        if fits {
+            Reviewed::Pass { by: "other".into() }
+        } else {
+            Reviewed::Fail {
+                by: "other".into(),
+                why: "the link is about someone else".into(),
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Mind {
+    replies: Mutex<Vec<String>>,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl Planner for Mind {
+    async fn ask(&self, _rules: &str, _input: &str) -> Result<String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let mut replies = self.replies.lock().unwrap();
+        Ok(if replies.is_empty() {
+            json!({"steps": []}).to_string()
+        } else {
+            replies.remove(0)
+        })
+    }
+}
+
+struct Loop {
+    w: World,
+    hands: Hands,
+    mind: Mind,
+}
+
+impl Loop {
+    fn new() -> Self {
+        let w = world();
+        let hands = Hands::new(&w);
+        Self {
+            w,
+            hands,
+            mind: Mind::default(),
+        }
+    }
+
+    async fn pass_at(&self, later: i64) {
+        let env = Env {
+            db: &self.w.db,
+            vault: self.w.vault.path(),
+            probe: &self.w.probe,
+            planner: Some(&self.mind),
+            crew: &self.hands,
+            now: chrono::Utc::now().timestamp() + later,
+        };
+        run(&env).await.unwrap();
+    }
+
+    async fn pass(&self) {
+        self.pass_at(0).await;
+    }
+
+    async fn find(&self, goal: &str, key: &str) -> Result<Value> {
+        let url = format!("https://example.com/guest/{key}");
+        self.w
+            .owner(
+                "goal_post",
+                json!({
+                    "goal_id": goal, "kind": "finding", "line": 1,
+                    "body": format!("{key} farms and speaks well"),
+                    "source": url, "evidence": [{"type": "link", "url": url}],
+                    "item": {"key": key, "title": format!("Guest {key}")},
+                }),
+            )
+            .await
+    }
+
+    fn state(&self, goal: &str) -> String {
+        self.w.goal(goal).state.as_str().to_string()
+    }
+
+    fn passed(&self, goal: &str) -> usize {
+        let tasks = self.w.db.with_conn(|c| goals::tasks(c, goal)).unwrap();
+        tasks
+            .iter()
+            .filter(|t| t.item && t.verified_at.is_some())
+            .count()
+    }
+
+    fn open_card(&self, goal: &str, kind: &str) -> bool {
+        has_open_card(&self.w.db, goal, kind, chrono::Utc::now().timestamp()).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn work_is_handed_out_and_an_unchanged_goal_costs_no_model_call() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    assert_eq!(
+        l.hands.jobs.lock().unwrap().len(),
+        1,
+        "the second step waits"
+    );
+    l.pass().await;
+    l.pass().await;
+    let before = l.mind.calls.load(Ordering::SeqCst);
+    l.pass().await;
+    l.pass().await;
+    assert_eq!(l.mind.calls.load(Ordering::SeqCst), before);
+    assert_eq!(l.state(&id), "active");
+}
+
+#[tokio::test]
+async fn the_last_line_closes_the_goal_once_and_stops_every_helper() {
+    let l = Loop::new();
+    let id = l.w.started(guests(2)).await;
+    l.pass().await;
+    l.find(&id, "ada").await.unwrap();
+    l.find(&id, "ben").await.unwrap();
+    l.find(&id, "cyd").await.unwrap();
+    l.pass().await;
+    assert_eq!(l.state(&id), "met");
+    let events = l.w.db.with_conn(|c| goals::events(c, &id, 100)).unwrap();
+    assert!(
+        events.iter().any(|e| e.kind == "spare"),
+        "the third is kept aside"
+    );
+    assert_eq!(l.passed(&id), 2);
+    assert_eq!(l.hands.stopped.lock().unwrap().len(), 1);
+    assert!(l.open_card(&id, "met"));
+    let refused = l.find(&id, "dee").await.unwrap_err().to_string();
+    assert_eq!(refused, "goal met, stop");
+    let jobs = l.hands.jobs.lock().unwrap().len();
+    l.pass().await;
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), jobs);
+}
+
+#[tokio::test]
+async fn nothing_is_done_without_a_reviewer_and_a_dead_link_needs_none() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    *l.hands.reviewer_off.lock().unwrap() = true;
+    l.find(&id, "ada").await.unwrap();
+    l.pass().await;
+    assert_eq!(l.passed(&id), 0);
+    *l.hands.reviewer_off.lock().unwrap() = false;
+
+    l.w.probe
+        .dead_links
+        .lock()
+        .unwrap()
+        .push("https://example.com/guest/ben".into());
+    l.find(&id, "ben").await.unwrap();
+    let reviews = l.hands.reviews.load(Ordering::SeqCst);
+    l.pass().await;
+    assert_eq!(l.hands.reviews.load(Ordering::SeqCst), reviews);
+    let tasks = l.w.db.with_conn(|c| goals::tasks(c, &id)).unwrap();
+    let ben = tasks.iter().find(|t| t.title == "Guest ben").unwrap();
+    assert_eq!((ben.verified_at, ben.send_backs), (None, 1));
+}
+
+#[tokio::test]
+async fn three_results_are_shown_and_no_sixth_item_starts_unanswered() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    for key in ["ada", "ben", "cyd", "dee", "eve"] {
+        l.find(&id, key).await.unwrap();
+    }
+    l.pass().await;
+    assert!(l.open_card(&id, "three"));
+    l.find(&id, "fay").await.unwrap();
+    l.pass().await;
+    assert_eq!(l.passed(&id), 5);
+
+    l.w.tap(&l.w.goal(&id), "three", "more").await.unwrap();
+    l.pass().await;
+    let events = l.w.db.with_conn(|c| goals::events(c, &id, 100)).unwrap();
+    let planted = events.iter().find(|e| e.kind == "planted").unwrap();
+    assert!(planted.text.contains("caught"), "{}", planted.text);
+    assert_eq!(l.state(&id), "active");
+}
+
+#[tokio::test]
+async fn dropping_a_goal_stops_its_helpers() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    l.w.owner("goal_control", json!({"goal_id": id, "action": "drop"}))
+        .await
+        .unwrap();
+    l.pass().await;
+    assert_eq!(l.hands.stopped.lock().unwrap().as_slice(), ["helper-1"]);
+    assert_eq!(l.state(&id), "dropped");
+}
+
+#[tokio::test]
+async fn a_step_outside_the_scope_asks_and_does_not_run() {
+    let l = Loop::new();
+    l.mind.replies.lock().unwrap().push(
+        json!({"steps": [{"title": "Edit the site", "line": 1, "skill": "code", "repo": "owner/site"}]})
+            .to_string(),
+    );
+    let mut args = guests(20);
+    args["first_steps"] = json!([]);
+    let id = l.w.started(args).await;
+    l.pass().await;
+    assert!(l.open_card(&id, "widen"));
+    assert!(l.hands.jobs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn rounds_that_move_nothing_stop_new_steps_and_ask_once() {
+    let l = Loop::new();
+    let mut args = guests(20);
+    args["first_steps"] = json!([{"title": "Look around", "line": 1, "skill": "research"}]);
+    let id = l.w.started(args).await;
+    for n in 0..6 {
+        l.w.db
+            .with_conn(|c| goals::set_plan_due(c, &id, true))
+            .unwrap();
+        l.pass_at(n).await;
+    }
+    assert_eq!(l.mind.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(l.w.goal(&id).hold_new.as_deref(), Some("no progress"));
+    assert!(l.open_card(&id, "blocked"));
+}
+
+#[tokio::test]
+async fn a_changed_check_file_fails_the_line_and_says_why() {
+    let l = Loop::new();
+    *l.w.probe.hash.lock().unwrap() = "aaa".into();
+    let id =
+        l.w.started(json!({
+            "title": "Every open pull request has a verdict",
+            "why": "Nothing merges unread",
+            "area": "experiment",
+            "done": [{"text": "the check script passes", "check": "command",
+                      "cwd": "/work/site", "argv": ["./check.sh"], "frozen": ["check.sh"]}],
+            "in_scope": {"folders": ["/work/site"]},
+            "ends_in_days": 30,
+        }))
+        .await;
+    *l.w.probe.hash.lock().unwrap() = "bbb".into();
+    l.pass().await;
+    let lines = l.w.db.with_conn(|c| goals::lines(c, &id)).unwrap();
+    assert!(!lines[0].passed);
+    assert!(lines[0].detail.contains("changed since the goal started"));
+    // With nothing to hand out it asks, and is never taken for met.
+    assert_eq!(l.state(&id), "waiting_on_owner");
+}
+
+#[tokio::test]
+async fn an_ended_charter_is_renewed_with_the_same_scope_and_a_pause_holds() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    let scope = hq_db::goals::charter_scope(&id);
+    let now = chrono::Utc::now().timestamp();
+    let first = hq_db::charters::active_for_scope(&l.w.db, &scope, now)
+        .unwrap()
+        .unwrap();
+    hq_db::charters::end_scope(&l.w.db, &scope, hq_core::charter::EndWhy::Stopped, now).unwrap();
+    l.pass().await;
+    let next = hq_db::charters::active_for_scope(&l.w.db, &scope, now + 1)
+        .unwrap()
+        .unwrap();
+    assert_ne!(first.id, next.id);
+
+    assert_eq!(
+        super::super::answers::pause_all(&l.w.db, "Stop everything").unwrap(),
+        1
+    );
+    l.pass().await;
+    assert_eq!(l.state(&id), "paused");
+    assert_eq!(l.hands.stopped.lock().unwrap().len(), 1);
+    assert!(
+        hq_db::charters::active_for_scope(&l.w.db, &scope, now + 2)
+            .unwrap()
+            .is_none()
+    );
+}

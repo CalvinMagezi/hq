@@ -107,6 +107,23 @@ pub fn stop(cx: &Cx<'_>, goal: &Goal, to: State, why: &str, now: i64) -> Result<
     Ok(moved)
 }
 
+/// Pauses every running goal at once, for Stop everything.
+pub fn pause_all(db: &Database, why: &str) -> Result<usize> {
+    let now = chrono::Utc::now().timestamp();
+    let mut paused = 0;
+    for goal in db.with_conn(goals::running)? {
+        let from = [State::Active, State::WaitingOnOwner, State::WaitingOutside];
+        let moved =
+            db.with_conn(|c| goals::transition(c, &goal.id, &from, State::Paused, Some(why), now))?;
+        if moved {
+            end_charter(db, &goal.id, now)?;
+            db.with_conn(|c| goals::log(c, &goal.id, "paused", why, now))?;
+            paused += 1;
+        }
+    }
+    Ok(paused)
+}
+
 fn other_active(cx: &Cx<'_>, goal_id: &str) -> Result<usize> {
     let running = cx.db.with_conn(goals::running)?;
     Ok(running.iter().filter(|g| g.id != goal_id).count())
@@ -406,6 +423,9 @@ pub async fn act(
                 goals::set_plan_due(c, &goal.id, true)?;
                 goals::log(c, &goal.id, "unblocked", &chosen, now)
             })?;
+            if choice != "skip" && choice != "stop" {
+                retry_blocked(cx, extra, &chosen)?;
+            }
             say("Noted. HQ carries on that way.")
         }
         _ if !text.is_empty() => {
@@ -414,6 +434,30 @@ pub async fn act(
             say("Noted.")
         }
         _ => bail!("that is not one of this card's choices"),
+    })
+}
+
+/// Puts the stuck step back up for taking, with the owner's answer on it.
+fn retry_blocked(cx: &Cx<'_>, task_id: &str, answer: &str) -> Result<()> {
+    cx.db.with_conn(|c| {
+        let Some(task) = hq_db::tasks::get_task(c, task_id)? else {
+            return Ok(());
+        };
+        if task.status != hq_db::tasks::STATUS_BLOCKED {
+            return Ok(());
+        }
+        let patch = hq_db::tasks::TaskPatch {
+            status: Some(hq_db::tasks::STATUS_TO_DO.to_string()),
+            ..Default::default()
+        };
+        let ctx = hq_db::tasks::WriteCtx {
+            actor: Some("owner"),
+            owner: true,
+            ..Default::default()
+        };
+        hq_db::tasks::update_task_as(c, task_id, &patch, None, &ctx)?;
+        hq_db::tasks::add_comment(c, task_id, "owner", answer, None)?;
+        Ok(())
     })
 }
 

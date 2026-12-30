@@ -125,6 +125,11 @@ pub fn require(conn: &Connection, id: &str) -> Result<Goal> {
     get(conn, id)?.ok_or_else(|| anyhow::anyhow!("no goal '{id}'; goal_list shows them"))
 }
 
+/// The scope of the charter the owner's one yes opens for a goal.
+pub fn charter_scope(goal_id: &str) -> String {
+    format!("goal:{goal_id}")
+}
+
 /// Newest first. `open_only` leaves out met and dropped goals.
 pub fn list(conn: &Connection, open_only: bool) -> Result<Vec<Goal>> {
     let sql = format!(
