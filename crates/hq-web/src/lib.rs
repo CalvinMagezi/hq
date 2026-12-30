@@ -63,6 +63,7 @@ mod lockbox_cards;
 mod lockbox_pass;
 mod lockbox_picks;
 mod lockbox_sign_in_api;
+mod machines_api;
 mod mcp_http;
 mod mcp_modern;
 mod meeting_new;

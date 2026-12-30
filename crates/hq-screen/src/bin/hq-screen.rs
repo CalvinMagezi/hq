@@ -47,14 +47,20 @@ mod windows_side {
         let _ = quiet("taskkill.exe", &["/F", "/IM", EXE, "/FI", &not_me]);
     }
 
-    /// Asks HQ in WSL for the port and where its key is.
-    fn ask_wsl(distro: Option<&str>) -> Result<(u64, String), String> {
+    /// Runs `hq host windows-screen <what>` in WSL.
+    fn in_wsl(distro: Option<&str>, what: &str) -> Result<std::process::Output, String> {
+        let command = format!("hq host windows-screen {what}");
         let mut args = Vec::new();
         if let Some(distro) = distro {
             args.extend(["-d", distro]);
         }
-        args.extend(["-e", "bash", "-lc", "hq host windows-screen json"]);
-        let out = quiet("wsl.exe", &args).map_err(|e| format!("could not run wsl.exe: {e}"))?;
+        args.extend(["-e", "bash", "-lc", &command]);
+        quiet("wsl.exe", &args).map_err(|e| format!("could not run wsl.exe: {e}"))
+    }
+
+    /// Asks HQ in WSL for the port and where its key is.
+    fn ask_wsl(distro: Option<&str>) -> Result<(u64, String), String> {
+        let out = in_wsl(distro, "json")?;
         let text = String::from_utf8_lossy(&out.stdout);
         let answer: Option<Value> = text
             .lines()
@@ -107,11 +113,32 @@ mod windows_side {
             .creation_flags(DETACHED_PROCESS)
             .spawn()
             .map_err(|e| format!("could not start it: {e}"))?;
+        println!("Started. Looking at the screen from HQ once, to be sure it works...");
+        test(distro)?;
         println!(
             "Done. HQ can now be asked to see and control this PC's screen; it still asks you \
              before it does. It starts again each time you sign in. To stop: hq-screen uninstall"
         );
         Ok(())
+    }
+
+    /// Has HQ look at the screen through the program just started. An HQ too old to test says so,
+    /// which is not a failure of this install.
+    fn test(distro: Option<&str>) -> Result<(), String> {
+        let out = in_wsl(distro, "test")?;
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if out.status.success() {
+            return Ok(());
+        }
+        if said.contains("takes nothing or `off`") {
+            println!("HQ in WSL is too old to test this. Update it, then ask it to look once.");
+            return Ok(());
+        }
+        Err(said.trim().to_string())
     }
 
     fn same_file(a: &Path, b: &Path) -> bool {

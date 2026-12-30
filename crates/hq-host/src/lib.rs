@@ -107,6 +107,8 @@ mod host;
 #[cfg(unix)]
 mod host_git;
 #[cfg(unix)]
+mod specs;
+#[cfg(unix)]
 mod tool_run;
 #[cfg(unix)]
 mod tty;
@@ -295,7 +297,7 @@ pub use turn_changes::Gauge;
 pub use usage::{DEFAULT_USAGE_LIMIT, MAX_USAGE_LIMIT, UsageCursor, UsageDelta, UsageDeltasReply};
 #[cfg(unix)]
 pub use workspace::{
-    describe as describe_workspace, ensure_workspace, list_dirs, make_dir, resolve_inside,
+    describe as describe_workspace, ensure_workspace, list_dirs, make_dir, on_wsl, resolve_inside,
     workspace_root,
 };
 #[cfg(unix)]

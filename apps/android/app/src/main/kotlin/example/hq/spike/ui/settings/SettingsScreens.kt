@@ -640,17 +640,21 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
     }
 }
 
-/** Computers and Connected tools, once the two tabs of Safety and limits: one page, two sections, read only. */
+/** Computers and Connected tools, once the two tabs of Safety and limits: one page, two sections. */
 @Composable
 private fun ComputersAndTools(ui: SettingsUi, onSectionConsumed: () -> Unit = {}) {
     val w = example.hq.spike.ui.shell.rememberWords()
     val scroller = rememberSectionScroller(ui, onSectionConsumed)
     Page(scroller) {
-        Notice(stringResource(R.string.settings_read_only_notice))
         if (ui.snap.settings == null) { Unanswered(ui, "settings", false); return@Page }
         Label(stringResource(R.string.settings_section_computers), Modifier.sectionTarget(scroller, ScrollTarget.ComputersList))
-        val computers = SettingsWords.computerRows(w, ui.snap.settings)
-        if (computers.isEmpty()) Notice(stringResource(R.string.settings_none_computers), HqIcons.Info) else Facts(computers)
+        val machines = MachineWords.cards(w, ui.snap.machines, ui.now)
+        // An HQ older than this app answers no machines list: its computers are still named.
+        val computers = if (machines.isEmpty()) SettingsWords.computerRows(w, ui.snap.settings) else emptyList()
+        if (machines.isNotEmpty()) MachineCards(machines)
+        else if (computers.isEmpty()) Notice(stringResource(R.string.settings_none_computers), HqIcons.Info)
+        else Facts(computers)
+        ManageMachinesRow()
         Label(stringResource(R.string.settings_tools_connected), Modifier.sectionTarget(scroller, ScrollTarget.ComputersTools))
         val tools = SettingsWords.toolRows(w, ui.snap.settings)
         if (tools.isEmpty()) Notice(stringResource(R.string.settings_none_tools), HqIcons.Info) else Facts(tools)

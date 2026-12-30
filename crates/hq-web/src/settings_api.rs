@@ -220,6 +220,13 @@ pub(crate) async fn settings_handler(
         .map_err(|e| ApiError::internal(format!("settings task failed: {e}")))?
         .map_err(|e| ApiError::internal(format!("could not read the HQ config: {e}")))?;
     let mut view = settings_view(&config, &provider_keys::operator_env_set);
+    // The config names only the computers set up by hand; a paired one is a row in the database.
+    let db = state.db.clone();
+    let computers =
+        tokio::task::spawn_blocking(move || crate::machines_api::computer_names(&config, &db))
+            .await
+            .map_err(|e| ApiError::internal(format!("settings task failed: {e}")))?;
+    view["agent_host"]["hosts"] = json!(computers);
     with_helper_policy(&mut view, crate::prefs_api::helper_ask_level(&state.db));
     Ok(axum::Json(view))
 }

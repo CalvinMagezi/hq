@@ -534,6 +534,7 @@ fn measure(hq: Option<HqHost>) -> MachineFacts {
         installed,
         sandbox: Some(hq_sandbox::backend().is_some()),
         attached: crate::attached::read(),
+        specs: crate::specs::read(),
         top_processes: run(&["ps", "-Ao", "pcpu=,comm="])
             .as_deref()
             .map(|t| parse_ps(t, MAX_PROCESSES))

@@ -62,6 +62,7 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Github(_) => LiteRule::NotInLite,
         #[cfg(all(unix, feature = "bridge"))]
         Commands::Bridge(_)
+        | Commands::Join { .. }
         | Commands::Claude(_)
         | Commands::Provision(_)
         | Commands::Phone(_) => LiteRule::NotInLite,
@@ -457,6 +458,9 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Github(action) => commands::github::run(action).await,
         #[cfg(all(unix, feature = "bridge"))]
         Commands::Bridge(action) => commands::bridge::run(config, action).await,
+        #[cfg(all(unix, feature = "bridge"))]
+        // Boxed, as `phone` is: the bridge's future is large.
+        Commands::Join { link, net } => Box::pin(commands::join::run(config, link, net)).await,
         #[cfg(all(unix, feature = "bridge"))]
         // Boxed: its future is large, and inline it overflows a 2 MiB test thread.
         Commands::Phone(args) => Box::pin(commands::phone::run(config, args)).await,

@@ -68,7 +68,7 @@ export const windows = {
     { title: 'Open PowerShell', body: 'Press the Windows key, type PowerShell, press Enter.' },
     { title: 'Paste the installer line', body: 'Right-click in the window to paste, then press Enter. It checks your computer, suggests an edition and asks you to confirm.', code: 'irm https://agent-hq.online/install.ps1 | iex' },
     { title: 'Say yes, restart if asked, paste the line again', body: 'If Windows asks to restart, restart, then run the same line. It picks up where it stopped.' },
-    { title: 'Open HQ', body: 'In your browser, go to http://localhost:5678. To add this computer to the HQ on your phone as a helper, follow the pairing steps for Linux inside WSL2.', link: { href: links.windows, text: 'The Windows guide' } },
+    { title: 'Open HQ', body: 'In your browser, go to http://localhost:5678. To add this computer to the HQ on your phone instead, run the installer with -Pair, as the Windows guide shows.', link: { href: links.windows, text: 'The Windows guide' } },
   ] satisfies Step[],
 };
 

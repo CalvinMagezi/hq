@@ -35,6 +35,8 @@ data class SettingsSnapshot(
     val vault: JSONObject? = null,
     /** Where the GitHub connection stands (/api/github). Null from an HQ without GitHub support. */
     val github: JSONObject? = null,
+    /** Every machine HQ knows and how each is doing (/api/machines). Null from an HQ without it. */
+    val machines: JSONObject? = null,
 )
 
 /** Keys on this phone, Speech model and Connected tools are sections inside Keys, Assistant and Computers; their old names live on in [SettingsRoutes]. */

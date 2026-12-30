@@ -7,6 +7,7 @@ import example.hq.spike.KeyVault
 import example.hq.spike.R
 import example.hq.spike.bridge.BridgePeer
 import example.hq.spike.bridge.BridgeState
+import example.hq.spike.bridge.BridgeWire
 import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.EdgeState
 import example.hq.spike.bridge.JoinState
@@ -70,6 +71,8 @@ data class PairingUi(
     val copyAsk: BridgePeer? = null,
     /** The edge screen is registering a further edge, beside the one on record. */
     val addingEdge: Boolean = false,
+    /** The code on show is for a computer: it is shown as the line to run there, not as a picture. */
+    val computer: Boolean = false,
 )
 
 /** A try that changed nothing leaves the dialog open with the reason in it; anything later closes it and says so on the screen. */
@@ -85,6 +88,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private var wantsTicket = false
     /** The code on show is for adding a phone: the one that pairs on it also shows this HQ. */
     private var wantsShow = false
+    /** The code asked for is for a computer, which may take longer to run its line. */
+    private var wantsComputer = false
     private var ticketAsked = false
     private var pendingJoin: String? = null
     private var pendingEdge: String? = null
@@ -112,7 +117,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (b.ticketEnd == TicketEnd.Failed) wantsTicket = false
         if (wantsTicket && !ticketAsked && b.ticket == null && b.ticketEnd == null) {
             ticketAsked = true
-            BridgeSupervisor.openTicket(show = wantsShow)
+            val secs = if (wantsComputer) ComputerLine.TICKET_SECS else BridgeWire.DEFAULT_TICKET_SECS
+            BridgeSupervisor.openTicket(show = wantsShow, ttlSecs = secs)
         }
         pendingEdge?.let {
             pendingEdge = null
@@ -147,20 +153,28 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun go(screen: PairingScreen) {
-        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "", entry = null, callback = null, repeatLink = false, addingEdge = false) }
+        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "", entry = null, callback = null, repeatLink = false, addingEdge = false, computer = false) }
         if (BridgeSupervisor.state.value.lineIsError) BridgeSupervisor.dismissLine()
     }
 
     /** Add a phone: one code, and the digits typed here also let that phone show this HQ. */
     fun addPhone() = showCode(show = true)
 
-    fun showCode(show: Boolean = false) {
+    /** Add a computer: a code with a longer life, shown as the line that installs HQ there and joins. */
+    fun addComputer() = showCode(computer = true)
+
+    /** The screen where a device that asked to pair waits for its digits, from the notice about it. It opens no new code. */
+    fun showRequest() = go(PairingScreen.Show)
+
+    fun showCode(show: Boolean = false, computer: Boolean = false) {
         wantsTicket = true
         wantsShow = show
+        wantsComputer = computer
         ticketAsked = false
         runForPairing()
         BridgeSupervisor.forgetTicketEnd()
         go(PairingScreen.Show)
+        mutableUi.update { it.copy(computer = computer) }
         // A state that does not change (the bridge already up, no end to forget) emits nothing for `drive` to hear.
         drive(bridge.value)
     }
@@ -287,6 +301,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (wantsTicket || bridge.value.join.inFlight()) BridgeSupervisor.cancelPairing()
         wantsTicket = false
         wantsShow = false
+        wantsComputer = false
         ticketAsked = false
         pendingJoin = null
         pendingEdge = null

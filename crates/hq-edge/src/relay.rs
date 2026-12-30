@@ -264,7 +264,9 @@ impl AccessControl for RegisteredOnly {
             return Access::Allow;
         }
         self.denied.fetch_add(1, Ordering::Relaxed);
-        Access::Deny { reason: None }
+        Access::Deny {
+            reason: Some("this relay admits only registered devices".to_string()),
+        }
     }
 
     fn on_disconnect(&self, endpoint_id: EndpointId, _connection_id: ConnectionId) {

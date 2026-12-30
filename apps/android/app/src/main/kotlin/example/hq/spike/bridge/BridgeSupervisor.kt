@@ -135,7 +135,7 @@ object BridgeSupervisor {
     }
 
     /** [show]: a code for adding a phone. The one that pairs on it is let show this HQ, on the same confirm. */
-    fun openTicket(show: Boolean = false): Boolean = send(BridgeWire.open(show = show))
+    fun openTicket(show: Boolean = false, ttlSecs: Int = BridgeWire.DEFAULT_TICKET_SECS): Boolean = send(BridgeWire.open(ttlSecs, show = show))
     /** Ends the ticket on show and a join in progress. */
     fun cancelPairing(): Boolean = send(BridgeWire.cancel())
     fun submitDigits(typed: String): Boolean = send(BridgeWire.digits(typed))
@@ -352,6 +352,7 @@ object BridgeSupervisor {
         // Names of events only: a ticket's link holds the one-time code and the digits are secret to the person.
         Log.i(TAG, "bridge: ${event.javaClass.simpleName}")
         flow.update { BridgeReducer.reduce(it, event, System.currentTimeMillis()) }
+        PairRequestNotice.on(context, event)
         if (event is BridgeEvent.ProvisionGiven) sealGift(context, event)
         if (event is BridgeEvent.CopilotGiven) sealCopilot(context, event)
         // hq reads the sealed token when it starts, so it starts again once the model is written.

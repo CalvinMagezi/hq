@@ -171,7 +171,7 @@ mod supported {
             printable(&request.name, SHOWN_CHARS),
             request.joiner
         );
-        let accept = crate::commands::bridge::typed_digits_match(&request.sas).await;
+        let accept = crate::commands::bridge_input::typed_digits_match(&request.sas).await;
         let delivered = request.decide.send(accept).is_ok();
         if !delivered {
             println!("Too late: the device gave up waiting. Nothing was registered.");

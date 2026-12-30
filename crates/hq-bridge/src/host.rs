@@ -39,7 +39,9 @@ const REJECT_BAD: u32 = 400;
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the person at the host has to type the digits and answer.
 pub const DECISION_TIMEOUT: Duration = Duration::from_secs(120);
-const ONLINE_WAIT: Duration = Duration::from_secs(5);
+/// How long a ticket waits for the relay before it is shown. A code whose relay never answered is
+/// a dead end for the person holding the other device, and a slow computer needs the time.
+const RELAY_WAIT: Duration = Duration::from_secs(15);
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 /// A device asking to be paired, waiting for the person at the host. The person types the digits
@@ -535,6 +537,8 @@ pub struct OpenTicket {
     pub ticket: Ticket,
     pub requests: mpsc::Receiver<PairRequest>,
     pub stats: Arc<Stats>,
+    /// Why the ticket may not work from everywhere, in words for the person showing it.
+    pub note: Option<String>,
     pairing_endpoint: Endpoint,
     shared: Arc<Shared>,
     lifecycle: Option<tokio::task::JoinHandle<()>>,
@@ -577,8 +581,23 @@ impl OpenTicket {
             builder = builder.bind_addr(*addr)?;
         }
         let endpoint = builder.bind().await?;
-        if !matches!(spec.relay, RelayMode::Disabled) {
-            let _ = tokio::time::timeout(ONLINE_WAIT, endpoint.online()).await;
+        let relay = match spec.relay {
+            RelayMode::Disabled => RelayState::Ready,
+            _ => wait_for_relay(&endpoint, RELAY_WAIT).await,
+        };
+        let mut relays = relay_urls(&endpoint);
+        if let RelayState::Refused { url, .. } = &relay {
+            relays.retain(|r| r != url);
+        }
+        let addrs = ticket_addrs(
+            &endpoint,
+            spec.with_addrs,
+            &spec.advertise,
+            MAX_TICKET_ITEMS,
+        );
+        let note = relay_note(&relay, !relays.is_empty(), !addrs.is_empty())?;
+        if let Some(note) = &note {
+            tracing::warn!("[pair] {note}");
         }
         let (tx, requests) = mpsc::channel(1);
         let handler = PairHandler {
@@ -597,24 +616,14 @@ impl OpenTicket {
         }
         let router = router.spawn();
 
-        let ticket = Ticket::new(
-            spec.purpose,
-            endpoint.id(),
-            &code,
-            relay_urls(&endpoint),
-            ticket_addrs(
-                &endpoint,
-                spec.with_addrs,
-                &spec.advertise,
-                MAX_TICKET_ITEMS,
-            ),
-        );
+        let ticket = Ticket::new(spec.purpose, endpoint.id(), &code, relays, addrs);
         let deadline = shared.window.lock().unwrap().deadline();
         let lifecycle = tokio::spawn(lifecycle(shared.clone(), router, deadline));
         Ok(Self {
             ticket,
             requests,
             stats,
+            note,
             pairing_endpoint: endpoint,
             shared,
             lifecycle: Some(lifecycle),
@@ -652,6 +661,77 @@ impl Drop for OpenTicket {
     fn drop(&mut self) {
         self.shared.window.lock().unwrap().close();
         self.shared.changed.notify_one();
+    }
+}
+
+/// How the relay answered while a ticket was opened.
+enum RelayState {
+    /// Connected, or no relay was asked for.
+    Ready,
+    /// The relay turned this endpoint away.
+    Refused { url: String, reason: String },
+    /// No answer yet. The endpoint keeps trying.
+    Silent,
+}
+
+async fn wait_for_relay(endpoint: &Endpoint, budget: Duration) -> RelayState {
+    use iroh::Watcher;
+    let mut watcher = endpoint.home_relay_status();
+    let settled = tokio::time::timeout(budget, async {
+        let mut status = watcher.get();
+        loop {
+            if status.iter().any(|s| s.is_connected()) {
+                return RelayState::Ready;
+            }
+            let refused = status
+                .iter()
+                .find_map(|s| s.auth_denied_reason().map(|why| (s.url(), why)));
+            if let Some((url, why)) = refused {
+                return RelayState::Refused {
+                    url: url.to_string(),
+                    reason: printable(why, 120),
+                };
+            }
+            status = match watcher.updated().await {
+                Ok(status) => status,
+                Err(_) => return RelayState::Silent,
+            };
+        }
+    })
+    .await;
+    settled.unwrap_or(RelayState::Silent)
+}
+
+/// What to tell the person about the ticket, or why there is no ticket worth showing.
+fn relay_note(relay: &RelayState, has_relay: bool, has_addrs: bool) -> Result<Option<String>> {
+    match relay {
+        RelayState::Ready => Ok(None),
+        RelayState::Refused { url, reason } => {
+            let why = format!(
+                "The relay {url} refused this pairing ({reason}). A private relay admits only \
+                 devices already registered with it, and each pairing code uses a new key."
+            );
+            if !has_addrs {
+                bail!("{why} No code was made. Pair with `--relay default`.");
+            }
+            Ok(Some(format!(
+                "{why} This code works only for a device on the same network, and not at all \
+                 from Linux inside Windows. For the rest, pair with `--relay default`."
+            )))
+        }
+        RelayState::Silent if has_relay => Ok(Some(
+            "The relay has not answered yet. If the other device cannot connect, check this \
+             computer's internet connection and try again."
+                .to_string(),
+        )),
+        RelayState::Silent if has_addrs => Ok(Some(
+            "No relay could be reached, so this code works only for a device on the same network."
+                .to_string(),
+        )),
+        RelayState::Silent => bail!(
+            "No relay could be reached, so no other device could use a pairing code. Check this \
+             computer's internet connection and try again."
+        ),
     }
 }
 

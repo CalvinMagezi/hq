@@ -19,6 +19,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(any(target_os = "linux", test))]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(target_os = "linux", test))]
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 #[cfg(any(target_os = "linux", test))]
@@ -47,6 +49,10 @@ const HELLO_WAIT: Duration = Duration::from_secs(5);
 /// How long one request takes at most, on top of a live view's own wait.
 const ANSWER: Duration = Duration::from_secs(25);
 #[cfg(any(target_os = "linux", test))]
+/// The most one call takes in all, retry included. The caller gives up after 45 seconds, and its
+/// own "timed out" would hide the reason given here.
+const BUDGET: Duration = Duration::from_secs(40);
+#[cfg(any(target_os = "linux", test))]
 /// How long the host waits for a free connection: the helper reconnects within this.
 const FREE_WAIT: Duration = Duration::from_secs(4);
 /// An idle connection is remade this often, in case it died without saying.
@@ -54,8 +60,17 @@ const IDLE: Duration = Duration::from_secs(600);
 const RETRY: Duration = Duration::from_secs(3);
 
 #[cfg(any(target_os = "linux", test))]
-const NOT_CONNECTED: &str = "The HQ screen program is not running on the Windows side of this PC. \
-     Sign in to Windows there, or run `hq-screen install` in PowerShell again (docs/SCREEN_CONTROL.md).";
+const NEVER_CONNECTED: &str = "The HQ screen program on the Windows side of this PC has not \
+     connected since HQ started. Sign in to Windows there, or run `hq-screen install` in PowerShell \
+     again. If an antivirus other than Windows' own is installed, add \
+     %LOCALAPPDATA%\\hq-screen\\hq-screen.exe to its exceptions (docs/SCREEN_CONTROL.md).";
+#[cfg(any(target_os = "linux", test))]
+const GONE: &str = "The HQ screen program on Windows was connected and has stopped. Sign in to \
+     Windows on this PC. If you are signed in, run `hq-screen install` in PowerShell again.";
+#[cfg(any(target_os = "linux", test))]
+const SILENT: &str = "The HQ screen program on Windows is connected and did not answer. An \
+     antivirus may be holding it: add %LOCALAPPDATA%\\hq-screen\\hq-screen.exe to its \
+     exceptions. Look at the screen again before repeating anything.";
 #[cfg(any(target_os = "linux", test))]
 const LOST: &str = "the HQ screen program on Windows stopped answering partway. Look at the screen \
      again before repeating anything.";
@@ -162,15 +177,24 @@ pub(crate) struct Hub {
     key_file: PathBuf,
     idle: Mutex<Vec<Conn>>,
     arrived: Condvar,
+    /// Whether a program holding the key has connected since the host started.
+    seen: AtomicBool,
+    answer_wait: Duration,
 }
 
 #[cfg(any(target_os = "linux", test))]
 impl Hub {
     pub(crate) fn start(key_file: PathBuf, listener: TcpListener) -> Arc<Self> {
+        Self::start_waiting(key_file, listener, ANSWER)
+    }
+
+    fn start_waiting(key_file: PathBuf, listener: TcpListener, answer_wait: Duration) -> Arc<Self> {
         let hub = Arc::new(Self {
             key_file,
             idle: Mutex::new(Vec::new()),
             arrived: Condvar::new(),
+            seen: AtomicBool::new(false),
+            answer_wait,
         });
         let accepting = Arc::clone(&hub);
         std::thread::spawn(move || {
@@ -225,6 +249,7 @@ impl Hub {
         if write_line(&mut conn, &back).is_err() {
             return;
         }
+        self.seen.store(true, Ordering::Relaxed);
         let mut idle = self.idle();
         idle.push(conn);
         if idle.len() > KEPT {
@@ -234,8 +259,8 @@ impl Hub {
     }
 
     /// A connection that is still open, waiting a moment for one.
-    fn free(&self) -> Option<Conn> {
-        let until = Instant::now() + FREE_WAIT;
+    fn free(&self, deadline: Instant) -> Option<Conn> {
+        let until = deadline.min(Instant::now() + FREE_WAIT);
         let mut idle = self.idle();
         loop {
             while let Some(conn) = idle.pop() {
@@ -252,11 +277,14 @@ impl Hub {
         }
     }
 
-    fn exchange(conn: &mut Conn, method: &str, params: &Value) -> std::io::Result<Value> {
-        let wait = params["wait_ms"].as_u64().unwrap_or(0).min(10_000);
-        conn.get_ref()
-            .set_read_timeout(Some(ANSWER + Duration::from_millis(wait)))?;
-        conn.get_ref().set_write_timeout(Some(ANSWER))?;
+    fn exchange(
+        conn: &mut Conn,
+        method: &str,
+        params: &Value,
+        wait: Duration,
+    ) -> std::io::Result<Value> {
+        conn.get_ref().set_read_timeout(Some(wait))?;
+        conn.get_ref().set_write_timeout(Some(wait))?;
         write_line(conn, &json!({ "method": method, "params": params }))?;
         read_line(conn, MAX_LINE)
     }
@@ -269,14 +297,29 @@ impl Hub {
             "screen.status" | "screen.look" | "screen.ui" | "screen.app_look" | "screen.app_ui"
         );
         let tries = if repeatable { 2 } else { 1 };
-        let mut lost = false;
+        let live_wait = Duration::from_millis(params["wait_ms"].as_u64().unwrap_or(0).min(10_000));
+        let deadline = Instant::now() + BUDGET;
+        let mut failed = None;
         for _ in 0..tries {
-            let Some(mut conn) = self.free() else {
+            let Some(mut conn) = self.free(deadline) else {
                 break;
             };
-            let Ok(mut answer) = Self::exchange(&mut conn, method, params) else {
-                lost = true;
-                continue;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let wait = (self.answer_wait + live_wait).min(left);
+            let mut answer = match Self::exchange(&mut conn, method, params, wait) {
+                Ok(answer) => answer,
+                Err(e) if timed_out(&e) => {
+                    // A program that is there and silent will be silent on the next one too.
+                    failed = Some(SILENT);
+                    break;
+                }
+                Err(_) => {
+                    failed = Some(LOST);
+                    continue;
+                }
             };
             self.idle().push(conn);
             self.arrived.notify_one();
@@ -295,6 +338,10 @@ impl Hub {
                 None => Ok(answer["ok"].take()),
             };
         }
+        let absent = match self.seen.load(Ordering::Relaxed) {
+            true => GONE,
+            false => NEVER_CONNECTED,
+        };
         if method == "screen.status" {
             return Ok(json!({
                 "platform": "windows",
@@ -303,14 +350,22 @@ impl Hub {
                 "can_act": false,
                 "displays": [],
                 "missing": ["windows_helper"],
-                "note": NOT_CONNECTED,
+                "note": failed.unwrap_or(absent),
             }));
         }
-        Err(match lost {
-            true => ("screen_failed", LOST.to_string()),
-            false => ("display", NOT_CONNECTED.to_string()),
+        Err(match failed {
+            Some(why) => ("screen_failed", why.to_string()),
+            None => ("display", absent.to_string()),
         })
     }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn timed_out(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -442,6 +497,43 @@ mod tests {
                 scope.spawn(|| hub.ask("screen.look", &json!({})).unwrap());
             }
         });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_silent_helper_is_asked_once_and_named_as_silent() {
+        let dir = std::env::temp_dir().join(format!("hq-screen-link-silent-{}", random_hex()));
+        let path = dir.join("windows-screen.json");
+        let key = ensure_link_file(&path).unwrap().key;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let wait = Duration::from_millis(400);
+        let hub = Hub::start_waiting(path, listener, wait);
+        // Two connections that never answer, so a second try would have one to use.
+        let _held: Vec<_> = (0..2)
+            .map(|_| connect(port, &|| Some(key.clone())).unwrap())
+            .collect();
+        std::thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        let (code, why) = hub.ask("screen.look", &json!({})).unwrap_err();
+        assert!(started.elapsed() < wait * 2, "{:?}", started.elapsed());
+        assert_eq!(code, "screen_failed");
+        assert!(
+            why.contains("did not answer") && why.contains("antivirus"),
+            "{why}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_helper_that_left_is_told_apart_from_one_that_never_came() {
+        let (hub, port, key, dir) = hub("gone");
+        let never = hub.ask("screen.ui", &json!({})).unwrap_err().1;
+        assert!(never.contains("has not connected"), "{never}");
+        drop(connect(port, &|| Some(key.clone())).unwrap());
+        std::thread::sleep(Duration::from_millis(200));
+        let gone = hub.ask("screen.ui", &json!({})).unwrap_err().1;
+        assert!(gone.contains("has stopped"), "{gone}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

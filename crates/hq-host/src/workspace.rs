@@ -75,6 +75,11 @@ fn running_on_wsl_kernel() -> bool {
         .is_ok_and(|k| k.to_lowercase().contains(WSL_KERNEL_MARK))
 }
 
+/// Whether this is Linux inside Windows.
+pub fn on_wsl() -> bool {
+    wsl_distro().is_some() || running_on_wsl_kernel()
+}
+
 /// `wslpath -w` is what WSL itself uses to turn a Linux path into the Windows one.
 fn windows_path_from_wslpath(root: &Path) -> Option<String> {
     let out = std::process::Command::new("wslpath")
@@ -119,11 +124,7 @@ fn pick_explorer(
 /// What the web needs to offer the folder: where it is, which OS, and how a
 /// Windows user would open it in Explorer.
 pub fn describe(root: &Path) -> Value {
-    describe_with(
-        root,
-        wsl_explorer_path(root),
-        wsl_distro().is_some() || running_on_wsl_kernel(),
-    )
+    describe_with(root, wsl_explorer_path(root), on_wsl())
 }
 
 fn describe_with(root: &Path, explorer: Option<String>, wsl: bool) -> Value {

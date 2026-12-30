@@ -5,22 +5,32 @@
 #            computers that block WSL2: the web app, tasks and notes, and VS Code over MCP.
 #
 #   irm https://agent-hq.online/install.ps1 | iex
+#   & ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Pair
 #   & ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Edition lite -Yes
 #
 # Options: -Edition auto|full|lite  -Yes  -DryRun  -InstallDir <path>  -AddToPath  -Version <tag>
+# A PC that runs helpers for the HQ on your phone: -Pair [-Screen] [-Channel main|stable]
 # Screen control of this PC for an HQ that runs in WSL2: -Screen [-Distro <name>]
-# Through `| iex` there are no options; set HQ_EDITION, HQ_YES=1, HQ_DRYRUN=1, HQ_INSTALL_DIR,
-# HQ_ADD_TO_PATH=1 or HQ_VERSION first instead.
+# Through `| iex` there are no options; set HQ_EDITION, HQ_PAIR=1, HQ_SCREEN=1, HQ_CHANNEL,
+# HQ_YES=1, HQ_DRYRUN=1, HQ_INSTALL_DIR, HQ_ADD_TO_PATH=1 or HQ_VERSION first instead.
 #
-# What it does first is read-only: it looks at whether WSL2 works, whether you are an
+# What it does first is read-only: it looks at whether WSL2 works, whether you can approve as an
 # administrator and whether virtualization is on, then recommends an edition and tells you why.
-# It never elevates itself (only `wsl --install` asks Windows for approval, on its own), never changes execution policy, security software or system settings,
-# and never works around a policy that blocks a program: it says so and stops.
+# It never elevates itself (only `wsl --install` asks Windows for approval, on its own), never
+# changes execution policy or security software, and never works around a policy that blocks a
+# program: it says so and stops. Every change outside HQ's own files is named before it is made:
+# for Full HQ, a few lines in .wslconfig and a sign-in entry that keeps Linux running; with -Pair,
+# the sleep settings too, only if you say yes.
 # Works in Windows PowerShell 5.1 and PowerShell 7.
 
 $script:HqRepo = 'CalvinMagezi/hq'
 $script:HqLinuxInstaller = 'https://agent-hq.online/install.sh'
+$script:HqWindowsInstaller = 'https://agent-hq.online/install.ps1'
 $script:HqDocs = 'https://agent-hq.online/install/#windows'
+$script:HqKeepAliveName = 'HQ keeps Linux running'
+$script:HqRunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$script:HqRunOnceKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+$script:HqResumeName = 'HQ setup'
 # The public half of HQ's release signing key (release/minisign.pub). HQ Lite builds are signed
 # with the matching secret key, which only the protected release job can use.
 $script:HqSigningKey = 'RWTSi05PPMb9UVVnGilhLWT7h/mjQ1VjfAEXszxJB/Er8UEsCXFc3o1/' # gitleaks:allow (public key)
@@ -33,10 +43,15 @@ $script:HqSigningKey = 'RWTSi05PPMb9UVVnGilhLWT7h/mjQ1VjfAEXszxJB/Er8UEsCXFc3o1/
 #   Hypervisor     Windows reports a hypervisor is running
 #   VirtFirmware   $true / $false when the firmware setting is known, $null when it is not
 #   IsAdmin        this session is elevated
+#   CanElevate     the user is an administrator who can approve a Windows prompt
+#   WslWaiting     a distribution is there but still waits for its first user
 function Get-HqRecommendation {
     param($Facts)
     if ($Facts.WslUsable) {
         return @{ Edition = 'full'; Reason = 'WSL2 is already set up here, so you can have the whole suite.' }
+    }
+    if ($Facts.WslWaiting) {
+        return @{ Edition = 'full'; Reason = 'Linux is installed and waits for you to create its user, so you can have the whole suite.' }
     }
     if (-not $Facts.BuildOk) {
         return @{ Edition = 'lite'; Reason = 'This Windows version is too old for WSL2 (it needs Windows 10 version 2004 or newer).' }
@@ -44,8 +59,8 @@ function Get-HqRecommendation {
     if ($Facts.VirtFirmware -eq $false -and -not $Facts.Hypervisor) {
         return @{ Edition = 'lite'; Reason = 'Virtualization is switched off in this computer''s firmware, and WSL2 needs it.' }
     }
-    if (-not $Facts.IsAdmin) {
-        return @{ Edition = 'lite'; Reason = 'WSL2 needs an administrator once to turn on, and this session is not one. If your IT team can enable WSL2, Full HQ is the better choice; pick it with -Edition full.' }
+    if (-not ($Facts.IsAdmin -or $Facts.CanElevate)) {
+        return @{ Edition = 'lite'; Reason = 'WSL2 needs an administrator once to turn on, and this account is not one. If your IT team can enable WSL2, Full HQ is the better choice; pick it with -Edition full.' }
     }
     return @{ Edition = 'full'; Reason = 'WSL2 can be set up on this computer, which gives you the whole suite.' }
 }
@@ -351,15 +366,19 @@ function ConvertFrom-HqWslList {
 # ─── Detection (read-only) ──────────────────────────────────────────────────────────────────────
 
 function Get-HqFacts {
-    $f = @{ WslUsable = $false; WslDistro = $null; BuildOk = $true; Hypervisor = $false; VirtFirmware = $null; IsAdmin = $false; LanguageMode = "$($ExecutionContext.SessionState.LanguageMode)" }
+    param([string]$Distro = '')
+    $f = @{ WslUsable = $false; WslDistro = $null; WslWaiting = $false; BuildOk = $true; Hypervisor = $false; VirtFirmware = $null; IsAdmin = $false; CanElevate = $false; RamGB = 0; LanguageMode = "$($ExecutionContext.SessionState.LanguageMode)" }
     try {
         $id = [Security.Principal.WindowsIdentity]::GetCurrent()
         $f.IsAdmin = ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     } catch { }
+    # An administrator's ordinary window lists the group as "deny only": they can still approve.
+    try { $f.CanElevate = [bool](@(& whoami.exe /groups /fo csv 2>$null) -match 'S-1-5-32-544') } catch { }
     try { $f.BuildOk = ([Environment]::OSVersion.Version.Build -ge 19041) } catch { }
     try {
         $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
         $f.Hypervisor = [bool]$cs.HypervisorPresent
+        $f.RamGB = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
     } catch { }
     try {
         $cpu = Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1
@@ -371,11 +390,14 @@ function Get-HqFacts {
             # Only distributions running as WSL 2 count (`wsl -l -v` lists the version).
             $v2 = @(& wsl.exe -l -v 2>$null | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ -match '\s2\s*$' })
             $names = @($names | Where-Object { $n = $_; $v2 | Where-Object { $_ -match [regex]::Escape($n) } })
+            if ($Distro) { $names = @($names | Where-Object { $_ -eq $Distro }) }
             if ($names.Count -gt 0) {
                 $f.WslDistro = $names[0]
-                # A distribution that is listed but cannot start (WSL disabled by policy) fails here.
-                $out = & wsl.exe -d $f.WslDistro -- echo hq-ok 2>$null
-                $f.WslUsable = ("$out" -replace "`0", '').Trim() -eq 'hq-ok'
+                # A distribution that is listed but cannot start (WSL disabled by policy) fails
+                # here; one still asking for its first user never answers, so wait a while only.
+                $out = Invoke-HqWslProbe -Distro $f.WslDistro -Script 'echo hq-ok'
+                if ($out.TimedOut) { $f.WslWaiting = $true }
+                else { $f.WslUsable = $out.Text -eq 'hq-ok' }
             }
         } catch { }
     }
@@ -585,61 +607,353 @@ function Install-HqLite {
 
 # Runs a script in a WSL distribution. The script travels base64-encoded, because Windows
 # PowerShell 5.1 mangles double quotes inside arguments to native programs.
+# The wsl.exe arguments that run a bash script. It travels as base64, so quotes, dollars and
+# newlines arrive as written whatever this PowerShell's quoting rules are.
+function Get-HqWslArguments {
+    param([string]$Distro, [string]$Script, [string]$User = '', [switch]$Quiet)
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($Script -replace "`r", '')))
+    $who = if ($User) { " -u $User" } else { '' }
+    # A quiet run skips the profile, which may print things of its own into the answer.
+    $shell = if ($Quiet) { 'bash' } else { 'bash -l' }
+    return "-d $Distro$who -e bash -c `"echo $b64 | base64 -d | $shell`""
+}
+
+# Runs a script with this console as its terminal, so it can ask for things and show them
+# (a password, the pairing code). Returns the exit code.
 function Invoke-HqWsl {
-    param([string]$Distro, [bool]$AsRoot, [string]$Script)
-    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Script))
-    $run = "echo $b64 | base64 -d | bash -l"
-    if ($AsRoot) { & wsl.exe -d $Distro -u root -- bash -c $run | Out-Host } else { & wsl.exe -d $Distro -- bash -c $run | Out-Host }
+    param([string]$Distro, [string]$Script, [string]$User = '')
+    $p = Start-Process -FilePath 'wsl.exe' -ArgumentList (Get-HqWslArguments -Distro $Distro -Script $Script -User $User) -NoNewWindow -PassThru
+    $null = $p.Handle   # without this, Windows PowerShell 5.1 loses the exit code
+    $p.WaitForExit()
+    return $p.ExitCode
+}
+
+# Runs a script and returns what it printed, giving up after a while: a distribution that waits
+# for its first user hangs every command sent to it.
+function Invoke-HqWslProbe {
+    param([string]$Distro, [string]$Script, [string]$User = '', [int]$Seconds = 60)
+    $in = [IO.Path]::GetTempFileName()
+    $out = [IO.Path]::GetTempFileName()
+    $err = [IO.Path]::GetTempFileName()
+    try {
+        $p = Start-Process -FilePath 'wsl.exe' -ArgumentList (Get-HqWslArguments -Distro $Distro -Script $Script -User $User -Quiet) -NoNewWindow -PassThru -RedirectStandardInput $in -RedirectStandardOutput $out -RedirectStandardError $err
+        $null = $p.Handle
+        if (-not $p.WaitForExit($Seconds * 1000)) {
+            try { $p.Kill() } catch { }
+            return @{ TimedOut = $true; Code = -1; Text = '' }
+        }
+        $text = ([IO.File]::ReadAllText($out) -replace "`0", '').Trim()
+        return @{ TimedOut = $false; Code = $p.ExitCode; Text = $text }
+    } finally {
+        Remove-Item $in, $out, $err -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # ─── Full HQ (WSL2) ─────────────────────────────────────────────────────────────────────────────
 
-function Install-HqFull {
-    param($Facts, [bool]$DryRun)
-
-    Write-HqStep 'Setting up Full HQ in WSL2'
-    if (-not $Facts.WslUsable) {
-        Write-HqNote 'WSL2 with Ubuntu is not set up on this computer yet.'
-        Write-HqNote 'The command that sets it up is:   wsl --install -d Ubuntu'
-        Write-HqNote 'Windows asks for administrator approval once, and may ask you to restart.'
-        if ($DryRun) { Write-HqNote '(dry run) would offer to run it.'; return $true }
-        if (-not (Confirm-Hq 'Run it now?' $true)) {
-            Write-HqNote 'Run it yourself when ready, restart if asked, then run this installer again.'
-            return $false
-        }
-        & wsl.exe --install -d Ubuntu | Out-Host
-        Write-Host ''
-        Write-HqNote 'Restart Windows if it asks, open "Ubuntu" from the Start menu once to create your Linux user, then run this installer again.'
+# Adds `key=value` under `[section]` when that section has no such key. Returns $true when added.
+function Add-HqIniKey {
+    param([System.Collections.Generic.List[string]]$Lines, [string]$Section, [string]$Key, [string]$Value)
+    $head = -1
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        if ($Lines[$i].Trim() -ieq "[$Section]") { $head = $i; break }
+    }
+    if ($head -lt 0) {
+        if ($Lines.Count) { $Lines.Add('') }
+        $Lines.Add("[$Section]")
+        $Lines.Add("$Key=$Value")
         return $true
     }
+    $end = $head + 1
+    for ($i = $head + 1; $i -lt $Lines.Count; $i++) {
+        $l = $Lines[$i].Trim()
+        if ($l.StartsWith('[')) { break }
+        if ($l -match ('^' + [regex]::Escape($Key) + '\s*=')) { return $false }
+        # The new line goes after the section's last line, ahead of any blank ones.
+        if ($l) { $end = $i + 1 }
+    }
+    $Lines.Insert($end, "$Key=$Value")
+    return $true
+}
 
-    $d = $Facts.WslDistro
-    Write-HqNote "Using the WSL2 distribution '$d'."
-    $steps = @(
-        @{ Text = 'Install what HQ needs in Ubuntu (curl, openssh-server, bubblewrap)'; Root = $true
-           Cmd = 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y curl openssh-server bubblewrap' },
-        @{ Text = 'Turn on systemd (lets the HQ host run as a service) and allow the sandbox''s user namespaces'; Root = $true
-           Cmd = 'if ! grep -q "systemd *= *true" /etc/wsl.conf 2>/dev/null; then if grep -q "^\[boot\]" /etc/wsl.conf 2>/dev/null; then sed -i "/^\[boot\]/a systemd=true" /etc/wsl.conf; else printf "[boot]\nsystemd=true\n" >> /etc/wsl.conf; fi; fi; echo "kernel.apparmor_restrict_unprivileged_userns = 0" > /etc/sysctl.d/60-hq.conf' },
-        @{ Text = 'Install HQ itself (the Linux installer, inside Ubuntu)'; Root = $false
-           Cmd = "curl -fsSL $script:HqLinuxInstaller | bash" }
-    )
-    foreach ($s in $steps) {
-        Write-HqStep $s.Text
-        Write-HqNote $s.Cmd
-        if ($DryRun) { continue }
-        if (-not (Confirm-Hq 'Run this step?' $true)) { Write-HqNote 'Skipped.'; continue }
-        Invoke-HqWsl -Distro $d -AsRoot $s.Root -Script $s.Cmd
-        if ($LASTEXITCODE -ne 0) { Write-Warning "That step failed (exit code $LASTEXITCODE). Fix it, or finish by hand with docs/WINDOWS.md, then run this installer again."; return $false }
+# The .wslconfig this setup wants, from what is there. It only adds what is missing: no shutdown of
+# an idle Linux, and on a computer with 8 GB of memory or less a limit, so Windows keeps some.
+function Edit-HqWslConfig {
+    param([string]$Text, [double]$RamGB)
+    $lines = New-Object 'System.Collections.Generic.List[string]'
+    if ($Text) { foreach ($l in ($Text -split "`r?`n")) { $lines.Add($l) } }
+    while ($lines.Count -and -not $lines[$lines.Count - 1].Trim()) { $lines.RemoveAt($lines.Count - 1) }
+    $added = @()
+    if (Add-HqIniKey -Lines $lines -Section 'general' -Key 'instanceIdleTimeout' -Value '-1') { $added += 'instanceIdleTimeout=-1' }
+    if ($RamGB -gt 0 -and $RamGB -le 8.5) {
+        $cap = [int][math]::Max(2, [math]::Floor($RamGB / 2))
+        if (Add-HqIniKey -Lines $lines -Section 'wsl2' -Key 'memory' -Value "${cap}GB") {
+            $added += "memory=${cap}GB"
+            if (Add-HqIniKey -Lines $lines -Section 'wsl2' -Key 'swap' -Value '2GB') { $added += 'swap=2GB' }
+        }
     }
-    if (-not $DryRun) {
+    return @{ Text = (($lines -join "`r`n") + "`r`n"); Added = $added }
+}
+
+# WSL stops a distribution soon after its last window closes, and nothing starts it at sign-in.
+# `conhost --headless` runs a program with no window at all.
+function Get-HqKeepAliveCommand {
+    param([string]$Distro)
+    return "conhost.exe --headless wsl.exe -d $Distro --exec sleep infinity"
+}
+
+function Start-HqKeepAlive {
+    param([string]$Distro)
+    Write-HqStep 'Keeping Linux running while you are signed in'
+    Write-HqNote "Adds the sign-in entry '$script:HqKeepAliveName': $(Get-HqKeepAliveCommand $Distro)"
+    # Both Run keys always exist. Never `New-Item -Force` a registry key: it empties it.
+    Set-ItemProperty -Path $script:HqRunKey -Name $script:HqKeepAliveName -Value (Get-HqKeepAliveCommand $Distro)
+    $held = { @(Get-CimInstance Win32_Process -Filter "Name='wsl.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*$Distro*sleep infinity*" }).Count -gt 0 }
+    if (-not (& $held)) {
+        Start-Process -FilePath 'conhost.exe' -ArgumentList "--headless wsl.exe -d $Distro --exec sleep infinity"
+        Start-Sleep -Seconds 5
+        if (-not (& $held)) {
+            Write-Warning 'The program that keeps Linux running did not stay up. Security software may have stopped it.'
+            Write-HqNote 'Until it runs, leave one Ubuntu window open, or HQ on this PC goes offline.'
+        }
+    }
+}
+
+# Installs Linux itself when it is missing, and makes sure it has a user. Returns the facts again
+# once it works, or $null with the next thing to do already said.
+function Wait-HqLinux {
+    param($Facts, [string]$Distro, [string]$Resume)
+    if ($Facts.WslUsable) { return $Facts }
+    $name = if ($Distro) { $Distro } elseif ($Facts.WslDistro) { $Facts.WslDistro } else { 'Ubuntu' }
+
+    if (-not $Facts.WslDistro) {
+        Write-HqNote 'WSL2 with Ubuntu is not set up on this computer yet.'
+        Write-HqNote "The command that sets it up is:   wsl --install -d $name"
+        Write-HqNote 'Windows asks for administrator approval once and may need a restart.'
+        # After that restart Windows may carry on with the install in a window of its own.
+        Write-HqNote 'If a window is already asking for a Linux username, finish it first, then answer.'
+        if (-not (Confirm-Hq 'Set it up now?' $true)) {
+            Write-HqNote 'Run it yourself when ready, restart if asked, then run this installer again.'
+            return $null
+        }
+        # Set before, because the restart can come at any point after this.
+        if ($Resume) { Set-ItemProperty -Path $script:HqRunOnceKey -Name $script:HqResumeName -Value $Resume -ErrorAction SilentlyContinue }
+        $Facts = Get-HqFacts -Distro $name
+        if (-not $Facts.WslDistro) {
+            Write-HqNote 'If Linux asks for a username here, choose one with a password, then type exit.'
+            $p = Start-Process -FilePath 'wsl.exe' -ArgumentList "--install -d $name" -NoNewWindow -PassThru
+            $null = $p.Handle
+            $p.WaitForExit()
+            $Facts = Get-HqFacts -Distro $name
+        }
+    }
+
+    # Listed but not answering: it waits for its first user.
+    if ($Facts.WslDistro -and -not $Facts.WslUsable) {
+        Write-HqNote "Linux is waiting for you to create its user. A window opens for that (or use the one Windows already opened)."
+        Write-HqNote 'Type a short username and a password, then come back here.'
+        if (-not [Environment]::UserInteractive) { return $null }
+        Start-Process -FilePath 'wsl.exe' -ArgumentList "-d $name"
+        Read-Host 'Press Enter here once the Linux prompt appears' | Out-Null
+        $Facts = Get-HqFacts -Distro $name
+    }
+
+    if (-not $Facts.WslUsable) {
         Write-Host ''
-        Write-Host 'Finish in Ubuntu (these need your input):' -ForegroundColor Green
-        Write-Host '  wsl --shutdown          (in PowerShell, once, so systemd starts)'
-        Write-Host '  hq install              (in Ubuntu: sets up your notes folder)'
-        Write-Host '  hq env                  (add a model key)'
-        Write-Host '  hq start all            then open http://localhost:5678 in this browser'
-        Write-Host "Guide: https://github.com/$script:HqRepo/blob/main/docs/WINDOWS.md"
+        Write-Host 'Restart Windows now and sign in again.' -ForegroundColor Yellow
+        if ($Resume) { Write-HqNote 'Setup continues by itself in a new window after you sign in.' }
+        else { Write-HqNote 'Then run this installer again.' }
+        return $null
     }
+    if ($Resume) { Remove-ItemProperty -Path $script:HqRunOnceKey -Name $script:HqResumeName -ErrorAction SilentlyContinue }
+    return $Facts
+}
+
+# The Linux user HQ runs as: the default one, or the first ordinary one when the default is root.
+function Get-HqLinuxUser {
+    param([string]$Distro)
+    $r = Invoke-HqWslProbe -Distro $Distro -Script 'u=$(id -un); if [ "$u" = root ]; then u=$(getent passwd 1000 | cut -d: -f1); fi; echo "$u"'
+    if ($r.TimedOut -or $r.Text -notmatch '^[a-z_][a-z0-9_-]*$') { return $null }
+    return $r.Text
+}
+
+$script:HqPrepareLinux = @'
+set -e
+if command -v apt-get >/dev/null 2>&1; then
+    if ! command -v curl >/dev/null 2>&1 || ! command -v bwrap >/dev/null 2>&1; then
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates bubblewrap
+    fi
+fi
+command -v curl >/dev/null 2>&1 || { echo "install curl and bubblewrap, then run this again" >&2; exit 1; }
+# Ubuntu blocks the namespaces the sandbox needs; the WSL kernel usually has no such setting.
+if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+    echo 'kernel.apparmor_restrict_unprivileged_userns = 0' > /etc/sysctl.d/60-hq.conf
+    sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+fi
+if ! grep -Eq '^[[:space:]]*systemd[[:space:]]*=[[:space:]]*true' /etc/wsl.conf 2>/dev/null; then
+    if grep -q '^\[boot\]' /etc/wsl.conf 2>/dev/null; then
+        sed -i '/^\[boot\]/a systemd=true' /etc/wsl.conf
+    else
+        printf '\n[boot]\nsystemd=true\n' >> /etc/wsl.conf
+    fi
+fi
+'@
+
+# Everything Linux needs before HQ goes in: packages, systemd, the .wslconfig lines, a restart of
+# WSL when those changed, and the entry that keeps it running. Safe to run again. Returns the
+# Linux user, or $null.
+function Initialize-HqLinux {
+    param($Facts)
+    $d = $Facts.WslDistro
+    if ($d -notmatch '^[A-Za-z0-9._-]+$') { Write-Warning "Unexpected distribution name '$d'."; return $null }
+
+    Write-HqStep 'Preparing Ubuntu (curl, bubblewrap, systemd)'
+    if ((Invoke-HqWsl -Distro $d -User 'root' -Script $script:HqPrepareLinux) -ne 0) {
+        Write-Warning 'That step failed. Fix what it says above, then run this installer again.'
+        return $null
+    }
+
+    $restart = $false
+    $path = Join-Path $env:USERPROFILE '.wslconfig'
+    $text = if (Test-Path $path) { [IO.File]::ReadAllText($path) } else { '' }
+    $want = Edit-HqWslConfig -Text $text -RamGB $Facts.RamGB
+    if ($want.Added.Count) {
+        Write-HqStep "Settings for Linux in $path"
+        Write-HqNote "Adds: $($want.Added -join ', ') (your other lines stay)."
+        if (Confirm-Hq 'Add them?' $true) {
+            [IO.File]::WriteAllText($path, $want.Text, (New-Object Text.UTF8Encoding($false)))
+            $restart = $true
+        }
+    }
+    $init = Invoke-HqWslProbe -Distro $d -Script 'cat /proc/1/comm'
+    if ($init.Text -ne 'systemd') { $restart = $true }
+    if ($restart) {
+        Write-HqStep 'Restarting Linux so the settings apply'
+        Write-HqNote 'This closes any other Linux windows you have open.'
+        if (-not (Confirm-Hq 'Restart Linux now?' $true)) { Write-HqNote 'Run `wsl --shutdown` yourself, then this installer again.'; return $null }
+        & wsl.exe --shutdown | Out-Null
+        Start-Sleep -Seconds 8
+        $init = Invoke-HqWslProbe -Distro $d -Script 'cat /proc/1/comm' -Seconds 90
+        if ($init.Text -ne 'systemd') {
+            Write-Warning 'systemd did not start in Ubuntu. Update WSL with `wsl --update`, then run this installer again.'
+            return $null
+        }
+    }
+
+    $user = Get-HqLinuxUser -Distro $d
+    if (-not $user) {
+        Write-Warning "Ubuntu has no user of its own yet. Run `wsl -d $d`, create one, then run this installer again."
+        return $null
+    }
+    # The host and the bridge run as this user's services, also with no Ubuntu window open.
+    Invoke-HqWslProbe -Distro $d -User 'root' -Script "loginctl enable-linger $user" | Out-Null
+    Start-HqKeepAlive -Distro $d
+    return $user
+}
+
+function Install-HqFull {
+    param($Facts, [bool]$DryRun, [string]$Distro = '')
+
+    Write-HqStep 'Setting up Full HQ in WSL2'
+    if ($DryRun) {
+        Write-HqNote '(dry run) would install WSL2 with Ubuntu if missing, prepare it, keep it running at sign-in and install HQ in it.'
+        return $true
+    }
+    $Facts = Wait-HqLinux -Facts $Facts -Distro $Distro -Resume ''
+    if (-not $Facts) { return $false }
+    Write-HqNote "Using the WSL2 distribution '$($Facts.WslDistro)'."
+    $user = Initialize-HqLinux -Facts $Facts
+    if (-not $user) { return $false }
+
+    Write-HqStep 'Installing HQ itself (the Linux installer, inside Ubuntu)'
+    if ((Invoke-HqWsl -Distro $Facts.WslDistro -User $user -Script "set -o pipefail; curl -fsSL $script:HqLinuxInstaller | bash") -ne 0) {
+        Write-Warning 'The HQ installer failed. Fix what it says above, then run this installer again.'
+        return $false
+    }
+    Write-Host ''
+    Write-Host 'Finish in Ubuntu (these need your input):' -ForegroundColor Green
+    Write-Host '  hq install              (sets up your notes folder)'
+    Write-Host '  hq env                  (add a model key)'
+    Write-Host '  hq start all            then open http://localhost:5678 in this browser'
+    Write-Host "Guide: https://github.com/$script:HqRepo/blob/main/docs/WINDOWS.md"
+    return $true
+}
+
+# ─── A PC that runs helpers for the HQ on a phone (-Pair) ──────────────────────────────────────
+
+# The command that finishes the setup after a restart. Windows keeps 260 characters of it.
+function Get-HqResumeCommand {
+    param([string]$Channel, [string]$Distro, [bool]$Screen)
+    $opts = '-Pair'
+    if ($Screen) { $opts += ' -Screen' }
+    if ($Channel -ne 'main') { $opts += " -Channel $Channel" }
+    if ($Distro) { $opts += " -Distro $Distro" }
+    return "powershell.exe -NoExit -NoProfile -Command `"& ([scriptblock]::Create((irm $script:HqWindowsInstaller))) $opts`""
+}
+
+# The names of the phones this computer is paired with, from `hq bridge peers --json`.
+function Get-HqPairedNames {
+    param([string]$Json)
+    if (-not $Json) { return @() }
+    try { $list = ConvertFrom-Json $Json } catch { return @() }
+    $names = @()
+    # foreach unrolls what Windows PowerShell 5.1 hands back as one object.
+    foreach ($p in $list) { if ($p.id -and -not $p.revoked_at) { $names += "$($p.name)" } }
+    return $names
+}
+
+function Set-HqAwake {
+    Write-HqStep 'Sleep'
+    Write-HqNote 'HQ cannot reach a PC that is asleep or hibernating.'
+    $how = 'powercfg /change standby-timeout-ac 0; powercfg /change hibernate-timeout-ac 0'
+    # Power settings are never changed on the strength of -Yes alone.
+    if ($script:HqYes -or -not [Environment]::UserInteractive) { Write-HqNote "To keep it awake while plugged in: $how"; return }
+    if (-not (Confirm-Hq 'Stay awake while plugged in, also with the lid closed?' $true)) { return }
+    & powercfg.exe /change standby-timeout-ac 0
+    & powercfg.exe /change hibernate-timeout-ac 0
+    & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
+    & powercfg.exe /setactive SCHEME_CURRENT
+}
+
+function Install-HqPair {
+    param($Facts, [bool]$DryRun, [string]$Channel, [string]$Distro, [bool]$Screen)
+
+    Write-HqStep 'Setting this PC up to run helpers for the HQ on your phone'
+    Write-HqNote 'Have the phone at hand. HQ cannot see or unlock a locked PC or the sign-in screen:'
+    Write-HqNote 'after a restart, sign in to Windows once and HQ comes back by itself.'
+    if ($DryRun) {
+        Write-HqNote '(dry run) would install WSL2 with Ubuntu if missing (and continue after a restart), prepare it,'
+        Write-HqNote "keep it running at sign-in, install HQ from the $Channel channel and show a code for the phone to scan."
+        return $true
+    }
+    $resume = Get-HqResumeCommand -Channel $Channel -Distro $Distro -Screen $Screen
+    $Facts = Wait-HqLinux -Facts $Facts -Distro $Distro -Resume $resume
+    if (-not $Facts) { return $false }
+    $d = $Facts.WslDistro
+    $user = Initialize-HqLinux -Facts $Facts
+    if (-not $user) { return $false }
+
+    $peersScript = '"$HOME/.local/bin/hq" bridge peers --json 2>/dev/null'
+    $paired = @(Get-HqPairedNames -Json (Invoke-HqWslProbe -Distro $d -User $user -Script $peersScript).Text)
+    if ($paired.Count) {
+        Write-HqNote "Already paired with $($paired -join ', ')."
+        Write-HqNote "To pair with another phone, run in Ubuntu: hq bridge pair --setup"
+    } else {
+        Write-HqStep 'Installing HQ in Ubuntu and pairing it with your phone'
+        Write-HqNote 'On the phone: Helpers, then Scan the code. Then type the six digits here.'
+        $code = Invoke-HqWsl -Distro $d -User $user -Script "set -o pipefail; curl -fsSL $script:HqLinuxInstaller | bash -s -- --channel $Channel --pair"
+        $paired = @(Get-HqPairedNames -Json (Invoke-HqWslProbe -Distro $d -User $user -Script $peersScript).Text)
+        if ($code -ne 0 -or -not $paired.Count) {
+            Write-Warning 'This PC is not paired yet. Run this installer again to get a new code.'
+            return $false
+        }
+    }
+
+    Set-HqAwake
+    Write-Host ''
+    Write-Host "Done. This PC is paired with $($paired -join ', ') and stays reachable while you are signed in." -ForegroundColor Green
+    Write-HqNote 'To run helpers, install Claude Code or Codex in Ubuntu and sign in there once.'
     return $true
 }
 
@@ -648,6 +962,26 @@ function Install-HqFull {
 # HQ in WSL2 cannot see the Windows desktop. `hq-screen.exe`, a small program in the signed-in
 # person's session, does the looking and clicking for it. It comes in the same signed zip as
 # HQ Lite, and sets itself up (no administrator rights).
+# Antivirus other than Windows' own, by the names Windows Security Center lists.
+function Select-HqThirdPartyAntivirus {
+    param([string[]]$Names)
+    return @($Names | Where-Object { $_ -and $_ -notmatch 'Defender' } | Select-Object -Unique)
+}
+
+function Get-HqAntivirus {
+    try { $all = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | ForEach-Object { $_.displayName }) }
+    catch { return @() }
+    return @(Select-HqThirdPartyAntivirus -Names $all)
+}
+
+function Write-HqAntivirusAdvice {
+    param([string[]]$Antivirus)
+    if (-not $Antivirus.Count) { return }
+    $who = $Antivirus -join ' and '
+    Write-Warning "$who is this PC's antivirus. HQ's screen program is not code-signed yet, and antivirus can freeze it without saying so."
+    Write-HqNote "In $who, add this file to the exceptions: $(Join-Path $env:LOCALAPPDATA 'hq-screen\hq-screen.exe')"
+}
+
 function Install-HqScreen {
     param([string]$Tag, [string]$Distro, [bool]$DryRun)
 
@@ -666,12 +1000,18 @@ function Install-HqScreen {
             Write-Warning "$($got.Asset.ZipName) has no hq-screen.exe. It is in builds made after this feature; try again after the next HQ release."
             return $false
         }
+        $antivirus = @(Get-HqAntivirus)
+        Write-HqAntivirusAdvice -Antivirus $antivirus
+        if ($antivirus.Count -and [Environment]::UserInteractive -and -not $script:HqYes) {
+            Read-Host 'Press Enter to go on' | Out-Null
+        }
         $passed = @('install')
         if ($Distro) { $passed += @('--distro', $Distro) }
         # Wait for this program only: -Wait would also wait for the copy it leaves running.
         $p = Start-Process -FilePath $exe -ArgumentList $passed -PassThru -NoNewWindow
         $null = $p.Handle   # without this, Windows PowerShell 5.1 loses the exit code
         $p.WaitForExit()
+        if ($p.ExitCode -ne 0) { Write-HqAntivirusAdvice -Antivirus $antivirus }
         return ($p.ExitCode -eq 0)
     } catch {
         Write-Warning "Screen control was not set up: $($_.Exception.Message)"
@@ -691,7 +1031,10 @@ function Install-Hq {
     $dir = if ($env:HQ_INSTALL_DIR) { $env:HQ_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'hq-lite' }
     $addToPath = ($env:HQ_ADD_TO_PATH -eq '1')
     $tag = $env:HQ_VERSION
-    $screen = $false
+    $screen = ($env:HQ_SCREEN -eq '1')
+    $pair = ($env:HQ_PAIR -eq '1')
+    # A computer joining your own HQ should match your phone's build; stable can lag days behind.
+    $channel = if ($env:HQ_CHANNEL) { $env:HQ_CHANNEL } else { 'main' }
     $distro = ''
     for ($i = 0; $i -lt $Arguments.Count; $i++) {
         switch -Regex ($Arguments[$i]) {
@@ -702,11 +1045,16 @@ function Install-Hq {
             '^-AddToPath$'  { $addToPath = $true }
             '^-Version$'    { $i++; $tag = $Arguments[$i] }
             '^-Screen$'     { $screen = $true }
+            '^-Pair$'       { $pair = $true }
+            '^-Channel$'    { $i++; $channel = $Arguments[$i] }
             '^-Distro$'     { $i++; $distro = $Arguments[$i] }
             default         { throw "unknown option $($Arguments[$i])" }
         }
     }
     if ($edition -notin @('auto', 'full', 'lite')) { throw "-Edition must be auto, full or lite (got '$edition')" }
+    if ($channel -notmatch '^[A-Za-z0-9_.-]+$') { throw '-Channel must be a plain name' }
+    if ($distro -and $distro -notmatch '^[A-Za-z0-9._-]+$') { throw '-Distro must be a plain name' }
+    if ($pair -and $edition -eq 'lite') { throw '-Pair needs Full HQ (WSL2): HQ Lite cannot run helpers' }
 
     if ("$($ExecutionContext.SessionState.LanguageMode)" -ne 'FullLanguage') {
         Write-Warning 'PowerShell is in a restricted language mode on this computer, so this installer cannot run here.'
@@ -714,16 +1062,31 @@ function Install-Hq {
         return
     }
 
-    if ($screen) {
+    if ($screen -and -not $pair) {
         $res = @(Install-HqScreen -Tag $tag -Distro $distro -DryRun $dryRun)
         if (-not ($res[-1] -eq $true)) { $global:LASTEXITCODE = 1 }
         return
     }
 
     Write-HqStep 'Looking at this computer (nothing is changed yet)'
-    $facts = Get-HqFacts
-    Write-HqNote ("WSL2 usable: {0}; administrator: {1}; virtualization: {2}" -f $facts.WslUsable, $facts.IsAdmin, $(if ($facts.Hypervisor) { 'running' } elseif ($null -eq $facts.VirtFirmware) { 'unknown' } elseif ($facts.VirtFirmware) { 'on' } else { 'off' }))
+    $facts = Get-HqFacts -Distro $distro
+    Write-HqNote ("WSL2 usable: {0}; administrator: {1}; virtualization: {2}" -f $facts.WslUsable, ($facts.IsAdmin -or $facts.CanElevate), $(if ($facts.Hypervisor) { 'running' } elseif ($null -eq $facts.VirtFirmware) { 'unknown' } elseif ($facts.VirtFirmware) { 'on' } else { 'off' }))
     $rec = Get-HqRecommendation -Facts $facts
+
+    if ($pair) {
+        if ($rec.Edition -eq 'lite' -and $edition -ne 'full' -and -not $dryRun) {
+            Write-Warning "This PC cannot run helpers as it is: $($rec.Reason)"
+            $global:LASTEXITCODE = 1
+            return
+        }
+        $res = @(Install-HqPair -Facts $facts -DryRun $dryRun -Channel $channel -Distro $distro -Screen $screen)
+        if (-not ($res[-1] -eq $true)) { $global:LASTEXITCODE = 1; return }
+        if ($screen) {
+            $res = @(Install-HqScreen -Tag $tag -Distro $distro -DryRun $dryRun)
+            if (-not ($res[-1] -eq $true)) { $global:LASTEXITCODE = 1 }
+        }
+        return
+    }
 
     if ($edition -eq 'auto') {
         Write-Host ''
@@ -742,7 +1105,7 @@ function Install-Hq {
     }
 
     # Whatever a function prints is also in its output; its answer is the last item.
-    if ($edition -eq 'full') { $res = @(Install-HqFull -Facts $facts -DryRun $dryRun) }
+    if ($edition -eq 'full') { $res = @(Install-HqFull -Facts $facts -DryRun $dryRun -Distro $distro) }
     else { $res = @(Install-HqLite -Dir $dir -Tag $tag -DryRun $dryRun -AddToPath $addToPath) }
     if (-not ($res[-1] -eq $true)) { $global:LASTEXITCODE = 1 }
 }
