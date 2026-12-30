@@ -161,6 +161,13 @@ export function restoreDraft(threadId: string, text: string) {
   if (!state.drafts[threadId]?.text.trim()) state.setText(threadId, text)
 }
 
+/** Adds words to a chat's composer, after whatever is already typed there. */
+export function addToDraft(threadId: string, words: string) {
+  const state = useDraftStore.getState()
+  const typed = state.drafts[threadId]?.text.trimEnd()
+  state.setText(threadId, typed ? `${typed}\n${words}` : words)
+}
+
 /** Writes every draft's text down now; a reload for a newer HQ calls it first. */
 export function flushDrafts() {
   saveText(useDraftStore.getState().drafts)

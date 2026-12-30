@@ -77,7 +77,8 @@ import { syncPushSubscription } from '~/lib/webPush'
 import { fetchSetupStatus, isSetupExempt, shouldRedirectToSetup, showsNoSignIn } from '~/lib/setupApi'
 import { EMBED_HEAD_SCRIPT, readEmbedFlag } from '~/lib/embedHost'
 import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
-import { useOfferLeaveMirror } from '~/lib/mirror'
+import { useMirrorWords, useOfferLeaveMirror } from '~/lib/mirror'
+import { useThreadStore } from '~/store/threadStore'
 import { TopBarSlotContext } from '~/lib/topBarSlot'
 import { useHydrated } from '~/lib/useHydrated'
 import { useQueryClient } from '@tanstack/react-query'
@@ -311,6 +312,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   useTopicsNow()
   usePrintInLight()
   useOfferLeaveMirror()
+  useMirrorWords(useThreadStore((s) => s.threads.find((x) => x.main)?.threadId))
   const signInNeeded = useSyncExternalStore(onSignInChange, needsSignIn, () => false)
   const pathname = useRouterState({ select: (r) => r.location.pathname })
   // The frame is drawn for the shell's address until the page has hydrated: its title, whether it is a

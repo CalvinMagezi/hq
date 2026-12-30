@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -17,6 +18,7 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import example.hq.spike.AlertPoster
+import example.hq.spike.LinkActivity
 import example.hq.spike.R
 import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.data.HqServices
@@ -235,7 +237,7 @@ object Widgets {
         val fontScale = c.resources.configuration.fontScale
         val small = needsIsSmall(widthDp, heightDp, fontScale)
         return RemoteViews(c.packageName, R.layout.widget_needs).apply {
-            setOnClickPendingIntent(R.id.needs_root, AlertPoster.open(c, "hq://inbox"))
+            setOnClickPendingIntent(R.id.needs_root, shown(c, "hq://inbox"))
             val stale = f.checkedMs != 0L && System.currentTimeMillis() - f.checkedMs > STALE_MS
             val footer = if (stale && f.checkedAt.isNotBlank()) "${if (small) "As of" else "Last checked"} ${f.checkedAt}" else ""
             val pad = ((if (small) 8 else 16) * c.resources.displayMetrics.density).toInt()
@@ -287,7 +289,7 @@ object Widgets {
         // Before HQ has answered once the widget knows nothing: it must not say that nothing is in progress.
         val heard = prefs(c).contains(TASKS)
         return RemoteViews(c.packageName, R.layout.widget_tasks).apply {
-            setOnClickPendingIntent(R.id.tasks_root, AlertPoster.open(c, "hq://tasks"))
+            setOnClickPendingIntent(R.id.tasks_root, shown(c, "hq://tasks"))
             setTextViewText(R.id.tasks_label, if (heard) "IN PROGRESS · $total" else "IN PROGRESS")
             setTextViewText(R.id.tasks_empty, if (heard) "Nothing in progress." else "Waiting for HQ")
             setOnClickPendingIntent(R.id.tasks_add, captureIntent(c, 4, CaptureMode.Task))
@@ -299,11 +301,15 @@ object Widgets {
                 setViewVisibility(rowId, if (line != null) View.VISIBLE else if (lines.isEmpty() || i >= fit) View.GONE else View.INVISIBLE)
                 if (line != null) {
                     setTextViewText(rowId, numbered(line))
-                    setOnClickPendingIntent(rowId, AlertPoster.open(c, "hq://tasks/${line.id}"))
+                    setOnClickPendingIntent(rowId, shown(c, "hq://tasks/${line.id}"))
                 }
             }
         }
     }
+
+    /** A widget's tap comes from outside the app, so while it shows another HQ the tap lands there. */
+    private fun shown(c: Context, link: String): PendingIntent =
+        PendingIntent.getActivity(c, link.hashCode(), Intent(c, LinkActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(link)), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     /** "061 Workstream C": the number in white and bold, then the title. */
     private fun numbered(line: TaskLine): CharSequence = SpannableStringBuilder().apply {

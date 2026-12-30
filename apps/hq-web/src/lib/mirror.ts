@@ -2,8 +2,12 @@
 // with no bar of its own, so the way back to the tablet's own HQ is in this page's Settings. The app
 // marks the tab (`WebHost.MIRROR_SCRIPT`) and takes the navigation to `LEAVE_MIRROR_PATH` itself.
 import { useEffect, useState } from 'react'
+import { addToDraft } from '~/components/chat/draftStore'
+import { hqIdReady } from '~/lib/savedCopy'
 
 export const MIRROR_KEY = 'hq-mirror'
+/** Where the app leaves words typed in its capture sheet, for the chat box (`WebHost.wordsScript`). */
+export const MIRROR_WORDS_KEY = 'hq-mirror-words'
 export const LEAVE_MIRROR_PATH = '/__hq/own'
 
 export function isMirrored(): boolean {
@@ -30,4 +34,29 @@ export function useOfferLeaveMirror(): void {
 
 export function leaveMirror(): void {
   window.location.assign(LEAVE_MIRROR_PATH)
+}
+
+/** The words the app left, once. The page is marked, so the app knows they were taken. */
+export function takeMirrorWords(): string | null {
+  if (!isMirrored()) return null
+  try {
+    const words = window.sessionStorage.getItem(MIRROR_WORDS_KEY)
+    if (!words) return null
+    window.sessionStorage.removeItem(MIRROR_WORDS_KEY)
+    document.documentElement.setAttribute('data-mirror-words', '1')
+    return words
+  } catch {
+    return null
+  }
+}
+
+/** Puts those words in the main chat's box once HQ has said which chat that is, after any saved draft is back. */
+export function useMirrorWords(mainThreadId: string | undefined): void {
+  useEffect(() => {
+    if (!mainThreadId) return
+    void hqIdReady().then(() => {
+      const words = takeMirrorWords()
+      if (words) addToDraft(mainThreadId, words)
+    })
+  }, [mainThreadId])
 }
