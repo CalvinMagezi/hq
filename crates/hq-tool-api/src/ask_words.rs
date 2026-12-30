@@ -109,7 +109,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ("host_clean", &["disk space full storage clean up"]),
     (
         "kibiina_circle",
-        &["kibiina circle add computer device sync keeper recovery words"],
+        &["kibiina circle add computer device keeper recovery words"],
     ),
     ("device_state", &["battery disk memory usb attached"]),
     (
