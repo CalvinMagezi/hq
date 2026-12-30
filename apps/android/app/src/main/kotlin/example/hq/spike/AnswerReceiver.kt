@@ -10,6 +10,9 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import example.hq.spike.data.AskLine
+import example.hq.spike.data.ChatConnection
+import example.hq.spike.data.HqClient
+import example.hq.spike.share.FollowedShare
 import example.hq.spike.ui.inbox.AskDrafts
 import example.hq.spike.ui.inbox.CardKind
 import example.hq.spike.ui.helpers.AnswerCheck
@@ -24,8 +27,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The answer given from a notification's button, sent to the HQ that asked (the one on this phone, or the owner's server
- * HQ for an id that carries [ServerHq.ID_PREFIX]). A helper at a prompt gets its key first (Enter to allow, Esc to
+ * The answer given from a notification's button, sent to the HQ that asked (the one on this phone, the owner's server
+ * HQ for an id that carries [ServerHq.ID_PREFIX], or the shown device's for [ShownHq.ID_PREFIX]). A helper at a prompt gets its key first (Enter to allow, Esc to
  * decline), then HQ records the answer. The notification is replaced by one that says what happened, and goes after a few
  * seconds; if HQ did not answer it says so and offers Try again. Nothing is queued.
  */
@@ -75,7 +78,7 @@ class AnswerReceiver : BroadcastReceiver() {
             return
         }
         // A question from the server HQ is answered there, under the id the server uses for it.
-        val itemId = ServerHq.rawId(id)
+        val itemId = ShownHq.rawId(ServerHq.rawId(id))
         // A second tap before the card has changed would send the same key twice.
         if (!inFlight.add(id)) return
         val pending = goAsync()
@@ -92,7 +95,7 @@ class AnswerReceiver : BroadcastReceiver() {
                 // Read here, off the main thread: a token is opened with the Keystore key.
                 val target = Hq.of(context, id)
                 if (target == null) {
-                    nm.notify(nid, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null, stays = true))
+                    nm.notify(nid, say(context, noTarget(context, id), null, stays = true))
                     return@Thread
                 }
                 if (reminder) {
@@ -167,7 +170,7 @@ class AnswerReceiver : BroadcastReceiver() {
             Alerts.refresh(context)
             return
         }
-        val ids = intent.getStringArrayExtra(IDS)?.toList().orEmpty().filter { !ServerHq.isServer(it) }.take(example.hq.spike.ui.inbox.BatchApprove.MAX)
+        val ids = intent.getStringArrayExtra(IDS)?.toList().orEmpty().filter { !ServerHq.isServer(it) && !ShownHq.isShown(it) }.take(example.hq.spike.ui.inbox.BatchApprove.MAX)
         if (ids.isEmpty() || !inFlight.add(BATCH)) return
         val pending = goAsync()
         val w = Words.of(context)
@@ -223,7 +226,7 @@ class AnswerReceiver : BroadcastReceiver() {
                 nm.notify(nid, say(context, AnswerWords.sending(w), null))
                 val target = Hq.of(context, id)
                 if (target == null) {
-                    nm.notify(nid, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null, stays = true))
+                    nm.notify(nid, say(context, noTarget(context, id), null, stays = true))
                     return@Thread
                 }
                 val (status, reply) = postStatusBody("/api/asks/" + java.net.URLEncoder.encode(askId, "UTF-8") + "/answer", JSONObject().put("answers", answers), target, deadline)
@@ -234,6 +237,8 @@ class AnswerReceiver : BroadcastReceiver() {
                         val line = AskLine.parse(reply)
                         val sent = if (ServerHq.isServer(id)) {
                             if (line.refused != null) AskLine.Sent.Refused else if (line.toSend != null) AskLine.Sent.NotSent else AskLine.Sent.Nothing
+                        } else if (ShownHq.isShown(id)) {
+                            runBlocking { sayThere(target, askId, line) }
                         } else {
                             runBlocking { AskLine.deliver(context, askId, line) }
                         }
@@ -258,6 +263,22 @@ class AnswerReceiver : BroadcastReceiver() {
         }.start()
     }
 
+    /** Why there is nowhere to send an answer to [id]. */
+    private fun noTarget(c: Context, id: String): AnswerWords.Say =
+        if (ShownHq.isShown(id)) AnswerWords.Say(c.getString(R.string.fail_send_answer_title), c.getString(R.string.fail_send_answer_unreachable_body))
+        else AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ.")
+
+    /** The sentence an answer asks to have said in the chat, said in the shown HQ's chat, where the question came from. */
+    private suspend fun sayThere(target: Hq, askId: String, line: AskLine.Line): AskLine.Sent {
+        if (line.refused != null) return AskLine.Sent.Refused
+        val text = line.toSend ?: return AskLine.Sent.Nothing
+        val id = AskLine.clientId(askId)
+        val frame = ChatConnection.chatFrame(text, null, id, null, emptyList(), null)
+        frame.remove("device")
+        val sent = FollowedShare.send(HqClient({ target.token }, target.base), frame, id, SAY_MS)
+        return if (sent == FollowedShare.Sent.Delivered) AskLine.Sent.Queued else AskLine.Sent.NotSent
+    }
+
     /** Couldn't send your answer, with the reason from the failure catalogue: no reply in time, or a server HQ that cannot be reached. */
     private fun failure(c: Context, e: Exception): AnswerWords.Say {
         val unreachable = e is java.net.ConnectException || e is java.net.UnknownHostException
@@ -276,6 +297,8 @@ class AnswerReceiver : BroadcastReceiver() {
         companion object {
             fun of(c: Context, id: String): Hq? = if (ServerHq.isServer(id)) {
                 ServerHq.current(c)?.let { Hq(it.address, it.token) }
+            } else if (ShownHq.isShown(id)) {
+                ShownHq.link()?.let { Hq(it.base, it.token) }
             } else {
                 Hq("http://127.0.0.1:${HubService.PORT}", HubService.token(c))
             }
@@ -413,6 +436,8 @@ class AnswerReceiver : BroadcastReceiver() {
         private const val HISTORY_LIMIT = 100
         private const val REPLY_MAX = 8_192
         private const val DEADLINE_MS = 10_000L
+        /** How long a sentence for the shown HQ's chat may take, inside what a broadcast is allowed. */
+        private const val SAY_MS = 6_000L
         /** What a reminder's Snooze button means: an hour. */
         private const val SNOOZE_MINUTES = 60L
         private const val CONNECT_MS = 2_000

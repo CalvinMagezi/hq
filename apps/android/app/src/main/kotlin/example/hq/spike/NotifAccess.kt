@@ -45,6 +45,7 @@ object NotifAccess {
     private const val SNOOZE_UNTIL = "banner_snooze_until"
     const val WAITING = "waiting"
     const val SERVER_WAITING = "server_waiting"
+    const val SHOWN_WAITING = "shown_waiting"
     private const val ALERTS = "alerts"
     private const val SEP = "\n"
     const val SNOOZE_MS = 7L * 24 * 60 * 60 * 1000

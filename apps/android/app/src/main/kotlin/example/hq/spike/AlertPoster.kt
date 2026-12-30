@@ -411,7 +411,7 @@ object AlertPoster {
      * for each one. It goes by itself after half an hour, and when the phone is unlocked ([repost]).
      */
     internal fun postLockSummary(c: Context, nm: NotificationManager, cards: List<InboxCard>) {
-        val allLow = cards.all { lockAllowed(c, it) && !ServerHq.isServer(it.id) }
+        val allLow = cards.all { lockAllowed(c, it) && !ServerHq.isServer(it.id) && !ShownHq.isShown(it.id) }
         val b = Notification.Builder(c, NEEDS).setSmallIcon(HubService.statIcon(c))
             .setContentTitle(c.getString(R.string.notice_lock_waiting_title, cards.size.toString()))
             .setContentText(c.getString(if (allLow) R.string.notice_lock_waiting_low_body else R.string.needs_folded_body))
@@ -527,15 +527,17 @@ object AlertPoster {
     }
 
     /** Taps open what the notification is about: the helper for a helper's question, else the Inbox item; the Inbox when it is about nothing in particular. */
-    internal fun open(c: Context, link: String = "hq://inbox", counted: Boolean = false): PendingIntent {
+    internal fun open(c: Context, link: String = "hq://inbox", counted: Boolean = false, shown: Boolean = false): PendingIntent {
         val intent = Intent(c, ShellActivity::class.java).setData(Uri.parse(link)).putExtra(Links.EXTRA, link).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         // The tap is counted by the shell, only for an "HQ answered" notice this app posted.
         if (counted) intent.putExtra(EXTRA_NOTICE_TAP, true)
-        return PendingIntent.getActivity(c, link.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // A notice from the device whose HQ is shown turns the app to that HQ. It has its own request code, so it does not share the other's extras.
+        if (shown) intent.putExtra(LinkActivity.OUTSIDE, true)
+        return PendingIntent.getActivity(c, (if (shown) "shown:$link" else link).hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     /** What a tap on [card] opens: for a question from the server HQ, that HQ's own web app, since this phone's pages do not know its helpers. */
-    internal fun tapFor(c: Context, card: InboxCard): PendingIntent = if (ServerHq.isServer(card.id)) openServer(c) else open(c, linkFor(card), counted = true)
+    internal fun tapFor(c: Context, card: InboxCard): PendingIntent = if (ServerHq.isServer(card.id)) openServer(c) else open(c, linkFor(card), counted = true, shown = ShownHq.isShown(card.id))
 
     /** The server HQ's notifications page in the browser, or this app's Inbox when no server is kept. */
     internal fun openServer(c: Context): PendingIntent {

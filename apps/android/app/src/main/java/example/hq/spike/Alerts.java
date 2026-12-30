@@ -32,6 +32,9 @@ import org.json.JSONObject;
  * the ETag of its last answer, so a list that has not changed costs a bodiless 304 on mobile data. A socket
  * to it ({@link ServerLink}) says when to ask; while the socket is down it is asked once a minute. Its items keep their own seen list and carry ServerHq.ID_PREFIX, so a notification and its
  * answer go back to the HQ that asked.
+ *
+ * While this device shows another device's HQ (ShownHq), that one is asked as well, on the same terms: its own seen list, and
+ * ShownHq.ID_PREFIX on its ids.
  */
 final class Alerts {
     private static final long POLL_MS = 20_000;
@@ -45,6 +48,10 @@ final class Alerts {
     private static final String SERVER_SEEN = "server_seen";
     private static final String SERVER_ETAG = "server_etag";
     private static final long SERVER_POLL_MS = 60_000;
+    private static final String SHOWN_SEEN = "shown_seen";
+    private static final String SHOWN_ETAG = "shown_etag";
+    /** Whose HQ the two above were read from. */
+    private static final String SHOWN_OF = "shown_of";
     /** The look at a server HQ while its socket is up: only a backstop, the socket says when to look. */
     private static final long SERVER_LINKED_POLL_MS = 300_000;
     private static final String SEP = "\n";
@@ -75,6 +82,8 @@ final class Alerts {
         try {
             boolean linked = example.hq.spike.data.HqServices.Companion.get(c).getConnection().getConnected().getValue();
             if (!linked) return POLL_MS;
+            // Nothing on this device's own link says when the other device's HQ changed.
+            if (ShownHq.target(c) != null) return POLL_MS;
             if (ServerHq.current(c) != null && !ServerLink.up()) return SERVER_POLL_MS;
             if (!example.hq.spike.capture.Outbox.Companion.of(c).all().isEmpty()) return POLL_MS;
             if (example.hq.spike.modes.ModeRunner.needsClock(c)) return POLL_MS;
@@ -99,6 +108,11 @@ final class Alerts {
                 String problem = e.getClass().getSimpleName();
                 if (!problem.equals(lastProblem)) Log.w(HubService.TAG, "alert poll failed: " + problem);
                 lastProblem = problem;
+            }
+            try {
+                pollShown(c);
+            } catch (IOException | JSONException | RuntimeException e) {
+                Log.w(HubService.TAG, "shown alert poll failed: " + e.getClass().getSimpleName());
             }
             // The launcher's facts come before the slower work below, and are read even when that work fails.
             try {
@@ -211,7 +225,7 @@ final class Alerts {
         items.keySet().removeAll(putOff);
         int asking = 0;
         for (JSONObject item : items.values()) if (AlertPoster.needsYou(item)) asking++;
-        AlertPoster.waitingNow(c, seenKey, asking, ServerHq.current(c) == null ? 1 : 2);
+        AlertPoster.waitingNow(c, seenKey, asking, 1 + (ServerHq.current(c) == null ? 0 : 1) + (ShownHq.target(c) == null ? 0 : 1));
         List<String> quietNew = HubConfig.unseen(quiet, seen);
         // Inside quiet hours HQ marks what must not buzz: it stays unseen, so it is posted when the hours end.
         List<String> held = heldIds(items);
@@ -239,7 +253,7 @@ final class Alerts {
         }
         // While Needs you cannot reach the owner, questions are counted for the Inbox banner instead; when it can again, they go out once.
         boolean on = NotifAccess.INSTANCE.read(c).getNeedsOn();
-        String waitKey = seenKey.equals(SEEN) ? NotifAccess.WAITING : NotifAccess.SERVER_WAITING;
+        String waitKey = seenKey.equals(SEEN) ? NotifAccess.WAITING : seenKey.equals(SHOWN_SEEN) ? NotifAccess.SHOWN_WAITING : NotifAccess.SERVER_WAITING;
         List<String> waiting = NotifAccess.INSTANCE.ids(prefs.getString(waitKey, ""));
         waiting.retainAll(items.keySet());
         if (stored != null && !on) {
@@ -396,6 +410,46 @@ final class Alerts {
         postNew(c, itemsOf(reply.body, ServerHq.ID_PREFIX), SERVER_SEEN);
         // Kept only once its list was handled, so a failed pass asks for the whole list again.
         prefs.edit().putString(SERVER_ETAG, reply.etag).apply();
+    }
+
+    /**
+     * The HQ of the device this one shows, asked with the ETag of its last answer. While the link to it is down its notices stay as
+     * they are; once this device stops showing it, or shows another, they are taken down.
+     */
+    static void pollShown(Context c) throws IOException, JSONException {
+        synchronized (POLLING) {
+            SharedPreferences prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String shown = ShownHq.target(c);
+            if (!java.util.Objects.equals(shown, prefs.getString(SHOWN_OF, null))) forgetShown(c, shown);
+            if (shown == null) return;
+            ShownHq.Link link = ShownHq.link();
+            if (link == null || !ServerProof.ensure(link.getBase(), link.getToken())) return;
+            HttpURLConnection h = Loopback.open(new URL(link.getBase() + "/api/notifications?state=pending&limit=30"));
+            h.setConnectTimeout(TIMEOUT_MS);
+            h.setReadTimeout(TIMEOUT_MS);
+            h.setInstanceFollowRedirects(false);
+            h.setRequestProperty("Authorization", "Bearer " + link.getToken());
+            String etag = prefs.getString(SHOWN_ETAG, null);
+            if (etag != null) h.setRequestProperty("If-None-Match", etag);
+            int status = h.getResponseCode();
+            if (status == 304) return;
+            if (status != 200) throw new IOException("status " + status);
+            postNew(c, itemsOf(read(h.getInputStream()), ShownHq.ID_PREFIX), SHOWN_SEEN);
+            // Kept only once its list was handled, so a failed pass asks for the whole list again.
+            prefs.edit().putString(SHOWN_ETAG, h.getHeaderField("ETag")).apply();
+        }
+    }
+
+    /** Takes down the notices of the HQ that was shown and starts the lists over for [now]. */
+    private static void forgetShown(Context c, String now) {
+        SharedPreferences prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        List<String> seen = NotifAccess.INSTANCE.ids(prefs.getString(SHOWN_SEEN, ""));
+        AlertPoster.cancelGone(c, seen, new java.util.HashSet<>());
+        synchronized (SHOWN) {
+            SHOWN.keySet().removeIf(ShownHq::isShown);
+        }
+        AlertPoster.forgetWaiting(SHOWN_SEEN);
+        prefs.edit().remove(SHOWN_SEEN).remove(SHOWN_ETAG).remove(NotifAccess.SHOWN_WAITING).putString(SHOWN_OF, now).apply();
     }
 
     /** Unread items, newest first, keyed by id. */
