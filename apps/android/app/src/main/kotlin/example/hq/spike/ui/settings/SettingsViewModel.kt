@@ -472,7 +472,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun refreshNow() {
         if (frozen) return
-        val local = listOf("settings" to "/api/settings", "chatApps" to "/api/chat-apps", "devices" to "/api/auth/devices", "budgets" to "/api/budgets", "health" to "/health", "vault" to "/api/vault-status", TRUSTED_SITES to "/api/fetch-sites")
+        val local = listOf("settings" to "/api/settings", "chatApps" to "/api/chat-apps", "devices" to "/api/auth/devices", "budgets" to "/api/budgets", "health" to "/health", "vault" to "/api/vault-status", "machines" to "/api/machines", TRUSTED_SITES to "/api/fetch-sites")
         val remote = listOf("providers" to "/api/usage/providers", "copilot" to "/api/copilot-usage", "forecast" to "/api/usage/forecast", "github" to "/api/github")
         coroutineScope {
             val slow = remote.map { (key, path) -> async { key to get(path) } }
@@ -538,7 +538,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         val before = _state.value.snap
         val kept = mapOf(
             "settings" to before.settings, "chatApps" to before.chatApps, "devices" to before.devices, "budgets" to before.budgets, "health" to before.health,
-            "providers" to before.providers, "copilot" to before.copilot, "forecast" to before.forecast, "vault" to before.vault, "github" to before.github,
+            "providers" to before.providers, "copilot" to before.copilot, "forecast" to before.forecast, "vault" to before.vault, "github" to before.github, "machines" to before.machines,
         )
         // A route HQ did not answer at all keeps its last values; an error answer is still shown as one.
         val silent = got.filterValues { it.body == null && !it.answered }.keys.filter { kept[it] != null }
@@ -548,7 +548,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             body("settings"), body("chatApps"), body("devices"), body("budgets"), body("health"),
             unavailable = got.filterValues { it.body == null && it.answered }.keys,
             failures = got.mapNotNull { (key, g) -> g.failure?.let { key to it } }.toMap(),
-            providers = body("providers"), copilot = body("copilot"), forecast = body("forecast"), vault = body("vault"), github = body("github"),
+            providers = body("providers"), copilot = body("copilot"), forecast = body("forecast"), vault = body("vault"), github = body("github"), machines = body("machines"),
         )
         val now = Instant.now()
         val sites = got[TRUSTED_SITES]?.body?.optJSONArray("sites")?.let { a -> (0 until a.length()).map(a::getString) }

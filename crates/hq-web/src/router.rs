@@ -176,6 +176,7 @@ fn note_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
 fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
         .route("/api/settings", get(settings_api::settings_handler))
+        .route("/api/machines", get(machines_api::machines_handler))
         .route("/api/chatgpt", get(chatgpt_signin_api::status_handler))
         .route(
             "/api/chatgpt/signin",

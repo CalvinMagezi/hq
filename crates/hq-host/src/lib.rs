@@ -105,6 +105,8 @@ mod host;
 #[cfg(unix)]
 mod host_git;
 #[cfg(unix)]
+mod specs;
+#[cfg(unix)]
 mod tool_run;
 #[cfg(unix)]
 mod tty;
