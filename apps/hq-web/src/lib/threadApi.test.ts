@@ -67,6 +67,7 @@ test('an offer under a reply comes back whole, and a broken one is dropped', () 
 
 async function loadDuringReply(threadId: string, held: string[]) {
   const realFetch = globalThis.fetch
+  const before = useThreadStore.getState()
   globalThis.fetch = (async () => Response.json([{ message_id: 'saved-1', thread_id: threadId, role: 'user', content: 'Is the rent paid?', created_at: '2026-01-01T08:00:00Z' }])) as typeof fetch
   try {
     const store = useThreadStore.getState()
@@ -76,6 +77,8 @@ async function loadDuringReply(threadId: string, held: string[]) {
     return useThreadStore.getState().threadMessages[threadId]?.map((m) => m.messageId)
   } finally {
     globalThis.fetch = realFetch
+    // The store is shared by every test file in the run, so the turn started here must not outlive it.
+    useThreadStore.setState(before, true)
   }
 }
 
