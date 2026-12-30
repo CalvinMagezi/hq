@@ -11,7 +11,7 @@ import kotlinx.coroutines.runBlocking
 
 /**
  * While the app is on screen, notices when its main thread stops answering for [STALL_MS] and tells the owner's own HQ which
- * line it was on, the same way a crash is told ([FaultReports]): a file name and a line, never anything that was on screen.
+ * line it was on, the same way a crash is told ([FaultReports]): a class, a method and a line, never anything that was on screen.
  * Android records only freezes long enough to kill the app, and the ones the owner feels are far shorter.
  */
 object StallWatch {
@@ -52,7 +52,7 @@ object StallWatch {
     fun place(stack: Array<StackTraceElement>): String {
         val at = stack.firstOrNull { it.className.startsWith("example.hq.") }
             ?: stack.firstOrNull { it.lineNumber > 0 && !it.className.startsWith("java.") && !it.className.startsWith("android.os.") }
-        return at?.let { "${it.fileName}:${it.lineNumber}" }.orEmpty()
+        return at?.let(FaultReports::spot).orEmpty()
     }
 
     private fun report(app: Context, place: String) {

@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,10 +69,10 @@ import example.hq.spike.ui.theme.Mts
 import java.util.Locale
 
 /** What the screen shows before a talk. [missing] is null while the phone is being looked at. */
-data class TalkSetup(val missing: List<Item>?, val download: DlState = DlState.Ready, val voice: Int = 0, val usual: TalkUsual.Usual? = null, val micOff: Boolean = false, /** Null while HQ has not said, or is too old to. */ val away: TalkAway? = null)
+data class TalkSetup(val missing: List<Item>?, val download: DlState = DlState.Ready, val voice: Int = 0, val usual: TalkUsual.Usual? = null, val micOff: Boolean = false, /** Null while HQ has not said, or is too old to. */ val away: TalkAway? = null, val placing: TalkPlacing.State = TalkPlacing.State.Idle)
 
 class TalkActions(
-    val onClose: () -> Unit = {}, val onStart: () -> Unit = {}, val onOp: (Item, Op) -> Unit = { _, _ -> }, val onVoice: (Int) -> Unit = {},
+    val onClose: () -> Unit = {}, val onStart: () -> Unit = {}, val onOp: (Item, Op) -> Unit = { _, _ -> }, /** Unpacks once more what arrived and could not be opened. */ val onPlaceAgain: () -> Unit = {}, val onVoice: (Int) -> Unit = {},
     /** Lets a provider's model answer or not, or picks which. */
     val onAway: (Boolean) -> Unit = {}, val onAwayModel: (String) -> Unit = {},
     val onAct: (org.json.JSONObject) -> Unit = {}, val onEnd: () -> Unit = {}, val onOpenChat: () -> Unit = {}, /** Shows the card with this id, or whatever waits, over the talk, which goes on. */
@@ -175,6 +176,15 @@ private fun ColumnScope.Before(w: Words, setup: TalkSetup, act: TalkActions) {
         Text(w.s(R.string.talk_phone_intro), style = HqType.Body, color = Mts.Ink)
         val next = setup.missing?.firstOrNull()
         when {
+            setup.placing is TalkPlacing.State.On -> Card {
+                Text(w.s(R.string.talk_phone_placing), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = HqType.BodyBold, color = Mts.Ink)
+                LinearProgressIndicator(progress = { setup.placing.percent / 100f }, Modifier.fillMaxWidth().heightIn(max = 4.dp).clip(RoundedCornerShape(2.dp)), color = Mts.BrandBlue, trackColor = Mts.Surface200)
+                Text(w.s(R.string.talk_phone_placing_note, "${setup.placing.percent}%"), style = HqType.BodySm, color = Mts.InkMuted)
+            }
+            setup.placing == TalkPlacing.State.Failed && next != null -> Card {
+                Text(w.s(R.string.talk_phone_place_failed), style = HqType.BodySm, color = Mts.Amber)
+                Wide(w.s(R.string.dl_btn_try_again), onClick = act.onPlaceAgain)
+            }
             setup.missing == null -> Text(w.s(R.string.talk_phone_unpacking), style = HqType.BodySm, color = Mts.InkMuted)
             next != null -> Card {
                 Text(w.s(R.string.talk_phone_need), style = HqType.BodySm, color = Mts.Ink)

@@ -36,15 +36,18 @@ class VoiceModels(private val context: Context) {
         return Item(ITEM_ID, NAME, source.url, source.bytes, source.sha256, DataPurpose.SpeechModel, UNPACKED_BYTES, ARCHIVE, speech = true)
     }
 
+    /** The checked archive is on the phone and not unpacked yet. */
+    fun arrived(): Boolean = !ready() && File(Downloads.dirOf(context), ARCHIVE).isFile
+
     /** Unpacks the checked archive, writes the done mark and deletes the archive. Safe to call twice: the second call finds it done. */
-    fun finish(): Boolean = synchronized(LOCK) {
+    fun finish(onShare: (Float) -> Unit = {}): Boolean = synchronized(LOCK) {
         if (ready()) return true
         val archive = File(Downloads.dirOf(context), ARCHIVE)
         if (!archive.isFile) return false
         val (dirName, source) = SOURCES.single()
         val dir = File(root, dirName).apply { mkdirs() }
         try {
-            ModelArchive.unpack(archive, dir, source.files)
+            ModelArchive.unpack(archive, dir, source.files, onShare)
         } catch (_: IOException) {
             dir.deleteRecursively()
             return false

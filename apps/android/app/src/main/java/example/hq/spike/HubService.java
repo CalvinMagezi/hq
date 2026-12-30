@@ -293,6 +293,7 @@ public class HubService extends Service {
         if (started.compareAndSet(false, true)) {
             int gen = generation.incrementAndGet();
             example.hq.spike.voice.VoiceEngines.INSTANCE.listen(getApplicationContext());
+            example.hq.spike.talk.TalkPlacing.INSTANCE.listen(getApplicationContext());
             example.hq.spike.download.Downloads.INSTANCE.start(getApplicationContext());
             new Thread(() -> supervise(gen, "hq", this::hqProcess, true), "hq-supervisor").start();
             new Thread(() -> watchNotice(gen), "hq-notice").start();

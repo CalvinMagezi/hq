@@ -154,6 +154,7 @@ fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
 ]
 #let mark(body) = highlight(fill: rgb("#fff2a8"), extent: 1pt, body)
 #let todo(done) = box(width: 0.8em, height: 0.8em, baseline: 0.08em, radius: 1.5pt, stroke: 0.8pt + if done {{ accent }} else {{ luma(120) }}, fill: if done {{ accent }})[#if done {{ place(top + left, curve(stroke: 1.2pt + white, curve.move((0.17em, 0.42em)), curve.line((0.33em, 0.58em)), curve.line((0.63em, 0.22em)))) }}]
+#let before-table(body) = context block(sticky: true, above: par.spacing, below: par.spacing, body)
 #let breakable(most, body) = {{
   show regex("\\S{{" + str(most + 1) + ",}}"): w => w.text.clusters().join("\u{{200b}}")
   body
@@ -200,10 +201,34 @@ struct Writer {
 impl Writer {
     fn blocks(&mut self, blocks: &[Block]) -> String {
         let mut out = String::new();
-        for block in blocks {
-            out.push_str(&self.block(block));
+        for (at, block) in blocks.iter().enumerate() {
+            let text = self.block(block);
+            match (block, blocks.get(at + 1)) {
+                // The line that introduces a table goes to the next page with it.
+                (Block::Paragraph(_), Some(Block::Table(t))) if self.one_piece(t) => {
+                    let _ = write!(out, "#before-table[{}]\n\n", text.trim_end());
+                }
+                _ => out.push_str(&text),
+            }
         }
         out
+    }
+
+    /// Whether a table is kept on one page. A slide is one page as it is.
+    fn one_piece(&self, t: &Table) -> bool {
+        !self.landscape && t.columns() > 0 && self.fit(t).one_piece
+    }
+
+    fn fit(&self, t: &Table) -> crate::table_fit::Fit {
+        let across = if self.landscape { PAGE_WIDE } else { PAGE };
+        crate::table_fit::fit(
+            t,
+            across.saturating_sub(self.nested * NEST_INSET),
+            &crate::table_fit::Type {
+                char: self.char_twips,
+                ..TABLE_TYPE
+            },
+        )
     }
 
     /// Blocks that sit inside a quote or a callout, which leave less width.
@@ -351,15 +376,7 @@ impl Writer {
             .chain(&t.rows)
             .flatten()
             .any(|c| c.iter().any(|i| matches!(i, Inline::Image { .. })));
-        let across = if self.landscape { PAGE_WIDE } else { PAGE };
-        let fit = crate::table_fit::fit(
-            t,
-            across.saturating_sub(self.nested * NEST_INSET),
-            &crate::table_fit::Type {
-                char: self.char_twips,
-                ..TABLE_TYPE
-            },
-        );
+        let fit = self.fit(t);
         // Typst shares the width evenly between columns it cannot fit, and a word longer than its
         // share runs into the next column. So a table that needs the whole page gets its widths here.
         let sized = !pictures && !fit.roomy;
@@ -398,6 +415,9 @@ impl Writer {
         if sized && fit.scale > 0 {
             let size = TABLE_TYPE.scales[fit.scale];
             out = format!("#[#set text(size: {size}em)\n{out}]");
+        }
+        if fit.one_piece && !self.landscape {
+            out = format!("#block(breakable: false)[{out}]");
         }
         out.push_str("\n\n");
         out
@@ -686,6 +706,27 @@ mod tests {
         );
         let m = build(&doc, &Theme::default(), PageMode::Paged, Some(root.path()));
         assert!(m.assets.is_empty());
+    }
+
+    #[test]
+    fn a_short_table_moves_to_the_next_page_whole_with_the_line_before_it() {
+        let source = |md: &str| {
+            let doc = Document::from_markdown("t", md);
+            build(&doc, &Theme::default(), PageMode::Paged, None).source
+        };
+        let sign = "Signed by both sides.\n\n| Client | Us |\n|---|---|\n| Name: | Name: |\n";
+        let short = source(sign);
+        assert!(
+            short.contains("#before-table[Signed by both sides.]"),
+            "{short}"
+        );
+        assert!(
+            short.contains("#block(breakable: false)[#table("),
+            "{short}"
+        );
+        let long = source(&format!("{sign}{}", "| a | b |\n".repeat(40)));
+        assert!(!long.contains("#before-table["), "{long}");
+        assert!(!long.contains("#block(breakable: false)[#table("), "{long}");
     }
 
     #[test]
