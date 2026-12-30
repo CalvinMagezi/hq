@@ -9,11 +9,21 @@ pub(super) struct How {
     pub(super) first_part_chars: usize,
     /// Said when the model writes nothing that can be.
     pub(super) instead: String,
+    /// It answers the person, so without a line it can wait.
+    pub(super) can_wait: bool,
     /// A look that is already under way, and how long the model is kept waiting for it.
     pub(super) ahead: Option<Ahead>,
     pub(super) ahead_wait: Duration,
     /// Words that ask to go on with an earlier plan.
     pub(super) earlier: Option<String>,
+}
+
+fn why(e: &anyhow::Error) -> Slip {
+    if e.is::<NoLine>() {
+        Slip::NoLine
+    } else {
+        Slip::NoAnswer
+    }
 }
 
 /// Writes one answer: says its parts as they come, looks things up in between, and tells when the
@@ -30,6 +40,7 @@ pub(super) async fn write(
         looks,
         first_part_chars,
         instead,
+        can_wait,
         ahead,
         ahead_wait,
         earlier,
@@ -63,16 +74,28 @@ pub(super) async fn write(
         // Only the very first part may stop at a comma.
         let mut reader = Reader::new(if said { usize::MAX } else { first_part_chars });
         let mut look = None;
+        slip = None;
         let asked = timeout(ANSWER_WITHIN, model.write(messages.clone())).await;
-        let Ok(Ok(mut stream)) = asked else {
-            slip = Some(Slip::NoAnswer);
-            break;
+        let mut stream = match asked {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(e)) => {
+                slip = Some(why(&e));
+                break;
+            }
+            Err(_) => {
+                slip = Some(Slip::NoAnswer);
+                break;
+            }
         };
         loop {
             let (pieces, over) = match timeout(ANSWER_WITHIN, stream.next()).await {
                 Ok(Some(Ok(more))) => (reader.push(&more), false),
                 Ok(None) => (reader.finish(), true),
-                Ok(Some(Err(_))) | Err(_) => {
+                Ok(Some(Err(e))) => {
+                    slip = Some(why(&e));
+                    (reader.finish(), true)
+                }
+                Err(_) => {
                     slip = Some(Slip::NoAnswer);
                     (reader.finish(), true)
                 }
@@ -128,6 +151,15 @@ pub(super) async fn write(
             }
         }
         said = false;
+    }
+    let gone = slip == Some(Slip::NoLine);
+    if gone && can_wait && !handed {
+        // The talk says so itself: it knows whether it has before.
+        tell(Back::Over { reply, slip });
+        return;
+    }
+    if gone {
+        slip = Some(Slip::NoAnswer);
     }
     if handed && !said {
         tell(part(if changed { PASSING_ON } else { ON_IT }));

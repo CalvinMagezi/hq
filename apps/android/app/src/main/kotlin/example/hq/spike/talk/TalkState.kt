@@ -68,7 +68,7 @@ data class TalkState(
     /** Whether a plan is being thought through, and its notes. */
     val planning: Boolean = false,
     val plan: TalkPlan = TalkPlan(),
-    /** What went wrong while the talk goes on: `no_answer`, `no_hq` or `not_handed`. */
+    /** What went wrong while the talk goes on: `no_answer`, `no_line`, `no_hq` or `not_handed`. */
     val slip: String? = null,
     /** How it ended: `saved`, `nothing`, `not_saved`, `failed`, `broke_off` or, when it never began, the reason after `no:`. */
     val how: String? = null,

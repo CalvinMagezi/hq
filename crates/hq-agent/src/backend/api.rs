@@ -187,8 +187,8 @@ impl LlmProvider for ModelOverrideProvider {
         self.inner.name()
     }
 
-    async fn warm(&self) {
-        self.inner.warm().await;
+    async fn warm(&self) -> bool {
+        self.inner.warm().await
     }
 
     async fn chat(

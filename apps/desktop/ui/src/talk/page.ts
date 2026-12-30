@@ -30,6 +30,7 @@ const TROUBLE = {
 } as const
 const SLIP = {
   no_answer: 'talk_slip_no_answer',
+  no_line: 'talk_slip_no_line',
   no_hq: 'talk_slip_no_hq',
   not_handed: 'talk_slip_not_handed',
 } as const

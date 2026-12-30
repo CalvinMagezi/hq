@@ -4967,6 +4967,7 @@ export const en = {
   talk_waiting_older: {"one":"{n} more waits in HQ","other":"{n} more wait in HQ"},
   talk_card_dismiss: "Dismiss",
   talk_slip_no_answer: "The quick model gave no answer.",
+  talk_slip_no_line: "No connection to the online model. HQ keeps what you ask and answers when it's back.",
   talk_slip_no_hq: "HQ can't be reached just now. What was said is kept here and sent when it's back.",
   talk_slip_not_handed: "That couldn't be passed on.",
   talk_over_saved: "Saved in your chat",

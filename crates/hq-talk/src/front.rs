@@ -174,6 +174,24 @@ pub fn found_ahead(words: &str, what: &str) -> Message {
     )
 }
 
+/// Asks for the answers that did not come through while the connection was gone.
+pub(crate) fn line_back() -> Message {
+    Message::new(
+        Role::User,
+        "[The connection was gone and is back. Answer now what the person asked and got no answer \
+         to, shortly and by your rules. Do not talk about the connection.]",
+    )
+}
+
+/// Said before new words of theirs while earlier ones still wait for an answer.
+pub(crate) fn owed_too() -> Message {
+    Message::new(
+        Role::User,
+        "[The connection was gone for a while, so what they asked above has no answer yet. Reply to \
+         what they say next, and answer that too if it still matters.]",
+    )
+}
+
 /// What the front voice is given when HQ has finished, or could not finish, work it was handed.
 pub fn finished(words: &str, result: &str, well: bool) -> Message {
     let (state, ask) = if well {

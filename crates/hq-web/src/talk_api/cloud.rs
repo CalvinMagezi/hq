@@ -6,9 +6,10 @@
 //! rules as in the chat (`egress.rules`), for the one provider that answers, and notes marked
 //! private are left out. A computer that lends always comes first.
 
+use super::steady::{Asks, Patience, Words, steady};
 use crate::WsState;
 use crate::error::ApiError;
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use async_trait::async_trait;
 use axum::Json;
 use axum::extract::State;
@@ -23,7 +24,7 @@ use hq_llm::backend_chain::{ConfigCredentials, api_provider};
 use hq_llm::provider::{ChatRequest, LlmProvider, StreamChunk};
 use hq_talk::cards::Card;
 use hq_talk::front::{Message, Role};
-use hq_talk::session::{FrontModel, News};
+use hq_talk::session::{FrontModel, News, NoLine};
 use hq_tools::config_edit;
 use hq_tools::egress_gate::Gate;
 use hq_tools::task_lifecycle_settings::edit_config_text;
@@ -31,6 +32,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -38,8 +40,12 @@ use std::time::{Duration, Instant};
 const QUICK: &str = "fast";
 /// An answer is a sentence or two. The rest is for a model that thinks before it writes.
 const MOST_TOKENS: u32 = 1_500;
-/// A provider that has said nothing by then will not save the turn.
-const BEGIN_WITHIN: Duration = Duration::from_secs(20);
+/// A connection that is to be there before the person has finished speaking.
+const OPENS_WITHIN: Duration = Duration::from_secs(3);
+/// The same with nothing to hurry for. A talk begins without it.
+const WARM_WITHIN: Duration = Duration::from_secs(6);
+/// The longest wait between two looks for a line that is gone.
+const LOOKS_AGAIN: Duration = Duration::from_secs(8);
 /// Whatever the chat's own setting is: somebody waits in silence for each answer. Work that needs
 /// thinking about goes to HQ. A provider that does not know the word is asked again without it.
 const EFFORT: &str = "low";
@@ -48,6 +54,10 @@ const LEAST: &str = "none";
 /// A connection nobody used for this long may be closed by now. Opening one takes several trips to
 /// the provider, which over mobile data is a second of silence.
 const STILL_OPEN: Duration = Duration::from_secs(20);
+
+/// Asks for the rest of an answer the line cut off.
+const GO_ON: &str = "[The connection broke there. Go on with the very next word. Repeat nothing and \
+do not mention it. If that was all of it, write nothing.]";
 
 /// Which models on Copilot can answer without thinking first, by name, as Copilot listed them.
 static ANSWERS_AT_ONCE: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Mutex::default);
@@ -137,14 +147,14 @@ pub(super) fn open(state: &WsState) -> Option<Cloud> {
         tracing::warn!("talks may use a provider's model, and none is set up");
     }
     let Choice {
-        provider,
-        at_once,
+        lines,
+        dial,
         model,
         audience,
         ..
     } = found?;
     Some(Cloud {
-        model: Arc::new(CloudModel::new(provider, at_once, model)),
+        model: Arc::new(CloudModel::new(lines, Some(dial), model)),
         door: Door::new(state, config.egress.clone(), audience),
     })
 }
@@ -152,9 +162,8 @@ pub(super) fn open(state: &WsState) -> Option<Cloud> {
 struct Choice {
     /// What `talk.cloud_model` says for it.
     id: String,
-    provider: Arc<dyn LlmProvider>,
-    /// The same one, asked not to think at all. Only where a list can say whether it may be.
-    at_once: Option<Arc<dyn LlmProvider>>,
+    lines: Lines,
+    dial: Dial,
     model: String,
     audience: Audience,
 }
@@ -182,15 +191,19 @@ fn choices(config: &HqConfig) -> Vec<Choice> {
         }
         let picked = config.talk.cloud_model.trim();
         let model = if picked.is_empty() { QUICK } else { picked };
-        return vec![Choice {
-            id: picked.to_string(),
+        let lines = || Lines {
             provider: Arc::new(hq_llm::router::LlmRouter::from_env()),
             at_once: None,
+        };
+        return vec![Choice {
+            id: picked.to_string(),
+            lines: lines(),
+            dial: Arc::new(move || Some(lines())),
             model: model.to_string(),
             audience,
         }];
     }
-    let creds = ConfigCredentials::from_config(config);
+    let creds = Arc::new(ConfigCredentials::from_config(config));
     let backends = config.backends_for(false);
     let mut all: Vec<Choice> = backends
         .backends
@@ -200,16 +213,14 @@ fn choices(config: &HqConfig) -> Vec<Choice> {
             let audience = model_audience(config, Some(&entry.name));
             (!audience.is_local()).then_some(())?;
             let model = entry.model.clone().filter(|m| !m.trim().is_empty())?;
-            let provider = api_provider(&for_talk(entry), &creds)
-                .inspect_err(|e| tracing::debug!("no model for a talk from {}: {e}", entry.name))
-                .ok()??;
-            let at_once = on_copilot(entry)
-                .then(|| api_provider(&thinking(entry, LEAST), &creds).ok().flatten())
-                .flatten();
+            let dial: Dial = {
+                let (entry, creds) = (entry.clone(), creds.clone());
+                Arc::new(move || lines_to(&entry, &creds))
+            };
             Some(Choice {
                 id: entry.name.clone(),
-                provider,
-                at_once,
+                lines: dial()?,
+                dial,
                 model,
                 audience,
             })
@@ -217,6 +228,16 @@ fn choices(config: &HqConfig) -> Vec<Choice> {
         .collect();
     all.sort_by_key(|c| c.id != backends.primary);
     all
+}
+
+fn lines_to(entry: &BackendEntry, creds: &ConfigCredentials) -> Option<Lines> {
+    let provider = api_provider(&for_talk(entry), creds)
+        .inspect_err(|e| tracing::debug!("no model for a talk from {}: {e}", entry.name))
+        .ok()??;
+    let at_once = on_copilot(entry)
+        .then(|| api_provider(&thinking(entry, LEAST), creds).ok().flatten())
+        .flatten();
+    Some(Lines { provider, at_once })
 }
 
 fn for_talk(entry: &BackendEntry) -> BackendEntry {
@@ -241,45 +262,94 @@ fn on_copilot(entry: &BackendEntry) -> bool {
         && entry.resolved_endpoint().is_some_and(|at| host(&at))
 }
 
-struct CloudModel {
+/// A provider as a talk asks it.
+#[derive(Clone)]
+struct Lines {
     provider: Arc<dyn LlmProvider>,
+    /// The same one, asked not to think at all. Only where a list can say whether it may be.
     at_once: Option<Arc<dyn LlmProvider>>,
+}
+
+/// Makes them anew, over connections of their own.
+type Dial = Arc<dyn Fn() -> Option<Lines> + Send + Sync>;
+
+struct CloudModel {
+    line: Arc<Line>,
+}
+
+/// The way to the provider for the length of a talk.
+struct Line {
+    lines: Mutex<Lines>,
+    dial: Option<Dial>,
     model: String,
     /// When it last answered or its connection was opened.
     used: Mutex<Option<Instant>>,
+    /// How long first words took lately.
+    usual: Mutex<Option<Duration>>,
+    /// Nothing gets through. Until something does, nobody waits for an answer.
+    gone: AtomicBool,
 }
 
 impl CloudModel {
-    fn new(
-        provider: Arc<dyn LlmProvider>,
-        at_once: Option<Arc<dyn LlmProvider>>,
-        model: String,
-    ) -> Self {
+    fn new(lines: Lines, dial: Option<Dial>, model: String) -> Self {
         Self {
-            provider,
-            at_once,
-            model,
-            used: Mutex::default(),
+            line: Arc::new(Line {
+                lines: Mutex::new(lines),
+                dial,
+                model,
+                used: Mutex::default(),
+                usual: Mutex::default(),
+                gone: AtomicBool::new(false),
+            }),
         }
     }
+}
 
+impl Line {
     fn may_answer_at_once(&self) -> Option<bool> {
         let known = ANSWERS_AT_ONCE.lock().unwrap();
         known.get(&self.model).copied()
     }
 
+    fn provider(&self) -> Arc<dyn LlmProvider> {
+        self.lines.lock().unwrap().provider.clone()
+    }
+
     /// The provider as it is to be asked now.
-    fn asked(&self) -> &Arc<dyn LlmProvider> {
-        match &self.at_once {
-            Some(at_once) if self.may_answer_at_once() == Some(true) => at_once,
-            _ => &self.provider,
+    fn asked(&self) -> Arc<dyn LlmProvider> {
+        let lines = self.lines.lock().unwrap();
+        match &lines.at_once {
+            Some(at_once) if self.may_answer_at_once() == Some(true) => at_once.clone(),
+            _ => lines.provider.clone(),
         }
+    }
+
+    /// Leaves the connection as it is and goes on over a new one: after a change of network the old
+    /// one looks open and is not. What is still under way on it may yet come.
+    fn dial_again(&self) {
+        let Some(dial) = &self.dial else {
+            return;
+        };
+        hq_llm::http::drop_chat_connections();
+        if let Some(lines) = dial() {
+            *self.lines.lock().unwrap() = lines;
+        }
+    }
+
+    /// Opens the connection. False when the provider was not reached within `within`.
+    async fn reach(&self, within: Duration) -> bool {
+        let reached = tokio::time::timeout(within, self.provider().warm()).await == Ok(true);
+        if reached {
+            *self.used.lock().unwrap() = Some(Instant::now());
+        }
+        reached
     }
 
     /// Reads once whether the model can do without thinking. Asking one that cannot would cost a
     /// refusal each time.
     fn learn(&self) {
-        if self.at_once.is_none() || self.may_answer_at_once().is_some() {
+        let may_be = self.lines.lock().unwrap().at_once.is_some();
+        if !may_be || self.may_answer_at_once().is_some() {
             return;
         }
         let model = self.model.clone();
@@ -297,29 +367,33 @@ impl CloudModel {
     }
 }
 
-/// Whether a model's list of what it supports names this much thinking.
-fn takes(supports: &serde_json::Map<String, Value>, effort: &str) -> bool {
-    supports
-        .get("reasoning_effort")
-        .and_then(Value::as_array)
-        .is_some_and(|levels| levels.iter().any(|level| level == effort))
+/// One question on its way to the provider.
+struct Question {
+    line: Arc<Line>,
+    messages: Vec<ChatMessage>,
 }
 
 #[async_trait]
-impl FrontModel for CloudModel {
-    async fn write(&self, messages: Vec<Message>) -> Result<BoxStream<'static, Result<String>>> {
+impl Asks for Question {
+    async fn ask(&self, so_far: &str, fresh: bool) -> Result<Words> {
+        if fresh {
+            self.line.dial_again();
+        }
+        let mut messages = self.messages.clone();
+        if !so_far.is_empty() {
+            messages.push(as_sent(Message::new(Role::Assistant, so_far.trim_end())));
+            messages.push(as_sent(Message::new(Role::User, GO_ON)));
+        }
         let request = ChatRequest {
-            model: self.model.clone(),
-            messages: messages.into_iter().map(as_sent).collect(),
+            model: self.line.model.clone(),
+            messages,
             max_tokens: Some(MOST_TOKENS),
             ..Default::default()
         };
-        let provider = self.asked();
-        *self.used.lock().unwrap() = Some(Instant::now());
-        let asked = hq_llm::with_origin(hq_llm::origin::CHAT, provider.chat_stream(&request));
-        let words = tokio::time::timeout(BEGIN_WITHIN, asked)
-            .await
-            .context("the provider took too long")??;
+        let provider = self.line.asked();
+        *self.line.used.lock().unwrap() = Some(Instant::now());
+        let asked = provider.chat_stream(&request);
+        let words = hq_llm::with_origin(hq_llm::origin::CHAT, asked).await?;
         Ok(words
             .filter_map(|part| async move {
                 match part {
@@ -331,23 +405,72 @@ impl FrontModel for CloudModel {
             .boxed())
     }
 
+    fn began(&self, after: Duration) {
+        let mut usual = self.line.usual.lock().unwrap();
+        *usual = Some(usual.map_or(after, |usual| (usual + after) / 2));
+    }
+}
+
+/// Whether a model's list of what it supports names this much thinking.
+fn takes(supports: &serde_json::Map<String, Value>, effort: &str) -> bool {
+    supports
+        .get("reasoning_effort")
+        .and_then(Value::as_array)
+        .is_some_and(|levels| levels.iter().any(|level| level == effort))
+}
+
+#[async_trait]
+impl FrontModel for CloudModel {
+    async fn write(&self, messages: Vec<Message>) -> Result<BoxStream<'static, Result<String>>> {
+        if self.line.gone.load(Ordering::Relaxed) {
+            return Err(NoLine.into());
+        }
+        let patience = Patience::on(*self.line.usual.lock().unwrap());
+        let question = Question {
+            line: self.line.clone(),
+            messages: messages.into_iter().map(as_sent).collect(),
+        };
+        let line = self.line.clone();
+        Ok(steady(Arc::new(question), patience)
+            .inspect(move |word| {
+                if word.as_ref().is_err_and(|e| e.is::<NoLine>()) {
+                    line.gone.store(true, Ordering::Relaxed);
+                }
+            })
+            .boxed())
+    }
+
     fn does_two_things(&self) -> bool {
         true
     }
 
     /// Opens the connection and nothing more: no words are sent before the owner speaks.
     async fn warm(&self, _known: &str) -> Result<()> {
-        self.learn();
-        self.provider.warm().await;
-        *self.used.lock().unwrap() = Some(Instant::now());
+        self.line.learn();
+        self.line.reach(WARM_WITHIN).await;
         Ok(())
     }
 
     /// Opens the connection again when it has been quiet, while the person is still speaking.
     async fn soon(&self) {
         let open = |at: &Instant| at.elapsed() < STILL_OPEN;
-        if !self.used.lock().unwrap().as_ref().is_some_and(open) {
-            self.provider.warm().await;
+        let still = self.line.used.lock().unwrap().as_ref().is_some_and(open);
+        if !still && !self.line.reach(OPENS_WITHIN).await {
+            self.line.dial_again();
+            self.line.reach(WARM_WITHIN).await;
+        }
+    }
+
+    async fn back(&self) {
+        let mut wait = Duration::from_secs(1);
+        loop {
+            self.line.dial_again();
+            if self.line.reach(WARM_WITHIN).await {
+                self.line.gone.store(false, Ordering::Relaxed);
+                return;
+            }
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(LOOKS_AGAIN);
         }
     }
 }

@@ -3,7 +3,7 @@
 export type Ears = 'nemotron' | 'kroko'
 export type Listening = 'auto' | 'earbuds' | 'speaker'
 export type Trouble = 'parts' | 'no_microphone' | 'silent' | 'no_speaker' | 'voice'
-export type Slip = 'no_answer' | 'no_hq' | 'not_handed'
+export type Slip = 'no_answer' | 'no_line' | 'no_hq' | 'not_handed'
 export type Came = 'done' | 'failed' | 'needs_tap'
 export type NoParts = 'no_room' | 'no_network' | 'wrong' | 'not_kept'
 export type NoTalk = 'going' | 'not_in_build' | 'parts' | 'no_model' | 'no_server' | 'sign_in' | 'no_hq' | 'old_hq' | 'voice'

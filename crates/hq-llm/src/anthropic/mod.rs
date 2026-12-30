@@ -116,8 +116,8 @@ impl LlmProvider for AnthropicProvider {
         "anthropic"
     }
 
-    async fn warm(&self) {
-        crate::http::open_connection(&self.http, &self.api_base).await;
+    async fn warm(&self) -> bool {
+        crate::http::open_connection(&self.http, &self.api_base).await
     }
 
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {

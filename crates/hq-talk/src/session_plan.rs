@@ -115,7 +115,8 @@ async fn all_of(model: &Arc<dyn FrontModel>, messages: Vec<Message>) -> Result<S
 
 impl Talk {
     pub(super) fn silent_for(&self) -> Duration {
-        self.setup.silent_for * if self.planning.on { LONGER } else { 1 }
+        let longer = if self.planning.on { LONGER } else { 1 };
+        self.setup.silent_for * longer.max(self.line.longer())
     }
 
     /// Begins a plan when `text` asks for it. True when it is to go on with one of an earlier talk,

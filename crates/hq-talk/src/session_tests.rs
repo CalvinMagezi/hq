@@ -7,12 +7,17 @@ use std::sync::Mutex;
 struct Scripted {
     answers: Mutex<VecDeque<&'static str>>,
     asked: Mutex<Vec<Vec<Message>>>,
+    /// Nothing gets through for now.
+    no_line: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
 impl FrontModel for Scripted {
     async fn write(&self, messages: Vec<Message>) -> Result<BoxStream<'static, Result<String>>> {
         self.asked.lock().unwrap().push(messages);
+        if self.no_line.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(NoLine.into());
+        }
         let Some(text) = self.answers.lock().unwrap().pop_front() else {
             anyhow::bail!("the model is not there");
         };
@@ -20,7 +25,18 @@ impl FrontModel for Scripted {
             .split_inclusive(' ')
             .map(|w| Ok(w.to_string()))
             .collect();
+        // The line dies in the middle of it.
+        if let Some(half) = text.strip_suffix('~') {
+            let bits = [Ok(half.to_string()), Err(NoLine.into())];
+            return Ok(stream::iter(bits).boxed());
+        }
         Ok(stream::iter(bits).boxed())
+    }
+
+    async fn back(&self) {
+        while self.no_line.load(std::sync::atomic::Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     }
 }
 
@@ -269,6 +285,68 @@ async fn an_answer_is_said_and_both_sides_are_saved() {
         second,
         [Role::System, Role::User, Role::Assistant, Role::User]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_asked_without_a_line_is_answered_when_it_is_back() {
+    let mut room = room(&["Lisbon, and it is Saturday."]);
+    let no_line = &room.model.no_line;
+    no_line.store(true, std::sync::atomic::Ordering::Relaxed);
+    room.heard(1, "What is the capital of Portugal?");
+    let told = room.hear_out().await;
+    assert!(told.contains("I'll answer when it's back"), "{told}");
+    room.heard(2, "And what day is it?");
+    let told = room.hear_out().await;
+    assert!(told.starts_with("Still no connection"), "{told}");
+
+    let no_line = &room.model.no_line;
+    no_line.store(false, std::sync::atomic::Ordering::Relaxed);
+    // Nobody asks again: it comes by itself.
+    assert_eq!(room.hear_out().await, "Lisbon, and it is Saturday.");
+    let (_, hq, model) = room.end().await;
+    assert_eq!(saved(&hq)[0].1, "What is the capital of Portugal?");
+    let asked = model.asked.lock().unwrap();
+    let last: Vec<&str> = asked[2].iter().map(|m| m.content.as_str()).collect();
+    assert_eq!(
+        last[1..3],
+        ["What is the capital of Portugal?", "And what day is it?"]
+    );
+    assert!(last[3].contains("is back"), "{last:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_question_after_the_line_is_back_gets_both_answers_at_once() {
+    let mut room = room(&["Lisbon. And yes, it is warm.", "never asked for"]);
+    let no_line = |room: &Room, gone| {
+        let no_line = &room.model.no_line;
+        no_line.store(gone, std::sync::atomic::Ordering::Relaxed);
+    };
+    no_line(&room, true);
+    room.heard(1, "What is the capital of Portugal?");
+    room.hear_out().await;
+    no_line(&room, false);
+    room.heard(2, "Is it warm there?");
+    assert_eq!(room.hear_out().await, "Lisbon. And yes, it is warm.");
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    let (_, _, model) = room.end().await;
+    let asked = model.asked.lock().unwrap();
+    assert!(asked[1].iter().any(|m| m.content.contains("no answer yet")));
+    // The third time it was asked is for the card of the talk.
+    let owed = |m: &Message| m.content.contains("gone and is back");
+    assert!(!asked.iter().flatten().any(owed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_cut_off_for_good_is_told_from_where_it_stopped() {
+    let mut room = room(&[
+        "The tank holds two thousand litres. It was~",
+        "Built in May.",
+    ]);
+    room.heard(1, "How big is the tank?");
+    let told = room.hear_out().await;
+    assert!(told.starts_with("The tank holds two thousand litres."));
+    assert!(told.contains("The connection is gone"), "{told}");
+    assert_eq!(room.hear_out().await, "Built in May.");
 }
 
 #[tokio::test(start_paused = true)]

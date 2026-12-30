@@ -11,6 +11,7 @@ mod cards;
 mod cloud;
 mod live;
 mod plans;
+mod steady;
 
 pub(crate) use cards::{answer_handler, cards_handler, decline_handler, pick_handler};
 pub(crate) use cloud::{change_settings_handler, settings_handler};

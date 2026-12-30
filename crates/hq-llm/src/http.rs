@@ -44,7 +44,7 @@ pub(crate) fn chat_client() -> reqwest::Client {
 
 /// Forget every open chat connection, so the next request opens its own. For a connection that
 /// stopped answering: a phone that changed networks keeps one that looks open and is not.
-pub(crate) fn drop_chat_connections() {
+pub fn drop_chat_connections() {
     if let Ok(fresh) = builder().build() {
         *CHAT_HTTP_CLIENT
             .write()
@@ -133,15 +133,14 @@ pub async fn send_within(
 
 /// Open a connection to `base_url` and leave it in `client`'s pool for the request that follows.
 /// The request it takes to do that carries no key and nothing of the chat, and its answer is not
-/// looked at. Only for servers across the internet: a local one is reached at once.
-pub(crate) async fn open_connection(client: &reqwest::Client, base_url: &str) {
-    if is_remote_host(base_url) {
-        let _ = client
-            .head(base_url)
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await;
+/// looked at. Only for servers across the internet: a local one is reached at once. False when
+/// the server gave no answer at all.
+pub(crate) async fn open_connection(client: &reqwest::Client, base_url: &str) -> bool {
+    if !is_remote_host(base_url) {
+        return true;
     }
+    let head = client.head(base_url).timeout(Duration::from_secs(15));
+    head.send().await.is_ok()
 }
 
 /// Whether `base_url` names a server across the internet, as opposed to this machine or a
