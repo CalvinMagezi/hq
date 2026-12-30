@@ -60,6 +60,8 @@ html, body { margin: 0; height: 100%; background: var(--surface-000); }
 .link { word-break: break-all; max-width: 100%; }
 .a-card { margin: 0; }
 canvas { image-rendering: pixelated; background: var(--qr-light); border: 8px solid var(--qr-light); }
+/* A card stretches what is in it: the pairing code filled the window and could not be seen whole. */
+#qr { box-sizing: border-box; align-self: center; flex: none; width: min(280px, 100%); height: auto; aspect-ratio: 1; }
 code { font-family: var(--font-mono); font-size: 12px; }
 button:disabled, button[aria-busy='true'] { opacity: 0.5; cursor: default; }
 [hidden] { display: none !important; }
@@ -70,4 +72,7 @@ button:disabled, button[aria-busy='true'] { opacity: 0.5; cursor: default; }
   .a-tabs .a-tab { flex: 1 1 auto; white-space: nowrap; }
   .hub-main .a-li:has(> .hub-select) { flex-wrap: wrap; }
   .hub-main .a-li:has(> .hub-select) > .a-li-main { flex-basis: 100%; }
+  /* A coding program's name keeps the row; its state and button go under it. */
+  .hub-main .a-li:has(> .hub-row-open) { flex-wrap: wrap; }
+  .hub-main .a-li > .hub-row-open { flex-basis: 100%; }
 }

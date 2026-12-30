@@ -28,3 +28,9 @@ test("the last command line says the command, a plain failure reason and the tim
   );
   assert.equal(lastCommandLine({ op: "new_op", at: now, ok: true, code: null }, now), "new_op, just now");
 });
+
+test("the restart hint names the place each browser keeps it", async () => {
+  const { restartHint } = await import("../popup.js");
+  assert.match(restartHint("chrome-extension:"), /chrome:\/\/extensions/);
+  assert.match(restartHint("moz-extension:"), /Add-ons/);
+});
