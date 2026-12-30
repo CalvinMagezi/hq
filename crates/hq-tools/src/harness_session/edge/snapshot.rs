@@ -115,6 +115,30 @@ fn safe(path: &str) -> bool {
         && !path.split('/').any(|p| SKIP_DIRS.contains(&p))
 }
 
+/// Replays patches another computer sent onto `dir`. Stricter than [`apply`]: nothing under
+/// `.github`, and nothing that is, or passes through, a link. All of them are checked before any
+/// is written.
+pub fn apply_from_outside(dir: &Path, patches: &[FilePatch]) -> Result<()> {
+    for p in patches {
+        let path = p.path();
+        if !safe(path)
+            || path.split('/').any(|part| {
+                part.eq_ignore_ascii_case(".github") || part.eq_ignore_ascii_case(".git")
+            })
+        {
+            bail!("the other computer sent a change to a path it may not change: {path}");
+        }
+        let mut at = dir.to_path_buf();
+        for part in Path::new(path).components() {
+            at.push(part);
+            if fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+                bail!("the other computer sent a change through a link: {path}");
+            }
+        }
+    }
+    apply(dir, patches)
+}
+
 /// Replays `patches` onto `dir`.
 pub fn apply(dir: &Path, patches: &[FilePatch]) -> Result<()> {
     for p in patches {
@@ -182,6 +206,27 @@ mod tests {
         );
         assert!(!b.join("gone.txt").exists());
         assert!(diff(&a, &baseline(&a)).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_patch_from_another_computer_cannot_use_a_link_or_touch_workflows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, outside) = (tmp.path().join("checkout"), tmp.path().join("outside"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
+        let write = |path: &str| FilePatch::Write {
+            path: path.into(),
+            content: "x".into(),
+        };
+        for bad in ["link/a", ".github/workflows/ci.yml", ".GitHub/x", "../x"] {
+            let both = [write("fine.txt"), write(bad)];
+            assert!(apply_from_outside(&dir, &both).is_err(), "{bad}");
+            assert!(!dir.join("fine.txt").exists(), "nothing is written: {bad}");
+        }
+        assert!(!outside.join("a").exists());
+        apply_from_outside(&dir, &[write("fine.txt")]).unwrap();
     }
 
     #[test]

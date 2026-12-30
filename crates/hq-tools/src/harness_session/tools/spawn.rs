@@ -232,6 +232,8 @@ impl HqTool for HarnessSessionSpawnTool {
             "properties": {
                 "harness": { "type": "string", "description": format!("Optional. Omit it, or pass \"auto\", and HQ picks the agent: the first one in the owner's routing list for the purpose (agent_host.routing) that is installed, under its quota and not overloaded; the reply's `chosen` says which and why. Name one only when the owner asked for it. One of: {} (built-in harnesses plus any agent_host.harness_profiles). Coding agents: {}. General-purpose agents: {}.", crate::harness_session::spec::known_harnesses().join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::Coding).join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::GeneralPurpose).join(", ")) },
                 "repo": { "type": "string", "description": "GitHub owner/name, for harness \"hq-edge\" (HQ's own coding harness: it clones the repository, edits it with one scoped coder loop, opens a pull request and fixes CI itself). Left out, it is read from the task or the prompt. Needs host \"local\" and a repository HQ may publish to." },
+                "computer": { "type": "string", "description": "For \"hq-edge\": a paired computer (a host name) to run HQ's coder on, so it can build and test there. It uses HQ's own model and needs no coding agent or sign-in on that computer. Give `folder` too. Keep `host` out." },
+                "folder": { "type": "string", "description": "With `computer`: the full path of a checkout of the repository on that computer." },
                 "base": { "type": "string", "description": "For \"hq-edge\": the branch, tag or commit to start from, and merge back into. Left out, the default branch. Pass it whenever the work is about another branch." },
                 "purpose": { "type": "string", "enum": ["code", "monitor", "research", "review", "general"], "description": "What the session is for. Default: code for a coding agent, general for a general-purpose agent. A general-purpose agent refuses code. monitor and review sessions never move their task's status." },
                 "model": { "type": "string", "description": "Model for the agent's --model flag, such as sonnet or gpt-5.5. Omit for its own default. Refused, before anything starts, for an agent with no model flag. The result's `model` reports it." },
@@ -376,11 +378,19 @@ impl HarnessSessionSpawnTool {
             return self.delegate_claimed(from, &args).await;
         }
         let mut harness = arg_str(&args, "harness");
+        // `computer` asks for HQ's own coder there; another agent's computer is its `host`.
+        let elsewhere = !arg_str(&args, "computer").is_empty();
         if harness
             .trim()
             .eq_ignore_ascii_case(crate::harness_session::edge::HARNESS)
+            || (elsewhere && crate::harness_session::choose::is_auto(&harness))
         {
             return self.start_edge(&args).await;
+        }
+        if elsewhere {
+            anyhow::bail!(
+                "`computer` is for HQ's own coder (harness \"hq-edge\"); choose another agent's computer with `host`"
+            );
         }
         let mut chosen = None;
         let mut review_profile = None;
@@ -821,6 +831,16 @@ impl HarnessSessionSpawnTool {
         let origin = crate::harness_session::call_origin(self.chat.as_ref(), args);
         crate::harness_session::check_origin_cap(&self.db, origin)?;
         self.check_edge_cwd_bound(cfg, args).await?;
+        // A shell on another computer is for the owner's own chat and helpers it trusts with any
+        // folder, never for a caller held to folders of this machine.
+        if !arg_str(args, "computer").is_empty()
+            && !matches!(
+                crate::harness_session::CwdBound::of(args),
+                crate::harness_session::CwdBound::Any
+            )
+        {
+            anyhow::bail!("this caller may not run HQ's coder on another computer");
+        }
         if let Some(card) = crate::harness_session::job_card::current_card(&self.db)
             && card.host != crate::harness_session::edge::HOST
         {

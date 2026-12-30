@@ -8,6 +8,7 @@ pub mod bash_sandbox;
 pub mod budget_gate;
 pub mod builder;
 pub(crate) mod coding;
+pub mod computer_coder;
 pub mod context;
 pub mod device_tool;
 pub mod edge_coder;

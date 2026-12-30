@@ -334,6 +334,25 @@ pub async fn spawn_with_escalator(
     spawn_inner(db, args, env, escalator, None).await
 }
 
+/// The computer the coder runs on and the checkout there, when the caller asked for one.
+fn computer_for(args: &Value) -> Result<Option<(String, String)>> {
+    let (computer, folder) = (arg(args, "computer"), arg(args, "folder"));
+    if computer.is_empty() {
+        if !folder.is_empty() {
+            bail!("`folder` is a checkout on another computer: name it with `computer`");
+        }
+        return Ok(None);
+    }
+    if computer == HOST {
+        bail!("leave `computer` out to run the coder where HQ is");
+    }
+    if !folder.starts_with('/') {
+        bail!("give `folder`: the full path of a checkout of the repository on {computer}");
+    }
+    crate::agent_host::host(Some(computer))?;
+    Ok(Some((computer.to_string(), folder.to_string())))
+}
+
 /// Everything the caller said about the work, for the coder: the goal, and after it the prompt, the
 /// task and the done criteria, each only when it adds something. The goal alone names the pull
 /// request; a coder given only that would never see the instructions that came with it.
@@ -368,6 +387,7 @@ async fn spawn_inner(
             c.cooldown_until
         );
     }
+    let computer = computer_for(args)?;
     let job_card = crate::harness_session::job_card::current_card(db);
     if let Some(card) = &job_card
         && card.host != HOST
@@ -461,6 +481,7 @@ async fn spawn_inner(
             cwd,
         );
         let watch_owned = watch.map(|w| (w.thread.to_string(), w.drive));
+        let on_computer = computer.clone();
         watched = watch_owned.is_some();
         let fixes = i64::from(env.limits.max_fixes);
         db.with_conn(move |c| {
@@ -495,6 +516,9 @@ async fn spawn_inner(
             if let Some(base) = &base {
                 hq_db::edge_sessions::set_base_ref(c, &id, base)?;
             }
+            if let Some((computer, folder)) = &on_computer {
+                hq_db::edge_sessions::set_computer(c, &id, computer, folder)?;
+            }
             if scope_json != "[]" {
                 hq_db::edge_sessions::set_scope(c, &id, &scope_json)?;
             }
@@ -525,6 +549,9 @@ async fn spawn_inner(
         })?;
     }
     logs::append(&id, &format!("spawned on {repo} (branch {branch})"));
+    if let Some((computer, folder)) = &computer {
+        logs::append(&id, &format!("the coder runs on {computer}, from {folder}"));
+    }
     let machine = Arc::new(Machine {
         db: db.clone(),
         steps: env.steps,
@@ -542,6 +569,7 @@ async fn spawn_inner(
         "session_id": id,
         "harness": HARNESS,
         "host": HOST,
+        "computer": computer.as_ref().map(|c| c.0.clone()),
         "status": "running",
         "phase": Phase::Cloning.as_str(),
         "repo": repo,

@@ -1347,6 +1347,19 @@ impl HostBackend for NativeBackend {
         self.call_within(method, params.clone(), FILE_PIECE_TIMEOUT)
     }
 
+    fn coder(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        if !matches!(
+            method,
+            "coder.open" | "coder.send" | "coder.recv" | "coder.close"
+        ) {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a coder method"),
+            });
+        }
+        self.call_within(method, params.clone(), FILE_PIECE_TIMEOUT)
+    }
+
     fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
         let params = serde_json::to_value(ask).map_err(|e| bad_reply("host.tool_run", e))?;
         let within = Duration::from_secs(ask.timeout_secs.unwrap_or(EXEC_DEFAULT_SECS).min(120))
