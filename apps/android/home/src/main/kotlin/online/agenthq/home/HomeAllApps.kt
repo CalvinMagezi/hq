@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
@@ -86,7 +88,7 @@ internal fun AlphabeticalApps(
     loading: Boolean = false,
 ) {
     val title = stringResource(R.string.all_apps)
-    val list = rememberLazyListState()
+    val list = rememberLazyGridState()
     val returns = LocalHomeReturns.current
     var answered by rememberSaveable { mutableStateOf(returns) }
     LaunchedEffect(returns) {
@@ -97,21 +99,24 @@ internal fun AlphabeticalApps(
     val sections = remember(apps) { appSections(apps.map { it.search.plain }) }
     val rail = apps.size >= RAIL_MIN_APPS && sections.size >= RAIL_MIN_LETTERS
     var held by remember { mutableStateOf<String?>(null) }
-    Box(Modifier.fillMaxSize().semantics { paneTitle = title }) {
-        LazyColumn(
+    BoxWithConstraints(Modifier.fillMaxSize().semantics { paneTitle = title }) {
+        // One column on a phone, and as many as fit on a tablet, so the names are not a thin line down one side.
+        val columns = (maxWidth / Tokens.AppColumn).toInt().coerceAtLeast(1)
+        LazyVerticalGrid(
+            GridCells.Fixed(columns),
             Modifier.fillMaxSize().padding(end = if (rail) RailWidth else 0.dp),
             state = list,
             overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
             flingBehavior = if (reduceMotion) NoScrollFling else ScrollableDefaults.flingBehavior(),
         ) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     SearchHeading(title)
                     if (search != null) HomeButton(stringResource(R.string.search_app_list), search)
                 }
             }
-            appRows(apps, launch)
-            if (loading) item { SearchHeading(stringResource(R.string.apps_loading)) }
+            appCells(apps, launch)
+            if (loading) item(span = { GridItemSpan(maxLineSpan) }) { SearchHeading(stringResource(R.string.apps_loading)) }
         }
         if (rail) {
             LetterRail(sections, held, list, Modifier.align(Alignment.CenterEnd)) { held = it }
@@ -125,7 +130,7 @@ internal fun AlphabeticalApps(
 private fun LetterRail(
     sections: List<AppSection>,
     held: String?,
-    list: LazyListState,
+    list: LazyGridState,
     modifier: Modifier,
     hold: (String?) -> Unit,
 ) {

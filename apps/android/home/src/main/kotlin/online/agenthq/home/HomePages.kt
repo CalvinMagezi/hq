@@ -3,12 +3,17 @@ package online.agenthq.home
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
@@ -126,7 +131,7 @@ internal fun HomePages(
                 val favourites = actions.favourites.resolve(docked?.byId.orEmpty())
                     .filter { it.packageName != HQ_PACKAGE }
                 if (hqApp != null || favourites.isNotEmpty()) {
-                    MinimalDock(hqApp, favourites, reduceMotion, actions::launch, actions::moveFavourite)
+                    Box(Modifier.readableWidth()) { MinimalDock(hqApp, favourites, reduceMotion, actions::launch, actions::moveFavourite) }
                 } else if (docked == null) {
                     // The apps are on their way: keep their place, so nothing jumps when they land.
                     Spacer(Modifier.height(Tokens.TouchTarget))
@@ -202,10 +207,10 @@ private fun HomeToday(
             sendFailed = true
         }
     }
-    val widgetSlot: (@Composable () -> Unit)? = if (widgetRows != null && widgetRows.hasContent) {
+    fun widgetSlot(rows: TodayWidgetRows?): (@Composable () -> Unit)? = if (rows != null && rows.hasContent) {
         {
             TodayWidgetGroup(
-                widgetRows.copy(approvalFailed = widgetRows.approvalFailed || sendFailed),
+                rows,
                 sent?.id,
                 noAnswer,
                 now,
@@ -220,30 +225,48 @@ private fun HomeToday(
             )
         }
     } else null
+    val shown = widgetRows?.copy(approvalFailed = widgetRows.approvalFailed || sendFailed)
     Column(Modifier.fillMaxSize()) {
-        Column(target.weight(1f).fillMaxWidth()) {
-            // A short screen keeps its room for what needs the owner.
-            if (minimal && roomy) {
-                val events = state?.calendarEvents.takeUnless { locked }.orEmpty()
-                HomeHeader(nextUp(events, now), now)
+        BoxWithConstraints(target.weight(1f).fillMaxWidth()) {
+            // A wide screen puts what waits on the owner on the left and everything else beside it.
+            val beside = shown?.withoutNeeds()?.takeIf { it.hasContent && maxWidth >= Tokens.TwoColumnsFrom }
+            Column(if (beside != null) Modifier.fillMaxSize() else Modifier.readableWidth().fillMaxHeight()) {
+                // A short screen keeps its room for what needs the owner.
+                if (minimal && roomy) {
+                    val events = state?.calendarEvents.takeUnless { locked }.orEmpty()
+                    HomeHeader(nextUp(events, now), now)
+                }
+                val status: (@Composable () -> Unit)? = if (minimal) hqStatus(feed, locked, hqApp, launch) else null
+                val classicStatus: (@Composable () -> Unit)? =
+                    if (!minimal && feed.phase == HqPhase.Connecting) hqStatus(feed, locked, hqApp, launch) else null
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Inset)) {
+                    TodayPage(
+                        todayRows(state, hq.digest, locked, now, held), hq.mode, reduceMotion, hq.setMode,
+                        modifier = Modifier.weight(1f).then(if (minimal) Modifier else Modifier.fillMaxHeight()),
+                        status = status ?: classicStatus,
+                        replacePanels = minimal,
+                        widgets = widgetSlot(if (beside != null) shown.onlyNeeds() else shown),
+                        connecting = feed.phase == HqPhase.Connecting,
+                    ) { context.openHq(it) }
+                    if (beside != null) {
+                        LazyColumn(Modifier.weight(1f).testTag("home-beside")) { item { widgetSlot(beside)?.invoke() } }
+                    }
+                }
             }
-            val status: (@Composable () -> Unit)? = if (minimal) hqStatus(feed, locked, hqApp, launch) else null
-            val classicStatus: (@Composable () -> Unit)? =
-                if (!minimal && feed.phase == HqPhase.Connecting) hqStatus(feed, locked, hqApp, launch) else null
-            TodayPage(
-                todayRows(state, hq.digest, locked, now, held), hq.mode, reduceMotion, hq.setMode,
-                modifier = if (minimal) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
-                status = status ?: classicStatus,
-                replacePanels = minimal,
-                widgets = widgetSlot,
-                connecting = feed.phase == HqPhase.Connecting,
-            ) { context.openHq(it) }
         }
-        if (suggested.isNotEmpty()) SuggestedRow(suggested, launch)
+        if (suggested.isNotEmpty()) Box(Modifier.readableWidth()) { SuggestedRow(suggested, launch) }
         // Under the thumb, with the apps.
-        if (minimal) HomeSearchPill(openSearch, hqApp, launch)
+        if (minimal) Box(Modifier.readableWidth()) { HomeSearchPill(openSearch, hqApp, launch) }
     }
 }
+
+/** What waits on an answer from the owner. */
+internal fun TodayWidgetRows.onlyNeeds(): TodayWidgetRows =
+    TodayWidgetRows(approvalCount = approvalCount, approvals = approvals, approvalFailed = approvalFailed, asks = asks)
+
+/** Everything else there is to look at. */
+internal fun TodayWidgetRows.withoutNeeds(): TodayWidgetRows =
+    copy(approvalCount = 0, approvals = emptyList(), approvalFailed = false, asks = emptyList())
 
 /** The card that says how HQ is doing: live facts, facts from before it went away, or that it is on its way. */
 private fun hqStatus(

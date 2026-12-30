@@ -13,6 +13,12 @@ internal object Tokens {
     val SmallRadius = 12.dp
     val TouchTarget = 48.dp
     val KeyHeight = 54.dp
+    /** A tablet has the room, and is typed on with whole hands. */
+    val TabletKeyHeight = 60.dp
+    /** As wide as the words above the keys and the clipboard go, so an eye need not cross a tablet. */
+    val ReadingWidth = 720.dp
+    /** A number pad as wide as a tablet is a stretch for one thumb. */
+    val PadWidth = 480.dp
     /** For a phone on its side, where the screen is short. */
     val CompactTouchTarget = 40.dp
     val CompactKeyHeight = 34.dp

@@ -46,7 +46,7 @@ internal class Typist(
     private var lastShiftAt = 0L
     private var lastSpaceAt = 0L
 
-    fun open(editor: EditorInfo?, restarting: Boolean, compact: Boolean) {
+    fun open(editor: EditorInfo?, restarting: Boolean, compact: Boolean, tablet: Boolean = false) {
         val inputType = editor?.inputType ?: InputType.TYPE_NULL
         options = editor?.imeOptions ?: 0
         capsModes = requestedCapsMode(inputType)
@@ -60,11 +60,11 @@ internal class Typist(
         // Some apps restart the same box after every few letters; what was just done there still counts.
         if (!restarting) {
             forgetLast()
-            layout = KeyboardLayout.opening(field, compact)
+            layout = KeyboardLayout.opening(field, compact, tablet)
         } else if (layout.field.kind != field.kind) {
-            layout = KeyboardLayout.opening(field, compact)
+            layout = KeyboardLayout.opening(field, compact, tablet)
         } else {
-            layout = layout.copy(field = field, compact = compact)
+            layout = layout.copy(field = field, compact = compact, tablet = tablet)
         }
         box.open(editor?.initialSelStart ?: -1, editor?.initialSelEnd ?: -1)
     }

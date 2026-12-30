@@ -40,6 +40,7 @@ object HqStateFeed {
     private const val INBOX_ROWS = 50
     private const val FOLLOWED_CALL_SECONDS = 10L
     private const val OWN_HQ = "own"
+    private const val FAILURE_SHOWN_MS = 60_000L
     const val HOME_PACKAGE = "online.agenthq.home"
 
     @Volatile private var lastAt = 0L
@@ -93,10 +94,13 @@ object HqStateFeed {
                 newestApproval = newest,
                 approvalItems = approvalItems(items),
                 askItems = asksFromJson(items),
-                approvalErrorAt = 0L,
+                // An answer that failed to send is still said for a while; this read does not mean it went.
+                approvalErrorAt = recentFailure(it.approvalErrorAt, System.currentTimeMillis()),
             )
         }
     }
+
+    internal fun recentFailure(errorAt: Long, nowMs: Long): Long = if (nowMs - errorAt < FAILURE_SHOWN_MS) errorAt else 0L
 
     /** Kept for a caller that has only the count; the approval widget reads the item list through the overload above. */
     @JvmStatic

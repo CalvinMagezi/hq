@@ -77,7 +77,11 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        typist.open(attribute, restarting, compact = resources.configuration.screenHeightDp < COMPACT_BELOW_DP)
+        typist.open(
+            attribute, restarting,
+            compact = resources.configuration.screenHeightDp < COMPACT_BELOW_DP,
+            tablet = resources.configuration.smallestScreenWidthDp >= TABLET_FROM_DP,
+        )
         clips = null
         if (store.outdated) readPersonal()
         micShown = !isPassword(attribute?.inputType ?: InputType.TYPE_NULL)
@@ -205,3 +209,5 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
 
 /** A window shorter than this is a phone on its side. */
 private const val COMPACT_BELOW_DP = 480
+/** A screen whose short side is at least this is a tablet. */
+private const val TABLET_FROM_DP = 600

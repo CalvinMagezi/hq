@@ -18,6 +18,9 @@ internal class KeyTouches(
     private val rows: () -> List<List<Key>>,
     private val on: Listener,
 ) {
+    /** The part of the usual distances a slide takes: less on wide keys, so a thumb goes no farther than on a phone. */
+    var slideScale = 1f
+
     interface Listener {
         /** A finger landed on [at]. */
         fun landed(at: KeyPosition)
@@ -67,17 +70,18 @@ internal class KeyTouches(
     /** A finger is moving. Only one that rests on the space bar, with nothing typed after it, means anything. */
     fun move(finger: Long, x: Float) {
         if (sliding == finger) {
-            while (x - slidFrom >= SLIDE_STEP) step(1)
-            while (slidFrom - x >= SLIDE_STEP) step(-1)
+            val each = SLIDE_STEP * slideScale
+            while (x - slidFrom >= each) step(1)
+            while (slidFrom - x >= each) step(-1)
             return
         }
         val touch = fingers[finger] ?: return
-        if (pending !== touch || touch.key.label != " " || abs(x - touch.downX) < SLIDE_START) return
+        if (pending !== touch || touch.key.label != " " || abs(x - touch.downX) < SLIDE_START * slideScale) return
         if (!on.slideStarted()) return
         pending = null
         sliding = finger
         // The first character goes at once, so the slide is felt to have begun.
-        slidFrom = x - if (x > touch.downX) SLIDE_STEP else -SLIDE_STEP
+        slidFrom = x - (if (x > touch.downX) SLIDE_STEP else -SLIDE_STEP) * slideScale
         move(finger, x)
     }
 
@@ -91,7 +95,7 @@ internal class KeyTouches(
     }
 
     private fun step(by: Int) {
-        slidFrom += by * SLIDE_STEP
+        slidFrom += by * SLIDE_STEP * slideScale
         on.slide(by)
     }
 

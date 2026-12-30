@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.CircleShape
@@ -154,7 +157,7 @@ internal fun AppDrawer(
 
     Column(Modifier.fillMaxSize().imePadding().testTag("home-drawer").semantics { paneTitle = pane }) {
         Row(
-            Modifier.fillMaxWidth().padding(bottom = Tokens.Gap),
+            Modifier.readableWidth().padding(bottom = Tokens.Gap),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Gap),
         ) {
@@ -210,7 +213,7 @@ private fun DrawerSearchResults(
     val list = remember { LazyListState() }
     LaunchedEffect(query) { list.scrollToItem(0) }
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.readableWidth().fillMaxHeight(),
         state = list,
         overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
         flingBehavior = if (reduceMotion) NoScrollFling else ScrollableDefaults.flingBehavior(),
@@ -271,6 +274,10 @@ private fun DrawerSearchResults(
 }
 
 internal fun LazyListScope.appRows(apps: List<LaunchableApp>, launch: (LaunchableApp) -> Unit) {
+    items(apps, key = LaunchableApp::id) { app -> SearchRow(app.label, app = app) { launch(app) } }
+}
+
+internal fun LazyGridScope.appCells(apps: List<LaunchableApp>, launch: (LaunchableApp) -> Unit) {
     items(apps, key = LaunchableApp::id) { app -> SearchRow(app.label, app = app) { launch(app) } }
 }
 

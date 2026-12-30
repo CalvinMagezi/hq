@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -37,7 +38,7 @@ internal class ClipActions(
 /** The list of copies, shown in place of the keys and as tall as them. */
 @Composable
 internal fun ClipboardPanel(clips: List<Clip>, height: Dp, actions: ClipActions) {
-    Column(Modifier.fillMaxWidth().height(height)) {
+    Column(Modifier.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = Tokens.ReadingWidth).height(height)) {
         // The words here start and end where the words in the cards below do.
         Row(Modifier.fillMaxWidth().padding(start = Tokens.Inset + Tokens.KeyInset - Tokens.Gap, end = Tokens.KeyInset), verticalAlignment = Alignment.CenterVertically) {
             Action(stringResource(R.string.back_to_keys), Tokens.Ink, actions.close)

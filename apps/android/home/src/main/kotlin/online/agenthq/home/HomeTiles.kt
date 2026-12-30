@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -48,8 +49,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+
+/** A screen whose short side is at least this is a tablet. */
+private const val TABLET_FROM_DP = 600
+private val DrawerCell = 112.dp
 
 @Composable
 internal fun HomeRow(
@@ -102,7 +108,7 @@ internal fun AppDrawerGrid(
     launch: (LaunchableApp) -> Unit,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(HOME_COLUMNS),
+        columns = if (LocalConfiguration.current.smallestScreenWidthDp >= TABLET_FROM_DP) GridCells.Adaptive(DrawerCell) else GridCells.Fixed(HOME_COLUMNS),
         modifier = Modifier.fillMaxSize(),
         userScrollEnabled = !arrangement.holdingIcon,
         verticalArrangement = Arrangement.spacedBy(Tokens.Gap),

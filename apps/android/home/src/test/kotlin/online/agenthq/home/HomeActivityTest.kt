@@ -186,6 +186,23 @@ class HomeActivityTest {
         }
     }
 
+    @Test
+    @Config(sdk = [33], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun aTabletListsAllAppsInColumns() {
+        install("clock", "Clock")
+        install("maps", "Maps")
+        Robolectric.buildActivity(HomeActivity::class.java).use { home ->
+            home.setup()
+            waitFor("Search")
+            compose.onNodeWithTag("home-pager").performTouchInput { swipeLeft() }
+            waitFor("All apps")
+            val clock = compose.onNodeWithText("Clock").fetchSemanticsNode().boundsInRoot
+            val maps = compose.onNodeWithText("Maps").fetchSemanticsNode().boundsInRoot
+            assertEquals("side by side", clock.top, maps.top)
+            assertTrue(maps.left >= clock.right)
+        }
+    }
+
     @Test fun searchWorksOutASum() {
         install("maps", "Maps")
         Robolectric.buildActivity(HomeActivity::class.java).use { home ->
