@@ -48,6 +48,20 @@ pub struct CoderRun {
     /// The syntax gate's report when the last push was refused: the files, lines and columns the
     /// coder must repair before the push is tried again.
     pub syntax: Option<String>,
+    /// The computer the coder runs on; `None` runs it here.
+    pub computer: Option<OnComputer>,
+}
+
+/// A coder run sent to another computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnComputer {
+    pub host: String,
+    /// A checkout of the repository on that computer.
+    pub folder: String,
+    /// The commit `checkout` was made from.
+    pub commit: String,
+    /// What the session had already changed, for the computer to start from.
+    pub changes: Vec<FilePatch>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -417,9 +431,11 @@ impl Machine {
             .with_conn(move |c| hq_db::session_briefs::get(c, &id))
             .map_err(fail)?
             .unwrap_or_else(|| goal.to_string());
+        let computer = self.on_computer(&row)?;
         let mut last = None;
         for model in candidates {
             let run = CoderRun {
+                computer: computer.clone(),
                 session_id: self.session_id.clone(),
                 checkout: checkout.clone(),
                 goal: brief.clone(),
@@ -882,6 +898,34 @@ impl Machine {
             .map_err(|e| Halt::Failed(format!("{e:#}")))?;
         self.event("restored", json!({ "patches": n, "from": cp.phase }));
         Ok(())
+    }
+
+    /// Where this session's coder runs, with what that computer needs to start from here.
+    fn on_computer(&self, row: &hq_db::edge_sessions::EdgeRow) -> Step<Option<OnComputer>> {
+        let (Some(host), Some(folder)) = (&row.computer, &row.computer_folder) else {
+            return Ok(None);
+        };
+        let commit = row
+            .start_sha
+            .clone()
+            .or_else(|| row.base_commit.clone())
+            .ok_or_else(|| Halt::Failed("HQ does not know which commit this checkout is".into()))?;
+        let id = self.session_id.clone();
+        let saved = self
+            .db
+            .with_conn(move |c| hq_db::edge_checkpoints::load(c, &id))
+            .map_err(fail)?
+            .and_then(|cp| serde_json::from_str::<Baseline>(&cp.baseline).ok())
+            .ok_or_else(|| {
+                Halt::Failed("HQ has no record of the checkout as it was cloned".into())
+            })?;
+        let checkout = PathBuf::from(row.checkout_path.clone().unwrap_or_default());
+        Ok(Some(OnComputer {
+            host: host.clone(),
+            folder: folder.clone(),
+            commit,
+            changes: snapshot::diff(&checkout, &saved),
+        }))
     }
 
     /// What the coder changed since the clone, kept in the checkpoint.

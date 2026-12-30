@@ -349,6 +349,9 @@ pub struct Host {
     /// Read by every start while it runs; a handover takes it, so no agent is started that the
     /// new image would not be told about.
     starts: RwLock<()>,
+    /// HQ's own coder jobs on this computer.
+    #[cfg(unix)]
+    coder: crate::coder_jobs::Jobs,
 }
 
 /// The start-rate breaker: more than `max` starts within `window` locks the host.
@@ -419,6 +422,8 @@ impl Host {
             burst_limit: None,
             recent_starts: Mutex::new(VecDeque::new()),
             starts: RwLock::new(()),
+            #[cfg(unix)]
+            coder: Default::default(),
         }
     }
 
@@ -1140,6 +1145,24 @@ impl Host {
     /// Where this host keeps its socket and hook files, once it serves.
     pub(crate) fn run_dir(&self) -> Option<PathBuf> {
         lock(&self.run_dir).clone()
+    }
+
+    /// One `coder.*` call, see [`crate::coder_jobs`].
+    pub(crate) fn coder_call(
+        &self,
+        root: &std::path::Path,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, crate::coder_jobs::Failure> {
+        let run_dir = self
+            .run_dir()
+            .ok_or(("unavailable", "the host has no run directory".to_string()))?;
+        let ground = crate::coder_jobs::Ground {
+            root,
+            run_dir: &run_dir,
+            hq: &self.hq_paths,
+        };
+        self.coder.call(&ground, method, params)
     }
 
     /// Runs one command nobody approved behind the wall this host's agents have.

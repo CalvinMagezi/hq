@@ -207,7 +207,9 @@ the phone, and nobody else, the HQ project included, holds a way in. "Back to HQ
 (`docs/security/LOCKBOX.md`, "GitHub"). HQ's own coding
 worker is the `hq-edge` harness (`harness_session_spawn` with `harness: "hq-edge"`): it fetches the
 repository, edits it, GitHub's CI tests the `hq/` branch and the person reviews and merges. The old
-phone start button and job controls for the retired queue are gone. Plan:
+phone start button and job controls for the retired queue are gone. The same coder can do the
+editing, building and testing on one of your computers, with the model still asked by HQ
+([CODER_ON_COMPUTERS.md](CODER_ON_COMPUTERS.md)). Plan:
 [plans/mobile-helpers.md](plans/mobile-helpers.md).
 
 ## The bridge on the phone
