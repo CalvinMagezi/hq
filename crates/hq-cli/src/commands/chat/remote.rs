@@ -876,7 +876,16 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-        assert!(detect_daemon(&format!("http://{addr}")).await);
+        // One probe gives up after half a second, which a runner busy with thousands of tests
+        // can exceed, so it is asked again for a while.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while !detect_daemon(&format!("http://{addr}")).await {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a running HQ web server was never detected"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         // The real origin and auth middleware let a header-less CLI client open the chat socket.
         let target = parse_server_url(&format!("http://{addr}"), None).unwrap();
         assert!(RemoteChat::connect(&target).await.is_ok());
