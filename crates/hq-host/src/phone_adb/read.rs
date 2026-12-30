@@ -93,6 +93,17 @@ pub fn screen(power: &str, policy: &str) -> Screen {
     }
 }
 
+/// Whether the lock screen asks for nothing: the keyguard's own line in `dumpsys window policy`
+/// says `secure=false`. A dump that does not say so is taken as asking for something.
+pub fn lock_asks_nothing(policy: &str) -> bool {
+    let mut said = policy
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("secure="))
+        .peekable();
+    said.peek().is_some() && said.all(|l| l == "secure=false")
+}
+
 /// The packages named by the focused window and the focused app, from
 /// `dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'`. Every line that names one gives its
 /// `u0 <package>/`; a line that names none (`mCurrentFocus=null`, the notification shade) gives

@@ -24,7 +24,7 @@
 
 mod read;
 mod runner;
-pub(crate) use read::{Screen as PhoneScreen, screen as phone_screen};
+pub(crate) use read::{Screen as PhoneScreen, lock_asks_nothing, screen as phone_screen};
 #[cfg(test)]
 mod script_tests;
 #[cfg(test)]

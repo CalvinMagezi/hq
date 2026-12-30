@@ -112,12 +112,13 @@ so never tap Allow on a question you did not expect.
 - **A restart of the phone ends it.** Unlock the phone, make sure its host is running, turn Wireless debugging on and
   press **Restore phone** on the Screen page. The host finds the new port on the phone itself, so there is nothing to
   type and no new code. Only you can press it.
-- **Screen lock.** To unlock it from the Screen page, or let HQ open it by itself, on the phone's Linux run `hq host phone-pin` and type its PIN
+- **Screen lock.** A lock screen that only needs a swipe needs no setup: **Unlock** is on the Screen page, and HQ can
+  open it by itself with no card. For a lock screen with a PIN, on the phone's Linux run `hq host phone-pin` and type it
   (digits only). Ask HQ to unlock it, or let it: no card is shown, storing the PIN is your yes. The PIN is typed only
   while the phone says it is locked, twice at most if it is wrong, and is never sent to HQ or shown to the model. It is a
   file only that Linux user can read, so anything else running as that user can read it too. Outside agents and helpers
   cannot ask HQ to unlock. `hq host phone-pin forget` removes it. **Stop everything** does not.
-- **Lock.** A phone with its PIN stored has **Lock** beside **Unlock**. It turns the screen off, and the page stops
+- **Lock.** A phone that has **Unlock** has **Lock** beside it. It turns the screen off, and the page stops
   looking, since looking wakes the screen. The phone locks as its own settings say: keep "power button instantly locks"
   on (Android's usual setting). A second Screens page left open on the same phone would wake it again.
 - **Android 12 and newer stop extra background programs**, which ends helpers part way. From that Linux, once:

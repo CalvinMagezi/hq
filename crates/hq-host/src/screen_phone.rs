@@ -128,7 +128,7 @@ pub(crate) fn add_to_status(status: &mut Value) {
         }
         for phone in &mut listed {
             let serial = phone["serial"].as_str().unwrap_or_default();
-            if screen_phone_unlock::can_unlock(serial, &dir) {
+            if screen_phone_unlock::can_unlock(&adb, serial, &dir) {
                 phone["unlock"] = json!(true);
             }
         }
