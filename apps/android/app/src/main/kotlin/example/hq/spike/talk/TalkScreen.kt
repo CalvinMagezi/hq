@@ -144,7 +144,10 @@ object TalkWords {
     /** It never began for want of a model, which the owner can change on the spot. */
     val NO_MODEL = listOf("no_lender", "busy", "no_model", "version").map { TalkSession.NO + it }
 
-    fun usual(w: Words, u: TalkUsual.Usual): String = w.s(R.string.talk_usual, seconds(u.half), seconds(u.most))
+    fun usual(w: Words, u: TalkUsual.Usual): String = listOfNotNull(
+        w.s(R.string.talk_usual, seconds(u.half), seconds(u.most)),
+        u.parts?.let { w.s(R.string.talk_usual_parts, seconds(it.hear), seconds(it.think), seconds(it.voice)) },
+    ).joinToString(" ")
 
     private fun seconds(ms: Long) = String.format(Locale.ROOT, "%.1f", ms / 1000.0)
 

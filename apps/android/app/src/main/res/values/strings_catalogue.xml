@@ -7940,6 +7940,7 @@
     <string name="talk_lend_on">Think with this Mac</string>
     <string name="talk_lend_note">Your phone hears and speaks by itself. With this on, its words come to the quick model on this Mac for the length of a talk. AgentHQ must be open here.</string>
     <string name="talk_usual">Lately half the answers began within %1$s s, and nine in ten within %2$s s.</string>
+    <string name="talk_usual_parts">Usually %1$s s of that is hearing you out, %2$s s thinking and %3$s s finding its voice.</string>
     <string name="talk_getting_ready">Getting ready</string>
     <string name="talk_listening">Listening</string>
     <string name="talk_thinking">Thinking</string>

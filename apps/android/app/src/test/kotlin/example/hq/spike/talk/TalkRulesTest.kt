@@ -26,6 +26,12 @@ class TalkRulesTest {
         repeat(300) { kept = TalkUsual.add(kept, 700) }
         assertEquals(200, kept.split(',').size)
         assertEquals(TalkUsual.Usual(700, 700), TalkUsual.of(kept))
+
+        var parts = ""
+        for (think in listOf(900L, 4_000L, 1_000L, 1_100L)) parts = TalkUsual.addParts(parts, TalkWaits(300, 20, think, 200))
+        assertNull(TalkUsual.parts(parts))
+        parts = TalkUsual.addParts(parts, TalkWaits(300, 20, 5_000, 900))
+        assertEquals(TalkUsual.Parts(320, 1_100, 200), TalkUsual.parts(parts))
     }
 
     @Test fun onlyWhatIsInTheEarsCountsAsEarbuds() {

@@ -129,7 +129,10 @@ object TalkUsual {
     /** Fewer say nothing. */
     private const val ENOUGH = 5
 
-    data class Usual(val half: Long, val most: Long)
+    data class Usual(val half: Long, val most: Long, val parts: Parts? = null)
+
+    /** Where the wait usually goes: hearing that the person has finished, HQ's answer, and making its first sound. */
+    data class Parts(val hear: Long, val think: Long, val voice: Long)
 
     fun add(kept: String, total: Long): String = (read(kept) + total).takeLast(KEPT).joinToString(",")
 
@@ -137,6 +140,17 @@ object TalkUsual {
         val latest = read(kept).takeLast(TOLD).sorted()
         if (latest.size < ENOUGH) return null
         return Usual(latest[(latest.size - 1) / 2], latest[(latest.size * 9 + 9) / 10 - 1])
+    }
+
+    fun addParts(kept: String, waits: TalkWaits): String =
+        (kept.split(',').filter { it.isNotEmpty() } + "${waits.turn + waits.words}:${waits.think}:${waits.voice}").takeLast(TOLD).joinToString(",")
+
+    /** The middle one of each part. */
+    fun parts(kept: String): Parts? {
+        val all = kept.split(',').map { one -> one.split(':').mapNotNull { it.toLongOrNull() } }.filter { it.size == 3 }
+        if (all.size < ENOUGH) return null
+        val (hear, think, voice) = List(3) { i -> all.map { it[i] }.sorted()[(all.size - 1) / 2] }
+        return Parts(hear, think, voice)
     }
 
     private fun read(kept: String) = kept.split(',').mapNotNull { it.toLongOrNull() }

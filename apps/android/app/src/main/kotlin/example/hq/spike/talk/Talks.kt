@@ -19,6 +19,7 @@ object Talks {
     private const val KEY_VOICE = "voice"
     private const val KEY_ROUNDS = "rounds"
     private const val KEY_WAITS = "waits"
+    private const val KEY_WAIT_PARTS = "wait_parts"
     /** The voices to choose from, by the number the voice model gives them. The first is the usual one. The same two as on the Mac. */
     val VOICES = listOf(0, 5)
     @Volatile private var session: TalkSession? = null
@@ -31,14 +32,22 @@ object Talks {
 
     fun setVoice(c: Context, voice: Int) = prefs(c).edit().putInt(KEY_VOICE, voice).apply()
 
-    fun usual(c: Context): TalkUsual.Usual? = TalkUsual.of(prefs(c).getString(KEY_WAITS, "").orEmpty())
+    fun usual(c: Context): TalkUsual.Usual? = prefs(c).let { kept ->
+        TalkUsual.of(kept.getString(KEY_WAITS, "").orEmpty())?.copy(parts = TalkUsual.parts(kept.getString(KEY_WAIT_PARTS, "").orEmpty()))
+    }
 
     private fun build(app: Context): TalkSession {
         val main = Handler(Looper.getMainLooper())
         return TalkSession(
             phone = Phone(app),
             dial = { callee -> TalkSocket(HqServices.get(app).client, callee) },
-            answered = { total -> prefs(app).let { it.edit().putString(KEY_WAITS, TalkUsual.add(it.getString(KEY_WAITS, "").orEmpty(), total)).apply() } },
+            answered = { waits ->
+                val kept = prefs(app)
+                kept.edit()
+                    .putString(KEY_WAITS, TalkUsual.add(kept.getString(KEY_WAITS, "").orEmpty(), waits.total))
+                    .putString(KEY_WAIT_PARTS, TalkUsual.addParts(kept.getString(KEY_WAIT_PARTS, "").orEmpty(), waits))
+                    .apply()
+            },
             later = { ms, work -> main.postDelayed(work, ms) },
         )
     }

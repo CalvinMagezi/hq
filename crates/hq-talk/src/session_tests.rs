@@ -28,6 +28,8 @@ impl FrontModel for Scripted {
 struct Hq {
     saved: Mutex<Vec<Line>>,
     looked: Mutex<Vec<String>>,
+    /// How long a look takes.
+    look_takes: Mutex<Duration>,
     handed: Mutex<Vec<String>>,
     stopped: Mutex<Vec<String>>,
     changed: Mutex<Vec<(String, String)>>,
@@ -56,6 +58,8 @@ impl Desk for Hq {
     }
     async fn look(&self, words: &str) -> Result<String> {
         self.looked.lock().unwrap().push(words.into());
+        let takes = *self.look_takes.lock().unwrap();
+        tokio::time::sleep(takes).await;
         Ok("The garage closes at five on Saturday.".into())
     }
     async fn hand(&self, line: u64) -> Result<Job> {
@@ -268,10 +272,10 @@ async fn an_answer_is_said_and_both_sides_are_saved() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn it_looks_and_then_answers_and_says_something_meanwhile() {
+async fn it_looks_and_then_answers_without_a_word_about_looking() {
     let mut room = room(&["LOOK: garage Saturday", "It closes at five."]);
     room.heard(1, "When does the garage close?");
-    assert_eq!(room.hear_out().await, "Let me look. It closes at five.");
+    assert_eq!(room.hear_out().await, "It closes at five.");
     let (_, hq, model) = room.end().await;
     assert_eq!(*hq.looked.lock().unwrap(), ["garage Saturday"]);
     let asked = model.asked.lock().unwrap();
@@ -282,6 +286,104 @@ async fn it_looks_and_then_answers_and_says_something_meanwhile() {
             .content
             .contains("closes at five on Saturday")
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_about_their_things_is_looked_up_while_they_speak() {
+    let mut room = room(&["It closes at five."]);
+    for text in ["When did", "When did I say the garage"] {
+        room.voice(Event::Partial { text: text.into() });
+    }
+    let so_far = "When did I say the garage closes";
+    room.voice(Event::Partial {
+        text: so_far.into(),
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(*room.hq.looked.lock().unwrap(), [so_far]);
+    room.heard(1, "When did I say the garage closes?");
+    assert_eq!(room.hear_out().await, "It closes at five.");
+    let (_, hq, model) = room.end().await;
+    assert_eq!(
+        hq.looked.lock().unwrap().len(),
+        1,
+        "it is not looked up twice"
+    );
+    let asked = model.asked.lock().unwrap();
+    let last = &asked[0].last().unwrap().content;
+    assert!(last.contains("closes at five on Saturday"), "{last}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_ahead_that_takes_too_long_holds_nothing_up() {
+    let mut room = room(&["I don't have that here."]);
+    *room.hq.look_takes.lock().unwrap() = Duration::from_secs(10);
+    let from = Instant::now();
+    room.heard(1, "What did we pay for the fence?");
+    assert_eq!(room.hear_out().await, "I don't have that here.");
+    assert!(from.elapsed() < Duration::from_secs(2));
+    let (_, _, model) = room.end().await;
+    let asked = model.asked.lock().unwrap();
+    assert_eq!(asked[0].last().unwrap().role, Role::User);
+    assert_eq!(asked[0].len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_answer_gets_a_word_in_between_that_is_not_saved_and_not_the_next_time() {
+    let mut room = room(&[
+        "LOOK: garage",
+        "At five.",
+        "LOOK: garage again",
+        "Still five.",
+        "LOOK: garage once more",
+        "Five.",
+    ]);
+    *room.hq.look_takes.lock().unwrap() = Duration::from_secs(8);
+    let mut heard = Vec::new();
+    for turn in 1..=3 {
+        room.heard(turn, "When does the garage close?");
+        heard.push(room.hear_out().await);
+    }
+    assert_eq!(
+        heard,
+        [
+            "One moment. At five.",
+            "Still five.",
+            "Give me a second. Five."
+        ]
+    );
+    let (_, hq, _) = room.end().await;
+    let hq_said: Vec<_> = saved(&hq)
+        .into_iter()
+        .filter(|(who, _)| *who == Who::Hq)
+        .map(|(_, text)| text)
+        .collect();
+    assert_eq!(hq_said, ["At five.", "Still five.", "Five."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cutting_in_on_the_word_in_between_leaves_no_line_of_it() {
+    for (heard, kept) in [
+        ("One moment.", None),
+        ("One moment. At", Some("At")),
+        ("One mo", None),
+    ] {
+        let mut room = room(&["LOOK: garage", "At five."]);
+        *room.hq.look_takes.lock().unwrap() = Duration::from_secs(8);
+        room.heard(1, "When does the garage close?");
+        let (reply, _) = room.reply().await;
+        room.voice(Event::Sounding { reply, waits: None });
+        room.voice(Event::CutIn {
+            reply,
+            heard: heard.into(),
+        });
+        let (_, hq, _) = room.end().await;
+        let hq_said: Vec<_> = saved(&hq)
+            .into_iter()
+            .filter(|(who, _)| *who == Who::Hq)
+            .map(|(_, text)| text)
+            .collect();
+        assert_eq!(hq_said, kept.into_iter().collect::<Vec<_>>(), "{heard}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

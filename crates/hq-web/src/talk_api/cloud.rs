@@ -16,7 +16,7 @@ use axum::response::IntoResponse;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use hq_core::config::{
-    Audience, BackendEntry, EgressConfig, HqConfig, model_audience, split_egress_rule,
+    Audience, BackendEntry, BackendKind, EgressConfig, HqConfig, model_audience, split_egress_rule,
 };
 use hq_core::types::{ChatMessage, MessageRole};
 use hq_llm::backend_chain::{ConfigCredentials, api_provider};
@@ -29,9 +29,10 @@ use hq_tools::egress_gate::Gate;
 use hq_tools::task_lifecycle_settings::edit_config_text;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// The quick model by the name every HQ knows it by, for an HQ with no `backends:` chain.
 const QUICK: &str = "fast";
@@ -42,6 +43,14 @@ const BEGIN_WITHIN: Duration = Duration::from_secs(20);
 /// Whatever the chat's own setting is: somebody waits in silence for each answer. Work that needs
 /// thinking about goes to HQ. A provider that does not know the word is asked again without it.
 const EFFORT: &str = "low";
+/// Less than that, for a model whose own list says that it can.
+const LEAST: &str = "none";
+/// A connection nobody used for this long may be closed by now. Opening one takes several trips to
+/// the provider, which over mobile data is a second of silence.
+const STILL_OPEN: Duration = Duration::from_secs(20);
+
+/// Which models on Copilot can answer without thinking first, by name, as Copilot listed them.
+static ANSWERS_AT_ONCE: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Mutex::default);
 
 /// A model of a provider's that may answer in a talk.
 pub(super) struct Cloud {
@@ -129,12 +138,13 @@ pub(super) fn open(state: &WsState) -> Option<Cloud> {
     }
     let Choice {
         provider,
+        at_once,
         model,
         audience,
         ..
     } = found?;
     Some(Cloud {
-        model: Arc::new(CloudModel { provider, model }),
+        model: Arc::new(CloudModel::new(provider, at_once, model)),
         door: Door::new(state, config.egress.clone(), audience),
     })
 }
@@ -143,6 +153,8 @@ struct Choice {
     /// What `talk.cloud_model` says for it.
     id: String,
     provider: Arc<dyn LlmProvider>,
+    /// The same one, asked not to think at all. Only where a list can say whether it may be.
+    at_once: Option<Arc<dyn LlmProvider>>,
     model: String,
     audience: Audience,
 }
@@ -173,6 +185,7 @@ fn choices(config: &HqConfig) -> Vec<Choice> {
         return vec![Choice {
             id: picked.to_string(),
             provider: Arc::new(hq_llm::router::LlmRouter::from_env()),
+            at_once: None,
             model: model.to_string(),
             audience,
         }];
@@ -190,9 +203,13 @@ fn choices(config: &HqConfig) -> Vec<Choice> {
             let provider = api_provider(&for_talk(entry), &creds)
                 .inspect_err(|e| tracing::debug!("no model for a talk from {}: {e}", entry.name))
                 .ok()??;
+            let at_once = on_copilot(entry)
+                .then(|| api_provider(&thinking(entry, LEAST), &creds).ok().flatten())
+                .flatten();
             Some(Choice {
                 id: entry.name.clone(),
                 provider,
+                at_once,
                 model,
                 audience,
             })
@@ -208,15 +225,84 @@ fn for_talk(entry: &BackendEntry) -> BackendEntry {
         .effort
         .clone()
         .filter(|e| matches!(e.as_str(), "none" | "minimal"));
+    thinking(entry, less.as_deref().unwrap_or(EFFORT))
+}
+
+fn thinking(entry: &BackendEntry, effort: &str) -> BackendEntry {
     BackendEntry {
-        effort: Some(less.unwrap_or_else(|| EFFORT.into())),
+        effort: Some(effort.into()),
         ..entry.clone()
     }
 }
 
+fn on_copilot(entry: &BackendEntry) -> bool {
+    let host = |at: &str| at.contains("githubcopilot.com");
+    entry.kind == BackendKind::OpenaiCompatible
+        && entry.resolved_endpoint().is_some_and(|at| host(&at))
+}
+
 struct CloudModel {
     provider: Arc<dyn LlmProvider>,
+    at_once: Option<Arc<dyn LlmProvider>>,
     model: String,
+    /// When it last answered or its connection was opened.
+    used: Mutex<Option<Instant>>,
+}
+
+impl CloudModel {
+    fn new(
+        provider: Arc<dyn LlmProvider>,
+        at_once: Option<Arc<dyn LlmProvider>>,
+        model: String,
+    ) -> Self {
+        Self {
+            provider,
+            at_once,
+            model,
+            used: Mutex::default(),
+        }
+    }
+
+    fn may_answer_at_once(&self) -> Option<bool> {
+        let known = ANSWERS_AT_ONCE.lock().unwrap();
+        known.get(&self.model).copied()
+    }
+
+    /// The provider as it is to be asked now.
+    fn asked(&self) -> &Arc<dyn LlmProvider> {
+        match &self.at_once {
+            Some(at_once) if self.may_answer_at_once() == Some(true) => at_once,
+            _ => &self.provider,
+        }
+    }
+
+    /// Reads once whether the model can do without thinking. Asking one that cannot would cost a
+    /// refusal each time.
+    fn learn(&self) {
+        if self.at_once.is_none() || self.may_answer_at_once().is_some() {
+            return;
+        }
+        let model = self.model.clone();
+        tokio::spawn(async move {
+            match hq_llm::copilot_catalog::fetch_live_catalog().await {
+                Ok((all, _)) => {
+                    let can = all
+                        .iter()
+                        .any(|m| m.id == model && takes(&m.supports, LEAST));
+                    ANSWERS_AT_ONCE.lock().unwrap().insert(model, can);
+                }
+                Err(e) => tracing::debug!("what the talk's model can do is not known: {e}"),
+            }
+        });
+    }
+}
+
+/// Whether a model's list of what it supports names this much thinking.
+fn takes(supports: &serde_json::Map<String, Value>, effort: &str) -> bool {
+    supports
+        .get("reasoning_effort")
+        .and_then(Value::as_array)
+        .is_some_and(|levels| levels.iter().any(|level| level == effort))
 }
 
 #[async_trait]
@@ -228,7 +314,9 @@ impl FrontModel for CloudModel {
             max_tokens: Some(MOST_TOKENS),
             ..Default::default()
         };
-        let asked = hq_llm::with_origin(hq_llm::origin::CHAT, self.provider.chat_stream(&request));
+        let provider = self.asked();
+        *self.used.lock().unwrap() = Some(Instant::now());
+        let asked = hq_llm::with_origin(hq_llm::origin::CHAT, provider.chat_stream(&request));
         let words = tokio::time::timeout(BEGIN_WITHIN, asked)
             .await
             .context("the provider took too long")??;
@@ -249,8 +337,18 @@ impl FrontModel for CloudModel {
 
     /// Opens the connection and nothing more: no words are sent before the owner speaks.
     async fn warm(&self, _known: &str) -> Result<()> {
+        self.learn();
         self.provider.warm().await;
+        *self.used.lock().unwrap() = Some(Instant::now());
         Ok(())
+    }
+
+    /// Opens the connection again when it has been quiet, while the person is still speaking.
+    async fn soon(&self) {
+        let open = |at: &Instant| at.elapsed() < STILL_OPEN;
+        if !self.used.lock().unwrap().as_ref().is_some_and(open) {
+            self.provider.warm().await;
+        }
     }
 }
 
