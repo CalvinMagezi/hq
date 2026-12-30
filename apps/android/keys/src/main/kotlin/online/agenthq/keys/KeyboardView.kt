@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +65,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -93,7 +95,7 @@ internal fun KeyboardView(
     // Large text makes the words above the keys larger, but a letter only has its key to grow in.
     val density = LocalDensity.current
     val keyDensity = Density(density.density, density.fontScale.coerceAtMost(MAX_KEY_TEXT_SCALE))
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, LocalIndication provides PressWash) {
         Column(
             // From Android 15 the keyboard's window runs under the navigation bar.
             Modifier.fillMaxWidth().background(Tokens.Ground)
@@ -482,7 +484,7 @@ private fun VoiceLine(state: VoiceState, modifier: Modifier) {
             stringResource(text),
             maxLines = 2,
             autoSize = shrinkToFit(14.sp),
-            style = TextStyle(color = if (state is VoiceState.Problem) Tokens.Muted else Tokens.BrandGreen),
+            style = TextStyle(color = if (state is VoiceState.Problem) Tokens.Muted else Tokens.BrandGreen, textAlign = TextAlign.Center),
         )
     }
 }

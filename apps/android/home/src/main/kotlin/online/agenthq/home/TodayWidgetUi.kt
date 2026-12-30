@@ -66,10 +66,17 @@ internal fun TodayWidgetGroup(
 ) {
     if (!rows.hasContent) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
-        if (rows.approvalCount > 0 || rows.approvals.isNotEmpty() || rows.approvalFailed) {
-            ApprovalsWidget(rows, pendingApprovalId, noAnswer, onApprovalVerdict, onOpenAsks)
+        val approvals = rows.approvalCount > 0 || rows.approvals.isNotEmpty()
+        val trouble = when {
+            rows.approvalFailed -> R.string.widget_approval_failed
+            noAnswer -> R.string.widget_no_answer
+            else -> null
         }
-        if (rows.asks.isNotEmpty()) AsksWidget(rows.asks, pendingApprovalId, onAskChoice, onOpenAsks)
+        // What went wrong with an answer is said on the approvals card, or under the questions where there is none.
+        if (approvals || (rows.asks.isEmpty() && rows.approvalFailed)) {
+            ApprovalsWidget(rows, pendingApprovalId, trouble, onApprovalVerdict, onOpenAsks)
+        }
+        if (rows.asks.isNotEmpty()) AsksWidget(rows.asks, pendingApprovalId, trouble.takeUnless { approvals }, onAskChoice, onOpenAsks)
         if (rows.helpers.isNotEmpty()) RunningHelpersWidget(rows.helpers, onOpenHelper)
         rows.taskLine?.let { TaskLine(it, onOpenTasks) }
         if (rows.vault.isNotEmpty()) RecentVaultWidget(rows.vault, onOpenNote, onOpenVault)
@@ -81,14 +88,16 @@ internal fun TodayWidgetGroup(
 private fun ApprovalsWidget(
     rows: TodayWidgetRows,
     pendingApprovalId: String?,
-    noAnswer: Boolean,
+    trouble: Int?,
     onVerdict: (String, ApprovalVerdict) -> Unit,
     onOpen: () -> Unit,
 ) {
     // An amber edge means something is waiting on the owner. The card lists three; the heading opens them all.
     WidgetCard(stringResource(R.string.widget_approvals), onHeaderClick = onOpen, edge = Tokens.Waiting) {
-        if (rows.approvalCount > 0) {
-            WidgetDetail(pluralStringResource(R.plurals.panel_pending_count, rows.approvalCount, rows.approvalCount))
+        // A count only for what is not listed here: the rows speak for themselves.
+        val more = rows.approvalCount - rows.approvals.size
+        if (rows.approvals.isEmpty() && more > 0) {
+            WidgetDetail(pluralStringResource(R.plurals.panel_pending_count, more, more))
         }
         if (rows.approvals.isNotEmpty()) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
@@ -97,8 +106,8 @@ private fun ApprovalsWidget(
                 }
             }
         }
-        if (rows.approvalFailed) WidgetDetail(stringResource(R.string.widget_approval_failed), Tokens.Waiting)
-        else if (noAnswer) WidgetDetail(stringResource(R.string.widget_no_answer), Tokens.Waiting)
+        if (rows.approvals.isNotEmpty() && more > 0) WidgetDetail(stringResource(R.string.widget_more_in_hq, more))
+        trouble?.let { WidgetDetail(stringResource(it), Tokens.Waiting) }
     }
 }
 
@@ -141,7 +150,13 @@ private fun ApprovalRowView(row: ApprovalWidgetRow, pending: Boolean, onVerdict:
 }
 
 @Composable
-private fun AsksWidget(asks: List<AskWidgetRow>, pendingId: String?, onChoice: (String, String) -> Unit, onOpen: () -> Unit) {
+private fun AsksWidget(
+    asks: List<AskWidgetRow>,
+    pendingId: String?,
+    trouble: Int?,
+    onChoice: (String, String) -> Unit,
+    onOpen: () -> Unit,
+) {
     WidgetCard(stringResource(R.string.widget_asks), onHeaderClick = onOpen, edge = Tokens.Waiting) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
             asks.forEach { row ->
@@ -167,6 +182,7 @@ private fun AsksWidget(asks: List<AskWidgetRow>, pendingId: String?, onChoice: (
                     }
                 }
             }
+            trouble?.let { WidgetDetail(stringResource(it), Tokens.Waiting) }
         }
     }
 }

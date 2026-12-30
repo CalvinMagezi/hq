@@ -64,6 +64,7 @@ private fun sectionTitle(section: String): Int = when (section) {
     "topic" -> R.string.brief_section_topic
     "ci" -> R.string.brief_section_ci
     "allowance" -> R.string.brief_section_allowance
+    "unclaimed" -> R.string.brief_section_unclaimed
     "open" -> R.string.brief_section_open
     else -> R.string.brief_section_tonight
 }

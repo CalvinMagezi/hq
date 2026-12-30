@@ -89,7 +89,7 @@ class AskCardTest {
         var cleared = 0
         show(InboxActions(onAskNotNow = { notNow++ }, onClear = { cleared++ }))
         rule.onNodeWithTag("ask-not-now").performClick()
-        rule.onNodeWithText("Not answering").performClick()
+        rule.onNodeWithText("Skip this question").performClick()
         assertEquals(1, notNow)
         assertEquals(1, cleared)
     }

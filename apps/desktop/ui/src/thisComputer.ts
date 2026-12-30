@@ -220,3 +220,30 @@ export function sizeText(bytes: number): string {
   const mb = Math.max(1, Math.round(bytes / (1024 * 1024)))
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`
 }
+
+/** What the app says about sleeping and waking (`hq_desktop::reachable`). */
+export interface Reach {
+  supported: boolean
+  on: boolean
+  holding: boolean
+  battery_low: boolean
+  floor_percent: number
+  wake: 'ready' | 'needs_setup' | 'not_offered' | 'unknown'
+}
+
+const WAKE_KEYS = {
+  ready: 'hub_wake_ready',
+  needs_setup: 'hub_wake_needs_setup',
+  not_offered: 'hub_wake_not_offered',
+  unknown: 'hub_wake_unknown',
+} as const
+
+/** The two rows' lines. `ask` is whether to offer the password step. */
+export function reachWords(r: Reach): { note: string; wake: string; ask: boolean } {
+  const note = !r.on || r.holding ? 'hub_reach_note' : r.battery_low ? 'hub_reach_battery_low' : 'hub_reach_failed'
+  return {
+    note: t(note, { percent: r.floor_percent }),
+    wake: t(WAKE_KEYS[r.wake]),
+    ask: r.wake === 'needs_setup',
+  }
+}

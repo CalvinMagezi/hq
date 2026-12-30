@@ -1,0 +1,1 @@
+**The Mac app keeps your Mac reachable through a power cut.** While AgentHQ is open the Mac stays awake, on battery too until 30% (you can change the level), so HQ can still reach it over a phone's hotspot. Press Set up once, with your Mac password, and it also wakes when the charger is back.

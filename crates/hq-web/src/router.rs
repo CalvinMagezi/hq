@@ -906,6 +906,8 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/talk/{id}/look", post(talk_api::look_handler))
         .route("/api/talk/{id}/hand", post(talk_api::hand_handler))
         .route("/api/talk/{id}/change", post(talk_api::change_handler))
+        .route("/api/talk/{id}/plan", post(talk_api::plan_handler))
+        .route("/api/talk/{id}/earlier", post(talk_api::earlier_handler))
         .route("/api/talk/{id}/stop", post(talk_api::stop_handler))
         .route("/api/talk/{id}/news", post(talk_api::news_handler))
         .route("/api/talk/{id}/cards", post(talk_api::cards_handler))

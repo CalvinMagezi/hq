@@ -43,10 +43,12 @@ internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?, not
         verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
     ) {
         BasicText(
-            pluralStringResource(R.plurals.approvals_needed, state.approvals, state.approvals),
+            if (state.approvals == 0) stringResource(R.string.nothing_needs_you)
+            else pluralStringResource(R.plurals.approvals_needed, state.approvals, state.approvals),
             style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = 16.sp),
         )
-        if (locked) {
+        // With no helpers there is nothing to count or dot, and an empty line would only pad the card.
+        if (agents.isNotEmpty() && locked) {
             BasicText(
                 stringResource(
                     R.string.agent_counts,
@@ -56,7 +58,7 @@ internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?, not
                 ),
                 style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = 12.sp),
             )
-        } else {
+        } else if (agents.isNotEmpty()) {
             AgentDots(agents)
         }
         if (note != null) {

@@ -69,6 +69,7 @@ pub mod host {
     }
 }
 pub mod backup;
+pub mod backup_circle;
 pub mod backup_pull;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge;

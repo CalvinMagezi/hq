@@ -13,7 +13,7 @@ use hq_core::brief_words::{LaneRoom, RoomPace, RoomWindow};
 use hq_core::briefs::{
     self, BRIEF_SOURCE, CharterRef, CiRef, Context, DueRef, GoalNews, GoalNote, HelperCounts,
     HelperRef, LaneLine, LaneWhat, NOTICE_SOURCE, Plan, Pre, Rule, STALE_PARK_DAYS, Signals, Slot,
-    StaleWork, TaskRef, TopicRef,
+    StaleWork, TaskRef, TopicRef, UnclaimedRef,
 };
 use hq_core::config::HqConfig;
 use hq_core::types::{ValueItem, ValueKind};
@@ -402,6 +402,7 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
         charter_signals(db, now, &mut s);
         Ok(())
     });
+    ok_or_log("work with no claim", || unclaimed_signals(db, &mut s));
     s
 }
 
@@ -490,6 +491,23 @@ fn goal_notes(db: &Database, now: i64) -> Result<Vec<GoalNote>> {
 /// The key every owner-approval card starts with (`governance::owner_approval`); this crate sits
 /// below the governance layer, so the word is spelled out here.
 const APPROVAL_KEY_PREFIX: &str = "owner-approval:";
+
+/// Pull requests the hourly sweep found with no claim on their task.
+fn unclaimed_signals(db: &Database, s: &mut Signals) -> Result<()> {
+    let (rows, unnamed) = db.with_conn(hq_db::tasks::unclaimed_work)?;
+    s.unnamed_prs = unnamed;
+    s.unclaimed = rows
+        .into_iter()
+        .filter_map(|(pr, display_id)| {
+            Some(UnclaimedRef {
+                pr: format!("{}#{}", pr.repo, pr.number),
+                task_id: pr.task_id?,
+                display_id,
+            })
+        })
+        .collect();
+    Ok(())
+}
 
 /// What a charter will do next, and how many green pull requests wait for the owner's Merge.
 /// Reads only HQ's own rows: no model, no host.

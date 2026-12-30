@@ -92,6 +92,38 @@ class TalkScreenTest {
         assertEquals(1, ended)
     }
 
+    private val corner = TalkPlan("Reading corner", "Somewhere quiet to read.", listOf("Two shelves."), listOf("Measure the room.", "Buy the wood."), listOf("Who paints it?"))
+
+    @Test fun aPlanBeginsWithATapAndSaysWhereItGoes() {
+        show(TalkState(TalkPhase.On))
+        rule.onNodeWithText("Plan together").assertIsDisplayed().performClick()
+        assertEquals("plan true", sent.single().let { it.getString("act") + " " + it.getBoolean("on") })
+    }
+
+    @Test fun thePlanTakesThePlaceOfTheWordsAndGivesItBack() {
+        val lines = List(12) { TalkSaid(it % 2 == 0, "Line number $it, which is long enough to wrap on a small phone.") }
+        show(TalkState(TalkPhase.On, cloud = "vendor", lines = lines, planning = true, plan = corner))
+        rule.onNodeWithText("Decided 1, steps 2, open 1").assertIsDisplayed()
+        rule.onNodeWithText("Two shelves.").assertDoesNotExist()
+        rule.onNodeWithText("Show the plan").performClick()
+        rule.onNodeWithText("Who paints it?").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Mute").assertIsDisplayed()
+        rule.onNodeWithText("Back to the words").performClick()
+        rule.onNodeWithText("Who paints it?").assertDoesNotExist()
+    }
+
+    @Test fun thePlanIsThereAtTheEnd() {
+        show(TalkState(TalkPhase.Over, how = "saved", plan = corner))
+        rule.onNodeWithText("Buy the wood.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun thePlanIsReadAsHqWritesIt() {
+        val told = JSONObject("""{"show":"plan","on":true,"plan":{"about":"Reading corner","goal":"Somewhere quiet to read.","decided":["Two shelves."],"steps":["Measure the room.","Buy the wood."],"open":["Who paints it?"]}}""")
+        val s = TalkState(TalkPhase.On).take(told)
+        assertEquals(true to corner, s.planning to s.plan)
+        assertEquals(TalkLine.Do(TalkCommand.Patient(true)), TalkWire.read("""{"do":"patient","on":true}"""))
+    }
+
     @Test fun whileHqSpeaksItCanBeStopped() {
         show(TalkState(TalkPhase.On, mood = TalkMood.Speaking, saying = "It closes at six"))
         rule.onNodeWithText("Stop speaking").performClick()

@@ -752,7 +752,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   doc.addEventListener('pointerdown', (e) => {
     if (!menu.contains(e.target as Node)) menu.close()
   })
-  // Captured: a terminal that has the keyboard (the usual case, the menu does not take it) swallows Escape before the
+  // Captured: a terminal that has the keyboard swallows Escape before the
   // page sees it. An open menu, or a panel over the terminals (Map, Test lab, the Shift report), takes the key so
   // it closes and does not also reach a shell.
   const onEscapeKey = (e: KeyboardEvent) => {
@@ -1002,8 +1002,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function drawStage(v: View, asked: boolean): void {
     const space = activeSpace(v.layout)
     const tab: Tab | undefined = activeTab(space)
-    empty.hidden = v.layout.spaces.length > 0
-    if (v.layout.spaces.length === 0) newFolder.open()
+    // A host that does not answer is said in the sidebar; "no terminals yet" would be a guess then.
+    empty.hidden = v.layout.spaces.length > 0 || !v.reachable
+    if (v.layout.spaces.length === 0 && v.reachable) newFolder.open()
     const want = tab ? maximized.of(tab) : { panes: [], dividers: [], hiding: 0 }
     const wantIds = new Set(want.panes.map((p) => p.id))
     // Panes out of sight behind a full size one still belong to this terminal: they are kept.

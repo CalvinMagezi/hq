@@ -45,6 +45,14 @@ Security, Microphone.
 The app registers no login item and no launch agent, and has no plugin that could
 (a test reads `Cargo.toml` and the sources for it).
 
+**Sleep and wake** (`hq_desktop::reachable`, macOS). While the switch is on, which it is from the
+start, the app runs `/usr/bin/caffeinate -i -w <its own pid>` as a child, so the hold ends when the
+app does, and reads `pmset -g` to decide and to show the state. Nothing runs as root unless the
+person presses **Set up…**: then `osascript` shows macOS's password dialog and runs
+`/usr/bin/pmset -a acwake 1 disablesleep 0`. The command is fixed text, so nothing from a file, the
+network or a model reaches the root shell, and the app never sees the password. Only the control
+window has these commands.
+
 ## 3. The two windows
 
 | | Control window | HQ window |

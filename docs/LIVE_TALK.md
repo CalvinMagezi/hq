@@ -46,6 +46,7 @@ the HQ you already use, which works on it while the two of you go on talking.
 - **Something needs your yes**: HQ says so, and its card shows in the talk. Turn it down by voice
   ("decline it") or with a tap. To allow it, tap **Review** on the phone or **Open in HQ** on the
   Mac and say yes there; on the phone the talk goes on meanwhile. A spoken yes never counts.
+- **Plan something together**: say "let's plan the reading corner" or tap **Plan together**. See below.
 - **Off the record**: nothing said while it is on is saved, and no work is passed on.
 - **Type instead** when a name is hard to hear or the room is not quiet.
 - Say "goodbye", press **End** or close the window to finish. A talk nobody speaks in for five
@@ -53,6 +54,28 @@ the HQ you already use, which works on it while the two of you go on talking.
 
 Afterwards there is one card in your chat: how long you talked, what was decided, what HQ is doing
 and what is still open. **Forget the words** removes the written talk from HQ and keeps the card.
+
+## Planning together
+
+Say "let's plan the reading corner", "help me think through the budget", or tap **Plan together**.
+HQ then talks like somebody who works on it with you: it says what it thinks, names the weak spot and
+asks one question at a time. It also waits longer when you pause, because you are thinking.
+
+- **The plan is written while you talk**: what it is for, what you decided, the steps in order and what
+  is still open. On the phone tap **Show the plan**; on the Mac it stands above the words.
+- **It ends up as a note** in `Notebooks/Plans`, named after the plan and the day. If you change the
+  note yourself, HQ leaves it as you made it and writes the rest of the talk to a new one.
+- **"Build it", "write it up", "find out what it costs"** hand work to HQ, and the whole plan goes
+  along. "First we measure the room" is a step of the plan, not work for HQ.
+- **Ask "where are we?"** and HQ tells you from the plan.
+- **Go on another day**: "let's carry on with the reading corner plan" brings it back, with what you
+  changed in the note.
+- **A choice or a step stays** until you say something about it, even when the quick model leaves it out.
+- **Off the record** stops the note too. What is said then is not in the plan.
+- Tap **Planning together** to go back to a usual talk. The plan stays in the talk.
+
+The small model on your Mac makes a fair partner and sometimes misses the point of a plan. A
+provider's model, over **Think online**, is better at it, and your words then go to that provider.
 
 ## On the phone
 
@@ -132,7 +155,9 @@ last of them), `think` (the model) and `voice` (the first sound), in millisecond
 ```
 
 `pause_ms` is the quiet after which HQ checks whether you have finished, and `give_up_ms` the quiet
-after which it answers whatever the check says.
+after which it answers whatever the check says. While you plan together, `patient_pause_ms` (900)
+and `patient_give_up_ms` (3000) take their place. Over **Think online** a talk asks the provider to
+think little (effort `low`), whatever your chat is set to, so that answers come sooner.
 
 ## If something is wrong
 
@@ -177,6 +202,7 @@ words settle only what is safe to get wrong, and the server holds the rules
 | `crates/hq-web/src/talk_api/live.rs` | `/api/talk/live`: a talk run by HQ for a phone that hears and speaks |
 | `crates/hq-web/src/talk_api/cards.rs`, `crates/hq-talk/src/cards.rs` | What waits, and what may be answered in a talk |
 | `crates/hq-web/src/talk_api/cloud.rs` | A provider's model in the place of a lent one, and what may be told to it |
+| `crates/hq-talk/src/plan.rs`, `session_plan.rs`, `crates/hq-web/src/talk_api/plans.rs` | Planning: when it begins, its rules and notes, and the note in the vault |
 | `apps/android/.../talk` | The phone's ears, voice, turns and screen |
 | `crates/hq-web/src/talk_api.rs`, `ws/talk.rs` | `/api/talk`: the record, looking up, handing over, news and the card |
 

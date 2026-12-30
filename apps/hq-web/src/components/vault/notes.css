@@ -59,7 +59,7 @@
 .an-zoom>span{flex:1 1 0}
 .an-width{flex-wrap:wrap;gap:6px;padding:8px 16px 12px}
 .an-width>span{flex:1 0 100%;color:var(--ink-muted);font:400 13px/18px var(--font-sans)}
-.an-width-opt{flex:1 1 0;min-height:36px;padding:0 6px;border:1px solid var(--line);border-radius:var(--radius-pill);font:400 13px/18px var(--font-sans);color:var(--ink)}
+.an-width-opt{flex:1 1 0;min-height:36px;padding:0 6px;text-align:center;border:1px solid var(--line);border-radius:var(--radius-pill);font:400 13px/18px var(--font-sans);color:var(--ink)}
 .an-width-opt:hover{background:var(--surface-200)}
 .an-width-opt[aria-checked="true"]{border-color:var(--ink);font-weight:700}
 .an-zoom output{min-width:48px;text-align:center;font:700 14px/20px var(--font-sans)}

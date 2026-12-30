@@ -1,4 +1,4 @@
-//! Goals (`sql/297_goals.sql`). The rules of a goal live in `hq_core::goal`; this module stores
+//! Goals (`sql/299_goals.sql`). The rules of a goal live in `hq_core::goal`; this module stores
 //! and reads rows, and holds the two refusals every write path asks: may this task be started
 //! ([`claim_refusal`], [`OFFERABLE`]) and may work on it be saved ([`write_refusal`]).
 

@@ -723,7 +723,7 @@
     <string name="settings_add">Add</string>
     <string name="settings_off_the_widget_shows">Off: the widget shows a count only. Titles can be read on a locked screen.</string>
     <string name="settings_show_titles_in_needs">Show titles in Needs you</string>
-    <string name="settings_summarize_links">Summarize links you share</string>
+    <string name="settings_summarize_links">Summarise links you share</string>
     <string name="settings_summarize_links_note">HQ reads the page and adds a short summary and proposed tags to the note. The page text goes to your AI provider.</string>
     <string name="settings_where_do_i_find">Where do I find my key\?</string>
     <string name="settings_your_key">Your key</string>
@@ -963,7 +963,7 @@
     <string name="notes_copy_failed">Couldn\'t copy it. Try again.</string>
     <string name="notes_this_note_is_long">This note is long. Only the start is shown.</string>
     <string name="notes_the_note_will_open">The note will open when HQ is back.</string>
-    <string name="notes_hq_is_not_running_2">HQ is not running</string>
+    <string name="notes_hq_is_not_running_2">HQ has not answered yet</string>
     <string name="notes_your_notes">Your Vault</string>
     <string name="notes_new_note">New note</string>
     <string name="notes_new_note_here">New note here</string>
@@ -1270,7 +1270,7 @@
     <string name="usage_sheet_service">Change the AI service</string>
     <string name="usage_models_title">Tokens by model, last 30 days</string>
     <string name="usage_models_row">%1$s in, %2$s of it from cache, %3$s out</string>
-    <string name="note_ask_summarize">Summarize</string>
+    <string name="note_ask_summarize">Summarise</string>
     <string name="note_ask_what_next">What next\?</string>
     <string name="note_ask_draft_reply">Draft a reply</string>
     <string name="note_ask_you_asked">You asked</string>
@@ -2055,6 +2055,18 @@
     <string name="hub_open_why_phone">Start helpers first. Then switch on Devices to reach your phone.</string>
     <string name="hub_launch_row">Start HQ when AgentHQ opens</string>
     <string name="hub_launch_note">AgentHQ never starts anything when you log in.</string>
+    <string name="hub_reach_row">Keep this Mac reachable</string>
+    <string name="hub_reach_note">While AgentHQ is open this Mac stays awake, on battery too until %1$s%%. Closing the lid still sleeps it.</string>
+    <string name="hub_reach_battery_low">The battery is at %1$s%% or lower, so this Mac may sleep until the charger is back.</string>
+    <string name="hub_reach_floor">Battery level at which it may sleep</string>
+    <string name="hub_reach_failed">macOS did not let AgentHQ hold off sleep, so this Mac may still sleep on the charger.</string>
+    <string name="hub_wake_row">Wake when the charger is back</string>
+    <string name="hub_wake_ready">Set. After a power cut this Mac wakes when the charger is back.</string>
+    <string name="hub_wake_needs_setup">Not set yet. It takes your Mac password once.</string>
+    <string name="hub_wake_not_offered">This Mac has no setting for it.</string>
+    <string name="hub_wake_unknown">AgentHQ could not read this Mac\'s power settings.</string>
+    <string name="hub_wake_set_up">Set up…</string>
+    <string name="hub_wake_prompt">AgentHQ wants to let this Mac sleep on battery and wake when the charger is back.</string>
     <string name="hub_program_title">The HQ program</string>
     <string name="hub_program_value">%1$s · version %2$s</string>
     <string name="hub_program_value_unknown">%1$s</string>
@@ -2110,6 +2122,11 @@
     <string name="hub_not_hq_program">That program doesn\'t answer like HQ. Choose the one named hq.</string>
     <string name="hub_missing_program">Nothing is at that path.</string>
     <string name="hub_looked_in">Looked in: next to AgentHQ, ~/bin, /usr/local/bin, each folder on PATH, then your login shell\'s PATH.</string>
+    <string name="hub_first_look">Looking…</string>
+    <string name="hub_first_look_title">Looking at this computer…</string>
+    <string name="hub_unread_title">Could not look at this computer</string>
+    <string name="hub_unread_state">Unknown</string>
+    <string name="hub_unread_retry">It tries again every few seconds.</string>
     <string name="hub_paste_path">Or paste the path</string>
     <string name="hub_phone_off_title">Helpers here, for HQ on your phone</string>
     <string name="hub_phone_off_note">HQ runs on your phone, %1$s. This computer runs only the helpers it starts.</string>
@@ -4706,11 +4723,7 @@
     <string name="tasks_task_added">Task added</string>
     <string name="tasks_no_initiative">No initiative</string>
     <string name="tasks_old">Old</string>
-    <string name="tasks_show_all">Show all %1$s</string>
-    <plurals name="tasks_group_cd">
-        <item quantity="one">%1$s, %2$s task</item>
-        <item quantity="other">%1$s, %2$s tasks</item>
-    </plurals>
+    <string name="tasks_show_all">Show all</string>
     <string name="tasks_mark_old_reviewed">Mark old ones reviewed</string>
     <string name="tasks_mark_old_reviewed_cd">Mark %1$s old tasks in %2$s reviewed</string>
     <string name="tasks_mark_old_title">Mark %1$s old tasks in %2$s reviewed\?</string>
@@ -5302,6 +5315,7 @@
     <string name="act_holder_gone_quiet">gone quiet</string>
     <string name="act_free_task">Free this task</string>
     <string name="act_session_unknown">%1$s: not a helper HQ knows</string>
+    <string name="act_outside_work">On GitHub with no claim</string>
     <string name="github_title">GitHub</string>
     <string name="github_what_it_does">HQ changes your repository on a branch, GitHub tests it, and you review and merge. Nothing runs on your own devices, a preview needs the repository to deploy previews, and HQ cannot change workflow files.</string>
     <string name="github_just_connected">GitHub is connected. Pick a repository below and say what should change.</string>
@@ -5545,7 +5559,7 @@
     <string name="vault_task_not_removed">Couldn\'t remove the task, open Tasks to do it.</string>
     <string name="vault_still_reading">Still reading your notes</string>
     <string name="vault_getting_notes">Getting your notes…</string>
-    <string name="vault_offline_line">HQ is not running. Your notes will load when it starts.</string>
+    <string name="vault_offline_line">HQ has not answered yet. Your notes will load when it does.</string>
     <string name="notes_folder_offline_line">HQ has not answered yet, so this folder cannot be shown.</string>
     <string name="vault_error_line">HQ did not answer as expected.</string>
     <string name="trash_restored_vault">Restored to Vault</string>
@@ -5782,9 +5796,9 @@
     <string name="share_label">Ask HQ</string>
     <string name="share_title">Send to HQ</string>
     <string name="open_with_label">Open with HQ</string>
-    <string name="share_chip_summarize">Summarize</string>
+    <string name="share_chip_summarize">Summarise</string>
     <string name="share_chip_keep">Keep as a note</string>
-    <string name="share_ask_summarize">Summarize this for me.</string>
+    <string name="share_ask_summarize">Summarise this for me.</string>
     <string name="share_ask_keep">Keep this as a note I can search later.</string>
     <string name="share_close">Close</string>
     <string name="share_send">Send to chat</string>
@@ -6289,6 +6303,7 @@
     <string name="memory_action_failed">That did not work. Try again.</string>
     <string name="memory_offline">You are offline. You can look, but not change anything.</string>
     <string name="memory_load_failed">Couldn\'t load what HQ remembers.</string>
+    <string name="memory_loading">Asking HQ what it remembers</string>
     <string name="row_work_reminders">Reminders</string>
     <string name="reminders_title">Reminders</string>
     <string name="reminders_new">New reminder</string>
@@ -6406,7 +6421,7 @@
     <string name="ask_send">Send</string>
     <string name="ask_sending">Sending</string>
     <string name="ask_not_now">Not now</string>
-    <string name="ask_dismiss">Not answering</string>
+    <string name="ask_dismiss">Skip this question</string>
     <string name="ask_confidence">HQ is %1$s per cent sure of its pick</string>
     <string name="ask_answered">You answered: %1$s</string>
     <string name="ask_line_not_sent">Saved, but HQ did not get your message. Send it yourself: %1$s</string>
@@ -6907,6 +6922,7 @@
     <string name="lockbox_open">Open the Lockbox</string>
     <string name="lockbox_shut_now">Shut the Lockbox</string>
     <string name="lockbox_load_failed">Your Lockbox could not be loaded</string>
+    <string name="lockbox_loading">Asking HQ for your Lockbox</string>
     <string name="lockbox_send_typed">Website login: typed into the site</string>
     <string name="lockbox_only_on">Typed only on %1$s</string>
     <string name="lockbox_site_page_hint">The address of the sign-in page. HQ never types the password anywhere else.</string>
@@ -7097,6 +7113,7 @@
     <string name="brief_section_carry">Carried from yesterday</string>
     <string name="brief_section_topic">Went quiet</string>
     <string name="brief_section_ci">Checks settled</string>
+    <string name="brief_section_unclaimed">Work with no claim</string>
     <string name="brief_section_allowance">Allowance</string>
     <string name="brief_section_open">Still open</string>
     <string name="brief_section_tonight">Tonight or tomorrow</string>
@@ -7652,7 +7669,7 @@
     <string name="term_take_over">Take over</string>
     <string name="term_close">Close</string>
     <string name="term_no_terminals">No terminals yet.</string>
-    <string name="term_press_cmd_n">Press Cmd N to open a folder.</string>
+    <string name="term_press_cmd_n">Type a folder on the left, or press Cmd O to choose one.</string>
     <string name="term_name">Name</string>
     <string name="screen_title">Screens</string>
     <string name="terminals_title">Terminals</string>
@@ -7695,6 +7712,7 @@
     <string name="screen_display">Display %1$s</string>
     <string name="screen_check_again">Check again</string>
     <string name="screen_looking">Looking</string>
+    <string name="web_loading">Loading</string>
     <string name="screen_none">No computer can show its screen yet.</string>
     <string name="screen_unreachable">%1$s is unreachable right now.</string>
     <string name="screen_cannot">%1$s cannot show its screen. %2$s</string>
@@ -7895,6 +7913,15 @@
     <string name="talk_end">End</string>
     <string name="talk_off_record">Off the record</string>
     <string name="talk_off_record_on">Off the record: nothing is saved</string>
+    <string name="talk_plan">Plan together</string>
+    <string name="talk_plan_on">Planning together</string>
+    <string name="talk_plan_empty">HQ keeps the plan here while you talk. It ends up as a note in your vault.</string>
+    <string name="talk_plan_decided">Decided</string>
+    <string name="talk_plan_steps">Steps</string>
+    <string name="talk_plan_open">Still open</string>
+    <string name="talk_plan_count">Decided %1$s, steps %2$s, open %3$s</string>
+    <string name="talk_plan_show">Show the plan</string>
+    <string name="talk_plan_hide">Back to the words</string>
     <string name="talk_type">Type instead</string>
     <string name="talk_send">Send</string>
     <string name="talk_you">You</string>

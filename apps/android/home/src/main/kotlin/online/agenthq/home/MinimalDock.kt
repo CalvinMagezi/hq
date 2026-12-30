@@ -98,12 +98,14 @@ internal fun MinimalDock(
 ) {
     Row(Modifier.fillMaxWidth().testTag("home-dock"), verticalAlignment = Alignment.CenterVertically) {
         if (hqApp != null) {
-            DockIcon(hqApp, Modifier.testTag("home-dock-hq").clickable(role = Role.Button) { launch(hqApp) })
+            DockIcon(hqApp, Modifier.testTag("home-dock-hq").clip(DockShape).clickable(role = Role.Button) { launch(hqApp) })
             Spacer(Modifier.width(Tokens.Gap))
         }
         FavouriteRow(favourites, reduceMotion, launch, move, Modifier.weight(1f))
     }
 }
+
+private val DockShape = RoundedCornerShape(Tokens.SmallRadius)
 
 /** The icon being held. [finger] is where it is on screen, measured from the start of the row. */
 private data class DockDrag(val from: Int, val grabbedAt: Float, val finger: Float, val moved: Boolean)
@@ -211,6 +213,8 @@ private fun FavouriteRow(
                             scaleY = scale
                         }
                         .onGloballyPositioned { anchors[app.id] = it }
+                        // Before the click, so the mark under a finger has the icon's corners.
+                        .clip(DockShape)
                         .clickable(role = Role.Button) { launch(app) }
                         .semantics {
                             if (opener != null) {
@@ -238,7 +242,7 @@ private fun FavouriteRow(
 private fun DockIcon(app: LaunchableApp, modifier: Modifier) {
     val bitmap = rememberAppIcon(app)
     Box(
-        modifier.size(Tokens.TouchTarget).clip(RoundedCornerShape(Tokens.SmallRadius)),
+        modifier.size(Tokens.TouchTarget).clip(DockShape),
         contentAlignment = Alignment.Center,
     ) {
         if (bitmap != null) {
