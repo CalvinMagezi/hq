@@ -16,6 +16,8 @@ object ConfirmCopy {
 
     fun signOutDevice(c: Context, device: String) = red(c, c.getString(R.string.sign_out_device_title, device), c.getString(R.string.sign_out_device_body), c.getString(R.string.sign_out_device_keep), c.getString(R.string.sign_out_device_act), R.string.confirm_busy_signing_out)
 
+    fun fullAccess(c: Context, computer: String) = red(c, c.getString(R.string.machine_access_title, computer), c.getString(R.string.machine_access_body), c.getString(R.string.machine_access_keep), c.getString(R.string.machine_access_act), R.string.confirm_busy_working)
+
     fun signOutAll(c: Context) = red(c, c.getString(R.string.sign_out_all_title), c.getString(R.string.sign_out_all_body), c.getString(R.string.sign_out_all_keep), c.getString(R.string.sign_out_all_act), R.string.confirm_busy_signing_out)
 
     fun deleteTalkVoice(c: Context) = red(c, c.getString(R.string.talk_voice_delete_title), c.getString(R.string.talk_voice_delete_body, c.getString(R.string.dl_mb, example.hq.spike.download.DownloadRules.sizeMb(example.hq.spike.talk.TalkParts.VOICE_BYTES))), c.getString(R.string.talk_voice_delete_keep), c.getString(R.string.talk_voice_delete_act), R.string.confirm_busy_working)

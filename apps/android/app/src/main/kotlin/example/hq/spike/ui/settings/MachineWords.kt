@@ -16,6 +16,8 @@ data class MachineCard(
     val on: Boolean,
     val details: List<String>,
     val warnings: List<String>,
+    /** Whether this paired computer may open all of HQ; null for a machine that holds no key to it. */
+    val fullAccess: Boolean? = null,
 )
 
 /** The words of the machines list, built from `/api/machines`. Anything a machine did not say has no line. */
@@ -49,6 +51,7 @@ object MachineWords {
             on = on,
             details = listOfNotNull(hardware(w, m), m.word("os"), state(w, m), software(w, m)),
             warnings = if (status == "not_reported") warnings + w.s(R.string.machine_never_help) else warnings,
+            fullAccess = m.word("access")?.let { it == "full" },
         )
     }
 

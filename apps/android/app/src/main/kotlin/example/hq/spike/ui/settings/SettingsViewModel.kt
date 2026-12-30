@@ -107,6 +107,7 @@ data class SettingsUi(
     val askSignOutAll: Boolean = false,
     /** The device the owner is being asked to sign out, and why the last try failed. */
     val askSignOut: SettingsWords.Device? = null,
+    val askFullAccess: MachineCard? = null,
     val signOutError: String? = null,
     val askServerDisconnect: Boolean = false,
     /** Captures hidden while their Undo snackbar shows; the file is deleted when it closes. */
@@ -210,6 +211,9 @@ class SettingsActions(
     val onNewCode: () -> Unit = {},
     val onAskSignOut: (SettingsWords.Device?) -> Unit = {},
     val onSignOutConfirm: () -> Unit = {},
+    val onAskFullAccess: (MachineCard?) -> Unit = {},
+    val onFullAccessConfirm: () -> Unit = {},
+    val onLimitAccess: (MachineCard) -> Unit = {},
     val onAskServerDisconnect: (Boolean) -> Unit = {},
     val onUndoDiscard: () -> Unit = {},
     /** The Undo line closed by itself: a discarded capture is deleted for good. */
@@ -308,6 +312,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         onNewCode = ::newCode,
         onAskSignOut = { d -> _state.update { it.copy(askSignOut = d, signOutError = null) } },
         onSignOutConfirm = ::signOutDevice,
+        onAskFullAccess = { m -> _state.update { it.copy(askFullAccess = m) } },
+        onFullAccessConfirm = { _state.value.askFullAccess?.let { m -> _state.update { it.copy(askFullAccess = null) }; setAccess(m, true) } },
+        onLimitAccess = { m -> setAccess(m, false) },
         onAskServerDisconnect = { ask -> _state.update { it.copy(askServerDisconnect = ask) } },
         onUndoDiscard = ::undoDiscard, onUndoExpire = ::flushDiscard,
         onDlUndoExpire = { _state.update { it.copy(dlUndo = null) } },
@@ -909,6 +916,11 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(busy = null, line = said ?: it.line) }
             refreshNow()
         }
+    }
+
+    /** How much of HQ a paired computer's own key opens. It takes effect at its next call. */
+    private fun setAccess(machine: MachineCard, full: Boolean) = act("access:${machine.id}", ctx().getString(R.string.machine_access_failed)) {
+        client.postJson("/api/machines/${java.net.URLEncoder.encode(machine.id, "UTF-8")}/access", JSONObject().put("full", full))
     }
 
     private fun newCode() = act("code", ctx().getString(R.string.settings_code_failed)) {

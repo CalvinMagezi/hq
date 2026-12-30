@@ -558,9 +558,31 @@ async fn echoes_on(socket: &Path) -> bool {
     matches!(read, Ok(Ok(_))) && &got == b"ping"
 }
 
+/// What the owner does on the phone for a computer they trust.
+fn trust(hub: &Node, machine: &Node) {
+    assert!(rows::set_full_access(&hub.db, &machine.id(), true).unwrap());
+}
+
+#[tokio::test]
+async fn a_limited_computer_cannot_lend_the_hub_a_model() {
+    let (hub, machine, _) = paired_and_set_up().await;
+    let told = with_timeout(announce(
+        &machine.bridge.dialer(),
+        &hub.id(),
+        Some(&offered("qwen3:8b")),
+    ))
+    .await;
+    assert!(
+        told.is_err(),
+        "the hub took a model from a limited computer"
+    );
+    assert!(rows::shared(&hub.db).unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_machine_that_shares_its_model_appears_on_the_hub_and_goes_when_it_stops() {
     let (hub, machine, _) = paired_and_set_up().await;
+    trust(&hub, &machine);
     let bridge_dir = hub.dir.path().join("bridge");
     hub.bridge.keep_shared_models(bridge_dir.clone()).unwrap();
     let lending = Arc::new(std::sync::Mutex::new(Some(offered("qwen3:8b"))));
@@ -627,6 +649,7 @@ async fn only_a_machine_the_hub_set_up_can_lend_it_a_model() {
 #[tokio::test]
 async fn revoking_the_machine_takes_its_model_off_the_hub() {
     let (hub, machine, _) = paired_and_set_up().await;
+    trust(&hub, &machine);
     let bridge_dir = hub.dir.path().join("bridge");
     hub.bridge.keep_shared_models(bridge_dir.clone()).unwrap();
     with_timeout(announce(
