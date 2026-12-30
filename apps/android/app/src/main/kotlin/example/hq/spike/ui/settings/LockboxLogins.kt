@@ -54,8 +54,9 @@ internal fun LockboxLogins(s: SheetScope, signIn: LoginShown?) {
     if (box.items.count { it.login } > LockboxFacts.LOGINS_SHOWN) PlainField(stringResource(R.string.lockbox_find), find, "", true, fieldModifier = Modifier.testTag("lockbox-find")) { find = it }
     if (found.isNotEmpty()) Lines(found.take(LockboxFacts.LOGINS_SHOWN)) { i ->
         Column {
-            val sites = if (i.on) stringResource(R.string.lockbox_only_on, i.sites.joinToString(", ")) else stringResource(R.string.lockbox_off)
-            LockboxLine(i.label, listOf(i.account, sites).filter { it.isNotEmpty() }.joinToString("\n"), warn = !i.on, onPress = { s.onSheet(LockboxSheet.Item(i.name)) }, mark = { ToolMark(i.label, signOf(i)) }) {
+            val sites = if (i.on) stringResource(R.string.lockbox_only_on, i.sites.joinToString(", ")) else ""
+            val off = if (i.on) null else stringResource(R.string.lockbox_off)
+            LockboxLine(i.label, listOf(i.account, sites).filter { it.isNotEmpty() }.joinToString("\n"), warning = off, onPress = { s.onSheet(LockboxSheet.Item(i.name)) }, mark = { ToolMark(i.label, signOf(i)) }) {
                 if (i.on && !box.shut && box.trouble == null) {
                     val said = stringResource(R.string.lockbox_sign_in_one, i.label)
                     OutlineButton(stringResource(R.string.lockbox_sign_in_short), Modifier.semantics { contentDescription = said }, enabled = !s.busy && signIn?.going != true) { s.actions.onSignIn(i.name, null) }

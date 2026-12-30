@@ -117,6 +117,7 @@ export function ActivityPage({ search, onSearch }: { search: ActivitySearch; onS
                   />
                 )
               )}
+              {shown.isPending && <span role="status" className="a-skel t" aria-label={t('web_loading')} />}
             </div>
           </div>
         </>

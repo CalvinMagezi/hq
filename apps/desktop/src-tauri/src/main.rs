@@ -212,6 +212,8 @@ fn main() {
                     let _ = handle.emit_to(CONTROL, "state-changed", ());
                 }
             });
+            // Holds off sleep while the app is open, unless that switch is off.
+            tauri::async_runtime::spawn(for_setup.clone().watch_power());
             let launch = for_setup.clone();
             let (lender, lends) = (talks_for_setup.clone(), for_setup.clone());
             tauri::async_runtime::spawn(async move { lender.lend_as_before(&lends) });

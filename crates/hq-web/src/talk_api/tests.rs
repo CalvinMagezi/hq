@@ -163,6 +163,9 @@ fn what_hq_said_after_reading_something_from_outside_stays_behind() {
         ended_at: None,
         outside_from: Some(4),
         message_id: None,
+        plan: None,
+        plan_note: None,
+        plan_hash: None,
     };
     let text = before(&talk, &lines);
     assert!(text.contains("HQ: Good morning.") && text.contains("Owner: What does"));
@@ -170,6 +173,7 @@ fn what_hq_said_after_reading_something_from_outside_stays_behind() {
     let part = TalkPart {
         id: "t".into(),
         before: text,
+        plan: None,
     };
     let sent = crate::ws::with_talk(&part, "Answer the letter.");
     assert!(sent.starts_with("Answer the letter."));

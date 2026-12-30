@@ -5,6 +5,7 @@ import { Panes, PaneHead } from '~/components/ui/Panes'
 import { LoadFailed } from '~/components/ui/LoadFailed'
 import { fetchTerminals, openTerminal, type TerminalComputer, type TerminalRow } from '~/lib/terminalsApi'
 import { folderName, isSame, titleOf, type TerminalSearch } from '~/lib/terminalList'
+import { failWords } from '~/lib/failWords'
 import { t } from '~/strings'
 import { TerminalView } from './TerminalView'
 
@@ -77,7 +78,7 @@ export function TerminalsPage({ search }: { search: TerminalSearch }) {
           </PaneHead>
           <div className="hq-terms-list">
             {list.isPending && <p className="hq-terms-note a-body-sm">{t('screen_looking')}</p>}
-            {list.isError && <LoadFailed text={list.error.message} onRetry={() => void list.refetch()} />}
+            {list.isError && <LoadFailed text={t('act_load_failed', { reason: failWords(list.error) })} onRetry={() => void list.refetch()} />}
             {list.data && computers.length === 0 && <p className="hq-terms-note a-body-sm">{t('terminals_no_computer')}</p>}
             {computers.map(computer)}
           </div>

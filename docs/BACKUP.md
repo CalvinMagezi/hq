@@ -2,7 +2,7 @@
 audience: owner
 order: 10
 summary: "Save everything HQ holds in one encrypted file and bring it back on another device."
-updated: 2026-11-19
+updated: 2026-12-29
 ---
 
 # Backup and restore
@@ -247,6 +247,47 @@ hq backup pull --into ~/.hq/backups/phone-vault --key-file ~/hq-backup.key
   ago and newer backups exist, the weekly backup check puts one inbox item on the phone, "A computer
   stopped copying backups", for as long as the gap lasts. A phone no computer has ever pulled from
   gets no such item.
+
+## A copy in your Kibiina circle
+
+A computer that pulls the backup can also keep it in your
+[Kibiina](https://github.com/CalvinMagezi/kibiina) circle, so your other devices hold a copy,
+including one you keep somewhere else. No company is involved and no server is needed. Kibiina is
+a separate program and is experimental, so it is one more copy, never the only one.
+
+Install Kibiina on the computer and make or join a circle first (`kibiina setup`), then add
+`--circle` to the pull:
+
+```bash
+hq backup pull --schedule --circle --into ~/hq-backups --key-file ~/hq-backup.key
+```
+
+After each pull, HQ puts the newest copy at `circle/hq-backup/hq-latest.hqbak` inside the pull
+folder and runs `kibiina keep`, `kibiina sync` and `kibiina tidy`. The file is the sealed backup as
+it is. The key never goes with it.
+
+- **A newer copy goes to the circle once a week** (`--circle-every-days 1` for every day, `0` for
+  every new one). Each copy travels whole, because a sealed backup is all new bytes every time.
+- **Old copies take room until you free it.** On the device that holds the shared folder or hub,
+  `kibiina sweep` says how much older versions take and `kibiina sweep --yes` removes them, keeping
+  the newest three and the last two weeks.
+- **If it cannot send**, the pull still keeps its copy, the command fails and
+  `hq backup status` says why. The next run tries again.
+- Use one computer for this. Two of them would write the same file in turn.
+- A hub takes at most 200 MB of files in 30 days from a device that is not an admin, so make this
+  computer an admin of the circle.
+
+To get it back on another device in the circle:
+
+```bash
+kibiina sync
+kibiina fetch ~/from-circle
+hq restore ~/from-circle/hq-backup/hq-latest.hqbak --into ~/restored-vault --phrase-file words.txt
+```
+
+If every device in the circle is gone too but its hub or shared folder survives, you need Kibiina's
+eight words to get the circle back (`kibiina restore`), and then HQ's backup words or key file to
+open the copy. Keep both.
 
 ## What is in a backup
 

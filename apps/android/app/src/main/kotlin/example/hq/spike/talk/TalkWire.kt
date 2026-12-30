@@ -34,6 +34,8 @@ sealed interface TalkCommand {
     data class Said(val reply: Long) : TalkCommand
     data object Hush : TalkCommand
     data class Mute(val on: Boolean) : TalkCommand
+    /** The person is thinking aloud: a pause is not the end of what they say. */
+    data class Patient(val on: Boolean) : TalkCommand
     data object End : TalkCommand
 }
 
@@ -43,6 +45,7 @@ object TalkAct {
     fun quiet() = act("quiet")
     fun mute(on: Boolean) = act("mute").put("on", on)
     fun offRecord(on: Boolean) = act("off_record").put("on", on)
+    fun plan(on: Boolean) = act("plan").put("on", on)
     fun pick(card: String, option: String) = act("pick").put("card", card).put("option", option)
     fun decline(card: String) = act("decline").put("card", card)
     fun end() = act("end")
@@ -102,6 +105,7 @@ object TalkWire {
         "said" -> TalkCommand.Said(o.optLong("reply"))
         "hush" -> TalkCommand.Hush
         "mute" -> TalkCommand.Mute(o.optBoolean("on"))
+        "patient" -> TalkCommand.Patient(o.optBoolean("on"))
         "end" -> TalkCommand.End
         else -> null
     }

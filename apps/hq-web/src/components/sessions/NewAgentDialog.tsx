@@ -200,7 +200,8 @@ export function NewAgentDialog({ onClose, onStarted, task }: Props) {
                 <textarea id="agent-first" value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={3} className={`${FIELD_CLASS} resize-y`} />
               </div>
 
-              <div className="a-field">
+              {/* With none installed the list would be an empty box: the line under it says why. */}
+              {selected?.agents?.length !== 0 && <div className="a-field">
                 <label htmlFor="agent-kind" className={LABEL_CLASS}>
                   {t('helpers_new_which')}
                 </label>
@@ -218,7 +219,7 @@ export function NewAgentDialog({ onClose, onStarted, task }: Props) {
                       </optgroup>
                     ))}
                 </select>
-              </div>
+              </div>}
 
               {selected?.agents?.length === 0 && <p role="status" className="a-cap a-warn-t">{t('helpers_agents_none')}</p>}
 

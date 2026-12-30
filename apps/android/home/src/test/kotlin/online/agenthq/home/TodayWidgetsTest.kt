@@ -143,6 +143,15 @@ class TodayWidgetsTest {
         assertTrue(todayWidgetRows(withAsk, locked = true, now, TodayWidgetVisibility())!!.asks.isEmpty())
     }
 
+    @Test fun theApprovalsCountLeavesOutTheQuestions() {
+        val withAsks = state.copy(approvals = 3, askItems = listOf(quickAsk, quickAsk.copy(id = "n2")))
+        assertEquals(1, todayWidgetRows(withAsks, locked = false, now, TodayWidgetVisibility())!!.approvalCount)
+        val onlyAsks = state.copy(approvals = 1, approvalItems = emptyList(), askItems = listOf(quickAsk))
+        val rows = todayWidgetRows(onlyAsks, locked = false, now, TodayWidgetVisibility())!!
+        assertEquals("a question is not an approval", 0, rows.approvalCount)
+        assertTrue(rows.hasContent)
+    }
+
     @Test fun anAskBroadcastCarriesOnlyTheIdAndTheOption() {
         val b = askBroadcast("n1", "a")
         assertEquals("online.agenthq.app", b.targetPackage)

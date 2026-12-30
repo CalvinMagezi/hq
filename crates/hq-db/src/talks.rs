@@ -13,7 +13,14 @@ pub struct Talk {
     pub ended_at: Option<i64>,
     pub outside_from: Option<i64>,
     pub message_id: Option<String>,
+    /// The notes of its plan, as JSON.
+    pub plan: Option<String>,
+    /// The vault note they are kept in, and the hash of what HQ last wrote there.
+    pub plan_note: Option<String>,
+    pub plan_hash: Option<String>,
 }
+
+const COLS: &str = "id, started_at, ended_at, outside_from, message_id, plan, plan_note, plan_hash";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Line {
@@ -39,6 +46,9 @@ fn talk(row: &Row) -> rusqlite::Result<Talk> {
         ended_at: row.get(2)?,
         outside_from: row.get(3)?,
         message_id: row.get(4)?,
+        plan: row.get(5)?,
+        plan_note: row.get(6)?,
+        plan_hash: row.get(7)?,
     })
 }
 
@@ -53,7 +63,7 @@ pub fn start(conn: &Connection, id: &str, now: i64) -> Result<()> {
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Talk>> {
     Ok(conn
         .query_row(
-            "SELECT id, started_at, ended_at, outside_from, message_id FROM talks WHERE id = ?1",
+            &format!("SELECT {COLS} FROM talks WHERE id = ?1"),
             [id],
             talk,
         )
@@ -62,10 +72,9 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<Talk>> {
 
 /// The talks that were never ended.
 pub fn open(conn: &Connection) -> Result<Vec<Talk>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, started_at, ended_at, outside_from, message_id FROM talks
-          WHERE ended_at IS NULL ORDER BY started_at",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLS} FROM talks WHERE ended_at IS NULL ORDER BY started_at"
+    ))?;
     let rows = stmt.query_map([], talk)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -146,6 +155,32 @@ pub fn told(conn: &Connection, id: &str, line: i64, what: &str) -> Result<()> {
         params![id, line, what],
     )?;
     Ok(())
+}
+
+pub fn set_plan(conn: &Connection, id: &str, plan: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE talks SET plan = ?2 WHERE id = ?1",
+        params![id, plan],
+    )?;
+    Ok(())
+}
+
+pub fn set_plan_note(conn: &Connection, id: &str, path: &str, hash: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE talks SET plan_note = ?2, plan_hash = ?3 WHERE id = ?1",
+        params![id, path, hash],
+    )?;
+    Ok(())
+}
+
+/// Talks that left a plan in the vault, the latest first.
+pub fn with_plans(conn: &Connection, limit: usize) -> Result<Vec<Talk>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLS} FROM talks WHERE plan IS NOT NULL AND plan_note IS NOT NULL
+          ORDER BY started_at DESC, rowid DESC LIMIT ?1"
+    ))?;
+    let rows = stmt.query_map([limit as i64], talk)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Ends a talk. False when it had ended already, so its card is written once.

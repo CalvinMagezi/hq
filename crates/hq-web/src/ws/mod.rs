@@ -79,7 +79,7 @@ pub(crate) use stream::{
 #[cfg(test)]
 pub(crate) use talk::with_talk;
 pub(crate) use talk::{
-    Standing, TalkPart, add_to as add_to_handed, hand as hand_from_talk, standing,
+    PlanPart, Standing, TalkPart, add_to as add_to_handed, hand as hand_from_talk, standing,
     take_back as take_back_handed,
 };
 pub(crate) use topic_dispatch::{
