@@ -689,7 +689,7 @@ private fun Scan(vm: PairingViewModel, ui: PairingUi) {
                 Body(if (cue == ScanCue.NothingRead) PairingWords.SCAN_SLOW else PairingWords.SCAN_HELP)
                 Spacer(Modifier.height(16.dp))
                 androidx.compose.runtime.key(scan.attempt) {
-                    QrScanner(Modifier.fillMaxWidth().height(360.dp).clip(RoundedCornerShape(12.dp)).testTag("scanner"), onFailed = { scan.cameraFailed = true }) {
+                    QrScanner(Modifier.fillMaxWidth().height(360.dp).testTag("scanner"), onFailed = { scan.cameraFailed = true }) {
                         scan.reads += 1
                         vm.joinText(it)
                     }

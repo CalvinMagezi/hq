@@ -1,17 +1,14 @@
 package example.hq.spike.ui.firstrun
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -231,11 +228,9 @@ private fun JoinScanner(join: JoinUi, actions: JoinActions) {
             Text(if (cue == ScanCue.NothingRead) PairingWords.SCAN_SLOW else JoinWords.SCAN_HELP, style = HqType.Body, color = Mts.InkMuted)
             join.line?.let { Message(it) }
             androidx.compose.runtime.key(scan.attempt) {
-                Box(Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(12.dp))) {
-                    QrScanner(Modifier.fillMaxWidth().height(320.dp).testTag("join-scanner"), onFailed = { scan.cameraFailed = true }) {
-                        scan.reads += 1
-                        actions.onCode(it)
-                    }
+                QrScanner(Modifier.fillMaxWidth().height(320.dp).testTag("join-scanner"), onFailed = { scan.cameraFailed = true }) {
+                    scan.reads += 1
+                    actions.onCode(it)
                 }
             }
         }
