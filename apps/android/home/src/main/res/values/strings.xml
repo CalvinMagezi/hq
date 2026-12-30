@@ -41,7 +41,7 @@
   <string name="setting_all">All settings</string>
   <string name="search_ask_hq">Ask HQ: %1$s</string>
   <string name="search_task_running">In progress</string>
-  <string name="search_approval_pending">Needs approval</string>
+  <string name="search_waiting_for_you">Waiting for you</string>
   <string name="page_indicator">Page %1$d of %2$d</string>
   <plurals name="approvals_needed">
     <item quantity="one">%d needs you</item>
@@ -96,6 +96,15 @@
   <string name="panel_agents">Agents</string>
   <string name="panel_tasks">Tasks</string>
   <string name="panel_digest">Digest</string>
+  <string name="nothing_needs_you">Nothing needs you</string>
+  <string name="widget_more_in_hq">%1$d more in HQ</string>
+  <string name="panel_nothing_waiting">Nothing waiting</string>
+  <string name="panel_no_tasks">No tasks running</string>
+  <string name="panel_no_helpers">No helpers running</string>
+  <plurals name="panel_waiting_count">
+    <item quantity="one">%d waiting in HQ</item>
+    <item quantity="other">%d waiting in HQ</item>
+  </plurals>
   <plurals name="panel_pending_count">
     <item quantity="one">%d approval pending</item>
     <item quantity="other">%d approvals pending</item>

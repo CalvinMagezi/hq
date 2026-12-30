@@ -1,6 +1,7 @@
 // The Shift report view: what finished, failed, or waited while the person was away.
 // Pure parsing, wording, and away-time logic live here so `bun test` covers them without a DOM;
 // `drawShift` only paints what those functions produce, using `textContent` for every field from HQ.
+import { agentLook } from './agents'
 import { el } from './el'
 import { clock } from './format'
 import { t, tn } from '../../../../hq-web/src/strings'
@@ -293,14 +294,10 @@ function deskCard(doc: Document, kind: 'done' | 'failed' | 'waiting', desk: Shif
 }
 
 function cardSubline(kind: 'done' | 'failed' | 'waiting', desk: ShiftDesk): string {
-  if (kind === 'done') {
-    return [desk.harness, desk.taskDisplayId].filter(Boolean).join(' · ')
-  }
-  if (kind === 'failed') {
-    return [desk.harness, desk.taskDisplayId, t('term_ended_error')].filter(Boolean).join(' · ')
-  }
-  const since = formatWaitingSince(desk.waitingSince)
-  return since || [desk.harness, desk.taskDisplayId].filter(Boolean).join(' · ')
+  const who = [desk.harness && agentLook(desk.harness).name, desk.taskDisplayId]
+  if (kind === 'done') return who.filter(Boolean).join(' · ')
+  if (kind === 'failed') return [...who, t('term_ended_error')].filter(Boolean).join(' · ')
+  return formatWaitingSince(desk.waitingSince) || who.filter(Boolean).join(' · ')
 }
 
 /** Paints the Shift report panel inside `root`. */

@@ -1,6 +1,7 @@
 package online.agenthq.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -75,7 +76,7 @@ internal fun HomeScreen(
             arrangement.menu = HomePress(HomeTarget(), app, frame.localBoundingBoxOf(anchor).center)
         }
     }
-    CompositionLocalProvider(LocalAppMenu provides appMenu, LocalHomeReturns provides returned.times) {
+    CompositionLocalProvider(LocalAppMenu provides appMenu, LocalHomeReturns provides returned.times, LocalIndication provides PressWash) {
         Box(
             Modifier.fillMaxSize().then(if (drawerOpen) Modifier.background(Tokens.Ground) else Modifier).semantics { testTagsAsResourceId = true }.homeGestures(
                 arrangement,

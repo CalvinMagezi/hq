@@ -327,7 +327,7 @@ internal fun NeedCard(
             Avatar(card.icon.vector())
             Column(Modifier.weight(1f)) {
                 Text(card.title, style = HqType.BodyBold.copy(fontSize = 17.sp), color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(listOf(card.where, InboxWords.ago(card.createdAt)).filter { it.isNotBlank() }.joinToString(" · "), style = SmallText, color = Mts.InkMuted, maxLines = 1)
+                Text(listOf(card.where, InboxWords.ago(card.createdAt)).filter { it.isNotBlank() }.joinToString(" · "), style = SmallText, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // In the topic's own chat the bar above says it already.
                 card.topic?.takeIf { threadId == null || card.chat != threadId }?.let { InTopicLine(it) }
             }
@@ -597,12 +597,12 @@ private fun FilledPill(label: String, fill: Color, onFill: Color, modifier: Modi
     val live = enabled && !busy
     Box(
         modifier.heightIn(min = 48.dp).pressFrame(press, live).clip(CircleShape).background(if (enabled || busy) fill else Mts.Surface200)
-            .pressClick(press, live, example.hq.spike.ui.shell.Haptic.Confirm, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+            .pressClick(press, live, example.hq.spike.ui.shell.Haptic.Confirm, onClick = onClick).padding(horizontal = if (busy) 8.dp else 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (busy) example.hq.spike.ui.chat.Spinner(16, onFill)
-            Text(label, style = HqType.BodySmBold, color = if (enabled || busy) onFill else Mts.InkMuted, maxLines = maxLines, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(label, style = HqType.BodySmBold, color = if (enabled || busy) onFill else Mts.InkMuted, maxLines = maxLines, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }

@@ -456,9 +456,11 @@ fn ranked(
 /// The usual reciprocal rank fusion constant, as note search uses.
 const RRF_K: f64 = 60.0;
 
-/// Each note's best section for `query`, best first. Any word may match. Sections, listed
-/// questions and, with `meaning`, closeness are ranked apart and merged by place; a note's section text is preferred to its
-/// question when both matched, since it is what the reader wants to see.
+/// Each note's best section for `query`, best first. Any word may match. Sections and listed
+/// questions are ranked apart and a note takes the better of its two places, so listing questions
+/// lets a note be found by them without outranking one that says the thing itself. With `meaning`,
+/// closeness adds its own place. A note's section text is preferred to its question when both
+/// matched, since it is what the reader wants to see.
 pub fn search(
     index: &Connection,
     query: &str,
@@ -470,30 +472,37 @@ pub fn search(
     if expression.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
-    let mut lists = Vec::new();
-    for kind in [Kind::Body, Kind::Answers] {
-        lists.push(ranked(index, &expression, query, kind, limit)?);
-    }
-    if let Some((vector, model)) = meaning {
-        let close = vectors::nearest(index, vector, model, limit)?;
-        lists.push(
-            close
-                .into_iter()
-                .map(|id| vectors::hit(index, id, query))
-                .collect::<Result<_>>()?,
-        );
-    }
+    let share = |place: usize| 1.0 / (RRF_K + place as f64 + 1.0);
     let mut merged: HashMap<String, (f64, Hit)> = HashMap::new();
-    for list in lists {
-        for (place, hit) in list.into_iter().enumerate() {
-            let share = 1.0 / (RRF_K + place as f64 + 1.0);
+    // A listed question counts one place below text that says the thing, so a tie goes to the text.
+    for (kind, below) in [(Kind::Body, 0), (Kind::Answers, 1)] {
+        for (place, hit) in ranked(index, &expression, query, kind, limit)?
+            .into_iter()
+            .enumerate()
+        {
+            let place = place + below;
             merged
                 .entry(hit.path.clone())
                 .and_modify(|(score, held)| {
-                    *score += share;
+                    *score = score.max(share(place));
                     held.words = held.words.max(hit.words);
                 })
-                .or_insert((share, hit));
+                .or_insert((share(place), hit));
+        }
+    }
+    if let Some((vector, model)) = meaning {
+        for (place, id) in vectors::nearest(index, vector, model, limit)?
+            .into_iter()
+            .enumerate()
+        {
+            let hit = vectors::hit(index, id, query)?;
+            merged
+                .entry(hit.path.clone())
+                .and_modify(|(score, held)| {
+                    *score += share(place);
+                    held.words = held.words.max(hit.words);
+                })
+                .or_insert((share(place), hit));
         }
     }
     let mut scored: Vec<(f64, Hit)> = merged.into_values().collect();

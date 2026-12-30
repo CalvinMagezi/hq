@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Activity, Archive, Bell, Brain, CheckSquare, ChevronRight, Terminal, Clock, Code, Folder, Gauge, KeyRound, Lock, LogOut, MessageSquare, Monitor, ShieldCheck, Smartphone, BarChart3, Vault, type LucideIcon } from 'lucide-react'
+import { Activity, AlarmClock, Archive, Bell, Brain, CheckSquare, ChevronRight, Terminal, Clock, Code, Folder, Gauge, KeyRound, Lock, LogOut, MessageSquare, Monitor, ScreenShare, Send, ShieldCheck, Smartphone, SquareTerminal, BarChart3, Vault, type LucideIcon } from 'lucide-react'
 import { settingsGroups, type WhereHqRuns } from '~/lib/settingsGroups'
 import { t, type StringKey } from '~/strings'
 
@@ -23,6 +23,10 @@ const ROW_ICONS: Record<string, LucideIcon> = {
   backup: Archive,
   work_tasks: CheckSquare,
   work_helpers: Terminal,
+  work_reminders: AlarmClock,
+  work_screen: ScreenShare,
+  work_terminals: SquareTerminal,
+  work_send: Send,
 }
 
 /** What a row is for, under its name, where the name alone does not say. */

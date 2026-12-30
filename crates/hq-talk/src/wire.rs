@@ -71,6 +71,10 @@ pub enum Command {
     Listening {
         how: Listening,
     },
+    /// The person is thinking aloud: give them longer before a pause is the end of a turn.
+    Patient {
+        on: bool,
+    },
     End,
 }
 

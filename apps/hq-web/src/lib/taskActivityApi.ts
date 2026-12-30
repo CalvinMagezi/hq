@@ -98,6 +98,8 @@ export interface TaskActivity {
   holders: ActivityLease[]
   recent_leases: ActivityLease[]
   sessions: ActivitySession[]
+  /** Pull requests that name this task while nobody, or somebody else, held it. */
+  outside_work?: { repo: string; number: number; state: string }[]
   notes: ActivityNote[]
   notes_total: number
   review_counts: Partial<Record<ReviewState, number>>

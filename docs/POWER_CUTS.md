@@ -50,20 +50,20 @@ switch.
 
 1. With the phone's hotspot on, join it from the computer and keep **Auto-Join** on.
 2. On a Mac, open the hotspot's details in Wi-Fi settings and turn on **Low data mode**.
-3. A computer that sleeps answers nobody. On a Mac, this stops it sleeping on battery while the lid is open:
+3. A computer that sleeps answers nobody, and one that runs flat waits at its login screen. On a Mac,
+   keep AgentHQ open and, under **This computer**, leave **Keep this Mac reachable** on and press
+   **Set up…** beside **Wake when the charger is back** (it takes the Mac password once). The Mac then
+   stays awake on battery down to 30% with the lid open, sleeps below that, and wakes when power
+   returns. See [DESKTOP.md](DESKTOP.md#keeping-the-mac-reachable).
+
+   On a Mac without the app, this stays awake on the charger and wakes it when power returns:
 
    ```bash
-   sudo pmset -b sleep 0
+   sudo pmset -c sleep 0
+   sudo pmset -a acwake 1 disablesleep 0
    ```
 
-   A shut Mac still sleeps. This keeps it awake shut too:
-
-   ```bash
-   sudo pmset -a disablesleep 1
-   ```
-
-   It then never sleeps until you run the same line with `0`, so do not put it in a bag like that: it gets
-   hot and drains. `sudo pmset -b sleep 10` puts the first change back.
+   It sleeps on battery, so the hotspot is no use to it until power is back.
 
 ## What happens in a cut
 

@@ -13,6 +13,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,23 +79,25 @@ class KeysSettingsActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(Tokens.Ground.toArgb())
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent {
-            Column(
-                modifier = Modifier.fillMaxSize().background(Tokens.Ground).safeDrawingPadding()
-                    .verticalScroll(rememberScrollState()).padding(Tokens.Inset),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
-            ) {
-                BasicText(stringResource(R.string.app_name), style = TextStyle(color = Tokens.Ink, fontSize = 28.sp))
-                SetupStep(R.string.enable_keyboard, if (setup.enabled) R.string.enable_done else R.string.enable_help) {
-                    startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            CompositionLocalProvider(LocalIndication provides PressWash) {
+                Column(
+                    modifier = Modifier.fillMaxSize().background(Tokens.Ground).safeDrawingPadding()
+                        .verticalScroll(rememberScrollState()).padding(Tokens.Inset),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
+                ) {
+                    BasicText(stringResource(R.string.app_name), style = TextStyle(color = Tokens.Ink, fontSize = 28.sp))
+                    SetupStep(R.string.enable_keyboard, if (setup.enabled) R.string.enable_done else R.string.enable_help) {
+                        startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                    }
+                    SetupStep(R.string.select_keyboard, if (setup.chosen) R.string.select_done else R.string.select_help) {
+                        getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+                    }
+                    SetupStep(R.string.allow_mic, if (setup.mic) R.string.allow_mic_done else R.string.allow_mic_help) {
+                        if (!setup.mic) askForMic()
+                    }
+                    ForgetStep { PersonalStore.forget(this@KeysSettingsActivity) }
+                    TypingSpeed(setup.timing)
                 }
-                SetupStep(R.string.select_keyboard, if (setup.chosen) R.string.select_done else R.string.select_help) {
-                    getSystemService(InputMethodManager::class.java).showInputMethodPicker()
-                }
-                SetupStep(R.string.allow_mic, if (setup.mic) R.string.allow_mic_done else R.string.allow_mic_help) {
-                    if (!setup.mic) askForMic()
-                }
-                ForgetStep { PersonalStore.forget(this@KeysSettingsActivity) }
-                TypingSpeed(setup.timing)
             }
         }
     }

@@ -150,7 +150,7 @@ function AskQuestionBlock({
   const type = q.multi ? 'checkbox' : 'radio'
   return (
     <fieldset className="l-stack" data-testid={`ask-q-${q.id}`}>
-      <legend className="text-xs font-semibold">
+      <legend className="a-body-sm-b">
         {q.header && <span className="a-cap a-muted">{q.header} · </span>}
         {q.question}
       </legend>

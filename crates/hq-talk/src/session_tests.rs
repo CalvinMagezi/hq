@@ -39,6 +39,10 @@ struct Hq {
     /// What went to HQ about cards: the card, and the words, the option or "declined".
     settled: Mutex<Vec<(String, String)>>,
     away: std::sync::atomic::AtomicBool,
+    /// The notes of a plan, each time they were kept.
+    noted: Mutex<Vec<Plan>>,
+    /// The plan of an earlier talk.
+    earlier: Mutex<Option<Plan>>,
 }
 
 #[async_trait]
@@ -120,6 +124,13 @@ impl Desk for Hq {
         settled.push((card.into(), "declined".into()));
         Ok(())
     }
+    async fn note(&self, plan: &Plan) -> Result<()> {
+        self.noted.lock().unwrap().push(plan.clone());
+        Ok(())
+    }
+    async fn earlier(&self, _: &str) -> Result<Option<Plan>> {
+        Ok(self.earlier.lock().unwrap().clone())
+    }
     async fn close(&self, summary: Summary) -> Result<()> {
         *self.closed.lock().unwrap() = Some(summary);
         Ok(())
@@ -197,7 +208,7 @@ impl Room {
             match self.voice.recv().await.expect("the talk is going on") {
                 Command::Say { text, .. } => parts.push(text),
                 Command::Said { reply } => return (reply, parts),
-                Command::Hush => {}
+                Command::Hush | Command::Patient { .. } => {}
                 other => panic!("{other:?}"),
             }
         }
@@ -879,3 +890,6 @@ async fn a_request_of_handed_work_is_named_once() {
     assert!(room.voice.try_recv().is_err());
     room.end().await;
 }
+
+#[path = "session_plan_tests.rs"]
+mod plan_tests;

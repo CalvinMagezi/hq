@@ -1,5 +1,6 @@
 package example.hq.spike.ui.notes
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -564,7 +565,8 @@ private fun WritePage(w: WriteState, folders: List<String>, actions: NotesAction
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(HqIcons.Folder, null, Modifier.size(18.dp), tint = Mts.Ink)
-                    Text(stringResource(R.string.notes_saving_to, w.folder.removePrefix("Notebooks/")), style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1)
+                    // Weighted, so a long folder ends in dots and leaves the arrow its room.
+                    Text(stringResource(R.string.notes_saving_to, w.folder.removePrefix("Notebooks/")), style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Icon(HqIcons.ChevronDown, null, Modifier.size(16.dp), tint = Mts.Ink)
                 }
                 Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).drawBehind { drawLine(Mts.Hairline, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) })
@@ -623,21 +625,23 @@ private fun StatusLine(status: SaveStatus) {
 private fun FormatBar(w: WriteState, actions: NotesActions, onDone: () -> Unit) {
     fun edit(change: (androidx.compose.ui.text.input.TextFieldValue) -> androidx.compose.ui.text.input.TextFieldValue) = actions.onText(change(w.text))
     Row(Modifier.fillMaxWidth().background(Mts.Surface100).drawBehind { drawLine(Mts.Hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }, verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-            Key(stringResource(R.string.notes_fmt_heading), { edit(example.hq.spike.ui.notes.MarkdownEditing::heading) }) { Text("H", style = HqType.BodyBold.copy(fontSize = 18.sp), color = Mts.Ink) }
-            Key(stringResource(R.string.notes_fmt_bold), { edit { example.hq.spike.ui.notes.MarkdownEditing.wrap(it, "**") } }) { Text("B", style = HqType.BodyBold.copy(fontSize = 18.sp), color = Mts.Ink) }
-            Key(stringResource(R.string.notes_fmt_italic), { edit { example.hq.spike.ui.notes.MarkdownEditing.wrap(it, "*") } }) { Text("I", style = HqType.BodyBold.copy(fontSize = 18.sp, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal), color = Mts.Ink) }
-            Key(stringResource(R.string.notes_fmt_bullets), { edit { example.hq.spike.ui.notes.MarkdownEditing.prefixLines(it, "- ") } }) { Icon(HqIcons.List, null, Modifier.size(22.dp), tint = Mts.Ink) }
-            Key(stringResource(R.string.notes_fmt_checklist), { edit { example.hq.spike.ui.notes.MarkdownEditing.prefixLines(it, "- [ ] ") } }) { Icon(HqIcons.Tasks, null, Modifier.size(22.dp), tint = Mts.Ink) }
-            Key(stringResource(R.string.notes_fmt_link), { edit(example.hq.spike.ui.notes.MarkdownEditing::link) }) { Icon(HqIcons.Link, null, Modifier.size(22.dp), tint = Mts.Ink) }
+        // The keys share the room beside "Done": on a narrow screen they close up instead of cutting the last one off.
+        Row(Modifier.weight(1f)) {
+            val key = Modifier.weight(1f, fill = false)
+            Key(stringResource(R.string.notes_fmt_heading), key, { edit(example.hq.spike.ui.notes.MarkdownEditing::heading) }) { Text("H", style = HqType.BodyBold.copy(fontSize = 18.sp), color = Mts.Ink) }
+            Key(stringResource(R.string.notes_fmt_bold), key, { edit { example.hq.spike.ui.notes.MarkdownEditing.wrap(it, "**") } }) { Text("B", style = HqType.BodyBold.copy(fontSize = 18.sp), color = Mts.Ink) }
+            Key(stringResource(R.string.notes_fmt_italic), key, { edit { example.hq.spike.ui.notes.MarkdownEditing.wrap(it, "*") } }) { Text("I", style = HqType.BodyBold.copy(fontSize = 18.sp, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal), color = Mts.Ink) }
+            Key(stringResource(R.string.notes_fmt_bullets), key, { edit { example.hq.spike.ui.notes.MarkdownEditing.prefixLines(it, "- ") } }) { Icon(HqIcons.List, null, Modifier.size(22.dp), tint = Mts.Ink) }
+            Key(stringResource(R.string.notes_fmt_checklist), key, { edit { example.hq.spike.ui.notes.MarkdownEditing.prefixLines(it, "- [ ] ") } }) { Icon(HqIcons.Tasks, null, Modifier.size(22.dp), tint = Mts.Ink) }
+            Key(stringResource(R.string.notes_fmt_link), key, { edit(example.hq.spike.ui.notes.MarkdownEditing::link) }) { Icon(HqIcons.Link, null, Modifier.size(22.dp), tint = Mts.Ink) }
         }
         Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onDone).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.safe_done_button), style = HqType.BodySmBold, color = Mts.BrandBlue) }
     }
 }
 
 @Composable
-private fun Key(label: String, onClick: () -> Unit, content: @Composable () -> Unit) {
-    Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = label, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) { content() }
+private fun Key(label: String, modifier: Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(modifier.widthIn(max = 48.dp).fillMaxWidth().height(48.dp).clickable(role = Role.Button, onClickLabel = label, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) { content() }
 }
 
 @Composable
@@ -666,9 +670,9 @@ private fun FolderChooser(w: WriteState, folders: List<String>, actions: NotesAc
                 ) {
                     Icon(HqIcons.Folder, null, Modifier.size(24.dp), tint = Mts.Ink)
                     Column(Modifier.weight(1f)) {
-                        Text(folder.substringAfterLast('/'), style = HqType.BodyBold, color = Mts.Ink, maxLines = 1)
+                        Text(folder.substringAfterLast('/'), style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val sub = if (folder == INBOX) stringResource(R.string.notes_inbox_hint) else NoteRefs.folderTrail("$folder/x").substringBeforeLast(" › ", "")
-                        if (sub.isNotBlank()) Text(sub, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (sub.isNotBlank()) Text(sub, style = HqType.BodySm, color = Mts.InkMuted, maxLines = if (folder == INBOX) 2 else 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (selected) Icon(HqIcons.Check, null, Modifier.size(22.dp), tint = Mts.BrandGreen)
                 }

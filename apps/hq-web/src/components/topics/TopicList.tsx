@@ -9,6 +9,7 @@ import { openWorkLine } from '~/lib/topicOpenWork'
 import type { MessageHit } from '~/lib/threadSearchApi'
 import { dayAndTime, shortDay } from '~/lib/time'
 import { Marked } from '../chat/Marked'
+import { LoadFailed } from '../ui/LoadFailed'
 import { useSaidInTopics } from './useSaidInTopics'
 
 interface Props {
@@ -50,16 +51,15 @@ export function TopicList({ topics, failed, onRetry, current }: Props) {
 
   if (!topics) {
     return failed ? (
-      <div className="hq-topics-list" role="alert">
-        <p className="a-body-sm">{t('topic_list_failed')}</p>
-        <button type="button" className="a-btn secondary compact" onClick={onRetry}>
-          {t('topic_retry')}
-        </button>
+      <div className="hq-topics-list">
+        <LoadFailed text={t('topic_list_failed')} onRetry={onRetry} />
       </div>
     ) : (
-      <p className="hq-topics-list a-body-sm a-muted" role="status">
-        <Loader2 className="a-ic sm animate-spin" aria-hidden="true" /> {t('topic_list_loading')}
-      </p>
+      <div className="hq-topics-list">
+        <p className="a-body-sm a-muted flex items-center gap-2" role="status">
+          <Loader2 className="a-ic sm animate-spin" aria-hidden="true" /> {t('topic_list_loading')}
+        </p>
+      </div>
     )
   }
   if (topics.length === 0) {

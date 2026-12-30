@@ -48,6 +48,12 @@ html, body { margin: 0; height: 100%; background: var(--surface-000); }
 .talk-card + .talk-card { border-top: 1px solid var(--hairline); }
 .talk-card-do { display: flex; flex-wrap: wrap; gap: 8px; }
 .talk-card-do .a-btn { max-width: 100%; white-space: normal; text-align: left; }
+.talk-plan { flex: none; max-height: 38vh; overflow-y: auto; padding: 12px 16px; border-bottom: 1px solid var(--hairline); background: var(--surface-200); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.talk-plan:empty { display: none; }
+.talk-plan:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
+.talk-plan h3 { margin: 10px 0 2px; }
+.talk-plan ul, .talk-plan ol { margin: 0; padding-left: 20px; list-style: disc; }
+.talk-plan ol { list-style: decimal; }
 .talk-words { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .talk-words:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
 .talk-line { overflow-wrap: anywhere; }
