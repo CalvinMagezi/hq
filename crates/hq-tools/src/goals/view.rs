@@ -53,6 +53,15 @@ pub fn summary(db: &Database, goal: &Goal, now: i64) -> Result<Value> {
     let (states, tasks) =
         db.with_conn(|c| Ok((goals::lines(c, &goal.id)?, goals::tasks(c, &goal.id)?)))?;
     let waits = waiting(db, &goal.id, now)?;
+    // The model families whose work has passed: a goal is meant to draw on more than one.
+    let mut providers: Vec<&str> = tasks
+        .iter()
+        .filter(|t| t.verified_at.is_some() && !t.dropped)
+        .filter_map(|t| t.evidence.get("worked_by").and_then(Value::as_str))
+        .filter(|f| !f.is_empty())
+        .collect();
+    providers.sort_unstable();
+    providers.dedup();
     Ok(json!({
         "id": goal.id,
         "title": goal.spec.title,
@@ -61,6 +70,7 @@ pub fn summary(db: &Database, goal: &Goal, now: i64) -> Result<Value> {
         "lines": lines(goal, &states, &tasks),
         "open_tasks": tasks.iter().filter(|t| t.is_open()).count(),
         "waiting_on_you": waits,
+        "providers": providers,
         "pause_reason": goal.pause_reason,
         "ends_on": goal.ends_on,
         "review_on": goal.review_on,

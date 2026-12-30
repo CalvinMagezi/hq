@@ -599,7 +599,7 @@ impl HqTool for TaskClaimTool {
         let ttl = ttl_secs(&settings);
         let no_ref = session_ref.trim().is_empty();
         let quiet = quiet_arg(&args);
-        let (claimed, resume) = self
+        let (claimed, resume, goal) = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
                 let who = t::LeaseIdentity {
@@ -626,10 +626,14 @@ impl HqTool for TaskClaimTool {
                     claimed.session = t::set_quiet(c, &claimed.session.id, minutes)?;
                 }
                 let resume = t::latest_checkpoint(c, &claimed.task.id)?;
-                Ok((claimed, resume))
+                let goal = hq_db::goals::claim_context(c, &claimed.task.id)?;
+                Ok((claimed, resume, goal))
             })
             .await?;
         let mut reply = claim_response(&claimed, resume.as_ref(), &settings, scoped);
+        if let Some(goal) = goal {
+            reply["goal"] = goal;
+        }
         if no_ref {
             add_warning(&mut reply, NO_SESSION_REF.to_string());
         }
@@ -813,14 +817,21 @@ impl HqTool for TaskNextTool {
                             claimed.session = t::set_quiet(c, &claimed.session.id, minutes)?;
                         }
                         let resume = t::latest_checkpoint(c, &claimed.task.id)?;
-                        Ok(Some((claimed, resume)))
+                        let goal = hq_db::goals::claim_context(c, &claimed.task.id)?;
+                        Ok(Some((claimed, resume, goal)))
                     }
                     None => Ok(None),
                 })
             })
             .await?;
         Ok(match picked {
-            Some((claimed, resume)) => claim_response(&claimed, resume.as_ref(), &settings, scoped),
+            Some((claimed, resume, goal)) => {
+                let mut reply = claim_response(&claimed, resume.as_ref(), &settings, scoped);
+                if let Some(goal) = goal {
+                    reply["goal"] = goal;
+                }
+                reply
+            }
             None => json!({
                 "task": null,
                 "reason": "Nothing open is assigned to you that is unblocked and not already held. \

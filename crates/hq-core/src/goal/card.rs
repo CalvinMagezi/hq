@@ -201,6 +201,26 @@ pub fn blocked_card(
     )
 }
 
+/// Several steps stuck after a second attempt, on one card.
+pub fn stuck_card(title: &str, stuck: &[String], meanwhile: &str, busy: bool) -> AskSpec {
+    let context = format!(
+        "Stuck after a second attempt:\n{}\nMeanwhile: {meanwhile}",
+        stuck.join("\n")
+    );
+    // With other work to carry the goal, leaving these out is the safe choice.
+    ask(
+        &format!("Stuck: {title}"),
+        context,
+        ("unblock", "How should HQ go on?"),
+        &[
+            ("retry", "Try these again", !busy),
+            ("skip_all", "Leave these out", busy),
+            ("stop", "Stop the goal", false),
+        ],
+        Risk::R1,
+    )
+}
+
 pub fn widen_card(title: &str, what: &str) -> AskSpec {
     ask(
         &format!("Widen goal: {title}"),

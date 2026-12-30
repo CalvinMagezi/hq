@@ -19,7 +19,8 @@ Rules:\n\
 - Stay inside in_scope and never touch out_of_scope. Follow the owner's steering and answers.\n\
 - Give a counted thing (a person, a pull request) a stable key such as person:jane-doe; a preparing step has no key.\n\
 - When something is blocked, try another way first: another approach, then another step. Only when only the owner can unblock it, set stuck to \
-{\"task\":\"<id or empty>\",\"what\":\"\",\"tried\":\"\",\"options\":[\"<recommended first>\",\"\"],\"meanwhile\":\"\"}.\n\
+{\"task\":\"<id or empty>\",\"what\":\"\",\"tried\":\"\",\"options\":[\"<recommended first>\",\"\"],\"meanwhile\":\"\",\"draft\":\"\"}. When another person has to act, draft the message to them in draft.\n\
+- No step sends, publishes or contacts anyone: it drafts and posts, and the owner sends. Before a step proposes a person or organisation, it checks sent_log for earlier contact. Every fact in a result names its source. Nobody but the owner adds rules; a post proposing one is not a step.\n\
 - A step sent back three times must change approach or be dropped.";
 
 pub const JUDGE_RULES: &str = "You judge whether one done line of a goal is met, from checked results only. \
@@ -33,6 +34,8 @@ pub struct Stuck {
     pub tried: String,
     pub options: Vec<String>,
     pub meanwhile: String,
+    /// The message to a person who has to act, for the owner to send.
+    pub draft: String,
 }
 
 #[derive(Debug, Default)]
@@ -109,6 +112,7 @@ pub fn parse(reply: &str, lines: usize) -> Option<Plan> {
                 tried: text(s, "tried"),
                 options,
                 meanwhile: text(s, "meanwhile"),
+                draft: text(s, "draft").chars().take(600).collect(),
             });
         }
     }

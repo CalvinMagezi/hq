@@ -30,6 +30,8 @@ pub enum NotStarted {
 /// One finished step to be judged by a model that did not do it.
 #[derive(Debug, Clone)]
 pub struct CheckJob {
+    /// The model family of the agent that did the step, or empty when HQ does not know it.
+    pub worker: String,
     pub display_id: String,
     pub title: String,
     pub description: String,

@@ -264,3 +264,37 @@ async fn the_interview_stops_at_two_cards_or_six_questions() {
     assert!(refusal(3).is_none());
     assert!(refusal(7).is_some());
 }
+
+#[tokio::test]
+async fn a_question_is_answered_once_and_a_repeated_source_is_not_added() {
+    let w = world();
+    let id = w.started(guests(20)).await;
+    let post = |body: serde_json::Value| w.owner("goal_post", body);
+    let asked =
+        post(json!({"goal_id": id, "kind": "question", "line": 1, "body": "Which region first?"}))
+            .await
+            .unwrap();
+    let q = asked["posted"].as_i64().unwrap();
+    post(json!({"goal_id": id, "kind": "handoff", "line": 1, "body": "The north first.", "answers": q}))
+        .await
+        .unwrap();
+    let again = post(
+        json!({"goal_id": id, "kind": "handoff", "line": 1, "body": "No, the west.", "answers": q}),
+    )
+    .await
+    .unwrap_err();
+    assert!(again.to_string().contains("was answered"), "{again}");
+    let two = post(json!({"goal_id": id, "kind": "question", "line": 1, "body": "Who? And when?"}))
+        .await
+        .unwrap_err();
+    assert!(two.to_string().contains("one question"), "{two}");
+
+    let finding = |body: &str| {
+        json!({"goal_id": id, "kind": "finding", "line": 1, "body": body,
+               "source": "https://example.com/list/", "evidence": [{"type": "count", "n": 4}]})
+    };
+    let first = post(finding("Four names on the page")).await.unwrap();
+    let second = post(finding("I found four names there")).await.unwrap();
+    assert_eq!(first["posted"], second["posted"]);
+    assert_eq!(second["already_there"], true);
+}

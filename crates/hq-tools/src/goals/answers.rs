@@ -423,8 +423,8 @@ pub async fn act(
                 goals::set_plan_due(c, &goal.id, true)?;
                 goals::log(c, &goal.id, "unblocked", &chosen, now)
             })?;
-            if choice != "skip" && choice != "stop" {
-                retry_blocked(cx, extra, &chosen)?;
+            if !matches!(choice, "skip" | "skip_all" | "stop") {
+                retry_blocked(cx, &goal, extra, &chosen)?;
             }
             say("Noted. HQ carries on that way.")
         }
@@ -437,26 +437,38 @@ pub async fn act(
     })
 }
 
-/// Puts the stuck step back up for taking, with the owner's answer on it.
-fn retry_blocked(cx: &Cx<'_>, task_id: &str, answer: &str) -> Result<()> {
+/// Puts the stuck step back up for taking, with the owner's answer on it: the step the card
+/// named, or every stuck step when it named none.
+fn retry_blocked(cx: &Cx<'_>, goal: &Goal, task_id: &str, answer: &str) -> Result<()> {
     cx.db.with_conn(|c| {
-        let Some(task) = hq_db::tasks::get_task(c, task_id)? else {
-            return Ok(());
+        let ids: Vec<String> = if task_id.is_empty() {
+            hq_db::goals::tasks(c, &goal.id)?
+                .into_iter()
+                .filter(|t| !t.dropped && t.status == hq_db::tasks::STATUS_BLOCKED)
+                .map(|t| t.task_id)
+                .collect()
+        } else {
+            vec![task_id.to_string()]
         };
-        if task.status != hq_db::tasks::STATUS_BLOCKED {
-            return Ok(());
+        for id in ids {
+            let Some(task) = hq_db::tasks::get_task(c, &id)? else {
+                continue;
+            };
+            if task.status != hq_db::tasks::STATUS_BLOCKED {
+                continue;
+            }
+            let patch = hq_db::tasks::TaskPatch {
+                status: Some(hq_db::tasks::STATUS_TO_DO.to_string()),
+                ..Default::default()
+            };
+            let ctx = hq_db::tasks::WriteCtx {
+                actor: Some("owner"),
+                owner: true,
+                ..Default::default()
+            };
+            hq_db::tasks::update_task_as(c, &id, &patch, None, &ctx)?;
+            hq_db::tasks::add_comment(c, &id, "owner", answer, None)?;
         }
-        let patch = hq_db::tasks::TaskPatch {
-            status: Some(hq_db::tasks::STATUS_TO_DO.to_string()),
-            ..Default::default()
-        };
-        let ctx = hq_db::tasks::WriteCtx {
-            actor: Some("owner"),
-            owner: true,
-            ..Default::default()
-        };
-        hq_db::tasks::update_task_as(c, task_id, &patch, None, &ctx)?;
-        hq_db::tasks::add_comment(c, task_id, "owner", answer, None)?;
         Ok(())
     })
 }
@@ -481,6 +493,20 @@ fn extra_choice(cx: &Cx<'_>, goal: &Goal, task: &str, choice: &str, now: i64) ->
     if choice == "skip" {
         cx.db.with_conn(|c| goals::drop_task(c, task))?;
         return Ok(format!("The owner said skip {task}"));
+    }
+    if choice == "skip_all" {
+        cx.db.with_conn(|c| {
+            for t in hq_db::goals::tasks(c, &goal.id)? {
+                if !t.dropped && t.status == hq_db::tasks::STATUS_BLOCKED {
+                    goals::drop_task(c, &t.task_id)?;
+                }
+            }
+            Ok(())
+        })?;
+        return Ok("The owner said leave the stuck steps out".into());
+    }
+    if choice == "retry" {
+        return Ok("The owner said try the stuck steps again".into());
     }
     Ok(match label {
         Some(l) => format!("The owner chose for {task}: {l}"),

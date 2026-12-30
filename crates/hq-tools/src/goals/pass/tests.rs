@@ -17,6 +17,7 @@ use super::{Env, run};
 struct Hands {
     db: std::sync::Arc<hq_db::Database>,
     jobs: Mutex<Vec<Job>>,
+    leases: Mutex<Vec<String>>,
     stopped: Mutex<Vec<String>>,
     reviews: AtomicUsize,
     reviewer_off: Mutex<bool>,
@@ -27,6 +28,7 @@ impl Hands {
         Self {
             db: w.db.clone(),
             jobs: Mutex::default(),
+            leases: Mutex::default(),
             stopped: Mutex::default(),
             reviews: AtomicUsize::new(0),
             reviewer_off: Mutex::new(false),
@@ -46,9 +48,11 @@ impl Crew for Hands {
             cwd: "",
             branch: "",
         };
-        self.db
+        let claimed = self
+            .db
             .with_conn(|c| t::claim(c, &job.task_id, &who, 1800, false))
             .map_err(|e| NotStarted::Failed(e.to_string()))?;
+        self.leases.lock().unwrap().push(claimed.token);
         self.jobs.lock().unwrap().push(job.clone());
         Ok(session)
     }
@@ -148,6 +152,25 @@ impl Loop {
                 }),
             )
             .await
+    }
+
+    /// The newest helper says it cannot go on.
+    fn block(&self, reason: &str) {
+        let lease = self.hands.leases.lock().unwrap().last().unwrap().clone();
+        self.w
+            .db
+            .with_conn(|c| t::release(c, &lease, Some(t::STATUS_BLOCKED), reason, 1800))
+            .unwrap();
+    }
+
+    fn status(&self, goal: &str, title: &str) -> String {
+        let tasks = self.w.db.with_conn(|c| goals::tasks(c, goal)).unwrap();
+        tasks
+            .iter()
+            .find(|t| t.title == title)
+            .unwrap()
+            .status
+            .clone()
     }
 
     fn state(&self, goal: &str) -> String {
@@ -353,4 +376,46 @@ async fn an_ended_charter_is_renewed_with_the_same_scope_and_a_pause_holds() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn a_stuck_step_gets_another_helper_and_only_then_the_owner() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    let step = "Find guests in farming";
+    l.pass().await;
+    let task = l.hands.jobs.lock().unwrap()[0].task_id.clone();
+    let seen =
+        l.w.db
+            .with_conn(|c| goals::claim_context(c, &task))
+            .unwrap();
+    assert_eq!(seen.unwrap()["goal_id"], json!(id), "read with the claim");
+    l.block("the directory asks for a sign-in");
+    l.pass().await;
+    assert!(!l.open_card(&id, "blocked"), "another way comes first");
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2, "another helper");
+
+    l.block("the second source is gone");
+    l.pass().await;
+    assert!(l.open_card(&id, "blocked"));
+    assert_eq!(l.status(&id, step), "blocked");
+    l.pass().await;
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2, "asked once");
+
+    l.w.tap(&l.w.goal(&id), "blocked", "retry").await.unwrap();
+    assert_eq!(l.status(&id, step), "to_do");
+    l.pass().await;
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn a_step_passed_records_who_did_it() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    l.find(&id, "ada").await.unwrap();
+    l.pass().await;
+    let tasks = l.w.db.with_conn(|c| goals::tasks(c, &id)).unwrap();
+    let ada = tasks.iter().find(|t| t.title == "Guest ada").unwrap();
+    assert_eq!(ada.evidence["checked_by"], "other");
 }
