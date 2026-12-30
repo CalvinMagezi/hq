@@ -81,4 +81,13 @@ class WebHostTest {
         assertTrue(WebHost.opensNotes("$hub/vault", hub))
         assertFalse(WebHost.opensNotes("$hub/notes", hub))
     }
+
+    @Test fun onlyTheMirroredHqsOwnPageCanAskToLeaveIt() {
+        val hub = "http://127.0.0.1:5678"
+        assertTrue(WebHost.leavesMirror("$hub/__hq/own", hub))
+        assertFalse(WebHost.leavesMirror("$hub/settings", hub))
+        assertFalse(WebHost.leavesMirror("http://127.0.0.1:9999/__hq/own", hub))
+        assertFalse(WebHost.leavesMirror("https://example.com/__hq/own", hub))
+        assertFalse(WebHost.leavesMirror(null, hub))
+    }
 }

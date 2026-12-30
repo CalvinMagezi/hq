@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Activity, AlarmClock, Archive, Bell, Brain, CheckSquare, ChevronRight, Terminal, Clock, Code, Folder, Gauge, KeyRound, Lock, LogOut, MessageSquare, Monitor, ScreenShare, Send, ShieldCheck, Smartphone, SquareTerminal, BarChart3, Vault, type LucideIcon } from 'lucide-react'
+import { leaveMirror, useMirrored } from '~/lib/mirror'
 import { settingsGroups, type WhereHqRuns } from '~/lib/settingsGroups'
 import { t, type StringKey } from '~/strings'
 
@@ -44,8 +45,22 @@ interface Props extends WhereHqRuns {
 
 /** The four groups as a list; at every width it is the index of Settings. */
 export function SettingsHome({ lite, hub, phone, trailing, needsLook = [], onSignOut }: Props) {
+  const mirrored = useMirrored()
   return (
     <div className="st-home">
+      {mirrored && (
+        <div className="st-note">
+          <p className="a-body">{t('mirror_note')}</p>
+          <div className="a-card-actions">
+            <button type="button" className="a-btn quiet compact" onClick={leaveMirror}>
+              {t('mirror_leave')}
+            </button>
+            <button type="button" className="a-btn quiet compact" onClick={() => window.location.reload()}>
+              {t('mirror_reload')}
+            </button>
+          </div>
+        </div>
+      )}
       {phone && (
         <div className="st-note">
           <p className="a-body">{t('hub_note_phone')}</p>

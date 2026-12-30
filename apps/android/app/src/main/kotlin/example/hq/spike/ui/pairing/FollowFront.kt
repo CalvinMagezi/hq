@@ -1,5 +1,7 @@
 package example.hq.spike.ui.pairing
 
+import android.app.Activity
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -34,9 +36,11 @@ import example.hq.spike.ui.webhost.WebPage
 @Composable
 fun FollowFront(onClose: () -> Unit) {
     val context = LocalContext.current
+    val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
     val bridge by BridgeSupervisor.state.collectAsStateWithLifecycle()
     when (val f = bridge.follow) {
-        is FollowState.Showing -> WebHostScreen(page = WebPage.Hub, onClose = onClose)
+        // Back on the first page leaves the app as it would on the other phone; Settings in the page is the way to this device's own HQ.
+        is FollowState.Showing -> WebHostScreen(page = WebPage.Hub, onClose = onClose, onBackAtRoot = { activity?.moveTaskToBack(true) })
         else -> {
             BackHandler(onBack = onClose)
             Column(
