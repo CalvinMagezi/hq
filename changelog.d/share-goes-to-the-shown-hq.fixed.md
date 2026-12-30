@@ -1,0 +1,1 @@
+**Share to HQ goes to the HQ on the screen.** On a device that shows another device's HQ, "Share to HQ" and "Ask HQ" now send to that HQ. They used to go to the device's own, where you would not see them. If the other HQ cannot be reached, the sheet says so and keeps what you were sending.

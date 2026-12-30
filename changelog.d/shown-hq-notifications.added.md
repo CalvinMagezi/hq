@@ -1,0 +1,1 @@
+**Notifications from the HQ on the screen.** A device that shows another device's HQ now posts that HQ's notifications too, and an answer given from the shade goes back to it. They are taken down when the device stops showing that HQ.

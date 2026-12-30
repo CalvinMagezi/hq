@@ -45,6 +45,9 @@ class CalmCopyTest {
         "helpers_allowed_toast",
         "helpers_declined_toast",
         "suite_comment_refused_toast",
+        "share_full_toast",
+        "share_other_unreachable_toast",
+        "share_other_busy_toast",
     )
 
     private val pillKeys = listOf(

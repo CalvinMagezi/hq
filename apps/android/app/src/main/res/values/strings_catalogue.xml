@@ -5867,6 +5867,8 @@
     <string name="share_skipped_toast">Some items could not be read and were skipped</string>
     <string name="share_full_toast">Too many messages are waiting, try again soon</string>
     <string name="share_sent_toast">Sent to your chat</string>
+    <string name="share_other_unreachable_toast">Couldn\'t reach the other device\'s HQ, try again</string>
+    <string name="share_other_busy_toast">HQ is still answering there, try again soon</string>
     <string name="tasks_archive_action">Archive</string>
     <string name="tasks_unarchive_action">Unarchive</string>
     <string name="tasks_delete_action">Delete</string>
