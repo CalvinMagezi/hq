@@ -109,6 +109,7 @@
     box.setAttribute("data-hq-meet", "");
     box.style.cssText =
       "position:fixed;top:12px;left:12px;z-index:2147483647;display:flex;align-items:center;" +
+      "box-sizing:border-box;max-width:calc(100vw - 24px);" +
       "gap:10px;padding:8px 12px;border-radius:8px;background:#15151a;color:#f2f2f5;" +
       "font:13px/1.4 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.4)";
     const text = document.createElement("span");
@@ -117,7 +118,10 @@
     stop.textContent = "Stop";
     stop.style.cssText =
       "border:1px solid #62626c;border-radius:6px;background:transparent;color:inherit;" +
-      "font:inherit;cursor:pointer;padding:2px 10px";
+      "font:inherit;cursor:pointer;padding:2px 10px;flex:none;white-space:nowrap";
+    // The card is styled on the element alone, so hover is set here too.
+    stop.addEventListener("pointerenter", () => (stop.style.background = "#2e2e36"));
+    stop.addEventListener("pointerleave", () => (stop.style.background = "transparent"));
     stop.addEventListener("click", () => void finish());
     box.append(text, stop);
     document.documentElement.append(box);

@@ -474,4 +474,7 @@ export function wireStaff(onOpenComputer: () => void) {
   $('hh-lock-go').addEventListener('click', onOpenComputer)
   onPress('hh-none-copy', 'helpers-error', () => copy($('hh-none-line').textContent ?? ''))
   labelHelpers()
+  // Answers are kept only while the app runs. Once the person has asked for a check, ask again at
+  // the start: otherwise every row reads "Not checked yet" and the tab's count is short until then.
+  if (everChecked()) void guarded('helpers-error', () => runCheck(null, false))
 }
