@@ -48,5 +48,7 @@ pub use outcome_sink::{
     OutcomeEvent, SESSION_CONTEXT, SessionContext, SharedSink, TaskOutcomeSink, current_context,
     origin, unscoped_calls, with_default_origin, with_origin,
 };
-pub use provider::{ChatRequest, ChatResponse, LlmError, LlmProvider, StreamChunk};
+pub use provider::{
+    ChatRequest, ChatResponse, LlmError, LlmProvider, StreamChunk, response_to_stream,
+};
 pub use router::{CostTier, LlmRouter, TaskHint};

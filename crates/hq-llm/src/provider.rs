@@ -209,7 +209,7 @@ pub trait LlmProvider: Send + Sync {
 }
 
 /// Convert a non-streaming `ChatResponse` into a synthetic stream.
-pub(crate) fn response_to_stream(resp: ChatResponse) -> ChunkStream {
+pub fn response_to_stream(resp: ChatResponse) -> ChunkStream {
     let mut chunks: Vec<Result<StreamChunk>> = Vec::new();
 
     if let Some(reasoning) = resp.message.reasoning_content.filter(|r| !r.is_empty()) {
