@@ -18,6 +18,9 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 object QrCode {
     /** Quiet zone in modules; a scanner needs a border to find the code. */
     private const val QUIET_MODULES = 2
+    /** The camera frame the scanner asks for, in the sensor's own orientation. 4:3, like the preview. */
+    const val FRAME_WIDTH = 1440
+    const val FRAME_HEIGHT = 1080
     private val DARK = Color.BLACK
     private val LIGHT = Color.WHITE
 

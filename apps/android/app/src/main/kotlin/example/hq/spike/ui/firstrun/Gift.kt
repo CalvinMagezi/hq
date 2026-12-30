@@ -5,12 +5,10 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -186,9 +183,7 @@ private fun GiftScanner(gift: GiftUi, actions: GiftActions) {
     if (granted) {
         Text(GiftWords.SCAN_HELP, style = HqType.Body, color = Mts.InkMuted)
         gift.line?.let { Message(it) }
-        Box(Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(12.dp))) {
-            QrScanner(Modifier.fillMaxWidth().height(320.dp).testTag("gift-scanner")) { actions.onCode(it) }
-        }
+        QrScanner(Modifier.fillMaxWidth().height(320.dp).testTag("gift-scanner")) { actions.onCode(it) }
     } else {
         Text(if (asked) GiftWords.CAMERA_NEEDED else GiftWords.ASKING_CAMERA, style = HqType.Body, color = Mts.InkMuted)
     }
