@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -82,7 +84,7 @@ class KeysSettingsActivity : ComponentActivity() {
             CompositionLocalProvider(LocalIndication provides PressWash) {
                 Column(
                     modifier = Modifier.fillMaxSize().background(Tokens.Ground).safeDrawingPadding()
-                        .verticalScroll(rememberScrollState()).padding(Tokens.Inset),
+                        .wrapContentWidth().widthIn(max = Tokens.ReadingWidth).verticalScroll(rememberScrollState()).padding(Tokens.Inset),
                     verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
                 ) {
                     BasicText(stringResource(R.string.app_name), style = TextStyle(color = Tokens.Ink, fontSize = 28.sp))

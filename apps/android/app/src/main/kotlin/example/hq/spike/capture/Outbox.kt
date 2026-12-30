@@ -1,6 +1,8 @@
 package example.hq.spike.capture
 
 import android.content.Context
+import example.hq.spike.bridge.BridgeSupervisor
+import example.hq.spike.home.HqStateFeed
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
@@ -15,8 +17,12 @@ import org.json.JSONObject
 import example.hq.spike.data.createTask
 import example.hq.spike.data.createNote
 
-/** One thing saved on the phone and not yet sent: a note or a task, with what it was made from. Its [id] is made once, when it is saved, and goes to HQ as `client_id` on every try so HQ drops a repeat. */
-data class Queued(val id: String, val kind: String, val title: String, val payload: JSONObject, val createdAt: Long, val failure: String? = null) {
+/**
+ * One thing saved on the phone and not yet sent: a note or a task, with what it was made from. Its [id] is made once, when it is saved, and
+ * goes to HQ as `client_id` on every try so HQ drops a repeat. [hq] is whose HQ it was saved for: the followed device's id, or blank for
+ * this device's own. It is fixed when saved, so a thing never lands in an HQ that was not on the screen then.
+ */
+data class Queued(val id: String, val kind: String, val title: String, val payload: JSONObject, val createdAt: Long, val failure: String? = null, val hq: String = "") {
     val isNote: Boolean get() = kind == KIND_NOTE
 
     companion object {
@@ -52,7 +58,7 @@ class Outbox(private val file: File, private val hook: (String) -> Unit = {}) {
         val items = JSONObject(file.readText()).optJSONArray("items") ?: JSONArray()
         (0 until items.length()).mapNotNull { i ->
             val o = items.optJSONObject(i) ?: return@mapNotNull null
-            Queued(o.getString("id"), o.getString("kind"), o.optString("title"), o.getJSONObject("payload"), o.optLong("created_at"), if (o.isNull("failure")) null else o.optString("failure"))
+            Queued(o.getString("id"), o.getString("kind"), o.optString("title"), o.getJSONObject("payload"), o.optLong("created_at"), if (o.isNull("failure")) null else o.optString("failure"), o.optString("hq"))
         }
     } catch (e: java.io.FileNotFoundException) { missingOrThrow(file, e) } catch (e: org.json.JSONException) { setAside(); emptyList() }
 
@@ -63,7 +69,7 @@ class Outbox(private val file: File, private val hook: (String) -> Unit = {}) {
 
     private fun write(items: List<Queued>) {
         val arr = JSONArray()
-        items.forEach { arr.put(JSONObject().put("id", it.id).put("kind", it.kind).put("title", it.title).put("payload", it.payload).put("created_at", it.createdAt).put("failure", it.failure ?: JSONObject.NULL)) }
+        items.forEach { arr.put(JSONObject().put("id", it.id).put("kind", it.kind).put("title", it.title).put("payload", it.payload).put("created_at", it.createdAt).put("failure", it.failure ?: JSONObject.NULL).put("hq", it.hq)) }
         writeAtomic(file, JSONObject().put("items", arr).toString()) { hook("outbox-move") }
     }
 
@@ -162,14 +168,15 @@ object OutboxSender {
     fun hold(id: String) { inFlight.add(id) }
 
     /** One send of one item at a time: a second caller for the same item is told it is [Sent.Busy]. */
-    suspend fun send(client: HqClient, q: Queued): Sent {
+    suspend fun send(client: HqClient?, q: Queued): Sent {
         if (!inFlight.add(q.id)) return Sent.Busy
         return sendHeld(client, q)
     }
 
-    /** The send for an item already claimed with [hold]; the claim ends with it. */
-    suspend fun sendHeld(client: HqClient, q: Queued): Sent = try {
-        if (q.isNote) Sent.Done(client.createNote(q.payload.getString("folder"), q.payload.getString("title"), q.payload.optString("content"), clientId = q.id, enrichUrl = q.payload.optString("enrich_url").ifEmpty { null }))
+    /** The send for an item already claimed with [hold]; the claim ends with it. A null [client] is an HQ that cannot be reached now. */
+    suspend fun sendHeld(client: HqClient?, q: Queued): Sent = try {
+        if (client == null) Sent.Down
+        else if (q.isNote) Sent.Done(client.createNote(q.payload.getString("folder"), q.payload.getString("title"), q.payload.optString("content"), clientId = q.id, enrichUrl = q.payload.optString("enrich_url").ifEmpty { null }))
         else { client.createTask(JSONObject(q.payload.toString()).put("client_id", q.id)); Sent.Done(null) }
     } catch (e: HqUnavailable) {
         when {
@@ -184,19 +191,32 @@ object OutboxSender {
     /** An item HQ took: logged first, then removed, so a stop between the two resends it once (HQ drops the repeat) and the log ignores the second record. */
     fun complete(box: Outbox, log: SentLog, q: Queued, ref: String?) {
         // The log is a convenience: a failed write must not keep a delivered item in the outbox.
-        try { log.record(q, ref) } catch (e: IOException) { runCatching { android.util.Log.w("hq-outbox", "sent log not written: " + e.javaClass.simpleName) } }
+        // A note's path in another HQ opens nothing here, so it is not kept as something to open.
+        try { log.record(q, ref.takeIf { q.hq.isEmpty() }) } catch (e: IOException) { runCatching { android.util.Log.w("hq-outbox", "sent log not written: " + e.javaClass.simpleName) } }
         box.remove(q.id)
     }
 
     suspend fun flush(client: HqClient, box: Outbox, log: SentLog): Int = flush(box, log) { send(client, it) }
 
-    /** Sends what is waiting, oldest first, and stops at the first time HQ does not answer. Returns how many went. */
+    /**
+     * The client for the HQ [hq] names (see [Queued.hq]). Null while another device's HQ cannot be reached: its bridge is not up yet, or
+     * this device stopped showing it, in which case what was saved for it waits until it is shown again.
+     */
+    fun clientFor(c: Context, hq: String): HqClient? = when (hq) {
+        "" -> HqServices.get(c.applicationContext).background
+        BridgeSupervisor.followTarget(c) -> HqStateFeed.followedClient()
+        else -> null
+    }
+
+    /** Sends what is waiting, oldest first, and leaves an HQ alone once it does not answer. Returns how many went. */
     suspend fun flush(box: Outbox, log: SentLog, send: suspend (Queued) -> Sent): Int {
         var sent = 0
+        val silent = HashSet<String>()
         for (q in box.all().filter { it.failure == null }) {
+            if (q.hq in silent) continue
             when (val r = send(q)) {
                 is Sent.Done -> { complete(box, log, q, r.path); sent++ }
-                Sent.Down -> return sent
+                Sent.Down -> silent.add(q.hq)
                 Sent.Busy -> Unit
                 is Sent.Refused -> box.fail(q.id, r.why)
             }
@@ -208,7 +228,7 @@ object OutboxSender {
     @JvmStatic
     fun flushNow(c: Context) {
         if (!running.compareAndSet(false, true)) return
-        try { runBlocking { flush(HqServices.get(c.applicationContext).background, Outbox.of(c), SentLog.of(c)) } }
+        try { runBlocking { flush(Outbox.of(c), SentLog.of(c)) { send(clientFor(c, it.hq), it) } } }
         catch (e: Exception) { android.util.Log.w("hq-outbox", "flush stopped: " + e.javaClass.simpleName) }
         finally { running.set(false) }
     }

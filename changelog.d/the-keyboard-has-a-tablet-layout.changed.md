@@ -1,0 +1,1 @@
+**HQ Keys has its own tablet layout.** Backspace sits top right, enter ends the middle row, there is a shift on each side with comma and full stop beside them, and the keys are taller. The number pad, suggestions and clipboard stay a comfortable width and do not stretch across the screen.

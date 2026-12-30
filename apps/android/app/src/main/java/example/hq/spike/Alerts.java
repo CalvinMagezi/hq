@@ -120,6 +120,7 @@ final class Alerts {
             // Notes and tasks saved while HQ was down go out as soon as it answers; the widgets learn what is in progress.
             try {
                 example.hq.spike.capture.OutboxSender.flushNow(c);
+                example.hq.spike.capture.Widgets.followedNeeds(c);
                 example.hq.spike.capture.Widgets.refreshTasks(c);
                 // A calendar meeting or the night hours start and end a phone mode here, with no screen open.
                 example.hq.spike.modes.ModeRunner.tick(c);

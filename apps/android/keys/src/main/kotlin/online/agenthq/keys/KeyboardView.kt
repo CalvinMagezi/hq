@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -91,7 +93,8 @@ internal fun KeyboardView(
     cursor: CursorSlide = CursorSlide.None,
 ) {
     val top = if (layout.compact) Tokens.CompactTouchTarget else Tokens.TouchTarget
-    val keyHeight = keyHeight(LocalConfiguration.current.screenHeightDp.dp, layout.rows.size, top)
+    val tallest = if (layout.tablet) Tokens.TabletKeyHeight else Tokens.KeyHeight
+    val keyHeight = keyHeight(LocalConfiguration.current.screenHeightDp.dp, layout.rows.size, top, tallest)
     // Large text makes the words above the keys larger, but a letter only has its key to grow in.
     val density = LocalDensity.current
     val keyDensity = Density(density.density, density.fontScale.coerceAtMost(MAX_KEY_TEXT_SCALE))
@@ -107,20 +110,32 @@ internal fun KeyboardView(
             if (panel.clips != null) {
                 ClipboardPanel(panel.clips, (keyHeight + Tokens.KeyInset * 2) * layout.rows.size, panel.actions)
             } else {
-                CompositionLocalProvider(LocalDensity provides keyDensity) { Keys(layout, keyHeight, onPress, onKey, onRepeat, cursor) }
+                val pad = layout.tablet && layout.page == Page.PAD
+                val width = if (pad) Modifier.widthIn(max = Tokens.PadWidth) else Modifier
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CompositionLocalProvider(LocalDensity provides keyDensity) { Keys(layout, keyHeight, onPress, onKey, onRepeat, cursor, width) }
+                }
             }
         }
     }
 }
 
 /** Keys as tall as they are meant to be, or shorter where they would leave too little of the screen for the text box. */
-private fun keyHeight(screen: Dp, rows: Int, top: Dp): Dp {
+private fun keyHeight(screen: Dp, rows: Int, top: Dp, tallest: Dp): Dp {
     val room = screen * MOST_OF_SCREEN - top - Tokens.KeyInset * 4
-    return (room / rows - Tokens.KeyInset * 2).coerceIn(Tokens.CompactKeyHeight, Tokens.KeyHeight)
+    return (room / rows - Tokens.KeyInset * 2).coerceIn(Tokens.CompactKeyHeight, tallest)
 }
 
 @Composable
-private fun Keys(layout: KeyboardLayout, height: Dp, onPress: () -> Unit, onKey: (Key) -> Unit, onRepeat: (Repeat) -> Unit, cursor: CursorSlide) {
+private fun Keys(
+    layout: KeyboardLayout,
+    height: Dp,
+    onPress: () -> Unit,
+    onKey: (Key) -> Unit,
+    onRepeat: (Repeat) -> Unit,
+    cursor: CursorSlide,
+    modifier: Modifier,
+) {
     val rows by rememberUpdatedState(layout.rows)
     val press by rememberUpdatedState(onPress)
     val type by rememberUpdatedState(onKey)
@@ -174,12 +189,13 @@ private fun Keys(layout: KeyboardLayout, height: Dp, onPress: () -> Unit, onKey:
         })
         made
     }
-    Column(Modifier.fillMaxWidth().pointerInput(touches) { follow(touches) }) {
+    Column(modifier.fillMaxWidth().pointerInput(touches) { follow(touches) }) {
         for ((rowIndex, row) in rows.withIndex()) {
             Row(Modifier.fillMaxWidth()) {
                 for ((column, key) in row.withIndex()) {
                     val glow = remember(rowIndex, column) { glows.getOrPut(KeyPosition(rowIndex, column)) { Animatable(0f) } }
                     val shift = key.action == KeyAction.SHIFT
+                    if (key.lead > 0f) Spacer(Modifier.weight(key.lead))
                     KeyboardKey(
                         key,
                         look = KeyLook(
@@ -201,7 +217,8 @@ private fun Keys(layout: KeyboardLayout, height: Dp, onPress: () -> Unit, onKey:
                             press()
                             type(key)
                         },
-                        Modifier.weight(key.weight).padding(Tokens.KeyInset).height(height),
+                        large = layout.tablet,
+                        Modifier.weight(key.weight - key.lead).padding(Tokens.KeyInset).height(height),
                     )
                 }
             }
@@ -221,6 +238,7 @@ private suspend fun repeatDeletes(delete: (Repeat) -> Unit) {
 /** One set of fingers for all the keys: a touch between keys lands, and two thumbs on one key are two presses. */
 private suspend fun PointerInputScope.follow(touches: KeyTouches) = awaitPointerEventScope {
     while (true) {
+        touches.slideScale = (SLIDE_WIDTH.toPx() / size.width).coerceAtMost(1f)
         for (change in awaitPointerEvent().changes) {
             val finger = change.id.value
             val x = change.position.x / size.width
@@ -248,6 +266,8 @@ private fun KeyboardKey(
     rail: (() -> Boolean)?,
     holdHint: (() -> Unit)?,
     click: () -> Unit,
+    /** Set on a tablet, where the keys are bigger and what is written on them can be too. */
+    large: Boolean,
     modifier: Modifier,
 ) {
     val description = when (key.action) {
@@ -296,6 +316,7 @@ private fun KeyboardKey(
             val size = when {
                 key.label.length > 1 -> 17.sp
                 key.label in SMALL_MARKS -> 26.sp
+                large -> 24.sp
                 else -> 22.sp
             }
             BasicText(key.label, maxLines = 1, softWrap = false, style = TextStyle(color = ink, fontSize = size))
@@ -358,6 +379,8 @@ private const val GLOW_FADE_MS = 200
 private const val GLOW_STEPS = 4
 /** Long enough that a slow thumb still types its letter. */
 private const val HOLD_MS = 350L
+/** The widest the keys are before a slide along the space bar stops growing with them. */
+private val SLIDE_WIDTH = 420.dp
 
 /**
  * The glow goes out in a few steps and not on every frame. A value that has not changed repaints nothing, so a
@@ -411,38 +434,41 @@ private fun TopRow(strip: () -> Strip, onPick: (Candidate) -> Unit, panel: ClipP
         val voice = mic.state
         // Each letter changes the words, but seldom which of these shows, and only that is read here.
         val current by rememberUpdatedState(strip)
+        val words = Modifier.widthIn(max = Tokens.ReadingWidth).fillMaxWidth()
         val suggesting by remember { derivedStateOf { current().visible } }
         val idle by remember { derivedStateOf { current().candidates.all { it.next } } }
-        when {
-            voice != VoiceState.Off -> VoiceLine(voice, Modifier.weight(1f).height(height))
-            panel.clips != null -> Box(Modifier.weight(1f))
-            offered != null && idle -> {
-                val shown = stringResource(R.string.paste_clip, onOneLine(offered.text, 60))
-                Box(
-                    Modifier.weight(1f).padding(half).height(height)
-                        .clip(RoundedCornerShape(Tokens.SmallRadius)).background(Tokens.Panel)
-                        .clickable(role = Role.Button) {
-                            onPress()
-                            panel.actions.paste(offered)
-                        }
-                        .padding(horizontal = Tokens.Gap),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(shown, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = shrinkToFit(16.sp), style = TextStyle(color = Tokens.BrandGreen))
-                }
-            }
-            suggesting -> SuggestionStrip(
-                current,
-                remember(onPress, onPick) {
-                    { picked: Candidate ->
-                        onPress()
-                        onPick(picked)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            when {
+                voice != VoiceState.Off -> VoiceLine(voice, words.height(height))
+                panel.clips != null -> Unit
+                offered != null && idle -> {
+                    val shown = stringResource(R.string.paste_clip, onOneLine(offered.text, 60))
+                    Box(
+                        words.padding(half).height(height)
+                            .clip(RoundedCornerShape(Tokens.SmallRadius)).background(Tokens.Panel)
+                            .clickable(role = Role.Button) {
+                                onPress()
+                                panel.actions.paste(offered)
+                            }
+                            .padding(horizontal = Tokens.Gap),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicText(shown, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = shrinkToFit(16.sp), style = TextStyle(color = Tokens.BrandGreen))
                     }
-                },
-                height,
-                Modifier.weight(1f),
-            )
-            else -> Box(Modifier.weight(1f))
+                }
+                suggesting -> SuggestionStrip(
+                    current,
+                    remember(onPress, onPick) {
+                        { picked: Candidate ->
+                            onPress()
+                            onPick(picked)
+                        }
+                    },
+                    height,
+                    words,
+                )
+                else -> Unit
+            }
         }
         if (mic.shown) {
             val listening = voice == VoiceState.Starting || voice == VoiceState.Listening

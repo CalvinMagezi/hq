@@ -1,0 +1,1 @@
+**Widgets use the same HQ as the screen.** A device showing another device's HQ now fills its Needs you and Tasks widgets from that HQ, and a note or task captured there is saved to it. Before, both used the device's own HQ. An answer that failed to send on HQ Home also stays on screen long enough to read.

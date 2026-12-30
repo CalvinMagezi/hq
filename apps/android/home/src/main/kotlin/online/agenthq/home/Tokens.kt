@@ -38,5 +38,12 @@ internal object Tokens {
     val TileHeight = 72.dp
     val MenuWidth = 232.dp
     val SwipeDistance = 32.dp
+
+    /** As wide as a column of text and buttons goes, so an eye and a thumb need not cross a tablet. */
+    val ReadingWidth = 720.dp
+    /** From this width Today has room for what needs the owner beside everything else. */
+    val TwoColumnsFrom = 840.dp
+    /** The least room a name takes in the list of all apps; a wider screen lists them in more columns. */
+    val AppColumn = 240.dp
     const val PanelOpacity = 0.84f
 }

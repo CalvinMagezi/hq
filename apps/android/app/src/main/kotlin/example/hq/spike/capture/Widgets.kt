@@ -18,7 +18,13 @@ import android.view.View
 import android.widget.RemoteViews
 import example.hq.spike.AlertPoster
 import example.hq.spike.R
+import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.HqUnavailable
+import example.hq.spike.data.notifications
+import example.hq.spike.home.HqStateFeed
+import example.hq.spike.ui.inbox.InboxSections
+import example.hq.spike.ui.inbox.InboxWords
 import java.time.LocalTime
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -91,6 +97,9 @@ object Widgets {
     private const val TASKS = "tasks"
     private const val TASKS_TOTAL = "tasks_total"
     private const val TASKS_EVERY_MS = 60_000L
+    private const val FOLLOWED_NEEDS_EVERY_MS = 20_000L
+    /** Whose facts are kept: the followed device's id, or blank for this device's own HQ. */
+    private const val SOURCE = "hq"
     private const val MAX_ROWS = 3
     /** The Tasks widget's edge space and its top line, in widget_tasks.xml. */
     private const val TASKS_FRAME_DP = 72
@@ -98,15 +107,47 @@ object Widgets {
     private const val TASK_ROW_DP = 22
 
     @Volatile private var tasksAt = 0L
+    @Volatile private var followedNeedsAt = 0L
 
     private fun prefs(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     /** The last thing HQ said about what needs the owner, kept so the widget has something to show while HQ is still starting. */
     fun needsFacts(c: Context): NeedsFacts = prefs(c).let { NeedsFacts(it.getInt(COUNT, 0), it.getString(TITLE, null), it.getString(CHECKED, "") ?: "", it.getLong(CHECKED_MS, 0L)) }
 
-    /** Called by the hub's poll with how many items wait and the newest one's title. */
+    /** The facts of one HQ are dropped when the widgets turn to another, so neither is ever shown as the other's. */
+    private fun turnTo(c: Context, followed: String) {
+        if (prefs(c).getString(SOURCE, "") == followed) return
+        prefs(c).edit().clear().putString(SOURCE, followed).apply()
+        tasksAt = 0L
+        followedNeedsAt = 0L
+        renderAll(c)
+    }
+
+    /** Called by the hub's poll of this device's own HQ, with how many items wait and the newest one's title. */
     @JvmStatic
     fun needs(c: Context, count: Int, newestTitle: String?) {
+        // While another HQ is shown here, this one's count would answer for it.
+        if (BridgeSupervisor.followTarget(c) != null) return
+        turnTo(c, "")
+        keep(c, count, newestTitle)
+    }
+
+    /** Called by the hub's poll: while this device shows another's HQ, what needs the owner is read from that one. */
+    @JvmStatic
+    fun followedNeeds(c: Context) {
+        val followed = BridgeSupervisor.followTarget(c) ?: return
+        turnTo(c, followed)
+        val now = SystemClock.elapsedRealtime()
+        if (now - followedNeedsAt < FOLLOWED_NEEDS_EVERY_MS || !present(c, NeedsYouWidget::class.java)) return
+        val client = HqStateFeed.followedClient() ?: return
+        followedNeedsAt = now
+        val items = try { runBlocking { client.notifications("pending", NEEDS_CAP).items } } catch (e: HqUnavailable) { return }
+        // Counted as HQ Home counts it, so the launcher and the widget on one screen agree.
+        val waiting = items.filter { !it.silenced && InboxSections.asks(InboxWords.card(it)) }
+        keep(c, waiting.size, waiting.firstOrNull()?.title?.ifBlank { null })
+    }
+
+    private fun keep(c: Context, count: Int, newestTitle: String?) {
         val now = System.currentTimeMillis()
         val clock = example.hq.spike.ui.shell.PhoneClock.also { it.read(c) }.time(LocalTime.now())
         val step = NeedsStamp.decide(needsFacts(c), count, newestTitle, now, clock)
@@ -130,12 +171,14 @@ object Widgets {
     /** Called by the hub's poll: reads the tasks in progress at most once a minute, and only when such a widget is on a screen. */
     @JvmStatic
     fun refreshTasks(c: Context) {
+        val followed = BridgeSupervisor.followTarget(c)
+        turnTo(c, followed.orEmpty())
         val now = SystemClock.elapsedRealtime()
         if (now - tasksAt < TASKS_EVERY_MS || !present(c, TasksWidget::class.java)) return
+        val client = (if (followed == null) HqServices.get(c.applicationContext).background else HqStateFeed.followedClient()) ?: return
         tasksAt = now
-        val client = HqServices.get(c.applicationContext).background
         // HQ may be starting or down: the widget keeps what it last showed.
-        val rows = try { runBlocking { client.inProgress(MAX_ROWS) } } catch (e: example.hq.spike.data.HqUnavailable) { return }
+        val rows = try { runBlocking { client.inProgress(MAX_ROWS) } } catch (e: HqUnavailable) { return }
         prefs(c).edit().putString(TASKS, rows.first.joinToString("\n") { "${it.id}\t${it.number}\t${it.title.replace('\n', ' ')}" }).putInt(TASKS_TOTAL, rows.second).apply()
         renderAll(c)
     }

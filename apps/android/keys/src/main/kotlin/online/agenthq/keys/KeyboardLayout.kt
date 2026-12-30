@@ -8,13 +8,17 @@ internal data class Key(
     val weight: Float = 1f,
     /** The mark that holding the key types, drawn small in its corner. */
     val hint: String? = null,
+    /** How much of [weight], at the left, is left blank. A touch there is still this key's. */
+    val lead: Float = 0f,
 )
 
 internal enum class Page { LETTERS, SYMBOLS, PAD }
 
 /**
  * Which keys show. [field] is what the text box is for. [compact] is a phone on its side: the digits row is left
- * out there and the symbols share fewer, longer rows, so the text box stays in view.
+ * out there and the symbols share fewer, longer rows, so the text box stays in view. [tablet] is a screen wide
+ * enough for the keys to sit as on a hardware keyboard: backspace at the top, enter at the end of the home row and
+ * a shift under each hand.
  */
 internal data class KeyboardLayout(
     val page: Page = Page.LETTERS,
@@ -22,10 +26,46 @@ internal data class KeyboardLayout(
     val capsLock: Boolean = false,
     val field: Field = Field(),
     val compact: Boolean = false,
+    val tablet: Boolean = false,
     private val typedSymbol: Boolean = false,
 ) {
     /** The same list for as long as this layout is up: every press and every redraw reads it. */
-    val rows: List<List<Key>> by lazy(LazyThreadSafetyMode.NONE) { if (page == Page.PAD) padRows() else textRows() }
+    val rows: List<List<Key>> by lazy(LazyThreadSafetyMode.NONE) {
+        when {
+            page == Page.PAD -> padRows()
+            tablet && !compact -> tabletRows()
+            else -> textRows()
+        }
+    }
+
+    private fun tabletRows(): List<List<Key>> {
+        val symbols = page == Page.SYMBOLS
+        val upper = shifted || capsLock
+        val characters = when {
+            symbols -> tabletSymbolRows
+            upper -> letterRows.map { it.uppercase() }
+            else -> letterRows
+        }.map(::textKeys).let { rows -> if (symbols) rows else rows.mapIndexed(::hinted) }
+
+        val backspace = Key("⌫", KeyAction.BACKSPACE, TABLET_EDGE)
+        val shift = Key("⇧", KeyAction.SHIFT, TABLET_EDGE)
+        val top = if (symbols) characters[0] + Key("^", weight = TABLET_EDGE) else characters[0] + Key("'", weight = TABLET_EDGE)
+        val home = characters[1]
+        val indented = listOf(home.first().copy(weight = 1f + HOME_INDENT, lead = HOME_INDENT)) + home.drop(1) +
+            Key("↵", KeyAction.ENTER, TABLET_ENTER)
+        val low = if (symbols) {
+            val marks = characters[2]
+            listOf(marks.first().copy(weight = 1f + SYMBOL_INDENT, lead = SYMBOL_INDENT)) + marks.drop(1) + Key(",") + Key(".")
+        } else {
+            listOf(shift) + characters[2] + Key(",", hint = "!") + Key(".", hint = "?") + shift.copy(weight = 1f)
+        }
+        val switch = Key(if (symbols) "ABC" else "123", KeyAction.SWITCH_PAGE, WIDE)
+        // The comma has a key of its own above, so only an address changes what sits here. The symbols already
+        // have the at sign, so their page takes the one mark they are short of.
+        val beside = if (symbols) "`" else field.kind.besideSpace.takeUnless { it == "," } ?: "@"
+        val bottom = listOf(switch, Key(beside, weight = TABLET_EDGE), Key(" ", weight = TABLET_SPACE), Key("-"), switch)
+        return listOf(textKeys(DIGITS) + backspace, top, indented, low, bottom)
+    }
 
     private fun textRows(): List<List<Key>> {
         val symbols = page == Page.SYMBOLS
@@ -85,12 +125,19 @@ internal data class KeyboardLayout(
         KeyAction.BACKSPACE -> this
     }
 
-    private fun turnedTo(to: Page) = KeyboardLayout(to, field = field, compact = compact)
+    private fun turnedTo(to: Page) = KeyboardLayout(to, field = field, compact = compact, tablet = tablet)
 
     companion object {
         private const val WIDE = 1.5f
         private const val SPACE = 4f
         private const val DIGITS = "1234567890"
+        // Every tablet row adds up to 11.2 keys, so a key is about as wide in one row as in the next.
+        private const val TABLET_EDGE = 1.2f
+        private const val TABLET_ENTER = 1.8f
+        private const val TABLET_SPACE = 6f
+        private const val HOME_INDENT = 0.4f
+        private const val SYMBOL_INDENT = 0.2f
+        private val tabletSymbolRows = listOf("@#%&*()+=°", "_$~|[]{}\\", "!?\"':;/<>")
         private val letterRows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
         private val symbolRows = listOf("@#%&*()-+", "_=$~|[]{}", "!?\"':;/")
         private val compactSymbolRows = listOf("@#%&*()-+_=$~|[]{}", "!?\"':;/")
@@ -103,6 +150,7 @@ internal data class KeyboardLayout(
         private fun hinted(row: Int, keys: List<Key>) = keys.mapIndexed { column, key -> key.copy(hint = letterHints[row][column].toString()) }
 
         /** The keys a text box opens with. */
-        fun opening(field: Field, compact: Boolean) = KeyboardLayout(field.kind.startPage, field = field, compact = compact)
+        fun opening(field: Field, compact: Boolean, tablet: Boolean = false) =
+            KeyboardLayout(field.kind.startPage, field = field, compact = compact, tablet = tablet)
     }
 }

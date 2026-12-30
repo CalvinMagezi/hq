@@ -1,0 +1,1 @@
+**HQ Home uses a tablet's width.** In landscape, Today puts what needs you on the left and everything else on the right, so it is all on screen at once. All apps lists in columns, and search and the dock keep to the middle.

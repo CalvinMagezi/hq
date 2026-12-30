@@ -101,6 +101,16 @@ class HqStateFeedTest {
     }
 
     @Test
+    fun aFailedAnswerIsStillSaidAfterTheNextRead() {
+        installHome()
+        HqStateFeed.applyFailure(c)
+        val failedAt = HqStateStore.read(c).approvalErrorAt
+        HqStateFeed.approvals(c, 1, "Own")
+        assertEquals(failedAt, HqStateStore.read(c).approvalErrorAt)
+        assertEquals("but not for ever", 0L, HqStateFeed.recentFailure(failedAt, failedAt + 60_000))
+    }
+
+    @Test
     fun followingAnotherPhoneWithNoSessionYetIsOfflineAndDropsTheOldFacts() {
         installHome()
         ShadowSystemClock.advanceBy(Duration.ofMinutes(1))
