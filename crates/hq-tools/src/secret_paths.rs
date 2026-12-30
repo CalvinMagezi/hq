@@ -51,6 +51,8 @@ pub const HOME_SECRET_PATHS: &[&str] = &[
     ".hq/wallet.enc",
     ".hq/seed.enc",
     ".hq/secret.key",
+    // The pairing code of a browser on the loopback link: whoever holds it can pose as the browser.
+    ".hq/browser-pairing.key",
     // The macOS code-signing keychains: an empty password protects them, so reading the file
     // gives away a key that signs as HQ.
     ".hq/hq-signing.keychain-db",

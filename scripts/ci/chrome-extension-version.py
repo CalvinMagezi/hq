@@ -19,6 +19,7 @@ CODE = (
     "watch.js",
     "popup.html",
     "popup.js",
+    "link.js",  # firefox/: the Firefox build ships it under the same version
 )
 SHIPPED_DIRS = ("icons/",)  # files the extension loads from a subfolder ship too
 
