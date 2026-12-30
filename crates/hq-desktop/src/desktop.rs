@@ -9,6 +9,7 @@ use crate::host::{self, HostController, HostSpec};
 use crate::hub_session::HubSession;
 use crate::pairing::{HubServices, PairingConfig, PairingController};
 use crate::proxy::{self, ProxyConfig, ProxyHandle};
+use crate::reachable;
 use crate::rename;
 use crate::settings::{Settings, create_private_dir};
 use crate::window;
@@ -188,6 +189,7 @@ pub struct Desktop {
     version: crate::program::KnownVersion,
     port_watch: crate::port_holder::PortWatch,
     in_claude: Arc<claude::KeptViews>,
+    reachable: reachable::Keeper,
 }
 
 /// Everything the Helpers tab and a helper's page show.
@@ -349,6 +351,7 @@ impl Desktop {
             version: Default::default(),
             port_watch: Default::default(),
             in_claude: Default::default(),
+            reachable: reachable::Keeper::new(std::process::id()),
         })
     }
 
@@ -804,6 +807,8 @@ impl Desktop {
         new.share_model = current.share_model;
         new.shared_model = current.shared_model.clone();
         new.bar_on_wait = current.bar_on_wait;
+        new.keep_reachable = current.keep_reachable;
+        new.reach_floor_percent = current.reach_floor_percent;
         new.save(&self.dir)?;
         *current = new;
         Ok(())
@@ -817,6 +822,74 @@ impl Desktop {
         next.save(&self.dir)?;
         *current = next;
         Ok(())
+    }
+
+    /// The switch and what macOS says about sleeping and waking (`reachable`).
+    pub async fn reachable_view(&self) -> reachable::View {
+        let supported = cfg!(target_os = "macos");
+        let floor = self.settings().reach_floor_percent;
+        let (wake, battery_low) = if supported {
+            tokio::task::spawn_blocking(move || {
+                (reachable::read_wake(), reachable::battery_low(floor))
+            })
+            .await
+            .unwrap_or((reachable::Wake::Unknown, false))
+        } else {
+            (reachable::Wake::Unknown, false)
+        };
+        reachable::View {
+            supported,
+            on: self.settings().keep_reachable,
+            holding: self.reachable.held(),
+            battery_low,
+            floor_percent: floor,
+            wake,
+        }
+    }
+
+    /// Changes the switch or the battery level, keeps the choice and applies it at once. What is
+    /// `None` stays as it is.
+    pub fn set_reachable(&self, on: Option<bool>, floor: Option<u8>) -> Result<()> {
+        {
+            let mut current = self.settings.lock().unwrap();
+            let mut next = current.clone();
+            next.keep_reachable = on.unwrap_or(next.keep_reachable);
+            next.reach_floor_percent = floor.unwrap_or(next.reach_floor_percent);
+            next.save(&self.dir)?;
+            *current = next;
+        }
+        self.apply_reachable();
+        Ok(())
+    }
+
+    /// Asks for the Mac's password, in macOS's own dialog, and sets it to wake on the charger.
+    pub async fn set_up_wake(&self) -> Result<()> {
+        if !cfg!(target_os = "macos") {
+            bail!("only a Mac can be set to wake on its charger");
+        }
+        tokio::task::spawn_blocking(reachable::set_up_wake).await?
+    }
+
+    /// Takes or lets go of the hold on sleep, as the switch and the power now stand. Blocking.
+    fn apply_reachable(&self) {
+        if cfg!(target_os = "macos") {
+            let settings = self.settings();
+            let on =
+                settings.keep_reachable && !reachable::battery_low(settings.reach_floor_percent);
+            self.reachable.set(on);
+        }
+    }
+
+    /// Looks at the power for as long as the app runs.
+    pub async fn watch_power(self: Arc<Self>) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        loop {
+            let desktop = self.clone();
+            let _ = tokio::task::spawn_blocking(move || desktop.apply_reachable()).await;
+            tokio::time::sleep(reachable::LOOK_EVERY).await;
+        }
     }
 
     /// The model server and whether this computer lends it to its hubs.
@@ -1018,6 +1091,7 @@ impl Desktop {
     /// closes run side by side and each is bounded, so an open event stream or a slow relay
     /// cannot keep the host from being stopped.
     pub async fn shutdown(&self) {
+        self.reachable.close();
         let _ = tokio::time::timeout(SHUTDOWN_LIMIT, self.close_everything()).await;
     }
 

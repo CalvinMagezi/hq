@@ -206,7 +206,7 @@ function buildHeader(doc: Document, floorName: string, onClose: () => void): HTM
   const title = el(doc, 'h2', 'nd-title', say('term_new_helper_on', { title: floorName }))
   title.id = 'nd-title'
   titleWrap.append(icon(doc, 'desk', 18), title)
-  const esc = el(doc, 'button', 'nd-esc', 'esc')
+  const esc = el(doc, 'button', 'nd-esc', 'Esc')
   esc.type = 'button'
   esc.setAttribute('aria-label', say('term_cancel'))
   esc.addEventListener('click', onClose)

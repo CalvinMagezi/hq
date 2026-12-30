@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agoText, describe as view, externalLines, kindOf, lastRunText, lockdownWho, stopIsRisky, type Report } from './thisComputer'
+import { agoText, describe as view, externalLines, kindOf, lastRunText, lockdownWho, reachWords, stopIsRisky, type Reach, type Report } from './thisComputer'
 
 const base: Report = {
   state: 'stopped',
@@ -107,5 +107,23 @@ describe('the last run', () => {
     const before = lastRunText({ started_at: at(21, 9), ended_at: at(21, 11) }, now)
     expect(before).not.toContain('today')
     expect(before).toContain('21')
+  })
+})
+
+describe('keeping the Mac reachable', () => {
+  const reach: Reach = { supported: true, on: true, holding: true, battery_low: false, floor_percent: 30, wake: 'ready' }
+
+  test('says why the Mac may sleep while the switch is on', () => {
+    expect(reachWords(reach).note).toContain('stays awake, on battery too until 30%')
+    expect(reachWords({ ...reach, holding: false, battery_low: true }).note).toContain('at 30% or lower')
+    expect(reachWords({ ...reach, holding: false }).note).toContain('may still sleep')
+    expect(reachWords({ ...reach, on: false, holding: false }).note).toContain('stays awake')
+  })
+
+  test('offers the password step only when something is not set', () => {
+    expect(reachWords(reach).ask).toBe(false)
+    expect(reachWords({ ...reach, wake: 'needs_setup' }).ask).toBe(true)
+    expect(reachWords({ ...reach, wake: 'not_offered' }).ask).toBe(false)
+    expect(reachWords({ ...reach, wake: 'unknown' }).ask).toBe(false)
   })
 })

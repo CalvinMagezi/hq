@@ -33,7 +33,7 @@ enum class AllChip {
 data class IdTag(val text: String, val danger: Boolean)
 
 /**
- * A heading and the tasks under it. The badge counts them; [collapsible] groups (Later, No date) show only their count until tapped;
+ * A heading and the tasks under it. The badge counts them (not under "Waiting on you": no backlog numbers there); [collapsible] groups (Later, No date) show only their count until tapped;
  * a group with a [preview] shows that many and a row to show the rest.
  */
 data class TaskGroup(val key: String, val title: String, val tasks: List<TaskItem>, val badge: Boolean = true, val collapsible: Boolean = false, val preview: Int? = null, val count: Int? = null)
@@ -64,7 +64,7 @@ object TasksLogic {
         val going = live.filter { it.status == "in_progress" }.sortedWith(byUrgency)
         val due = live.filter { it.status == "to_do" }.filter { t -> listOfNotNull(parse(t.startDate), parse(t.dueDate)).any { !it.isAfter(today) } }.sortedWith(byUrgency)
         return listOf(
-            TaskGroup("waiting", w.s(R.string.tasks_group_waiting), waiting, preview = WAITING_PREVIEW), TaskGroup("going", statusWords(w, "in_progress"), going), TaskGroup("due", w.s(R.string.tasks_group_due), due),
+            TaskGroup("waiting", w.s(R.string.tasks_group_waiting), waiting, badge = false, preview = WAITING_PREVIEW), TaskGroup("going", statusWords(w, "in_progress"), going), TaskGroup("due", w.s(R.string.tasks_group_due), due),
         ).filter { it.tasks.isNotEmpty() }
     }
 

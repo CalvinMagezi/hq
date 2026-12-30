@@ -74,7 +74,7 @@ class WaitingGroupsFrameTest {
         initiativeId = "init-1",
     )
 
-    @Test fun groupHeadingWrapsAtTwoHundredPercentAndAnnouncesNameAndCount() {
+    @Test fun groupHeadingWrapsAtTwoHundredPercentAndSaysNoCount() {
         val widthDp = 360
         val group = WaitingGroup(
             key = "waiting-init-1",
@@ -96,12 +96,12 @@ class WaitingGroupsFrameTest {
         }
         rule.waitForIdle()
         assertFalse(cutOff("Mobile Redesign", widthDp))
-        assertFalse(cutOff("12", widthDp))
+        rule.onAllNodes(hasText("12"), useUnmergedTree = true).assertCountEquals(0)
         rule.onAllNodes(
-            SemanticsMatcher("heading announces name and count") {
+            SemanticsMatcher("heading is the name alone") {
                 val hasHeading = it.config.getOrNull(SemanticsProperties.Heading) != null
-                val cd = it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty()
-                hasHeading && cd.contains("Mobile Redesign") && cd.contains("12")
+                val said = it.config.getOrNull(SemanticsProperties.Text)?.joinToString().orEmpty()
+                hasHeading && said == "Mobile Redesign"
             },
         ).assertCountEquals(1)
         rule.onAllNodes(

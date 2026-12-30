@@ -14,6 +14,9 @@
 
 /* ---------- tokens: MTS dark, as HqTheme.kt (Mts object) ---------- */
 :root{
+  /* The browser draws its own parts (tick boxes, lists, date pickers, scrollbars) to match. */
+  color-scheme:dark;
+  accent-color:var(--ink);
   /* tokens:start dark */
   --surface-000:#000000;
   --surface-100:#231F20;
@@ -63,6 +66,7 @@
 }
 /* Light theme: MTS light values, ready for the owner decision. Not drawn by default. */
 [data-theme="light"]{
+  color-scheme:light;
   /* tokens:start light */
   --surface-000:#F9F9F9;
   --surface-100:#FFFFFF;
@@ -456,6 +460,8 @@ textarea.a-input{min-height:96px;resize:vertical}
 .hq-needs-tray .a-card-actions{flex:1 0 100%;flex-wrap:nowrap;margin:0;padding:0 8px 4px 0}
 .hq-needs-tray .a-card-actions .a-btn{flex:1 1 0;min-width:0;min-height:44px;padding:0 12px}
 .hq-needs-tray .hq-needs-tray-more{align-self:flex-start;min-height:32px;padding:0}
+/* The second button keeps its height to be easy to hit, so the words above it get the same air. */
+.hq-needs-tray>span:has(>.hq-needs-tray-more){padding-top:5px}
 @container app (min-width:768px){
   .hq-needs-tray{flex-wrap:nowrap}
   .hq-needs-tray .a-card-actions{flex:none;padding:0}

@@ -95,7 +95,8 @@ internal fun todayWidgetRows(
     val events = state.calendarEvents.filterNot { it.over(nowMs) }
     val calendar = if (visibility.shows(TodayWidget.Calendar) && !locked) calendarWidgetRows(events) else emptyList()
     return TodayWidgetRows(
-        approvalCount = if (approvalShown) state.approvals else 0,
+        // HQ's count takes in its questions, which have their own card.
+        approvalCount = if (approvalShown) (state.approvals - state.askItems.size).coerceAtLeast(0) else 0,
         approvals = approvals,
         approvalFailed = approvalFailed,
         asks = asks,

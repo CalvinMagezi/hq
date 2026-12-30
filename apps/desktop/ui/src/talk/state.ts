@@ -1,5 +1,5 @@
 // One talk as the window shows it, built from what the app tells. No DOM here.
-import type { Came, Card, Ended, Shown, Slip } from './types'
+import type { Came, Card, Ended, Plan, Shown, Slip } from './types'
 
 export interface Job {
   id: string
@@ -29,6 +29,9 @@ export interface Talk {
   cards: Card[]
   /** Those that waited before and were not named. */
   older: number
+  /** Whether a plan is being thought through, and its notes. */
+  planning: boolean
+  plan: Plan
   slip: Slip | null
   how: Ended | null
 }
@@ -47,6 +50,8 @@ export function newTalk(): Talk {
     jobs: [],
     cards: [],
     older: 0,
+    planning: false,
+    plan: { about: '', goal: '', decided: [], steps: [], open: [] },
     slip: null,
     how: null,
   }
@@ -88,6 +93,8 @@ export function apply(talk: Talk, shown: Shown): Talk {
       return { ...talk, muted: shown.on, level: 0 }
     case 'off_record':
       return { ...talk, offRecord: shown.on }
+    case 'plan':
+      return { ...talk, planning: shown.on, plan: shown.plan }
     case 'note':
       return { ...talk, slip: shown.note }
     case 'closing':

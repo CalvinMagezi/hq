@@ -62,8 +62,11 @@ private val WORD = Regex("[a-z]+")
 @Composable
 internal fun ToolMark(label: String, sign: ImageVector? = null) {
     val shape = RoundedCornerShape(12.dp)
-    val ground = if (sign == null) TOOL_GROUND[WORD.find(label.lowercase())?.value] else null
-    Mark(Modifier.clip(shape).background(ground ?: Mts.Surface200).border(1.dp, Mts.Hairline, shape), label.trim().take(1).uppercase(), sign, if (ground == null) Mts.Ink else Color.White)
+    val word = WORD.find(label.lowercase())?.value
+    val ground = if (sign == null) TOOL_GROUND[word] else null
+    // Google and GitHub start alike.
+    val letters = if (word == "github") "GH" else label.trim().take(1).uppercase()
+    Mark(Modifier.clip(shape).background(ground ?: Mts.Surface200).border(1.dp, Mts.Hairline, shape), letters, sign, if (ground == null) Mts.Ink else Color.White)
 }
 
 internal fun signOf(item: LockboxItem): ImageVector? = if (item.login) HqIcons.Globe else if (item.isKey) HqIcons.Key else null
@@ -116,11 +119,14 @@ internal fun LevelChip(level: LockboxAccess?, who: String, tool: String, enabled
     }
 }
 
-/** A line in a group: a mark, a name, something under it and something at the end. The whole line is pressed when [onPress] is there. */
+/**
+ * A line in a group: a mark, a name, something under it and something at the end. [warn] colours what is under it,
+ * [warning] is a line of its own below that. The whole line is pressed when [onPress] is there.
+ */
 @Composable
 internal fun LockboxLine(
     title: String, under: String? = null, warn: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, onPress: (() -> Unit)? = null,
-    mark: (@Composable () -> Unit)? = null, end: @Composable () -> Unit = {},
+    mark: (@Composable () -> Unit)? = null, warning: String? = null, end: @Composable () -> Unit = {},
 ) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 64.dp).then(if (onPress == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onPress)).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -130,6 +136,7 @@ internal fun LockboxLine(
         Column(Modifier.weight(1f)) {
             Text(title, style = HqType.BodyBold, color = Mts.Ink)
             if (!under.isNullOrEmpty()) Text(under, style = HqType.BodySm, color = if (warn) Mts.Amber else Mts.InkMuted)
+            if (warning != null) Text(warning, style = HqType.BodySm, color = Mts.Amber)
         }
         end()
     }

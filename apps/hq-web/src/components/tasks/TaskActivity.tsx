@@ -138,6 +138,22 @@ export function TaskActivityView({
           </div>
         )}
 
+        {view.outside_work && view.outside_work.length > 0 && (
+          <div className="l-pad">
+            <div className="a-label">{t('act_outside_work')}</div>
+            <ul className="a-body-sm">
+              {view.outside_work.map((p) => (
+                <li key={`${p.repo}#${p.number}`}>
+                  <a href={`https://github.com/${p.repo}/pull/${p.number}`} target="_blank" rel="noreferrer">
+                    {p.repo}#{p.number}
+                  </a>{' '}
+                  <span className="a-muted">{p.state}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {view.sessions.length > 0 && (
           <div className="l-pad">
             <div className="a-label">Sessions</div>

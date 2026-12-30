@@ -92,6 +92,7 @@ class TalkEngine(
                 muted = command.on
                 turns.forget()
             }
+            is TalkCommand.Patient -> turns.patient = command.on
             TalkCommand.End -> Unit
         }
     }

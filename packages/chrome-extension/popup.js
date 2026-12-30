@@ -11,6 +11,25 @@ const FAILURES = {
   invalid_url: "address refused",
 };
 
+// The command names as a person would say them; one this list does not know keeps its own.
+const COMMANDS = {
+  tabs: "List tabs",
+  focus: "Switch tab",
+  open: "Open a tab",
+  close: "Close a tab",
+  look: "Read a page",
+  changes: "Check for changes",
+  act: "Click or type",
+  act_batch: "Click or type",
+  wait: "Wait for a page",
+  describe: "Describe controls",
+  login_form: "Find a sign-in form",
+  clear_filled: "Clear filled fields",
+  screenshot: "Screenshot",
+  console_errors: "Read console errors",
+  network_errors: "Read network errors",
+};
+
 // "just now", "3 min ago", "2 h ago"; the clock is passed in so the function stays testable.
 export function ago(at, now = Date.now()) {
   const s = Math.max(0, Math.round((now - at) / 1000));
@@ -24,7 +43,7 @@ export function ago(at, now = Date.now()) {
 export function lastCommandLine(last, now = Date.now()) {
   if (!last) return "none yet";
   const outcome = last.ok ? "" : ` (${FAILURES[last.code] ?? "failed"})`;
-  return `${last.op}${outcome}, ${ago(last.at, now)}`;
+  return `${COMMANDS[last.op] ?? last.op}${outcome}, ${ago(last.at, now)}`;
 }
 
 // The meeting notes button: there only on a Meet call, or while notes are running.
@@ -65,9 +84,11 @@ export function render(state) {
   if (!state) {
     paint("disconnected", "Background worker not answering",
       "Reload the extension from chrome://extensions.");
-    toggleEl.disabled = true;
+    // Nothing here can be pressed until the worker answers.
+    toggleEl.hidden = true;
     return;
   }
+  toggleEl.hidden = false;
   toggleEl.disabled = false;
   paintNotes(state);
   const name = $("profile");
@@ -86,7 +107,7 @@ export function render(state) {
     $("host").textContent = "Connected";
     toggleEl.textContent = "Pause and disconnect";
   } else {
-    paint("disconnected", "Not connected", "Is `hq host serve` running? It retries by itself.");
+    paint("disconnected", "Not connected", 'Is "hq host serve" running? It tries again by itself.');
     $("host").textContent = "Not reachable";
     toggleEl.textContent = "Pause and disconnect";
   }

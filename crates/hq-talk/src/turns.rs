@@ -87,6 +87,7 @@ pub struct Turns<E, S, C> {
     hq: Hq,
     turn: u64,
     hears_itself: bool,
+    patient: bool,
 }
 
 /// Sound kept beyond what the check looks at, so a long pause does not push speech out of it.
@@ -110,6 +111,7 @@ impl<E: Ears, S: SpeechDetector, C: TurnCheck> Turns<E, S, C> {
             hq: Hq::Quiet,
             turn: 0,
             hears_itself: true,
+            patient: false,
         }
     }
 
@@ -117,6 +119,11 @@ impl<E: Ears, S: SpeechDetector, C: TurnCheck> Turns<E, S, C> {
     /// while HQ talks.
     pub fn hears_itself(&mut self, yes: bool) {
         self.hears_itself = yes;
+    }
+
+    /// Gives somebody who thinks aloud longer before a pause is the end of a turn.
+    pub fn patient(&mut self, on: bool) {
+        self.patient = on;
     }
 
     /// Whether HQ may start to speak by itself: nobody is speaking, or half way through a turn.
@@ -229,8 +236,15 @@ impl<E: Ears, S: SpeechDetector, C: TurnCheck> Turns<E, S, C> {
         let Some(quiet_from) = self.quiet_from.filter(|_| !speaking && self.spoke) else {
             return out;
         };
-        let given_up = at_ms.saturating_sub(quiet_from) >= self.timing.give_up_ms;
-        let finished = given_up || (!std::mem::replace(&mut self.checked, true) && self.is_over());
+        let (check_at, give_up_at) = if self.patient {
+            let t = &self.timing;
+            (t.patient_pause_ms, t.patient_give_up_ms)
+        } else {
+            (0, self.timing.give_up_ms)
+        };
+        let quiet = at_ms.saturating_sub(quiet_from);
+        let finished = quiet >= give_up_at
+            || (quiet >= check_at && !std::mem::replace(&mut self.checked, true) && self.is_over());
         if finished {
             self.close(quiet_from, &mut out);
         }
@@ -431,6 +445,21 @@ mod tests {
         };
         assert!(ended_ms.abs_diff(ended) <= 40, "{ended_ms} is not {ended}");
         assert!(heard(&room.quiet(3_000)).is_empty(), "one turn, once");
+    }
+
+    #[test]
+    fn somebody_who_thinks_aloud_gets_longer_after_every_sentence() {
+        let mut room = Room::new();
+        room.turns.patient(true);
+        room.say(0..2);
+        assert!(heard(&room.quiet(800)).is_empty(), "it may not be all");
+        room.say(2..4);
+        assert_eq!(heard(&room.quiet(1_000)), ["which pump is cheaper"]);
+        room.turns.hq_is_done();
+        *room.finished.borrow_mut() = false;
+        room.say(0..2);
+        assert!(heard(&room.quiet(2_500)).is_empty());
+        assert_eq!(heard(&room.quiet(700)), ["which pump"]);
     }
 
     #[test]

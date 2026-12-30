@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearch } from '@tanstack/react-router'
 import { Bell, Check, Plus, Repeat, X } from 'lucide-react'
@@ -75,6 +75,7 @@ const reasonOf = (e: unknown) => t('reminders_failed', { reason: (e as { message
 export function RemindersPage() {
   const [tab, setTab] = useState<Tab>('upcoming')
   const [adding, setAdding] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
   const now = useNow()
   // The reminder a ping's link names, so the list opens at it.
   const linked = (useSearch({ strict: false }) as { id?: string }).id
@@ -95,7 +96,7 @@ export function RemindersPage() {
       detail={
         <>
           <PaneHead title={t('reminders_title')}>
-            <button type="button" className="a-btn compact" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
+            <button ref={opener} type="button" className="a-btn compact" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
               <Plus className="a-ic sm" aria-hidden="true" />
               {t('reminders_new')}
             </button>
@@ -112,6 +113,10 @@ export function RemindersPage() {
               {adding && (
                 <NewReminderForm
                   zone={zone}
+                  onClose={() => {
+                    setAdding(false)
+                    opener.current?.focus()
+                  }}
                   onCreated={(r) => {
                     setAdding(false)
                     toastNotice(t('reminders_set_notice', { when: dueLine(r.due_epoch * 1000, Date.now(), zone) }))
@@ -215,7 +220,9 @@ function FinishedRow({ reminder: r }: { reminder: Reminder }) {
 
 type WhenChoice = TimeChoiceKey | 'pick'
 
-function NewReminderForm({ zone, onCreated }: { zone: string; onCreated: (r: Reminder) => void }) {
+function NewReminderForm({ zone, onCreated, onClose }: { zone: string; onCreated: (r: Reminder) => void; onClose: () => void }) {
+  const first = useRef<HTMLInputElement>(null)
+  useEffect(() => first.current?.focus(), [])
   const [title, setTitle] = useState('')
   const [when, setWhen] = useState<WhenChoice>('hour')
   const [picked, setPicked] = useState('')
@@ -236,6 +243,9 @@ function NewReminderForm({ zone, onCreated }: { zone: string; onCreated: (r: Rem
   return (
     <form
       className="a-card flex flex-col gap-3"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose()
+      }}
       onSubmit={(e) => {
         e.preventDefault()
         setFailure(null)
@@ -244,7 +254,7 @@ function NewReminderForm({ zone, onCreated }: { zone: string; onCreated: (r: Rem
     >
       <label className="a-field">
         <span className="a-field-label">{t('reminders_what_label')}</span>
-        <input className="a-input" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
+        <input ref={first} className="a-input" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
       </label>
       <label className="a-field">
         <span className="a-field-label">{t('reminders_when_label')}</span>
@@ -274,7 +284,7 @@ function NewReminderForm({ zone, onCreated }: { zone: string; onCreated: (r: Rem
         </select>
       </label>
       <label className="flex items-start gap-2">
-        <input type="checkbox" checked={nudge} onChange={(e) => setNudge(e.target.checked)} />
+        <input type="checkbox" className="mt-1" checked={nudge} onChange={(e) => setNudge(e.target.checked)} />
         <span>
           {t('reminders_nudge_label')}
           <span className="a-cap a-muted block">{t('reminders_nudge_note')}</span>

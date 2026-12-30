@@ -241,7 +241,7 @@ impl FrontModel for Ollama {
     /// Loads the model and has it read the rules, so the first answer of a talk is not a slow one.
     async fn warm(&self, known: &str) -> Result<()> {
         let messages = [
-            front::told(known, &[], &[], &[], None),
+            front::told(known, &[], &[], &[], None, false),
             Message::new(front::Role::User, "Hello."),
         ];
         let answer = self.ask(&self.body(&messages, 1)).await?;
@@ -316,7 +316,7 @@ mod tests {
         let model = Ollama::new(&server, "gemma4:e4b".into()).unwrap();
         model.warm("").await.unwrap();
         let said: Vec<_> = model
-            .write(vec![front::told("", &[], &[], &[], None)])
+            .write(vec![front::told("", &[], &[], &[], None, false)])
             .await
             .unwrap()
             .map(|p| p.unwrap())

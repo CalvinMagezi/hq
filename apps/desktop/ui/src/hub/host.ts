@@ -1,8 +1,8 @@
 // This computer: HQ host status, start/stop/restart, log sheet and program chooser.
 import { invoke } from '@tauri-apps/api/core'
 import { t, tn } from '../../../../hq-web/src/strings'
-import { clock as clockOf, describe, lastRunText, sizeText, stopIsRisky, type Report } from '../thisComputer'
-import { $, confirmDialog, copy, el, message, onPress, openLayer, setNeeds, shortPath, show, toast, tone } from './dom'
+import { clock as clockOf, describe, lastRunText, reachWords, sizeText, stopIsRisky, type Reach, type Report } from '../thisComputer'
+import { $, confirmDialog, copy, el, guarded, message, onPress, openLayer, setNeeds, shortPath, show, toast, tone } from './dom'
 import type { Pairing } from './devices'
 
 interface Settings {
@@ -30,6 +30,10 @@ interface HostLog {
 }
 
 const HUB_WEB_SERVICE = 'web'
+/** Reading the power settings runs programs, so it is not done on every poll. */
+const REACH_EVERY_MS = 30_000
+let reach: Reach | undefined
+let reachReadAt = 0
 const MIN_FREE_BYTES = 200 * 1024 * 1024
 
 let report: Report | undefined
@@ -90,6 +94,29 @@ function renderHostSettings(r: Report, settings: Settings) {
   $('paste-label').textContent = t('hub_paste_path')
 }
 
+async function renderReach() {
+  if (!reach || Date.now() - reachReadAt >= REACH_EVERY_MS) {
+    reachReadAt = Date.now()
+    reach = await invoke<Reach>('reachable_status')
+  }
+  show('reach-row', reach.supported)
+  show('wake-row', reach.supported)
+  if (!reach.supported) return
+  const words = reachWords(reach)
+  $('reach-title').textContent = t('hub_reach_row')
+  $('reach-note').textContent = words.note
+  $('set-keep-reachable').setAttribute('aria-checked', String(reach.on))
+  const floor = $<HTMLSelectElement>('reach-floor')
+  floor.setAttribute('aria-label', t('hub_reach_floor'))
+  floor.hidden = !reach.on
+  // A poll must not move the choice under an open list.
+  if (document.activeElement !== floor) floor.value = String(reach.floor_percent)
+  $('wake-title').textContent = t('hub_wake_row')
+  $('wake-value').textContent = words.wake
+  $('set-up-wake').textContent = t('hub_wake_set_up')
+  show('set-up-wake', words.ask)
+}
+
 export async function refreshHost() {
   const [r, hub, settings] = await Promise.all([
     invoke<Report>('host_status'),
@@ -118,6 +145,7 @@ export async function refreshHost() {
   $('first-signin-title').textContent = t('hub_first_signin_title')
   $('first-signin-note').textContent = t('hub_first_signin_note')
   renderHostSettings(r, settings)
+  await renderReach()
   setNeeds('terminals', needs)
   if (r.almost_full && r.state === 'stopped' && r.free_bytes !== null) {
     const needed = sizeText(MIN_FREE_BYTES - r.free_bytes)
@@ -225,6 +253,28 @@ export function wireHost(onOpenStaff: () => void) {
     settings.start_host_on_launch = !settings.start_host_on_launch
     await invoke('settings_save', { settings })
     await refreshHost()
+  })
+  onPress('set-keep-reachable', 'host-error', async () => {
+    await invoke('reachable_set', { on: !reach?.on })
+    reach = undefined
+    await refreshHost()
+  })
+  onPress('set-up-wake', 'host-error', async () => {
+    try {
+      await invoke('reachable_setup')
+    } catch (e) {
+      // Closing macOS's password dialog is a choice, not a fault.
+      if (message(e) !== 'cancelled') throw e
+    }
+    reach = undefined
+    await refreshHost()
+  })
+  $('reach-floor').addEventListener('change', () => {
+    void guarded('host-error', async () => {
+      await invoke('reachable_set', { floor: Number($<HTMLSelectElement>('reach-floor').value) })
+      reach = undefined
+      await refreshHost()
+    })
   })
   $('helpers-row').addEventListener('click', onOpenStaff)
 }

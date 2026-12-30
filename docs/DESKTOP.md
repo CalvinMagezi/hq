@@ -86,6 +86,23 @@ web address opens when you press Open HQ. The app never registers a login item, 
 host it started when it quits (Cmd-Q, closing the window or a plain kill). A host it did not start (one you run in a terminal, or a service)
 is shown as "Running elsewhere" and cannot be stopped from the app.
 
+### Keeping the Mac reachable
+
+A Mac that sleeps answers nobody, so after a power cut it can stay out of reach until someone
+touches it. Under **This computer**:
+
+- **Keep this Mac reachable** (on unless you switch it off). While AgentHQ is open the Mac does not
+  sleep when idle: always on the charger, and on battery down to the level in the list beside the
+  switch (30% unless you change it). Below that it sleeps, so a long cut cannot drain it flat. Closing
+  the lid still sleeps it.
+- **Wake when the charger is back**. **Set up…** asks for your Mac password in macOS's own dialog,
+  once, and runs `pmset -a acwake 1 disablesleep 0`: wake when the power source changes, and allow
+  sleep again if something had switched it off altogether. A Mac without `acwake` only gets the
+  second part.
+
+The first needs AgentHQ to be open (closing its window is fine, quitting it is not). The second
+stays set. A Mac that did shut down still waits at its login screen.
+
 ## Terminals
 
 The terminals are the first view of the window: your own shells, for the work that does not run through HQ: a column of **Spaces** (one
@@ -387,6 +404,8 @@ refused.
 | Key | Default | Meaning |
 |---|---|---|
 | `start_host_on_launch` | `false` | Start the host when the app opens |
+| `keep_reachable` | `true` | Hold off idle sleep while the app is open. Written only when off |
+| `reach_floor_percent` | `30` | Battery level at which that stops: `10`, `20`, `30` or `50` |
 | `proxy_port` | `47474` | The app's local web address, `http://127.0.0.1:<port>`. Fixed, because HQ's web app keeps its sign-in per address |
 | `bridge_port` | `47475` | UDP port of the pairing endpoint. Fixed, because a paired device stores the address it paired at |
 | `relay` | `none` | `none`, `default` or an `https://` relay URL |
