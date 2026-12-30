@@ -73,6 +73,7 @@ pub fn merge(own: MachineFacts, app: Option<&MachineFacts>, now: i64) -> Machine
         memory: own.memory,
         network: own.network,
         data_use: own.data_use,
+        specs: own.specs,
         measured_by: Some("self".into()),
         ..Default::default()
     };

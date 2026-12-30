@@ -303,6 +303,71 @@ pub fn is_model_code(model: &str) -> bool {
         && model.chars().filter(|c| *c == '-' || *c == '_').count() <= 2
 }
 
+/// The longest text one spec keeps.
+const MAX_SPEC_CHARS: usize = 64;
+
+/// What a machine is, as opposed to how it is doing. The words are the machine's own, so they are
+/// for the owner's screens only: nothing a model reads (`device_state`, `host_overview`) carries
+/// them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Specs {
+    /// The system and its version, e.g. `macOS 15.5` or `Ubuntu 24.04 LTS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    /// The hardware's own name, e.g. `MacBook Air`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The processor's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chip: Option<String>,
+    /// All the memory the machine has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes: Option<u64>,
+    /// `aarch64`, `x86_64`, ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+}
+
+/// One spec as a short plain line: letters, digits and a little punctuation, or nothing. Board
+/// makers' blanks ("To be filled by O.E.M.") are nothing too.
+pub fn spec_text(raw: &str) -> Option<String> {
+    const BLANKS: &[&str] = &[
+        "to be filled by o.e.m.",
+        "system product name",
+        "system version",
+        "default string",
+        "not applicable",
+        "not specified",
+        "unknown",
+    ];
+    let kept: String = raw
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " .,-_()@/+'".contains(*c))
+        .collect();
+    let line = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line: String = line.chars().take(MAX_SPEC_CHARS).collect();
+    let line = line.trim();
+    (!line.is_empty() && !BLANKS.contains(&line.to_lowercase().as_str())).then(|| line.to_string())
+}
+
+impl Specs {
+    /// The specs with every text held to [`spec_text`], or nothing when none is left.
+    pub fn sanitized(self) -> Option<Specs> {
+        const MAX_MEMORY_BYTES: u64 = 1 << 50;
+        let text = |v: Option<String>| v.as_deref().and_then(spec_text);
+        let out = Specs {
+            os: text(self.os),
+            model: text(self.model),
+            chip: text(self.chip),
+            memory_bytes: self
+                .memory_bytes
+                .filter(|b| (1..MAX_MEMORY_BYTES).contains(b)),
+            arch: text(self.arch),
+        };
+        (out != Specs::default()).then_some(out)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MachineFacts {
     pub schema: u32,
@@ -346,6 +411,9 @@ pub struct MachineFacts {
     /// Boards and phones plugged in. `None` when the machine's build does not look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached: Option<Attached>,
+    /// What the machine is. `None` from a build that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specs: Option<Specs>,
     /// When each group (`power`, `thermal`, `memory`, `network`, `data_use`, `disks`) was measured, unix
     /// seconds, where that differs from `taken_at`. A phone's app and its hub measure on different
     /// clocks, so one report can mix readings of different ages. Empty means all at `taken_at`.

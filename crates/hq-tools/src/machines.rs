@@ -78,6 +78,7 @@ pub fn sanitize(mut f: MachineFacts) -> MachineFacts {
             p.cpu_percent = 0.0;
         }
     }
+    f.specs = f.specs.take().and_then(machine_facts::Specs::sanitized);
     f.installed.truncate(MAX_INSTALLED);
     f.installed = f.installed.iter().map(|s| text(s)).collect();
     if let Some(a) = &mut f.attached {
