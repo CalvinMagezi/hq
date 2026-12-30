@@ -112,3 +112,16 @@ Never send a message, merge, buy, delete or change settings for a goal. Only the
 - **Health of this goal.** Six counts on the page say when a guard is not holding: steps asked for
   twice, done lines that stopped being true, posts for each finished step, helper allowance used,
   cards waiting and extra results set aside.
+
+## Once a week
+
+Two things reach the morning brief, both chosen with no model call.
+
+- **Spot check.** One finished task of a running goal, picked at random, with the proof it passed
+  on. The row opens the task.
+- **A goal idea.** A draft that another agent filed with `goal_propose`, or, with none waiting, a
+  draft for a list where at least three tasks have not moved in two weeks. Say "set up goal-3" in
+  chat to start the interview, or drop it on the Goals page. A list you turned down is not offered
+  again, and there are no ideas while two goals are running.
+
+Lite does neither.

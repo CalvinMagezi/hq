@@ -17,6 +17,7 @@ pub mod plan;
 pub mod review;
 pub mod tools;
 pub mod view;
+pub mod weekly;
 
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};

@@ -3,7 +3,7 @@
 //! at a time, off the driver's tick, since a check can take minutes.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -188,8 +188,22 @@ impl Crew for Helpers<'_> {
     }
 }
 
+/// The spot check and the goal idea are weekly, so looking once an hour is plenty.
+fn weekly(state: &WsState) {
+    static LOOKED: AtomicI64 = AtomicI64::new(0);
+    let now = chrono::Utc::now().timestamp();
+    if state.profile().is_lite() || now - LOOKED.load(Ordering::SeqCst) < 3600 {
+        return;
+    }
+    LOOKED.store(now, Ordering::SeqCst);
+    if let Err(e) = hq_tools::goals::weekly::run(&state.db, now) {
+        tracing::warn!(error = %format!("{e:#}"), "goals: weekly look failed");
+    }
+}
+
 /// Starts one pass unless one is still running.
 pub(crate) fn tick(state: &Arc<WsState>) {
+    weekly(state);
     let open = state
         .db
         .with_conn(|c| hq_db::goals::list(c, false))

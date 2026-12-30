@@ -125,6 +125,7 @@ function GoalBody({ goal }: { goal: Goal }) {
       <p className="a-muted">{stateLabel(goal.state)}{goal.pause_reason ? `: ${goal.pause_reason}` : ''}</p>
       {goal.why && <p className="a-body-sm">{goal.why}</p>}
       <Progress goal={goal} />
+      {goal.state === 'draft' && <p className="a-body-sm">{t('goals_setup_hint', { id: goal.id })}</p>}
 
       {goal.waiting_on_you.length > 0 && (
         <Link to="/inbox" className="a-card">
