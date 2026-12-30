@@ -436,7 +436,7 @@ async fn read(args: &Value) -> Result<Value> {
             )
             .await?
         }
-        (GhCall::ApiGet(path), false) => read_without_gh(&path).await?,
+        (GhCall::ApiGet(path), false) => read_without_gh(&path, MAX_OUTPUT_CHARS).await?,
         (GhCall::Gh(_), false) => {
             let path = rest_path(args)
                 .with_context(|| "this action needs `repo`, and `number` where it applies")?;
@@ -588,21 +588,33 @@ fn step_for_path(path: &str) -> app::Step {
     }
 }
 
+/// A list read for the background sweep: `gh` when installed, otherwise the App's token for that
+/// repository. Longer than a tool reply may be, and a reply that was cut is an error.
+pub(crate) async fn api_list(path: &str) -> Result<Vec<Value>> {
+    let path = endpoint(path)?;
+    let text = if which::which("gh").is_ok() {
+        run_capped(
+            "gh",
+            &["api".into(), "--method".into(), "GET".into(), path],
+            COMMAND_TIMEOUT,
+            MAX_DIFF_CHARS,
+        )
+        .await?
+    } else {
+        read_without_gh(&path, MAX_DIFF_CHARS).await?
+    };
+    serde_json::from_str(&text).context("GitHub did not reply with a list")
+}
+
 /// With an App, a token for just that repository and kind of read; otherwise public data.
-async fn read_without_gh(path: &str) -> Result<String> {
+async fn read_without_gh(path: &str, max_chars: usize) -> Result<String> {
     let app = app::AppClient::standard()?;
     let token = match path_repo(path) {
         Some(repo) => app_token(&app, &repo, step_for_path(path)).await?,
         None => connection_token(&app).await?,
     };
     let secret = token.as_ref().map(app::AppToken::secret);
-    http_get_as(
-        path,
-        "application/vnd.github+json",
-        MAX_OUTPUT_CHARS,
-        secret,
-    )
-    .await
+    http_get_as(path, "application/vnd.github+json", max_chars, secret).await
 }
 
 /// `owner/name`, as the tool validates a repository. Neither part may start with a dot: `o/.`
