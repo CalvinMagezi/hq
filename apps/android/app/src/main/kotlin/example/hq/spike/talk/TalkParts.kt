@@ -31,15 +31,24 @@ class TalkParts(private val context: Context) {
         if (!detector.isFile) add(detectorItem())
     }
 
-    /** Puts what has arrived in place. True when anything was. Safe to call at any time, off the main thread. */
-    fun finish(): Boolean = synchronized(LOCK) {
+    /** One of the two archives is here, checked, and still to be unpacked, which takes minutes on a budget phone. */
+    fun packed(): Boolean = speech.arrived() || (!voiceMark().isFile && File(Downloads.dirOf(context), VOICE_ARCHIVE).isFile)
+
+    /** Something has arrived that is not in its place yet. */
+    fun arrived(): Boolean = packed() || (!detector.isFile && File(Downloads.dirOf(context), DETECTOR_FILE).isFile)
+
+    /**
+     * Puts what has arrived in place. True when anything was. Holds a lock for as long as it unpacks, so never on the main thread;
+     * the app calls it through [TalkPlacing]. [onShare] hears how far an archive is, from 0 to 1.
+     */
+    fun finish(onShare: (Float) -> Unit = {}): Boolean = synchronized(LOCK) {
         var placed = false
-        if (!speech.ready() && speech.finish()) placed = true
+        if (!speech.ready() && speech.finish(onShare)) placed = true
         val packed = File(Downloads.dirOf(context), VOICE_ARCHIVE)
         if (!voiceMark().isFile && packed.isFile) {
             voice.mkdirs()
             try {
-                ModelArchive.unpack(packed, voice, VOICE_FILES.associateBy { "$VOICE_DIR/$it" })
+                ModelArchive.unpack(packed, voice, VOICE_FILES.associateBy { "$VOICE_DIR/$it" }, onShare)
                 voiceMark().writeText(VOICE_SHA)
                 packed.delete()
                 placed = true

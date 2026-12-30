@@ -55,11 +55,18 @@ class AssistantSessionService : VoiceInteractionSessionService() {
  * Draws nothing itself: it opens the voice screen, which asks for the unlock first, and steps aside. When Android offers the
  * screen it waits a moment for the app's description of it (the web address of a page or video) and for a picture of it before
  * opening, so the question can say, and show, what the owner was looking at.
+ *
+ * Android may put the session away during that moment, and refuses, by throwing, to open anything from one it has put away. The
+ * owner held Home, so the session then asks once to be shown again and opens at once; a press never ends the app.
  */
 class AssistantSession(context: Context) : VoiceInteractionSession(context) {
+    private enum class Press { Waiting, Opened, Over }
+
     private val handler = Handler(Looper.getMainLooper())
-    private var opened = false
+    private var press = Press.Over
     private val openAfterWait = Runnable { open() }
+    /** This press has been shown a second time already; there is no third. */
+    private var again = false
     /** Which pieces Android promised this press, and which have come; the sheet opens when all that were promised are in, or after a short wait. */
     private var wantAssist = false
     private var wantShot = false
@@ -71,9 +78,16 @@ class AssistantSession(context: Context) : VoiceInteractionSession(context) {
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        handler.removeCallbacks(openAfterWait)
         // Locked: nothing opens and the microphone stays off. The owner unlocks and asks again.
-        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return hide()
-        opened = false
+        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            press = Press.Over
+            return hide()
+        }
+        press = Press.Waiting
+        // The same press once more: what it has read of the screen stays.
+        if (args?.getBoolean(AGAIN) == true) return open()
+        again = false
         wantAssist = showFlags and SHOW_WITH_ASSIST != 0
         wantShot = showFlags and SHOW_WITH_SCREENSHOT != 0
         gotAssist = false
@@ -90,6 +104,7 @@ class AssistantSession(context: Context) : VoiceInteractionSession(context) {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onHandleAssist(data: Bundle?, structure: AssistStructure?, content: AssistContent?) {
         super.onHandleAssist(data, structure, content)
+        if (press == Press.Over) return
         ScreenContexts.set(ScreenContexts.read(context, structure?.activityComponent, content?.webUri, content?.structuredData))
         // The words on screen are read into memory only; they leave the phone only if the owner taps Share on the sheet.
         ScreenContexts.setText(structure?.let { readText(it) })
@@ -102,10 +117,11 @@ class AssistantSession(context: Context) : VoiceInteractionSession(context) {
     /** The picture of the screen. It is kept only when the app is known and allowed, which may be known before or after this arrives. */
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         super.onHandleScreenshot(screenshot)
+        if (press == Press.Over) return
         shot = screenshot
         gotShot = true
         // Late: the sheet is already up, and the next question still carries the picture.
-        if (opened) keepPicture() else openWhenComplete()
+        if (press == Press.Opened) keepPicture() else openWhenComplete()
     }
 
     private fun openWhenComplete() {
@@ -129,22 +145,62 @@ class AssistantSession(context: Context) : VoiceInteractionSession(context) {
         null
     }
 
+    /** Android tidies its own windows away, on some phones when the held Home key is let go. Nothing of this press shows yet, so the sheet opens now instead of never. */
+    override fun onCloseSystemDialogs() = if (press == Press.Waiting) open() else super.onCloseSystemDialogs()
+
+    /** Back, or the lock screen, calls the press off. */
+    override fun onBackPressed() {
+        press = Press.Over
+        super.onBackPressed()
+    }
+
+    override fun onLockscreenShown() {
+        press = Press.Over
+        super.onLockscreenShown()
+    }
+
     override fun onHide() {
         handler.removeCallbacks(openAfterWait)
         super.onHide()
+        if (press == Press.Waiting) showAgain()
+    }
+
+    override fun onDestroy() {
+        press = Press.Over
+        handler.removeCallbacks(openAfterWait)
+        super.onDestroy()
     }
 
     private fun open() {
-        if (opened) return
-        opened = true
+        if (press != Press.Waiting) return
+        press = Press.Opened
         handler.removeCallbacks(openAfterWait)
         keepPicture()
         val intent = VoiceActivity.intent(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startAssistantActivity(intent) else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startAssistantActivity(intent) else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "the session was put away before the sheet opened: $e")
+            return showAgain()
+        }
         hide()
     }
 
-    private companion object {
+    /** Asks Android, once per press, to show this session again; [onShow] then opens the sheet with no wait. */
+    private fun showAgain() {
+        press = Press.Over
+        if (again) return
+        again = true
+        try {
+            show(Bundle().apply { putBoolean(AGAIN, true) }, 0)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "the session is gone: $e")
+        }
+    }
+
+    internal companion object {
+        private const val AGAIN = "again"
+
         /** Android sends the assist data within a few hundred milliseconds; this is how long the sheet waits before opening without it. */
         const val CONTEXT_WAIT_MS = 1_500L
     }
