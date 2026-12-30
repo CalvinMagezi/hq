@@ -30,4 +30,11 @@ class StallWatchTest {
         assertEquals("Paragraph.run:12", StallWatch.place(stuck.copyOf(2).requireNoNulls()))
         assertEquals("", StallWatch.place(emptyArray()))
     }
+
+    @Test
+    fun aMergedLambdaClassIsNotNamedAsTheLine() {
+        val merged = frame("example.hq.spike.data.HqClient\$\$ExternalSyntheticLambda14", "SourceFile", 0)
+        assertEquals("InboxViewModel.run:290", StallWatch.place(arrayOf(merged) + stuck))
+        assertEquals("", StallWatch.place(arrayOf(merged)))
+    }
 }

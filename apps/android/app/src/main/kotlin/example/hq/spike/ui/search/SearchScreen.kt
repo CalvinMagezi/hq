@@ -2,6 +2,9 @@ package example.hq.spike.ui.search
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -149,14 +152,18 @@ private fun FieldRow(ui: SearchUi, actions: SearchActions, focus: FocusRequester
 }
 
 /** The scope tabs: the chosen one is ink, never green. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ScopeChips(ui: SearchUi, actions: SearchActions) {
     val w = rememberWords()
+    // A group header can pick a scope whose chip is out of sight along the row: the row moves to the chip that is now on.
+    val chosen = remember { BringIntoViewRequester() }
+    LaunchedEffect(ui.scope) { chosen.bringIntoView() }
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SearchScope.entries.forEach { s ->
             val on = ui.scope == s
             Box(
-                Modifier.heightIn(min = 48.dp).clip(CircleShape).then(if (on) Modifier.background(Mts.Ink) else Modifier.border(1.dp, Mts.Line, CircleShape)).semantics { selected = on }.clickable(role = Role.Tab) { actions.onScope(s) }.padding(horizontal = 14.dp),
+                (if (on) Modifier.bringIntoViewRequester(chosen) else Modifier).heightIn(min = 48.dp).clip(CircleShape).then(if (on) Modifier.background(Mts.Ink) else Modifier.border(1.dp, Mts.Line, CircleShape)).semantics { selected = on }.clickable(role = Role.Tab) { actions.onScope(s) }.padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(SearchWords.chip(w, ui, s), style = HqType.BodySmBold, color = if (on) Mts.Surface000 else Mts.Ink, maxLines = 1) }
         }

@@ -13,10 +13,13 @@ object ComputerLine {
     const val SYSTEMS_WINDOWS = "A new PC may restart to set up Linux. It then carries on and asks for a new line from here."
     const val TO_WINDOWS = "It runs Windows"
     const val TO_UNIX = "It is a Mac or Linux computer"
-    const val REACH = "A computer you add can use your whole HQ until you remove it."
+    const val REACH = "A computer you add starts limited: it can run helpers and send you text, but it can't open your HQ. To give it full access, go to Settings, then Computers and tools."
     const val COPY = "Copy the line"
     const val SEND = "Send the line"
     const val OR_SCAN = "That sends one line, which installs HQ there and joins it. With the computer in front of you, you can scan its code instead:"
+    /** [countdown] is what is left, as "29:10"; a bare number under the buttons did not say what it counted. */
+    fun worksFor(countdown: String) = "This line works for $countdown more."
+
     /** Long enough to send the line to someone and for them to run it on a slow connection. */
     const val TICKET_SECS = 1_800
 
