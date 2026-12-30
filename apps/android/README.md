@@ -19,7 +19,7 @@ cd apps/android
   # add -Phq.caddy=<caddy linux arm64> to a debug build that should run a Caddyfile
 ```
 
-Build `hq` with `--no-default-features --features telegram,suite,tunnel,bridge` (the CI recipe in `.github/workflows/android.yml`): the pairing
+Build `hq` with `--no-default-features --features telegram,suite,tunnel,bridge,speak` (the CI recipe in `.github/workflows/android.yml`): the pairing
 screens need `hq bridge run`. Scanning a pairing code uses CameraX and ZXing (both Apache-2.0, no Google
 Play services). `-Phq.appId=<id>` builds a copy that installs beside the real app for a phone test with its
 own data; it is not for a release, and the default id (`online.agenthq.app`) is what updates the installed app.
@@ -187,9 +187,10 @@ The voice sheet's Talk with HQ button opens a talk: HQ answers out loud and the 
 The code is in `talk/`, in parts that run without Android so tests can drive them with recorded speech:
 
 - `TalkTurns.kt` decides when somebody has finished, `TalkEngine.kt` hears, waits and speaks, `TalkSession.kt` is one talk.
-- `TalkSherpa.kt` holds the models: the speech model above, Silero (tells speech from noise, 0.6 MB) and Supertonic (HQ's
-  voice, 129 MB). `TalkParts.kt` fetches the last two with pinned SHA-256 sums, on a tap. Settings, Speech model shows
-  what the voice takes and deletes it alone.
+- `PhononVoice.kt` is HQ's voice (Phonon, 65 MB), made by `hq speak` as a process of its own and heard while it is made.
+- `TalkSherpa.kt` holds the other models: the speech model above, Silero (tells speech from noise, 0.6 MB) and Supertonic, the
+  voice from before, for a phone that has it and is too slow for Phonon. `TalkParts.kt` fetches the voice and Silero with pinned
+  SHA-256 sums, on a tap. Settings, Speech model shows what the voice takes and deletes it alone.
 - `TalkSound.kt` is the microphone and the speaker, `TalkTiming.kt` every wait in one place.
 - HQ on the phone runs the talk over `/api/talk/live` (words only) and one of the owner's computers lends its quick model.
 

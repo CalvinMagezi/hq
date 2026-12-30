@@ -74,7 +74,7 @@ internal class GoOn(private val wanted: () -> Boolean) : (FloatArray) -> Int {
     override fun invoke(soFar: FloatArray): Int = if (wanted()) 1 else 0
 }
 
-/** Supertonic 3, HQ's voice, with the speaker the owner picked. [rounds] of 0 is measured on this phone first; see [rounds]. */
+/** Supertonic 3, HQ's voice before [PhononVoice], for a phone that has it and is too slow for the newer one. [rounds] of 0 is measured on this phone first; see [rounds]. */
 class SupertonicVoice(dir: File, private val speaker: Int, rounds: Int = 0, threads: Int = THREADS, private val clock: () -> Long) : TalkVoice {
     private val engine = OfflineTts(
         null,
@@ -114,14 +114,16 @@ class SupertonicVoice(dir: File, private val speaker: Int, rounds: Int = 0, thre
         return clock() - from to sound.size * 1000L / rate
     }
 
-    override fun say(text: String, wanted: () -> Boolean): FloatArray = fromFirstSound(make(text, rounds, wanted), rate)
+    override fun say(text: String, wanted: () -> Boolean, take: (FloatArray) -> Boolean) {
+        take(fromFirstSound(make(text, rounds, wanted), rate))
+    }
 
     private fun make(text: String, rounds: Int, wanted: () -> Boolean): FloatArray {
         val config = GenerationConfig(sid = speaker, speed = SPEED, numSteps = rounds, extra = mapOf("lang" to "en"))
         return engine.generateWithConfigAndCallback(text.replace('\u0000', ' '), config, GoOn(wanted)).samples
     }
 
-    fun close() = engine.release()
+    override fun close() = engine.release()
 
     companion object {
         const val SPEED = 1.05f

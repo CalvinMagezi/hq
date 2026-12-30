@@ -2,9 +2,13 @@ package example.hq.spike.talk
 
 /** What is waiting to be heard (`apps/voice/src/playing.rs`). The speaker takes sound from here as it needs it. Not thread safe. */
 class TalkPlaying {
-    private class Part(val reply: Long, val text: String, val sound: FloatArray, val last: Boolean) {
+    private class Part(val reply: Long, val text: String, val last: Boolean) {
+        val sound = ArrayDeque<FloatArray>()
+        /** How much of the first of [sound] has gone to the speaker. */
         var played = 0
         var begun = false
+        /** More of it is on its way. */
+        var open = !last
     }
 
     /** What the person hears: [sampleAhead] samples into the piece just filled. */
@@ -18,10 +22,17 @@ class TalkPlaying {
     private val heard = ArrayList<String>()
     private var held = false
 
-    fun add(reply: Long, text: String, sound: FloatArray) = parts.addLast(Part(reply, text, sound, false))
+    /** Reply [reply] goes on with [text], whose sound comes with [more] until it is [whole]. */
+    fun add(reply: Long, text: String) = parts.addLast(Part(reply, text, false))
+
+    fun more(sound: FloatArray) = parts.last().sound.addLast(sound)
+
+    fun whole() {
+        parts.last().open = false
+    }
 
     /** Reply [reply] has no more parts. */
-    fun end(reply: Long) = parts.addLast(Part(reply, "", FloatArray(0), true))
+    fun end(reply: Long) = parts.addLast(Part(reply, "", true))
 
     /** Stops at the next sample until released. What is waiting stays. */
     fun hold(on: Boolean) {
@@ -50,7 +61,10 @@ class TalkPlaying {
                 note(Note.Done(part.reply))
                 continue
             }
-            if (part.begun && part.played >= part.sound.size) {
+            val sound = part.sound.firstOrNull()
+            if (sound == null) {
+                // The speaker was faster than the voice: quiet until there is more of it.
+                if (part.open) return
                 parts.removeFirst()
                 continue
             }
@@ -64,10 +78,14 @@ class TalkPlaying {
                 }
                 heard += part.text
             }
-            val n = minOf(part.sound.size - part.played, out.size - filled)
-            part.sound.copyInto(out, filled, part.played, part.played + n)
+            val n = minOf(sound.size - part.played, out.size - filled)
+            sound.copyInto(out, filled, part.played, part.played + n)
             part.played += n
             filled += n
+            if (part.played == sound.size) {
+                part.sound.removeFirst()
+                part.played = 0
+            }
         }
     }
 }

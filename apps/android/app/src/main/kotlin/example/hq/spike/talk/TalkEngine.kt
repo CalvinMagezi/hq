@@ -7,9 +7,10 @@ import kotlin.math.sqrt
 
 /** Anything that can say a line. */
 interface TalkVoice {
-    /** The sound of [text] at [rate]. Stops early, with nothing, once [wanted] says no. */
-    fun say(text: String, wanted: () -> Boolean): FloatArray
     val rate: Int
+    /** Gives the sound of [text] to [take], whole or piece by piece as it is made. Stops once [wanted] or [take] says no. */
+    fun say(text: String, wanted: () -> Boolean, take: (FloatArray) -> Boolean)
+    fun close() = Unit
 }
 
 /**
@@ -222,14 +223,24 @@ class TalkEngine(
                 Line.Stop -> return
                 is Line.End -> synchronized(lock) { if (epoch.get() == line.epoch) playing.end(line.reply) }
                 is Line.Say -> if (epoch.get() == line.epoch) {
-                    val sound = try {
-                        voice.say(line.aloud) { epoch.get() == line.epoch }
+                    val wanted = { epoch.get() == line.epoch }
+                    var begun = false
+                    try {
+                        voice.say(line.aloud, wanted) { sound ->
+                            // Checked again under the lock: it may have been hushed while it was made.
+                            synchronized(lock) {
+                                if (wanted() && sound.isNotEmpty()) {
+                                    if (!begun) playing.add(line.reply, line.text)
+                                    begun = true
+                                    playing.more(sound)
+                                }
+                                wanted()
+                            }
+                        }
                     } catch (e: RuntimeException) {
-                        if (epoch.get() == line.epoch) tell(TalkEvent.Failed(TalkTrouble.Voice, e.javaClass.simpleName))
-                        continue
+                        if (wanted()) tell(TalkEvent.Failed(TalkTrouble.Voice, e.javaClass.simpleName))
                     }
-                    // Checked again under the lock: it may have been hushed while it was made.
-                    synchronized(lock) { if (epoch.get() == line.epoch && sound.isNotEmpty()) playing.add(line.reply, line.text, sound) }
+                    synchronized(lock) { if (begun && wanted()) playing.whole() }
                 }
             }
         }

@@ -88,11 +88,16 @@ quick model does that, and HQ on the phone runs the talk.
    is off until you do, and AgentHQ has to be open there. The Mac must be paired with the phone.
 2. On the phone, hold Home to open HQ and tap **Talk with HQ**.
 3. The first time, it gets what is missing: the speech model of about 57 MB if dictation has not
-   fetched it yet, HQ's voice of about 129 MB, and a small part that tells speech from noise.
+   fetched it yet, HQ's voice of about 65 MB, and a small part that tells speech from noise.
 4. Press **Start talking**.
 
 A talk goes as it does on the Mac, with these differences:
 
+- **The voice is another one.** Phonon, with two voices to pick from on the talk screen. It makes
+  speech a tenth of a second at a time, so HQ begins to speak while the rest of the line is still
+  being made. The phone measures how fast it is, and on a slow phone HQ begins a little later so that
+  it does not stop in the middle. A phone that cannot keep up and still has the voice from before
+  uses that, and the talk screen says so.
 - **It ends when you leave the screen**, and is saved then. The microphone is never open behind
   another app or a locked screen.
 - **Cutting in needs earbuds.** On the phone's speaker, tap **Stop speaking**. Android does not tell
@@ -185,7 +190,7 @@ saving the talk need no connection.
 | The first answer is slow, the rest are not | The model was not loaded yet. It stays loaded for 15 minutes after a talk |
 | HQ answers itself | Choose **Speaker** under "Sound comes from" |
 | HQ interrupts you | Raise `pause_ms`, see above |
-| The phone is short of space | Settings, Speech model, **Delete HQ's voice** gives back about 140 MB. It comes back before the next talk |
+| The phone is short of space | Settings, Speech model, **Delete HQ's voice** gives back about 65 MB. It comes back before the next talk |
 | HQ says that the connection is gone | Leave the talk open. What you asked is kept and answered when the line is back |
 | The phone says no computer is lending its quick model | On the Mac, turn on **Think with this Mac** and leave AgentHQ open, or allow **Think online** on the phone |
 | This build came without HQ's voice | Update AgentHQ. An app you built yourself needs `scripts/desktop/build-voice.sh` |
@@ -223,6 +228,7 @@ words settle only what is safe to get wrong, and the server holds the rules
 | `crates/hq-web/src/talk_api/cloud.rs` | A provider's model in the place of a lent one, and what may be told to it |
 | `crates/hq-talk/src/plan.rs`, `session_plan.rs`, `crates/hq-web/src/talk_api/plans.rs` | Planning: when it begins, its rules and notes, and the note in the vault |
 | `apps/android/.../talk` | The phone's ears, voice, turns and screen |
+| `crates/hq-phonon` | `hq speak`: makes the phone's voice, as a program of its own. Lines in, sound out |
 | `crates/hq-web/src/talk_api.rs`, `ws/talk.rs` | `/api/talk`: the record, looking up, handing over, news and the card |
 
 `cargo test -p hq-desktop --test live_talk -- --ignored` runs a whole talk from recordings; what it

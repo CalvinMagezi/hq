@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Puts the talk's downloaded parts in place: one job for the whole app, so it goes on when the talk screen is left, two screens never
- * wait on each other, and any screen can say how far it is. HQ's voice is a 129 MB archive, minutes of work for a budget phone.
+ * wait on each other, and any screen can say how far it is. The speech model is an archive, minutes of work for a budget phone.
  */
 object TalkPlacing {
     sealed interface State {

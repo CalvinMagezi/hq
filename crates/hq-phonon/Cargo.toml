@@ -1,0 +1,20 @@
+[package]
+name = "hq-phonon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HQ's voice on a phone: the Phonon speech model, spoken piece by piece as it is made, as a program of its own beside the app"
+
+[dependencies]
+# Exact versions: the model's format and the speech code move together. `ptts/kai` (C kernels from
+# ARM) is left out: they are only for chips with SME2, which no phone here has.
+ptts = { version = "=0.10.2", default-features = false }
+xn = { version = "=0.2.16", default-features = false }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The one HQ already has, in place of the second copy `ptts` would bring.
+tokenizers = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

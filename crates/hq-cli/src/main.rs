@@ -34,6 +34,11 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some(hq_convert::apart::COMMAND) {
         std::process::exit(hq_convert::apart::answer());
     }
+    // The phone's voice, a program of its own beside the app: its stdout carries sound.
+    #[cfg(feature = "speak")]
+    if std::env::args().nth(1).as_deref() == Some(hq_phonon::COMMAND) {
+        std::process::exit(hq_phonon::run(std::env::args().skip(2)));
+    }
     hq_convert::apart::use_this_program();
     android_runtime::init();
     // Before any TLS client is built, in every command: the tree has both aws-lc-rs and ring, so rustls

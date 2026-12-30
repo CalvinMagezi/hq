@@ -3,6 +3,7 @@ package example.hq.spike.talk
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import example.hq.spike.download.Downloads
+import example.hq.spike.voice.VoiceModels
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -18,6 +19,7 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -32,13 +34,15 @@ import org.robolectric.annotation.Config
 class TalkPlacingTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val parts = TalkParts(context)
-    private val files = listOf(TalkParts.DURATION, TalkParts.TEXT, TalkParts.VECTOR, TalkParts.VOCODER, TalkParts.SETTINGS, TalkParts.INDEXER, TalkParts.STYLE, TalkParts.LICENSE)
-    private val archive = File(Downloads.dirOf(context), "talk-voice.tar.bz2")
-    private val detector = File(Downloads.dirOf(context), "silero_vad.onnx")
+    private val speech = VoiceModels(context)
+    private val files = listOf("encoder", "decoder", "joiner").map { "$it.onnx" } + "tokens.txt"
+    private val archive = File(Downloads.dirOf(context), "speech-model.tar.bz2")
+    private val voice = File(Downloads.dirOf(context), TalkParts.VOICE_ID)
+    private val detector = File(Downloads.dirOf(context), TalkParts.DETECTOR_ID)
 
-    @Before fun clean() = parts.delete()
+    @Before fun clean() { parts.delete(); speech.delete() }
 
-    @After fun tidy() = parts.delete()
+    @After fun tidy() = clean()
 
     /** Noise, so the archive is read in many pieces as the real one is. */
     private fun pack(names: List<String> = files, each: Int = 200_000) {
@@ -47,7 +51,7 @@ class TalkPlacingTest {
         TarArchiveOutputStream(BZip2CompressorOutputStream(archive.outputStream().buffered())).use { tar ->
             for (name in names) {
                 val body = ByteArray(each).also(noise::nextBytes)
-                tar.putArchiveEntry(TarArchiveEntry("sherpa-onnx-supertonic-3-tts-int8-2026-05-11/$name").apply { size = body.size.toLong() })
+                tar.putArchiveEntry(TarArchiveEntry("sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/$name").apply { size = body.size.toLong() })
                 tar.write(body)
                 tar.closeArchiveEntry()
             }
@@ -58,6 +62,7 @@ class TalkPlacingTest {
 
     @Test fun whatArrivedIsPutInPlaceAndTheScreenHearsHowFarItIs() = runBlocking {
         pack()
+        voice.writeText("a voice")
         detector.writeText("a small model")
         assertTrue(parts.packed())
         val seen = Collections.synchronizedList(ArrayList<TalkPlacing.State>())
@@ -69,10 +74,11 @@ class TalkPlacingTest {
         watcher.cancel()
         assertEquals(TalkPlacing.State.Idle, TalkPlacing.state.value)
         assertTrue("$seen", seen.any { it is TalkPlacing.State.On })
-        assertFalse(TalkParts.VOICE_ID in missing())
-        assertFalse(TalkParts.DETECTOR_ID in missing())
-        assertFalse(archive.exists())
-        assertTrue(files.all { File(parts.voice, it).length() == 200_000L })
+        for (id in listOf(VoiceModels.ITEM_ID, TalkParts.VOICE_ID, TalkParts.DETECTOR_ID)) assertFalse(id, id in missing())
+        assertFalse(archive.exists() || voice.exists() || detector.exists())
+        assertTrue(files.all { File(speech.stt, it).length() == 200_000L })
+        assertEquals("a voice", File(parts.voice, "model.q8.gguf").readText())
+        assertFalse("the voice's small files are still to come", parts.ready())
     }
 
     @Test fun theShareGoesUpToTheWholeArchive() {
@@ -88,12 +94,12 @@ class TalkPlacingTest {
         pack(files.dropLast(1))
         TalkPlacing.run(context)
         assertEquals(TalkPlacing.State.Failed, TalkPlacing.state.value)
-        assertTrue(TalkParts.VOICE_ID in missing())
+        assertTrue(VoiceModels.ITEM_ID in missing())
         assertTrue("the download is not thrown away", archive.isFile)
         pack()
         TalkPlacing.run(context)
         assertEquals(TalkPlacing.State.Idle, TalkPlacing.state.value)
-        assertFalse(TalkParts.VOICE_ID in missing())
+        assertFalse(VoiceModels.ITEM_ID in missing())
     }
 
     @Test fun twoScreensWaitOnOneJob() = runBlocking {
@@ -101,14 +107,24 @@ class TalkPlacingTest {
         val first = TalkPlacing.start(context)
         assertSame(first, TalkPlacing.start(context))
         first.join()
-        assertFalse(TalkParts.VOICE_ID in missing())
+        assertFalse(VoiceModels.ITEM_ID in missing())
     }
 
-    @Test fun whatIsStillToFetchIsKnownWhileTheVoiceUnpacks() {
+    @Test fun whatIsStillToFetchIsKnownWhileAnArchiveUnpacks() {
         pack()
         var during: List<String>? = null
         parts.finish { if (during == null) during = missing() }
         // Asked from the unpacking itself: the answer never waits for it.
-        assertEquals(true, during?.contains(TalkParts.VOICE_ID))
+        assertEquals(true, during?.contains(VoiceModels.ITEM_ID))
+    }
+
+    @Test fun theVoiceFromBeforeIsKnownOnlyWhereItIsWhole() {
+        assertNull(parts.older())
+        val old = File(File(context.noBackupFilesDir, "voice"), "talk/voice").apply { mkdirs() }
+        assertNull(parts.older())
+        File(old, ".ok-82fa96f91c4e").writeText("")
+        assertEquals(old, parts.older())
+        parts.delete()
+        assertNull(parts.older())
     }
 }
