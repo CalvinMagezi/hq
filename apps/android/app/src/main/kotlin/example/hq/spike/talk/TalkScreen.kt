@@ -69,10 +69,10 @@ import example.hq.spike.ui.theme.Mts
 import java.util.Locale
 
 /** What the screen shows before a talk. [missing] is null while the phone is being looked at. */
-data class TalkSetup(val missing: List<Item>?, val download: DlState = DlState.Ready, val voice: Int = 0, val usual: TalkUsual.Usual? = null, val micOff: Boolean = false, /** Null while HQ has not said, or is too old to. */ val away: TalkAway? = null, val placing: TalkPlacing.State = TalkPlacing.State.Idle)
+data class TalkSetup(val missing: List<Item>?, val download: DlState = DlState.Ready, val voice: TalkSpeaker = TalkSpeaker.entries.first(), /** The one from before spoke. */ val older: Boolean = false, val usual: TalkUsual.Usual? = null, val micOff: Boolean = false, /** Null while HQ has not said, or is too old to. */ val away: TalkAway? = null, val placing: TalkPlacing.State = TalkPlacing.State.Idle)
 
 class TalkActions(
-    val onClose: () -> Unit = {}, val onStart: () -> Unit = {}, val onOp: (Item, Op) -> Unit = { _, _ -> }, /** Unpacks once more what arrived and could not be opened. */ val onPlaceAgain: () -> Unit = {}, val onVoice: (Int) -> Unit = {},
+    val onClose: () -> Unit = {}, val onStart: () -> Unit = {}, val onOp: (Item, Op) -> Unit = { _, _ -> }, /** Unpacks once more what arrived and could not be opened. */ val onPlaceAgain: () -> Unit = {}, val onVoice: (TalkSpeaker) -> Unit = {},
     /** Lets a provider's model answer or not, or picks which. */
     val onAway: (Boolean) -> Unit = {}, val onAwayModel: (String) -> Unit = {},
     val onAct: (org.json.JSONObject) -> Unit = {}, val onEnd: () -> Unit = {}, val onOpenChat: () -> Unit = {}, /** Shows the card with this id, or whatever waits, over the talk, which goes on. */
@@ -208,7 +208,8 @@ private fun ColumnScope.Before(w: Words, setup: TalkSetup, act: TalkActions) {
 @Composable
 private fun Choices(w: Words, setup: TalkSetup, act: TalkActions) {
     Text(w.s(R.string.talk_voice), style = HqType.Group, color = Mts.InkMuted)
-    OneOf(listOf(w.s(R.string.talk_voice_one), w.s(R.string.talk_voice_two)), Talks.VOICES.indexOf(setup.voice)) { act.onVoice(Talks.VOICES[it]) }
+    OneOf(TalkSpeaker.entries.map { w.s(it.label) }, setup.voice.ordinal) { act.onVoice(TalkSpeaker.entries[it]) }
+    if (setup.older) Text(w.s(R.string.talk_phone_voice_older), style = HqType.BodySm, color = Mts.Amber)
     setup.away?.let { Away(w, it, act) }
     Text(w.s(R.string.talk_phone_cut_in), style = HqType.BodySm, color = Mts.InkMuted)
     Text(w.s(R.string.talk_mic_note) + " " + w.s(R.string.talk_phone_leave), style = HqType.BodySm, color = Mts.InkMuted)

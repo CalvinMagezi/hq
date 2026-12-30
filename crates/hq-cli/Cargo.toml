@@ -18,6 +18,8 @@ tunnel = ["dep:hq-tunnel", "dep:libc"]
 # installed laptop or server can pair with a phone; nothing listens until a command is run. Unix
 # only: the dependencies are not pulled on Windows, where the commands are compiled out.
 bridge = ["dep:hq-bridge", "hq-edge/invite"]
+# `hq speak`: HQ's voice for a talk on the phone, which only the phone app runs.
+speak = ["dep:hq-phonon"]
 # `hq suite`: the HQ Suite (docs/suite/README.md). Needs a C compiler for libwebp.
 suite = [
     "dep:hq-suite-adapter",
@@ -77,6 +79,7 @@ notify = { workspace = true }
 tokio-tungstenite = { workspace = true }
 
 hq-mcp = { workspace = true }
+hq-phonon = { path = "../hq-phonon", optional = true }
 rpassword = "7"
 hq-agent = { workspace = true }
 crossterm = "0.28"

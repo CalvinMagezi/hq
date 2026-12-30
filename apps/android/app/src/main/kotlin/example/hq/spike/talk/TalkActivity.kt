@@ -53,7 +53,8 @@ class TalkActivity : ComponentActivity() {
     private val session by lazy { Talks.session(this) }
     /** What is still to download, or null while the phone is being looked at. */
     private val missing = mutableStateOf<List<Item>?>(null)
-    private val voice = mutableStateOf(0)
+    private val voice = mutableStateOf(TalkSpeaker.entries.first())
+    private val older = mutableStateOf(false)
     private val usual = mutableStateOf<TalkUsual.Usual?>(null)
     private val micOff = mutableStateOf(false)
     private val note = mutableStateOf<String?>(null)
@@ -74,6 +75,7 @@ class TalkActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         HqServices.ensureHubRunning(this)
         voice.value = Talks.voice(this)
+        older.value = Talks.older(this)
         session.clear()
         setContent {
             HqTheme {
@@ -86,15 +88,18 @@ class TalkActivity : ComponentActivity() {
                     if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 LaunchedEffect(state.phase) {
-                    if (state.phase == TalkPhase.Over) usual.value = Talks.usual(this@TalkActivity)
+                    if (state.phase == TalkPhase.Over) {
+                        usual.value = Talks.usual(this@TalkActivity)
+                        older.value = Talks.older(this@TalkActivity)
+                    }
                 }
                 // A part has arrived: put it in place and ask for the next one.
                 val arrived = downloads.filterKeys { it in TalkParts.IDS }.filterValues { it is DlState.Done }.keys
                 LaunchedEffect(arrived) { if (arrived.isNotEmpty()) look(goOn = true) }
                 if (lock.open.value) TalkScreen(
-                    state, TalkSetup(missing.value, missing.value?.firstOrNull()?.let { downloads[it.id] } ?: DlState.Ready, voice.value, usual.value, micOff.value, away.value, placing), note.value,
+                    state, TalkSetup(missing.value, missing.value?.firstOrNull()?.let { downloads[it.id] } ?: DlState.Ready, voice.value, older.value, usual.value, micOff.value, away.value, placing), note.value,
                     TalkActions(
-                        onClose = ::finish, onStart = ::startPressed, onOp = ::download, onPlaceAgain = { lifecycleScope.launch { look(goOn = true) } }, onVoice = { Talks.setVoice(this, it); voice.value = it }, onAway = { on -> away { it.setTalkAway(on = on) } }, onAwayModel = { id -> away { it.setTalkAway(model = id) } }, onAct = session::act, onEnd = session::end,
+                        onClose = ::finish, onStart = ::startPressed, onOp = ::download, onPlaceAgain = { lifecycleScope.launch { look(goOn = true) } }, onVoice = { Talks.setVoice(this, it); voice.value = it; older.value = false }, onAway = { on -> away { it.setTalkAway(on = on) } }, onAwayModel = { id -> away { it.setTalkAway(model = id) } }, onAct = session::act, onEnd = session::end,
                         onOpenChat = { openChat("hq://chat") }, onWaiting = { cardAt.value = it.orEmpty() }, onForget = ::forget, onCopy = ::copy, onAppInfo = ::appInfo,
                     ),
                 )

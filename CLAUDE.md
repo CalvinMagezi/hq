@@ -282,7 +282,8 @@ a document.
 | `hq-mods` | Desktop mods (theme, actions, panels): format, checker, plain-words summary and the mods folder; data only. See `docs/DESKTOP_MODS.md` |
 | `hq-bridge` | Native Bridge pairing over iroh: one-time `hqpair://` ticket and QR, six digits typed on the host, paired list in `hq-db`, reconnect by key, revocation. Library; see its `CLAUDE.md` |
 | `hq-desktop` | The desktop app's logic with no GUI dependency: host lifecycle, pairing on `hq-bridge`, Connect Claude, and the loopback proxy. The Tauri shell in `apps/desktop` is a thin layer, not a workspace member; see its `CLAUDE.md` |
-| `hq-tunnel` | A userspace WireGuard peer for a phone (boringtun, smoltcp, no `VpnService`): serve and reach maps, join text, status file. Library |
+| `hq-tunnel` | A userspace WireGuard peer for a phone (boringtun, smoltcp, no `VpnService`). Library |
+| `hq-phonon` | The phone's talking voice |
 | `hq-edge` | `hq edge`: the blind public forwarder (SNI routing to a registered device over iroh, per-device caps, the `Registry` seam, a co-hosted `iroh-relay`). Unix only; not linked into the Android or Windows builds |
 | `hq-sandbox` | Process sandbox policy for one coding agent (`sandbox-exec` or `bwrap`) |
 | `hq-suite-*` | The HQ Suite, in `crates/suite/`: `md` (hqmd), `ingest`, `shrink`, `adapter`. Free of HQ except the adapter; see `crates/suite/CLAUDE.md` |

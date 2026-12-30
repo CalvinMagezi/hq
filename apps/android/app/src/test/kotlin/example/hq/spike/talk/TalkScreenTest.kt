@@ -34,13 +34,13 @@ class TalkScreenTest {
     private val asked = ArrayList<Any>()
 
     private fun show(state: TalkState, setup: TalkSetup = TalkSetup(emptyList()), note: String? = null) =
-        rule.setContent { HqTheme { TalkScreen(state, setup, note, TalkActions(onStart = { started++ }, onEnd = { ended++ }, onPlaceAgain = { again++ }, onAct = { sent += it }, onWaiting = { opened += it }, onAway = { asked += it }, onAwayModel = { asked += it })) } }
+        rule.setContent { HqTheme { TalkScreen(state, setup, note, TalkActions(onStart = { started++ }, onEnd = { ended++ }, onPlaceAgain = { again++ }, onAct = { sent += it }, onWaiting = { opened += it }, onAway = { asked += it }, onAwayModel = { asked += it }, onVoice = { asked += it })) } }
 
     @Test fun withoutTheVoiceTheDownloadTakesThePlaceOfStart() {
         val missing = TalkParts(ApplicationProvider.getApplicationContext()).missing()
         assertEquals(TalkParts.IDS, missing.map { it.id }.toSet())
         show(TalkState(), TalkSetup(missing.drop(1)))
-        rule.onNodeWithText("Download · 129 MB").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Download · 65 MB").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Start talking").assertDoesNotExist()
     }
 
@@ -49,14 +49,14 @@ class TalkScreenTest {
         show(TalkState(), TalkSetup(missing.drop(1), placing = TalkPlacing.State.On(34)))
         rule.onNodeWithText("Unpacking the voice parts").assertIsDisplayed()
         rule.onNodeWithText("34% done. This happens once and can take a few minutes. It goes on if you leave this screen.").assertIsDisplayed()
-        rule.onNodeWithText("Download · 129 MB").assertDoesNotExist()
+        rule.onNodeWithText("Download · 65 MB").assertDoesNotExist()
         rule.onNodeWithText("Start talking").assertDoesNotExist()
     }
 
     @Test fun aVoiceThatDidNotUnpackCanBeTriedAgainWithoutDownloadingIt() {
         val missing = TalkParts(ApplicationProvider.getApplicationContext()).missing()
         show(TalkState(), TalkSetup(missing.drop(1), placing = TalkPlacing.State.Failed))
-        rule.onNodeWithText("Download · 129 MB").assertDoesNotExist()
+        rule.onNodeWithText("Download · 65 MB").assertDoesNotExist()
         rule.onNodeWithText("Try again").performClick()
         assertEquals(1, again)
     }
@@ -66,6 +66,13 @@ class TalkScreenTest {
         rule.onNodeWithText("Lately half the answers began within 1.2 s, and nine in ten within 2.3 s.").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Start talking").performClick()
         assertEquals(1, started)
+    }
+
+    @Test fun theVoiceIsPickedAndAPhoneThatIsTooSlowSaysSo() {
+        show(TalkState(), TalkSetup(emptyList(), older = true))
+        rule.onNodeWithText("This phone was too slow for these voices, so HQ used the one from before. Pick a voice to have it try again.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Voice 7").performClick()
+        assertEquals(listOf<Any>(TalkSpeaker.Seven), asked)
     }
 
     @Test fun duringATalkEveryButtonSaysWhatItDoes() {

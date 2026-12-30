@@ -13,8 +13,9 @@ import org.junit.Test
 
 /**
  * The phone's real models on recorded speech, on a computer. A diagnostic, not a gate: it runs only when HQ_TALK_MODELS names a
- * folder with the unpacked Kroko folder as `stt`, Supertonic as `voice` and `silero_vad.onnx`; HQ_TALK_CLIPS a folder of 16 kHz
- * mono WAV files; and HQ_TALK_LIB the folder of the same release's desktop libraries (`sherpa-onnx-v2.0.1-linux-x64-jni`).
+ * folder with the unpacked Kroko folder as `stt`, the files of [TalkParts.voice] as `voice` and `silero_vad.onnx`; HQ_TALK_SPEAK an
+ * `hq` built with the `speak` feature, or the example `speak` of `crates/hq-phonon`; HQ_TALK_CLIPS a folder of 16 kHz mono WAV files;
+ * and HQ_TALK_LIB the folder of the same release's desktop libraries (`sherpa-onnx-v2.0.1-linux-x64-jni`).
  *
  *     HQ_TALK_MODELS=... HQ_TALK_CLIPS=... HQ_TALK_LIB=... ./gradlew :app:testDebugUnitTest --tests '*TalkLiveTest' --rerun -i
  *
@@ -24,6 +25,8 @@ import org.junit.Test
 class TalkLiveTest {
     private val models = System.getenv("HQ_TALK_MODELS")?.let(::File)
     private val clips = System.getenv("HQ_TALK_CLIPS")?.let(::File)
+
+    private fun voice() = File(models, "voice").let { PhononVoice(PhononVoice.start(File(System.getenv("HQ_TALK_SPEAK")!!), it, File(it, TalkSpeaker.Nine.file)), clock = System::currentTimeMillis) }
 
     private fun wav(f: File): FloatArray = DataInputStream(f.inputStream().buffered()).use { s ->
         val all = s.readBytes()
@@ -35,12 +38,16 @@ class TalkLiveTest {
         assumeTrue(models != null && clips != null)
         val recognizer = OnlineRecognizer(null, Ears.config(File(models!!, "stt")))
         val detector = SileroDetector(File(models, "silero_vad.onnx"))
-        val voice = SupertonicVoice(File(models, "voice"), 0, clock = System::currentTimeMillis)
-        println("voice: ${voice.rounds} rounds at ${voice.rate} Hz")
-        val made = System.currentTimeMillis()
-        val line = voice.say("The garage closes at six.") { true }
-        println("a line of ${line.size * 1000L / voice.rate} ms took ${System.currentTimeMillis() - made} ms")
-        assertTrue(line.size > voice.rate / 2)
+        val voice = voice()
+        println("voice: %.1f times as fast as speech, at ${voice.rate} Hz".format(voice.pace))
+        for (text in listOf("The garage closes at six.", "You have three things due this week, and the invoice for the shelves is still open.")) {
+            val from = System.currentTimeMillis()
+            var first = 0L
+            var made = 0
+            voice.say(text, { true }) { if (made == 0) first = System.currentTimeMillis() - from; made += it.size; true }
+            println("${text.length} letters: ${made * 1000L / voice.rate} ms of speech, begun after $first ms, made in ${System.currentTimeMillis() - from} ms")
+            assertTrue(made > voice.rate / 2)
+        }
         for (clip in clips!!.listFiles { f -> f.extension == "wav" }!!.sorted()) {
             var now = 0L
             var slowest = 0L
@@ -72,7 +79,7 @@ class TalkLiveTest {
         val phone = object : TalkPhone {
             override fun run(on: () -> Boolean, begin: () -> Boolean, engine: (TalkEngine) -> Unit, tell: (TalkEvent) -> Unit) {
                 val recognizer = OnlineRecognizer(null, Ears.config(File(models!!, "stt")))
-                val voice = SupertonicVoice(File(models, "voice"), 0, clock = System::currentTimeMillis)
+                val voice = voice()
                 val talk = TalkEngine(TalkTurns(KrokoEars(recognizer), SileroDetector(File(models, "silero_vad.onnx"))), voice, clock = System::currentTimeMillis) { event ->
                     if (event is TalkEvent.Sounding) log("began to speak, ${event.waits}")
                     tell(event)

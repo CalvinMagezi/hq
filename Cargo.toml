@@ -9,6 +9,7 @@ members = [
     "crates/hq-lease",
     "crates/hq-talk",
     "crates/hq-lockbox",
+    "crates/hq-phonon",
     "crates/hq-panics",
     "crates/hq-bridge",
     "crates/hq-net",
@@ -280,6 +281,22 @@ opt-level = 3
 [profile.release-small]
 inherits = "release"
 opt-level = "z"
+
+# The phone's voice has to be faster than speech, so these are built for speed in the small build too.
+[profile.release-small.package.hq-phonon]
+opt-level = 3
+[profile.release-small.package.ptts]
+opt-level = 3
+[profile.release-small.package.xn]
+opt-level = 3
+[profile.release-small.package.xn-gemm]
+opt-level = 3
+[profile.release-small.package.xn-gemm-common]
+opt-level = 3
+[profile.release-small.package.xn-gemm-f32]
+opt-level = 3
+[profile.release-small.package.rayon-core]
+opt-level = 3
 
 # zip 8.6.0 is flagged by Dependabot (extraction, cloaking and AES advisories). docx-rs 0.4.22 still
 # pulls it in and has no release on zip 9; its main branch uses zip 9 (unreleased, pinned to a commit).

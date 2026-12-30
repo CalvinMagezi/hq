@@ -24,7 +24,10 @@ class TalkEngineTest {
     /** One second of sound for every line. */
     private val voice = object : TalkVoice {
         override val rate = 1_000
-        override fun say(text: String, wanted: () -> Boolean) = if (text == "broken") throw IllegalStateException() else FloatArray(rate) { 0.3f }
+        override fun say(text: String, wanted: () -> Boolean, take: (FloatArray) -> Boolean) {
+            if (text == "broken") throw IllegalStateException()
+            repeat(10) { take(FloatArray(rate / 10) { 0.3f }) }
+        }
     }
     private val engine = TalkEngine(TalkTurns(ears, detector), voice, clock = { now }, tell = { if (it !is TalkEvent.Level) told += it })
 
