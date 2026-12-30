@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 34
+summary: "Let HQ's own coder build and test on your computers, with nothing to install or sign in there."
+updated: 2026-12-30
+---
+
 # HQ's coder on your computers
 
 HQ can do coding work on any computer it is connected to, with nothing extra installed or signed
