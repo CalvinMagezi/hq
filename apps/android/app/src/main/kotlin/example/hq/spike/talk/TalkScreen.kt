@@ -95,6 +95,7 @@ object TalkWords {
 
     fun slip(w: Words, slip: String): String? = when (slip) {
         "no_answer" -> w.s(R.string.talk_slip_no_answer)
+        "no_line" -> w.s(R.string.talk_slip_no_line)
         "no_hq" -> w.s(R.string.talk_slip_no_hq)
         "not_handed" -> w.s(R.string.talk_slip_not_handed)
         else -> null

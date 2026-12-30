@@ -169,6 +169,14 @@ says that it is still there. Only a question that names something of yours ("my 
 meeting", "the project") is looked up this way. What is found goes to the model that answers, under
 the same folder rules as everything HQ looks up.
 
+Over a weak connection only words travel, never sound, so a talk needs very little of it. What hurts
+is a request that hangs. After about twice the usual wait HQ asks again over a new connection and
+takes whichever answers first, so on a bad line a question can count twice with your provider. An
+answer that breaks off goes on from its last whole word. When nothing has got through for 5 seconds
+and the provider cannot be reached, HQ says once that the connection is gone, keeps what you ask and
+answers it when the connection is back, for as long as the talk is open. Hearing you, HQ's voice and
+saving the talk need no connection.
+
 ## If something is wrong
 
 | What you see | What to do |
@@ -178,6 +186,7 @@ the same folder rules as everything HQ looks up.
 | HQ answers itself | Choose **Speaker** under "Sound comes from" |
 | HQ interrupts you | Raise `pause_ms`, see above |
 | The phone is short of space | Settings, Speech model, **Delete HQ's voice** gives back about 140 MB. It comes back before the next talk |
+| HQ says that the connection is gone | Leave the talk open. What you asked is kept and answered when the line is back |
 | The phone says no computer is lending its quick model | On the Mac, turn on **Think with this Mac** and leave AgentHQ open, or allow **Think online** on the phone |
 | This build came without HQ's voice | Update AgentHQ. An app you built yourself needs `scripts/desktop/build-voice.sh` |
 

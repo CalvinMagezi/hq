@@ -192,8 +192,10 @@ pub trait LlmProvider: Send + Sync {
     /// Get ready for a request that is about to come: renew the sign-in and open the connection, so
     /// the work done to build the request and the handshakes happen side by side. Sends nothing of
     /// the chat, and a failure is for the request itself to meet. Does nothing unless a provider
-    /// has something to prepare.
-    async fn warm(&self) {}
+    /// has something to prepare. False when the server was tried and could not be reached.
+    async fn warm(&self) -> bool {
+        true
+    }
 
     /// Non-streaming chat completion.
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse>;

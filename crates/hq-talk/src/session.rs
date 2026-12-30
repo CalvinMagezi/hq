@@ -24,6 +24,19 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 
+/// Why an answer did not come: nothing gets through to the model just now. The same question can be
+/// asked again once [`FrontModel::back`] says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoLine;
+
+impl std::fmt::Display for NoLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("there is no connection to the model")
+    }
+}
+
+impl std::error::Error for NoLine {}
+
 /// The quick model that talks. It must be one that runs on the person's own computers.
 #[async_trait]
 pub trait FrontModel: Send + Sync {
@@ -37,6 +50,9 @@ pub trait FrontModel: Send + Sync {
 
     /// The person has begun to speak, so an answer is wanted soon. Nothing they say is told yet.
     async fn soon(&self) {}
+
+    /// Waits until the model can be reached again, after an answer failed with [`NoLine`].
+    async fn back(&self) {}
 
     /// Whether it can write notes while it answers. One that cannot stops the notes for the answer.
     fn does_two_things(&self) -> bool {
@@ -261,6 +277,8 @@ pub enum Shown {
 pub enum Slip {
     /// The quick model gave no answer.
     NoAnswer,
+    /// It could not be reached. What was asked is answered when it can be.
+    NoLine,
     /// HQ could not be reached to look or to save.
     NoHq,
     /// Work could not be handed over.
@@ -299,6 +317,8 @@ const REMEMBERED: usize = 6_000;
 const MOST_REMEMBERED: usize = 48;
 /// Letters kept of one thing that was found, or of what HQ wrote.
 const FOUND: usize = 3_000;
+/// Letters of what was found before that.
+const FOUND_BEFORE: usize = 1_000;
 /// How long a first word of an answer may take before the person is told.
 const ANSWER_WITHIN: Duration = Duration::from_secs(20);
 const LOOK_WITHIN: Duration = Duration::from_secs(12);
@@ -383,6 +403,8 @@ enum Back {
     },
     News(Vec<News>),
     NotKept,
+    /// The model can be reached again.
+    Reached,
 }
 
 /// What the clerk does, one thing after another, so a line is saved before it is handed over.
@@ -421,6 +443,8 @@ enum Tell {
     Line(String),
     /// Name these of what waits, those that still do.
     Cards(Vec<String>),
+    /// Answer what was asked while the line was gone.
+    Owed,
 }
 
 /// The answer being made or heard.
@@ -441,6 +465,8 @@ struct Answer {
     began: Instant,
     /// What was said because it took long. No part of the answer.
     meanwhile: Option<&'static str>,
+    /// Said at its end about the line. The front voice is not reminded of it.
+    aside: Option<&'static str>,
     /// The person is speaking, so it is only shown.
     silent: bool,
     task: Option<JoinHandle<()>>,
@@ -477,6 +503,7 @@ struct Talk {
     read_out: Vec<u64>,
     planning: Planning,
     looks: Looks,
+    line: ModelLine,
     answer: Option<Answer>,
     own: u64,
     off_record: bool,
@@ -521,6 +548,7 @@ pub async fn run(
         read_out: Vec::new(),
         planning: Planning::default(),
         looks: Looks::default(),
+        line: ModelLine::default(),
         answer: None,
         own: OWN_REPLIES_FROM,
         off_record: false,
@@ -758,7 +786,13 @@ impl Talk {
     /// The talk as the front voice reads it, newest lines first in line for room.
     fn messages(&self) -> Vec<Message> {
         let working: Vec<String> = self.jobs.iter().map(|j| j.words.clone()).collect();
-        let found: Vec<_> = self.found.iter().cloned().collect();
+        // On a slow line every letter sent is part of the wait, so only the newest is told in full.
+        let newest = self.found.len().saturating_sub(1);
+        let found = self.found.iter().enumerate().map(|(n, (words, what))| {
+            let room = if n == newest { FOUND } else { FOUND_BEFORE };
+            (words.clone(), what.chars().take(room).collect())
+        });
+        let found: Vec<(String, String)> = found.collect();
         let mut room = self.planning.remembers();
         let mut recent: Vec<Message> = self
             .history
@@ -943,6 +977,7 @@ impl Talk {
         let ahead = self.looked_ahead(&text);
         let mut messages = self.messages();
         messages.extend(self.planning.reminder());
+        messages.extend(self.line.reminder());
         messages.push(Message::new(Role::User, text.clone()));
         self.begin(reply, Some(text.clone()), None);
         self.write_or(
@@ -978,6 +1013,7 @@ impl Talk {
             names: None,
             began: Instant::now(),
             meanwhile: None,
+            aside: None,
             silent: false,
             task: None,
         });
@@ -995,6 +1031,10 @@ impl Talk {
         ahead: Option<Ahead>,
         earlier: Option<String>,
     ) {
+        let can_wait = self
+            .answer
+            .as_ref()
+            .is_some_and(|a| a.asked.is_some() || matches!(a.news, Some(Tell::Owed)));
         let task = tokio::spawn(write(
             self.model.clone(),
             self.desk.clone(),
@@ -1005,6 +1045,7 @@ impl Talk {
                 looks,
                 first_part_chars: self.setup.timing.first_part_chars,
                 instead,
+                can_wait,
                 ahead,
                 ahead_wait: Duration::from_millis(self.setup.timing.ahead_wait_ms),
                 earlier,
@@ -1079,11 +1120,14 @@ impl Talk {
         );
         // The goodbye itself is not part of the record.
         if has_words(&said) && !self.leaving {
-            let mut content = said.clone();
+            let aside = answer.aside.and_then(|aside| said.strip_suffix(aside));
+            let mut content = aside.unwrap_or(&said).trim_end().to_string();
             if cut.is_some() {
                 content.push_str(" [They cut in here.]");
             }
-            self.history.push(Message::new(Role::Assistant, content));
+            if !content.is_empty() {
+                self.history.push(Message::new(Role::Assistant, content));
+            }
             let line = self.save(Who::Hq, &said);
             if answer.names.is_some() {
                 self.read_out.push(line);
@@ -1184,6 +1228,11 @@ impl Talk {
             Back::Earlier(plan) => self.go_on_with(plan),
             Back::Noted { upto, plan } => self.noted(upto, plan),
             Back::Over { reply, slip } => {
+                match slip {
+                    Some(Slip::NoLine) => self.line_gone(reply),
+                    None => self.line_held(reply),
+                    Some(_) => {}
+                }
                 if let Some(note) = slip {
                     self.shown(Shown::Note { note });
                 }
@@ -1219,6 +1268,7 @@ impl Talk {
                     self.news.push_back(Tell::News(item));
                 }
             }
+            Back::Reached => self.line_back(),
             Back::NotKept => self.shown(Shown::Note { note: Slip::NoHq }),
         }
     }
@@ -1251,14 +1301,18 @@ impl Talk {
         let fixed = match &news {
             Tell::Line(line) => Some(line.as_str()),
             Tell::News(news) if news.came == Came::NeedsTap => Some(NEEDS_TAP),
-            Tell::News(_) | Tell::Cards(_) => None,
+            Tell::News(_) | Tell::Cards(_) | Tell::Owed => None,
         };
         if let Some(text) = fixed {
             self.say(reply, text);
             self.over(reply);
             return;
         }
-        let Tell::News(news) = news else { return };
+        let news = match news {
+            Tell::News(news) => news,
+            Tell::Owed => return self.pay_back(reply),
+            Tell::Line(_) | Tell::Cards(_) => return,
+        };
         let result: String = news.text.chars().take(FOUND).collect();
         self.remember_found(news.words.clone(), result.clone());
         let mut messages = self.messages();
@@ -1382,6 +1436,9 @@ fn in_place_of_news(result: &str, well: bool) -> String {
     }
 }
 
+#[path = "session_line.rs"]
+mod session_line;
+use session_line::ModelLine;
 #[path = "session_looks.rs"]
 mod session_looks;
 use session_looks::{Ahead, Looks, without};

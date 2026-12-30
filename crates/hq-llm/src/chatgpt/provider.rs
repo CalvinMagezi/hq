@@ -269,10 +269,10 @@ impl LlmProvider for ChatgptProvider {
         super::BACKEND_NAME
     }
 
-    async fn warm(&self) {
+    async fn warm(&self) -> bool {
         // A failure is for the request itself to meet.
         let _ = super::access_token(&self.plan, None).await;
-        crate::http::open_connection(&crate::http::chat_client(), &self.plan.endpoints.api).await;
+        crate::http::open_connection(&crate::http::chat_client(), &self.plan.endpoints.api).await
     }
 
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {

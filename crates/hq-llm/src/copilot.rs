@@ -998,11 +998,12 @@ impl LlmProvider for CopilotProvider {
         "copilot"
     }
 
-    async fn warm(&self) {
-        if let Ok(session) = self.get_session_token(false).await {
-            let base = session.api_base.as_deref().unwrap_or(COPILOT_BASE_URL);
-            crate::http::open_connection(&self.http, base).await;
-        }
+    async fn warm(&self) -> bool {
+        let Ok(session) = self.get_session_token(false).await else {
+            return false;
+        };
+        let base = session.api_base.as_deref().unwrap_or(COPILOT_BASE_URL);
+        crate::http::open_connection(&self.http, base).await
     }
 
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {

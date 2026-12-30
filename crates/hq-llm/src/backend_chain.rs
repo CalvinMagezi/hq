@@ -329,9 +329,10 @@ impl LlmProvider for ChainProvider {
     }
 
     /// The first link only: the others are for when it fails.
-    async fn warm(&self) {
-        if let Some(link) = self.links.first() {
-            link.provider.warm().await;
+    async fn warm(&self) -> bool {
+        match self.links.first() {
+            Some(link) => link.provider.warm().await,
+            None => true,
         }
     }
 
