@@ -21,7 +21,7 @@ const FORWARDED_VALUE: &str = "by=hq-phone-door;proto=https";
 const API_KEY_HEADER: &str = "x-api-key";
 const BEARER: &str = "Bearer ";
 /// Where nothing on this door ever answers, with the whole subtree.
-const CLOSED: [&str; 9] = [
+const CLOSED: [&str; 10] = [
     "/mcp",
     "/oauth",
     "/.well-known",
@@ -32,6 +32,7 @@ const CLOSED: [&str; 9] = [
     "/backup",
     "/github/connect",
     "/google",
+    "/connect/return",
 ];
 const SOCKET_PATH: &str = "/ws";
 

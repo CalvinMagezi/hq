@@ -85,6 +85,7 @@ async fn mcp_oauth_hooks_health_setup_and_backups_never_answer() {
         "/backup/fresh",
         "/github/connect/start",
         "/google/return",
+        "/connect/return",
         "/api/hello?proof=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
     ] {
         for method in ["GET", "POST"] {

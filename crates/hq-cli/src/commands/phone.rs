@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use serde_yaml::Value as Yaml;
 use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// How long `on` waits for the public address to answer: the first certificate takes a moment,
@@ -290,40 +291,57 @@ fn agreed(config: &HqConfig, flag: bool) -> Result<bool> {
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
-/// Restarts the bridge so it serves the address, or installs it as a login service.
-fn ensure_bridge() -> Result<()> {
-    if cfg!(target_os = "macos") {
-        let home = super::host_install::home()?;
-        let hand_made = home
-            .join("Library/LaunchAgents")
-            .join(format!("{HAND_MADE_BRIDGE}.plist"));
-        if hand_made.exists() {
-            let domain = super::host_install::user_domain()?;
-            super::host_install::reload_launch_agent(&domain, HAND_MADE_BRIDGE, &hand_made)?;
-            println!("Restarted the bridge service you already had ({HAND_MADE_BRIDGE}).");
-            return Ok(());
-        }
-    }
-    let path = super::bridge_setup::install_serve("auto")
-        .context("could not keep the bridge running as a service")?;
-    println!("The bridge runs as a service ({}).", path.display());
+/// Whether the app list with HQ's own app added can still be served. An invalid one would stop
+/// the bridge serving every app, so it is refused before anything is written.
+fn servable(config: &HqConfig, domain: &str) -> Result<()> {
+    let mut next = config.clone();
+    next.edge_apps.domain = Some(domain.to_string());
+    next.edge_apps.agree_to_ca_terms = true;
+    next.edge_apps.hq = true;
+    next.edge_apps_settings()
+        .map_err(|why| anyhow!("nothing was changed: {why}"))?;
     Ok(())
 }
 
-/// Whether a bridge service of ours, or the hand-made one, is set up here.
-fn bridge_installed() -> Result<bool> {
+/// The bridge service set up here, ours or the hand-made one, with the file that defines it.
+fn installed_bridge() -> Result<Option<(&'static str, PathBuf)>> {
     let home = super::host_install::home()?;
-    let files = if cfg!(target_os = "macos") {
-        let agents = home.join("Library/LaunchAgents");
-        vec![
-            agents.join(format!("{HAND_MADE_BRIDGE}.plist")),
-            agents.join(format!("{}.plist", super::bridge_setup::SERVE_LABEL)),
-        ]
+    let (dir, names): (&str, &[&'static str]) = if cfg!(target_os = "macos") {
+        (
+            "Library/LaunchAgents",
+            &[HAND_MADE_BRIDGE, super::bridge_setup::SERVE_LABEL],
+        )
     } else {
-        let units = home.join(".config/systemd/user");
-        vec![units.join(super::bridge_setup::SERVE_UNIT)]
+        (".config/systemd/user", &[super::bridge_setup::SERVE_UNIT])
     };
-    Ok(files.iter().any(|f| f.exists()))
+    Ok(names.iter().find_map(|name| {
+        let file = if cfg!(target_os = "macos") {
+            home.join(dir).join(format!("{name}.plist"))
+        } else {
+            home.join(dir).join(name)
+        };
+        file.exists().then_some((*name, file))
+    }))
+}
+
+/// Restarts the bridge so it reads the app list again, or installs it as a login service. A
+/// service already there is restarted as it is: its relay and door settings are the owner's.
+fn ensure_bridge() -> Result<()> {
+    let Some((name, file)) = installed_bridge()? else {
+        let path = super::bridge_setup::install_serve("auto")
+            .context("could not keep the bridge running as a service")?;
+        println!("The bridge runs as a service ({}).", path.display());
+        return Ok(());
+    };
+    if cfg!(target_os = "macos") {
+        let domain = super::host_install::user_domain()?;
+        super::host_install::reload_launch_agent(&domain, name, &file)?;
+    } else {
+        super::host_install::run("systemctl", &["--user", "enable", name])?;
+        super::host_install::run("systemctl", &["--user", "restart", name])?;
+    }
+    println!("Restarted the bridge service ({name}).");
+    Ok(())
 }
 
 async fn restart_hq() -> Result<()> {
@@ -363,6 +381,8 @@ async fn on(config: &HqConfig, link: Option<&str>, agree_ca_terms: bool) -> Resu
     if !agreed(config, agree_ca_terms)? {
         bail!("without the agreement no certificate can be had, so nothing was changed");
     }
+
+    servable(config, &edge.domain)?;
 
     let mut changes = Vec::new();
     let has_token = config
@@ -450,7 +470,7 @@ async fn off(config: &HqConfig) -> Result<()> {
     write_config(&[flag(&["edge_apps", "hq"], false)])?;
     restart_hq().await?;
     // The bridge reads its names at start: until then it still pipes the public name to the port.
-    if bridge_installed()? {
+    if installed_bridge()?.is_some() {
         ensure_bridge()?;
     } else {
         println!("If you run `hq bridge serve` yourself, restart it now.");
@@ -517,6 +537,16 @@ mod tests {
             failed(&config_steps(&config(not_agreed), Some(&edge()))),
             ["switched_on"]
         );
+    }
+
+    #[test]
+    fn an_app_list_that_could_not_be_served_is_refused_before_anything_is_written() {
+        assert!(servable(&config("{}"), "edge.example.com").is_ok());
+        let taken = config("apps:\n  hq:\n    port: 8088\n");
+        let why = servable(&taken, "edge.example.com")
+            .unwrap_err()
+            .to_string();
+        assert!(why.starts_with("nothing was changed"), "{why}");
     }
 
     #[test]

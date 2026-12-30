@@ -18,7 +18,7 @@ is on, and certificate names are public (Certificate Transparency), so assume th
 | No credential | The web app's files, `/api/hello` without a proof query, the one-time-code exchange, and the chat socket with a single-use ticket |
 | A device sign-in token | What the web app gets, as that device |
 | The configured web token, an API key, a connector grant | `401`, the same as a wrong token |
-| Anyone, on `/mcp`, `/oauth`, `/.well-known`, `/hooks`, `/health`, `/api/setup`, `/backup`, `/github/connect`, `/google` | `404` |
+| Anyone, on `/mcp`, `/oauth`, `/.well-known`, `/hooks`, `/health`, `/api/setup`, `/backup`, `/github/connect`, `/google`, `/connect/return` | `404` |
 
 The door marks every request as forwarded and drops forwarding headers and `x-api-key` sent by the
 caller, so nothing behind it is mistaken for a caller on this computer. It stays shut under Lite, and
