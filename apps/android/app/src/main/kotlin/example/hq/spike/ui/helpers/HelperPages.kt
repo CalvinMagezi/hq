@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -417,6 +418,11 @@ private fun PairComputer(actions: HelpersActions) {
         onPauseOrDispose {}
     }
     Text(stringResource(R.string.helpers_pair_title), style = HqType.BodyBold, color = Mts.Ink)
+    val context = LocalContext.current
+    PrimaryButton(example.hq.spike.ui.pairing.ComputerLine.BUTTON, Modifier.fillMaxWidth().testTag("helpers-add-computer")) {
+        context.startActivity(Intent(context, PairingActivity::class.java).putExtra(PairingActivity.EXTRA_SCREEN, PairingActivity.SCREEN_COMPUTER))
+    }
+    Text(example.hq.spike.ui.pairing.ComputerLine.OR_SCAN, style = HqType.BodySm, color = Mts.InkMuted)
     Text(stringResource(R.string.helpers_pair_body), style = HqType.BodySm, color = Mts.InkMuted)
     CommandToShare(HelperWords.PAIR_COMMAND)
     Text(stringResource(R.string.helpers_pair_then), style = HqType.BodySm, color = Mts.InkMuted)

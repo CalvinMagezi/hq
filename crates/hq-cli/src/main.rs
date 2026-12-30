@@ -393,6 +393,21 @@ fn load_env_file(path: &std::path::Path) {
     }
 }
 
+/// Parses a command line the way the tests need to: building the whole command tree in a debug
+/// build outgrows a test thread's 2 MB. The program's own main thread has 8 MB (`.cargo/config.toml`
+/// asks for it on Windows).
+#[cfg(test)]
+fn parse_line<I>(argv: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator,
+    I::Item: Into<std::ffi::OsString> + Clone,
+{
+    let argv: Vec<std::ffi::OsString> = argv.into_iter().map(Into::into).collect();
+    let thread = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
+    let parse = move || <Cli as Parser>::try_parse_from(argv);
+    thread.spawn(parse).unwrap().join().unwrap()
+}
+
 #[cfg(test)]
 mod config_flag_tests {
     use super::{config_flag, vault_flag};
@@ -438,24 +453,16 @@ mod config_flag_tests {
 
 #[cfg(test)]
 mod lite_rule_tests {
-    use super::{Cli, LiteRule, lite_rule};
-    use clap::Parser;
+    use super::{LiteRule, lite_rule, parse_line};
 
     fn rule(argv: &[&str]) -> &'static str {
-        let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
-        // Building the whole command tree in a debug build can outgrow a test thread's 2 MB on
-        // Windows. The program itself is linked with 8 MB there (`.cargo/config.toml`).
-        let parse = move || {
-            let words = std::iter::once("hq".to_string()).chain(argv);
-            let cli = Cli::try_parse_from(words).unwrap();
-            match lite_rule(&cli.command.expect("a subcommand")) {
-                LiteRule::Open => "open",
-                LiteRule::NotInLite => "not-in-lite",
-                LiteRule::Checked => "checked",
-            }
-        };
-        let thread = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
-        thread.spawn(parse).unwrap().join().unwrap()
+        let words = std::iter::once("hq").chain(argv.iter().copied());
+        let cli = parse_line(words).unwrap();
+        match lite_rule(&cli.command.expect("a subcommand")) {
+            LiteRule::Open => "open",
+            LiteRule::NotInLite => "not-in-lite",
+            LiteRule::Checked => "checked",
+        }
     }
 
     #[test]
@@ -525,12 +532,11 @@ mod lite_rule_tests {
 
 #[cfg(test)]
 mod mcp_args_tests {
-    use super::{Cli, Commands};
-    use clap::Parser;
+    use super::{Commands, parse_line};
 
     #[test]
     fn bare_hq_mcp_only_reports_and_install_has_to_be_asked_for() {
-        let sub_of = |argv: &[&str]| match Cli::try_parse_from(argv).unwrap().command {
+        let sub_of = |argv: &[&str]| match parse_line(argv).unwrap().command {
             Some(Commands::Mcp { sub, .. }) => sub,
             _ => panic!("not the mcp command"),
         };
@@ -542,24 +548,17 @@ mod mcp_args_tests {
     fn a_part_of_hq_that_does_not_exist_is_refused_before_anything_stops() {
         for verb in ["start", "stop", "restart"] {
             for part in ["all", "daemon", "relay", "discord", "telegram"] {
-                assert!(
-                    Cli::try_parse_from(["hq", verb, part]).is_ok(),
-                    "{verb} {part}"
-                );
+                assert!(parse_line(["hq", verb, part]).is_ok(), "{verb} {part}");
             }
-            assert!(Cli::try_parse_from(["hq", verb]).is_ok(), "{verb}");
-            assert!(
-                Cli::try_parse_from(["hq", verb, "deamon"]).is_err(),
-                "{verb}"
-            );
+            assert!(parse_line(["hq", verb]).is_ok(), "{verb}");
+            assert!(parse_line(["hq", verb, "deamon"]).is_err(), "{verb}");
         }
     }
 }
 
 #[cfg(test)]
 mod net_args_tests {
-    use super::Cli;
-    use clap::Parser;
+    use super::parse_line;
 
     #[cfg(all(unix, feature = "bridge"))]
     #[test]
@@ -585,6 +584,8 @@ mod net_args_tests {
                 "127.0.0.1:0",
             ],
             &["hq", "bridge", "join", "-"],
+            &["hq", "join", "hqpair://ticket/AAAA"],
+            &["hq", "join", "--relay", "none", "--name", "laptop"],
             &["hq", "bridge", "join"],
             &["hq", "bridge", "serve"],
             &["hq", "bridge", "run"],
@@ -602,7 +603,7 @@ mod net_args_tests {
             &["hq", "bridge", "peers", "--all", "--json"],
             &["hq", "bridge", "revoke", "abcd"],
         ] {
-            assert!(Cli::try_parse_from(argv).is_ok(), "{argv:?}");
+            assert!(parse_line(argv).is_ok(), "{argv:?}");
         }
         // The one-time code travels only inside the link, never as its own option, and pairing
         // cannot be answered from the command line: the digits are typed at the prompt.
@@ -613,8 +614,10 @@ mod net_args_tests {
             &["hq", "bridge", "pair", "--ttl", "99999999999"],
             &["hq", "bridge", "pair", "--ttl", "1"],
             &["hq", "bridge", "join", "--digits", "123456", "x"],
+            &["hq", "join", "--digits", "123456", "x"],
+            &["hq", "join", "--auto-accept", "x"],
         ] {
-            assert!(Cli::try_parse_from(argv).is_err(), "{argv:?}");
+            assert!(parse_line(argv).is_err(), "{argv:?}");
         }
     }
 
@@ -626,14 +629,14 @@ mod net_args_tests {
             &["hq", "claude", "status", "phone"],
             &["hq", "claude", "remove", "phone"],
         ] {
-            assert!(Cli::try_parse_from(ok).is_ok(), "{ok:?}");
+            assert!(parse_line(ok).is_ok(), "{ok:?}");
         }
         for bad in [
             &["hq", "claude"][..],
             &["hq", "claude", "add", "--key", "x"],
             &["hq", "claude", "add", "a", "b"],
         ] {
-            assert!(Cli::try_parse_from(bad).is_err(), "{bad:?}");
+            assert!(parse_line(bad).is_err(), "{bad:?}");
         }
     }
 
@@ -643,7 +646,7 @@ mod net_args_tests {
         let parse = |args: &[&str]| {
             let mut argv = vec!["hq", "net", "tunnel"];
             argv.extend_from_slice(args);
-            Cli::try_parse_from(argv)
+            parse_line(argv)
         };
         for ok in [
             &["keygen"][..],
@@ -683,7 +686,7 @@ mod net_args_tests {
                 "--keepalive",
                 keepalive,
             ];
-            Cli::try_parse_from(argv)
+            parse_line(argv)
         };
         for ok in ["0", "25", "65535"] {
             assert!(parse(ok).is_ok(), "{ok}");
