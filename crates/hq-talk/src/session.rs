@@ -35,6 +35,9 @@ pub trait FrontModel: Send + Sync {
         Ok(())
     }
 
+    /// The person has begun to speak, so an answer is wanted soon. Nothing they say is told yet.
+    async fn soon(&self) {}
+
     /// Whether it can write notes while it answers. One that cannot stops the notes for the answer.
     fn does_two_things(&self) -> bool {
         false
@@ -288,6 +291,8 @@ pub struct Setup {
 
 /// Looks the front voice may make for one answer.
 const MOST_LOOKS: usize = 2;
+/// Things found earlier in the talk that the front voice is still told.
+const MOST_FOUND: usize = 3;
 /// Letters of earlier lines the front voice is reminded of.
 const REMEMBERED: usize = 6_000;
 /// Lines of it. A lent model takes no more than 64 messages at once.
@@ -303,7 +308,6 @@ const SAVE_WITHIN: Duration = Duration::from_secs(20);
 /// Between two tries to hear news when HQ cannot be reached.
 const NEWS_AGAIN: Duration = Duration::from_secs(5);
 
-const LET_ME_LOOK: &str = "Let me look.";
 const ON_IT: &str = "I'm on it. I'll tell you when it's ready.";
 const PASSING_ON: &str = "Okay, I'll pass that on.";
 const NO_ANSWER: &str = "I didn't manage an answer. Say it again, or type it.";
@@ -434,6 +438,9 @@ struct Answer {
     news: Option<Tell>,
     /// It names cards.
     names: Option<Names>,
+    began: Instant,
+    /// What was said because it took long. No part of the answer.
+    meanwhile: Option<&'static str>,
     /// The person is speaking, so it is only shown.
     silent: bool,
     task: Option<JoinHandle<()>>,
@@ -469,6 +476,7 @@ struct Talk {
     /// to is not made from them.
     read_out: Vec<u64>,
     planning: Planning,
+    looks: Looks,
     answer: Option<Answer>,
     own: u64,
     off_record: bool,
@@ -512,6 +520,7 @@ pub async fn run(
         cards: Naming::default(),
         read_out: Vec::new(),
         planning: Planning::default(),
+        looks: Looks::default(),
         answer: None,
         own: OWN_REPLIES_FROM,
         off_record: false,
@@ -523,6 +532,7 @@ pub async fn run(
         let settled = talk.quiet_since + Duration::from_millis(talk.setup.timing.settle_ms);
         let tell_news = talk.answer.is_none() && !talk.news.is_empty();
         let left_alone = talk.owner_quiet_since + talk.silent_for();
+        let meanwhile = talk.meanwhile_at();
         let stop = tokio::select! {
             input = inputs.recv() => match input {
                 Some(Input::Voice(Event::Failed { why, detail })) => {
@@ -539,6 +549,10 @@ pub async fn run(
             }
             () = sleep_until(settled), if tell_news => {
                 talk.bring_up();
+                false
+            }
+            () = sleep_until(meanwhile.unwrap_or(left_alone)), if meanwhile.is_some() => {
+                talk.meanwhile();
                 false
             }
             () = sleep_until(left_alone) => true,
@@ -791,10 +805,12 @@ impl Talk {
             Event::Level { value } => self.shown(Shown::Level { value }),
             Event::Partial { text } => {
                 self.touched();
+                self.hear_ahead(&text);
                 self.shown(Shown::Partial { text });
             }
             Event::Heard { turn, text } => {
                 self.touched();
+                self.looks.speaking = false;
                 return self.asked(turn, text);
             }
             Event::Resumed { turn } => {
@@ -924,6 +940,7 @@ impl Talk {
             Some(Order::Decline | Order::Later | Order::Waiting | Order::Again) | None => {}
         }
         let earlier = self.may_begin_plan(&text);
+        let ahead = self.looked_ahead(&text);
         let mut messages = self.messages();
         messages.extend(self.planning.reminder());
         messages.push(Message::new(Role::User, text.clone()));
@@ -933,9 +950,18 @@ impl Talk {
             messages,
             MOST_LOOKS,
             NO_ANSWER.into(),
+            ahead,
             earlier.then_some(text),
         );
         false
+    }
+
+    fn remember_found(&mut self, words: String, what: String) {
+        self.found.retain(|(earlier, _)| *earlier != words);
+        self.found.push_back((words, what));
+        while self.found.len() > MOST_FOUND {
+            self.found.pop_front();
+        }
     }
 
     fn begin(&mut self, reply: u64, asked: Option<String>, news: Option<Tell>) {
@@ -950,6 +976,8 @@ impl Talk {
             line: None,
             news,
             names: None,
+            began: Instant::now(),
+            meanwhile: None,
             silent: false,
             task: None,
         });
@@ -964,6 +992,7 @@ impl Talk {
         messages: Vec<Message>,
         looks: usize,
         instead: String,
+        ahead: Option<Ahead>,
         earlier: Option<String>,
     ) {
         let task = tokio::spawn(write(
@@ -976,6 +1005,8 @@ impl Talk {
                 looks,
                 first_part_chars: self.setup.timing.first_part_chars,
                 instead,
+                ahead,
+                ahead_wait: Duration::from_millis(self.setup.timing.ahead_wait_ms),
                 earlier,
             },
         ));
@@ -1015,7 +1046,9 @@ impl Talk {
         if let Some(answer) = &mut self.answer {
             answer.line = line;
         }
-        self.shown(Shown::Saying { text: written });
+        if !written.is_empty() {
+            self.shown(Shown::Saying { text: written });
+        }
         let about_cards = names.is_some();
         self.cards.heard(names, line.is_some());
         if about_cards {
@@ -1039,7 +1072,11 @@ impl Talk {
             }
             return;
         }
-        let said = cut.map_or_else(|| std::mem::take(&mut answer.written), str::to_string);
+        self.had_a_word(&answer);
+        let said = cut.map_or_else(
+            || std::mem::take(&mut answer.written),
+            |heard| without(answer.meanwhile, heard),
+        );
         // The goodbye itself is not part of the record.
         if has_words(&said) && !self.leaving {
             let mut content = said.clone();
@@ -1114,17 +1151,11 @@ impl Talk {
         match back {
             Back::Part { reply, text } => self.say(reply, &text),
             Back::Looking { reply, words } if self.is_answering(reply) => {
-                if self.answer.as_ref().is_some_and(|a| a.written.is_empty()) {
-                    self.say(reply, LET_ME_LOOK);
-                }
                 self.shown(Shown::Looking { words });
             }
             Back::Looking { .. } => {}
             Back::Found { words, what } => {
-                self.found.push_back((words, what));
-                while self.found.len() > MOST_LOOKS {
-                    self.found.pop_front();
-                }
+                self.remember_found(words, what);
             }
             back @ (Back::Hand { reply } | Back::Change { reply } | Back::Answer { reply }) => {
                 let then = match back {
@@ -1229,10 +1260,7 @@ impl Talk {
         }
         let Tell::News(news) = news else { return };
         let result: String = news.text.chars().take(FOUND).collect();
-        self.found.push_back((news.words.clone(), result.clone()));
-        while self.found.len() > MOST_LOOKS {
-            self.found.pop_front();
-        }
+        self.remember_found(news.words.clone(), result.clone());
         let mut messages = self.messages();
         messages.push(front::finished(
             &news.words,
@@ -1240,7 +1268,7 @@ impl Talk {
             news.came == Came::Done,
         ));
         let instead = in_place_of_news(&result, news.came == Came::Done);
-        self.write_or(reply, messages, 0, instead, None);
+        self.write_or(reply, messages, 0, instead, None, None);
     }
 
     fn act(&mut self, act: Act) -> bool {
@@ -1340,17 +1368,6 @@ impl Talk {
     }
 }
 
-/// What one answer may do.
-struct How {
-    /// How often it may look something up.
-    looks: usize,
-    first_part_chars: usize,
-    /// Said when the model writes nothing that can be.
-    instead: String,
-    /// Words that ask to go on with an earlier plan.
-    earlier: Option<String>,
-}
-
 /// What is said about work that is over when the front voice finds no words for it. HQ is asked to
 /// begin its answer with the one thing to say aloud, so that is it.
 fn in_place_of_news(result: &str, well: bool) -> String {
@@ -1365,116 +1382,13 @@ fn in_place_of_news(result: &str, well: bool) -> String {
     }
 }
 
-/// Writes one answer: says its parts as they come, looks things up in between, and tells when the
-/// work is to be handed over.
-async fn write(
-    model: Arc<dyn FrontModel>,
-    desk: Arc<dyn Desk>,
-    back: UnboundedSender<Back>,
-    reply: u64,
-    mut messages: Vec<Message>,
-    how: How,
-) {
-    let How {
-        looks,
-        first_part_chars,
-        instead,
-        earlier,
-    } = how;
-    let tell = |b: Back| {
-        let _ = back.send(b);
-    };
-    let part = |text: &str| Back::Part {
-        reply,
-        text: text.to_string(),
-    };
-    if let Some(words) = earlier {
-        let plan = timeout(LOOK_WITHIN, desk.earlier(&words)).await;
-        let plan = plan.ok().and_then(Result::ok).flatten();
-        let at = messages.len().saturating_sub(1);
-        messages.insert(at, plan::taken_up(plan.as_ref()));
-        tell(Back::Earlier(plan));
-    }
-    let (mut said, mut handed, mut slip) = (false, false, None);
-    let (mut changed, mut answered) = (false, false);
-    for round in 0..=looks {
-        // Only the very first part may stop at a comma.
-        let mut reader = Reader::new(if said { usize::MAX } else { first_part_chars });
-        let mut look = None;
-        let asked = timeout(ANSWER_WITHIN, model.write(messages.clone())).await;
-        let Ok(Ok(mut stream)) = asked else {
-            slip = Some(Slip::NoAnswer);
-            break;
-        };
-        loop {
-            let (pieces, over) = match timeout(ANSWER_WITHIN, stream.next()).await {
-                Ok(Some(Ok(more))) => (reader.push(&more), false),
-                Ok(None) => (reader.finish(), true),
-                Ok(Some(Err(_))) | Err(_) => {
-                    slip = Some(Slip::NoAnswer);
-                    (reader.finish(), true)
-                }
-            };
-            for piece in pieces {
-                match piece {
-                    Piece::Say(text) => {
-                        said = true;
-                        tell(part(&text));
-                    }
-                    Piece::Hand if !handed => {
-                        handed = true;
-                        tell(Back::Hand { reply });
-                    }
-                    Piece::Change if !handed => {
-                        (handed, changed) = (true, true);
-                        tell(Back::Change { reply });
-                    }
-                    Piece::Answer if !handed => {
-                        (handed, changed, answered) = (true, true, true);
-                        tell(Back::Answer { reply });
-                    }
-                    Piece::Hand | Piece::Change | Piece::Answer => {}
-                    Piece::Look(words) => look = Some(words),
-                }
-            }
-            if over || answered || look.is_some() {
-                break;
-            }
-        }
-        // A look is no use once there is no round left to answer in.
-        let Some(words) = look.filter(|_| round < looks) else {
-            break;
-        };
-        tell(Back::Looking {
-            reply,
-            words: words.clone(),
-        });
-        match timeout(LOOK_WITHIN, desk.look(&words)).await {
-            Ok(Ok(what)) => {
-                let what: String = what.chars().take(FOUND).collect();
-                messages.push(Message::new(Role::Assistant, format!("LOOK: {words}")));
-                messages.push(front::found(&words, &what));
-                tell(Back::Found { words, what });
-            }
-            _ => {
-                tell(part(NOT_FOUND));
-                tell(Back::Over {
-                    reply,
-                    slip: Some(Slip::NoHq),
-                });
-                return;
-            }
-        }
-        said = false;
-    }
-    if handed && !said {
-        tell(part(if changed { PASSING_ON } else { ON_IT }));
-    } else if !said {
-        slip = Some(Slip::NoAnswer);
-        tell(part(&instead));
-    }
-    tell(Back::Over { reply, slip });
-}
+#[path = "session_looks.rs"]
+mod session_looks;
+use session_looks::{Ahead, Looks, without};
+
+#[path = "session_write.rs"]
+mod session_write;
+use session_write::{How, write};
 
 #[path = "session_cards.rs"]
 mod session_cards;

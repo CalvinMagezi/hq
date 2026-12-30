@@ -42,8 +42,8 @@ async fn a_plan_begins_in_words_and_its_notes_go_with_every_answer() {
     assert_eq!(ended, Ended::Saved);
     assert_eq!(
         *hq.looked.lock().unwrap(),
-        ["reading corner"],
-        "HQ reads up on it"
+        ["reading corner", "When do we paint?"],
+        "HQ reads up on it, and on what they ask"
     );
     assert!(asked(&model, 0).0.contains("thinking a plan through"));
     let (_, scribe) = asked(&model, 1);

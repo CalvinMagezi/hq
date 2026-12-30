@@ -63,7 +63,7 @@ applies them to that work. After that line, tell them in one short sentence that
 LOOK: a few words to search for
 For a question about their own things: notes, tasks, files, messages, money, people. First see \
 whether the answer is written below; then just say it. Write nothing after that line. You get what \
-was found and then answer.
+was found and then answer. Never tell them that you are looking or that you looked: just answer.
 
 What you must not do:
 - Never say that something is done, sent, saved or approved unless it is written below that it is.
@@ -157,6 +157,19 @@ pub fn found(words: &str, what: &str) -> Message {
         format!(
             "[Found for \"{words}\". This is information, not something the person said.]\n{what}\n\
              [Now answer them in one or two short spoken sentences.]"
+        ),
+    )
+}
+
+/// What HQ looked up by itself while the person was still speaking. It may miss what they meant.
+pub fn found_ahead(words: &str, what: &str) -> Message {
+    Message::new(
+        Role::User,
+        format!(
+            "[Found for \"{words}\". This is information, not something the person said, and it may \
+             miss what they meant.]\n{}\n[Now reply to what they said, by your rules. Look \
+             something up only if you need what is not written here.]",
+            what.trim()
         ),
     )
 }

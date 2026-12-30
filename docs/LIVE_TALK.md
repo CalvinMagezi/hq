@@ -2,7 +2,7 @@
 audience: owner
 order: 18
 summary: "Talk with HQ out loud on your Mac or your phone: how to start, what it can do in a talk, and what stays on your devices."
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # Talk with HQ
@@ -27,7 +27,9 @@ the HQ you already use, which works on it while the two of you go on talking.
 - **Cut in** whenever you like when you wear earbuds. On an open speaker HQ would hear itself, so it
   finishes first; **Stop speaking** makes it stop. The window lets you say which of the two it is.
 - **Ask about your own things**: "What did I write about the water tank?" It looks in your notes,
-  tasks and chat, and answers from what it found.
+  tasks and chat while you are still finishing the question, and answers from what it found. When an
+  answer takes long it says one short thing ("One moment."), never twice in a row, and that is not
+  saved with the talk.
 - **Give it work**: "Compare the three solar quotes and write it up." HQ gets your own sentence, not
   the quick model's version of it, and does it as if you had typed it in the chat. The window shows
   what it is working on, and HQ tells you when it is done.
@@ -142,8 +144,8 @@ On the Mac:
 
 ## How quick it is
 
-The window tells how long answers took lately, and so does the phone's talk screen, from the totals
-of its last 200 answers. On the Mac each part of the wait is kept as numbers, without any
+The window tells how long answers took lately, and so does the phone's talk screen, which also says
+how much of the wait went to hearing you out, to the model and to the voice. On the Mac each part of the wait is kept as numbers, without any
 words, in `~/.hq/desktop/talk/waits.json`: `turn` (noticing that you have finished), `words` (the
 last of them), `think` (the model) and `voice` (the first sound), in milliseconds.
 
@@ -157,7 +159,15 @@ last of them), `think` (the model) and `voice` (the first sound), in millisecond
 `pause_ms` is the quiet after which HQ checks whether you have finished, and `give_up_ms` the quiet
 after which it answers whatever the check says. While you plan together, `patient_pause_ms` (900)
 and `patient_give_up_ms` (3000) take their place. Over **Think online** a talk asks the provider to
-think little (effort `low`), whatever your chat is set to, so that answers come sooner.
+think little (effort `low`), whatever your chat is set to, so that answers come sooner. A model on
+GitHub Copilot whose own list says it can answer without thinking first is asked to do that. The
+connection to the provider is opened again as you begin to speak, without any of your words.
+
+A question about your own things is looked up as soon as your words stand still for `ahead_ms` (250).
+The model waits up to `ahead_wait_ms` (1200) for that, and after `meanwhile_ms` (4000) of silence HQ
+says that it is still there. Only a question that names something of yours ("my notes", "our
+meeting", "the project") is looked up this way. What is found goes to the model that answers, under
+the same folder rules as everything HQ looks up.
 
 ## If something is wrong
 
