@@ -46,6 +46,11 @@ What to expect the first time:
 
 Run the same line again at any time: each step looks at what is already done.
 
+**Without the phone beside the PC.** On the phone, open Paired devices, tap **Add a computer**,
+then **It runs Windows**, and send that line. It carries `-Join` and the link in place of `-Pair`,
+so no code is scanned: the PC shows six digits and they are typed on the phone. The link works once
+and for 30 minutes. If a restart comes in between, the setup asks for a new line.
+
 ## The installer picks with you
 
 Without `-Pair`, for HQ that runs on this PC:

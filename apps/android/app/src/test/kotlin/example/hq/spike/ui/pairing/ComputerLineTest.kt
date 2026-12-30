@@ -20,8 +20,17 @@ class ComputerLineTest {
         for (version in listOf(null, "", "0.1.0", "0.9.2-main.7; rm -rf /")) assertEquals(plain, ComputerLine.of(link, version))
     }
 
+    @Test fun theWindowsLineRunsInPowerShell() {
+        assertEquals(
+            "& ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Join '$link'",
+            ComputerLine.of(link, "0.9.2-main.1940", windows = true),
+        )
+    }
+
     @Test fun nothingButAPairingLinkGoesInsideTheQuotes() {
-        for (bad in listOf("https://example.com", "$link' ; echo hi '", "hqpair://ticket/short")) assertNull(bad, ComputerLine.of(bad, null))
+        for (bad in listOf("https://example.com", "$link' ; echo hi '", "hqpair://ticket/short")) {
+            for (windows in listOf(false, true)) assertNull(bad, ComputerLine.of(bad, null, windows))
+        }
     }
 
     @Test fun theNoticeNamesTheDeviceWithoutItsControlCharacters() {

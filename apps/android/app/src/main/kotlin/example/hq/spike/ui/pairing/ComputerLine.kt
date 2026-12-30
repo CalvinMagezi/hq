@@ -8,7 +8,11 @@ object ComputerLine {
     const val BUTTON = "Add a computer"
     const val SCREEN_TITLE = "Add a computer"
     const val HOW = "Send this line to the computer and run it in its terminal. It installs HQ, then shows six digits. Type them here."
-    const val SYSTEMS = "For a Mac or Linux computer. On Windows, run it inside Ubuntu (WSL)."
+    const val HOW_WINDOWS = "Send this line to the computer and paste it into PowerShell. It sets up HQ, then shows six digits. Type them here."
+    const val SYSTEMS = "For a Mac or Linux computer."
+    const val SYSTEMS_WINDOWS = "A new PC may restart to set up Linux. It then carries on and asks for a new line from here."
+    const val TO_WINDOWS = "It runs Windows"
+    const val TO_UNIX = "It is a Mac or Linux computer"
     const val REACH = "A computer you add can use your whole HQ until you remove it."
     const val COPY = "Copy the line"
     const val SEND = "Send the line"
@@ -17,15 +21,18 @@ object ComputerLine {
     const val TICKET_SECS = 1_800
 
     private const val INSTALL = "curl -fsSL https://agent-hq.online/install.sh | bash -s --"
+    private const val WINDOWS = "& ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Join"
     private val BUILD = Regex("""\d+\.\d+\.\d+-main\.\d+""")
 
     /**
      * The line for [link]. [version] is this app's: named so that a computer does not start on an older release than the
      * phone. A development build has no such number, and the line then takes the stable release. Null when the link could
-     * not sit inside the quotes, which no link of HQ's does.
+     * not sit inside the quotes, which no link of HQ's does. The [windows] line names no release: that installer takes the
+     * main channel, the newest there is.
      */
-    fun of(link: String, version: String?): String? {
+    fun of(link: String, version: String?, windows: Boolean = false): String? {
         if (PairLink.accept(link) != link) return null
+        if (windows) return "$WINDOWS '$link'"
         val atLeast = version?.takeIf { BUILD.matches(it) }?.let { " --at-least $it" }.orEmpty()
         return "$INSTALL$atLeast --join '$link'"
     }

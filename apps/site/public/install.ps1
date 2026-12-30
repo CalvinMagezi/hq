@@ -10,8 +10,9 @@
 #
 # Options: -Edition auto|full|lite  -Yes  -DryRun  -InstallDir <path>  -AddToPath  -Version <tag>
 # A PC that runs helpers for the HQ on your phone: -Pair [-Screen] [-Channel main|stable]
+# The same PC, joined with the line from the phone's Add a computer: -Join '<link>' [-Screen]
 # Screen control of this PC for an HQ that runs in WSL2: -Screen [-Distro <name>]
-# Through `| iex` there are no options; set HQ_EDITION, HQ_PAIR=1, HQ_SCREEN=1, HQ_CHANNEL,
+# Through `| iex` there are no options; set HQ_EDITION, HQ_PAIR=1, HQ_JOIN, HQ_SCREEN=1, HQ_CHANNEL,
 # HQ_YES=1, HQ_DRYRUN=1, HQ_INSTALL_DIR, HQ_ADD_TO_PATH=1 or HQ_VERSION first instead.
 #
 # What it does first is read-only: it looks at whether WSL2 works, whether you can approve as an
@@ -19,8 +20,8 @@
 # It never elevates itself (only `wsl --install` asks Windows for approval, on its own), never
 # changes execution policy or security software, and never works around a policy that blocks a
 # program: it says so and stops. Every change outside HQ's own files is named before it is made:
-# for Full HQ, a few lines in .wslconfig and a sign-in entry that keeps Linux running; with -Pair,
-# the sleep settings too, only if you say yes.
+# for Full HQ, a few lines in .wslconfig and a sign-in entry that keeps Linux running; with -Pair
+# or -Join, the sleep settings too, only if you say yes.
 # Works in Windows PowerShell 5.1 and PowerShell 7.
 
 $script:HqRepo = 'CalvinMagezi/hq'
@@ -882,10 +883,19 @@ function Install-HqFull {
 
 # ─── A PC that runs helpers for the HQ on a phone (-Pair) ──────────────────────────────────────
 
-# The command that finishes the setup after a restart. Windows keeps 260 characters of it.
+# The pairing link in what was pasted: the link itself, or the whole line the phone gives. Its
+# characters cannot leave the quotes it is put in for bash.
+function Get-HqJoinLink {
+    param([string]$Text)
+    if ($Text -cmatch 'hqpair://ticket/[A-Za-z0-9_-]+') { return $Matches[0] }
+    return $null
+}
+
+# The command that finishes the setup after a restart. Windows keeps 260 characters of it, too
+# few for a link, and the link would have run out: the resumed setup asks for a new one.
 function Get-HqResumeCommand {
-    param([string]$Channel, [string]$Distro, [bool]$Screen)
-    $opts = '-Pair'
+    param([string]$Channel, [string]$Distro, [bool]$Screen, [bool]$Join = $false)
+    $opts = if ($Join) { '-Join ask' } else { '-Pair' }
     if ($Screen) { $opts += ' -Screen' }
     if ($Channel -ne 'main') { $opts += " -Channel $Channel" }
     if ($Distro) { $opts += " -Distro $Distro" }
@@ -916,18 +926,24 @@ function Set-HqAwake {
     & powercfg.exe /setactive SCHEME_CURRENT
 }
 
+# `Link` is empty to show a code for the phone to scan, a link from the phone to join with, or
+# 'ask' to ask for one first.
 function Install-HqPair {
-    param($Facts, [bool]$DryRun, [string]$Channel, [string]$Distro, [bool]$Screen)
+    param($Facts, [bool]$DryRun, [string]$Channel, [string]$Distro, [bool]$Screen, [string]$Link = '')
 
     Write-HqStep 'Setting this PC up to run helpers for the HQ on your phone'
     Write-HqNote 'Have the phone at hand. HQ cannot see or unlock a locked PC or the sign-in screen:'
     Write-HqNote 'after a restart, sign in to Windows once and HQ comes back by itself.'
     if ($DryRun) {
         Write-HqNote '(dry run) would install WSL2 with Ubuntu if missing (and continue after a restart), prepare it,'
-        Write-HqNote "keep it running at sign-in, install HQ from the $Channel channel and show a code for the phone to scan."
+        $then = if ($Link) { "join your phone's HQ with the link from it" } else { 'show a code for the phone to scan' }
+        Write-HqNote "keep it running at sign-in, install HQ from the $Channel channel and $then."
         return $true
     }
-    $resume = Get-HqResumeCommand -Channel $Channel -Distro $Distro -Screen $Screen
+    $resume = Get-HqResumeCommand -Channel $Channel -Distro $Distro -Screen $Screen -Join ([bool]$Link)
+    if ($Link -and -not $Facts.WslUsable) {
+        Write-HqNote 'If Windows has to restart, the setup carries on by itself and then asks for a new line from your phone.'
+    }
     $Facts = Wait-HqLinux -Facts $Facts -Distro $Distro -Resume $resume
     if (-not $Facts) { return $false }
     $d = $Facts.WslDistro
@@ -940,12 +956,30 @@ function Install-HqPair {
         Write-HqNote "Already paired with $($paired -join ', ')."
         Write-HqNote "To pair with another phone, run in Ubuntu: hq bridge pair --setup"
     } else {
-        Write-HqStep 'Installing HQ in Ubuntu and pairing it with your phone'
-        Write-HqNote 'On the phone: Helpers, then Scan the code. Then type the six digits here.'
-        $code = Invoke-HqWsl -Distro $d -User $user -Script "set -o pipefail; curl -fsSL $script:HqLinuxInstaller | bash -s -- --channel $Channel --pair"
+        if ($Link -eq 'ask') {
+            $Link = ''
+            if ([Environment]::UserInteractive) {
+                $Link = Get-HqJoinLink -Text (Read-Host 'Paste a new line from your phone (Add a computer), or press Enter to scan a code instead')
+            }
+        }
+        if ($Link) {
+            Write-HqStep "Installing HQ in Ubuntu and joining it to your phone's HQ"
+            Write-HqNote 'This PC shows six digits: type them on the phone within two minutes.'
+            $how = "--join '$Link'"
+        } else {
+            Write-HqStep 'Installing HQ in Ubuntu and pairing it with your phone'
+            Write-HqNote 'On the phone: Helpers, then Scan the code. Then type the six digits here.'
+            $how = '--pair'
+        }
+        $code = Invoke-HqWsl -Distro $d -User $user -Script "set -o pipefail; curl -fsSL $script:HqLinuxInstaller | bash -s -- --channel $Channel $how"
         $paired = @(Get-HqPairedNames -Json (Invoke-HqWslProbe -Distro $d -User $user -Script $peersScript).Text)
-        if ($code -ne 0 -or -not $paired.Count) {
-            Write-Warning 'This PC is not paired yet. Run this installer again to get a new code.'
+        if (-not $paired.Count) {
+            $again = if ($Link) { 'Get a new line from the phone (Add a computer) and run it.' } else { 'Run this installer again to get a new code.' }
+            Write-Warning "This PC is not paired yet. $again"
+            return $false
+        }
+        if ($code -ne 0) {
+            Write-Warning 'This PC is paired, but something is not working yet. Follow what it says above, then run this installer again.'
             return $false
         }
     }
@@ -1033,6 +1067,7 @@ function Install-Hq {
     $tag = $env:HQ_VERSION
     $screen = ($env:HQ_SCREEN -eq '1')
     $pair = ($env:HQ_PAIR -eq '1')
+    $join = "$($env:HQ_JOIN)"
     # A computer joining your own HQ should match your phone's build; stable can lag days behind.
     $channel = if ($env:HQ_CHANNEL) { $env:HQ_CHANNEL } else { 'main' }
     $distro = ''
@@ -1046,6 +1081,7 @@ function Install-Hq {
             '^-Version$'    { $i++; $tag = $Arguments[$i] }
             '^-Screen$'     { $screen = $true }
             '^-Pair$'       { $pair = $true }
+            '^-Join$'       { $i++; $join = "$($Arguments[$i])"; if (-not $join) { throw '-Join needs the link from the phone' } }
             '^-Channel$'    { $i++; $channel = $Arguments[$i] }
             '^-Distro$'     { $i++; $distro = $Arguments[$i] }
             default         { throw "unknown option $($Arguments[$i])" }
@@ -1054,7 +1090,14 @@ function Install-Hq {
     if ($edition -notin @('auto', 'full', 'lite')) { throw "-Edition must be auto, full or lite (got '$edition')" }
     if ($channel -notmatch '^[A-Za-z0-9_.-]+$') { throw '-Channel must be a plain name' }
     if ($distro -and $distro -notmatch '^[A-Za-z0-9._-]+$') { throw '-Distro must be a plain name' }
-    if ($pair -and $edition -eq 'lite') { throw '-Pair needs Full HQ (WSL2): HQ Lite cannot run helpers' }
+    if ($join) {
+        if ($join -ne 'ask') {
+            $join = Get-HqJoinLink -Text $join
+            if (-not $join) { throw 'that is not a line from the phone: it holds hqpair://. Copy the whole line again' }
+        }
+        $pair = $true
+    }
+    if ($pair -and $edition -eq 'lite') { throw '-Pair and -Join need Full HQ (WSL2): HQ Lite cannot run helpers' }
 
     if ("$($ExecutionContext.SessionState.LanguageMode)" -ne 'FullLanguage') {
         Write-Warning 'PowerShell is in a restricted language mode on this computer, so this installer cannot run here.'
@@ -1079,7 +1122,7 @@ function Install-Hq {
             $global:LASTEXITCODE = 1
             return
         }
-        $res = @(Install-HqPair -Facts $facts -DryRun $dryRun -Channel $channel -Distro $distro -Screen $screen)
+        $res = @(Install-HqPair -Facts $facts -DryRun $dryRun -Channel $channel -Distro $distro -Screen $screen -Link $join)
         if (-not ($res[-1] -eq $true)) { $global:LASTEXITCODE = 1; return }
         if ($screen) {
             $res = @(Install-HqScreen -Tag $tag -Distro $distro -DryRun $dryRun)

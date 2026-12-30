@@ -24,7 +24,17 @@ and tap **Add a computer**. The phone shows one line to copy or send:
 curl -fsSL https://agent-hq.online/install.sh | bash -s -- --at-least <version> --join 'hqpair://…'
 ```
 
-Run it in a terminal on a Mac or a Linux computer (on Windows, inside WSL2). It installs `hq`,
+On Windows, tap **It runs Windows** and paste that line into PowerShell instead:
+
+```
+& ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Join 'hqpair://…'
+```
+
+It sets up WSL2 if missing and does what [WINDOWS.md](WINDOWS.md) says for `-Pair`, joining with
+the link instead of showing a code. If Windows has to restart, setup carries on after sign-in and
+asks for a new line from the phone.
+
+Run the first line in a terminal on a Mac or a Linux computer (or inside WSL2). It installs `hq`,
 joins your HQ, starts the services and checks that every layer answers. The computer then shows six
 digits. Type them on the phone within two minutes; nothing is typed on the computer, so someone
 there can read them out to you. The phone posts a notice when a computer asks, so you can leave the
