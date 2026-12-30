@@ -62,8 +62,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import example.hq.spike.R
+import example.hq.spike.LinkActivity
 import example.hq.spike.ShellActivity
+import example.hq.spike.bridge.BridgeSupervisor
+import example.hq.spike.data.ChatConnection
 import example.hq.spike.data.ChatOutbox
+import example.hq.spike.data.HqClient
+import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.describeFile
 import example.hq.spike.download.DlState
@@ -109,7 +114,8 @@ import example.hq.spike.ui.shell.LeaveTypedDialog
 /**
  * Hand HQ something from another app: pictures, PDFs and other files shared to HQ, or a passage selected in any app and sent with
  * "Ask HQ". A small sheet shows what is going and takes a question; Send puts one message in the main chat (through the chat
- * outbox, so a busy chat or a missing network only delays it). Files upload while the sheet is open, so by the time the question
+ * outbox, so a busy chat or a missing network only delays it). While this device shows another device's HQ, it goes to that one
+ * instead, and the sheet waits for it ([FollowedShare]). Files upload while the sheet is open, so by the time the question
  * is typed they are usually ready. A recording is not uploaded: it is written out on the phone and its words are sent.
  */
 class ShareActivity : ComponentActivity() {
@@ -124,6 +130,10 @@ class ShareActivity : ComponentActivity() {
     private val missing = mutableStateOf<List<Item>>(emptyList())
     /** The app that sent this: its name, else its package, else empty. Told to HQ so what came with the message reads as that app's content. */
     private var fromApp = ""
+    /** Whose HQ this share is for: the device whose HQ is on the screen, or blank for this device's own. Fixed when the sheet opens. */
+    private var hq = ""
+    /** What was last sent to another device's HQ, and its id: the same message tried again keeps the id, so HQ drops a repeat. */
+    private var attempt: Pair<String, String>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,6 +142,7 @@ class ShareActivity : ComponentActivity() {
         val selected = if (intent.action == Intent.ACTION_PROCESS_TEXT) runCatching { intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() }.getOrNull() else null
         val prefill = if (selected == null) runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull().orEmpty() else ""
         fromApp = sendingApp()
+        hq = BridgeSupervisor.followTarget(this).orEmpty()
         val uris = if (selected == null) sharedUris() else emptyList()
         if (selected.isNullOrBlank() && uris.isEmpty()) {
             Toast.makeText(applicationContext, getString(R.string.share_nothing_toast), Toast.LENGTH_LONG).show()
@@ -253,11 +264,16 @@ class ShareActivity : ComponentActivity() {
         }
         val name = (files.value.firstOrNull { it.id == id }?.name?.substringBeforeLast('.') ?: "recording") + " (words).txt"
         val bytes = words.toByteArray()
-        val client = HqServices.get(applicationContext).client
+        val client = target()
         val saved = withContext(Dispatchers.IO) { client.uploadFile(name, "text/plain", bytes.size.toLong(), ComposerController.MAX_BYTES.toLong()) { bytes.inputStream() } }
         change(id) { it.copy(uploaded = saved) }
         return SharedStatus.Ready
     }
+
+    /** The HQ this share goes to. Throws while another device's HQ cannot be reached, so nothing goes to this device's own. */
+    private suspend fun target(): HqClient =
+        if (hq.isEmpty()) HqServices.get(applicationContext).client
+        else FollowedShare.client(applicationContext, hq) ?: throw HqUnavailable("the other device's HQ cannot be reached")
 
     private fun keepScreenOn(on: Boolean) {
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -276,11 +292,11 @@ class ShareActivity : ComponentActivity() {
 
     private fun upload(id: String) {
         val file = files.value.firstOrNull { it.id == id } ?: return
-        val client = HqServices.get(applicationContext).client
         lifecycleScope.launch {
             val result = slots.withPermit {
                 withContext(Dispatchers.IO) {
                     try {
+                        val client = target()
                         Result.success(client.uploadFile(file.name, file.mime, file.size, ComposerController.MAX_BYTES.toLong()) { contentResolver.openInputStream(file.uri) })
                     } catch (e: Exception) {
                         Result.failure(e)
@@ -310,21 +326,50 @@ class ShareActivity : ComponentActivity() {
         } else {
             ShareRules.fileMessage(question, getString(R.string.share_default_files))
         }
-        // Send was pressed, so the message goes even when the sheet is closed while the main chat is being looked up.
+        // Send was pressed, so the message goes even when the sheet is closed while it is on its way.
         lifecycleScope.launch(NonCancellable) {
-            val services = HqServices.get(app)
-            val where = withTimeoutOrNull(MAIN_LOOKUP_MS) { MainChat.lookup(app, services.client) } ?: MainChat.cached(app)
-            val entry = ChatOutbox.Entry("local-" + UUID.randomUUID(), where, text, text, ready, System.currentTimeMillis(), shared = fromApp)
-            if (services.chatOutbox.add(entry) != ChatOutbox.Added.Ok) {
+            val problem = if (hq.isEmpty()) sendHere(text, ready) else sendThere(text, ready)
+            if (problem != null) {
                 sending.value = false
-                Toast.makeText(app, app.getString(R.string.share_full_toast), Toast.LENGTH_LONG).show()
+                Toast.makeText(app, problem, Toast.LENGTH_LONG).show()
                 return@launch
             }
-            services.chatSender.pump()
             Toast.makeText(app, app.getString(R.string.share_sent_toast), Toast.LENGTH_SHORT).show()
             if (isFinishing || isDestroyed) return@launch
-            startActivity(Intent(this@ShareActivity, ShellActivity::class.java).putExtra(Links.EXTRA, "hq://chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            // The outside mark turns the app to the other device's HQ when that is where the message went.
+            val open = Intent(this@ShareActivity, ShellActivity::class.java).putExtra(Links.EXTRA, "hq://chat").putExtra(LinkActivity.OUTSIDE, hq.isNotEmpty())
+            startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             finish()
+        }
+    }
+
+    /** Queues the message for this device's own HQ. Returns what to say when it could not be, else null. */
+    private suspend fun sendHere(text: String, ready: List<Attachment>): String? {
+        val app = applicationContext
+        val services = HqServices.get(app)
+        val where = withTimeoutOrNull(MAIN_LOOKUP_MS) { MainChat.lookup(app, services.client) } ?: MainChat.cached(app)
+        val entry = ChatOutbox.Entry("local-" + UUID.randomUUID(), where, text, text, ready, System.currentTimeMillis(), shared = fromApp)
+        if (services.chatOutbox.add(entry) != ChatOutbox.Added.Ok) return app.getString(R.string.share_full_toast)
+        services.chatSender.pump()
+        return null
+    }
+
+    /** Sends the message to the HQ on the screen and waits for it. Returns what to say when it was not taken, else null. */
+    private suspend fun sendThere(text: String, ready: List<Attachment>): String? {
+        val app = applicationContext
+        val unreachable = app.getString(R.string.share_other_unreachable_toast)
+        val client = try { target() } catch (e: HqUnavailable) { return unreachable }
+        val key = text + ready.joinToString { it.path }
+        val id = attempt?.takeIf { it.first == key }?.second ?: ("local-" + UUID.randomUUID()).also { attempt = key to it }
+        // No chat id: HQ puts it in its main chat. The id remembered here is this device's own and means nothing there.
+        val frame = ChatConnection.chatFrame(text, null, id, null, ready, null, shared = fromApp)
+        // The device's clock is what offers tools that act on a device, and this one is not listening to that HQ for them.
+        frame.remove("device")
+        return when (val sent = FollowedShare.send(client, frame, id)) {
+            FollowedShare.Sent.Delivered -> null
+            FollowedShare.Sent.Busy -> app.getString(R.string.share_other_busy_toast)
+            is FollowedShare.Sent.Refused -> sent.why
+            FollowedShare.Sent.Unreachable -> unreachable
         }
     }
 
