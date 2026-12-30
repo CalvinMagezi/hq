@@ -365,7 +365,7 @@ pub fn use_lease(conn: &Connection, token: &str, ttl_secs: i64) -> Result<WorkSe
     expire_stale_leases(conn, ttl_secs)?;
     in_write_tx(conn, |conn| {
         let lease = lease_for_token(conn, token)?.ok_or_else(|| {
-            anyhow::anyhow!("unknown lease token; claim the task with task_claim")
+            hq_core::refusal::Refused::error("unknown lease token; claim the task with task_claim")
         })?;
         crate::goals::write_refusal(conn, &lease.task_id)?;
         match (&lease.ended_at, lease.end_reason.as_deref()) {
@@ -373,7 +373,7 @@ pub fn use_lease(conn: &Connection, token: &str, ttl_secs: i64) -> Result<WorkSe
             (Some(_), Some(END_EXPIRED)) if lease.harness_session_id.is_none() => {
                 resume_lease(conn, &lease, token)
             }
-            (Some(_), reason) => anyhow::bail!(
+            (Some(_), reason) => hq_core::refuse!(
                 "lease {} ended ({}); claim the task again with task_claim",
                 lease.id,
                 reason.unwrap_or("ended")
@@ -401,14 +401,14 @@ fn resume_lease(conn: &Connection, old: &WorkSession, token: &str) -> Result<Wor
     let task = get_task(conn, &old.task_id)?
         .ok_or_else(|| anyhow::anyhow!("task vanished while resuming a lease"))?;
     if task.archived_at.is_some() {
-        anyhow::bail!(
+        hq_core::refuse!(
             "lease {} expired and {} is archived; restore it before claiming it",
             old.id,
             task.display_id
         );
     }
     if let Some(holder) = live_on_task(conn, &task.id)?.into_iter().next() {
-        anyhow::bail!(
+        hq_core::refuse!(
             "lease {} expired, and {} is now held by {} since {} UTC; claim it with task_claim once that session is gone",
             old.id,
             task.display_id,
@@ -426,7 +426,7 @@ fn resume_lease(conn: &Connection, old: &WorkSession, token: &str) -> Result<Wor
         |r| r.get(0),
     )?;
     if moved > 0 {
-        anyhow::bail!(
+        hq_core::refuse!(
             "lease {} expired, and {} has been changed since; read it with task_get, then claim it again with task_claim",
             old.id,
             task.display_id
@@ -591,16 +591,16 @@ pub fn claim(
             get_task(conn, task_ref)?.ok_or_else(|| anyhow::anyhow!("no task '{task_ref}'"))?;
         hold::refuse_if_held(&task)?;
         if let Some(why) = crate::goals::claim_refusal(conn, &task.id)? {
-            anyhow::bail!(why);
+            hq_core::refuse!("{why}");
         }
         if task.archived_at.is_some() {
-            anyhow::bail!(
+            hq_core::refuse!(
                 "task {} is archived; restore it before claiming it",
                 task.display_id
             );
         }
         if task.status == STATUS_COMPLETE {
-            anyhow::bail!(
+            hq_core::refuse!(
                 "task {} is complete; reopen it before claiming it",
                 task.display_id
             );
@@ -612,7 +612,7 @@ pub fn claim(
             |r| r.get(0),
         )?;
         if recent >= CLAIMS_PER_WINDOW {
-            anyhow::bail!(
+            hq_core::refuse!(
                 "{actor} started {recent} leases in {CLAIM_WINDOW_MINUTES} minutes; slow down"
             );
         }
@@ -621,11 +621,11 @@ pub fn claim(
         if holders.is_empty()
             && let Some(why) = super::rollup::parent_claim_refusal(conn, &task)?
         {
-            anyhow::bail!(why);
+            hq_core::refuse!("{why}");
         }
         for held in holders {
             if !same_holder(&held, who, &actor) && !takeover {
-                anyhow::bail!(held_message(&task, &held));
+                hq_core::refuse!("{}", held_message(&task, &held));
             }
             end_lease(conn, &held.id, "datetime('now')", END_SUPERSEDED)?;
         }
@@ -859,7 +859,7 @@ fn release_lease(
                 )?;
                 moved_since == 0 && live_on_task(conn, &lease.task_id)?.is_empty()
             }
-            (Some(_), reason) => anyhow::bail!(
+            (Some(_), reason) => hq_core::refuse!(
                 "lease {} already ended ({})",
                 lease.id,
                 reason.unwrap_or("ended")
@@ -896,7 +896,7 @@ fn release_lease(
             Some(status) if may_change_status => {
                 let reason = (status == STATUS_BLOCKED).then(|| first_line(summary));
                 if status == STATUS_BLOCKED && reason.as_deref().is_none_or(str::is_empty) {
-                    anyhow::bail!(
+                    hq_core::refuse!(
                         "say why you are blocked: give a summary, which becomes the blocked reason"
                     );
                 }

@@ -104,7 +104,7 @@ pub(super) fn check_lease_lock(
     let Some(held) = t::live_lease(conn, &task.id, ttl)? else {
         return Ok(());
     };
-    bail!(
+    hq_core::refuse!(
         "{} is held by {} (started {}, last seen {}). A held task is theirs until they release it \
          or go silent for {} minutes; add a comment to it instead, or ask the owner. If that \
          claim is yours, pass its `lease`, or call task_claim again with the same actor and \
@@ -231,6 +231,8 @@ pub(super) struct ActorHints {
     proved: Option<String>,
     tasks_scope: bool,
     connector: Option<String>,
+    /// The claims the runtime says this chat session was handed.
+    session_leases: Vec<String>,
 }
 
 /// Who a write is attributed to, and the lease behind it when there is one.
@@ -266,6 +268,13 @@ impl ActorHints {
             proved: proved_actor(args),
             tasks_scope: crate::harness_session::is_tasks_scope(args),
             connector: crate::harness_session::connector_label(args).map(str::to_string),
+            session_leases: args
+                .get(crate::provenance::NATIVE_LEASES_ARG)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect(),
         }
     }
 
@@ -306,6 +315,19 @@ impl ActorHints {
             return Ok(Actor {
                 name: lease.actor.clone(),
                 work_session_id: on_own_task.then(|| lease.id.clone()),
+                lease: Some(lease),
+            });
+        }
+        // A chat that claimed this task need not send the token back: the runtime attests the
+        // claim, and the model cannot write that argument.
+        if let Some(task) = target_task
+            && !self.session_leases.is_empty()
+            && let Some(lease) = t::live_lease(conn, task, ttl_secs(settings))?
+            && self.session_leases.contains(&lease.id)
+        {
+            return Ok(Actor {
+                name: lease.actor.clone(),
+                work_session_id: Some(lease.id.clone()),
                 lease: Some(lease),
             });
         }
@@ -372,7 +394,7 @@ pub(super) fn lease_policy(
     }
     let how = how()?;
     match mode {
-        LeaseMode::Enforce => bail!(how),
+        LeaseMode::Enforce => hq_core::refuse!("{how}"),
         _ => Ok(Some(how)),
     }
 }
@@ -584,14 +606,14 @@ impl HqTool for TaskClaimTool {
         // Taking over ends another session's lease, which may be one HQ launched; a client on the
         // tasks key waits for a silent lease to expire instead.
         if scoped && takeover {
-            bail!(
+            hq_core::refuse!(
                 "this connection cannot take over a lease; wait for it to expire or ask the owner"
             );
         }
         // Taking a lease from a live holder is the owner's call; an outside agent waits for it
         // to go silent, which closes it.
         if takeover && is_outside_agent(&args) {
-            bail!(
+            hq_core::refuse!(
                 "only the owner can take a task from a live holder; wait for its lease to go silent or ask the owner"
             );
         }
@@ -613,13 +635,16 @@ impl HqTool for TaskClaimTool {
                 // The holder's message offers takeover, which this connection cannot use.
                 let mut claimed =
                     t::claim(c, &task_id, &who, ttl, takeover).map_err(|e| match scoped {
-                        true => anyhow::anyhow!(
-                            "{}",
-                            e.to_string().replace(
+                        true => {
+                            let text = e.to_string().replace(
                                 ", wait, or pass takeover=true if it is gone",
-                                ", or wait for its lease to expire"
-                            )
-                        ),
+                                ", or wait for its lease to expire",
+                            );
+                            match e.is::<hq_core::refusal::Refused>() {
+                                true => hq_core::refusal::Refused::error(text),
+                                false => anyhow::anyhow!("{text}"),
+                            }
+                        }
                         false => e,
                     })?;
                 if let Some(minutes) = quiet {
@@ -956,7 +981,7 @@ impl TaskReleaseTool {
         )
         .await
         {
-            super::verify::Checked::Refuse(message) => bail!(message),
+            super::verify::Checked::Refuse(message) => hq_core::refuse!("{message}"),
             super::verify::Checked::Warn(message) => handover_warning = Some(message),
             super::verify::Checked::Fine => {}
         }
@@ -1118,7 +1143,7 @@ impl HqTool for TaskReleaseTool {
                 )
                 .await
                 {
-                    super::verify::Checked::Refuse(message) => bail!(message),
+                    super::verify::Checked::Refuse(message) => hq_core::refuse!("{message}"),
                     super::verify::Checked::Warn(message) => handover_warning = Some(message),
                     super::verify::Checked::Fine => {}
                 }

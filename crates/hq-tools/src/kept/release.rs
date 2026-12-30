@@ -556,6 +556,20 @@ pub fn pass(db: &Database, build: &str, now: i64) -> Result<()> {
     self_watch::prune(db, now)
 }
 
+/// The commonest reason `tool` failed in the last day, with what varies or was quoted taken out.
+fn commonest_reason(db: &Database, tool: &str, now: i64) -> Option<String> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for message in self_watch::tool_errors(db, tool, now - DAY, now + 1).ok()? {
+        let reason = hq_db::tool_failures::signature(&without_quoted(&message));
+        if !reason.is_empty() {
+            *seen.entry(clip(&reason, MAX_WHAT)).or_default() += 1;
+        }
+    }
+    seen.into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+        .map(|(reason, _)| reason)
+}
+
 /// The result as it stands, for `host_overview`: `None` before the first check. It is what a
 /// helper needs to find the fault and to know when it is fixed.
 pub fn view(db: &Database, now: i64) -> Option<Value> {
@@ -578,6 +592,12 @@ pub fn view(db: &Database, now: i64) -> Option<Value> {
                 "for_hours": (now - o.since).max(0) / HOUR,
                 "fixed_when": fixed_when,
             });
+            if o.aspect == FAILING
+                && let Some(tool) = o.subject.strip_prefix("tool:")
+                && let Some(reason) = commonest_reason(db, tool, now)
+            {
+                row["error"] = json!(reason);
+            }
             if let Some(f) = fault {
                 row["place"] = json!(f.place);
                 row["error"] = json!(f.what);

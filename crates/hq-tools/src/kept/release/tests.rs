@@ -257,6 +257,53 @@ fn a_route_or_tool_that_starts_failing_is_told_in_one_notice_and_no_second_the_s
 }
 
 #[test]
+fn a_failing_tool_says_why_and_a_refusal_is_not_a_failure() {
+    let db = db();
+    let call = |at: i64, failed_with: Option<(&str, &str)>| {
+        db.with_conn(|c| {
+            record_call(
+                c,
+                &ToolCallRecord {
+                    tool_name: "brief",
+                    agent_name: "hq",
+                    session_id: "s",
+                    origin: ORIGIN_NATIVE_CHAT,
+                    success: failed_with.is_none(),
+                    error_class: failed_with.map(|f| f.0),
+                    duration_ms: 5,
+                    result_bytes: 1,
+                    error_msg: failed_with.map(|f| f.1),
+                    at,
+                },
+            )
+        })
+        .unwrap();
+    };
+    for _ in 0..20 {
+        call(NOW - 3 * DAY, None);
+    }
+    for _ in 0..6 {
+        call(NOW - HOUR, None);
+        call(NOW - HOUR, Some(("refused", "WRK-1 is held by builder")));
+    }
+    pass(&db, "main.7", NOW).unwrap();
+    assert!(
+        items(&db).is_empty(),
+        "refusals alone are not a failing tool"
+    );
+
+    for _ in 0..12 {
+        call(
+            NOW - HOUR,
+            Some(("error", "no such table: \"private words\"")),
+        );
+    }
+    pass(&db, "main.7", NOW).unwrap();
+    let view = view(&db, NOW).unwrap();
+    assert_eq!(view["not_holding"][0]["error"], "no such table: <value>");
+}
+
+#[test]
 fn quoted_words_never_reach_the_record() {
     for (said, kept) in [
         (

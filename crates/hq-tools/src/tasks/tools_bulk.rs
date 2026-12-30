@@ -32,6 +32,7 @@ const ATTESTED: &[&str] = &[
     hq_db::actors::TRACE_ARG,
     hq_db::actors::MCP_ARG,
     crate::provenance::NATIVE_UNPROMPTED_ARG,
+    crate::provenance::NATIVE_LEASES_ARG,
 ];
 
 fn items_of(args: &Value, field: &str) -> Result<Vec<Value>> {

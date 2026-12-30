@@ -312,7 +312,7 @@ pub(super) fn validate_patch(conn: &Connection, current: &Task, patch: &TaskPatc
         || matches!(&patch.waiting_on, Some(Some(t)) if !t.trim().is_empty());
     let ends_blocked = patch.status.as_deref().unwrap_or(&current.status) == STATUS_BLOCKED;
     if sets_block_text && !ends_blocked {
-        anyhow::bail!("blocked_reason and waiting_on only apply to a blocked task");
+        hq_core::refuse!("blocked_reason and waiting_on only apply to a blocked task");
     }
     let start = match &patch.start_date {
         Some(v) => v.as_deref(),
@@ -339,10 +339,10 @@ pub(super) fn validate_patch(conn: &Connection, current: &Task, patch: &TaskPatc
     };
     let parent_task = resolve_parent(conn, parent, &current.initiative_id)?;
     if parent_task.id == current.id {
-        anyhow::bail!("a task cannot be its own parent");
+        hq_core::refuse!("a task cannot be its own parent");
     }
     if current.subtask_count > 0 {
-        anyhow::bail!(
+        hq_core::refuse!(
             "{} has sub-tasks, so it cannot become a sub-task itself",
             current.display_id
         );
@@ -434,7 +434,7 @@ fn check_version(current: &Task, patch: &TaskPatch) -> Result<()> {
     if sent == current.version {
         return Ok(());
     }
-    anyhow::bail!(
+    hq_core::refuse!(
         "{} changed since you read it (you sent version {sent}, it is now {}): status {}, priority {}, \
          assignees [{}], tags [{}], updated {}. Read it again and apply your change to that",
         current.display_id,
@@ -457,7 +457,7 @@ fn apply_update(
 ) -> Result<Task> {
     let current = get_task(conn, id)?.ok_or_else(|| anyhow::anyhow!("task {id} not found"))?;
     if current.archived_at.is_some() {
-        anyhow::bail!(
+        hq_core::refuse!(
             "{} is archived; restore it before changing it",
             current.display_id
         );
@@ -555,7 +555,9 @@ fn apply_update(
     if affected == 0 {
         match expected_status {
             Some(expected) => {
-                anyhow::bail!("task {id} was not in expected status '{expected}' (claim conflict)")
+                hq_core::refuse!(
+                    "task {id} was not in expected status '{expected}' (claim conflict)"
+                )
             }
             None => anyhow::bail!("task {id} not found"),
         }

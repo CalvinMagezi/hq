@@ -942,7 +942,10 @@ pub(crate) async fn handle_call_as(
         Ok(result) => (true, None, result.to_string().len() as i64),
         Err(_) => (
             false,
-            error_msg.as_deref().map(hq_db::tool_usage::classify_error),
+            call_result
+                .as_ref()
+                .err()
+                .map(hq_db::tool_usage::classify_failure),
             0,
         ),
     };
