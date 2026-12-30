@@ -8033,6 +8033,7 @@
     <string name="goals_drop_sure">Drop this goal and stop its helpers\?</string>
     <string name="goals_drop_yes">Drop it</string>
     <string name="goals_drop_no">Keep it</string>
+    <string name="goals_setup_hint">An idea so far. To set it up, say \"set up %1$s\" in chat.</string>
     <string name="goals_steer">Steer</string>
     <string name="goals_steer_hint">For example: less tech, more farmers</string>
     <string name="goals_failed">That didn\'t work: %1$s</string>

@@ -607,6 +607,59 @@ impl Spec {
     }
 }
 
+impl Spec {
+    /// A goal that is only its words so far: an idea, or an interview that has just begun.
+    pub fn draft(title: &str, why: &str, area: &str) -> Spec {
+        Spec {
+            title: title.chars().take(120).collect(),
+            why: why.to_string(),
+            area: area.to_string(),
+            done: Vec::new(),
+            in_scope: Default::default(),
+            out_of_scope: Vec::new(),
+            needs_owner: Vec::new(),
+            assumptions: Vec::new(),
+            first_steps: Vec::new(),
+            ends_in_days: 30,
+            review_every_days: DEFAULT_REVIEW_DAYS,
+            helpers_at_once: DEFAULT_HELPERS,
+            owner_reserve_percent: crate::charter::DEFAULT_OWNER_RESERVE_PERCENT,
+            stream: false,
+            steering: Vec::new(),
+        }
+    }
+}
+
+/// The weekly spot check: the two lines the morning brief and the goal's history show.
+pub fn spot_check_note(task: &str, title: &str, evidence: &Value) -> String {
+    let proof = evidence["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .and_then(|item| Evidence::parse(item).ok())
+        .map(|e| match e {
+            Evidence::Link { url } => url,
+            Evidence::File { path, .. } => path,
+            Evidence::Command { argv, exit } => format!("`{}` ended {exit}", argv.join(" ")),
+            Evidence::Count { n } => format!("counted {n}"),
+        });
+    let second = match proof {
+        Some(p) => format!("Proof: {p}"),
+        None => format!(
+            "Checked by {}",
+            evidence["checked_by"].as_str().unwrap_or("HQ")
+        ),
+    };
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("Spot check {task}: {}\n{}", flat(title), flat(&second))
+}
+
+/// The task a [`spot_check_note`] is about.
+pub fn spot_check_task(note: &str) -> Option<&str> {
+    note.strip_prefix("Spot check ")?
+        .split_once(':')
+        .map(|(task, _)| task)
+}
+
 /// A piece of evidence HQ can test. Free text alone proves nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

@@ -14,7 +14,16 @@ pub struct GoalNews {
     pub at: i64,
 }
 
-/// At most two lines for each goal that changed: where it stands, and what happened.
+/// Something HQ brings up once a week: a spot check, or an idea for a goal. One row per line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalNote {
+    pub key: String,
+    pub text: String,
+    pub open: Option<String>,
+}
+
+/// At most two lines for each goal that changed: where it stands, and what happened. Then the
+/// weekly notes.
 pub(super) fn add_goal_rows(groups: &mut Vec<Group>, s: &Signals) {
     for goal in &s.goals {
         add_row(
@@ -40,6 +49,19 @@ pub(super) fn add_goal_rows(groups: &mut Vec<Group>, s: &Signals) {
                 None,
             )),
         );
+    }
+    for note in &s.goal_notes {
+        for (i, line) in note.text.lines().enumerate() {
+            add_row(
+                groups,
+                Section::Lanes,
+                Some(row(
+                    format!("{}:{i}", note.key),
+                    one_line(line),
+                    note.open.as_deref(),
+                )),
+            );
+        }
     }
 }
 

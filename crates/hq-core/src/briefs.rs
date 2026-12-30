@@ -10,7 +10,7 @@
 
 mod charters;
 mod goals;
-pub use goals::GoalNews;
+pub use goals::{GoalNews, GoalNote};
 
 use std::collections::BTreeSet;
 
@@ -466,6 +466,7 @@ pub struct Signals {
     pub charters: Vec<CharterRef>,
     /// Goals that changed since yesterday, for the morning brief.
     pub goals: Vec<GoalNews>,
+    pub goal_notes: Vec<GoalNote>,
     /// Full passes outside agents hold now: an id and the line that says who, where, until when.
     pub passes: Vec<(String, String)>,
     /// Pull requests that are green and wait for the owner's Merge tap (waiting `pr_merge` cards).
