@@ -12,8 +12,9 @@ Windows) joins it by pairing with the phone: scan, type six digits, done. Pairin
 sides with no configuration ([PAIRING.md](PAIRING.md), "What pairing sets up"). The older path
 over Tailscale with a join code still works; it is at the end of this page.
 
-A computer you add can use your whole HQ until you remove it on the phone. Add one only if you are
-happy for whoever sits at it to have that.
+A computer you add starts limited: it runs helpers for you and can send text to your devices, but
+it cannot open your HQ. Give it full access on the phone (Settings, then Computers and tools) only
+if you are happy for whoever sits at it to have all of your HQ.
 
 ## One line, sent from the phone
 

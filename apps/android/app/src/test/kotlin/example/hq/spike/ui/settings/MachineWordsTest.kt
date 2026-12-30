@@ -18,8 +18,8 @@ class MachineWordsTest {
     private val body = JSONObject(
         """{"machines":[
         {"id":"this-device","name":"this phone","this_hq":true,"default":false,"status":"ok","version":"1.0.0","battery_percent":80,"on_charger":true,"network":"wifi","os":"Android 14","problems":[]},
-        {"id":"laptop","name":"laptop","this_hq":false,"default":true,"status":"ok","model":"MacBook Air","chip":"Apple M2","cpus":8,"memory_bytes":17179869184,"os":"macOS 15.5","disk_free_bytes":76235669504,"disk_total_bytes":263066746880,"battery_percent":54,"on_charger":false,"version":"1.0.0","programs":["claude","git","codex"],"problems":[]},
-        {"id":"old-pc","name":"old-pc","status":"offline","last_seen":null,"model":null,"problems":[]},
+        {"id":"laptop","name":"laptop","this_hq":false,"default":true,"status":"ok","model":"MacBook Air","chip":"Apple M2","cpus":8,"memory_bytes":17179869184,"os":"macOS 15.5","disk_free_bytes":76235669504,"disk_total_bytes":263066746880,"battery_percent":54,"on_charger":false,"version":"1.0.0","programs":["claude","git","codex"],"problems":[],"access":"full"},
+        {"id":"old-pc","name":"old-pc","status":"offline","last_seen":null,"model":null,"problems":[],"access":"limited"},
         {"id":"ghost","name":"ghost","status":"not_reported","problems":[]}
         ]}""",
     )
@@ -49,6 +49,10 @@ class MachineWordsTest {
     @Test fun aPairingThatNeverAnsweredSaysWhereToRemoveIt() {
         assertEquals("Never answered.", cards[3].status)
         assertEquals(listOf("If this is an old pairing, remove it under Paired devices."), cards[3].warnings)
+    }
+
+    @Test fun onlyAPairedComputerHasAnAccessToChange() {
+        assertEquals(listOf(null, true, false, null), cards.map { it.fullAccess })
     }
 
     @Test fun anHqWithoutTheListGivesNoCards() {

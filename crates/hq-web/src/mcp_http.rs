@@ -191,9 +191,10 @@ async fn handle_mcp(
 ) -> Result<Reply, Json<Value>> {
     let id = body.get("id").cloned().unwrap_or(Value::Null);
     let secret = crate::auth::presented_secret(headers);
-    // A paired device's own key (minted at pairing) has the owner's full scope, whether or not
-    // any key is configured in the environment, but only through the paired-devices door: on the
-    // main listener (`tailscale serve`, Caddy, the public connector) it is nothing.
+    // A paired device's own key (minted at pairing) counts whether or not any key is configured in
+    // the environment, but only through the paired-devices door: on the main listener (`tailscale
+    // serve`, Caddy, the public connector) it is nothing. It is limited until the owner gives that
+    // computer full access, read on every request so taking it back works at once.
     let presence = keys.is_presence(secret);
     let mut device_peer: Option<String> = None;
     let identity = if presence {
@@ -213,9 +214,13 @@ async fn handle_mcp(
                 .paired_devices
                 .then(|| device_peer_for_secret(state, secret))
                 .flatten();
-            device_peer
-                .is_some()
-                .then_some(crate::auth::ApiIdentity::Full)
+            device_peer.as_deref().map(|peer| {
+                if hq_db::bridge_setup::full_access(&state.db, peer).unwrap_or(false) {
+                    crate::auth::ApiIdentity::Full
+                } else {
+                    crate::auth::ApiIdentity::LimitedDevice
+                }
+            })
         })
     };
     // A launched agent's own token, when none of the configured keys matched.
@@ -289,6 +294,9 @@ async fn handle_mcp(
         (Some(crate::auth::ApiIdentity::Presence), _) => {
             Some(hq_mcp::gateway::presence_allowlist())
         }
+        (Some(crate::auth::ApiIdentity::LimitedDevice), _) => {
+            Some(hq_mcp::gateway::limited_device_allowlist())
+        }
         (None, Some(g)) => grant_allowlist(g.grant_scope),
         _ if principal.is_some() => {
             principal_allowlist(principal.as_ref().map_or("", |p| &p.profile))
@@ -326,6 +334,11 @@ async fn handle_mcp(
     };
     let current = matches!(era, Era::Current { .. });
     let tasks = matches!(era, Era::Current { tasks: true });
+
+    // A limited computer is told why, and what the owner can do, not that a tool does not exist.
+    if identity == Some(crate::auth::ApiIdentity::LimitedDevice) && beyond_limited(method, &body) {
+        return Ok(rpc_err(id, -32001, LIMITED_DEVICE).into());
+    }
 
     let reply = match method {
         "initialize" => rpc_ok(
@@ -437,6 +450,28 @@ async fn handle_mcp(
     })
 }
 
+/// Why a limited computer's call was refused. Older builds on the computer print it as it is.
+const LIMITED_DEVICE: &str = "This computer has limited access to HQ. On your phone, open HQ, go to \
+     Settings, then Computers and tools, find this computer and tap \"Give full access\".";
+
+/// Whether a limited computer's request asks for more than it has: any tool but sending text, or
+/// a pass from the Lockbox.
+fn beyond_limited(method: &str, body: &Value) -> bool {
+    if method == hq_tools::google::lend::METHOD {
+        return true;
+    }
+    if method != "tools/call" {
+        return false;
+    }
+    let name = body["params"]["name"].as_str().unwrap_or_default();
+    if name == "hq_discover" {
+        return false;
+    }
+    let tool = body["params"]["arguments"]["tool"].as_str();
+    !(hq_mcp::gateway::runs_a_tool(name)
+        && tool.is_some_and(|t| hq_mcp::gateway::limited_device_allowlist().contains(&t)))
+}
+
 /// Whether a presented secret is a live per-device key a paired machine got at setup
 /// (`hq/setup/1`). Revoking the device revokes it. Any failure is "no".
 pub(crate) fn device_key_for_secret(state: &WsState, secret: &str) -> bool {
@@ -444,7 +479,7 @@ pub(crate) fn device_key_for_secret(state: &WsState, secret: &str) -> bool {
 }
 
 /// The paired peer a presented device key belongs to.
-fn device_peer_for_secret(state: &WsState, secret: &str) -> Option<String> {
+pub(crate) fn device_peer_for_secret(state: &WsState, secret: &str) -> Option<String> {
     if secret.is_empty() {
         return None;
     }
@@ -484,6 +519,7 @@ fn actor_for(
         Some(I::Notes) => "notes",
         Some(I::Handoff) => "handoff",
         Some(I::Presence) => "presence",
+        Some(I::LimitedDevice) => "limited-device",
         None => "unknown",
     })
 }
@@ -1549,8 +1585,67 @@ mod tests {
         }
     }
 
-    /// A paired device's key, on a server with no key in its environment (a phone): full scope
-    /// through the paired-devices door, nothing on the main listener.
+    /// A computer the owner has not given full access reaches sending text and nothing else, is
+    /// told why, and loses and gains the rest with no new key and no restart.
+    #[tokio::test]
+    async fn a_limited_computers_key_sends_text_and_nothing_else() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(Fake("config_edit", "config")));
+        registry.register(Box::new(Fake("vault_search", "vault")));
+        registry.register(Box::new(Fake("send_to_devices", "notifications")));
+        let vault = tempfile::TempDir::new().unwrap();
+        let state = Arc::new(
+            WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry)),
+        );
+        let key = paired_device_key(&state.db, "aa11");
+        let served = state.clone();
+        let app = axum::Router::new().route(
+            "/mcp",
+            axum::routing::post(
+                move |headers: axum::http::HeaderMap, Json(body): Json<Value>| {
+                    let state = served.clone();
+                    async move {
+                        let door = Door {
+                            dev_open: false,
+                            paired_devices: true,
+                        };
+                        respond(&state, &headers, body, &McpKeys::default(), door).await
+                    }
+                },
+            ),
+        );
+        let limited = |res: &Value| {
+            res["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("limited access"))
+        };
+        for tool in ["config_edit", "vault_search", "run_steps", "no_such_tool"] {
+            let res = rpc(&app, Some(&key), call(tool)).await;
+            assert!(limited(&res), "{tool}: {res}");
+        }
+        for name in ["hq_read", "hq_write"] {
+            let mut body = call("vault_search");
+            body["params"]["name"] = name.into();
+            assert!(limited(&rpc(&app, Some(&key), body).await), "{name}");
+        }
+        let pass = json!({"jsonrpc": "2.0", "id": 1, "method": hq_tools::google::lend::METHOD,
+                          "params": {"account": ""}});
+        assert!(limited(&rpc(&app, Some(&key), pass).await));
+        let sent = rpc(&app, Some(&key), call("send_to_devices")).await;
+        assert!(!call_failed(&sent), "sending still works: {sent}");
+        // It still connects, and its list names nothing it cannot use.
+        let listing = rpc(&app, Some(&key), list()).await.to_string();
+        assert!(!listing.contains("vault"), "{listing}");
+
+        hq_db::bridge_setup::set_full_access(&state.db, "aa11", true).unwrap();
+        let res = rpc(&app, Some(&key), call("config_edit")).await;
+        assert!(!call_failed(&res), "full access runs config_edit: {res}");
+        hq_db::bridge_setup::set_full_access(&state.db, "aa11", false).unwrap();
+        assert!(limited(&rpc(&app, Some(&key), call("config_edit")).await));
+    }
+
+    /// A paired device's key, on a server with no key in its environment (a phone): full scope,
+    /// once the owner gave it that, through the paired-devices door, nothing on the main listener.
     #[tokio::test]
     async fn a_paired_devices_key_has_full_scope_and_dies_with_the_pairing() {
         let mut registry = ToolRegistry::new();
@@ -1560,6 +1655,7 @@ mod tests {
             WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry)),
         );
         let key = paired_device_key(&state.db, "aa11");
+        hq_db::bridge_setup::set_full_access(&state.db, "aa11", true).unwrap();
         let keys = Arc::new(McpKeys::default());
         let route = |paired_devices: bool| {
             let (state, keys) = (state.clone(), keys.clone());
@@ -1738,6 +1834,7 @@ mod tests {
             })
             .unwrap();
         let device = paired_device_key(&state.db, "aabbccddeeff00112233");
+        hq_db::bridge_setup::set_full_access(&state.db, "aabbccddeeff00112233", true).unwrap();
         let session = state
             .db
             .with_conn(|c| {

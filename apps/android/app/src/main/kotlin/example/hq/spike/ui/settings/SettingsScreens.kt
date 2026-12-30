@@ -264,7 +264,7 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions, onTopicsChanged: () -
                 SettingsPage.Privacy -> PrivacyPage(ui, actions)
                 SettingsPage.Noticed -> NoticedPage(Counters.get(androidx.compose.ui.platform.LocalContext.current))
                 SettingsPage.Origins -> ReadOnlyList(ui, stringResource(R.string.settings_none_origins)) { SettingsWords.originRows(ui.snap.settings).forEach { MonoRow(it) } }
-                SettingsPage.Computers -> ComputersAndTools(ui, actions.onSectionConsumed)
+                SettingsPage.Computers -> ComputersAndTools(ui, actions)
             } }
         }
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -280,6 +280,7 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions, onTopicsChanged: () -
             ConfirmDialog(ConfirmCopy.removeKey(context, ConfirmCopy.keyLabel(q.name), q.only), { actions.onAskRemoveKey(null) }, actions.onRemoveKey, busy = q.busy, onExtra = actions.onReplaceKey)
         }
         if (ui.askDeleteSpeech) ConfirmDialog(ConfirmCopy.deleteSpeech(context), { actions.onAskDeleteSpeech(false) }, actions.onDeleteSpeech)
+        ui.askFullAccess?.let { m -> ConfirmDialog(ConfirmCopy.fullAccess(context, m.name), { actions.onAskFullAccess(null) }, actions.onFullAccessConfirm) }
         if (ui.askSignOutAll) ConfirmDialog(ConfirmCopy.signOutAll(context), { actions.onSignOutAll(false) }, actions.onSignOutAllConfirm)
         ui.askSignOut?.let { d -> ConfirmDialog(ConfirmCopy.signOutDevice(context, d.label), { actions.onAskSignOut(null) }, actions.onSignOutConfirm, busy = ui.busy == "out:${d.id}", error = ui.signOutError) }
         if (ui.askServerDisconnect) ConfirmDialog(ConfirmCopy.disconnectServer(context, ConfirmCopy.hostOf(ui.notif.server.address)), { actions.onAskServerDisconnect(false) }, actions.onServerDisconnect)
@@ -642,16 +643,16 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
 
 /** Computers and Connected tools, once the two tabs of Safety and limits: one page, two sections. */
 @Composable
-private fun ComputersAndTools(ui: SettingsUi, onSectionConsumed: () -> Unit = {}) {
+private fun ComputersAndTools(ui: SettingsUi, actions: SettingsActions) {
     val w = example.hq.spike.ui.shell.rememberWords()
-    val scroller = rememberSectionScroller(ui, onSectionConsumed)
+    val scroller = rememberSectionScroller(ui, actions.onSectionConsumed)
     Page(scroller) {
         if (ui.snap.settings == null) { Unanswered(ui, "settings", false); return@Page }
         Label(stringResource(R.string.settings_section_computers), Modifier.sectionTarget(scroller, ScrollTarget.ComputersList))
         val machines = MachineWords.cards(w, ui.snap.machines, ui.now)
         // An HQ older than this app answers no machines list: its computers are still named.
         val computers = if (machines.isEmpty()) SettingsWords.computerRows(w, ui.snap.settings) else emptyList()
-        if (machines.isNotEmpty()) MachineCards(machines)
+        if (machines.isNotEmpty()) MachineCards(machines, ui.busy != null, actions.onAskFullAccess, actions.onLimitAccess)
         else if (computers.isEmpty()) Notice(stringResource(R.string.settings_none_computers), HqIcons.Info)
         else Facts(computers)
         ManageMachinesRow()

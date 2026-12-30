@@ -44,9 +44,11 @@ const PAIRING_COPY: &str = "
         SELECT id, label, relays, addrs, paired_at, last_seen_at, revoked_at FROM own.bridge_peers;
     DELETE FROM bridge_setup;
     INSERT INTO bridge_setup (peer_id, peer_role, peer_name, local_port, peer_offers, peer_port,
-            mcp_key, offered, created_at, updated_at, shared_model, shared_tools, shared_context)
+            mcp_key, offered, created_at, updated_at, shared_model, shared_tools, shared_context,
+            full_access)
         SELECT peer_id, peer_role, peer_name, local_port, peer_offers, peer_port,
-            mcp_key, offered, created_at, updated_at, shared_model, shared_tools, shared_context
+            mcp_key, offered, created_at, updated_at, shared_model, shared_tools, shared_context,
+            full_access
         FROM own.bridge_setup;
     DELETE FROM bridge_edge;
     INSERT INTO bridge_edge (slot, id, domain, hostname, relay, registered_at)

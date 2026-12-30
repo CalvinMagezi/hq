@@ -234,7 +234,9 @@ hq backup pull --into ~/.hq/backups/phone-vault --key-file ~/hq-backup.key
   backup does. Set `backup.dir` to that folder (leave `backup.enabled` off: that switch is for
   making backups of this machine's own vault) and the status and doctor lines read it.
 - The hub serves the file at `/backup/latest` and `/backup/file/<name>` only to the web token or,
-  through the paired-devices door, a paired device's own key. It is the sealed file, never the key.
+  through the paired-devices door, the own key of a computer that has full access or that you named
+  in `bridge.standbys`. It is the sealed file, never the key. Give the computer full access on the
+  phone (Settings, then Computers and tools) before you run `hq backup pull` on it.
 - The key stays with you. Put the same key file, or the seven words in a private file
   (`--phrase-file`), on the computer and nowhere else the backups are.
 - To run it every hour, add `--schedule` to the same command (`hq backup pull --schedule --into
@@ -311,8 +313,9 @@ the same care as the server:
 - the claude.ai connector's TLS state (`_data/connector_tls/`): the certificate's private key and
   the ACME account key that can order or revoke certificates for its name;
 - on a machine paired to a hub, the per-device MCP key the hub gave it (`bridge_setup.mcp_key` in
-  the database), which opens the hub's `/mcp` with the owner's full scope through the
-  paired-devices door. Revoke the pairing (`hq bridge revoke`) if a backup is lost.
+  the database). If you gave that computer full access, the key opens the hub's `/mcp` with the
+  owner's full scope through the paired-devices door. Revoke the pairing (`hq bridge revoke`) if a
+  backup is lost.
 
 Web sign-in tokens, the connector's grants and a hub's device keys are stored only as hashes, and
 the approval signing key and the bridge's own key live outside the vault (beside the config, and
