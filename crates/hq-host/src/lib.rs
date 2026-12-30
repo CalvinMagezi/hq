@@ -42,6 +42,8 @@ mod chrome_install;
 #[cfg(unix)]
 mod chrome_profiles;
 #[cfg(unix)]
+mod coder_jobs;
+#[cfg(unix)]
 pub use chrome_profiles::{
     ChromeProfile, ProfileExtension, chrome_data_dir, chrome_profile_of, chrome_profiles,
     default_user_data_dir,

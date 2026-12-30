@@ -8,6 +8,7 @@ pub mod chatgpt;
 pub mod chrome;
 pub mod chrome_bridge;
 pub mod clean;
+pub mod code_worker;
 pub mod config;
 pub mod content;
 pub mod copilot;
