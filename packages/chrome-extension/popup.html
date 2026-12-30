@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root { --bg: #ffffff; --fg: #15151a; --muted: #62626c; --line: #e4e4ea; --blue: #00adee;
     --green: #1fbf3a; --amber: #e8960c; --red: #e0453f; }
@@ -41,10 +42,19 @@
   #pair { margin: 0 0 12px; }
   #pair label { display: block; margin-bottom: 4px; color: var(--muted); }
   #pair input { text-align: left; margin-bottom: 8px; padding: 6px; }
+  #pair button { background: var(--blue); border-color: var(--blue); color: #04141c; }
   #pair-line { margin: 6px 0 0; color: var(--red); }
   #notes { margin-bottom: 8px; background: var(--blue); border-color: var(--blue); color: #04141c; }
   #notes-line { margin: 0 0 8px; color: var(--muted); }
   footer { margin-top: 10px; color: var(--muted); font-size: 11px; }
+  /* A tablet or phone: a column in the middle of the page, sized for fingers. */
+  .android body { width: auto; max-width: 460px; margin: 0 auto; padding: 24px 20px; font-size: 16px; }
+  .android header img { width: 40px; height: 40px; }
+  .android h1 { font-size: 18px; }
+  .android dl div { align-items: center; min-height: 48px; }
+  .android input, .android button { min-height: 48px; }
+  .android input { padding: 6px 10px; }
+  .android footer { font-size: 13px; }
 </style>
 </head>
 <body>

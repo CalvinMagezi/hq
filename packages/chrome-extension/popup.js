@@ -87,10 +87,16 @@ function paint(kind, text, detail) {
   $("mark").src = `icons/${kind}-32.png`;
 }
 
+// Each browser restarts an extension from its own place.
+export function restartHint(protocol = globalThis.location?.protocol) {
+  return protocol === "moz-extension:"
+    ? "Turn it off and on again on the Add-ons page."
+    : "Reload the extension from chrome://extensions.";
+}
+
 export function render(state) {
   if (!state) {
-    paint("disconnected", "Background worker not answering",
-      "Reload the extension from chrome://extensions.");
+    paint("disconnected", "Background worker not answering", restartHint());
     // Nothing here can be pressed until the worker answers.
     toggleEl.hidden = true;
     return;
@@ -106,7 +112,12 @@ export function render(state) {
   $("last").textContent = lastCommandLine(state.last_command);
   $("version").textContent = state.version ? `Extension ${state.version}` : "";
   toggleEl.classList.toggle("resume", state.paused);
-  if (state.paused) {
+  if (state.link && !state.link.paired && !state.paused) {
+    paint("disconnected", "Not paired yet", "Get a code on this device and paste it below.");
+    $("host").textContent = "-";
+    // There is nothing to pause until it has been paired.
+    toggleEl.hidden = true;
+  } else if (state.paused) {
     paint("paused", "Paused", "Agent HQ cannot see or change this browser.");
     $("host").textContent = "Disconnected by you";
     toggleEl.textContent = "Resume";
@@ -126,6 +137,8 @@ function ask(message) {
 }
 
 if (typeof document !== "undefined" && toggleEl) {
+  // Android opens this as a whole page, not a small box under a toolbar button.
+  if (/Android/.test(globalThis.navigator?.userAgent ?? "")) document.documentElement.classList.add("android");
   toggleEl.addEventListener("click", async () => {
     toggleEl.disabled = true;
     render(await ask({ hq_popup: "toggle" }));
