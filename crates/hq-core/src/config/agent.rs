@@ -98,6 +98,11 @@ pub struct DaemonConfig {
     #[serde(default = "default_true")]
     pub vault_score: bool,
 
+    /// An hourly look at the pull requests of the repositories HQ may work in, to record which
+    /// task each belongs to and show the ones nobody claimed. Reads GitHub only.
+    #[serde(default = "default_true")]
+    pub outside_work: bool,
+
     /// A weekly inbox item when there is no backup or the newest one is more than two days old.
     /// Looks at the backup folder only; says nothing while a recent backup exists.
     #[serde(default = "default_true")]
@@ -200,6 +205,7 @@ impl Default for DaemonConfig {
             adoption_digest: true,
             scorecard: true,
             vault_score: true,
+            outside_work: true,
             backup_digest: true,
             finance_nudge: true,
             helper_setup_offer: true,

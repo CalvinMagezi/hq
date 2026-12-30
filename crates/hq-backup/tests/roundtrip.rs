@@ -319,9 +319,10 @@ fn the_backup_is_encrypted_and_does_not_show_what_it_holds() {
     create(&options(&f, &out, &passphrase())).unwrap();
     let bytes = fs::read(&out).unwrap();
     // The payload after the 54-byte header is sealed, not a gzip stream that merely hides text:
-    // a gzip stream starts 1f 8b, and a second backup of the same vault shares no payload bytes.
+    // a gzip stream starts 1f 8b 08, and a second backup of the same vault shares no payload bytes.
+    // Three bytes, since sealed bytes are random and two of them matched by chance in CI.
     const HEADER_LEN: usize = 54;
-    assert_ne!(&bytes[HEADER_LEN..HEADER_LEN + 2], &[0x1f, 0x8b]);
+    assert_ne!(&bytes[HEADER_LEN..HEADER_LEN + 3], &[0x1f, 0x8b, 0x08]);
     let again = f.dir.path().join("b2.hqbak");
     create(&options(&f, &again, &passphrase())).unwrap();
     let other = fs::read(&again).unwrap();
