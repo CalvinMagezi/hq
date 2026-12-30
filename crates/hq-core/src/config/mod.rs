@@ -102,7 +102,7 @@ pub use disk_reserve::DiskReserveConfig;
 pub use disk_watchdog::DiskWatchdogConfig;
 pub use edge_apps::{
     EdgeApp, EdgeAppSettings, EdgeAppsConfig, EdgeAppsSettings, MAX_APP_DOMAINS, MAX_APP_NAME,
-    MAX_APPS, is_app_name,
+    MAX_APPS, PHONE_APP_NAME, PHONE_DOOR_PORT, is_app_name,
 };
 pub use edge_cache::EdgeCacheConfig;
 pub use egress::{

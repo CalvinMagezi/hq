@@ -358,3 +358,48 @@ fn the_device_and_the_forwarder_agree_on_what_an_app_name_is() {
         );
     }
 }
+
+/// HQ's own app (`edge_apps.hq`): TLS ends at the app door with the name's own certificate, and
+/// the bytes reach the phone door, which answers only a device sign-in.
+#[tokio::test]
+async fn hqs_own_app_is_the_phone_door_behind_tls() {
+    let w = super::support::world();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = crate::phone_door::guard(w.router.clone(), w.state.clone());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let d = door(vec![entry("hq", port, &[])], None).await;
+    let host = format!("hq-{LABEL}.{DOMAIN}");
+    assert_eq!(d.get(&host, "/api/tree").await.status, 401);
+    assert_eq!(d.get(&host, "/mcp").await.status, 404);
+    assert_eq!(d.get(&host, "/api/hello").await.status, 200);
+
+    let now = chrono::Utc::now().timestamp();
+    let token = hq_db::web_auth::mint(&w.state.db, "phone", now, None)
+        .unwrap()
+        .token;
+    let bearer = format!("Bearer {token}");
+    let origin = format!("https://{host}");
+    let target = Target {
+        addr: d.addr,
+        root: &d.ca.root,
+        sni: &host,
+    };
+    // As the installed web app asks: its own origin, which is the public name.
+    let reply = exchange(
+        target,
+        "POST",
+        Some(&host),
+        "/api/ws-ticket",
+        &[
+            ("authorization", &bearer),
+            ("origin", &origin),
+            ("x-hq-client", "web"),
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(reply.status, 200);
+}

@@ -105,6 +105,8 @@ pub mod notify_restart;
 pub mod onboard;
 pub mod onboard_import;
 pub mod pair;
+#[cfg(all(unix, feature = "bridge"))]
+pub mod phone;
 pub mod principal;
 pub mod processes;
 pub mod profile;

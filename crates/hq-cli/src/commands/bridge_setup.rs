@@ -16,8 +16,8 @@ const LOOPBACK: &str = "127.0.0.1";
 /// The relay a computer set up this way uses unless `--relay` names another: the phone app's own
 /// default, so a phone on mobile data can still find a computer behind a home router.
 pub(crate) const SETUP_RELAY: &str = "default";
-const SERVE_LABEL: &str = "com.hq.bridge";
-const SERVE_UNIT: &str = "hq-bridge.service";
+pub(super) const SERVE_LABEL: &str = "com.hq.bridge";
+pub(super) const SERVE_UNIT: &str = "hq-bridge.service";
 /// Coding agents a helper can be, by the command that starts them.
 const AGENT_COMMANDS: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex")];
 const NAME_MAX: usize = 63;

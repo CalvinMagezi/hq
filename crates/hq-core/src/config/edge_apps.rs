@@ -19,6 +19,12 @@ pub const MAX_APP_DOMAINS: usize = 4;
 /// Ports that hand over the device itself, so a mistyped app port must not publish one: adb over
 /// the network, and the SSH server Termux runs on a phone.
 const DEVICE_CONTROL_PORTS: [u16; 2] = [5555, 8022];
+/// The app name HQ's own web app is served under (`edge_apps.hq`), so it is reached at
+/// `hq-<this device's label>.<domain>`. An app of the owner's cannot take it while `hq` is on.
+pub const PHONE_APP_NAME: &str = "hq";
+/// Where the web server opens the door for the owner's phone, on loopback, unless
+/// `edge_apps.hq_port` names another port.
+pub const PHONE_DOOR_PORT: u16 = 47478;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +51,22 @@ pub struct EdgeAppsConfig {
     /// An address the CA may write to about a certificate. Optional.
     #[serde(default)]
     pub contact_email: Option<String>,
+
+    /// Serve HQ's own web app to the owner's signed-in phone at `hq-<label>.<domain>`. It goes
+    /// through a door of its own that lets nothing in without a device sign-in
+    /// (`docs/PHONE_WEB_APP.md`). Off by default; `hq phone on` turns it on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hq: bool,
+
+    /// The loopback port of that door, when [`PHONE_DOOR_PORT`] is taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hq_port: Option<u16>,
+}
+
+impl EdgeAppsConfig {
+    pub fn phone_door_port(&self) -> u16 {
+        self.hq_port.unwrap_or(PHONE_DOOR_PORT)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,7 +183,7 @@ impl HqConfig {
     /// The checked `edge_apps`, `None` when no app is listed, or why they cannot be served.
     pub fn edge_apps_settings(&self) -> Result<Option<EdgeAppsSettings>, String> {
         let cfg = &self.edge_apps;
-        if cfg.apps.is_empty() {
+        if cfg.apps.is_empty() && !cfg.hq {
             return Ok(None);
         }
         if self.profile.is_lite() {
@@ -178,14 +200,35 @@ impl HqConfig {
             cfg.domain.as_deref().and_then(domain_name).ok_or(
                 "edge_apps.domain must be the forwarder's domain, such as edge.example.com",
             )?;
-        if cfg.apps.len() > MAX_APPS {
+        if cfg.apps.len() + usize::from(cfg.hq) > MAX_APPS {
             return Err(format!("edge_apps.apps holds more than {MAX_APPS} apps"));
         }
-        let refused = self.ports_never_published();
+        let mut refused = self.ports_never_published();
         let under_edge = format!(".{domain}");
         let mut seen = BTreeSet::new();
         let mut apps = Vec::new();
+        if cfg.hq {
+            let port = cfg.phone_door_port();
+            if port == 0 || refused.contains(&port) {
+                return Err(format!(
+                    "edge_apps.hq_port: port {port} is one HQ uses or protects; pick a free one"
+                ));
+            }
+            // An app of the owner's must not point at the door under another name.
+            refused.insert(port);
+            apps.push(EdgeAppSettings {
+                name: PHONE_APP_NAME.into(),
+                port,
+                domains: Vec::new(),
+                step_aside: false,
+            });
+        }
         for (name, app) in &cfg.apps {
+            if cfg.hq && name == PHONE_APP_NAME {
+                return Err(format!(
+                    "edge_apps.apps.{name}: that name is HQ's own while edge_apps.hq is on"
+                ));
+            }
             if !is_app_name(name) {
                 return Err(format!(
                     "edge_apps.apps: {name:?} is not an app name (lowercase letters, digits and \
@@ -316,6 +359,32 @@ mod tests {
         let mut moved = config(&format!("{BASE}apps: {{ a: {{ port: 6000 }} }}"));
         moved.ws_port = 6000;
         assert!(moved.edge_apps_settings().is_err(), "the web port moved");
+    }
+
+    #[test]
+    fn hqs_own_app_is_served_only_when_asked_for_and_keeps_its_name_and_port() {
+        let on = config(&format!("{BASE}hq: true\n"));
+        let settings = on.edge_apps_settings().unwrap().unwrap();
+        assert_eq!(
+            settings.hosts(&settings.apps[0], "0123456789abcdef"),
+            ["hq-0123456789abcdef.edge.example.com"]
+        );
+        assert_eq!(settings.apps[0].port, PHONE_DOOR_PORT);
+
+        let refused = |yaml: &str| {
+            config(&format!("{BASE}hq: true\n{yaml}"))
+                .edge_apps_settings()
+                .unwrap_err()
+        };
+        assert!(refused("apps: { hq: { port: 3000 } }\n").contains("HQ's own"));
+        assert!(
+            refused(&format!("apps: {{ a: {{ port: {PHONE_DOOR_PORT} }} }}\n"))
+                .contains("never published")
+        );
+        assert!(refused("hq_port: 5678\n").contains("pick a free one"));
+        // Off, nothing is written for an older build to choke on.
+        let off = serde_yaml::to_string(&EdgeAppsConfig::default()).unwrap();
+        assert!(!off.contains("hq"), "{off}");
     }
 
     #[test]
