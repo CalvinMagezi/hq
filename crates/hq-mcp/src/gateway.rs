@@ -1164,6 +1164,10 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     if tool == hq_tools::config_edit::CONFIG_TOOL {
         return hq_tools::config_edit::changes_config(args);
     }
+    // Starting a Kibiina circle or letting a computer into it waits; looking does not.
+    if tool == hq_tools::kibiina_circle::TOOL {
+        return hq_tools::kibiina_circle::changes_circle(args);
+    }
     // Archiving a batch of tasks waits for the owner, with the whole list on the card; parking,
     // unparking, restoring, previewing and undoing do not.
     if tool == hq_tools::tasks::bulk_plan::TOOL {

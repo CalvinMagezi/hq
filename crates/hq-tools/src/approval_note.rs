@@ -81,6 +81,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::watcher::TOOL => crate::watcher::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::host_clean::TOOL => crate::host_clean::describe(args),
+        crate::kibiina_circle::TOOL => crate::kibiina_circle::describe(args),
         crate::host_fix::TOOL => crate::host_fix::describe(args),
         crate::host_undo::TOOL => crate::host_undo::describe(args),
         crate::desktop_mod::TOOL => crate::desktop_mod::describe(args),
@@ -329,6 +330,7 @@ fn acts_on_stored_text(tool: &str) -> bool {
         tool,
         "work_intake"
             | crate::pr_merge::TOOL
+            | crate::kibiina_circle::TOOL
             | crate::tasks::bulk_plan::TOOL
             | crate::my_tool::TOOL
             | crate::desktop_mod::TOOL
@@ -497,6 +499,14 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
                 None => "HQ wants to give back disk space on a computer".into(),
             });
         }
+        crate::kibiina_circle::TOOL => {
+            let create = args.get("action").and_then(Value::as_str) == Some("create");
+            return Some(match host() {
+                Some(h) if create => format!("HQ wants to start a Kibiina circle on {h}"),
+                Some(h) => format!("HQ wants to add {h} to your Kibiina circle"),
+                None => "HQ wants to change your Kibiina circle".into(),
+            });
+        }
         crate::host_fix::TOOL => {
             return Some(match host() {
                 Some(h) => format!("HQ wants to change something on {h}"),
@@ -587,6 +597,8 @@ pub fn stored_text(
         // The pull requests as HQ read them. An error here is a `pr_merge::Refusal`: the call
         // names something HQ has not checked, so the owner is not asked.
         crate::pr_merge::TOOL => crate::pr_merge::card_text(args),
+        // The circle and the computers as HQ last read them; a `Refusal` when it has not.
+        crate::kibiina_circle::TOOL => crate::kibiina_circle::card_text(args),
         // The tasks a batch archive would remove, as the stored plan lists them.
         crate::tasks::bulk_plan::TOOL => {
             crate::tasks::bulk_plan::card_text(db, args).map_err(|e| {
@@ -637,6 +649,11 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
     {
         return format!(
             "{stored}\n\nIf this changes before the helper starts, it needs a new approval."
+        );
+    }
+    if tool == crate::kibiina_circle::TOOL {
+        return format!(
+            "{stored}\n\nIf what HQ sees changes before this runs, it needs a new approval."
         );
     }
     if tool == crate::tasks::bulk_plan::TOOL {

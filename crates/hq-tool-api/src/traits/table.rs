@@ -148,6 +148,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("phone_adb", &[OwnerAttested]),
     ("phone_hotspot", &[OwnerAttested]),
     ("pr_merge", &[ZoneB, OwnerAttested]),
+    ("kibiina_circle", &[ZoneB, OwnerAttested]),
     ("report_blocked", &[KeySession, OwnToolNoAsk]),
     ("report_done", &[KeySession, OwnToolNoAsk]),
     ("report_review", &[KeySession, OwnToolNoAsk]),

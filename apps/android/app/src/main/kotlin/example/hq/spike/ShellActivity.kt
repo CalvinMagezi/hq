@@ -690,7 +690,7 @@ class ShellActivity : ComponentActivity() {
             // ponytail: a refresh slower than RESOLVED_SHOW_MS shows the card again until it lands; the server's 409 covers a second tap.
             val answeredIds = chatResolved.map { it.card.id }.toSet()
             val chatNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId, watchedSessions).filter { it.id !in answeredIds }
-            val hasChatNeeds = chatNeeds.isNotEmpty() ||
+            val hasChatNeeds = chatNeeds.isNotEmpty() || inboxState.kibiina != null ||
                 example.hq.spike.ui.secrets.secretsOfChat(inboxState.secrets, chatState.threadId).isNotEmpty() ||
                 example.hq.spike.ui.secrets.receiptsOfChat(inboxState.secretReceipts, chatState.threadId).isNotEmpty()
             // The one chat screen: the main chat on the Chat tab, a topic's own chat on the Topics screen.

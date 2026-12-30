@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
 import { SecretRequestCard } from '~/components/ui/SecretRequestCard'
+import { KibiinaWordsCard } from '~/components/ui/KibiinaWordsCard'
+import { useKibiinaWords } from '~/lib/kibiinaApi'
 import {
   PENDING_SECRETS_QUERY_KEY,
   secretReceiptText,
@@ -89,6 +91,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     refetchInterval: APPROVALS_FALLBACK_MS,
   })
   const pendingSecretsQuery = usePendingSecrets(!!threadId)
+  const kibiinaWords = useKibiinaWords(!!threadId).data
   const refreshList = useCallback(
     () => (threadId ? client.invalidateQueries({ queryKey: ['chat-approvals', threadId] }) : undefined),
     [threadId, client],
@@ -232,6 +235,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
       resolved.length === 0 &&
       threadSecrets.length === 0 &&
       secretReceipts.length === 0 &&
+      !kibiinaWords &&
       !waiting)
   ) {
     return otherwise ? <div className="hq-slot">{otherwise}</div> : null
@@ -257,6 +261,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
             </div>
           </section>
         ))}
+        {kibiinaWords && <KibiinaWordsCard waiting={kibiinaWords} />}
         {secretReceipts.map((res) => (
           <section
             key={res.request_id}

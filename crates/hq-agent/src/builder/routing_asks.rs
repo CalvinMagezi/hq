@@ -162,6 +162,11 @@ const ASKS: &[Ask] = &[
         &["host_check", "host_overview"],
     ),
     ("free up disk space on my computer", &["host_clean"], &[]),
+    (
+        "add my other laptop to the kibiina circle",
+        &["kibiina_circle"],
+        &[],
+    ),
     ("restart the HQ service on the server", &["host_fix"], &[]),
     // Code and helpers.
     ("run the tests on my shop repo", HELPERS, &["host_run"]),

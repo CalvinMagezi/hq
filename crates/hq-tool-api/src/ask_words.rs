@@ -107,6 +107,10 @@ const WORDS: &[(&str, &[&str])] = &[
         &["restart slow hot stuck hung server computer service"],
     ),
     ("host_clean", &["disk space full storage clean up"]),
+    (
+        "kibiina_circle",
+        &["kibiina circle add computer device sync keeper recovery words"],
+    ),
     ("device_state", &["battery disk memory usb attached"]),
     (
         "host_file",

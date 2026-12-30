@@ -1,0 +1,1 @@
+**Add a computer to your Kibiina circle with one tap.** Ask HQ to start your circle, or to add a computer that has Kibiina to it, and approve one card. A new circle's eight words appear only on your own screen, for half an hour at most. The computer that runs your keeper still has to be set up by hand.

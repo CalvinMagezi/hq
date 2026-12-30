@@ -6900,6 +6900,15 @@ secret_request_deliver_failed: "Failed to deliver secrets"
 secret_request_cancel_failed: "Failed to cancel secret request"
 secret_receipt_label: "Secret delivery receipt"
 
+# The words of a new Kibiina circle, shown to the owner once
+kibiina_words_title: "The words for your circle {circle}"
+kibiina_words_body: "{computer} started it. Write these words on paper: without them, losing your devices loses the data."
+kibiina_words_kept: "HQ forgets them within 30 minutes."
+kibiina_words_show: "Show the words"
+kibiina_words_hide: "Hide"
+kibiina_words_done: "I wrote them down"
+kibiina_words_failed: "HQ could not show the words. Unlock HQ and try again."
+
 # The Lockbox (docs/security/LOCKBOX.md)
 row_lockbox: "Lockbox"
 sethint_lockbox: "Your keys and sign-ins for online tools, and what used them"

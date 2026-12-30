@@ -42,11 +42,15 @@ import example.hq.spike.data.sendSessionKeys
 import example.hq.spike.data.download
 import example.hq.spike.data.helperScreen
 import example.hq.spike.data.HqClient
+import example.hq.spike.data.KibiinaWaiting
 import example.hq.spike.data.PendingSecret
 import example.hq.spike.data.SECRET_REQUEST_SOURCE
 import example.hq.spike.data.SecretResolution
 import example.hq.spike.data.cancelSecret
+import example.hq.spike.data.forgetKibiinaWords
 import example.hq.spike.data.fulfillSecret
+import example.hq.spike.data.kibiinaWaiting
+import example.hq.spike.data.kibiinaWords
 import example.hq.spike.data.pendingSecrets
 import example.hq.spike.ui.secrets.SecretReceipt
 import example.hq.spike.data.SandboxGrantProfile
@@ -105,6 +109,8 @@ data class InboxUi(
     /** Requests for secret values waiting on the owner, and the receipts of those just answered. */
     val secrets: List<PendingSecret> = emptyList(),
     val secretReceipts: List<SecretReceipt> = emptyList(),
+    /** The words of a circle HQ just started wait to be written down. */
+    val kibiina: KibiinaWaiting? = null,
     /** Approve all (low risk): a tap is on its way, and what the last one did in words. */
     val batchBusy: Boolean = false,
     val batchNote: String? = null,
@@ -123,7 +129,7 @@ data class InboxUi(
     val alsoWaiting: List<InboxCard> get() = InboxSections.alsoWaiting(shownNeeds)
     /** The results worth a line under "While you were away"; they go once the owner has seen them. */
     val away: List<InboxCard> get() = InboxSections.away(shownNeeds, shownUpdates, sectioned)
-    val badge: Int get() = ownerOnlyCount ?: (mine.size + secrets.size)
+    val badge: Int get() = (ownerOnlyCount ?: (mine.size + secrets.size)) + (if (kibiina != null) 1 else 0)
 
     /** HQ did not answer and nothing was ever read, so an empty Updates or Done tab would read as "nothing happened". */
     val unanswered: Boolean get() = loaded && offline && needs.isEmpty() && updates.isEmpty() && done.isEmpty()
@@ -199,6 +205,9 @@ class InboxActions(
     val onSecretFulfill: suspend (String, Map<String, String>) -> SecretResolution = { id, _ -> throw HqUnavailable("no HQ for $id") },
     val onSecretCancel: suspend (String) -> SecretResolution = { id -> throw HqUnavailable("no HQ for $id") },
     val onSecretResolved: (SecretResolution) -> Unit = {},
+    /** The new circle's words: read when the owner asks to see them, forgotten when they are written down. */
+    val onKibiinaShow: suspend () -> List<String> = { throw HqUnavailable("no HQ for the words") },
+    val onKibiinaDone: suspend () -> Unit = {},
 )
 
 class InboxViewModel(app: Application) : AndroidViewModel(app) {
@@ -226,6 +235,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
         onAskAnswer = ::answerAsk, onAskNotNow = ::putOffAsk, onApproveLowRisk = ::approveLowRisk, onFileHandoffs = ::fileHandoffs,
         onSecretFulfill = { id, values -> client.fulfillSecret(id, values) }, onSecretCancel = { id -> client.cancelSecret(id) }, onSecretResolved = ::secretResolved,
+        onKibiinaShow = { client.kibiinaWords() }, onKibiinaDone = { client.forgetKibiinaWords(); _state.update { it.copy(kibiina = null) } },
         onReadAll = ::readAll, onRead = ::markRead, onSeen = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
     )
 
@@ -287,6 +297,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             val historyRead = async { try { client.notifications("history", HISTORY_LIMIT) } catch (e: HqUnavailable) { null } }
             // An HQ without the route (older build) says so: no requests. A link that failed says nothing, and the card stays with what was typed into it.
             val secretsRead = async { try { client.pendingSecrets() } catch (e: HqUnavailable) { secretsAfter(e, _state.value.secrets) } }
+            val kibiinaRead = async { try { client.kibiinaWaiting() } catch (e: HqUnavailable) { kibiinaAfter(e, _state.value.kibiina) } }
             if (_state.value.tab == InboxTab.Done) launch { loadSites() }
             val pending = try { client.notifications("pending", PENDING_LIMIT, keep = { InboxCache.save(getApplication(), it) }) } catch (e: HqUnavailable) { null }
             if (frozen) return@coroutineScope
@@ -312,10 +323,11 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             val handoffsSafe = if (needs.count { it.sourceTask == HandoffDesk.SOURCE } < HandoffDesk.MIN) 0 else
                 try { HandoffDesk.safeCount(client.handoffs(), needs) } catch (e: HqUnavailable) { 0 }
             val secrets = secretsRead.await()
+            val kibiina = kibiinaRead.await()
             val done = withContext(Dispatchers.Default) { inboxDone(history?.items.orEmpty()) }
             if (!reads.lands(turn)) return@coroutineScope
             // A poll that began before an answer landed must not bring its card back beside the receipt.
-            _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, done = done, handoffsSafe = handoffsSafe, sandboxStarters = starters) }
+            _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, done = done, handoffsSafe = handoffsSafe, sandboxStarters = starters, kibiina = kibiina) }
         }
     }
 
@@ -802,3 +814,7 @@ fun foldUpdates(updates: List<InboxCard>): List<InboxCard> {
 /** The secret requests to show when HQ did not list them: none when it has no such list, the ones already on screen when it did not answer. */
 internal fun secretsAfter(e: HqUnavailable, shown: List<PendingSecret>): List<PendingSecret> =
     if (e.status == HqClient.HTTP_NOT_FOUND) emptyList() else shown
+
+/** The words to offer when HQ did not say: none when it has no such route, what was offered before when it did not answer. */
+internal fun kibiinaAfter(e: HqUnavailable, shown: KibiinaWaiting?): KibiinaWaiting? =
+    if (e.status == HqClient.HTTP_NOT_FOUND) null else shown
