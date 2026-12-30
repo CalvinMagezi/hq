@@ -10,10 +10,12 @@
 mod cards;
 mod cloud;
 mod live;
+mod plans;
 
 pub(crate) use cards::{answer_handler, cards_handler, decline_handler, pick_handler};
 pub(crate) use cloud::{change_settings_handler, settings_handler};
 pub(crate) use live::live_handler;
+pub(crate) use plans::{earlier_handler, plan_handler};
 
 use std::path::{Component, Path};
 use std::sync::Arc;
@@ -410,6 +412,7 @@ async fn hand_line(state: &Arc<WsState>, id: &str, line: i64) -> Result<Job, Api
     let part = TalkPart {
         id: id.to_string(),
         before: before(&talk, &lines[..at]),
+        plan: plans::for_work(state, &talk),
     };
     let message = hand_from_talk(state, words.clone(), line, part)
         .await
@@ -482,6 +485,7 @@ async fn change_job(state: &Arc<WsState>, id: &str, job: &str, line: i64) -> Res
         let part = TalkPart {
             id: id.to_string(),
             before: before(&talk, &lines[..at]),
+            plan: None,
         };
         let words = lines[at].text.clone();
         let added = add_to_handed(state, &work.message_id, words, line, part)
@@ -669,6 +673,14 @@ fn close(state: &WsState, talk: &Talk, summary: &Summary) -> Result<Option<Strin
     let main = state
         .db
         .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))?;
+    let plan = plans::of(talk);
+    let note = plan
+        .as_ref()
+        .and_then(|plan| plans::write_note(state, talk, plan));
+    let (steps, summary) = match &plan {
+        Some(plan) => (plan.steps.as_slice(), &plans::on_card(plan)),
+        None => (&[][..], summary),
+    };
     let mut meta = json!({
         crate::ws::TALK_KEY: {
             "id": talk.id,
@@ -678,12 +690,27 @@ fn close(state: &WsState, talk: &Talk, summary: &Summary) -> Result<Option<Strin
             "open": summary.open,
         }
     });
+    if let Some(note) = &note {
+        meta[crate::ws::TALK_KEY]["plan"] = json!(note);
+    }
     // A small model wrote the summary. Where it had read something from outside, so has the card.
     meta[hq_agent::fold::REPLY_TAINT_KEY] = match talk.outside_from {
         Some(_) => json!("a live talk"),
         None => Value::Null,
     };
-    let text = card(ms, &summary.decided, &jobs, &summary.open);
+    let mut text = card(
+        ms,
+        plan.as_ref().map(|p| p.about.as_str()),
+        &[
+            ("Decided", &summary.decided),
+            ("Steps", steps),
+            ("Doing", &jobs),
+            ("Still open", &summary.open),
+        ],
+    );
+    if let Some(note) = &note {
+        text.push_str(&format!("\n\nThe whole plan: `{note}`"));
+    }
     let message = crate::ws::post_assistant_message(state, &main, &text, &meta);
     if let Some(message) = &message {
         state
@@ -694,18 +721,22 @@ fn close(state: &WsState, talk: &Talk, summary: &Summary) -> Result<Option<Strin
 }
 
 /// The card in words, for every app and for HQ's own memory of the chat.
-fn card(ms: i64, decided: &[String], doing: &[String], open: &[String]) -> String {
+fn card(ms: i64, planned: Option<&str>, parts: &[(&str, &[String])]) -> String {
     let minutes = (ms as f64 / 60_000.0).round() as i64;
     let long = match minutes {
         0 => "less than a minute".to_string(),
         1 => "a minute".to_string(),
         n => format!("{n} minutes"),
     };
-    let mut out = format!("**We talked for {long}.**");
-    for (title, points) in [("Decided", decided), ("Doing", doing), ("Still open", open)] {
+    let mut out = match planned {
+        Some("") => format!("**We planned for {long}.**"),
+        Some(about) => format!("**We planned for {long}: {}.**", cut(about, 80)),
+        None => format!("**We talked for {long}.**"),
+    };
+    for (title, points) in parts {
         if !points.is_empty() {
             out.push_str(&format!("\n\n{title}\n"));
-            for point in points {
+            for point in *points {
                 out.push_str(&format!("\n- {}", cut(point, 200)));
             }
         }

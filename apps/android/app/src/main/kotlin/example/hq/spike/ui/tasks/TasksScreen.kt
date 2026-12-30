@@ -163,7 +163,7 @@ private fun Feed(ui: TasksUi, list: androidx.compose.foundation.lazy.LazyListSta
                         val shown = if (sg.tasks.size > TasksLogic.WAITING_PREVIEW && !showAll) sg.tasks.take(TasksLogic.WAITING_PREVIEW) else sg.tasks
                         items(shown.size, key = { "${sg.key}-${shown[it].id}" }) { TaskRow(shown[it], ui.today, actions) }
                         if (sg.tasks.size > TasksLogic.WAITING_PREVIEW) {
-                            item(key = "m-${sg.key}") { ShowAllRow(sg.tasks.size, showAll) { actions.onToggleGroup(sg.allKey) } }
+                            item(key = "m-${sg.key}") { ShowAllRow(showAll) { actions.onToggleGroup(sg.allKey) } }
                         }
                     }
                 }
@@ -315,36 +315,23 @@ private fun SelectionBar(ui: TasksUi, actions: TasksActions) {
 
 /** "Show all 12" under a long initiative group, and "Show fewer" once it is open. */
 @Composable
-private fun ShowAllRow(total: Int, open: Boolean, onToggle: () -> Unit) {
+private fun ShowAllRow(open: Boolean, onToggle: () -> Unit) {
     val w = rememberWords()
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onToggle).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-        Text(if (open) w.s(R.string.tasks_show_fewer) else w.s(R.string.tasks_show_all, total.toString()), style = HqType.BodySmBold, color = Mts.BrandBlue)
+        Text(if (open) w.s(R.string.tasks_show_fewer) else w.s(R.string.tasks_show_all), style = HqType.BodySmBold, color = Mts.BrandBlue)
     }
 }
 
 @Composable
 internal fun WaitingGroupHeader(g: WaitingGroup, open: Boolean, onToggle: () -> Unit) {
     val w = rememberWords()
-    val cd = w.n(R.plurals.tasks_group_cd, g.tasks.size, g.title, g.tasks.size.toString())
     val toggleLabel = w.s(if (open) R.string.gs_hide else R.string.tasks_show)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.weight(1f).semantics(mergeDescendants = true) {
-                heading()
-                contentDescription = cd
-            },
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(g.title, style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.weight(1f, fill = false))
-            Box(Modifier.defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).background(Mts.Surface200, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                Text("${g.tasks.size}", style = HqType.Caption.copy(fontWeight = FontWeight.Bold, lineHeight = 20.sp), color = Mts.Ink)
-            }
-        }
+        Text(g.title, style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.weight(1f).semantics { heading() })
         Box(
             Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = toggleLabel, onClick = onToggle)
                 .semantics { contentDescription = "$toggleLabel ${g.title}" },

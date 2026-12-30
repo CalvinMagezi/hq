@@ -215,6 +215,7 @@ internal fun HomeButton(
 ) {
     Box(
         modifier.sizeIn(minWidth = Tokens.TouchTarget, minHeight = Tokens.TouchTarget)
+            .clip(RoundedCornerShape(Tokens.SmallRadius))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = Tokens.Inset),
         contentAlignment = Alignment.Center,
     ) {

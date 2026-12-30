@@ -9,11 +9,11 @@ import type { ThreadMessage } from '~/store/threadStore'
  * Whether topics are on, asked once per connection. Null data is an old server (404) and `enabled: false` is the owner's
  * switch: both mean no topic UI anywhere and the flat chat exactly as it was.
  */
-export function useTopicsConfig(active: boolean): { config: TopicsConfig | null; on: boolean } {
+export function useTopicsConfig(active: boolean): { config: TopicsConfig | null; on: boolean; failed: boolean; retry: () => void } {
   const { connected } = useWS()
   const q = useQuery({ queryKey: ['topics', 'config', connected], queryFn: topicsApi.config, enabled: active && connected, staleTime: Number.POSITIVE_INFINITY, retry: false })
   const config = q.data ?? null
-  return { config, on: config?.enabled === true }
+  return { config, on: config?.enabled === true, failed: q.isError, retry: () => void q.refetch() }
 }
 
 /** The id of the newest saved message, so a new one (any device, any bot) triggers a refetch of the list. */

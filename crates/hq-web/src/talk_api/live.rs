@@ -9,6 +9,7 @@
 
 use super::cards::{answer, decline, pick_option, wait_for_cards};
 use super::cloud::{self, Cloud, Door};
+use super::plans::{earlier_plan, keep_plan};
 use super::{Told, change_job, end, hand_line, keep, look_for, start, stop_job, wait_for_news};
 use crate::WsState;
 use crate::sign_out_watch::SignOutWatch;
@@ -22,6 +23,7 @@ use hq_core::config::{HqConfig, TALK_SOCKET_SUFFIX};
 use hq_talk::cards::Card;
 use hq_talk::front::Summary;
 use hq_talk::loan::{Borrowed, No, NotLent};
+use hq_talk::plan::Plan;
 use hq_talk::session::{
     self, Act, Desk, FrontModel, Input, Job, Line, News, Setup, Shown, Stopped,
 };
@@ -331,6 +333,19 @@ impl Desk for LocalDesk {
 
     async fn decline(&self, card: &str) -> Result<()> {
         Ok(decline(&self.state, &self.id, card).await?)
+    }
+
+    async fn note(&self, plan: &Plan) -> Result<()> {
+        Ok(keep_plan(&self.state, &self.id, plan)?)
+    }
+
+    async fn earlier(&self, words: &str) -> Result<Option<Plan>> {
+        Ok(earlier_plan(
+            &self.state,
+            &self.id,
+            words,
+            self.door.as_ref(),
+        )?)
     }
 
     async fn close(&self, summary: Summary) -> Result<()> {

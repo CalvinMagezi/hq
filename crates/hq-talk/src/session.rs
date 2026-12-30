@@ -8,6 +8,7 @@
 
 use crate::cards::Card;
 use crate::front::{self, Message, Piece, Reader, Role, Summary};
+use crate::plan::{self, Plan};
 use crate::timing::Timing;
 use crate::wire::{Command, Event, Listening, OWN_REPLIES_FROM, Trouble, Waits};
 use crate::words::{Order, has_words, order, ready};
@@ -32,6 +33,11 @@ pub trait FrontModel: Send + Sync {
     /// Gets ready to answer, so the first answer of a talk is not a slow one.
     async fn warm(&self, _known: &str) -> Result<()> {
         Ok(())
+    }
+
+    /// Whether it can write notes while it answers. One that cannot stops the notes for the answer.
+    fn does_two_things(&self) -> bool {
+        false
     }
 }
 
@@ -62,6 +68,10 @@ pub trait Desk: Send + Sync {
     async fn pick(&self, card: &str, option: &str) -> Result<()>;
     /// Turns `card` down.
     async fn decline(&self, card: &str) -> Result<()>;
+    /// Keeps the notes of the plan as they are now, for "build it" and for after the talk.
+    async fn note(&self, plan: &Plan) -> Result<()>;
+    /// The plan of an earlier talk that `words` ask to go on with, which this talk then goes on in.
+    async fn earlier(&self, words: &str) -> Result<Option<Plan>>;
     /// Closes the record and leaves the card in the chat.
     async fn close(&self, summary: Summary) -> Result<()>;
 }
@@ -150,6 +160,10 @@ pub enum Act {
     Decline {
         card: String,
     },
+    /// Plan together was pressed.
+    Plan {
+        on: bool,
+    },
     End,
 }
 
@@ -221,6 +235,11 @@ pub enum Shown {
     OffRecord {
         on: bool,
     },
+    /// Whether a plan is being thought through, and its notes.
+    Plan {
+        on: bool,
+        plan: Plan,
+    },
     Waited {
         waits: Waits,
     },
@@ -271,6 +290,8 @@ pub struct Setup {
 const MOST_LOOKS: usize = 2;
 /// Letters of earlier lines the front voice is reminded of.
 const REMEMBERED: usize = 6_000;
+/// Lines of it. A lent model takes no more than 64 messages at once.
+const MOST_REMEMBERED: usize = 48;
 /// Letters kept of one thing that was found, or of what HQ wrote.
 const FOUND: usize = 3_000;
 /// How long a first word of an answer may take before the person is told.
@@ -342,6 +363,13 @@ enum Back {
         went: Result<()>,
     },
     Waiting(Vec<Card>),
+    /// The plan to go on with, when there is one.
+    Earlier(Option<Plan>),
+    /// The notes brought up to date with what was said up to line `upto`, when it worked.
+    Noted {
+        upto: u64,
+        plan: Option<Plan>,
+    },
     Over {
         reply: u64,
         slip: Option<Slip>,
@@ -366,6 +394,8 @@ enum Errand {
     /// Answer a question with an option.
     Pick(String, String),
     Decline(String),
+    /// Keep the notes of the plan.
+    Note(Plan),
 }
 
 /// What is asked of HQ once the person has heard the answer to it.
@@ -438,6 +468,7 @@ struct Talk {
     /// Lines that read a card out. Somebody else may have put its words there, so what a talk came
     /// to is not made from them.
     read_out: Vec<u64>,
+    planning: Planning,
     answer: Option<Answer>,
     own: u64,
     off_record: bool,
@@ -480,6 +511,7 @@ pub async fn run(
         news: VecDeque::new(),
         cards: Naming::default(),
         read_out: Vec::new(),
+        planning: Planning::default(),
         answer: None,
         own: OWN_REPLIES_FROM,
         off_record: false,
@@ -490,7 +522,7 @@ pub async fn run(
     let failed = loop {
         let settled = talk.quiet_since + Duration::from_millis(talk.setup.timing.settle_ms);
         let tell_news = talk.answer.is_none() && !talk.news.is_empty();
-        let left_alone = talk.owner_quiet_since + talk.setup.silent_for;
+        let left_alone = talk.owner_quiet_since + talk.silent_for();
         let stop = tokio::select! {
             input = inputs.recv() => match input {
                 Some(Input::Voice(Event::Failed { why, detail })) => {
@@ -539,6 +571,12 @@ async fn clerk(
             Errand::Hand(line) => hand = Some(line),
             Errand::Change(line) => (hand, change) = (Some(line), true),
             Errand::Stop => {}
+            // The next notes say all of it again, so these are not tried twice.
+            Errand::Note(plan) => {
+                if within(desk.note(&plan)).await.is_err() {
+                    let _ = back.send(Back::NotKept);
+                }
+            }
             settling => settle = Some(settling),
         }
         if !unsaved.is_empty() {
@@ -707,11 +745,12 @@ impl Talk {
     fn messages(&self) -> Vec<Message> {
         let working: Vec<String> = self.jobs.iter().map(|j| j.words.clone()).collect();
         let found: Vec<_> = self.found.iter().cloned().collect();
-        let mut room = REMEMBERED;
+        let mut room = self.planning.remembers();
         let mut recent: Vec<Message> = self
             .history
             .iter()
             .rev()
+            .take(MOST_REMEMBERED)
             .take_while(|m| {
                 let fits = room >= m.content.len();
                 room = room.saturating_sub(m.content.len());
@@ -725,6 +764,7 @@ impl Talk {
             &working,
             self.cards.waiting(),
             self.cards.asked(),
+            self.planning.on,
         ));
         recent.reverse();
         recent
@@ -883,14 +923,23 @@ impl Talk {
             // With nothing named these are words like any other.
             Some(Order::Decline | Order::Later | Order::Waiting | Order::Again) | None => {}
         }
+        let earlier = self.may_begin_plan(&text);
         let mut messages = self.messages();
+        messages.extend(self.planning.reminder());
         messages.push(Message::new(Role::User, text.clone()));
-        self.begin(reply, Some(text), None);
-        self.write(reply, messages, MOST_LOOKS);
+        self.begin(reply, Some(text.clone()), None);
+        self.write_or(
+            reply,
+            messages,
+            MOST_LOOKS,
+            NO_ANSWER.into(),
+            earlier.then_some(text),
+        );
         false
     }
 
     fn begin(&mut self, reply: u64, asked: Option<String>, news: Option<Tell>) {
+        self.make_way();
         self.answer = Some(Answer {
             reply,
             asked,
@@ -907,12 +956,16 @@ impl Talk {
         self.state(State::Thinking);
     }
 
-    /// Has the front voice write reply `reply`.
-    fn write(&mut self, reply: u64, messages: Vec<Message>, looks: usize) {
-        self.write_or(reply, messages, looks, NO_ANSWER.to_string());
-    }
-
-    fn write_or(&mut self, reply: u64, messages: Vec<Message>, looks: usize, instead: String) {
+    /// Has the front voice write reply `reply`. With `earlier` it first gets the plan those words ask
+    /// to go on with.
+    fn write_or(
+        &mut self,
+        reply: u64,
+        messages: Vec<Message>,
+        looks: usize,
+        instead: String,
+        earlier: Option<String>,
+    ) {
         let task = tokio::spawn(write(
             self.model.clone(),
             self.desk.clone(),
@@ -923,6 +976,7 @@ impl Talk {
                 looks,
                 first_part_chars: self.setup.timing.first_part_chars,
                 instead,
+                earlier,
             },
         ));
         if let Some(answer) = &mut self.answer {
@@ -998,6 +1052,7 @@ impl Talk {
                 self.read_out.push(line);
             }
         }
+        self.write_notes();
     }
 
     /// Asks `then` of HQ, now or as soon as the answer is heard.
@@ -1095,6 +1150,8 @@ impl Talk {
                 .push_back(Tell::Line(session_cards::TOO_LATE.to_string())),
             Back::Settled { card, went } => self.settled(card, went),
             Back::Waiting(cards) => self.waiting(cards),
+            Back::Earlier(plan) => self.go_on_with(plan),
+            Back::Noted { upto, plan } => self.noted(upto, plan),
             Back::Over { reply, slip } => {
                 if let Some(note) = slip {
                     self.shown(Shown::Note { note });
@@ -1183,7 +1240,7 @@ impl Talk {
             news.came == Came::Done,
         ));
         let instead = in_place_of_news(&result, news.came == Came::Done);
-        self.write_or(reply, messages, 0, instead);
+        self.write_or(reply, messages, 0, instead, None);
     }
 
     fn act(&mut self, act: Act) -> bool {
@@ -1215,6 +1272,7 @@ impl Talk {
             Act::Pick { card, option } => {
                 self.pressed(&card.clone(), Errand::Pick(card, option));
             }
+            Act::Plan { on } => self.plan_pressed(on),
             Act::Decline { card } => self.pressed(&card.clone(), Errand::Decline(card)),
             Act::End => return true,
         }
@@ -1238,6 +1296,7 @@ impl Talk {
         }
         self.answer = None;
         let read_out = std::mem::take(&mut self.read_out);
+        let planning = std::mem::take(&mut self.planning);
         let (kept, desk, model) = (
             std::mem::take(&mut self.kept),
             self.desk.clone(),
@@ -1250,11 +1309,17 @@ impl Talk {
             clerk.abort();
             Ended::Nothing
         } else {
-            let (unsaved, summary) = tokio::join!(clerk, sum_up(model, &kept, &read_out));
+            let (unsaved, summary) = tokio::join!(clerk, planning.sum_up(model, &kept, &read_out));
+            let (summary, plan) = summary;
             let unsaved = unsaved.unwrap_or_else(|_| kept.clone());
             let close = async {
                 if !unsaved.is_empty() {
                     desk.keep(unsaved).await?;
+                }
+                if let Some(plan) = plan
+                    && let Err(e) = desk.note(&plan).await
+                {
+                    tracing::warn!(error = %e, "the last notes of the plan were not kept");
                 }
                 desk.close(summary).await
             };
@@ -1282,6 +1347,8 @@ struct How {
     first_part_chars: usize,
     /// Said when the model writes nothing that can be.
     instead: String,
+    /// Words that ask to go on with an earlier plan.
+    earlier: Option<String>,
 }
 
 /// What is said about work that is over when the front voice finds no words for it. HQ is asked to
@@ -1312,6 +1379,7 @@ async fn write(
         looks,
         first_part_chars,
         instead,
+        earlier,
     } = how;
     let tell = |b: Back| {
         let _ = back.send(b);
@@ -1320,6 +1388,13 @@ async fn write(
         reply,
         text: text.to_string(),
     };
+    if let Some(words) = earlier {
+        let plan = timeout(LOOK_WITHIN, desk.earlier(&words)).await;
+        let plan = plan.ok().and_then(Result::ok).flatten();
+        let at = messages.len().saturating_sub(1);
+        messages.insert(at, plan::taken_up(plan.as_ref()));
+        tell(Back::Earlier(plan));
+    }
     let (mut said, mut handed, mut slip) = (false, false, None);
     let (mut changed, mut answered) = (false, false);
     for round in 0..=looks {
@@ -1401,43 +1476,13 @@ async fn write(
     tell(Back::Over { reply, slip });
 }
 
-async fn sum_up(model: Arc<dyn FrontModel>, kept: &[Line], read_out: &[u64]) -> Summary {
-    // Hardly anything can have been decided in one line and its answer.
-    if kept.iter().filter(|l| l.who == Who::Owner).count() < 2 {
-        return Summary::default();
-    }
-    let lines: Vec<String> = kept
-        .iter()
-        .map(|l| {
-            let who = match l.who {
-                Who::Owner => "Owner",
-                Who::Hq => "HQ",
-            };
-            if read_out.contains(&l.n) {
-                return format!("{who}: (named something that was waiting for them)");
-            }
-            format!("{who}: {}", l.text)
-        })
-        .collect();
-    let write = async {
-        let mut stream = model
-            .write(front::ask_for_summary(&lines.join("\n")))
-            .await?;
-        let mut text = String::new();
-        while let Some(more) = stream.next().await {
-            text.push_str(&more?);
-        }
-        Ok::<_, anyhow::Error>(front::summary(&text))
-    };
-    match timeout(SUMMARY_WITHIN, write).await {
-        Ok(Ok(summary)) => summary,
-        _ => Summary::default(),
-    }
-}
-
 #[path = "session_cards.rs"]
 mod session_cards;
 use session_cards::{Names, Naming};
+
+#[path = "session_plan.rs"]
+mod session_plan;
+use session_plan::Planning;
 
 #[cfg(test)]
 #[path = "session_tests.rs"]

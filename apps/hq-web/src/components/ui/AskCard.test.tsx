@@ -90,9 +90,9 @@ describe('ask card', () => {
     expect(html).not.toContain('Question 4')
   })
 
-  test('Not answering shows only when the card can be dismissed', () => {
-    expect(renderToStaticMarkup(createElement(AskCard, { ask, onSend: noop }))).not.toContain('Not answering')
-    expect(renderToStaticMarkup(createElement(AskCard, { ask, onSend: noop, onDismiss: noop }))).toContain('Not answering')
+  test('Skip this question shows only when the card can be dismissed', () => {
+    expect(renderToStaticMarkup(createElement(AskCard, { ask, onSend: noop }))).not.toContain('Skip this question')
+    expect(renderToStaticMarkup(createElement(AskCard, { ask, onSend: noop, onDismiss: noop }))).toContain('Skip this question')
   })
 
   test('a put-off ask says when it returns, and a passed time says nothing', () => {

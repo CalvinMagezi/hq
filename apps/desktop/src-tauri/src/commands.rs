@@ -57,6 +57,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         helper_signin,
         share_status,
         share_set,
+        reachable_status,
+        reachable_set,
+        reachable_setup,
         awareness_status,
         awareness_set,
         notices_status,
@@ -272,6 +275,27 @@ fn helper_restore(app: App<'_>, id: String) -> Reply<()> {
 #[tauri::command]
 fn helper_signin(app: App<'_>, id: String, open: Option<bool>) -> Reply<()> {
     app.helper_signin(&id, open.unwrap_or(false)).map_err(shown)
+}
+
+/// Whether this Mac is held awake, and whether it wakes when the charger is back.
+#[tauri::command]
+async fn reachable_status(app: App<'_>) -> Reply<hq_desktop::reachable::View> {
+    Ok(app.reachable_view().await)
+}
+
+#[tauri::command]
+async fn reachable_set(app: App<'_>, on: Option<bool>, floor: Option<u8>) -> Reply<()> {
+    let desktop = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || desktop.set_reachable(on, floor))
+        .await
+        .map_err(shown)?
+        .map_err(shown)
+}
+
+/// Shows macOS's password dialog. The error is `cancelled` when it is closed.
+#[tauri::command]
+async fn reachable_setup(app: App<'_>) -> Reply<()> {
+    app.set_up_wake().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

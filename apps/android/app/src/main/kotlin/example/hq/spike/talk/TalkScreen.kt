@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -255,22 +257,76 @@ private fun ColumnScope.During(w: Words, s: TalkState, act: TalkActions) {
 
 @Composable
 private fun Doing(w: Words, s: TalkState, act: TalkActions) {
-    Orb(s, s.phase == TalkPhase.On, if (s.cards.isEmpty()) ORB else SMALL_ORB)
+    Orb(s, s.phase == TalkPhase.On, if (s.cards.isEmpty() && !s.planning) ORB else SMALL_ORB)
     Text(TalkWords.now(w, s), Modifier.padding(top = 8.dp, bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = HqType.BodyBold, color = Mts.Ink)
     s.cloud?.let { Text(w.s(R.string.talk_away_now, it), Modifier.padding(bottom = 8.dp), style = HqType.BodySm, color = Mts.Amber, textAlign = TextAlign.Center) }
-    Pill(w.s(if (s.offRecord) R.string.talk_off_record_on else R.string.talk_off_record), s.phase == TalkPhase.On, on = s.offRecord) { act.onAct(TalkAct.offRecord(!s.offRecord)) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Pill(w.s(if (s.planning) R.string.talk_plan_on else R.string.talk_plan), s.phase == TalkPhase.On, on = s.planning) { act.onAct(TalkAct.plan(!s.planning)) }
+        Pill(w.s(if (s.offRecord) R.string.talk_off_record_on else R.string.talk_off_record), s.phase == TalkPhase.On, on = s.offRecord) { act.onAct(TalkAct.offRecord(!s.offRecord)) }
+    }
 }
 
 @Composable
 private fun ColumnScope.Talked(w: Words, s: TalkState, act: TalkActions) {
-    Lines(w, s, Modifier.weight(1f))
-    s.slip?.let { TalkWords.slip(w, it) }?.let { Text(it, Modifier.fillMaxWidth(), style = HqType.BodySm, color = Mts.Amber) }
-    // In its own space, which scrolls, so that it never takes the place of the words or of the buttons.
-    Column(Modifier.weight(WAITING_SHARE, fill = false).verticalScroll(rememberScrollState())) {
-        for (job in s.jobs.takeLast(if (s.cards.isEmpty()) JOBS_SHOWN else 1)) Job(w, job) { act.onWaiting(null) }
-        if (s.phase == TalkPhase.On) Waiting(w, s, act)
+    // The plan and the words take turns in the one place: a small phone has no room for both.
+    var planOpen by rememberSaveable { mutableStateOf(false) }
+    if (s.planning || !s.plan.isEmpty) PlanBar(w, s.plan, planOpen) { planOpen = !planOpen }
+    // What waits scrolls in a space of its own, so that it never takes the place of the words or of the buttons, and the words
+    // get all that it leaves.
+    Layout(
+        contents = listOf(
+            { if (planOpen && !s.plan.isEmpty) PlanNotes(w, s.plan, Modifier.fillMaxSize().verticalScroll(rememberScrollState())) else Lines(w, s, Modifier.fillMaxSize()) },
+            {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    s.slip?.let { TalkWords.slip(w, it) }?.let { Text(it, Modifier.fillMaxWidth(), style = HqType.BodySm, color = Mts.Amber) }
+                    for (job in s.jobs.takeLast(if (s.cards.isEmpty()) JOBS_SHOWN else 1)) Job(w, job) { act.onWaiting(null) }
+                    if (s.phase == TalkPhase.On) Waiting(w, s, act)
+                }
+            },
+        ),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+    ) { (words, waits), space ->
+        val below = waits.map { it.measure(space.copy(minHeight = 0, maxHeight = (space.maxHeight * WAITING_SHARE / (1 + WAITING_SHARE)).toInt())) }
+        val left = space.maxHeight - below.sumOf { it.height }
+        val above = words.map { it.measure(space.copy(minHeight = left, maxHeight = left)) }
+        layout(space.maxWidth, space.maxHeight) {
+            above.forEach { it.place(0, 0) }
+            below.forEach { it.place(0, left) }
+        }
     }
     TypeInstead(w, s.phase == TalkPhase.On) { act.onAct(TalkAct.type(it)) }
+}
+
+/** What the plan is called and how far it is. A tap shows it in the place of the words. */
+@Composable
+private fun PlanBar(w: Words, plan: TalkPlan, open: Boolean, onTap: () -> Unit) {
+    val card = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100)
+    if (plan.isEmpty) return Text(w.s(R.string.talk_plan_empty), card.padding(12.dp), style = HqType.BodySm, color = Mts.InkMuted)
+    Row(
+        card.clickable(role = Role.Button, onClick = onTap).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            if (plan.about.isNotEmpty()) Text(plan.about, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(w.s(R.string.talk_plan_count, plan.decided.size.toString(), plan.steps.size.toString(), plan.open.size.toString()), style = HqType.BodySm, color = Mts.InkMuted)
+        }
+        Text(w.s(if (open) R.string.talk_plan_hide else R.string.talk_plan_show), style = HqType.BodySmBold, color = Mts.BrandBlue)
+    }
+}
+
+@Composable
+private fun PlanNotes(w: Words, plan: TalkPlan, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (plan.goal.isNotEmpty()) Text(plan.goal, style = HqType.Body, color = Mts.Ink)
+        for ((title, points) in listOf(R.string.talk_plan_decided to plan.decided, R.string.talk_plan_steps to plan.steps, R.string.talk_plan_open to plan.open)) {
+            if (points.isEmpty()) continue
+            Text(w.s(title), Modifier.padding(top = 8.dp).semantics { heading() }, style = HqType.Group, color = Mts.InkMuted)
+            for ((i, point) in points.withIndex()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (title == R.string.talk_plan_steps) "${i + 1}." else "\u2022", style = HqType.Body, color = Mts.InkMuted)
+                Text(point, style = HqType.Body, color = Mts.Ink)
+            }
+        }
+    }
 }
 
 @Composable
@@ -382,6 +438,7 @@ private fun ColumnScope.After(w: Words, s: TalkState, setup: TalkSetup, note: St
         TalkWords.why(w, s)?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = HqType.Body, color = Mts.Ink) }
         if (s.how in TalkWords.NO_MODEL) setup.away?.let { Away(w, it, act) }
         note?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = HqType.BodySm, color = Mts.InkMuted) }
+        if (!s.plan.isEmpty) Card { if (s.plan.about.isNotEmpty()) Text(s.plan.about, style = HqType.BodyBold, color = Mts.Ink); PlanNotes(w, s.plan) }
         for (line in s.lines) Said(line.owner, line.text, false)
         setup.usual?.let { Text(TalkWords.usual(w, it), style = HqType.BodySm, color = Mts.InkMuted) }
     }

@@ -36,6 +36,7 @@ import {
   type UsageWindow,
 } from '~/lib/usageApi'
 import { Menu } from '~/components/ui/Menu'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 
 const MAX_BAR_PCT = 100
 const SECONDS_TO_MS = 1000
@@ -388,11 +389,12 @@ function PlanCard({ p }: { p: ProviderRow }) {
 }
 
 function ServicesPanel() {
-  const { data, isLoading } = useQuery(providersQuery)
+  const { data, error, isLoading, refetch } = useQuery(providersQuery)
   return (
     <section className="flex flex-col gap-3" aria-labelledby="spend-services">
       <h2 className="a-h2" id="spend-services">{t('spend_services')}</h2>
       {isLoading && <Loading />}
+      {error && !data && <LoadFailed text={t('act_load_failed', { reason: failWords(error) })} onRetry={() => void refetch()} />}
       {data?.backends.length === 0 && <p className="a-muted">{t('spend_no_services')}</p>}
       <div className="sp-two">
         <CopilotCard />

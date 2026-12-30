@@ -81,10 +81,11 @@ internal fun LevelSheet(s: SheetScope, item: LockboxItem, caller: LockboxCaller,
                 if (lasts == null && l != level) lasts = LockboxLevels.Lasts.Always
             }
         }
-        val to = picked
-        if (to != null && to != LockboxAccess.Off) HowLong(s, caller, item.name, to, ends, lasts) { lasts = it }
+        // Above "For how long?": at the foot it sat behind "Done" on a small screen.
         val company = LockboxLevels.company(caller.name)
         Said(if (company == null) stringResource(R.string.lockbox_level_goes_to_maker) else stringResource(R.string.lockbox_level_goes_to, caller.name, company))
+        val to = picked
+        if (to != null && to != LockboxAccess.Off) HowLong(s, caller, item.name, to, ends, lasts) { lasts = it }
     }
 }
 
