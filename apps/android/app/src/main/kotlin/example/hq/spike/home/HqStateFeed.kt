@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.PowerManager
 import android.os.SystemClock
 import example.hq.spike.HubService
+import example.hq.spike.bridge.BridgeSupervisor
+import example.hq.spike.bridge.FollowSession
 import example.hq.spike.calendar.AndroidCalendarReader
 import example.hq.spike.capture.TaskLine
 import example.hq.spike.data.HqClient
@@ -11,6 +13,8 @@ import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.runningHelpers
 import example.hq.spike.data.inProgress
+import example.hq.spike.data.notifications
+import example.hq.spike.data.ReachFacts
 import example.hq.spike.data.LaneReport
 import example.hq.spike.data.laneQuotas
 import example.hq.spike.data.vaultSignals
@@ -23,6 +27,7 @@ import org.json.JSONObject
 /**
  * Fills [HqStateStore] from the hub poll, and only once the launcher is installed. Reads HQ every [EVERY_MS], or sooner
  * when HQ says something changed or the launcher comes on screen, as long as the phone's screen is on.
+ * While this phone shows a paired phone's HQ, the facts are that HQ's and never this phone's own.
  */
 object HqStateFeed {
     private const val EVERY_MS = 30_000L
@@ -32,11 +37,18 @@ object HqStateFeed {
     private const val ASKED_MS = 5_000L
     private const val SHORTEST_WAIT_MS = 250L
     private const val TASK_ROWS = 1
+    private const val INBOX_ROWS = 50
+    private const val FOLLOWED_CALL_SECONDS = 10L
+    private const val OWN_HQ = "own"
     const val HOME_PACKAGE = "online.agenthq.home"
 
     @Volatile private var lastAt = 0L
     /** The gap an early read must keep, or [EVERY_MS] when nothing asked for one. */
     @Volatile private var wantedGap = EVERY_MS
+
+    /** Whose facts the store holds: [OWN_HQ] or the followed phone's id; null until the first read of this process. */
+    @Volatile private var shownHq: String? = null
+    @Volatile private var followed: FollowedHq? = null
 
     /** HQ said something changed. */
     @JvmStatic
@@ -72,7 +84,7 @@ object HqStateFeed {
     /** What the alert poll already knows, so the launcher counts the same approvals the widget does. */
     @JvmStatic
     fun approvals(c: Context, count: Int, newest: String?, items: List<JSONObject>) {
-        if (!wanted(c)) return
+        if (!wanted(c) || BridgeSupervisor.followTarget(c) != null) return
         HqStateStore.update(c) {
             it.copy(
                 // These come from a read that HQ just answered, so HQ is reachable whatever the other reads did.
@@ -101,18 +113,41 @@ object HqStateFeed {
         if (waitMs(gap, lastAt, now) > 0) return
         lastAt = now
         wantedGap = EVERY_MS
-        val client = HqServices.get(c.applicationContext).background
+        val target = BridgeSupervisor.followTarget(c)
+        val source = target ?: OWN_HQ
+        if (shownHq != null && shownHq != source) HqStateStore.update(c) { cleared(it) }
+        shownHq = source
+        val client = if (target == null) HqServices.get(c.applicationContext).background else followedClient()
+        if (client == null) {
+            HqStateStore.update(c) { it.copy(bridge = HqState.Bridge.Offline) }
+            return
+        }
         // Side by side, so the launcher waits for the slowest answer and not for all of them in turn.
         val facts = runBlocking {
             val helpers = async { answered { client.runningHelpers() } }
             val tasks = async { answered { client.inProgress(TASK_ROWS) } }
             val quotas = async { runCatching { client.laneQuotas() }.getOrNull() }
             val notes = async { runCatching { recentNotes(client.vaultSignals().recent) }.getOrNull() }
-            Facts(helpers.await(), tasks.await(), quotas.await(), notes.await())
+            // This phone's own approvals come from the alert poll, which does not ask the followed HQ.
+            val inbox = async { if (target == null) null else answered { client.notifications("pending", INBOX_ROWS).items } }
+            Facts(helpers.await(), tasks.await(), quotas.await(), notes.await(), inbox.await())
         }
         val events = nextCalendarEvents(AndroidCalendarReader(c.applicationContext))
         HqStateStore.update(c) { merged(it, facts, events) }
     }
+
+    /** The followed HQ's client, made again when the bridge opens another port or gets another sign-in; null until it has one. */
+    internal fun followedClient(): HqClient? {
+        val origin = FollowSession.origin() ?: return null
+        val token = FollowSession.token() ?: return null
+        followed?.takeIf { it.origin == origin && it.token == token }?.let { return it.client }
+        val client = HqClient(token = { token }, base = origin, callSeconds = FOLLOWED_CALL_SECONDS)
+        followed = FollowedHq(origin, token, client)
+        return client
+    }
+
+    /** The facts of one HQ are dropped when home turns to another, so neither is ever shown as the other's. */
+    internal fun cleared(prev: HqState): HqState = HqState(control = prev.control, calendarEvents = prev.calendarEvents)
 
     private suspend fun <T> answered(read: suspend () -> T): T? = try {
         read()
@@ -129,7 +164,8 @@ object HqStateFeed {
         val agents = facts.helpers?.filter { !it.archived && it.alive != false }?.map { r ->
             HqState.AgentFact(r.id, r.label, r.harness, HqState.agentState(r.agentStatus), r.taskTitle, laneQuotaLabel(facts.quotas, r.harness))
         }
-        return prev.copy(
+        val base = facts.followedInbox?.let { openOnly(withInbox(prev, it, errorAt = 0L)) } ?: prev
+        return base.copy(
             bridge = HqState.Bridge.Linked,
             agents = agents ?: prev.agents,
             tasksRunning = facts.tasks?.second ?: prev.tasksRunning,
@@ -148,19 +184,27 @@ object HqStateFeed {
 
     /** Rewrites the waiting requests from a fresh pending list, reporting whether the answer failed. */
     internal fun applyInbox(c: Context, items: List<HqClient.InboxItem>, failed: Boolean) {
-        if (!wanted(c)) return
-        val waiting = items.filter { !it.silenced && InboxSections.asks(InboxWords.card(it)) }
-        val now = System.currentTimeMillis()
-        HqStateStore.update(c) {
-            it.copy(
-                approvals = waiting.size,
-                newestApproval = waiting.firstOrNull()?.title?.ifBlank { null },
-                approvalItems = approvalItemsFromInbox(waiting),
-                askItems = askItemsFromInbox(waiting),
-                approvalErrorAt = if (failed) now else 0L,
-            )
-        }
+        if (!wanted(c) || BridgeSupervisor.followTarget(c) != null) return
+        val errorAt = if (failed) System.currentTimeMillis() else 0L
+        HqStateStore.update(c) { withInbox(it, items, errorAt) }
     }
+
+    private fun withInbox(state: HqState, items: List<HqClient.InboxItem>, errorAt: Long): HqState {
+        val waiting = items.filter { !it.silenced && InboxSections.asks(InboxWords.card(it)) }
+        return state.copy(
+            approvals = waiting.size,
+            newestApproval = waiting.firstOrNull()?.title?.ifBlank { null },
+            approvalItems = approvalItemsFromInbox(waiting),
+            askItems = askItemsFromInbox(waiting),
+            approvalErrorAt = errorAt,
+        )
+    }
+
+    /** The launcher's answers go to this phone's own HQ, so what the followed one asks is only opened from home. */
+    private fun openOnly(state: HqState): HqState = state.copy(
+        approvalItems = state.approvalItems.map { it.copy(reach = ReachFacts.OPEN) },
+        askItems = state.askItems.map { it.copy(questionId = null, options = emptyList()) },
+    )
 
     internal fun applyFailure(c: Context) {
         if (!wanted(c)) return
@@ -175,7 +219,11 @@ object HqStateFeed {
         val tasks: Pair<List<TaskLine>, Int>?,
         val quotas: LaneReport?,
         val notes: List<HqState.RecentNote>?,
+        /** What waits on the followed HQ; null while this phone shows its own, or when that HQ did not answer. */
+        val followedInbox: List<HqClient.InboxItem>? = null,
     )
+
+    private class FollowedHq(val origin: String, val token: String, val client: HqClient)
 
     private fun wanted(c: Context): Boolean = try {
         c.packageManager.getPackageInfo(HOME_PACKAGE, 0); true
