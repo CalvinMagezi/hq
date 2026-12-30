@@ -4597,7 +4597,7 @@
     <string name="helpers_pair_send">Send to my computer</string>
     <string name="helpers_pair_then">Then scan the code on the computer\'s screen. This phone shows six digits: type them into the computer.</string>
     <string name="helpers_pair_scan">Scan the code</string>
-    <string name="helpers_pair_needs">The computer also needs Claude Code or Codex, signed in once. On Windows, run the line inside WSL2.</string>
+    <string name="helpers_pair_needs">The computer also needs Claude Code or Codex, signed in once. For a Windows PC, tap Add a computer above.</string>
     <string name="tasks_more">More</string>
     <string name="tasks_group_waiting">Waiting on you</string>
     <string name="tasks_group_due">Due or starting today</string>
@@ -6927,6 +6927,7 @@
     <string name="kibiina_words_hide">Hide</string>
     <string name="kibiina_words_done">I wrote them down</string>
     <string name="kibiina_words_failed">HQ could not show the words. Unlock HQ and try again.</string>
+    <string name="kibiina_words_done_failed">HQ could not clear the words. Unlock HQ and try again.</string>
     <string name="row_lockbox">Lockbox</string>
     <string name="sethint_lockbox">Your keys and sign-ins for online tools, and what used them</string>
     <string name="settings_lockbox_home">Tools, logins and keys</string>

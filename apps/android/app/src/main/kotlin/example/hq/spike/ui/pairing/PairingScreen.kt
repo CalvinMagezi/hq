@@ -660,7 +660,7 @@ private fun Computer(link: String, leftMs: Long) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, line)
         context.startActivity(Intent.createChooser(send, null))
     }
-    Text(PairingWords.countdown(leftMs), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("countdown"), textAlign = TextAlign.Center)
+    Text(ComputerLine.worksFor(PairingWords.countdown(leftMs)), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("countdown"), textAlign = TextAlign.Center)
     Body(if (windows) ComputerLine.SYSTEMS_WINDOWS else ComputerLine.SYSTEMS, Modifier.padding(top = 12.dp))
     Spacer(Modifier.height(8.dp))
     PillButton(if (windows) ComputerLine.TO_UNIX else ComputerLine.TO_WINDOWS, primary = false, tag = "computer-system") { windows = !windows }

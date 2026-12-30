@@ -163,8 +163,15 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     /** Add a computer: a code with a longer life, shown as the line that installs HQ there and joins. */
     fun addComputer() = showCode(computer = true)
 
-    /** The screen where a device that asked to pair waits for its digits, from the notice about it. It opens no new code. */
-    fun showRequest() = go(PairingScreen.Show)
+    /** From the notice about a device waiting for its digits: the screen they are typed on. It opens no new code. */
+    fun showRequest() {
+        val b = bridge.value
+        // The request ended before the notice was tapped and no code is on show: there is nothing to type into.
+        if (b.request == null && b.ticket == null && !wantsTicket) return
+        go(PairingScreen.Show)
+        // A code for a computer stays one: if the request runs out, the line is shown again and not the picture.
+        mutableUi.update { it.copy(computer = wantsComputer) }
+    }
 
     fun showCode(show: Boolean = false, computer: Boolean = false) {
         wantsTicket = true
