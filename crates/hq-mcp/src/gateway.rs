@@ -167,6 +167,13 @@ pub fn desktop_session_allowlist() -> &'static [&'static str] {
     traits::names(Trait::KeyDesktopSession)
 }
 
+/// What a paired computer's own key reaches until the owner gives that computer full access:
+/// sending text to the owner's devices (`hq send`). Nothing it can read with, start anything with
+/// or change HQ with.
+pub fn limited_device_allowlist() -> &'static [&'static str] {
+    &[hq_tools::send_to_devices::TOOL]
+}
+
 /// Build the two MCP `Tool` definitions for the gateway.
 ///
 /// Accepts the registry so the discover tool description includes the real category list.

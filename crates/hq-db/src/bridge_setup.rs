@@ -154,13 +154,48 @@ pub struct SharedModel {
     pub context: Option<u64>,
 }
 
-/// Sets or clears what `peer` shares. Only a machine pairing set up with this hub may share:
-/// returns whether a row was changed, `false` for any other peer.
+/// Whether the owner gave this paired computer full access. `false` for a computer that was not
+/// asked about, a hub, an unknown peer and a revoked one.
+pub fn full_access(db: &Database, peer: &str) -> Result<bool> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bridge_setup s JOIN bridge_peers p ON p.id = s.peer_id \
+             WHERE s.peer_id = ?1 AND s.peer_role = ?2 AND s.full_access = 1 \
+             AND p.revoked_at IS NULL)",
+            params![peer, ROLE_MACHINE],
+            |r| r.get(0),
+        )?)
+    })
+}
+
+/// Sets how much a paired computer's key opens. Taking full access away also drops a model the
+/// computer was lending. Returns whether there is such a computer.
+///
+/// Only the owner's own screens may call this: no tool and no MCP method does
+/// (`crates/hq-tools/tests/computer_access_stays_with_the_owner.rs`).
+pub fn set_full_access(db: &Database, peer: &str, full: bool) -> Result<bool> {
+    db.with_conn(|c| {
+        let changed = c.execute(
+            "UPDATE bridge_setup SET full_access = ?2, \
+             shared_model = CASE WHEN ?2 THEN shared_model END, \
+             shared_tools = CASE WHEN ?2 THEN shared_tools END, \
+             shared_context = CASE WHEN ?2 THEN shared_context END, \
+             updated_at = ?3 WHERE peer_id = ?1 AND peer_role = ?4 AND EXISTS \
+             (SELECT 1 FROM bridge_peers p WHERE p.id = ?1 AND p.revoked_at IS NULL)",
+            params![peer, full, now(), ROLE_MACHINE],
+        )?;
+        Ok(changed > 0)
+    })
+}
+
+/// Sets or clears what `peer` shares. Only a machine pairing set up with this hub, and that the
+/// owner gave full access, may share: a lent model reads every prompt and answers as HQ's own.
+/// Returns whether a row was changed, `false` for any other peer.
 pub fn set_shared(db: &Database, peer: &str, shared: Option<&SharedModel>) -> Result<bool> {
     db.with_conn(|c| {
         let changed = c.execute(
             "UPDATE bridge_setup SET shared_model = ?2, shared_tools = ?3, shared_context = ?4, \
-             updated_at = ?5 WHERE peer_id = ?1 AND peer_role = ?6",
+             updated_at = ?5 WHERE peer_id = ?1 AND peer_role = ?6 AND (?2 IS NULL OR full_access = 1)",
             params![
                 peer,
                 shared.map(|s| s.model.clone()),
@@ -179,7 +214,8 @@ pub fn shared(db: &Database) -> Result<Vec<(Setup, SharedModel)>> {
     let models: Vec<(String, String, Option<bool>, Option<i64>)> = db.with_conn(|c| {
         let mut stmt = c.prepare(
             "SELECT peer_id, shared_model, shared_tools, shared_context FROM bridge_setup \
-             WHERE peer_role = ?1 AND shared_model IS NOT NULL ORDER BY created_at, peer_id",
+             WHERE peer_role = ?1 AND shared_model IS NOT NULL AND full_access = 1 \
+             ORDER BY created_at, peer_id",
         )?;
         let rows = stmt.query_map(params![ROLE_MACHINE], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -358,9 +394,24 @@ mod tests {
             !set_shared(&db, PEER, Some(&qwen)).unwrap(),
             "a hub does not lend to its hub"
         );
+        assert!(
+            !set_full_access(&db, PEER, true).unwrap(),
+            "nor gets access"
+        );
         assert!(record(&db, &machine_row(), None).unwrap());
+        assert!(
+            !set_shared(&db, PEER, Some(&qwen)).unwrap(),
+            "a limited computer does not become HQ's model"
+        );
+        assert!(set_full_access(&db, PEER, true).unwrap());
         assert!(set_shared(&db, PEER, Some(&qwen)).unwrap());
         assert_eq!(shared(&db).unwrap(), vec![(machine_row(), qwen.clone())]);
+        // Taking access away drops the model at once, and giving it back does not restore it.
+        assert!(set_full_access(&db, PEER, false).unwrap());
+        assert!(shared(&db).unwrap().is_empty());
+        assert!(set_full_access(&db, PEER, true).unwrap());
+        assert!(shared(&db).unwrap().is_empty());
+        assert!(set_shared(&db, PEER, Some(&qwen)).unwrap());
         assert!(record(&db, &machine_row(), None).unwrap());
         assert_eq!(
             shared(&db).unwrap().len(),
@@ -375,6 +426,31 @@ mod tests {
             shared(&db).unwrap().is_empty(),
             "a revoke removes the row and the model"
         );
+    }
+
+    #[test]
+    fn full_access_is_given_one_computer_at_a_time_and_ends_with_the_pairing() {
+        let db = Database::open_memory().unwrap();
+        assert!(
+            !set_full_access(&db, PEER, true).unwrap(),
+            "nobody to give it"
+        );
+        peers::add_peer(&db, PEER, "laptop", &[], &[]).unwrap();
+        assert!(record(&db, &machine_row(), None).unwrap());
+        assert!(!full_access(&db, PEER).unwrap(), "a new pairing is limited");
+        assert!(set_full_access(&db, PEER, true).unwrap());
+        assert!(full_access(&db, PEER).unwrap());
+        assert!(record(&db, &machine_row(), None).unwrap());
+        assert!(full_access(&db, PEER).unwrap(), "setup again keeps it");
+        peers::add_peer(&db, PEER, "laptop", &[], &[]).unwrap();
+        assert!(record(&db, &machine_row(), None).unwrap());
+        assert!(
+            !full_access(&db, PEER).unwrap(),
+            "pairing again starts over"
+        );
+        set_full_access(&db, PEER, true).unwrap();
+        peers::revoke(&db, PEER).unwrap();
+        assert!(!full_access(&db, PEER).unwrap());
     }
 
     #[test]

@@ -4858,6 +4858,15 @@
     <string name="machine_agents">Agents: %1$s</string>
     <string name="machine_gb">%1$s GB</string>
     <string name="machine_manage">Add or remove a computer</string>
+    <string name="machine_access_limited">Limited. It can run helpers and send you text, but it can\'t open your HQ.</string>
+    <string name="machine_access_full">Full access. Whoever uses it can use all of your HQ.</string>
+    <string name="machine_access_give">Give full access</string>
+    <string name="machine_access_limit">Limit access</string>
+    <string name="machine_access_title">Give %1$s full access\?</string>
+    <string name="machine_access_body">Anyone using that computer, and any program on it, can then read and change everything in your HQ. You can limit it again here.</string>
+    <string name="machine_access_keep">Keep it limited</string>
+    <string name="machine_access_act">Give full access</string>
+    <string name="machine_access_failed">HQ didn\'t change that computer\'s access. Try again.</string>
     <string name="settings_page_unavailable">HQ answered, but this page is not available here. It may be switched off in this edition or setup.</string>
     <string name="settings_page_failed_said">HQ hit a problem reading this page (code %1$s). It says: %2$s</string>
     <string name="settings_page_failed">HQ hit a problem reading this page (code %1$s). Try again.</string>
