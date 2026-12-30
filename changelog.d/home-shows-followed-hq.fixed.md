@@ -1,0 +1,1 @@
+**Home shows the HQ you follow.** On a phone or tablet that shows a paired phone's HQ, the home screen's approvals, running helpers and recent notes now come from that HQ. Before, they came from the device's own empty one, so home always said nothing needs you. Tapping one opens the followed HQ, where you answer it.

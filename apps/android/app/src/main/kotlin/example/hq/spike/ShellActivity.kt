@@ -380,6 +380,11 @@ class ShellActivity : ComponentActivity() {
         countNoticeTap(intent)
         takeGiftLink(intent)
         val link = linkOf(intent) ?: return
+        // Home shows the followed HQ's facts, so its links open that HQ; this phone's own has none of what they name.
+        if (intent.getBooleanExtra(LinkActivity.OUTSIDE, false) && !link.github && example.hq.spike.bridge.BridgeSupervisor.followTarget(this) != null) {
+            followFront = true
+            return
+        }
         // Shared text is kept even when the pages cannot be closed: it joins the chat's draft, and nothing typed there is lost.
         val shared = example.hq.spike.capture.CaptureActivity.takeDraft()
         shared?.let(chat::addToDraft)
