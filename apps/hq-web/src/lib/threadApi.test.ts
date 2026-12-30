@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { parseToolArgs, toThreadMessage } from './threadApi'
+import { useThreadStore } from '~/store/threadStore'
+import { loadMessages, parseToolArgs, toThreadMessage } from './threadApi'
 
 test('a saved reply brings back its tool steps, reasoning and stop flag', () => {
   const m = toThreadMessage({
@@ -62,4 +63,29 @@ test('an offer under a reply comes back whole, and a broken one is dropped', () 
   expect(toThreadMessage({ ...base, meta: { offer } }).offer).toEqual(offer)
   expect(toThreadMessage({ ...base, meta: { offer: { ...offer, reply: '' } } }).offer).toBeUndefined()
   expect(toThreadMessage(base).offer).toBeUndefined()
+})
+
+async function loadDuringReply(threadId: string, held: string[]) {
+  const realFetch = globalThis.fetch
+  const before = useThreadStore.getState()
+  globalThis.fetch = (async () => Response.json([{ message_id: 'saved-1', thread_id: threadId, role: 'user', content: 'Is the rent paid?', created_at: '2026-01-01T08:00:00Z' }])) as typeof fetch
+  try {
+    const store = useThreadStore.getState()
+    for (const id of held) store.appendMessage(threadId, { messageId: id, threadId, role: 'user', content: 'held', createdAt: 1 })
+    store.startTurn(threadId)
+    await loadMessages(threadId)
+    return useThreadStore.getState().threadMessages[threadId]?.map((m) => m.messageId)
+  } finally {
+    globalThis.fetch = realFetch
+    // The store is shared by every test file in the run, so the turn started here must not outlive it.
+    useThreadStore.setState(before, true)
+  }
+}
+
+test('a chat opened while HQ is replying still shows what was said before', async () => {
+  expect(await loadDuringReply('busy', [])).toEqual(['saved-1'])
+})
+
+test('a message not yet confirmed is not loaded a second time during the reply', async () => {
+  expect(await loadDuringReply('sending', ['local-abc'])).toEqual(['local-abc'])
 })

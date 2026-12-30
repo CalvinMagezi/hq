@@ -42,7 +42,9 @@ export function inboxAria(count: number): string {
 
 /** Whether the address is inside the Vault. */
 export const inVault = (pathname: string) => pathname === '/notes' || pathname.startsWith('/notes/')
-const inTopics = (pathname: string) => pathname === '/topics' || pathname.startsWith('/topics/')
+/** Pages with no place of their own on the bar: each opens from Work (a row, a chip or the Settings Work group). */
+const UNDER_WORK = ['topics', 'tasks', 'goals', 'reminders', 'helpers', 'screen', 'terminals', 'send']
+export const underWork = (pathname: string) => UNDER_WORK.includes(pathname.split('/')[1] ?? '')
 
 /** The places on the bar, as the rail (`a-rail-item`) or the phone's bottom bar (`a-nav-item`) draws them. Chat is raised on the HQ mark. */
 export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
@@ -66,8 +68,8 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
         const withBadge = place.id === 'inbox' && badge
         const news = place.id === 'inbox' && !badge && away > 0
         const atWork = place.id === 'work' && running > 0
-        // Topics opens from a row in Work, so Work stays lit there.
-        const within = place.id === 'work' && inTopics(pathname) ? ' is-on' : ''
+        // Work stays lit on the pages opened from it, so the bar always says where you are.
+        const within = place.id === 'work' && underWork(pathname) ? ' is-on' : ''
         const Icon = place.id === 'chat' ? null : ICONS[place.id]
         return (
           // Not exact: the place stays lit on every address under it (/notes/Projects/Plan.md lights Notes).
@@ -104,8 +106,10 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
 /** Settings at the foot of the rail; on a phone it is the gear in the top bar. */
 export function SettingsRailLink() {
   const drawnFor = useHydrated() ? 'page' : 'shell'
+  // Activity is a Settings row with an address of its own.
+  const activity = useRouterState({ select: (r) => r.location.pathname === '/activity' })
   return (
-    <Link key={drawnFor} to="/settings" search={{}} className="a-rail-item" activeOptions={{ exact: false, includeSearch: false }}>
+    <Link key={drawnFor} to="/settings" search={{}} className={activity ? 'a-rail-item is-on' : 'a-rail-item'} activeOptions={{ exact: false, includeSearch: false }}>
       <span className="a-pill">
         <Settings className="a-ic" aria-hidden="true" />
       </span>

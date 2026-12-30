@@ -142,7 +142,8 @@ function WorkbenchPage() {
             ) : (
               <DetailPlaceholder error={detail.error} loading={detail.loading} onBack={() => select(undefined)} />
             )
-          ) : (
+          ) : list.data?.length === 0 ? null : (
+            // With no helper at all there is nothing to pick, so nothing asks for it.
             <div className="a-empty">
               <span className="a-empty-ic">
                 <Terminal className="a-ic" aria-hidden="true" />

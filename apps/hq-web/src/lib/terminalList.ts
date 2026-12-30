@@ -20,6 +20,11 @@ export function titleOf(row: TerminalRow): string {
   return row.title ? `${row.running} · ${row.title}` : row.running
 }
 
+/** HQ's note on a computer that did not answer, or null when it is only the transport's error text. */
+export function readableNote(note: string | null | undefined): string | null {
+  return note && !/unreachable:|^host '/.test(note) ? note : null
+}
+
 export function folderName(folder: string): string {
   return folder.split('/').filter(Boolean).pop() ?? folder
 }
