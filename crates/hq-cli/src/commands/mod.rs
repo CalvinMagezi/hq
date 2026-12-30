@@ -93,6 +93,8 @@ pub mod claude;
 pub mod connector;
 pub mod github;
 pub mod install;
+#[cfg(all(unix, feature = "bridge"))]
+pub mod join;
 pub mod kill;
 pub mod lite;
 pub mod logs;
