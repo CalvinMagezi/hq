@@ -1126,6 +1126,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     // above twice). It is a no-op unless `mcp_connector.tls` is on.
     tls::spawn_door(&state, app.clone());
     devices_door::spawn(&state, app.clone());
+    phone_door::spawn(&state, app.clone());
     app
 }
 

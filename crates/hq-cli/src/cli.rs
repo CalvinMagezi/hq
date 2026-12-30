@@ -262,6 +262,10 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Bridge(commands::bridge::BridgeAction),
 
+    /// Open HQ's web app on your phone from anywhere: status, on, code, off
+    #[cfg(all(unix, feature = "bridge"))]
+    Phone(commands::phone::PhoneArgs),
+
     /// Give model access to someone you trust, or receive it, with a one-time code
     #[cfg(all(unix, feature = "bridge"))]
     #[command(subcommand)]

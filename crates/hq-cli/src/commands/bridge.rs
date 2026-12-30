@@ -48,7 +48,7 @@ pub enum RoleArg {
     Hub,
 }
 
-#[derive(Args, Clone)]
+#[derive(Args, Clone, Default)]
 pub struct NetArgs {
     /// How the two machines find each other besides a direct path: auto (the default: the relay
     /// of the edge this device registered with, else the relay the paired devices were paired
@@ -1121,7 +1121,7 @@ async fn join(net: &NetArgs, db: Database, link: &str) -> Result<()> {
 }
 
 /// Registers with an edge and says what that gives this device, and what it does not yet.
-async fn register(
+pub(super) async fn register(
     net: &NetArgs,
     db: Database,
     link: &str,

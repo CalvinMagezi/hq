@@ -137,6 +137,9 @@ speaks HTTP on a local port. Each gets its own name and its own certificate. TLS
 computer, so the forwarder sees names and byte counts and nothing inside. It is off until you list an
 app.
 
+HQ's own web app is the one thing of HQ's that can be published this way, and only through its own
+switch, for the owner's phone: [PHONE_WEB_APP.md](PHONE_WEB_APP.md).
+
 On a phone there is no file to edit: open the pairing screen and, under Public address, choose
 **Serve a website**. The app asks for a name of your own and the port your program listens on, and
 writes one app, `site`, with `step_aside: true`. The program itself (a web server on the phone, for
@@ -183,7 +186,7 @@ Things to know before you publish:
 
 - **Everyone can reach it.** The app does its own sign-in if it needs one. It sees every visitor as
   `127.0.0.1`, so an app that trusts local callers (many developer tools and local model servers do)
-  is open to the whole internet once listed. HQ refuses to publish its own ports, the host gate,
+  is open to the whole internet once listed. HQ refuses to publish its own ports (its web app has a door of its own, above), the host gate,
   forwarded ports, a phone's SSH (Termux, 8022) and network debugging (5555) ports and a few other
   well-known local services; it cannot know about yours.
 - **The port is what is published.** If your app is stopped and another program takes the port, that

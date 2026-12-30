@@ -205,6 +205,9 @@ enum ClientMsg {
 /// a frame is typed or pasted words; the library's own cap (64 MB) lets a few sockets that never
 /// finish a frame fill a small server's memory.
 const MAX_CLIENT_FRAME_BYTES: usize = 4 * 1024 * 1024;
+/// How often a quiet chat socket is pinged. `hq edge` closes a connection after 120 s with no
+/// bytes either way, and proxies have limits of their own.
+const SOCKET_PING: std::time::Duration = std::time::Duration::from_secs(50);
 
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
@@ -243,6 +246,9 @@ async fn handle_ws(
     let send_state = state.clone();
     let send_lock = lock.clone();
     let mut send_task = tokio::spawn(async move {
+        // A forwarder or proxy on the way closes a socket nothing has moved on for a while.
+        let mut alive = tokio::time::interval(SOCKET_PING);
+        alive.tick().await;
         loop {
             let frame = tokio::select! {
                 f = next_frame(&mut rx) => match f {
@@ -252,6 +258,12 @@ async fn handle_ws(
                     None => break,
                 },
                 Some(f) = own_rx.recv() => f,
+                _ = alive.tick() => {
+                    if sender.send(Message::Ping(Default::default())).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
             };
             if sender.send(Message::Text(frame.into())).await.is_err() {
                 break;
