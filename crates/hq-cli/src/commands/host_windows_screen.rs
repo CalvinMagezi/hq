@@ -3,8 +3,17 @@
 //! Windows program runs `hq host windows-screen json` itself while it installs.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use serde_json::json;
+
+/// How long the self test waits for the Windows program to connect: it was only just started, and
+/// the host looks for a new link every few seconds.
+const TEST_WAIT: Duration = Duration::from_secs(30);
+const TEST_PAUSE: Duration = Duration::from_secs(2);
+/// A small picture is enough to show that looking works.
+const TEST_WIDTH: u32 = 320;
 
 pub(super) fn link_file() -> PathBuf {
     hq_core::config::HqConfig::hq_dir().join("windows-screen.json")
@@ -27,9 +36,46 @@ fn windows_path(path: &Path) -> Result<String> {
     Ok(text)
 }
 
-pub(super) fn run(arg: Option<&str>) -> Result<()> {
+/// Looks at the Windows screen once through the running host, the way a chat would. The picture is
+/// thrown away.
+fn look_once(dir: &Path) -> Result<(), String> {
+    let mut client = hq_host::Client::connect(dir)
+        .map_err(|e| format!("the HQ host is not running here (`hq host install`): {e}"))?;
+    let status = client
+        .call("screen.status", json!({}))
+        .map_err(|e| e.to_string())?;
+    if status["platform"] != "windows" || status["supported"] != true {
+        let note = status["note"].as_str();
+        return Err(note
+            .unwrap_or(
+                "the host has not opened the link to Windows; restart it (`hq host install`)",
+            )
+            .to_string());
+    }
+    client
+        .call("screen.look", json!({ "max_width": TEST_WIDTH }))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+fn test(dir: &Path) -> Result<()> {
+    let until = Instant::now() + TEST_WAIT;
+    loop {
+        match look_once(dir) {
+            Ok(()) => {
+                println!("Screen control works: HQ looked at this PC's screen.");
+                return Ok(());
+            }
+            Err(why) if Instant::now() >= until => bail!("Screen control does not work yet: {why}"),
+            Err(_) => std::thread::sleep(TEST_PAUSE),
+        }
+    }
+}
+
+pub(super) fn run(arg: Option<&str>, host_dir: &Path) -> Result<()> {
     let path = link_file();
     match arg {
+        Some("test") => return test(host_dir),
         Some("off") => {
             match std::fs::remove_file(&path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -57,7 +103,9 @@ pub(super) fn run(arg: Option<&str>) -> Result<()> {
                 println!("The host here must be running (`hq host install`).");
             }
         }
-        Some(other) => bail!("`hq host windows-screen` takes nothing or `off`, not {other:?}"),
+        Some(other) => {
+            bail!("`hq host windows-screen` takes nothing, `test` or `off`, not {other:?}")
+        }
     }
     Ok(())
 }

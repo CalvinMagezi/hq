@@ -2,7 +2,7 @@
 audience: start
 order: 50
 summary: "Install HQ on Windows: the full edition with WSL2, or HQ Lite."
-updated: 2026-12-27
+updated: 2026-12-30
 ---
 
 # HQ on Windows
@@ -20,15 +20,41 @@ There are two ways to run HQ on Windows. Pick by what your computer allows.
 **Full HQ is the default and the better choice wherever it works.** Lite exists for the computers
 where it cannot.
 
+## Add this PC to the HQ on your phone
+
+This is the common case: the phone holds HQ, and the PC runs coding agents and shows its screen.
+Have the phone at hand, then in PowerShell (an ordinary window is fine):
+
+```
+& ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Pair
+```
+
+Add `-Screen` to let HQ see and control this PC's screen too. The script installs WSL2 and Ubuntu if
+they are missing, prepares them, installs `hq` there and shows a code. On the phone, in Helpers, tap
+**Scan the code**, then type the six digits on the PC. The code works for ten minutes and the digits
+for two. When the PC cannot show a code the phone can read, the link under it is on the Windows
+clipboard and a picture of the code opens in the browser.
+
+What to expect the first time:
+
+- Windows asks for an administrator's approval to turn on WSL2, and may need a restart. Sign in
+  again and the setup carries on by itself in a new window.
+- Ubuntu asks you to make a username and password, sometimes in a window of its own. Finish that
+  window first: until then every other command into Ubuntu waits.
+- HQ cannot see or unlock a locked PC or the sign-in screen. After a restart or a power cut someone
+  signs in once, and HQ comes back by itself.
+
+Run the same line again at any time: each step looks at what is already done.
+
 ## The installer picks with you
 
-In PowerShell (a normal user is fine; it asks before doing anything):
+Without `-Pair`, for HQ that runs on this PC:
 
 ```
 irm https://agent-hq.online/install.ps1 | iex
 ```
 
-It first looks, without changing anything, at whether WSL2 works here, whether you are an
+It first looks, without changing anything, at whether WSL2 works here, whether you can approve as an
 administrator and whether virtualization is on. It recommends an edition and says why, and you can
 choose the other. `-Edition full` or `-Edition lite` skips the question, `-DryRun` shows what it
 would do, and `-Yes` accepts the defaults:
@@ -37,15 +63,15 @@ would do, and `-Yes` accepts the defaults:
 & ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Edition lite -DryRun
 ```
 
-For Full HQ it runs the steps in sections 1 and 2 below for you, each shown first and each
-skippable, and stops after the one that needs a restart. For HQ Lite it downloads the zip, checks
-the release signature and its SHA-256, unpacks it under `%LOCALAPPDATA%\hq-lite` and starts it once to see whether your
-computer lets it run. If a policy (AppLocker, Windows Defender Application Control, Smart App
-Control) refuses, it removes the file and lists what you can do instead. It does not try to get
-past the policy. It changes no system setting, never elevates itself, and Lite builds are not
-code-signed yet, so the checksum shows the download is intact, not who made it.
+For Full HQ it does sections 1 and 2 below for you. For HQ Lite it downloads the zip, checks the
+release signature and its SHA-256, unpacks it under `%LOCALAPPDATA%\hq-lite` and starts it once to
+see whether your computer lets it run. If a policy (AppLocker, Windows Defender Application Control,
+Smart App Control) refuses, it removes the file and lists what you can do instead. It does not try
+to get past the policy. It never elevates itself or changes security software, and names every
+setting before it changes it. Lite builds are not code-signed yet, so the checksum shows the download
+is intact, not who made it.
 
-The rest of this page is Full HQ by hand.
+The rest of this page is what the installer does, by hand.
 
 # Full HQ in WSL2
 
@@ -75,23 +101,47 @@ make systemd the init system, which lets HQ's host run as a service. In the Ubun
 
 ```
 printf '[boot]\nsystemd=true\n' | sudo tee /etc/wsl.conf
-```
-
-and in PowerShell run `wsl --shutdown`, then open Ubuntu again.
-
-Install what HQ needs, still in Ubuntu:
-
-```
-sudo apt update && sudo apt install -y curl openssh-server bubblewrap
-sudo systemctl enable --now ssh
+sudo apt update && sudo apt install -y curl bubblewrap
 sudo loginctl enable-linger "$USER"
 ```
 
-- `bubblewrap` is the sandbox agents run in. Ubuntu 24.04 blocks the user namespaces it needs, so
-  also run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` and keep it after reboots
-  with `echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-hq.conf`.
-- `openssh-server` is only needed when another machine's HQ will drive agents here.
-- `enable-linger` keeps HQ's host running when no Ubuntu window is open.
+- `bubblewrap` is the sandbox agents run in. Some Ubuntu kernels block the namespaces it needs. Only
+  if the file `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` exists, run
+  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` and keep it after reboots with
+  `echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-hq.conf`.
+  The usual WSL kernel has no such file.
+
+Then keep Linux running. WSL stops a distribution soon after its last window closes, even with
+lingering on and HQ's services enabled, and nothing starts it when you sign in. Two settings fix
+that. In `%USERPROFILE%\.wslconfig` (make the file if it is not there):
+
+```
+[general]
+instanceIdleTimeout=-1
+```
+
+On a PC with 8 GB of memory or less, also give Windows room, with about half the memory:
+
+```
+[wsl2]
+memory=3GB
+swap=2GB
+```
+
+And in PowerShell, start Linux with no window at each sign-in:
+
+```powershell
+Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'HQ keeps Linux running' -Value 'conhost.exe --headless wsl.exe -d Ubuntu --exec sleep infinity'
+```
+
+Run `wsl --shutdown`, then sign out and in again.
+
+A sleeping PC is not reachable. If it should stay reachable while plugged in:
+
+```powershell
+powercfg /change standby-timeout-ac 0
+powercfg /change hibernate-timeout-ac 0
+```
 
 Keep your projects in the Linux file system (`~/projects`), not under `/mnt/c`: it is much faster
 and agents handle permissions correctly there. Open them from Windows with
@@ -131,37 +181,16 @@ Linux file system on purpose: agents work much faster there and permissions beha
 
 ## 4. Pair this PC with your phone
 
-Pair the Ubuntu shell with the phone, the same way as any machine in
-[JOIN_A_MACHINE.md](JOIN_A_MACHINE.md). Run these steps inside Ubuntu.
-
-If `hq` is not installed in Ubuntu yet, install it first:
+`-Pair` above does this. By hand, inside Ubuntu:
 
 ```
-curl -fsSL https://agent-hq.online/install.sh | bash
+curl -fsSL https://agent-hq.online/install.sh | bash -s -- --channel main --pair
 ```
 
-1. Let the host's gate listen on loopback, where bridge traffic arrives, in `~/.hq/config.yaml`:
-
-   ```yaml
-   agent_host:
-     gate_listen: 127.0.0.1:7747
-     gate_allowed_sources: [127.0.0.1]
-   ```
-
-   then install the host as a login service with `hq host install`. A host already running needs a
-   restart to read the change.
-2. On the phone, open paired devices and show the pairing code. In Ubuntu run:
-
-   ```
-   hq bridge join
-   ```
-
-   and paste or scan the link. Ubuntu shows six digits; type them on the phone.
-3. Keep the bridge up. Run `hq bridge serve` as a service (WSL2 has systemd from step 1) or in a
-   terminal.
-
-The phone then lists this PC as a host, and its agents call back to the phone's HQ. After pairing, `hq bridge join` offers to add HQ to Claude Code in this Ubuntu (`hq claude add` does the same later), so Claude Code here reaches the phone's HQ too. Revoke it on the
-phone, or with `hq bridge revoke <id>` in Ubuntu.
+or, with `hq` already there, `hq bridge pair --setup`. Both turn on the host's gate on loopback,
+install the host and the bridge as services and show the code for the phone to scan. Details are in
+[JOIN_A_MACHINE.md](JOIN_A_MACHINE.md). Revoke the PC on the phone, or with
+`hq bridge revoke <id>` in Ubuntu.
 
 WSL2's network sits behind Windows. The bridge dials out from this PC, so nothing needs opening.
 
@@ -170,6 +199,7 @@ WSL2's network sits behind Windows. The bridge dials out from this PC, so nothin
 Only needed for an HQ that is not on your phone.
 
 
+Also install `openssh-server` and run `sudo systemctl enable --now ssh` in Ubuntu.
 Both machines need [Tailscale](https://tailscale.com). WSL2 has its own network, so install it
 **inside Ubuntu** (`curl -fsSL https://tailscale.com/install.sh | sh`, then
 `sudo tailscale up --hostname <name>-wsl`); that Ubuntu is its own node on your tailnet and its
@@ -189,14 +219,22 @@ Optional. In PowerShell, on this PC:
 & ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Screen
 ```
 
+It ends by asking HQ in Ubuntu to look at the screen once, so "Done" means it works. The screen
+program is not code-signed yet: another antivirus than Windows' own can freeze it without saying so.
+The installer names the antivirus it finds; add
+`%LOCALAPPDATA%\hq-screen\hq-screen.exe` to its exceptions.
+
 HQ still asks you before it looks or clicks. What it can and cannot do there is in
 [SCREEN_CONTROL.md](SCREEN_CONTROL.md).
 
 ## Limits and troubleshooting
 
-- WSL2 stops when its last window closes unless something keeps it alive; `enable-linger` and the
-  host service do that. If a session says the host is unreachable, open Ubuntu once and run
-  `hq host status`.
+- If HQ says this PC is unreachable a minute or so after it was fine, Linux was stopped: check the
+  sign-in entry and `.wslconfig` in section 1. Right after Linux starts, the host takes about twenty
+  seconds to answer.
+- Pairing that ends in "reaching the host: timed out" usually named a private relay
+  (`--relay https://relay.…`). A private relay admits only devices registered with it; pair without
+  `--relay`.
 - `cannot sandbox the agent` when starting a session: `bubblewrap` is missing, or the sysctl in step 1
   is not set. `bwrap --ro-bind / / true` should print nothing.
 - A coding agent sandboxed on Linux reads and writes freely by default (the `open` profile) but

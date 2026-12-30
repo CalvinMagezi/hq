@@ -393,8 +393,10 @@ const pickerOptions = [
                 <a href={links.windows}>Windows guide</a> has the exact commands.
               </p>
               <p>
-                A Windows PC can instead run the coding agents for an HQ on your phone: install <code>hq</code> in WSL2 and
-                pair it with the phone by QR code. For an HQ on a server, the older path is <code>hq host join</code> on the
+                A Windows PC can instead run the coding agents for an HQ on your phone. In PowerShell, run
+                <code>&amp; ([scriptblock]::Create((irm https://agent-hq.online/install.ps1))) -Pair</code>: it sets up
+                WSL2 and <code>hq</code> and shows a QR code to scan with the phone. Add <code>-Screen</code> to let HQ
+                see and control this PC's screen. For an HQ on a server, the older path is <code>hq host join</code> on the
                 PC and <code>hq host add</code> on the HQ. The full steps are in
                 <a href={links.windows}>the Windows guide</a> and <a href={links.joinMachine}>the guide for adding a machine</a>.
               </p>

@@ -26,6 +26,8 @@ Check 'firmware off but hypervisor running -> full' (Get-HqRecommendation (Facts
 Check 'no admin, no wsl -> lite'     (Get-HqRecommendation (Facts @{ IsAdmin = $false })).Edition 'lite'
 Check 'admin, no wsl yet -> full'    (Get-HqRecommendation (Facts @{ IsAdmin = $true })).Edition 'full'
 Check 'unknown firmware, admin -> full' (Get-HqRecommendation (Facts @{ VirtFirmware = $null; IsAdmin = $true })).Edition 'full'
+Check 'admin window not elevated -> full' (Get-HqRecommendation (Facts @{ CanElevate = $true })).Edition 'full'
+Check 'linux waiting for its user -> full' (Get-HqRecommendation (Facts @{ WslWaiting = $true })).Edition 'full'
 Check 'every answer explains itself' ((Get-HqRecommendation (Facts @{})).Reason.Length -gt 10) $true
 
 # Picking the release asset.
@@ -115,6 +117,35 @@ try {
 $lines = @("U`0b`0u`0n`0t`0u`0", "d`0o`0c`0k`0e`0r`0-`0d`0e`0s`0k`0t`0o`0p`0", "", "Debian (Default)")
 Check 'wsl list is cleaned' ((ConvertFrom-HqWslList -Lines $lines) -join ',') 'Ubuntu,Debian'
 
+# .wslconfig: only what is missing is added, the rest stays.
+$c = Edit-HqWslConfig -Text '' -RamGB 5.8
+Check 'small pc gets no idle stop and a memory limit' ($c.Added -join ',') 'instanceIdleTimeout=-1,memory=2GB,swap=2GB'
+Check 'the file is what WSL reads' $c.Text "[general]`r`ninstanceIdleTimeout=-1`r`n`r`n[wsl2]`r`nmemory=2GB`r`nswap=2GB`r`n"
+Check 'a second run changes nothing' (Edit-HqWslConfig -Text $c.Text -RamGB 5.8).Added.Count 0
+Check '8 GB gets a 3 GB limit' ((Edit-HqWslConfig -Text '' -RamGB 7.8).Added -contains 'memory=3GB') $true
+Check 'a big pc gets no memory limit' ((Edit-HqWslConfig -Text '' -RamGB 32).Added -join ',') 'instanceIdleTimeout=-1'
+$mine = Edit-HqWslConfig -Text "[wsl2]`nmemory=6GB`nprocessors=2`n[general]`ninstanceIdleTimeout=60000`n" -RamGB 8
+Check 'what the owner set is kept' $mine.Added.Count 0
+$part = Edit-HqWslConfig -Text "[WSL2]`r`nprocessors=2`r`n" -RamGB 8
+Check 'keys go into the section that is there' ($part.Text -match "\[WSL2\]`r`nprocessors=2`r`nmemory=4GB`r`nswap=2GB") $true
+
+# The sign-in entry, the resume entry and the WSL command line.
+Check 'keep-alive runs with no window' (Get-HqKeepAliveCommand 'Ubuntu') 'conhost.exe --headless wsl.exe -d Ubuntu --exec sleep infinity'
+$resume = Get-HqResumeCommand -Channel 'main' -Distro '' -Screen $true
+Check 'resume pairs again' ($resume -match 'install\.ps1\)\)\) -Pair -Screen"$') $true
+$long = Get-HqResumeCommand -Channel 'stable' -Distro 'Ubuntu-24.04' -Screen $true
+Check 'resume fits a RunOnce entry' ($long.Length -le 260) $true
+$wsl = Get-HqWslArguments -Distro 'Ubuntu' -User 'example' -Script "echo 'a b'`r`n"
+$shape = '^-d Ubuntu -u example -e bash -c "echo ([A-Za-z0-9+/=]+) \| base64 -d \| bash -l"$'
+Check 'the script travels as base64' ($wsl -match $shape) $true
+Check 'and arrives as written' ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[1]))) "echo 'a b'`n"
+
+# Who this computer is paired with, and which antivirus to name.
+Check 'paired names, revoked left out' ((Get-HqPairedNames -Json '[{"id":"a","name":"phone","revoked_at":null},{"id":"b","name":"old","revoked_at":5}]') -join ',') 'phone'
+Check 'an empty list' @(Get-HqPairedNames -Json '[]').Count 0
+Check 'no answer' @(Get-HqPairedNames -Json 'hq: command not found').Count 0
+Check 'only other antivirus is named' ((Select-HqThirdPartyAntivirus -Names @('Windows Defender', 'AVG Antivirus', 'Microsoft Defender Antivirus', 'AVG Antivirus')) -join ',') 'AVG Antivirus'
+
 # The whole script in dry-run mode changes nothing and exits cleanly for each edition.
 $env:HQ_INSTALL_NO_RUN = '0'
 # A child's stderr must not abort this script under Windows PowerShell 5.1.
@@ -130,6 +161,12 @@ Check 'dry run -Screen exits 0' $LASTEXITCODE 0
 Check 'dry run -Screen names the program it would run' ($out -match 'hq-screen') $true
 $bad = & (Get-Process -Id $PID).Path -NoProfile -File $script -Edition nonsense 2>&1 | Out-String
 Check 'a bad edition is refused' ($LASTEXITCODE -ne 0) $true
+$out = & (Get-Process -Id $PID).Path -NoProfile -File $script -Pair -Screen -DryRun -Yes 2>&1 | Out-String
+Check 'dry run -Pair exits 0' $LASTEXITCODE 0
+Check 'dry run -Pair says it shows a code for the phone' ($out -match 'code for the phone') $true
+Check 'dry run -Pair -Screen covers the screen too' ($out -match 'hq-screen') $true
+$bad = & (Get-Process -Id $PID).Path -NoProfile -File $script -Pair -Edition lite -DryRun 2>&1 | Out-String
+Check '-Pair with HQ Lite is refused' ($LASTEXITCODE -ne 0) $true
 
 if ($script:failed -gt 0) { Write-Host "$($script:failed) check(s) failed"; exit 1 }
 Write-Host 'all checks passed'
