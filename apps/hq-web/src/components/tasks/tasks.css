@@ -98,5 +98,8 @@
 .a-pane-list{overflow-x:hidden;min-width:0}
 .a-pane-list>*{max-width:100%;min-width:0;box-sizing:border-box}
 .a-pane-list .a-pane-head{flex-wrap:wrap}
+/* In a 360px list the buttons left the title two letters and a dot. */
+.a-pane-list .tk-head{gap:4px}
+.a-pane-list .tk-head .a-h3{min-width:max-content}
 .a-pane-list .tk-viewsw{order:5;flex:1 0 100%;max-width:100%;overflow-x:auto}
 .tk-full-title{margin:0;overflow-wrap:anywhere}

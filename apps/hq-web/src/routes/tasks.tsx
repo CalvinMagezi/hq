@@ -957,7 +957,7 @@ function TasksPage() {
 
   const listPane = (
     <>
-      <PaneHead title={t('place_tasks')}>{headButtons}</PaneHead>
+      <PaneHead className="tk-head" title={t('place_tasks')}>{headButtons}</PaneHead>
       {tabs}
       {chips}
       <div className="tk-scroll">

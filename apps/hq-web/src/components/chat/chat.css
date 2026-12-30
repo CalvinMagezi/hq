@@ -23,6 +23,8 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 /* "Enter sends" is a desktop setting: touch screens send with the button. */
 .hq-comp-enter{display:none}
 @container app (min-width:768px){.hq-comp-enter{display:flex;align-items:center;justify-content:center;gap:6px;padding-top:6px}}
+/* A touch screen has no Shift or Esc to tell of; Enter is still set under Settings. */
+@media (pointer:coarse){.hq-comp-enter{display:none}}
 .hq-thread-box{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
 .hq-thread-view{position:relative;flex:1 1 0;min-height:0}
 .hq-thread-scroll{position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column}
