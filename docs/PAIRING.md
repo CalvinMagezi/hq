@@ -204,13 +204,21 @@ Right after the six digits match, the machine sends one setup message on its own
 
 | Side | What it gets |
 |---|---|
-| Machine | its host gate offered to the hub as the service `gate`; the hub's gate key in `gate_authorized_keys`, from `127.0.0.1` only, labelled `bridge:<first 8 hex of the hub's id>`; a forward on a loopback port to the hub's `web`; a key minted for this machine alone that opens the hub's `/mcp`, used by `hq task` when no `task_peer` is configured |
+| Machine | its host gate offered to the hub as the service `gate`; the hub's gate key in `gate_authorized_keys`, from `127.0.0.1` only, labelled `bridge:<first 8 hex of the hub's id>`; a forward on a loopback port to the hub's `web`; a key minted for this machine alone for the hub's `/mcp`, which starts limited (see below) |
 | Hub | its paired-devices door (`bridge.web_listen`) offered as `web`; a forward on a loopback port to the machine's `gate`; a host named after the machine (`tcp` transport at that forward, with a gate key made for it under `~/.hq/gate/`); the machine's own forward as the `/mcp` address for agents launched there |
 
 Ports are picked on each side from 47400 to 47999 and kept. What was set up lives in the database
 (`bridge_setup`), never in `config.yaml`; the hub keeps only a hash of the machine's key. A restart,
 or running setup again, reuses the ports and the key; a new pairing starts setup over with a new
 key and revokes the old one.
+
+**What a computer may do with HQ.** Every computer starts **limited**: helpers run on it and
+`hq send` works, but its key cannot open your HQ. To give one more, open HQ on the phone, go to
+Settings, then Computers and tools, find the computer and tap **Give full access**. Full access
+means whoever uses that computer can use all of your HQ: `hq task`, HQ in Claude, `hq backup pull`
+and lending your hub a model all need it. **Limit access** takes it back at once. Nothing is changed
+or restarted on the computer either way. A computer you name in `bridge.standbys` can pull backups
+without it, since it already holds a copy.
 
 Revoking the peer from either side cleans both sides of the pairing. The revoking side marks the peer
 revoked, removes its setup row and device keys, prunes gate lines, closes forward listeners, and closes
@@ -244,8 +252,9 @@ or port as one setup would make keeps the configured one, so a setup written by 
 ### Using HQ in Claude
 
 The hub's `/mcp`, reached through the forward and opened with the machine's own key, is also what
-Claude Code and Claude Desktop on that computer can use. Nothing is written to them unless you say
-so:
+Claude Code and Claude Desktop on that computer can use. They see your HQ only on a computer you
+gave full access; on a limited one they can only send text. Nothing is written to them unless you
+say so:
 
 ```bash
 hq claude add             # Claude Code (user scope) and Claude Desktop; name the hub if there are two

@@ -38,6 +38,10 @@
   button:disabled { opacity: 0.5; cursor: default; }
   button.resume { background: var(--blue); border-color: var(--blue); color: #04141c; }
   [hidden] { display: none; }
+  #pair { margin: 0 0 12px; }
+  #pair label { display: block; margin-bottom: 4px; color: var(--muted); }
+  #pair input { text-align: left; margin-bottom: 8px; padding: 6px; }
+  #pair-line { margin: 6px 0 0; color: var(--red); }
   #notes { margin-bottom: 8px; background: var(--blue); border-color: var(--blue); color: #04141c; }
   #notes-line { margin: 0 0 8px; color: var(--muted); }
   footer { margin-top: 10px; color: var(--muted); font-size: 11px; }
@@ -58,6 +62,12 @@
   <div><dt>Host</dt><dd id="host">-</dd></div>
   <div><dt>Last command</dt><dd id="last">-</dd></div>
 </dl>
+<form id="pair" hidden>
+  <label for="code">Pairing code, from <code>hq chrome pair</code> on this device</label>
+  <input id="code" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button type="submit">Pair</button>
+  <p id="pair-line" hidden></p>
+</form>
 <button id="notes" type="button" hidden>Take notes</button>
 <p id="notes-line" hidden></p>
 <button id="toggle" type="button" disabled>...</button>

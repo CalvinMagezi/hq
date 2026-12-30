@@ -13,8 +13,10 @@ impl Server {
     /// has one bridge, and it belongs to the host HQ asks. A failure is reported and the host carries
     /// on without it.
     pub fn with_chrome_bridge(self) -> Self {
-        if let Err(e) = crate::browser::start() {
-            eprintln!("hq host: Chrome bridge not started: {e}");
+        match crate::browser::start() {
+            // Listens only once the owner has paired a browser.
+            Ok(()) => crate::browser_link::start(crate::chrome_bridge::default_socket_path()),
+            Err(e) => eprintln!("hq host: Chrome bridge not started: {e}"),
         }
         self
     }

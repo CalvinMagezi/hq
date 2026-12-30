@@ -36,6 +36,8 @@ mod awake;
 #[cfg(unix)]
 mod browser;
 #[cfg(unix)]
+pub mod browser_link;
+#[cfg(unix)]
 mod chrome_install;
 #[cfg(unix)]
 mod chrome_profiles;

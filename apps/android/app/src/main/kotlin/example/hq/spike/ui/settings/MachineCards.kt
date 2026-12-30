@@ -21,9 +21,9 @@ import example.hq.spike.ui.pairing.PairingActivity
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
-/** One card a machine, read as one thing by a screen reader. */
+/** One card a machine, read as one thing by a screen reader, with its access button read on its own. */
 @Composable
-internal fun MachineCards(cards: List<MachineCard>) {
+internal fun MachineCards(cards: List<MachineCard>, busy: Boolean, onGiveAccess: (MachineCard) -> Unit, onLimitAccess: (MachineCard) -> Unit) {
     cards.forEachIndexed { i, m ->
         Group(spaced = i > 0) {
             Column(
@@ -35,6 +35,18 @@ internal fun MachineCards(cards: List<MachineCard>) {
                 Text(m.status, style = HqType.BodySm, color = if (m.on) Mts.BrandGreen else Mts.Amber)
                 m.details.forEach { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
                 m.warnings.forEach { Text(it, style = HqType.BodySm, color = Mts.Amber) }
+                m.fullAccess?.let { full ->
+                    Text(stringResource(if (full) R.string.machine_access_full else R.string.machine_access_limited), style = HqType.BodySm, color = if (full) Mts.Ink else Mts.InkMuted)
+                }
+            }
+            m.fullAccess?.let { full ->
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(enabled = !busy, role = Role.Button) { if (full) onLimitAccess(m) else onGiveAccess(m) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Text(stringResource(if (full) R.string.machine_access_limit else R.string.machine_access_give), style = HqType.BodyBold, color = Mts.BrandBlue)
+                }
             }
         }
     }

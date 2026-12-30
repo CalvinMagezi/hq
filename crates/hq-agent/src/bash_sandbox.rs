@@ -22,6 +22,8 @@ const HQ_KEY_FILES: &[&str] = &[
     ".hq/wallet.enc",
     ".hq/seed.enc",
     ".hq/secret.key",
+    // The pairing code of a browser on the loopback link: whoever holds it can pose as the browser.
+    ".hq/browser-pairing.key",
     ".hq/hq-signing.keychain-db",
     ".hq/signing.keychain",
     // The private plane's secrets: the hub's key and the devices' preshared keys, and the userspace

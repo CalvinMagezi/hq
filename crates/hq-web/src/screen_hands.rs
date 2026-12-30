@@ -72,6 +72,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "memory", "changes", _, _]
             | ["api", "fetch-sites"]
             | ["api", "sandbox-grants", "profile"]
+            // Opens all of HQ to a paired computer's own key.
+            | ["api", "machines", _, "access"]
             | ["api", "settings", "cards", _]
             | ["api", "settings", "provider-key"]
             | ["api", "model"]

@@ -26,6 +26,12 @@ pub struct Timing {
     pub settle_ms: u64,
     /// Letters after which the first part of an answer may be said at a comma.
     pub first_part_chars: usize,
+    /// Words that stand still for this long are looked up while the person may still go on.
+    pub ahead_ms: u64,
+    /// How long the front voice waits for that look before it answers without it.
+    pub ahead_wait_ms: u64,
+    /// Quiet after a question before the person is told that the answer is coming.
+    pub meanwhile_ms: u64,
 }
 
 impl Default for Timing {
@@ -39,6 +45,9 @@ impl Default for Timing {
             lead_ms: 350,
             settle_ms: 900,
             first_part_chars: 24,
+            ahead_ms: 250,
+            ahead_wait_ms: 1_200,
+            meanwhile_ms: 4_000,
         }
     }
 }

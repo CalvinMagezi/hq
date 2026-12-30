@@ -42,10 +42,11 @@ pub(in crate::talk_api) fn cloud(
         rules: rules.iter().map(|r| r.to_string()).collect(),
     };
     Cloud {
-        model: Arc::new(CloudModel {
-            provider: Arc::new(Provider(says, Mutex::default())),
-            model: "quick".into(),
-        }),
+        model: Arc::new(CloudModel::new(
+            Arc::new(Provider(says, Mutex::default())),
+            None,
+            "quick".into(),
+        )),
         door: Door::new(state, rules, Audience::one(Recipient::new(who))),
     }
 }
@@ -72,10 +73,7 @@ fn two_and_a_local_one() -> HqConfig {
 #[tokio::test]
 async fn it_hears_only_the_words_and_its_thinking_is_not_said() {
     let provider = Arc::new(Provider(&["It is ", "sunny."], Mutex::default()));
-    let model = CloudModel {
-        provider: provider.clone(),
-        model: "quick".into(),
-    };
+    let model = CloudModel::new(provider.clone(), None, "quick".into());
     let ask = vec![
         Message::new(Role::System, "You are HQ."),
         Message::new(Role::User, "What is it like outside"),
@@ -134,6 +132,64 @@ fn a_talk_thinks_little_whatever_the_chat_is_set_to() {
         assert_eq!(for_talk(entry).effort.as_deref(), Some("none"));
         assert_eq!(for_talk(entry).model, entry.model);
     }
+}
+
+/// Counts how often its connection was opened.
+#[derive(Default)]
+struct Doorbell(std::sync::atomic::AtomicUsize);
+
+#[async_trait]
+impl LlmProvider for Doorbell {
+    fn name(&self) -> &str {
+        "doorbell"
+    }
+    async fn warm(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    async fn chat(&self, _: &ChatRequest) -> Result<ChatResponse> {
+        bail!("not asked here")
+    }
+    async fn chat_stream(&self, _: &ChatRequest) -> Result<ChunkStream> {
+        Ok(futures::stream::empty().boxed())
+    }
+}
+
+#[tokio::test]
+async fn a_quiet_connection_is_opened_again_while_the_owner_speaks() {
+    let provider = Arc::new(Doorbell::default());
+    let opened = || provider.0.load(std::sync::atomic::Ordering::Relaxed);
+    let model = CloudModel::new(provider.clone(), None, "quick".into());
+    model.soon().await;
+    assert_eq!(opened(), 1, "nothing was open yet");
+    let _ = model.write(Vec::new()).await.unwrap();
+    model.soon().await;
+    assert_eq!(opened(), 1, "it was just used");
+    let long_ago = Instant::now().checked_sub(STILL_OPEN * 2);
+    *model.used.lock().unwrap() = long_ago;
+    model.soon().await;
+    assert_eq!(opened(), 2);
+}
+
+#[tokio::test]
+async fn it_does_not_think_first_only_when_the_model_says_it_can() {
+    let plain = Arc::new(Provider(&["Slow."], Mutex::default()));
+    let at_once = Arc::new(Provider(&["Quick."], Mutex::default()));
+    let model = CloudModel::new(plain.clone(), Some(at_once.clone()), "learns-later".into());
+    for can in [None, Some(false), Some(true)] {
+        if let Some(can) = can {
+            let mut known = ANSWERS_AT_ONCE.lock().unwrap();
+            known.insert("learns-later".into(), can);
+        }
+        let _ = model.write(Vec::new()).await.unwrap();
+    }
+    assert_eq!(plain.1.lock().unwrap().len(), 2);
+    assert_eq!(at_once.1.lock().unwrap().len(), 1);
+
+    let supports = json!({ "reasoning_effort": ["none", "low", "high"], "vision": true });
+    assert!(takes(supports.as_object().unwrap(), LEAST));
+    let supports = json!({ "reasoning_effort": ["low"] });
+    assert!(!takes(supports.as_object().unwrap(), LEAST));
+    assert!(!takes(json!({}).as_object().unwrap(), LEAST));
 }
 
 #[test]

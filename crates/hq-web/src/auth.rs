@@ -63,6 +63,9 @@ pub(crate) enum ApiIdentity {
     /// The notes-scoped key: the read profile plus note writes and task work. Callers must apply
     /// `notes_allowlist()`.
     Notes,
+    /// A paired computer's own key, without full access from the owner: callers must apply
+    /// `limited_device_allowlist()`.
+    LimitedDevice,
 }
 
 /// Resolve the caller's identity against explicit key values rather than

@@ -35,7 +35,7 @@ class TalkSessionTest {
             }
         }
     }
-    private val talk = TalkSession(phone, { callee -> hq = callee; object : TalkCall { override fun send(line: String) { sent += line }; override fun close() { closed++ } } }, { waits += it }, { _, work -> later = work })
+    private val talk = TalkSession(phone, { callee -> hq = callee; object : TalkCall { override fun send(line: String) { sent += line }; override fun close() { closed++ } } }, { waits += it.total }, { _, work -> later = work })
     private val s get() = talk.state.value
 
     private fun until(what: () -> Boolean) { val end = System.nanoTime() + 5_000_000_000; while (!what()) { check(System.nanoTime() < end) { "$s $sent" }; Thread.sleep(2) } }

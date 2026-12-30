@@ -153,6 +153,7 @@ tokio-stream = "0.1"
 futures = "0.3"
 # TLS (for wss://) is added by the crates that dial out: `hq-cli` (not on Android) and `hq-desktop`.
 tokio-tungstenite = { version = "0.28", features = ["connect"] }
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 sha2 = "0.10"
 hex = "0.4"
 # Static (Model2Vec) embeddings on the device; local-only keeps out the hf-hub downloader.

@@ -32,7 +32,7 @@ interface TalkPhone {
  * One talk at a time. The phone hears and speaks, HQ on this phone runs the talk (`crates/hq-web/src/talk_api/live.rs`) and a
  * computer of the owner's lends the quick model. It outlives the screen, so a talk that is left is still saved.
  */
-class TalkSession(private val phone: TalkPhone, private val dial: (TalkCallee) -> TalkCall, private val answered: (Long) -> Unit = {}, private val later: (Long, () -> Unit) -> Unit) {
+class TalkSession(private val phone: TalkPhone, private val dial: (TalkCallee) -> TalkCall, private val answered: (TalkWaits) -> Unit = {}, private val later: (Long, () -> Unit) -> Unit) {
     private val flow = MutableStateFlow(TalkState())
     val state: StateFlow<TalkState> = flow
     private var going: Going? = null
@@ -68,7 +68,7 @@ class TalkSession(private val phone: TalkPhone, private val dial: (TalkCallee) -
         private fun tell(event: TalkEvent) {
             if (!mine(this)) return
             if (event is TalkEvent.Level) return flow.update { if (it.mood == TalkMood.Listening && !it.muted && it.phase == TalkPhase.On) it.copy(level = event.value) else it }
-            if (event is TalkEvent.Sounding) event.waits?.let { answered(it.total) }
+            if (event is TalkEvent.Sounding) event.waits?.let { answered(it) }
             TalkWire.write(event)?.let { call?.send(it.toString()) }
         }
 

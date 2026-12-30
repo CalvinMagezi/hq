@@ -2,8 +2,9 @@
 //! `backup.dir`, for a machine that keeps the copies (`hq backup pull`, `docs/BACKUP.md`).
 //!
 //! The file is already sealed with the backup key, which this route never touches. It still holds
-//! the whole vault, so it is owner-only: the web token, or a paired device's own key and only on a
-//! request that came through the paired-devices door. The routes sit outside `/api/` because the
+//! the whole vault, so it is owner-only: the web token, or the own key of a paired computer with
+//! full access (or one named to stand by), and only on a request that came through the
+//! paired-devices door. The routes sit outside `/api/` because the
 //! web sign-in middleware knows no device key; each handler checks the caller itself, and a caller
 //! with neither gets a bare 401. A name is matched against the files `hq_backup::list` finds, so a
 //! client never chooses a path.
@@ -34,10 +35,24 @@ pub(crate) async fn allowed(state: &Arc<WsState>, headers: &HeaderMap, through_d
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         bearer.is_some_and(|t| state.web_credential(&t).is_some())
-            || (through_door && crate::mcp_http::device_key_for_secret(&state, &secret))
+            || (through_door && device_may_copy(&state, &secret))
     })
     .await
     .unwrap_or(false)
+}
+
+/// A paired computer takes backups when the owner gave it full access, or named it to stand by
+/// (`bridge.standbys`), which already hands it a live copy.
+fn device_may_copy(state: &WsState, secret: &str) -> bool {
+    let Some(peer) = crate::mcp_http::device_peer_for_secret(state, secret) else {
+        return false;
+    };
+    hq_db::bridge_setup::full_access(&state.db, &peer).unwrap_or(false)
+        || state
+            .hq_config
+            .as_deref()
+            .and_then(|c| c.bridge.standbys().ok())
+            .is_some_and(|standbys| standbys.contains(&peer))
 }
 
 fn backup_dir(state: &WsState) -> Option<PathBuf> {
@@ -135,6 +150,10 @@ mod tests {
     }
 
     fn rig(with_backups: bool) -> Rig {
+        rig_with_standbys(with_backups, &[])
+    }
+
+    fn rig_with_standbys(with_backups: bool, standbys: &[&str]) -> Rig {
         let vault = tempfile::TempDir::new().unwrap();
         let dir = tempfile::TempDir::new().unwrap();
         if with_backups {
@@ -146,6 +165,7 @@ mod tests {
         state.web_auth_token = Some(WEB_TOKEN.into());
         let mut cfg = hq_core::config::HqConfig::default();
         cfg.backup.dir = Some(dir.path().to_path_buf());
+        cfg.bridge.standbys = standbys.iter().map(|s| s.to_string()).collect();
         state.hq_config = Some(Arc::new(cfg));
         let state = Arc::new(state);
         let router = crate::create_router(state.clone());
@@ -246,11 +266,27 @@ mod tests {
         }
     }
 
+    /// Naming a phone to stand by already hands it a live copy, so it needs no full access to
+    /// take the sealed one.
+    #[tokio::test]
+    async fn a_named_standby_takes_backups_with_a_limited_key() {
+        let standby = "cd".repeat(32);
+        let r = rig_with_standbys(true, &[&standby]);
+        let key = crate::mcp_http::paired_device_key(&r.state.db, &standby);
+        let (status, _) = get(&r.router, LATEST_PATH, &[("x-api-key", key)], true).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
     #[tokio::test]
     async fn a_paired_devices_own_key_works_through_the_door_only() {
         let r = rig(true);
         let key = crate::mcp_http::paired_device_key(&r.state.db, "peer-1");
         let headers = vec![("x-api-key", key)];
+        // A computer the owner has not given full access takes no copy.
+        let (status, body) = get(&r.router, LATEST_PATH, &headers, true).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(body.is_empty());
+        hq_db::bridge_setup::set_full_access(&r.state.db, "peer-1", true).unwrap();
         let (status, _) = get(&r.router, LATEST_PATH, &headers, true).await;
         assert_eq!(status, StatusCode::OK);
         let (status, _) = get(&r.router, LATEST_PATH, &headers, false).await;

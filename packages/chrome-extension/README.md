@@ -10,6 +10,26 @@ hq chrome install        # registers the native host and unpacks this extension 
 
 Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the folder it printed. Keep `hq host serve` running. Chrome only takes an unpacked extension from you, once in each profile, so repeat that in every profile you want HQ to reach (`hq chrome profiles` lists which still lack it). All of them stay connected at once, and `hq chrome status` lists the connected ones by name. HQ calls a profile what Chrome calls it; the toolbar popup lets you give it another name, shows the connection and has **Pause**: while paused the extension is disconnected and refuses every host command until resumed.
 
+## Firefox (Android first)
+
+Firefox on Android cannot start a program for an extension, so its build talks to `hq host serve` on the same device through a paired WebSocket on `127.0.0.1:47291` (`firefox/link.js`, `hq-host/src/browser_link.rs`). The host listens only after you pair, takes only extension origins, and relays nothing until both ends have proved they hold the code. The host has to run on the device the browser is on (on Android, the Termux host).
+
+```bash
+python3 packages/chrome-extension/tools/build-firefox.py   # writes target/firefox-extension/agent-hq-firefox-<version>.zip
+hq chrome pair                                             # on the device with Firefox: prints the pairing code
+hq chrome unpair                                           # ends it
+```
+
+Firefox installs only signed add-ons:
+
+1. At <https://addons.mozilla.org/developers/>, submit the zip as an add-on you distribute yourself ("On your own"), and download the signed `.xpi`.
+2. In Firefox for Android: Settings, About Firefox, tap the logo five times, go back to Settings, then **Install extension from file** and pick the `.xpi`.
+3. Open the extension from the menu, paste the pairing code, and press **Pair**.
+
+A new version needs signing and installing again; it does not update itself. Android may freeze or close Firefox in the background, and HQ reaches it only while it is running, so allow Firefox to run in the background in the device's battery settings.
+
+What differs from Chrome, because Firefox gives an extension no debugger: no trusted clicks or uploads, no steps inside another site's frame, no `console_errors` (`page_errors` from a step still works), `network_errors` lists only what the page itself remembers, and screenshots come from `tabs.captureTab`.
+
 ## Command protocol
 
 Host to extension: `{"type":"cmd","id","op","..."}` with `op` one of `tabs`, `focus`, `open`, `close`, `look`, `changes`, `act`, `act_batch`, `screenshot`, `console_errors`, `network_errors`, `describe` (role and name of controls, for the card), `login_form` (the codes of the sign-in boxes and button on a page of the sites in `allow`, for the "Sign in on Chrome" button on a Lockbox login; nothing the page wrote comes back) and `clear_filled`. Extension to host: `{"type":"cmd_result","id","profile_id","ok":true,"result":{}}` or `{"ok":false,"error":{"code","message"}}`. `look` and `changes` return `text`, lines like `[e3] button "Save"` (`[f2:e5]` inside frame 2), filtered by `scope` (`dialog`, `main`, `form`) and `query` (applied before the character cap, so a late match is not cut off). `changes` reports lines added or removed since the previous `look` or `changes` on that frame with the same `scope`, `query` and address; with no such baseline (first read, a different scope or query, or a navigation) it returns a fresh read marked `first`. Run the extension tests with `node --test packages/chrome-extension/test`. Password values and cookies are never read.
