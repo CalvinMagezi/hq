@@ -1,4 +1,5 @@
-//! Unlocking the phone this host runs on, with a PIN the owner stored there. The PIN is set only
+//! Unlocking the phone this host runs on. A lock screen that asks for nothing is just opened. One
+//! that asks for a PIN gets the one the owner stored there. The PIN is set only
 //! on that phone (`hq host phone-pin`), is never returned or logged, and is typed only into that
 //! phone, only while it says it is locked. It is kept in a file only this user can read: anything
 //! else running as this user can read it too.
@@ -11,7 +12,7 @@ use std::time::Duration;
 use hq_screen::Adb;
 use serde_json::{Value, json};
 
-use crate::phone_adb::{PhoneScreen, phone_screen};
+use crate::phone_adb::{PhoneScreen, lock_asks_nothing, phone_screen};
 use crate::screen_phone::{self_dir, self_serial};
 
 type Fail = (&'static str, String);
@@ -85,9 +86,34 @@ pub fn forget_phone_pin() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Whether a PIN is stored here for the phone with `serial`.
-pub(crate) fn can_unlock(serial: &str, dir: &Path) -> bool {
-    self_serial(dir).is_some_and(|own| own == serial) && read_pin(dir).is_some()
+/// Whether Unlock is offered for the phone with `serial`: this host runs on it, and either a PIN
+/// is stored for it or its lock screen asks for none.
+pub(crate) fn can_unlock(adb: &dyn Adb, serial: &str, dir: &Path) -> bool {
+    self_serial(dir).is_some_and(|own| own == serial)
+        && (read_pin(dir).is_some() || asks_nothing(adb, serial))
+}
+
+fn asks_nothing(adb: &dyn Adb, serial: &str) -> bool {
+    shell(adb, serial, &["dumpsys", "window", "policy"])
+        .is_ok_and(|policy| lock_asks_nothing(&policy))
+}
+
+/// A finger drawn up the middle of the screen, which is what opens a swipe-only lock screen.
+fn swipe_up(adb: &dyn Adb, serial: &str) -> Result<(), Fail> {
+    let windows = shell(adb, serial, &["dumpsys", "window", "displays"])?;
+    // `cur=1080x2400`: the screen as it is turned now, which is what `input` uses.
+    let size = windows
+        .split_whitespace()
+        .filter_map(|w| w.strip_prefix("cur=")?.split_once('x'))
+        .find_map(|(w, h)| Some((w.parse::<u16>().ok()?, h.parse::<u16>().ok()?)));
+    let Some((width, height)) = size else {
+        return Ok(());
+    };
+    let x = (width / 2).to_string();
+    let (from, to) = (height / 5 * 4, height / 5);
+    let (from, to) = (from.to_string(), to.to_string());
+    shell(adb, serial, &["input", "swipe", &x, &from, &x, &to, "200"])?;
+    Ok(())
 }
 
 fn shell(adb: &dyn Adb, serial: &str, words: &[&str]) -> Result<String, Fail> {
@@ -106,7 +132,7 @@ fn done(was_locked: bool) -> Value {
     json!({ "locked": false, "was_locked": was_locked })
 }
 
-/// Wakes the phone and types the stored PIN, if and only if it is locked.
+/// Wakes the phone and opens it if it is locked, typing the stored PIN only when it stays locked.
 pub(crate) fn unlock(
     adb: &dyn Adb,
     serial: &str,
@@ -116,7 +142,7 @@ pub(crate) fn unlock(
     if self_serial(dir).is_none_or(|own| own != serial) {
         return Err((
             "unsupported",
-            "HQ can only unlock a phone that runs its own host, with a PIN stored there".into(),
+            "HQ can only unlock a phone that runs its own host".into(),
         ));
     }
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
@@ -135,10 +161,39 @@ pub(crate) fn unlock(
         PhoneScreen::Unknown => return Err(unsure),
         PhoneScreen::Locked => {}
     }
-    let pin = read_pin(dir).ok_or((
-        "unlock_not_set",
-        "No PIN is stored for this phone. On the phone, run: hq host phone-pin".to_string(),
-    ))?;
+    // Opens a lock screen that asks for nothing, and brings up the PIN box on one that does.
+    shell(adb, serial, &["wm", "dismiss-keyguard"])?;
+    pause(SETTLE);
+    match look(adb, serial)? {
+        PhoneScreen::Open => return Ok(done(true)),
+        PhoneScreen::Unknown => return Err(unsure),
+        PhoneScreen::Locked => {}
+    }
+    let open_to_all = asks_nothing(adb, serial);
+    if open_to_all {
+        // Some phones keep a swipe-only lock screen up through `dismiss-keyguard`.
+        swipe_up(adb, serial)?;
+        pause(SETTLE);
+        match look(adb, serial)? {
+            PhoneScreen::Open => return Ok(done(true)),
+            PhoneScreen::Unknown => return Err(unsure),
+            PhoneScreen::Locked => {}
+        }
+    }
+    let Some(pin) = read_pin(dir) else {
+        return Err(if open_to_all {
+            (
+                "unlock_failed",
+                "The phone did not open. Its lock screen asks for no PIN, so open it by hand"
+                    .into(),
+            )
+        } else {
+            (
+                "unlock_not_set",
+                "No PIN is stored for this phone. On the phone, run: hq host phone-pin".into(),
+            )
+        });
+    };
     let failures: u32 = std::fs::read_to_string(dir.join(FAILURES_FILE))
         .ok()
         .and_then(|s| s.trim().parse().ok())
@@ -148,14 +203,6 @@ pub(crate) fn unlock(
             "unlock_paused",
             "The stored PIN did not work twice, so HQ stopped trying. Store it again on the phone: hq host phone-pin".into(),
         ));
-    }
-    // Asks for the PIN box. A phone with no PIN opens here.
-    shell(adb, serial, &["wm", "dismiss-keyguard"])?;
-    pause(SETTLE);
-    match look(adb, serial)? {
-        PhoneScreen::Open => return Ok(done(true)),
-        PhoneScreen::Unknown => return Err(unsure),
-        PhoneScreen::Locked => {}
     }
     // Counted before it is typed, so a try that is cut off still counts.
     write_private(&dir.join(FAILURES_FILE), &(failures + 1).to_string()).map_err(|_| {
@@ -191,6 +238,10 @@ mod tests {
         pin: &'static str,
         awake: Cell<bool>,
         locked: Cell<bool>,
+        /// Whether the lock screen asks for a PIN.
+        secure: Cell<bool>,
+        /// What opens a lock screen that asks for nothing.
+        opens_on: Cell<&'static str>,
         asked: RefCell<Vec<String>>,
     }
 
@@ -200,8 +251,21 @@ mod tests {
                 pin,
                 awake: Cell::new(false),
                 locked: Cell::new(locked),
+                secure: Cell::new(true),
+                opens_on: Cell::new("wm dismiss-keyguard"),
                 asked: RefCell::default(),
             }
+        }
+
+        fn swipe_only(opens_on: &'static str) -> Self {
+            let phone = Phone::with("2468", true);
+            phone.secure.set(false);
+            phone.opens_on.set(opens_on);
+            phone
+        }
+
+        fn did(&self, what: &str) -> bool {
+            self.asked.borrow().iter().any(|c| c.starts_with(what))
         }
 
         fn typed(&self) -> usize {
@@ -220,7 +284,16 @@ mod tests {
                     "  mWakefulness={}\n",
                     if self.awake.get() { "Awake" } else { "Asleep" }
                 ),
-                "dumpsys window policy" => format!("    showing={}\n", self.locked.get()),
+                "dumpsys window policy" => format!(
+                    "    showing={}\n    secure={}\n",
+                    self.locked.get(),
+                    self.secure.get()
+                ),
+                "dumpsys window displays" => "  init=1600x2560 cur=2560x1600\n".to_string(),
+                w if !self.secure.get() && w.starts_with(self.opens_on.get()) => {
+                    self.locked.set(false);
+                    String::new()
+                }
                 "input keyevent KEYCODE_WAKEUP" => {
                     self.awake.set(true);
                     String::new()
@@ -279,13 +352,38 @@ mod tests {
         let dir = stored("2468");
         let other = unlock(&Phone::with("2468", true), "R58AB12", dir.path(), &|_| {});
         assert_eq!(other.unwrap_err().0, "unsupported");
-        assert!(can_unlock(SERIAL, dir.path()));
-        assert!(!can_unlock("R58AB12", dir.path()));
-        std::fs::remove_file(dir.path().join(PIN_FILE)).unwrap();
-        assert!(!can_unlock(SERIAL, dir.path()));
         let phone = Phone::with("2468", true);
+        assert!(can_unlock(&phone, SERIAL, dir.path()));
+        assert!(!can_unlock(&phone, "R58AB12", dir.path()));
+        std::fs::remove_file(dir.path().join(PIN_FILE)).unwrap();
+        assert!(!can_unlock(&phone, SERIAL, dir.path()));
         assert_eq!(open(&phone, dir.path()).unwrap_err().0, "unlock_not_set");
         assert_eq!(phone.typed(), 0);
+        assert!(!phone.did("input swipe"));
+        assert!(!dir.path().join(FAILURES_FILE).exists());
+    }
+
+    #[test]
+    fn a_lock_screen_with_no_pin_opens_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("self"), "5555\n").unwrap();
+        for (opens_on, swiped) in [("wm dismiss-keyguard", false), ("input swipe", true)] {
+            let phone = Phone::swipe_only(opens_on);
+            assert!(can_unlock(&phone, SERIAL, dir.path()));
+            assert!(!can_unlock(&phone, "R58AB12", dir.path()));
+            assert_eq!(open(&phone, dir.path()).unwrap()["was_locked"], true);
+            assert!(!phone.locked.get());
+            assert_eq!(phone.did("input swipe"), swiped, "{opens_on}");
+            assert_eq!(phone.typed(), 0);
+        }
+        // Turned on its side, the finger still goes up the middle of what is shown.
+        let phone = Phone::swipe_only("input swipe");
+        open(&phone, dir.path()).unwrap();
+        assert!(phone.did("input swipe 1280 1280 1280 320 200"));
+        let stuck = Phone::swipe_only("nothing opens this");
+        assert_eq!(open(&stuck, dir.path()).unwrap_err().0, "unlock_failed");
+        assert_eq!(stuck.typed(), 0);
+        assert!(!dir.path().join(FAILURES_FILE).exists());
     }
 
     #[test]
