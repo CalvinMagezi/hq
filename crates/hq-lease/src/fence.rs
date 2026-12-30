@@ -22,6 +22,8 @@ pub fn is_fenced_method(method: &str) -> bool {
             | "agent.send_keys"
             | "agent.answer"
             | "host.exec"
+            | "coder.open"
+            | "coder.send"
             | "host.terminal_open"
             | "desktop.term_open"
             | "host.file_write"

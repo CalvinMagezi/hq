@@ -26,6 +26,11 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("e2e-worker") {
         std::process::exit(commands::e2e_worker::run(std::env::args().skip(2)));
     }
+    // HQ's coder on another computer, started the same way and for the same reason: its stdout
+    // carries protocol lines, and it reads no config.
+    if std::env::args().nth(1).as_deref() == Some("code-worker") {
+        std::process::exit(commands::code_worker::run());
+    }
     // Chrome Native Messaging host: stdout carries 4-byte LE length-prefixed JSON only.
     if std::env::args().nth(1).as_deref() == Some("chrome-bridge") {
         std::process::exit(commands::chrome_bridge::run(std::env::args().skip(2)));

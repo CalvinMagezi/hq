@@ -430,6 +430,19 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// One of the `coder.*` methods: HQ's own coder working on this machine (`hq code-worker`).
+    /// Only the built-in host can, and only a build that knows them.
+    fn coder(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot run HQ's coder", self.name()),
+        })
+    }
+
     /// Runs a self-made tool in the host's sandbox, with no network and only the folders it names.
     /// Only the built-in host can.
     fn tool_run(&self, _ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
@@ -1001,6 +1014,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn exec(&self, ask: &ExecAsk) -> Result<ExecOutcome, AgentHostError> {
         (**self).exec(ask)
+    }
+    fn coder(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).coder(method, params)
     }
     fn terminal_open(&self, name: &str, cwd: Option<&str>) -> Result<String, AgentHostError> {
         (**self).terminal_open(name, cwd)

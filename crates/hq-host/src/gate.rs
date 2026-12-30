@@ -147,6 +147,12 @@ const ALLOWED: &[&str] = &[
     "phone.start",
     "phone.stop",
     "phone.run",
+    // HQ's own coder in a worktree here (`crate::coder_jobs`): it runs behind the wall, with no key,
+    // which is less than `agent.spawn` gives.
+    "coder.open",
+    "coder.send",
+    "coder.recv",
+    "coder.close",
     "events.poll",
     "agent.spawn",
     "agent.list",

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod coder_arm;
 mod desk_arm;
 mod options;
 mod pane_token;
@@ -982,6 +983,7 @@ impl Conn {
                 Ok(json!({}))
             }
             "events.poll" => self.poll_events(&params),
+            m if m.starts_with("coder.") => self.coder_arm(m, &params),
             m if m.starts_with("desktop.")
                 || m.starts_with("e2e.")
                 || m.starts_with("browser.")

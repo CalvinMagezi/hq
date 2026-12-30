@@ -46,9 +46,13 @@ pub struct EdgeRow {
     pub base_commit: Option<String>,
     /// What the coder said at the end of its last turn.
     pub report: Option<String>,
+    /// The computer the coder runs on; `None` is HQ's own machine.
+    pub computer: Option<String>,
+    /// The checkout on that computer the coder works from.
+    pub computer_folder: Option<String>,
 }
 
-const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested, start_sha, bytes_transferred, scope, scope_drift, approved_out_of_scope, diff_stats, base_ref, base_commit, report";
+const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested, start_sha, bytes_transferred, scope, scope_drift, approved_out_of_scope, diff_stats, base_ref, base_commit, report, computer, computer_folder";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
     Ok(EdgeRow {
@@ -76,6 +80,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
         base_ref: r.get(21)?,
         base_commit: r.get(22)?,
         report: r.get(23)?,
+        computer: r.get(24)?,
+        computer_folder: r.get(25)?,
     })
 }
 
@@ -104,6 +110,36 @@ pub fn get(conn: &Connection, session_id: &str) -> Result<Option<EdgeRow>> {
             row,
         )
         .optional()?)
+}
+
+/// Sends a session's coder to `computer`, to work from the checkout in `folder` there.
+pub fn set_computer(
+    conn: &Connection,
+    session_id: &str,
+    computer: &str,
+    folder: &str,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET computer = ?1, computer_folder = ?2,
+             updated_at = datetime('now') WHERE session_id = ?3",
+        params![computer, folder, session_id],
+    )?;
+    Ok(())
+}
+
+/// Counts `tokens` against today's runs on other computers and returns today's total. Counting
+/// none reads it.
+pub fn count_computer_tokens(conn: &Connection, tokens: i64) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO computer_coder_usage (day, tokens) VALUES (date('now'), ?1)
+         ON CONFLICT(day) DO UPDATE SET tokens = tokens + ?1",
+        params![tokens],
+    )?;
+    Ok(conn.query_row(
+        "SELECT tokens FROM computer_coder_usage WHERE day = date('now')",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 /// Marks a session as the continuation of work another helper left on `branch`: the commit it

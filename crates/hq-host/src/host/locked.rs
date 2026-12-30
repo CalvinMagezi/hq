@@ -45,6 +45,8 @@ impl Host {
             pane.kill();
         }
         lock(&self.awaiting).clear();
+        #[cfg(unix)]
+        self.coder.stop_all();
         self.save();
         held
     }
