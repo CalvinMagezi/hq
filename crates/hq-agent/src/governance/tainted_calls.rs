@@ -76,6 +76,10 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     if tool == hq_tools::host_clean::TOOL && hq_tools::host_clean::changes_computer(args) {
         return Some("would remove files from a computer's disk".into());
     }
+    // Starting a circle or letting a computer into it is never silent: a member reads everything.
+    if tool == hq_tools::kibiina_circle::TOOL && hq_tools::kibiina_circle::changes_circle(args) {
+        return Some("would change who can read your Kibiina circle".into());
+    }
     // Restarting a service, stopping a program, sleeping or restarting a computer interrupts work
     // there, and a restart can leave it out of reach: never silent, and no charter lifts it.
     if tool == hq_tools::host_fix::TOOL && hq_tools::host_fix::changes_computer(args) {

@@ -153,6 +153,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::host_clean::TOOL {
         return hq_tools::host_clean::changes_computer(args);
     }
+    if tool == hq_tools::kibiina_circle::TOOL {
+        return hq_tools::kibiina_circle::changes_circle(args);
+    }
     if tool == hq_tools::host_fix::TOOL {
         return hq_tools::host_fix::changes_computer(args);
     }
@@ -792,6 +795,11 @@ impl OwnerApproval {
                 "HQ read the pull requests again after the owner approved, so the approval no \
                  longer matches what it read. Nothing merged. Call pr_merge again to ask the owner \
                  about them as they are now."
+                    .into(),
+            ),
+            Ok(_) if tool == hq_tools::kibiina_circle::TOOL => Some(
+                "What HQ sees of the circle changed after the owner approved, so nothing was \
+                 changed. Make the same call again to ask the owner about it as it is now."
                     .into(),
             ),
             Ok(_) => Some(format!(

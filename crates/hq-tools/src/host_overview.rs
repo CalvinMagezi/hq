@@ -644,6 +644,7 @@ pub fn create_host_tools_in_chat(
     )));
     tools.push(Box::new(crate::host_clean::HostCleanTool::new(db.clone())));
     tools.push(Box::new(crate::host_fix::HostFixTool::new(db.clone())));
+    tools.push(Box::new(crate::kibiina_circle::KibiinaCircleTool::new()));
     tools.push(Box::new(crate::host_undo::HostUndoTool::new(db.clone())));
     tools.push(Box::new(crate::desktop_mod::DesktopModTool::new()));
     tools.push(Box::new(crate::e2e::E2eTool::new().with_db(db.clone())));

@@ -54,6 +54,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "offers", "answer"]
             | ["api", "suggestions", "now", "answer"]
             | ["api", "secrets", "fulfill", _]
+            // Shows, or forgets for good, the words that open the owner's circle.
+            | ["api", "kibiina", "words", "show" | "done"]
             // Signs the owner in with a saved login.
             | ["api", "lockbox", "items", _, "sign-in"]
             | ["api", "verification", "audits", _]

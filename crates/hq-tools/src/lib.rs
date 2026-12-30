@@ -88,6 +88,7 @@ pub mod inbox_clear;
 pub mod intake;
 pub mod job_card;
 pub mod kept;
+pub mod kibiina_circle;
 pub mod link_capture;
 pub mod look_at_image;
 pub mod machines;

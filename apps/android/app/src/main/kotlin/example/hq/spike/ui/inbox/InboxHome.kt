@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
+import example.hq.spike.ui.kibiina.KibiinaWordsCard
 import example.hq.spike.ui.secrets.SecretReceiptCard
 import example.hq.spike.ui.secrets.SecretRequestCard
 import example.hq.spike.ui.shell.HqIcons
@@ -72,7 +73,7 @@ internal fun InboxHome(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCar
     val w = rememberWords()
     val list = rememberLazyListState()
     example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Inbox, list)
-    val nothing = mine.isEmpty() && ui.secrets.isEmpty() && ui.secretReceipts.isEmpty() && ui.loaded && !ui.offline
+    val nothing = mine.isEmpty() && ui.secrets.isEmpty() && ui.secretReceipts.isEmpty() && ui.kibiina == null && ui.loaded && !ui.offline
     LazyColumn(Modifier.fillMaxSize().testTag("inbox-home"), state = list, contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ui.banner?.let { b -> item(key = "notif-banner") { NotifBanner(b, actions) } }
         if (nothing) {
@@ -87,6 +88,7 @@ internal fun InboxHome(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCar
             if (BatchApprove.offered(batch) || ui.batchNote != null) item(key = "batch-approve") { BatchApproveCard(batch, ui.batchBusy, ui.offline, ui.batchNote) { actions.onApproveLowRisk(batch) } }
             if (ui.handoffsSafe >= HandoffDesk.MIN || ui.handoffNote != null) item(key = "handoff-desk") { HandoffDeskCard(ui.handoffsSafe, ui.handoffBusy, ui.offline, ui.handoffNote, actions.onFileHandoffs) }
             if (!ui.loaded && mine.isEmpty() && !ui.offline) item(key = "skeleton") { example.hq.spike.ui.shell.SkeletonCards() }
+            ui.kibiina?.let { words -> item(key = "kibiina-words") { KibiinaWordsCard(words, actions.onKibiinaShow, actions.onKibiinaDone) } }
             items(ui.secretReceipts, key = { "secret-receipt-${it.resolution.requestId}" }) { SecretReceiptCard(it.resolution) }
             items(ui.secrets, key = { "secret-${it.requestId}" }) { req -> SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
             if (ui.offline) item(key = "offline") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(if (mine.isEmpty()) R.string.inbox_needs_offline_none else R.string.inbox_needs_offline_last), actions.onRefresh, inset = 0.dp) }

@@ -4,6 +4,8 @@ import { Check, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { LoadFailed } from '~/components/ui/LoadFailed'
 import { SecretRequestCard } from '~/components/ui/SecretRequestCard'
+import { KibiinaWordsCard } from '~/components/ui/KibiinaWordsCard'
+import { useKibiinaWords } from '~/lib/kibiinaApi'
 import { PENDING_SECRETS_QUERY_KEY, SECRET_REQUEST_SOURCE, secretReceiptText, type SecretResolution } from '~/lib/secretsApi'
 import { usePendingSecrets } from '~/lib/usePendingSecrets'
 import { AWAY_LINES, INBOX_CARDS, isTrouble } from '~/lib/inboxSections'
@@ -70,6 +72,7 @@ export function InboxHome(p: InboxViewProps) {
   const rings = useRings()
   const [showAll, setShowAll] = useState(false)
   const pendingSecretsQuery = usePendingSecrets(true)
+  const kibiinaWords = useKibiinaWords(true).data
   const [secretReceipts, setSecretReceipts] = useState<SecretResolution[]>([])
   const answered = new Set(secretReceipts.map((r) => r.request_id))
   const secrets = (pendingSecretsQuery.data ?? []).filter((req) => !answered.has(req.request_id))
@@ -85,7 +88,7 @@ export function InboxHome(p: InboxViewProps) {
   const folded = mine.length - shown.length
   const away = p.away ?? []
   const since = away.length > 0 ? clockTime(away[away.length - 1].created_at) : ''
-  const quiet = mine.length === 0 && secrets.length === 0 && secretReceipts.length === 0
+  const quiet = mine.length === 0 && secrets.length === 0 && secretReceipts.length === 0 && !kibiinaWords
   const known = p.checkedAt !== null && !p.loadFailed
 
   return (
@@ -118,6 +121,7 @@ export function InboxHome(p: InboxViewProps) {
                 <h3 className="a-grp">{t('inbox_tab_needs')}</h3>
                 <HandoffDesk items={mine} onDone={p.onRefresh} />
                 <BatchApproveDesk items={mine} onDone={p.onRefresh} />
+                {kibiinaWords && <KibiinaWordsCard waiting={kibiinaWords} />}
                 {secretReceipts.map((res) => (
                   <section key={res.request_id} className="a-card" data-testid="secret-request-receipt" aria-label={t('secret_receipt_label')}>
                     <p className="text-xs break-words">{secretReceiptText(res)}</p>

@@ -516,6 +516,8 @@ fn changes_hq(tool: &str, args: &Value, lines: &Lines) -> bool {
     // What a chat may set about HQ itself, and what every later chat loads.
     if traits::has(tool, Trait::ZoneC) && !PLANS.contains(&tool)
         || matches!(tool, "desktop_mod" | "helper_setup")
+        // Who may read the owner's circle is never decided by a setting.
+        || tool == crate::kibiina_circle::TOOL && crate::kibiina_circle::changes_circle(args)
         // Moving a host forward to its own signed release changes nothing about what HQ may do.
         || tool == crate::host_update::TOOL
             && crate::host_update::changes_computer(args)

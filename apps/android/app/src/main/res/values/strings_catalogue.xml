@@ -6911,6 +6911,13 @@
     <string name="secret_request_deliver_failed">Failed to deliver secrets</string>
     <string name="secret_request_cancel_failed">Failed to cancel secret request</string>
     <string name="secret_receipt_label">Secret delivery receipt</string>
+    <string name="kibiina_words_title">The words for your circle %1$s</string>
+    <string name="kibiina_words_body">%1$s started it. Write these words on paper: without them, losing your devices loses the data.</string>
+    <string name="kibiina_words_kept">HQ forgets them within 30 minutes.</string>
+    <string name="kibiina_words_show">Show the words</string>
+    <string name="kibiina_words_hide">Hide</string>
+    <string name="kibiina_words_done">I wrote them down</string>
+    <string name="kibiina_words_failed">HQ could not show the words. Unlock HQ and try again.</string>
     <string name="row_lockbox">Lockbox</string>
     <string name="sethint_lockbox">Your keys and sign-ins for online tools, and what used them</string>
     <string name="settings_lockbox_home">Tools, logins and keys</string>

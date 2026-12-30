@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import example.hq.spike.ui.kibiina.KibiinaWordsCard
 import example.hq.spike.ui.secrets.SecretReceiptCard
 import example.hq.spike.ui.secrets.SecretRequestCard
 import example.hq.spike.ui.secrets.receiptsOfChat
@@ -208,8 +209,9 @@ fun ChatNeeds(
 ) {
     val secrets = secretsOfChat(ui.secrets, threadId)
     val receipts = receiptsOfChat(ui.secretReceipts, threadId)
-    if (cards.isEmpty() && resolved.isEmpty() && secrets.isEmpty() && receipts.isEmpty()) return
+    if (cards.isEmpty() && resolved.isEmpty() && secrets.isEmpty() && receipts.isEmpty() && ui.kibiina == null) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ui.kibiina?.let { KibiinaWordsCard(it, actions.onKibiinaShow, actions.onKibiinaDone) }
         for (r in receipts) SecretReceiptCard(r.resolution)
         for (req in secrets) key(req.requestId) { SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
         for (r in resolved) ResolvedStub(r)

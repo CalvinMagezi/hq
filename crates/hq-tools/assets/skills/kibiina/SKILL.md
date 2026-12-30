@@ -20,11 +20,17 @@ Kibiina keeps one encrypted history across a small group of the owner's devices 
 ## First
 
 1. `host_list`, pick the computer. `host_run` `["which", "kibiina"]` (no card). Missing: say so, and that the install line is in the README at github.com/CalvinMagezi/kibiina. Do not install it yourself.
-2. `["kibiina", "doctor"]` then `["kibiina", "status"]`. Every `kibiina` call is a card: run few.
+2. `["kibiina", "doctor"]` then `["kibiina", "status"]`. Every `kibiina` call through `host_run` is a card: run few.
+
+## The circle and its computers
+
+Use `kibiina_circle`, not `host_run`. `look` (no card) says which computers have Kibiina and are in the circle. `create` starts a circle: the eight words go only to the owner's screen, never to you. `add` lets another computer in with one card; HQ carries the codes itself, and none of them reaches you. A member reads everything in the circle, so ask the owner before adding a computer somebody else uses. Kibiina itself has no published release yet, so a computer without it needs a build from source.
+
+The keeper (`kibiina hub`, on a computer that stays on) is still set up by the owner by hand. Without one, a new member gets the keys and nothing is copied to it.
 
 ## What only the owner does
 
-`setup`, `init`, `join` a new device, `restore`, `restore-test`, `new-words`, `app key`, `app pack` (it signs with the owner's key and passphrase), `link`. They print or ask for the eight recovery words, a passphrase or the private link line. HQ refuses to run most of them. Give the owner the exact command to type, and never ask them to paste the words back.
+`setup`, `restore`, `restore-test`, `new-words`, `app key`, `app pack` (it signs with the owner's key and passphrase), `link`. They print or ask for the eight recovery words, a passphrase or the private link line. HQ refuses to run most of them. Give the owner the exact command to type, and never ask them to paste the words back.
 
 ## Commands HQ runs
 

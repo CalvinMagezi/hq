@@ -57,6 +57,7 @@ fn tool_label(tool: &str) -> &'static str {
         "host_terminal" => "Type into a terminal on a computer",
         "computer_screen" => "Click and type on a computer",
         "host_update" => "Update HQ on a computer",
+        "kibiina_circle" => "Change your Kibiina circle",
         "host_send" => "Type into a helper",
         "bash" => "Run a command",
         "write_file" | "edit_file" | "file_edit_batch" | "rollback_file" => "Change a file",

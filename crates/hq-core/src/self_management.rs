@@ -178,6 +178,13 @@ pub const TOOLS: &[Entry] = &[
         instead: "ask in the main chat to clean up a computer's disk",
     },
     Entry {
+        tool: "kibiina_circle",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to change the Kibiina circle",
+    },
+    Entry {
         tool: "host_fix",
         class: Class::Change,
         withheld_on: NOT_TYPED,

@@ -55,6 +55,7 @@ mod helper_runs_api;
 mod helper_setup_api;
 mod host_state;
 mod kept_files;
+mod kibiina_api;
 mod lane_quotas_api;
 mod list_etag;
 mod lock_guard;

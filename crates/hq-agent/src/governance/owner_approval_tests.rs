@@ -702,6 +702,7 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
             json!({"action": "apply", "host": "mac", "ids": ["cache:npm"]}),
         ),
         ("host_fix", json!({"action": "sleep", "host": "mac"})),
+        ("kibiina_circle", json!({"action": "add", "host": "mac"})),
         (
             "host_undo",
             json!({"action": "undo", "host": "mac", "id": "r1abc"}),
