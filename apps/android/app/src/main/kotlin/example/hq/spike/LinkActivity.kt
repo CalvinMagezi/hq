@@ -14,8 +14,13 @@ class LinkActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val link = intent?.dataString
-        startActivity(Intent(this, ShellActivity::class.java).putExtra(Links.EXTRA, link).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        startActivity(Intent(this, ShellActivity::class.java).putExtra(Links.EXTRA, link).putExtra(OUTSIDE, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
         overridePendingTransition(0, 0)
+    }
+
+    companion object {
+        /** Set on a link that came from outside the app, such as the home screen's. */
+        const val OUTSIDE = "outside_link"
     }
 }
