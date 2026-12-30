@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.BridgeWire
+import example.hq.spike.bridge.PairRequestNotice
 import example.hq.spike.ui.theme.HqTheme
 
 /**
@@ -30,8 +31,15 @@ class PairingActivity : ComponentActivity() {
         setContent { HqTheme { PairingHost(vm, ::finish) } }
     }
 
+    override fun onStart() {
+        super.onStart()
+        PairRequestNotice.screenVisible = true
+        PairRequestNotice.clear(this)
+    }
+
     override fun onStop() {
         super.onStop()
+        PairRequestNotice.screenVisible = false
         vm.onHidden()
     }
 
@@ -46,6 +54,8 @@ class PairingActivity : ComponentActivity() {
         diagnostics(intent)
         when (intent.getStringExtra(EXTRA_SCREEN)) {
             "show" -> vm.showCode()
+            SCREEN_COMPUTER -> vm.addComputer()
+            SCREEN_REQUEST -> vm.showRequest()
             "scan" -> vm.go(PairingScreen.Scan)
             "paste" -> vm.go(PairingScreen.Paste)
         }
@@ -67,5 +77,8 @@ class PairingActivity : ComponentActivity() {
         const val EXTRA_LINK = "link"
         /** `adb shell am start -n example.hq.spike/.ui.pairing.PairingActivity --es screen show` opens a screen directly. */
         const val EXTRA_SCREEN = "screen"
+        const val SCREEN_COMPUTER = "computer"
+        /** A device waits for its digits (the notice about it opens this). */
+        const val SCREEN_REQUEST = "request"
     }
 }

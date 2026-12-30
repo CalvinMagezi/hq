@@ -257,6 +257,15 @@ pub(crate) enum Commands {
         action: EdgeAction,
     },
 
+    /// Join this computer to the HQ on your phone, with the link the phone shows
+    #[cfg(all(unix, feature = "bridge"))]
+    Join {
+        /// The phone's link (hqpair://...), from Pair a device, Add a computer. Asked for when left out
+        link: Option<String>,
+        #[command(flatten)]
+        net: commands::bridge::NetArgs,
+    },
+
     /// Pair your machines with a QR code: pair, join, ping, peers, revoke
     #[cfg(all(unix, feature = "bridge"))]
     #[command(subcommand)]

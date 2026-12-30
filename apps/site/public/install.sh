@@ -4,6 +4,7 @@
 #   curl -fsSL https://agent-hq.online/install.sh | bash
 #   curl -fsSL https://agent-hq.online/install.sh | bash -s -- --channel main --prefix ~/bin
 #   curl -fsSL https://agent-hq.online/install.sh | bash -s -- --pair    # a computer for the phone's helpers
+#   curl -fsSL https://agent-hq.online/install.sh | bash -s -- --join 'hqpair://...'    # the line the phone gives
 #
 # It downloads the channel pointer and manifest, verifies their minisign signatures
 # against the key below, checks the archive SHA-256, and only then installs the binary.
@@ -24,6 +25,8 @@ PREFIX="${HQ_PREFIX:-$HOME/.local/bin}"
 WEB=1
 WEB_ONLY=0
 PAIR=0
+JOIN=""
+AT_LEAST=""
 WORK=""
 USE_FALLBACK=0
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/agent-hq"
@@ -35,6 +38,7 @@ cleanup() { [ -z "$WORK" ] || rm -rf "$WORK"; }
 usage() {
     cat <<'USAGE'
 usage: install.sh [--channel stable|main] [--prefix DIR] [--no-web | --web-only] [--pair]
+                  [--join LINK] [--at-least VERSION]
 
   --channel   release channel (default: stable)
   --prefix    directory for the hq binary (default: ~/.local/bin, or $HQ_PREFIX)
@@ -42,6 +46,10 @@ usage: install.sh [--channel stable|main] [--prefix DIR] [--no-web | --web-only]
   --web-only  install only the web UI, for an hq built from source (any platform, no bun)
   --pair      set this computer up to run helpers for the HQ on your phone: install hq without
               the web UI, then run `hq bridge pair --setup`, which shows a code for the phone to scan
+  --join      the same, from the other side: LINK is the one the phone shows (Pair a device, Add a
+              computer). This computer then shows six digits to type on the phone. Nothing is typed
+              here, so a coding agent can run it for you
+  --at-least  the version the phone runs: when the stable release is older, take the main channel
 
 The first download is verified with the minisign tool when it is installed, otherwise with
 OpenSSL 1.1.1 or newer, otherwise (on a Mac with neither) with the release's second, ECDSA
@@ -263,35 +271,11 @@ install_web() {
     say "Installed the web UI in $DATA_DIR/web/dist"
 }
 
-main() {
-    while [ $# -gt 0 ]; do
-        case "$1" in
-            --channel) [ $# -ge 2 ] || die "--channel needs a value"; CHANNEL="$2"; shift 2 ;;
-            --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX="$2"; shift 2 ;;
-            --no-web) WEB=0; shift ;;
-            --web-only) WEB_ONLY=1; shift ;;
-            --pair) PAIR=1; WEB=0; shift ;;
-            -h | --help) usage; exit 0 ;;
-            *) die "unknown option: $1 (try --help)" ;;
-        esac
-    done
-    [ "$PAIR" -eq 0 ] || [ "$WEB_ONLY" -eq 0 ] || die "--pair installs hq itself; it cannot be used with --web-only"
-    printf '%s' "$CHANNEL" | grep -Eq '^[A-Za-z0-9_.-]+$' || die "--channel must be a plain name"
-    for tool in curl tar awk sed base64; do
-        command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
-    done
-    check_can_verify
-    preflight
-
-    local plat release name version manifest_url tail want url
-    [ "$WEB_ONLY" -eq 0 ] || [ "$WEB" -eq 1 ] || die "--web-only and --no-web together install nothing"
-    # The web UI archive is the same for every platform, so a source build on a machine with no
-    # prebuilt binary (an Intel Mac) can still fetch it.
-    if [ "$WEB_ONLY" -eq 1 ]; then plat="web UI"; else plat="$(platform)"; fi
-    release="$BASE_URL/$REPO/releases/download"
-    WORK="$(mktemp -d)"
-    trap cleanup EXIT
-
+# The newest build of $CHANNEL, from its signed pointer and manifest. Sets version and
+# manifest_url (locals of main) and leaves the manifest in $WORK. Arguments: platform release-url.
+look_up() {
+    local plat="$1" release="$2"
+    local tail
     say "Looking up the $CHANNEL release for $plat"
     local pointer="$release/channel-$CHANNEL/channel-$CHANNEL.json"
     # Mac builds are published after the release, with a pointer of their own.
@@ -324,6 +308,68 @@ main() {
         || die "the manifest does not match the channel pointer"
     verify_signature "$WORK/manifest.json" "$WORK/manifest.json.minisig" || die "the manifest signature does not verify"
     [ "$(json_string version "$WORK/manifest.json")" = "$version" ] || die "the manifest version differs from the pointer"
+}
+
+# The build number of a version like 0.9.2-main.1940, or nothing.
+build_number() {
+    case "$1" in
+        *-main.*) printf '%s' "${1##*-main.}" | grep -E '^[0-9]+$' || true ;;
+    esac
+}
+
+# Whether version $1 is an older build than version $2. A version with no build number counts as not older.
+older() {
+    local a b
+    a="$(build_number "$1")"
+    b="$(build_number "$2")"
+    [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
+}
+
+main() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --channel) [ $# -ge 2 ] || die "--channel needs a value"; CHANNEL="$2"; shift 2 ;;
+            --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX="$2"; shift 2 ;;
+            --no-web) WEB=0; shift ;;
+            --web-only) WEB_ONLY=1; shift ;;
+            --pair) PAIR=1; WEB=0; shift ;;
+            --join) [ $# -ge 2 ] || die "--join needs the link from the phone"; JOIN="$2"; WEB=0; shift 2 ;;
+            --at-least) [ $# -ge 2 ] || die "--at-least needs a version"; AT_LEAST="$2"; shift 2 ;;
+            -h | --help) usage; exit 0 ;;
+            *) die "unknown option: $1 (try --help)" ;;
+        esac
+    done
+    [ "$PAIR" -eq 0 ] || [ "$WEB_ONLY" -eq 0 ] || die "--pair installs hq itself; it cannot be used with --web-only"
+    if [ -n "$JOIN" ]; then
+        [ "$PAIR" -eq 0 ] || die "use --join or --pair, not both"
+        [ "$WEB_ONLY" -eq 0 ] || die "--join installs hq itself; it cannot be used with --web-only"
+        case "$JOIN" in
+            hqpair://* | hqpair1.*) ;;
+            *) die "that is not a link from the phone: it starts with hqpair://. Copy the whole line again" ;;
+        esac
+    fi
+    printf '%s' "$CHANNEL" | grep -Eq '^[A-Za-z0-9_.-]+$' || die "--channel must be a plain name"
+    for tool in curl tar awk sed base64; do
+        command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
+    done
+    check_can_verify
+    preflight
+
+    local plat release name version manifest_url want url
+    [ "$WEB_ONLY" -eq 0 ] || [ "$WEB" -eq 1 ] || die "--web-only and --no-web together install nothing"
+    # The web UI archive is the same for every platform, so a source build on a machine with no
+    # prebuilt binary (an Intel Mac) can still fetch it.
+    if [ "$WEB_ONLY" -eq 1 ]; then plat="web UI"; else plat="$(platform)"; fi
+    release="$BASE_URL/$REPO/releases/download"
+    WORK="$(mktemp -d)"
+    trap cleanup EXIT
+
+    look_up "$plat" "$release"
+    if [ -n "$AT_LEAST" ] && [ "$CHANNEL" = "stable" ] && older "$version" "$AT_LEAST"; then
+        say "The stable release ($version) is older than your phone ($AT_LEAST), so this takes the main channel"
+        CHANNEL="main"
+        look_up "$plat" "$release"
+    fi
 
     if [ "$WEB_ONLY" -eq 1 ]; then
         artifact_sha256 "hq-web-$version.tar.gz" "$WORK/manifest.json" | grep -Eq '^[0-9a-f]{64}$' \
@@ -366,6 +412,10 @@ main() {
         *) echo; echo "Add $PREFIX to your PATH, for example: export PATH=\"$PREFIX:\$PATH\"" ;;
     esac
     warn_other_installs
+    if [ -n "$JOIN" ]; then
+        join_phone
+        return 0
+    fi
     if [ "$PAIR" -eq 1 ]; then
         pair_with_phone
         return 0
@@ -380,6 +430,23 @@ Next steps:
 
 Always-on server with signed automatic updates: https://github.com/$REPO/blob/main/deploy/README.md
 NEXT
+}
+
+# Joining types nothing here (the digits go into the phone), so it runs with no terminal too. With
+# one, hq may ask a yes or no question after setup, and under `curl | bash` standard input is the script.
+join_phone() {
+    local input=/dev/null
+    if { : </dev/tty; } 2>/dev/null; then input=/dev/tty; fi
+    echo
+    say "Joining this computer to your HQ"
+    # An older release has no `hq join`; the longer form does the same without the check at the end.
+    if "$PREFIX/hq" join --help >/dev/null 2>&1; then
+        "$PREFIX/hq" join "$JOIN" <"$input" \
+            || die "hq is installed, see above for what is left. A link works once: to try again, get a new line from the phone"
+    else
+        "$PREFIX/hq" bridge join "$JOIN" --setup <"$input" \
+            || die "hq is installed but not joined. A link works once: get a new line from the phone and run it again"
+    fi
 }
 
 # The pairing asks for six digits, and under `curl | bash` standard input is the script, so the
