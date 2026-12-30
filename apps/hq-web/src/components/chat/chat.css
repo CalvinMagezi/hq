@@ -221,6 +221,19 @@ dialog.hq-sheet.hq-window-sheet .a-sheet-body>*{flex-shrink:0}
   .hq-top-chat-actions:not(:empty){display:inline-flex}
   .a-top:has(.hq-top-chat-actions:not(:empty)){border-bottom:1px solid var(--hairline)}
 }
+/* A touch screen has one header at any width, as the phone does. This also reaches older Android system
+   browsers (a tablet's WebView), which ignore every @container rule and so showed both headers. */
+@media (pointer:coarse){
+  html:not([data-embed="1"]) .hq-chat-head{display:none}
+  .hq-top-chat-actions:not(:empty){display:inline-flex}
+  .a-top[data-place="chat"]{border-bottom:1px solid var(--hairline)}
+  /* One magnifier: the chat's own search, which leads on to the Vault. From 1024 px the other is a labelled field. */
+  @container app (max-width:1023px){.a-top[data-place="chat"] .a-find{display:none}}
+}
+/* The same on an engine without container queries, up to the width where the other becomes that field. */
+@media (pointer:coarse) and (max-width:1023px){
+  @supports not (container-type:inline-size){.a-top[data-place="chat"] .a-find{display:none}}
+}
 @container app (max-width:479px){
   .a-top:has(.hq-top-chat-actions:not(:empty)) .a-bal{max-width:108px}
   .a-top:has(.hq-top-chat-actions:not(:empty)) .a-find,

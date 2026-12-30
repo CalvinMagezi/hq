@@ -77,6 +77,7 @@ import { syncPushSubscription } from '~/lib/webPush'
 import { fetchSetupStatus, isSetupExempt, shouldRedirectToSetup, showsNoSignIn } from '~/lib/setupApi'
 import { EMBED_HEAD_SCRIPT, readEmbedFlag } from '~/lib/embedHost'
 import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
+import { useOfferLeaveMirror } from '~/lib/mirror'
 import { TopBarSlotContext } from '~/lib/topBarSlot'
 import { useHydrated } from '~/lib/useHydrated'
 import { useQueryClient } from '@tanstack/react-query'
@@ -309,6 +310,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   useNeedsYouCount()
   useTopicsNow()
   usePrintInLight()
+  useOfferLeaveMirror()
   const signInNeeded = useSyncExternalStore(onSignInChange, needsSignIn, () => false)
   const pathname = useRouterState({ select: (r) => r.location.pathname })
   // The frame is drawn for the shell's address until the page has hydrated: its title, whether it is a
@@ -490,7 +492,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
         {/* Signed out, only Sign in shows: no places, no gear (FirstRun 2). */}
         {!embedded && !signedOut && <AppRail />}
         {!embedded && (
-          <header className="a-top">
+          <header className="a-top" data-place={framePath.split('/')[1] || undefined}>
             <HeaderTitle
               title={placeTitle(framePath)}
               connection={connection}

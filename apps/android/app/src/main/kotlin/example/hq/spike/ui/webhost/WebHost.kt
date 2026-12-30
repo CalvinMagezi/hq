@@ -21,7 +21,10 @@ enum class WebPage(val slug: String, @StringRes val title: Int, @StringRes val s
     Send("send", R.string.web_send, R.string.web_line_send, "/send"),
     /** Only opened from the Public address screen, with the pending request as its entry. */
     Connect("connect", R.string.web_connect, R.string.web_line_connect, "/connect"),
-    /** Another paired phone's whole web app, shown through the bridge while this phone shows that HQ. It keeps its own header. */
+    /**
+     * Another paired phone's whole web app, shown through the bridge while this device shows that HQ. It fills the screen with no
+     * bar of the app's own, so it looks like that phone; [title] and [subtitle] are only for its failure words.
+     */
     Hub("hub", R.string.web_hub, R.string.web_line_hub, "/", embed = false);
 
     companion object {
@@ -44,6 +47,21 @@ object WebHost {
 
     /** The Screen page opened on one computer or phone ([id] as `GET /api/screen/activity` names it). */
     fun screenEntry(id: String): String = WebPage.Screen.path + "?on=" + java.net.URLEncoder.encode(id, "UTF-8") + "&" + EMBED
+
+    /** The path the mirrored web app asks for to go back to this device's own HQ (`lib/mirror.ts`); nothing serves it. */
+    const val LEAVE_MIRROR_PATH = "/__hq/own"
+
+    /** True when [url] is the mirrored page asking to leave. */
+    fun leavesMirror(url: String?, origin: String): Boolean {
+        val u = try { URI(url ?: return false) } catch (e: URISyntaxException) { return false }
+        return allows(url, origin) && u.path == LEAVE_MIRROR_PATH
+    }
+
+    /** Tells the web app it is mirrored, before it runs, so it offers the way back in its Settings. Kept for the tab's life. */
+    const val MIRROR_SCRIPT = "sessionStorage.setItem('hq-mirror','1')"
+
+    /** Reads whether the loaded page does offer that way back: an older HQ on the other phone does not. */
+    const val OFFERS_LEAVE_SCRIPT = "document.documentElement.getAttribute('data-mirror')"
 
     private const val AUTHORIZE_PATH = "/oauth/authorize"
 

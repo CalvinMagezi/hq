@@ -106,10 +106,14 @@ private suspend fun waitForHq(client: HqClient, authed: Boolean, giveUpMs: Long)
 /**
  * A page of the web app (Usage, Board, Timeline) under the app's own bar. Only the local hq loads here, signed in without
  * the token ever being in an address; any other link opens in the browser, and Back walks the page's history before it closes this screen.
+ *
+ * The mirrored HQ ([WebPage.Hub]) has no bar: it looks like the phone it comes from. With [onBackAtRoot] set (the app opened on
+ * it), Back on its first page does what Back does on that phone, as long as the page itself offers the way out ([onClose] is
+ * what that way out calls); an older HQ that does not offer it still closes on Back, so nobody is left inside.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}, onNotes: () -> Unit = {}, entry: String? = null, onExternal: ((String) -> Unit)? = null) {
+fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}, onNotes: () -> Unit = {}, entry: String? = null, onExternal: ((String) -> Unit)? = null, onBackAtRoot: (() -> Unit)? = null) {
     val context = LocalContext.current
     var progress by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
@@ -175,7 +179,7 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
                 // The page reads the token from its origin's storage, so it is written only once the server there has just proved it is this phone's hq.
                 if (!withContext(Dispatchers.IO) { ServerProof.proveNow(origin, token) }) { failed = true; progress = 0; return@launch }
             }
-            state.script = WebHost.tokenScript(token)
+            state.script = if (following) WebHost.tokenScript(token) + ";" + WebHost.MIRROR_SCRIPT else WebHost.tokenScript(token)
             state.hopping = true
             web.loadDataWithBaseURL(origin + "/", "<html></html>", "text/html", "utf-8", null)
         }
@@ -184,6 +188,10 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
     web.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
+            if (following && WebHost.leavesMirror(url, originNow())) {
+                if (request.isForMainFrame) onClose()
+                return true
+            }
             if (WebHost.opensNotes(url, originNow())) { onNotes(); return true }
             if (WebHost.allows(url, originNow())) return false
             // A screen that wants the address Claude is sent back to takes it instead of opening a browser that cannot finish the connection.
@@ -277,23 +285,29 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { web.onPause() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { web.onResume() }
-    BackHandler(onBack = onClose)
+    BackHandler {
+        if (onBackAtRoot == null || failed) onClose()
+        else web.evaluateJavascript(WebHost.OFFERS_LEAVE_SCRIPT) { offers -> if (offers == "\"1\"") onBackAtRoot() else onClose() }
+    }
     BackHandler(enabled = canBack && !failed) { web.goBack() }
 
     Column(Modifier.fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(HqIcons.ArrowBack, stringResource(R.string.search_back), iconSize = 24.dp) { if (canBack && !failed) web.goBack() else onClose() }
-            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(stringResource(page.title), style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.asHeading())
-                Text(stringResource(page.subtitle), style = HqType.Caption, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!following) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconAction(HqIcons.ArrowBack, stringResource(R.string.search_back), iconSize = 24.dp) { if (canBack && !failed) web.goBack() else onClose() }
+                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                    Text(stringResource(page.title), style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.asHeading())
+                    Text(stringResource(page.subtitle), style = HqType.Caption, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconAction(HqIcons.RotateCw, stringResource(R.string.web_reload), iconSize = 24.dp) { start() }
             }
-            IconAction(HqIcons.RotateCw, stringResource(R.string.web_reload), iconSize = 24.dp) { start() }
-        }
-        Box(Modifier.fillMaxWidth().height(PROGRESS_HEIGHT).background(if (progress in 1 until FULL) Mts.Surface100 else Mts.Surface000)) {
-            if (progress in 1 until FULL) Box(Modifier.fillMaxWidth(progress / FULL.toFloat()).fillMaxHeight().background(Mts.BrandBlue))
+            Box(Modifier.fillMaxWidth().height(PROGRESS_HEIGHT).background(if (progress in 1 until FULL) Mts.Surface100 else Mts.Surface000)) {
+                if (progress in 1 until FULL) Box(Modifier.fillMaxWidth(progress / FULL.toFloat()).fillMaxHeight().background(Mts.BrandBlue))
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(Mts.Surface000)) {
             key(web) { AndroidView(factory = { web }, modifier = Modifier.fillMaxSize()) }
+            if (following && progress in 1 until FULL) Box(Modifier.fillMaxWidth(progress / FULL.toFloat()).height(PROGRESS_HEIGHT).background(Mts.BrandBlue))
             val pageName = stringResource(page.title)
             when {
                 renderGone && failed -> NothingYet(stringResource(R.string.web_render_gone), "", stringResource(R.string.web_try_again)) { start() }

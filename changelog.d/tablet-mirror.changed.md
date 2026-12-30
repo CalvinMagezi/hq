@@ -1,0 +1,1 @@
+**A tablet showing your phone's HQ now looks like the phone.** The "Its HQ" bar is gone, a touch screen has one chat header instead of two, and Back leaves the app as it does on the phone. To use the tablet's own HQ, open Settings and tap "Use this device's own HQ".
