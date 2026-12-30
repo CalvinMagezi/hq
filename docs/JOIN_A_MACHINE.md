@@ -2,7 +2,7 @@
 audience: start
 order: 30
 summary: "Add a laptop or server to your HQ so it can run coding helpers for you."
-updated: 2026-11-19
+updated: 2026-12-30
 ---
 
 # Joining a machine to your HQ
@@ -11,6 +11,28 @@ A machine that should run coding agents for your HQ (a laptop, a workstation, a 
 Windows) joins it by pairing with the phone: scan, type six digits, done. Pairing sets up both
 sides with no configuration ([PAIRING.md](PAIRING.md), "What pairing sets up"). The older path
 over Tailscale with a join code still works; it is at the end of this page.
+
+A computer you add can use your whole HQ until you remove it on the phone. Add one only if you are
+happy for whoever sits at it to have that.
+
+## One line, sent from the phone
+
+For a computer that is somewhere else, or set up by an agent. On the phone, open Paired devices
+and tap **Add a computer**. The phone shows one line to copy or send:
+
+```
+curl -fsSL https://agent-hq.online/install.sh | bash -s -- --at-least <version> --join 'hqpair://…'
+```
+
+Run it in a terminal on a Mac or a Linux computer (on Windows, inside WSL2). It installs `hq`,
+joins your HQ, starts the services and checks that every layer answers. The computer then shows six
+digits. Type them on the phone within two minutes; nothing is typed on the computer, so someone
+there can read them out to you. The phone posts a notice when a computer asks, so you can leave the
+screen after sending the line.
+
+The line works once and for 30 minutes. `--at-least` keeps a new computer from starting on a release
+older than the phone's: when the stable release is older, the installer takes the main channel and
+says so. If `hq` is already on the computer, `hq join 'hqpair://…'` does the joining alone.
 
 ## One command, for the phone app
 
@@ -181,7 +203,10 @@ Ubuntu is ready, pair from inside it as above (or follow the older steps 1 to 4)
 ## If you are an agent setting this up
 
 Run the commands exactly as written, in order, and read each one's output before the next. With
-pairing, the person types the six digits on the phone; never type them for them. On the older path,
+pairing, the person types the six digits on the phone; never type them for them. The line from the
+phone waits until they do, so run it in the background, read its output for the line starting
+`Digits:`, and tell them the six digits. It exits with an error, and says what to fix, when the
+computer did not join or a layer does not answer; `hq bridge doctor` repeats that check. On the older path,
 the join code goes to the HQ and the `authorize` command comes back to the machine. Do not run
 `hq host serve --allow-unsandboxed` or edit `authorized_keys` by hand; `hq host authorize` writes the
 pinned line. If `hq host install` refuses the binary's location, copy `hq` to `~/.local/bin` and run it

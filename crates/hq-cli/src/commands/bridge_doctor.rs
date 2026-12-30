@@ -9,10 +9,11 @@ use anyhow::Result;
 use hq_core::config::HqConfig;
 use hq_db::{Database, bridge as peers, bridge_setup as rows};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const MCP_TIMEOUT: Duration = Duration::from_secs(8);
+const SETTLE_STEP: Duration = Duration::from_secs(2);
 const KEY_HEADER: &str = "x-api-key";
 const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"hq-bridge-doctor","version":"1"}}}"#;
 
@@ -272,9 +273,25 @@ async fn collect(db: &Database, config: &HqConfig) -> Result<Facts> {
 
 /// Runs the checks, prints them, and returns whether every layer passed.
 pub(crate) async fn run(db: &Database, config: &HqConfig) -> Result<bool> {
-    let checks = diagnose(&collect(db, config).await?);
+    Ok(print(&diagnose(&collect(db, config).await?)))
+}
+
+/// [`run`] for services that were installed a moment ago: asks again until every layer passes or
+/// `wait` is over, then prints the last answer only.
+pub(crate) async fn settle(db: &Database, config: &HqConfig, wait: Duration) -> Result<bool> {
+    let until = Instant::now() + wait;
+    loop {
+        let checks = diagnose(&collect(db, config).await?);
+        if checks.iter().all(|c| c.state == State::Ok) || Instant::now() >= until {
+            return Ok(print(&checks));
+        }
+        tokio::time::sleep(SETTLE_STEP).await;
+    }
+}
+
+fn print(checks: &[Check]) -> bool {
     let mut all_ok = true;
-    for c in &checks {
+    for c in checks {
         match c.state {
             State::Ok => println!("  ok    {:<8} {}", c.layer, c.detail),
             State::Fail => {
@@ -295,7 +312,7 @@ pub(crate) async fn run(db: &Database, config: &HqConfig) -> Result<bool> {
             "Fix the first FAIL above and run `hq bridge doctor` again."
         }
     );
-    Ok(all_ok)
+    all_ok
 }
 
 #[cfg(test)]
