@@ -15,7 +15,13 @@ class FaultReportsTest {
             stackTrace = arrayOf(frame("java.util.ArrayList", "ArrayList.java", 4), frame("example.hq.spike.ui.ChatView", "ChatView.kt", 88))
         }
         val fault = FaultReports.describe(RuntimeException("wrapped", cause), "1.0")
-        assertEquals(FaultReports.Fault("java.lang.IllegalStateException", "ChatView.kt:88", "1.0"), fault)
+        assertEquals(FaultReports.Fault("java.lang.IllegalStateException", "ChatView.run:88", "1.0"), fault)
+    }
+
+    /** A release calls every file "SourceFile": the class and the method still tell one fault from another. */
+    @Test fun aReleaseBuildsReportStillSaysWhere() {
+        val error = IllegalStateException().apply { stackTrace = arrayOf(StackTraceElement("example.hq.spike.voice.AssistantSession", "open", "SourceFile", 42)) }
+        assertEquals("AssistantSession.open:42", FaultReports.describe(error, "1.0").place)
     }
 
     @Test fun whatIsWaitingIsReadBackAndStaysShort() {

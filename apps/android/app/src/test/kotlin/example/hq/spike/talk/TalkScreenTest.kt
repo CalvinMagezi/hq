@@ -29,11 +29,12 @@ class TalkScreenTest {
     private val sent = ArrayList<JSONObject>()
     private var started = 0
     private var ended = 0
+    private var again = 0
     private val opened = ArrayList<String?>()
     private val asked = ArrayList<Any>()
 
     private fun show(state: TalkState, setup: TalkSetup = TalkSetup(emptyList()), note: String? = null) =
-        rule.setContent { HqTheme { TalkScreen(state, setup, note, TalkActions(onStart = { started++ }, onEnd = { ended++ }, onAct = { sent += it }, onWaiting = { opened += it }, onAway = { asked += it }, onAwayModel = { asked += it })) } }
+        rule.setContent { HqTheme { TalkScreen(state, setup, note, TalkActions(onStart = { started++ }, onEnd = { ended++ }, onPlaceAgain = { again++ }, onAct = { sent += it }, onWaiting = { opened += it }, onAway = { asked += it }, onAwayModel = { asked += it })) } }
 
     @Test fun withoutTheVoiceTheDownloadTakesThePlaceOfStart() {
         val missing = TalkParts(ApplicationProvider.getApplicationContext()).missing()
@@ -41,6 +42,23 @@ class TalkScreenTest {
         show(TalkState(), TalkSetup(missing.drop(1)))
         rule.onNodeWithText("Download · 129 MB").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Start talking").assertDoesNotExist()
+    }
+
+    @Test fun whileTheVoiceUnpacksTheScreenSaysHowFarItIs() {
+        val missing = TalkParts(ApplicationProvider.getApplicationContext()).missing()
+        show(TalkState(), TalkSetup(missing.drop(1), placing = TalkPlacing.State.On(34)))
+        rule.onNodeWithText("Unpacking the voice parts").assertIsDisplayed()
+        rule.onNodeWithText("34% done. This happens once and can take a few minutes. It goes on if you leave this screen.").assertIsDisplayed()
+        rule.onNodeWithText("Download · 129 MB").assertDoesNotExist()
+        rule.onNodeWithText("Start talking").assertDoesNotExist()
+    }
+
+    @Test fun aVoiceThatDidNotUnpackCanBeTriedAgainWithoutDownloadingIt() {
+        val missing = TalkParts(ApplicationProvider.getApplicationContext()).missing()
+        show(TalkState(), TalkSetup(missing.drop(1), placing = TalkPlacing.State.Failed))
+        rule.onNodeWithText("Download · 129 MB").assertDoesNotExist()
+        rule.onNodeWithText("Try again").performClick()
+        assertEquals(1, again)
     }
 
     @Test fun withEverythingHereATapStarts() {
