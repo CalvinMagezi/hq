@@ -40,7 +40,13 @@ fun FollowFront(onClose: () -> Unit) {
     val bridge by BridgeSupervisor.state.collectAsStateWithLifecycle()
     when (val f = bridge.follow) {
         // Back on the first page leaves the app as it would on the other phone; Settings in the page is the way to this device's own HQ.
-        is FollowState.Showing -> WebHostScreen(page = WebPage.Hub, onClose = onClose, onBackAtRoot = { activity?.moveTaskToBack(true) })
+        is FollowState.Showing -> {
+            val asked = MirrorAsk.ask
+            WebHostScreen(
+                page = WebPage.Hub, onClose = { MirrorAsk.clear(); onClose() }, onBackAtRoot = { activity?.moveTaskToBack(true) },
+                entry = asked?.path, turn = asked?.turn ?: 0, words = asked?.words, onWordsHanded = { asked?.let { MirrorAsk.handed(it.turn) } },
+            )
+        }
         else -> {
             BackHandler(onBack = onClose)
             Column(

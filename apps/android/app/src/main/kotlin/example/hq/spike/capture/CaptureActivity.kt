@@ -144,7 +144,9 @@ class CaptureActivity : ComponentActivity() {
         CapturePrefs.rememberMode(this, draft.mode)
         if (draft.mode == CaptureMode.Chat) {
             handedDraft = CaptureWords.chatDraft(draft.title, draft.body)
-            startActivity(Intent(this, ShellActivity::class.java).putExtra(Links.EXTRA, "hq://chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            // While another device's HQ is shown, the words go to the chat box there, ready to send.
+            val mirrored = BridgeSupervisor.followTarget(this) != null
+            startActivity(Intent(this, ShellActivity::class.java).putExtra(Links.EXTRA, if (mirrored) "hq://chat?compose=1" else "hq://chat").putExtra(LinkActivity.OUTSIDE, mirrored).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             finish()
             return
         }

@@ -1,0 +1,1 @@
+**Home, widgets and the Ask widget open the HQ you are looking at.** On a device showing another device's HQ, a tap on a home screen link or a widget now lands on that place in the shown HQ. What you type in the Ask widget arrives in its chat box, ready to send.

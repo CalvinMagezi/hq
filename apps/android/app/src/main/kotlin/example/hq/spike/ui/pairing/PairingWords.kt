@@ -118,6 +118,7 @@ object PairingWords {
     const val FOLLOW_ASKING = "Asking that phone for its HQ. It has to be on, paired, and have said it may show its HQ here."
     const val FOLLOW_IDLE = "This phone shows its own HQ."
     const val FOLLOW_FRONT_TITLE = "Your HQ"
+    const val FOLLOW_WORDS_COPIED = "Your words are copied, so paste them into the chat."
     const val FOLLOW_FRONT_OWN = "Use this phone's own HQ for now"
     const val MOVE_BUTTON = "Move HQ to this phone"
     const val MOVE_TITLE = "Move HQ to this phone?"

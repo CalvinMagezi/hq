@@ -1,5 +1,10 @@
 package example.hq.spike.ui.webhost
 
+import example.hq.spike.data.Clip
+import example.hq.spike.ui.pairing.PairingWords
+import android.widget.Toast
+import android.content.Context
+import android.content.ClipboardManager
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
@@ -86,6 +91,8 @@ import example.hq.spike.data.notifications
 private val PROGRESS_HEIGHT = 4.dp
 private const val FULL = 100
 private const val WAITING_PROGRESS = 5
+/** How long the mirrored page is given to take words left for it. */
+private const val WORDS_WAIT_MS = 15_000L
 private const val POLL_MS = 500L
 /** How long HQ is waited for: when the screen opens or the token changes it may be starting or restarting; after a tap it is not. */
 private const val PATIENT_MS = 20_000L
@@ -113,7 +120,7 @@ private suspend fun waitForHq(client: HqClient, authed: Boolean, giveUpMs: Long)
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}, onNotes: () -> Unit = {}, entry: String? = null, onExternal: ((String) -> Unit)? = null, onBackAtRoot: (() -> Unit)? = null) {
+fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}, onNotes: () -> Unit = {}, entry: String? = null, onExternal: ((String) -> Unit)? = null, onBackAtRoot: (() -> Unit)? = null, turn: Int = 0, words: String? = null, onWordsHanded: () -> Unit = {}) {
     val context = LocalContext.current
     var progress by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
@@ -180,6 +187,10 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
                 if (!withContext(Dispatchers.IO) { ServerProof.proveNow(origin, token) }) { failed = true; progress = 0; return@launch }
             }
             state.script = if (following) WebHost.tokenScript(token) + ";" + WebHost.MIRROR_SCRIPT else WebHost.tokenScript(token)
+            if (following && words != null) {
+                state.words = words
+                state.script += ";" + WebHost.wordsScript(words)
+            }
             state.hopping = true
             web.loadDataWithBaseURL(origin + "/", "<html></html>", "text/html", "utf-8", null)
         }
@@ -210,7 +221,15 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
             if (state.hopping) {
                 state.hopping = false
                 val script = state.script.also { state.script = "" }
-                view.evaluateJavascript(script) { state.clearHistory = true; view.loadUrl(entry?.let { originNow() + it } ?: WebHost.url(page, originNow())) }
+                view.evaluateJavascript(script) {
+                    state.clearHistory = true
+                    view.loadUrl(entry?.let { originNow() + it } ?: WebHost.url(page, originNow()))
+                    state.words?.let { left ->
+                        state.words = null
+                        onWordsHanded()
+                        view.postDelayed({ view.evaluateJavascript(WebHost.WORDS_TAKEN_SCRIPT) { taken -> if (taken != "1") keepOnClipboard(context, left) } }, WORDS_WAIT_MS)
+                    }
+                }
                 return
             }
             if (state.clearHistory) { state.clearHistory = false; view.clearHistory() }
@@ -266,7 +285,7 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
     // The shown HQ's port changes when the bridge restarts, so the page loads again then.
     val shownPort by remember { BridgeSupervisor.state }.collectAsState()
     val followKey = if (following) (shownPort.follow as? FollowState.Showing)?.port else null
-    LaunchedEffect(page, entry, followKey) { start(patient = true) }
+    LaunchedEffect(page, entry, followKey, turn) { start(patient = true) }
     // A page that could not load comes by itself once HQ answers.
     LaunchedEffect(hq) { if (!following && hq == Connection.Connected && failed && !renderGone) start(patient = true) }
     DisposableEffect(web) {
@@ -319,11 +338,18 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
     }
 }
 
+/** Words the other HQ's page did not take are never dropped: they go on the clipboard, and it is said. */
+private fun keepOnClipboard(context: Context, words: String) {
+    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(Clip.of("HQ", words))
+    Toast.makeText(context, PairingWords.FOLLOW_WORDS_COPIED, Toast.LENGTH_LONG).show()
+}
+
 /** Where the sign-in hop has got to: the blank page is loading, or the real one is. */
 private class HostState {
     var hopping = false
     var script = ""
+    var words: String? = null
     var clearHistory = false
 
-    fun reset() { hopping = false; script = ""; clearHistory = false }
+    fun reset() { hopping = false; script = ""; words = null; clearHistory = false }
 }

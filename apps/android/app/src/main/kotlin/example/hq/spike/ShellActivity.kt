@@ -380,11 +380,9 @@ class ShellActivity : ComponentActivity() {
         countNoticeTap(intent)
         takeGiftLink(intent)
         val link = linkOf(intent) ?: return
-        // Home shows the followed HQ's facts, so its links open that HQ; this phone's own has none of what they name.
-        if (intent.getBooleanExtra(LinkActivity.OUTSIDE, false) && !link.github && example.hq.spike.bridge.BridgeSupervisor.followTarget(this) != null) {
-            followFront = true
-            return
-        }
+        if (toMirror(intent, link)) return
+        // A Settings page is this device's own, so it comes in front of the other HQ.
+        if (link.screen != null) followFront = false
         // Shared text is kept even when the pages cannot be closed: it joins the chat's draft, and nothing typed there is lost.
         val shared = example.hq.spike.capture.CaptureActivity.takeDraft()
         shared?.let(chat::addToDraft)
@@ -398,6 +396,18 @@ class ShellActivity : ComponentActivity() {
         val overHere = link.place == Place.Inbox && link.id != null
         if (!link.github && !overHere) requested = link.place
         applyLink(link)
+    }
+
+    /**
+     * While this device shows another's HQ, what is asked for from outside the app (home, a widget, a share) is shown there: this
+     * one's own HQ has none of what those name. Settings pages and GitHub's return are this device's own. True when [link] went there.
+     */
+    private fun toMirror(intent: Intent, link: LinkTarget): Boolean {
+        if (!intent.getBooleanExtra(LinkActivity.OUTSIDE, false) || link.github || link.screen != null) return false
+        if (example.hq.spike.bridge.BridgeSupervisor.followTarget(this) == null) return false
+        example.hq.spike.ui.pairing.MirrorAsk.open(example.hq.spike.ui.pairing.MirrorAsk.pathOf(link), example.hq.spike.capture.CaptureActivity.takeDraft())
+        followFront = true
+        return true
     }
 
     /** The link an intent carries (an hq:// link, from a notification, a widget or another app), or the place a debug start names. */
@@ -573,7 +583,12 @@ class ShellActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             countNoticeTap(intent)
             takeGiftLink(intent)
-            linkOf(intent)?.let(::applyLink)
+            linkOf(intent)?.let {
+                if (!toMirror(intent, it)) {
+                    if (it.screen != null) followFront = false
+                    applyLink(it)
+                }
+            }
             example.hq.spike.capture.CaptureActivity.takeDraft()?.let(chat::addToDraft)
         }
         if (fixtureName == "a-alerts") sampleAlerts()

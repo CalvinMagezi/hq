@@ -60,6 +60,13 @@ object WebHost {
     /** Tells the web app it is mirrored, before it runs, so it offers the way back in its Settings. Kept for the tab's life. */
     const val MIRROR_SCRIPT = "sessionStorage.setItem('hq-mirror','1')"
 
+    /** Leaves words for the mirrored page's chat box (`lib/mirror.ts`); the page takes them once. */
+    fun wordsScript(words: String): String = "sessionStorage.setItem('hq-mirror-words', ${jsString(words)})"
+
+    /** 1 when the page took the words. If it did not (an older HQ, or a page that never loaded), they are taken back. */
+    const val WORDS_TAKEN_SCRIPT = "(function(){if(document.documentElement.getAttribute('data-mirror-words'))return 1;" +
+        "sessionStorage.removeItem('hq-mirror-words');return 0})()"
+
     /** Reads whether the loaded page does offer that way back: an older HQ on the other phone does not. */
     const val OFFERS_LEAVE_SCRIPT = "document.documentElement.getAttribute('data-mirror')"
 
