@@ -2,9 +2,10 @@
 //! pairing on top of `hq-bridge`, and the loopback proxy. The Tauri
 //! shell in `apps/desktop` only turns its calls into window commands.
 //!
-//! Nothing here starts on its own. Each listener (the proxy, the long-term pairing endpoint, one
+//! No listener starts on its own. Each one (the proxy, the long-term pairing endpoint, one
 //! throwaway endpoint per QR code) exists only after a caller asks for it; see
-//! `docs/security/DESKTOP.md`.
+//! `docs/security/DESKTOP.md`. The one thing on from the start is the hold on sleep
+//! (`reachable`), which opens nothing.
 
 pub mod agents;
 pub mod approval_notices;
@@ -31,6 +32,7 @@ pub mod port_holder;
 pub mod program;
 pub mod proxy;
 pub mod qr;
+pub mod reachable;
 pub mod rename;
 pub mod settings;
 pub mod share;
