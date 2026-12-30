@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { oldWebViewCss } from './scripts/old-webview-css'
 import path from 'node:path'
 import fs from 'node:fs'
 import pkg from './package.json'
@@ -18,6 +19,7 @@ const httpsConfig = certPath && fs.existsSync(certPath)
 
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(process.env.HQ_WEB_VERSION ?? pkg.version) },
+  css: { postcss: { plugins: [oldWebViewCss()] } },
   server: {
     port: 4747,
     strictPort: true,

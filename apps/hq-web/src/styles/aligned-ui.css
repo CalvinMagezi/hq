@@ -652,3 +652,12 @@ textarea.a-input{min-height:96px;resize:vertical}
 .hq-request-files{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
 .hq-request-decline{display:flex;flex-wrap:wrap;gap:8px;width:100%}
 .hq-request-decline .a-input{flex:1 1 220px;min-width:0}
+
+/* A tablet held wide with its keyboard up has about 360px left. The bars step aside so there is room to write.
+   A phone on its side is narrower than this, and keeps them. */
+@media (max-height:500px) and (min-width:1000px) and (pointer:coarse){
+  .a-app .a-top,.a-app .vn-bar{display:none}
+  .a-pane .an-ed{min-height:160px}
+}
+/* No Ctrl key to press. */
+@media (pointer:coarse){.a-app .a-find .a-kbd{display:none}}
