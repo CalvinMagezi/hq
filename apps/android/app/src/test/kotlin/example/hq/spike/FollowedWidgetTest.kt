@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import example.hq.spike.bridge.FollowSession
 import example.hq.spike.capture.NeedsYouWidget
+import example.hq.spike.capture.OutboxSender
 import example.hq.spike.capture.TasksWidget
 import example.hq.spike.capture.Widgets
 import java.io.File
@@ -13,6 +14,8 @@ import java.net.ServerSocket
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,6 +68,16 @@ class FollowedWidgetTest {
         server.close()
         followFile.delete()
         FollowSession.clear()
+    }
+
+    @Test fun whatIsSavedForTheFollowedHqGoesOnlyThere() {
+        val followed = "a".repeat(64)
+        assertNull("not the screen it was saved for", OutboxSender.clientFor(c, followed))
+        followFile.writeText(followed)
+        assertNull("no bridge yet, so it waits", OutboxSender.clientFor(c, followed))
+        FollowSession.set(server.localPort, "token")
+        assertNotNull(OutboxSender.clientFor(c, followed))
+        assertNull(OutboxSender.clientFor(c, "b".repeat(64)))
     }
 
     @Test fun theWidgetsTurnToTheFollowedHqAndBack() {

@@ -59,6 +59,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.ShellActivity
+import example.hq.spike.LinkActivity
+import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.data.HqServices
 import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.ui.shell.ConfirmKind
@@ -99,10 +101,12 @@ class CaptureActivity : ComponentActivity() {
         val shared = intent.action == Intent.ACTION_SEND
         val asked = runCatching { intent.getStringExtra(EXTRA_MODE) }.getOrNull()
         val start = if (shared && asked == null) CapturePrefs.startMode(null, CapturePrefs.shareOpens(this), CapturePrefs.lastMode(this)) else CapturePrefs.modeOf(asked) ?: CaptureMode.Note
-        val client = HqServices.get(applicationContext).client
+        // While another device's HQ is on the screen, the folders offered are its own.
+        val shown = BridgeSupervisor.followTarget(this).orEmpty()
+        val client = if (shown.isEmpty()) HqServices.get(applicationContext).client else OutboxSender.clientFor(this, shown)
         setContent {
             HqTheme {
-                val folders by produceFolders { runCatching { client.folders() }.getOrDefault(emptyList()) }
+                val folders by produceFolders { client?.let { runCatching { it.folders() }.getOrNull() }.orEmpty() }
                 val pending = pendingSave.value
                 Box(Modifier.fillMaxSize()) {
                     CaptureSheet(start, subject, text, folders, sending.value, onClose = ::finish, onSave = { draft, open -> save(draft, open) })
@@ -145,12 +149,13 @@ class CaptureActivity : ComponentActivity() {
             return
         }
         val id = "capture-" + UUID.randomUUID()
+        val hq = BridgeSupervisor.followTarget(this).orEmpty()
         val q = if (draft.mode == CaptureMode.Note) {
             val enrich = if (intent.action == Intent.ACTION_SEND && CapturePrefs.smartLinks(this)) CaptureWords.link(draft.body) else null
             val body = CaptureWords.noteBody(draft.folder, draft.title, draft.body, enrich)
-            Queued(id, Queued.KIND_NOTE, body.getString("title"), body, System.currentTimeMillis())
+            Queued(id, Queued.KIND_NOTE, body.getString("title"), body, System.currentTimeMillis(), hq = hq)
         } else {
-            Queued(id, Queued.KIND_TASK, draft.title.trim(), CaptureWords.taskBody(id, draft.title, draft.body, draft.priority, draft.due, CaptureWords.assignees(draft.assignTo)), System.currentTimeMillis())
+            Queued(id, Queued.KIND_TASK, draft.title.trim(), CaptureWords.taskBody(id, draft.title, draft.body, draft.priority, draft.due, CaptureWords.assignees(draft.assignTo)), System.currentTimeMillis(), hq = hq)
         }
         val box = Outbox.of(this)
         val app = applicationContext
@@ -165,13 +170,14 @@ class CaptureActivity : ComponentActivity() {
             // The note's path only comes back from HQ, so opening it waits for the send; if HQ is down it opens later from the outbox.
             sending.value = true
             Thread {
-                val result = runBlocking { OutboxSender.sendHeld(HqServices.get(app).client, q) }
+                val result = runBlocking { OutboxSender.sendHeld(if (q.hq.isEmpty()) HqServices.get(app).client else OutboxSender.clientFor(app, q.hq), q) }
                 // File writes stay off the main thread; a failed write leaves the item queued, and the poller finishes it.
                 if (result is Sent.Done) try { OutboxSender.complete(box, SentLog.of(app), q, result.path) } catch (e: java.io.IOException) { /* sent again later, HQ drops the repeat */ }
                 runOnUiThread {
                     when {
                         result is Sent.Done -> {
-                            if (result.path != null) startActivity(Intent(this, ShellActivity::class.java).putExtra(Links.EXTRA, Links.noteLink(result.path)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                            // A note in another device's HQ opens on that HQ's screen: the outside mark turns the app to it.
+                            if (result.path != null) startActivity(Intent(this, ShellActivity::class.java).putExtra(Links.EXTRA, Links.noteLink(result.path)).putExtra(LinkActivity.OUTSIDE, q.hq.isNotEmpty()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                         }
                         result is Sent.Refused -> Toast.makeText(app, app.getString(R.string.capture_refused_toast, result.why), Toast.LENGTH_LONG).show()
                         else -> Toast.makeText(app, app.getString(R.string.capture_queued_toast), Toast.LENGTH_LONG).show()
