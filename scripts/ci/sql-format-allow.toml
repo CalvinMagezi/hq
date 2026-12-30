@@ -443,7 +443,7 @@ reason = "`live_at(n)` swaps `?N` for `?n` in a literal condition; n is a number
 
 [[allow]]
 file = "crates/hq-export/src/typst_markup.rs"
-id = "c574166e2ddc"
+id = "bf77ddae544c"
 kind = "not-sql"
 reason = "Typst markup for a document export (`show raw.where(...)`), not SQL. Titles and fonts go through `literal()`."
 
