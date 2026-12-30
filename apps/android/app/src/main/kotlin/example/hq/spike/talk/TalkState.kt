@@ -16,6 +16,18 @@ data class TalkJob(val id: String, val words: String, val came: String? = null)
 /** Something in HQ that waits for the owner. With a [question] one of its [options] (id and words) answers it; anything else is allowed on its own card. */
 data class TalkCard(val id: String, val title: String, val about: String, val question: String?, val options: List<Pair<String, String>>, val declines: Boolean)
 
+/** The notes of a plan being thought through, as HQ last wrote them. */
+data class TalkPlan(val about: String = "", val goal: String = "", val decided: List<String> = emptyList(), val steps: List<String> = emptyList(), val open: List<String> = emptyList()) {
+    val isEmpty: Boolean get() = goal.isEmpty() && decided.isEmpty() && steps.isEmpty() && open.isEmpty()
+
+    companion object {
+        fun of(o: JSONObject?): TalkPlan {
+            fun all(key: String) = o?.optJSONArray(key)?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
+            return TalkPlan(o?.optString("about").orEmpty(), o?.optString("goal").orEmpty(), all("decided"), all("steps"), all("open"))
+        }
+    }
+}
+
 /** A model of a provider's that may answer while no computer lends one. [who] gets the words. */
 data class TalkModel(val id: String, val model: String, val who: String)
 
@@ -53,6 +65,9 @@ data class TalkState(
     val cards: List<TalkCard> = emptyList(),
     /** How many waited before and were not named. */
     val older: Int = 0,
+    /** Whether a plan is being thought through, and its notes. */
+    val planning: Boolean = false,
+    val plan: TalkPlan = TalkPlan(),
     /** What went wrong while the talk goes on: `no_answer`, `no_hq` or `not_handed`. */
     val slip: String? = null,
     /** How it ended: `saved`, `nothing`, `not_saved`, `failed`, `broke_off` or, when it never began, the reason after `no:`. */
@@ -82,6 +97,7 @@ data class TalkState(
         "waiting" -> waiting(o)
         "muted" -> copy(muted = o.optBoolean("on"), level = 0)
         "off_record" -> copy(offRecord = o.optBoolean("on"))
+        "plan" -> copy(planning = o.optBoolean("on"), plan = TalkPlan.of(o.optJSONObject("plan")))
         "note" -> copy(slip = o.optString("note"))
         "closing" -> copy(phase = TalkPhase.Closing, partial = "", level = 0)
         "ended" -> o.optJSONObject("how").let { over(it?.optString("how") ?: "nothing", it?.optString("why")?.ifEmpty { null }) }

@@ -6,6 +6,7 @@
 //! always the person's own words, so nothing it read somewhere can become an order from them.
 
 use crate::cards::{Card, Question};
+use crate::plan;
 use crate::words::{has_words, ready};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -91,14 +92,16 @@ You write: Any time.";
 
 /// What the front voice is told before anything is said. `known` is what HQ's own side gave it,
 /// `waiting` what waits for the person, and `asked` the question it has just read out to them.
+/// With `planning` it thinks along instead of helping out.
 pub fn told(
     known: &str,
     found: &[(String, String)],
     working_on: &[String],
     waiting: &[Card],
     asked: Option<&Question>,
+    planning: bool,
 ) -> Message {
-    let mut text = RULES.to_string();
+    let mut text = if planning { plan::RULES } else { RULES }.to_string();
     if has_words(known) {
         text.push_str("\n\nWhat you know:\n");
         text.push_str(known.trim());

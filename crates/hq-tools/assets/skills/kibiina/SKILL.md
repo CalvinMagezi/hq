@@ -1,7 +1,7 @@
 ---
 name: kibiina
 description: Keep an app's database, files or a website on several of the owner's own devices with Kibiina
-hints: [kibiina, back up the database, keep a copy on my other devices, serve my website from my devices, host it on my own devices]
+hints: [kibiina, back up the database, keep a copy on my other devices, serve my website from my devices, publish a page on my own devices]
 provenance:
   mintedBy: hq
 ---
@@ -15,7 +15,7 @@ Kibiina keeps one encrypted history across a small group of the owner's devices 
 - **An app's database kept safe on a second device**: `db keep`. It is not a live second database.
 - **A folder on several devices**: `keep <folder>` there, `fetch <folder>` on the other.
 - **A static website served from the owner's devices**: the owner packs it, then `app install`, `app serve`.
-- HQ's own vault and database are **not** this: use HQ's backup.
+- **HQ's own backup on other devices**: not by hand. See below.
 
 ## First
 
@@ -39,6 +39,20 @@ kibiina app status | app rollback
 ```
 
 `db take <name> <new file>` moves the database's home to this device, and `remove` takes a device out: ask the owner first.
+
+## HQ's own backup
+
+The computer that copies HQ's backup from the phone can also put it in the circle. The owner adds `--circle` to their command, for example `hq backup pull --schedule --circle --into <folder> --key-file <file>`. It sends one copy a week (`--circle-every-days` to change it). The computer needs Kibiina and a circle. Restore on another device: `kibiina sync`, `kibiina fetch <folder>`, then `hq restore <folder>/hq-backup/hq-latest.hqbak --into <new folder>` with HQ's backup words.
+
+## A page HQ made, for others to open
+
+For the owner's own eyes, send the file with `file_deliver`. A link others can open publishes it: do this only when asked.
+
+1. Put the page in a folder on the computer as `index.html`. Everything in the folder becomes public, so nothing private goes in it.
+2. The owner makes a signing key once: `kibiina app key new <key file>`.
+3. For each change the owner packs it with a higher number: `kibiina app pack <folder> --app <name> --version <n> --key <key file> --out <name>.kibapp`.
+4. `kibiina app install <name>.kibapp --pin "<fingerprint>"` (`--pin` the first time only).
+5. `kibiina app serve --app <name> --public-host <host name>`, left running behind their `hq edge`.
 
 ## Long-running
 

@@ -20,6 +20,8 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MCP_SUFFIX: &str = "/mcp";
 const DEFAULT_KEEP: usize = 7;
+/// Each copy that goes to the circle travels whole, so fewer of them go than are pulled.
+const DEFAULT_CIRCLE_DAYS: u64 = 7;
 
 #[derive(Args)]
 pub struct PullArgs {
@@ -37,6 +39,15 @@ pub struct PullArgs {
     /// Do not open the copy to check it, even when a key is named or backup.key_file is set
     #[arg(long)]
     pub no_verify: bool,
+    /// Also keep the newest copy in your Kibiina circle, so your other devices hold it too
+    #[arg(long)]
+    pub circle: bool,
+    /// With --circle, send a newer copy only when it is this many days newer than the one there
+    #[arg(long, value_name = "DAYS", default_value_t = DEFAULT_CIRCLE_DAYS, requires = "circle")]
+    pub circle_every_days: u64,
+    /// Where the kibiina program is, when it is not found by itself
+    #[arg(long, value_name = "FILE", requires = "circle")]
+    pub kibiina: Option<PathBuf>,
     /// Do not pull now: set this up to run every hour from now on (a login job on a Mac), with the
     /// other options given here
     #[arg(long)]
@@ -78,20 +89,49 @@ pub async fn run(config: &HqConfig, args: PullArgs) -> Result<()> {
         bail!("--keep must be at least 1");
     }
     ensure_private_dir(&dir).with_context(|| format!("cannot make {}", dir.display()))?;
+    // Found before anything moves, so a missing program is said at once.
+    let kibiina = match args.circle {
+        true => Some(super::backup_circle::find(
+            args.kibiina.as_deref(),
+            dirs::home_dir().as_deref(),
+        )?),
+        false => None,
+    };
     if args.schedule {
-        return schedule(&args, &dir);
+        return schedule(&args, &dir, kibiina.as_deref());
     }
     match pull(config, &args, &dir).await {
         Ok(done) => {
             record(&dir, true, &done.message, Some(&done.path), done.files);
             println!("{}", done.message);
-            Ok(())
+            match kibiina {
+                Some(kibiina) => keep_in_circle(&kibiina, &args, &dir, &done).await,
+                None => Ok(()),
+            }
         }
         Err(e) => {
             record(&dir, false, &format!("{e:#}"), None, 0);
             Err(e)
         }
     }
+}
+
+/// The pull worked, so it is recorded as such either way; a circle copy that failed is said
+/// beside it and makes the command fail.
+async fn keep_in_circle(kibiina: &Path, args: &PullArgs, dir: &Path, done: &Done) -> Result<()> {
+    let kept = super::backup_circle::keep(kibiina, dir, &done.path, args.circle_every_days).await;
+    let said = match &kept {
+        Ok(said) => said.clone(),
+        Err(e) => format!("The copy did not reach your circle: {e:#}"),
+    };
+    record(
+        dir,
+        true,
+        &format!("{} {said}", done.message),
+        Some(&done.path),
+        done.files,
+    );
+    kept.map(|said| println!("{said}"))
 }
 
 #[cfg(unix)]
@@ -128,7 +168,12 @@ fn push_path(out: &mut Vec<String>, flag: &str, path: &Path, home: &Path) -> Res
 #[cfg(unix)]
 /// The arguments the scheduled job runs `hq` with: this command without `--schedule`. A secret a
 /// job cannot hold (an environment variable) is refused.
-fn job_args(args: &PullArgs, dir: &Path, home: &Path) -> Result<Vec<String>> {
+fn job_args(
+    args: &PullArgs,
+    dir: &Path,
+    home: &Path,
+    kibiina: Option<&Path>,
+) -> Result<Vec<String>> {
     if args.secret.passphrase_env {
         bail!(
             "--passphrase-env cannot be scheduled: a login job has no such variable. \
@@ -155,16 +200,22 @@ fn job_args(args: &PullArgs, dir: &Path, home: &Path) -> Result<Vec<String>> {
     if args.no_verify {
         out.push("--no-verify".to_string());
     }
+    if let Some(kibiina) = kibiina {
+        out.push("--circle".to_string());
+        out.push("--circle-every-days".to_string());
+        out.push(args.circle_every_days.to_string());
+        push_path(&mut out, "--kibiina", kibiina, home)?;
+    }
     Ok(out)
 }
 
 #[cfg(unix)]
 /// `hq backup pull --schedule`: a login job that pulls every hour. On a Mac it is a LaunchAgent;
 /// elsewhere the command prints the cron line to add, since a timer there is the owner's choice.
-fn schedule(args: &PullArgs, dir: &Path) -> Result<()> {
+fn schedule(args: &PullArgs, dir: &Path, kibiina: Option<&Path>) -> Result<()> {
     use super::host_install::{self, LaunchAgent};
     let home = host_install::home()?;
-    let job = job_args(args, dir, &home)?;
+    let job = job_args(args, dir, &home, kibiina)?;
     if cfg!(target_os = "macos") {
         let refs: Vec<&str> = job.iter().map(String::as_str).collect();
         let log = home.join("Library/Logs/hq-backup-pull.log");
@@ -198,7 +249,7 @@ fn schedule(args: &PullArgs, dir: &Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn schedule(_args: &PullArgs, _dir: &Path) -> Result<()> {
+fn schedule(_args: &PullArgs, _dir: &Path, _kibiina: Option<&Path>) -> Result<()> {
     bail!(
         "--schedule needs macOS or Linux; schedule `hq backup pull` with this system's own scheduler"
     )
@@ -505,6 +556,9 @@ mod tests {
                 passphrase_env: false,
             },
             no_verify: false,
+            circle: false,
+            circle_every_days: DEFAULT_CIRCLE_DAYS,
+            kibiina: None,
             schedule: true,
         }
     }
@@ -513,7 +567,7 @@ mod tests {
     #[test]
     fn the_scheduled_job_is_the_same_pull_with_full_paths_and_no_schedule_flag() {
         let args = pull_args("/h/hq-backups", Some("/h/hq-backup.key"));
-        let job = job_args(&args, Path::new("/h/hq-backups"), Path::new("/h")).unwrap();
+        let job = job_args(&args, Path::new("/h/hq-backups"), Path::new("/h"), None).unwrap();
         assert_eq!(
             job,
             [
@@ -532,10 +586,35 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_scheduled_job_keeps_putting_the_copy_in_the_circle() {
+        let mut args = pull_args("/h/hq-backups", None);
+        args.circle = true;
+        args.circle_every_days = 2;
+        let job = job_args(
+            &args,
+            Path::new("/h/hq-backups"),
+            Path::new("/h"),
+            Some(Path::new("/h/.local/bin/kibiina")),
+        )
+        .unwrap();
+        assert!(
+            job.ends_with(&[
+                "--circle".to_string(),
+                "--circle-every-days".to_string(),
+                "2".to_string(),
+                "--kibiina".to_string(),
+                "/h/.local/bin/kibiina".to_string(),
+            ]),
+            "{job:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_secret_a_job_cannot_hold_is_refused() {
         let mut args = pull_args("/h/hq-backups", None);
         args.secret.passphrase_env = true;
-        let err = job_args(&args, Path::new("/h/hq-backups"), Path::new("/h")).unwrap_err();
+        let err = job_args(&args, Path::new("/h/hq-backups"), Path::new("/h"), None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("--passphrase-env cannot be scheduled")
@@ -546,7 +625,13 @@ mod tests {
     #[test]
     fn a_folder_a_mac_login_job_cannot_read_is_refused_with_what_to_do() {
         let args = pull_args("/h/Documents/backups", None);
-        let err = job_args(&args, Path::new("/h/Documents/backups"), Path::new("/h")).unwrap_err();
+        let err = job_args(
+            &args,
+            Path::new("/h/Documents/backups"),
+            Path::new("/h"),
+            None,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("directly under your home folder"));
     }
 
@@ -633,6 +718,9 @@ mod tests {
                 passphrase_env: false,
             },
             no_verify: false,
+            circle: false,
+            circle_every_days: DEFAULT_CIRCLE_DAYS,
+            kibiina: None,
             schedule: false,
         }
     }

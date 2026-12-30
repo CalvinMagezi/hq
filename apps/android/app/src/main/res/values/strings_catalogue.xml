@@ -963,7 +963,7 @@
     <string name="notes_copy_failed">Couldn\'t copy it. Try again.</string>
     <string name="notes_this_note_is_long">This note is long. Only the start is shown.</string>
     <string name="notes_the_note_will_open">The note will open when HQ is back.</string>
-    <string name="notes_hq_is_not_running_2">HQ is not running</string>
+    <string name="notes_hq_is_not_running_2">HQ has not answered yet</string>
     <string name="notes_your_notes">Your Vault</string>
     <string name="notes_new_note">New note</string>
     <string name="notes_new_note_here">New note here</string>
@@ -4722,11 +4722,7 @@
     <string name="tasks_task_added">Task added</string>
     <string name="tasks_no_initiative">No initiative</string>
     <string name="tasks_old">Old</string>
-    <string name="tasks_show_all">Show all %1$s</string>
-    <plurals name="tasks_group_cd">
-        <item quantity="one">%1$s, %2$s task</item>
-        <item quantity="other">%1$s, %2$s tasks</item>
-    </plurals>
+    <string name="tasks_show_all">Show all</string>
     <string name="tasks_mark_old_reviewed">Mark old ones reviewed</string>
     <string name="tasks_mark_old_reviewed_cd">Mark %1$s old tasks in %2$s reviewed</string>
     <string name="tasks_mark_old_title">Mark %1$s old tasks in %2$s reviewed\?</string>
@@ -5561,7 +5557,7 @@
     <string name="vault_task_not_removed">Couldn\'t remove the task, open Tasks to do it.</string>
     <string name="vault_still_reading">Still reading your notes</string>
     <string name="vault_getting_notes">Getting your notes…</string>
-    <string name="vault_offline_line">HQ is not running. Your notes will load when it starts.</string>
+    <string name="vault_offline_line">HQ has not answered yet. Your notes will load when it does.</string>
     <string name="notes_folder_offline_line">HQ has not answered yet, so this folder cannot be shown.</string>
     <string name="vault_error_line">HQ did not answer as expected.</string>
     <string name="trash_restored_vault">Restored to Vault</string>
@@ -7713,6 +7709,7 @@
     <string name="screen_display">Display %1$s</string>
     <string name="screen_check_again">Check again</string>
     <string name="screen_looking">Looking</string>
+    <string name="web_loading">Loading</string>
     <string name="screen_none">No computer can show its screen yet.</string>
     <string name="screen_unreachable">%1$s is unreachable right now.</string>
     <string name="screen_cannot">%1$s cannot show its screen. %2$s</string>
@@ -7913,6 +7910,15 @@
     <string name="talk_end">End</string>
     <string name="talk_off_record">Off the record</string>
     <string name="talk_off_record_on">Off the record: nothing is saved</string>
+    <string name="talk_plan">Plan together</string>
+    <string name="talk_plan_on">Planning together</string>
+    <string name="talk_plan_empty">HQ keeps the plan here while you talk. It ends up as a note in your vault.</string>
+    <string name="talk_plan_decided">Decided</string>
+    <string name="talk_plan_steps">Steps</string>
+    <string name="talk_plan_open">Still open</string>
+    <string name="talk_plan_count">Decided %1$s, steps %2$s, open %3$s</string>
+    <string name="talk_plan_show">Show the plan</string>
+    <string name="talk_plan_hide">Back to the words</string>
     <string name="talk_type">Type instead</string>
     <string name="talk_send">Send</string>
     <string name="talk_you">You</string>

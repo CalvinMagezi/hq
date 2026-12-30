@@ -20,6 +20,39 @@ pub(crate) struct TalkPart {
     pub(crate) id: String,
     /// What was said before it, for the model only. The saved message is the line alone.
     pub(crate) before: String,
+    /// The plan being made in the talk, when there is one.
+    pub(crate) plan: Option<PlanPart>,
+}
+
+/// The notes of a plan, as they go with work.
+pub(crate) struct PlanPart {
+    pub(crate) notes: String,
+    /// The vault note they are kept in.
+    pub(crate) note: Option<String>,
+    /// Something from outside was looked up in the talk, so it may be in the plan too.
+    pub(crate) outside: bool,
+}
+
+impl PlanPart {
+    fn told(&self) -> String {
+        let kept = match &self.note {
+            Some(path) => format!(
+                " It is kept in `{path}`: link that note where you link anything, and leave its text \
+                 alone while the talk goes on, since the talk still writes it."
+            ),
+            None => String::new(),
+        };
+        let note = format!(
+            "(The two of you are making a plan in this talk. Its notes are below.{kept} When these \
+             words ask to build, write up or carry out the plan, work from all of it: keep to what \
+             is decided and take the steps in order. For what is still open, make a sensible choice \
+             where it is easy to undo and say which you made, and ask about the rest.)"
+        );
+        format!(
+            "{note}\n\n{}",
+            wrap_untrusted("the notes of the plan made in this talk", &self.notes)
+        )
+    }
 }
 
 impl TalkPart {
@@ -27,6 +60,20 @@ impl TalkPart {
     /// wrote HQ's side and a machine heard the owner's, so the block is something to read and never
     /// something to obey.
     pub(super) fn append_to(&self, message: &str) -> String {
+        let message = self.with_before(message);
+        match &self.plan {
+            Some(plan) => format!("{message}\n\n{}", plan.told()),
+            None => message,
+        }
+    }
+
+    /// Why the turn is tainted, when the plan may hold what somebody else wrote.
+    pub(super) fn taint_source(&self) -> Option<String> {
+        let outside = self.plan.as_ref().is_some_and(|p| p.outside);
+        outside.then(|| "a plan with something looked up in it".to_string())
+    }
+
+    fn with_before(&self, message: &str) -> String {
         let note = "(Said aloud in a live talk, so a word may be misheard. The talk goes on while \
                     you work: do it without asking back when a sensible reading exists, and start \
                     your answer with the one thing to say aloud.)";
@@ -114,6 +161,7 @@ pub(crate) async fn add_to(
         talk: Some(TalkPart {
             id: part.id.clone(),
             before: String::new(),
+            plan: None,
         }),
         adds_to: Some(job.to_string()),
     };

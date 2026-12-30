@@ -53,6 +53,7 @@ pub(super) async fn start(
                 .as_ref()
                 .map(request::ScreenShare::taint_source)
                 .or_else(|| req.shared.as_ref().map(request::SharedShare::taint_source))
+                .or_else(|| req.talk.as_ref().and_then(super::TalkPart::taint_source))
                 .or_else(|| (!req.files.is_empty()).then(|| request::ATTACHED_SOURCE.to_string())),
         );
         r.set_shared_files(req.shared.as_ref().map(request::SharedShare::file_label));

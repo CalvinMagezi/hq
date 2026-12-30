@@ -105,7 +105,7 @@ class TalkLiveTest {
         var shown = TalkState()
         var quiet = System.currentTimeMillis()
         val left = ArrayDeque(said)
-        while (talk.state.value.phase != TalkPhase.Over && System.currentTimeMillis() - from < 180_000) {
+        while (talk.state.value.phase != TalkPhase.Over && System.currentTimeMillis() - from < 420_000) {
             Thread.sleep(20)
             val now = talk.state.value.copy(level = 0, partial = "")
             if (now != shown) {
@@ -113,15 +113,17 @@ class TalkLiveTest {
                 if (now.jobs != shown.jobs) log("jobs: ${now.jobs}")
                 if (now.cards != shown.cards) log("waiting: ${now.cards}")
                 if (now.cloud != shown.cloud) log("the words go to ${now.cloud}")
+                if (now.plan != shown.plan || now.planning != shown.planning) log("plan ${if (now.planning) "on" else "off"}: ${now.plan}")
                 if (now.phase != shown.phase || now.slip != shown.slip || now.looking != shown.looking) log("${now.phase} ${now.slip ?: ""} ${now.looking}")
                 shown = now
                 quiet = maxOf(quiet, System.currentTimeMillis())
             }
             val waits = if (left.size == 1 && now.jobs.isNotEmpty()) 12_000 else 2_000
             if (now.phase == TalkPhase.On && now.mood == TalkMood.Listening && left.isNotEmpty() && System.currentTimeMillis() - quiet > waits && (now.cards.isNotEmpty() || now.jobs.all { it.came != null })) {
-                mic.add(left.removeFirst())
+                val words = left.removeFirst()
+                mic.add(words)
                 log("(speaks)")
-                quiet = System.currentTimeMillis() + 4_000
+                quiet = System.currentTimeMillis() + words.size * 1000L / TalkTiming.RATE + 4_000
             }
         }
         val end = talk.state.value

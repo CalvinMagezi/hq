@@ -10,6 +10,10 @@ data class TalkTiming(
     val maybeMs: Long = 750,
     /** Quiet after "and", "the" or a comma: the person is thinking. */
     val moreMs: Long = 1_800,
+    /** The same three while the person thinks a plan through aloud: a full stop is then often only a pause. */
+    val patientFinishedMs: Long = 1_000,
+    val patientMaybeMs: Long = 1_600,
+    val patientMoreMs: Long = 3_000,
     /** Speech needed before it counts: shorter is a click or a tap. */
     val speechMs: Long = 90,
     /** Sound from just before speech was noticed that is still heard, so a first word is whole. */
@@ -18,14 +22,15 @@ data class TalkTiming(
     val echoMs: Long = 250,
 ) {
     /** The quiet after which [text] is a whole turn. */
-    fun quietAfter(text: String): Long {
+    fun quietAfter(text: String, patient: Boolean = false): Long {
+        val finished = if (patient) patientFinishedMs else finishedMs
         val end = text.trimEnd()
         val last = end.takeLastWhile { it.isLetter() || it == '\'' }.lowercase()
         return when {
-            end.endsWith('?') || end.endsWith('!') -> finishedMs
-            end.endsWith(',') || last in OPEN_ENDS -> moreMs
-            end.endsWith('.') -> finishedMs
-            else -> maybeMs
+            end.endsWith('?') || end.endsWith('!') -> finished
+            end.endsWith(',') || last in OPEN_ENDS -> if (patient) patientMoreMs else moreMs
+            end.endsWith('.') -> finished
+            else -> if (patient) patientMaybeMs else maybeMs
         }
     }
 

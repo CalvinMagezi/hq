@@ -15,7 +15,9 @@ use axum::extract::State;
 use axum::response::IntoResponse;
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use hq_core::config::{Audience, EgressConfig, HqConfig, model_audience, split_egress_rule};
+use hq_core::config::{
+    Audience, BackendEntry, EgressConfig, HqConfig, model_audience, split_egress_rule,
+};
 use hq_core::types::{ChatMessage, MessageRole};
 use hq_llm::backend_chain::{ConfigCredentials, api_provider};
 use hq_llm::provider::{ChatRequest, LlmProvider, StreamChunk};
@@ -37,6 +39,9 @@ const QUICK: &str = "fast";
 const MOST_TOKENS: u32 = 1_500;
 /// A provider that has said nothing by then will not save the turn.
 const BEGIN_WITHIN: Duration = Duration::from_secs(20);
+/// Whatever the chat's own setting is: somebody waits in silence for each answer. Work that needs
+/// thinking about goes to HQ. A provider that does not know the word is asked again without it.
+const EFFORT: &str = "low";
 
 /// A model of a provider's that may answer in a talk.
 pub(super) struct Cloud {
@@ -76,6 +81,11 @@ impl Door {
     /// Whether the chat's own words may be told.
     pub fn repeats(&self) -> bool {
         self.repeats
+    }
+
+    /// Whether this provider may read a note.
+    pub fn allows(&self, path: &str) -> bool {
+        self.gate.allows_looked_up(path)
     }
 
     /// What `find` brought, without the notes this provider may not read.
@@ -177,7 +187,7 @@ fn choices(config: &HqConfig) -> Vec<Choice> {
             let audience = model_audience(config, Some(&entry.name));
             (!audience.is_local()).then_some(())?;
             let model = entry.model.clone().filter(|m| !m.trim().is_empty())?;
-            let provider = api_provider(entry, &creds)
+            let provider = api_provider(&for_talk(entry), &creds)
                 .inspect_err(|e| tracing::debug!("no model for a talk from {}: {e}", entry.name))
                 .ok()??;
             Some(Choice {
@@ -190,6 +200,18 @@ fn choices(config: &HqConfig) -> Vec<Choice> {
         .collect();
     all.sort_by_key(|c| c.id != backends.primary);
     all
+}
+
+fn for_talk(entry: &BackendEntry) -> BackendEntry {
+    // A setting that asks for even less stays.
+    let less = entry
+        .effort
+        .clone()
+        .filter(|e| matches!(e.as_str(), "none" | "minimal"));
+    BackendEntry {
+        effort: Some(less.unwrap_or_else(|| EFFORT.into())),
+        ..entry.clone()
+    }
 }
 
 struct CloudModel {
@@ -219,6 +241,10 @@ impl FrontModel for CloudModel {
                 }
             })
             .boxed())
+    }
+
+    fn does_two_things(&self) -> bool {
+        true
     }
 
     /// Opens the connection and nothing more: no words are sent before the owner speaks.
