@@ -107,7 +107,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe().imePadding()) {
         Column(Modifier.fillMaxSize()) {
             if (showsOuterTopBar(ui.screen, bridge.follow)) {
-                TopBar(title(ui.screen)) { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
+                TopBar(if (ui.screen == PairingScreen.Show && ui.computer) ComputerLine.SCREEN_TITLE else title(ui.screen)) { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
             }
             when (ui.screen) {
                 PairingScreen.Home -> Home(vm, ui, bridge)
@@ -235,6 +235,8 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
         BatteryNotice(bridge)
         Spacer(Modifier.height(20.dp))
         PillButton(PairingWords.ADD_PHONE, tag = "add-phone") { vm.addPhone() }
+        Spacer(Modifier.height(12.dp))
+        PillButton(ComputerLine.BUTTON, primary = false, tag = "add-computer") { vm.addComputer() }
         Spacer(Modifier.height(12.dp))
         PillButton("Show a code", primary = false, tag = "show-code") { vm.showCode() }
         Spacer(Modifier.height(12.dp))
@@ -611,6 +613,11 @@ private fun Show(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
                 Spacer(Modifier.height(16.dp))
                 PillButton("Pair", enabled = ui.typed.length == PairingWords.DIGITS_LENGTH, tag = "pair-digits") { vm.submitDigits() }
             }
+            ticket != null && ui.computer -> {
+                Computer(ticket.link, ticket.endsAt - now)
+                Spacer(Modifier.height(12.dp))
+                PillButton("Stop pairing", primary = false, tag = "cancel-code") { vm.home() }
+            }
             ticket != null -> {
                 Body(if (ticket.show) PairingWords.SHOW_HELP_PHONE else PairingWords.SHOW_HELP)
                 Spacer(Modifier.height(16.dp))
@@ -624,13 +631,36 @@ private fun Show(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
             end != null -> {
                 Body(PairingWords.ended(end, bridge.ticketShow), Modifier.testTag("ended"))
                 Spacer(Modifier.height(16.dp))
-                PillButton("Show a new code", tag = "show-new") { vm.showCode() }
+                PillButton("Show a new code", tag = "show-new") { if (ui.computer) vm.addComputer() else vm.showCode() }
                 Spacer(Modifier.height(12.dp))
                 PillButton("Done", primary = false, tag = "done") { vm.home() }
             }
             else -> Body(if (bridge.running) "Making a code…" else "Starting…")
         }
     }
+}
+
+/** The line that adds a computer, to copy or send, with how long it works. */
+@Composable
+private fun Computer(link: String, leftMs: Long) {
+    val context = LocalContext.current
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+    val line = remember(link, version) { ComputerLine.of(link, version) } ?: return
+    Body(ComputerLine.HOW, Modifier.testTag("computer-how"))
+    Text(
+        line, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink,
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).padding(12.dp).testTag("computer-line"),
+    )
+    Spacer(Modifier.height(12.dp))
+    PillButton(ComputerLine.COPY, tag = "computer-copy") { copy(context, line) }
+    Spacer(Modifier.height(12.dp))
+    PillButton(ComputerLine.SEND, primary = false, tag = "computer-send") {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, line)
+        context.startActivity(Intent.createChooser(send, null))
+    }
+    Text(PairingWords.countdown(leftMs), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("countdown"), textAlign = TextAlign.Center)
+    Body(ComputerLine.SYSTEMS, Modifier.padding(top = 12.dp))
+    Body(ComputerLine.REACH, Modifier.padding(top = 8.dp).testTag("computer-reach"))
 }
 
 @Composable
