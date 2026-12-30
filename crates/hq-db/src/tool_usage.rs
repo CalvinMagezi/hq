@@ -71,6 +71,16 @@ pub fn classify_error(message: &str) -> &'static str {
     }
 }
 
+/// [`classify_error`] for a tool's error. A refusal (`hq_core::refusal`, or completion that waits
+/// for verification) is "refused": the tool did its job, so it does not count as failing.
+pub fn classify_failure(error: &anyhow::Error) -> &'static str {
+    if error.is::<hq_core::refusal::Refused>() || error.is::<crate::tasks::NeedsVerification>() {
+        "refused"
+    } else {
+        classify_error(&error.to_string())
+    }
+}
+
 /// Record one tool call.
 pub fn record_call(conn: &Connection, call: &ToolCallRecord<'_>) -> Result<()> {
     let error_class = if call.success {
@@ -278,6 +288,19 @@ mod tests {
             assert_eq!((ms, bytes), (40, 7));
             Ok(())
         })
+    }
+
+    #[test]
+    fn a_refusal_is_told_apart_from_a_failure() {
+        use anyhow::Context;
+        let refused = hq_core::refusal::Refused::error("WRK-1 is held by builder");
+        assert_eq!(classify_failure(&refused), "refused");
+        let wrapped = Err::<(), _>(refused).context("claim it first").unwrap_err();
+        assert_eq!(classify_failure(&wrapped), "refused");
+        assert_eq!(
+            classify_failure(&anyhow::anyhow!("database is locked")),
+            "busy"
+        );
     }
 
     #[test]

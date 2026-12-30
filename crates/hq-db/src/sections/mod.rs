@@ -349,7 +349,11 @@ impl SectionIndex {
         if !Self::built(&index)? {
             return Ok(None);
         }
-        sync(&index, main, &self.vault, CATCH_UP)?;
+        // Catching up writes, and another search or the daemon may be writing. The index as it
+        // is still answers, so a lost race never fails the search.
+        if let Err(e) = sync(&index, main, &self.vault, CATCH_UP) {
+            tracing::warn!(error = %e, "section index: searching without the latest saves");
+        }
         Ok(Some(index))
     }
 }

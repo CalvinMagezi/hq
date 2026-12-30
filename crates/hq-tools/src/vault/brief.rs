@@ -49,6 +49,20 @@ fn text(args: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// `about` as a list of questions, which the schema asks for as one string and models often send
+/// as several.
+fn questions(args: &Value) -> Option<String> {
+    let listed: Vec<&str> = args
+        .get("about")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|q| q.trim().trim_end_matches('?'))
+        .filter(|q| !q.is_empty())
+        .collect();
+    (!listed.is_empty()).then(|| listed.join("? "))
+}
+
 fn outside(args: &Value) -> bool {
     args.get(OUTSIDE_ARG).and_then(Value::as_bool) == Some(true)
 }
@@ -92,8 +106,8 @@ impl HqTool for BriefTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
-        let Some(about) = text(&args, "about") else {
-            bail!("`about` says what the brief is for");
+        let Some(about) = text(&args, "about").or_else(|| questions(&args)) else {
+            bail!("`about` is required: say what the brief is for");
         };
         let mut ask = Ask {
             since: text(&args, "since"),
@@ -218,5 +232,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(checked["unchanged"], 1);
+    }
+
+    #[test]
+    fn several_questions_may_come_as_a_list() {
+        let args = json!({ "about": ["Where does the kiln stand?", " the glaze order ", ""] });
+        assert_eq!(
+            questions(&args).as_deref(),
+            Some("Where does the kiln stand? the glaze order")
+        );
+        assert_eq!(questions(&json!({ "about": [] })), None);
     }
 }

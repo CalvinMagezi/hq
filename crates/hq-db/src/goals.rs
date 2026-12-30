@@ -676,14 +676,16 @@ pub fn write_refusal(conn: &Connection, task_id: &str) -> Result<()> {
         return Ok(());
     };
     if !state.takes_work() {
-        bail!(state.refusal());
+        hq_core::refuse!("{}", state.refusal());
     }
     if dropped {
-        bail!("this step is no longer needed, stop");
+        hq_core::refuse!("this step is no longer needed, stop");
     }
     // 0 is a task nobody has claimed: there is no older version to be holding.
     if claimed != 0 && claimed != version {
-        bail!("goal changed, read it again: call goal_get, then task_claim this task again");
+        hq_core::refuse!(
+            "goal changed, read it again: call goal_get, then task_claim this task again"
+        );
     }
     Ok(())
 }

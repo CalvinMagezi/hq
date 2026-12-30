@@ -178,7 +178,10 @@ impl AgentSession {
             let origin = self.config.tool_origin;
             let success = result.is_ok();
             let error_msg = result.as_ref().err().map(|e| e.to_string());
-            let error_class = error_msg.as_deref().map(hq_db::tool_usage::classify_error);
+            let error_class = result
+                .as_ref()
+                .err()
+                .map(hq_db::tool_usage::classify_failure);
             let result_bytes = result.as_ref().map(|r| r.text().len() as i64).unwrap_or(0);
             let duration_ms = call_started.elapsed().as_millis() as i64;
             let at = hq_db::tool_usage::now_epoch();

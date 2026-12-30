@@ -163,3 +163,25 @@ fn listed_questions_do_not_count_a_note_twice() {
     assert_eq!(hits[0].path, "Notebooks/says.md");
     assert_eq!(hits.len(), 2);
 }
+
+#[test]
+fn a_search_answers_while_something_else_is_writing_the_index() {
+    let fx = Fixture::new();
+    let index = SectionIndex::of_vault(fx.dir.path());
+    std::fs::create_dir_all(fx.dir.path().join("_data")).unwrap();
+    fx.save(
+        "Notebooks/yard.md",
+        "# Fence\n\nThe fence wire costs forty.\n",
+    );
+    fx.main.with_conn(|c| index.build(c, 100)).unwrap();
+    // A save the index has not caught up with, while another writer holds it.
+    fx.save("Notebooks/well.md", "# Well\n\nThe well is dry.\n");
+    let writer = open(&path_beside(&fx.dir.path().join("_data").join("vault.db"))).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let answer = fx
+        .main
+        .with_conn(|c| index.answer(c, "fence wire", None, 5))
+        .unwrap()
+        .expect("the index is built");
+    assert_eq!(answer.hits[0].path, "Notebooks/yard.md");
+}

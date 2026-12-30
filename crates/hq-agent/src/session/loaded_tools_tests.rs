@@ -243,6 +243,19 @@ async fn a_missing_name_is_filled_in_only_when_one_reading_tool_fits() {
 }
 
 #[tokio::test]
+async fn arguments_sent_under_another_name_or_beside_the_name_still_arrive() {
+    for args in [
+        serde_json::json!({"name": "contract_tool", "arguments": {"input": "value"}}),
+        serde_json::json!({"name": "contract_tool", "input": "value"}),
+    ] {
+        let (mut agent, provider) = looks_up(call(args.clone()), true);
+        agent.prompt("go").await.unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(last_tool_answer(&requests[2]), "tool output", "{args}");
+    }
+}
+
+#[tokio::test]
 async fn arguments_written_as_a_json_string_are_read() {
     let (mut agent, provider) = looks_up(
         call(serde_json::json!({"name": "contract_tool", "args": "{\"input\": \"value\"}"})),

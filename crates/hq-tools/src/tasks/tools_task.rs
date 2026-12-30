@@ -432,14 +432,14 @@ fn require_block_reason(patch: &t::TaskPatch, previous: &t::Task) -> Result<()> 
         None => previous.blocked_reason.clone(),
     };
     if previous.status != t::STATUS_BLOCKED && stored.is_none() {
-        bail!(
+        hq_core::refuse!(
             "{} is being blocked: say why with blocked_reason (and what it waits on with waiting_on)",
             previous.display_id
         );
     }
     if previous.status == t::STATUS_BLOCKED && stored.is_none() && previous.blocked_reason.is_some()
     {
-        bail!(
+        hq_core::refuse!(
             "{} is blocked for a reason; unblock it, or replace the reason instead of clearing it",
             previous.display_id
         );
@@ -666,7 +666,7 @@ impl HqTool for TaskUpdateTool {
             ("assignees", "add_assignees", "remove_assignees"),
         ] {
             if args.get(set).is_some() && (args.get(add).is_some() || args.get(remove).is_some()) {
-                bail!(
+                hq_core::refuse!(
                     "pass either {set} (replaces the set) or {add} and {remove} (change single entries), not both"
                 );
             }
@@ -710,7 +710,7 @@ impl HqTool for TaskUpdateTool {
             )
             .await
             {
-                super::verify::Checked::Refuse(message) => bail!(message),
+                super::verify::Checked::Refuse(message) => hq_core::refuse!("{message}"),
                 super::verify::Checked::Warn(message) => handover_warning = Some(message),
                 super::verify::Checked::Fine => {}
             }
@@ -738,7 +738,7 @@ impl HqTool for TaskUpdateTool {
                     && edits_text
                     && !crate::harness_session::is_own_scope_actor(&scope_args, &previous.created_by)
                 {
-                    bail!(
+                    hq_core::refuse!(
                         "this connection may edit the title and description only of tasks it created; \
                          add a comment to that task instead"
                     );

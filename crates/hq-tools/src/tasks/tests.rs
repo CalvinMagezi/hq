@@ -2912,6 +2912,42 @@ async fn the_owner_is_never_held_to_a_claim_and_hq_on_its_own_is() {
 }
 
 #[tokio::test]
+async fn a_woken_chat_that_claimed_a_task_need_not_send_the_token_back() {
+    let tools = tools_with(hq_core::config::LeaseMode::Enforce);
+    let task = call_tool(&tools, "task_create", json!({ "title": "Claimed here" }))
+        .await
+        .unwrap();
+    let woken = json!({ "_hq_native_session": "s-1", "_hq_native_unprompted": true });
+    let with = |extra: serde_json::Value| {
+        let mut args = woken.clone();
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        args
+    };
+    let claim = call_tool(
+        &tools,
+        "task_claim",
+        with(json!({ "task_id": task["display_id"], "actor": "hq" })),
+    )
+    .await
+    .unwrap();
+
+    let update = json!({ "id": task["display_id"], "status": "ready_for_review" });
+    let other = with(update.clone());
+    let refused = call_tool(&tools, "task_update", other).await.unwrap_err();
+    assert!(
+        refused.is::<hq_core::refusal::Refused>(),
+        "a claim rule is a refusal, not a failing tool: {refused:?}"
+    );
+
+    let mut held = with(update);
+    held["_hq_native_leases"] = json!([claim["lease_id"]]);
+    let done = call_tool(&tools, "task_update", held).await.unwrap();
+    assert_eq!(done["status"], "ready_for_review");
+}
+
+#[tokio::test]
 async fn a_bulk_item_cannot_pose_as_the_owner() {
     let tools = tools_with(hq_core::config::LeaseMode::Enforce);
     let task = call_tool(&tools, "task_create", json!({ "title": "Bulk" }))

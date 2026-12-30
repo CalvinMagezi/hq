@@ -248,7 +248,7 @@ fn newest_changes(
 fn start_of(conn: &Connection, ask: &Ask, now: DateTime<Utc>) -> Result<i64> {
     if let Some(day) = ask.since.as_deref() {
         let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
-            .map_err(|_| anyhow::anyhow!("`since` is a day, YYYY-MM-DD"))?;
+            .map_err(|_| anyhow::anyhow!("invalid `since`: give a day, YYYY-MM-DD"))?;
         let from = day.and_time(chrono::NaiveTime::MIN).and_utc();
         return note_changes::before(conn, from);
     }
@@ -294,7 +294,10 @@ pub fn part<'a>(brief: &'a Value, name: &str) -> &'a Value {
 /// Build a brief. `about` must hold at least one word.
 pub fn build(vault: &VaultClient, db: &Database, ask: &Ask, now: DateTime<Utc>) -> Result<Value> {
     let asked = parts(&ask.about);
-    anyhow::ensure!(!asked.is_empty(), "`about` says what the brief is for");
+    anyhow::ensure!(
+        !asked.is_empty(),
+        "`about` is required: say what the brief is for"
+    );
     let budget = ask
         .budget
         .unwrap_or(DEFAULT_BUDGET)

@@ -153,14 +153,31 @@ pub fn route_times(db: &Database, from: i64, to: i64) -> Result<Vec<(String, Rou
 /// Calls and failures of each tool between `from` and `to`, from the usage log.
 pub fn tool_calls(db: &Database, from: i64, to: i64) -> Result<Vec<(String, i64, i64)>> {
     db.with_conn(|c| {
-        let mut stmt = c.prepare(
-            "SELECT tool_name, COUNT(*), SUM(CASE WHEN success = 0 \
-               AND COALESCE(error_class, '') NOT IN ('denied', 'cancelled', 'invalid_arguments', 'not_found') \
+        let mut stmt = c.prepare(&format!(
+            "SELECT tool_name, COUNT(*), SUM(CASE WHEN success = 0 AND {TOOL_AT_FAULT} \
                THEN 1 ELSE 0 END) \
              FROM tool_usage WHERE timestamp >= ?1 AND timestamp < ?2 GROUP BY tool_name \
-             ORDER BY tool_name",
-        )?;
+             ORDER BY tool_name"
+        ))?;
         let rows = stmt.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
+/// A failed call that was the tool's own doing: not one it refused, and not one asked wrongly.
+const TOOL_AT_FAULT: &str = "COALESCE(error_class, '') \
+     NOT IN ('denied', 'refused', 'cancelled', 'invalid_arguments', 'not_found')";
+
+/// The messages of the calls [`tool_calls`] counts as failed, newest first, at most 200.
+pub fn tool_errors(db: &Database, tool: &str, from: i64, to: i64) -> Result<Vec<String>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT error_msg FROM tool_usage \
+             WHERE tool_name = ?1 AND timestamp >= ?2 AND timestamp < ?3 AND success = 0 \
+               AND error_msg IS NOT NULL AND {TOOL_AT_FAULT} \
+             ORDER BY timestamp DESC LIMIT 200"
+        ))?;
+        let rows = stmt.query_map(params![tool, from, to], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })
 }

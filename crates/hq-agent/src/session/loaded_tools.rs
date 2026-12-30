@@ -41,9 +41,21 @@ pub(super) fn definition() -> ToolDefinition {
 const NO_NAME: &str =
     "Not run: put the name of the tool to run in `name`, and its arguments in `args`.";
 
+/// What the model gave the tool: `args`, or `arguments` as some providers name it, or else
+/// whatever it put beside `name`.
 fn arguments_of(call: &ToolCall) -> Value {
-    match &call.arguments["args"] {
-        Value::Null => json!({}),
+    let named = match &call.arguments["args"] {
+        Value::Null => &call.arguments["arguments"],
+        args => args,
+    };
+    match named {
+        Value::Null => {
+            let mut beside = call.arguments.as_object().cloned().unwrap_or_default();
+            beside.remove("name");
+            beside.remove("args");
+            beside.remove("arguments");
+            Value::Object(beside)
+        }
         // Some models write the object as a JSON string.
         Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
         args => args.clone(),

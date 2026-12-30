@@ -603,7 +603,7 @@ pub(super) fn authorize_completion(
     }
     match ctx.verdict_id {
         Some(id) if verdict_allows_completion(conn, current, id)? => Ok(Completion::Verdict),
-        Some(id) => anyhow::bail!(
+        Some(id) => hq_core::refuse!(
             "verdict {id} does not allow completing {}: it must be a passing, applied verdict for this task, about the submission it is in now",
             current.display_id
         ),
