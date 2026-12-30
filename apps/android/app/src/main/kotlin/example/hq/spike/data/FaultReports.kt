@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * Tells the owner's own HQ that this app crashed or stopped answering, so a release that broke something is noticed. A report is the
- * exception's class and the line of HQ's code it came through, never its message, which can quote a note or a message. A crash is
+ * exception's class and the place in HQ's code it came through, never its message, which can quote a note or a message. A crash is
  * written to a file as it happens and sent the next time HQ answers.
  */
 object FaultReports {
@@ -27,8 +27,14 @@ object FaultReports {
         val chain = generateSequence(error) { it.cause }.take(8).toList()
         // The innermost cause says what went wrong; the innermost frame of our own says where.
         val frame = chain.asReversed().firstNotNullOfOrNull { t -> t.stackTrace.firstOrNull { it.className.startsWith(OURS) } }
-        return Fault(chain.last().javaClass.name, frame?.let { "${it.fileName}:${it.lineNumber}" }.orEmpty(), build)
+        return Fault(chain.last().javaClass.name, frame?.let(::spot).orEmpty(), build)
     }
+
+    /**
+     * Where a line of code is, as class, method and line: `AssistantSession.open:42`. A release names every file "SourceFile" and
+     * may give a place in the method instead of a line, so a file name would say nothing, and tell two faults for one.
+     */
+    fun spot(frame: StackTraceElement): String = "${frame.className.substringAfterLast('.')}.${frame.methodName}:${frame.lineNumber}"
 
     /** Writes a crash down, then lets Android close the app as it would have. */
     fun install(filesDir: File) {

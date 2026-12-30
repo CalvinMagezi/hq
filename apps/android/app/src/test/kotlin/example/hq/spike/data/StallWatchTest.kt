@@ -22,12 +22,12 @@ class StallWatchTest {
     @Test
     fun aThreadThatDoesNotAnswerIsNamedByHqsOwnLine() {
         val at = StallWatch.stalledAt({ beat -> thread { Thread.sleep(300); beat.run() } }, 20) { stuck }
-        assertEquals("InboxViewModel.kt:290", at)
+        assertEquals("InboxViewModel.run:290", at)
     }
 
     @Test
     fun aStallInsideALibraryIsNamedByTheLibrarysLine() {
-        assertEquals("Paragraph.kt:12", StallWatch.place(stuck.copyOf(2).requireNoNulls()))
+        assertEquals("Paragraph.run:12", StallWatch.place(stuck.copyOf(2).requireNoNulls()))
         assertEquals("", StallWatch.place(emptyArray()))
     }
 }
