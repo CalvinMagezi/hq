@@ -42,6 +42,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -645,8 +646,9 @@ private fun Show(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
 private fun Computer(link: String, leftMs: Long) {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
-    val line = remember(link, version) { ComputerLine.of(link, version) } ?: return
-    Body(ComputerLine.HOW, Modifier.testTag("computer-how"))
+    var windows by rememberSaveable { mutableStateOf(false) }
+    val line = remember(link, version, windows) { ComputerLine.of(link, version, windows) } ?: return
+    Body(if (windows) ComputerLine.HOW_WINDOWS else ComputerLine.HOW, Modifier.testTag("computer-how"))
     Text(
         line, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink,
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).padding(12.dp).testTag("computer-line"),
@@ -659,7 +661,9 @@ private fun Computer(link: String, leftMs: Long) {
         context.startActivity(Intent.createChooser(send, null))
     }
     Text(PairingWords.countdown(leftMs), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("countdown"), textAlign = TextAlign.Center)
-    Body(ComputerLine.SYSTEMS, Modifier.padding(top = 12.dp))
+    Body(if (windows) ComputerLine.SYSTEMS_WINDOWS else ComputerLine.SYSTEMS, Modifier.padding(top = 12.dp))
+    Spacer(Modifier.height(8.dp))
+    PillButton(if (windows) ComputerLine.TO_UNIX else ComputerLine.TO_WINDOWS, primary = false, tag = "computer-system") { windows = !windows }
     Body(ComputerLine.REACH, Modifier.padding(top = 8.dp).testTag("computer-reach"))
 }
 

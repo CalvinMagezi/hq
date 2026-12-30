@@ -135,6 +135,15 @@ $resume = Get-HqResumeCommand -Channel 'main' -Distro '' -Screen $true
 Check 'resume pairs again' ($resume -match 'install\.ps1\)\)\) -Pair -Screen"$') $true
 $long = Get-HqResumeCommand -Channel 'stable' -Distro 'Ubuntu-24.04' -Screen $true
 Check 'resume fits a RunOnce entry' ($long.Length -le 260) $true
+$joinResume = Get-HqResumeCommand -Channel 'main' -Distro '' -Screen $true -Join $true
+Check 'resume after a join asks for a new line' ($joinResume -match 'install\.ps1\)\)\) -Join ask -Screen"$') $true
+Check 'resume after a join carries no link' ($joinResume -match 'hqpair') $false
+Check 'resume after a join fits a RunOnce entry' ((Get-HqResumeCommand -Channel 'stable' -Distro 'Ubuntu-24.04' -Screen $true -Join $true).Length -le 260) $true
+$link = 'hqpair://ticket/' + ('a1_B-' * 12)
+Check 'a link is taken as it is' (Get-HqJoinLink -Text $link) $link
+Check 'a whole line from the phone gives its link' (Get-HqJoinLink -Text "curl -fsSL https://example.com/install.sh | bash -s -- --join '$link'") $link
+Check 'a quote ends the link' (Get-HqJoinLink -Text "$link'; rm -rf /") $link
+Check 'anything else is not a link' (Get-HqJoinLink -Text 'https://example.com') $null
 $wsl = Get-HqWslArguments -Distro 'Ubuntu' -User 'example' -Script "echo 'a b'`r`n"
 $shape = '^-d Ubuntu -u example -e bash -c "echo ([A-Za-z0-9+/=]+) \| base64 -d \| bash -l"$'
 Check 'the script travels as base64' ($wsl -match $shape) $true
@@ -167,6 +176,12 @@ Check 'dry run -Pair says it shows a code for the phone' ($out -match 'code for 
 Check 'dry run -Pair -Screen covers the screen too' ($out -match 'hq-screen') $true
 $bad = & (Get-Process -Id $PID).Path -NoProfile -File $script -Pair -Edition lite -DryRun 2>&1 | Out-String
 Check '-Pair with HQ Lite is refused' ($LASTEXITCODE -ne 0) $true
+
+$out = & (Get-Process -Id $PID).Path -NoProfile -File $script -Join 'hqpair://ticket/AAAAAAAAAAAAAAAAAAAAAAAA' -DryRun -Yes 2>&1 | Out-String
+Check 'dry run -Join exits 0' $LASTEXITCODE 0
+Check 'dry run -Join says it joins with the link' ($out -match 'link from it') $true
+$bad = & (Get-Process -Id $PID).Path -NoProfile -File $script -Join 'https://example.com' -DryRun 2>&1 | Out-String
+Check '-Join refuses what is not a pairing link' ($LASTEXITCODE -ne 0) $true
 
 if ($script:failed -gt 0) { Write-Host "$($script:failed) check(s) failed"; exit 1 }
 Write-Host 'all checks passed'
