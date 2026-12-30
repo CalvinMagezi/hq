@@ -293,6 +293,9 @@ pub(crate) async fn answer(
     hq_agent::governance::ring_answer_bell();
     crate::owner_resume::look_now();
     told(state, &ask, "ask_answer", "approved");
+    if let Some(out) = crate::goal_asks::after_answer(state, &ask, &valid).await {
+        return Ok(Some(out));
+    }
     Ok(crate::brief_asks::after_answer(state, &ask, &valid).await)
 }
 

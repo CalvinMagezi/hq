@@ -351,6 +351,15 @@ impl AskOwnerTool {
             };
         }
         let spec = AskSpec::parse(args)?;
+        let scope = self.approval.scope().to_string();
+        let asked = spec.questions.len();
+        if let Ok(Some(why)) = self
+            .approval
+            .db
+            .with_conn(|c| hq_db::goals::interview_refusal(c, &scope, asked))
+        {
+            return Err(why);
+        }
         // Nobody answers while the owner is away. A choice that can be undone and that HQ has a
         // view on is HQ's to make; it says so when they are back.
         if self.approval.walking_away().is_some()

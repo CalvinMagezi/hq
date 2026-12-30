@@ -24,6 +24,7 @@ pub mod frontmatter_utils;
 pub mod fs_atomic;
 pub mod fs_lock;
 pub mod fs_private;
+pub mod goal;
 pub mod grants;
 pub mod handoff;
 pub mod hardware;

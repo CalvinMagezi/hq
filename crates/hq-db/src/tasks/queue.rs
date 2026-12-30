@@ -90,8 +90,10 @@ fn select_next(
            AND (?3 IS NULL OR t.initiative_id = ?3) \
            AND (?4 IS NULL OR EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = ?4)) \
            AND (NOT ?5 OR NOT {code_work}) \
+           AND {offerable} \
          ORDER BY {PRIORITY_RANK_SQL}, t.due_date IS NULL, t.due_date, t.created_at, t.id LIMIT ?6",
-        code_work = code_work_sql("t")
+        code_work = code_work_sql("t"),
+        offerable = crate::goals::OFFERABLE
     );
     let assignee = super::leases::clean_label(q.assignee);
     let other_name = super::names::name_forms(&assignee)

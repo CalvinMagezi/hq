@@ -1,0 +1,1 @@
+**Goals.** Say "Goal: ..." in chat and HQ looks up what it can, asks only what is left on at most two cards, and shows one goal card: what done means, what may be touched, the first tasks and what only you can do. One tap starts it. Only HQ files a goal's tasks, a change to a goal makes older claims read it again, and Pause or Drop stops it at once.

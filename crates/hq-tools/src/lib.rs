@@ -61,6 +61,7 @@ pub mod finance;
 pub mod find;
 pub mod github;
 pub mod github_user;
+pub mod goals;
 pub mod google;
 #[cfg(feature = "gws")]
 pub mod gws;

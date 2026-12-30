@@ -6,6 +6,7 @@ pub fn create_task(
     initiative_id: &str,
     new: &NewTask,
 ) -> Result<Task> {
+    crate::goals::refuse_filing(conn, initiative_id)?;
     validate_schedule(new.start_date, new.due_date)?;
     let priority = new.priority.map(canonical_priority).transpose()?;
     if let Some(minutes) = new.estimate_minutes {

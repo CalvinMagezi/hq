@@ -1,0 +1,272 @@
+//! How HQ tests a goal's evidence and done lines. No model: a link must answer, a file must be
+//! there, a command the owner saw on the goal card must exit 0 with the files it depends on
+//! unchanged. A check that cannot run is not a pass.
+//!
+//! Nothing an agent sent is ever run. The only commands are the ones in the approved goal, plus
+//! HQ's own fixed looks (`test -f`, `gh api repos/<owner>/<repo>/...`).
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path};
+
+use async_trait::async_trait;
+use hq_core::goal::{Check, Evidence, Spec};
+
+use crate::tasks::verify::observation::ObservationLog;
+use crate::tasks::verify::probe::{ProbePolicy, probe_url};
+
+/// What HQ reaches outside the database, so tests can stand in for it.
+#[async_trait]
+pub trait Probe: Send + Sync {
+    /// Whether an https address answers.
+    async fn link(&self, url: &str) -> Result<(), String>;
+    /// Runs `argv` in `cwd` on a computer HQ can reach: the exit code and what it printed.
+    async fn run(
+        &self,
+        host: Option<&str>,
+        cwd: &str,
+        argv: &[String],
+    ) -> Result<(i32, String), String>;
+}
+
+/// The real one: the verification link probe and the connected computer.
+pub struct HqProbe;
+
+const CHECK_TIMEOUT_SECS: u64 = 600;
+
+#[async_trait]
+impl Probe for HqProbe {
+    async fn link(&self, url: &str) -> Result<(), String> {
+        let mut log = ObservationLog::new();
+        probe_url(&mut log, url, ProbePolicy::default()).await;
+        if log.supports("url_probe") {
+            return Ok(());
+        }
+        Err(log
+            .items()
+            .last()
+            .map(|o| o.fact.clone())
+            .unwrap_or_else(|| "the link could not be opened".into()))
+    }
+
+    async fn run(
+        &self,
+        host: Option<&str>,
+        cwd: &str,
+        argv: &[String],
+    ) -> Result<(i32, String), String> {
+        let host = crate::agent_host::host(host).map_err(|e| e.to_string())?;
+        let ask = crate::agent_host::ExecAsk {
+            argv: argv.to_vec(),
+            cwd: cwd.to_string(),
+            timeout_secs: Some(CHECK_TIMEOUT_SECS),
+            wall: None,
+        };
+        // The host call blocks until the command ends.
+        let out = tokio::task::spawn_blocking(move || host.exec(&ask))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        if out.timed_out {
+            return Err("the command ran out of time".into());
+        }
+        match out.exit_code {
+            Some(code) => Ok((code, out.stdout)),
+            None => Err("the command was stopped before it finished".into()),
+        }
+    }
+}
+
+fn words(argv: &[&str]) -> Vec<String> {
+    argv.iter().map(|s| s.to_string()).collect()
+}
+
+/// `repos/<owner>/<repo>/...` for a github.com pull request, issue or commit in a repository the
+/// goal may touch. A private repository answers nothing to a plain fetch, so HQ asks `gh`.
+fn github_api_path(url: &str, repos: &[String]) -> Option<String> {
+    let rest = url.strip_prefix("https://github.com/")?;
+    let rest = rest.split(['#', '?']).next()?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [owner, repo, kind, id, ..] = parts.as_slice() else {
+        return None;
+    };
+    let full = format!("{owner}/{repo}");
+    let repo_name = repos.iter().find(|r| r.eq_ignore_ascii_case(&full))?;
+    let digits = !id.is_empty() && id.chars().all(|c| c.is_ascii_digit());
+    let hex = id.len() >= 7 && id.len() <= 40 && id.chars().all(|c| c.is_ascii_hexdigit());
+    let tail = match *kind {
+        "pull" if digits => format!("pulls/{id}"),
+        "issues" if digits => format!("issues/{id}"),
+        "commit" if hex => format!("commits/{id}"),
+        _ => return None,
+    };
+    Some(format!("repos/{repo_name}/{tail}"))
+}
+
+/// The first computer a goal may use, or HQ's default.
+fn goal_host(spec: &Spec) -> Option<&str> {
+    spec.in_scope.hosts.first().map(String::as_str)
+}
+
+async fn file_exists(
+    probe: &dyn Probe,
+    vault: &Path,
+    spec: &Spec,
+    host: Option<&str>,
+    path: &str,
+) -> Result<(), String> {
+    let p = Path::new(path);
+    if p.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(format!("{path}: a path may not use `..`"));
+    }
+    if p.is_relative() {
+        return if vault.join(p).is_file() {
+            Ok(())
+        } else {
+            Err(format!("there is no note or file {path} in the vault"))
+        };
+    }
+    if !spec.in_scope.allows(Some(path), None) {
+        return Err(format!("{path} is outside the goal's folders"));
+    }
+    let host = host.or_else(|| goal_host(spec));
+    match probe.run(host, "/", &words(&["test", "-f", path])).await? {
+        (0, _) => Ok(()),
+        _ => Err(format!("there is no file {path}")),
+    }
+}
+
+/// Tests one piece of evidence. `Ok(true)` it was tested and holds, `Ok(false)` it is only a
+/// claim (a command or a count an agent reported), `Err` it is false.
+pub async fn evidence(
+    probe: &dyn Probe,
+    vault: &Path,
+    spec: &Spec,
+    ev: &Evidence,
+) -> Result<bool, String> {
+    match ev {
+        Evidence::Link { url } => match github_api_path(url, &spec.in_scope.repos) {
+            Some(api) => {
+                let argv = words(&["gh", "api", &api, "--jq", ".url"]);
+                match probe.run(goal_host(spec), "/", &argv).await? {
+                    (0, _) => Ok(true),
+                    _ => Err(format!("{url} does not exist on GitHub")),
+                }
+            }
+            None => probe.link(url).await.map(|()| true),
+        },
+        Evidence::File { host, path } => file_exists(probe, vault, spec, host.as_deref(), path)
+            .await
+            .map(|()| true),
+        Evidence::Command { .. } | Evidence::Count { .. } => Ok(false),
+    }
+}
+
+/// Whether a task's evidence passes: at least one piece HQ tested holds, and none is false.
+pub async fn all_evidence(
+    probe: &dyn Probe,
+    vault: &Path,
+    spec: &Spec,
+    items: &[Evidence],
+) -> Result<(), String> {
+    let mut tested = false;
+    for ev in items {
+        tested |= evidence(probe, vault, spec, ev).await?;
+    }
+    if tested {
+        Ok(())
+    } else {
+        Err("no evidence HQ can test: post a link or a file with goal_post".into())
+    }
+}
+
+async fn hash_of(
+    probe: &dyn Probe,
+    host: Option<&str>,
+    cwd: &str,
+    file: &str,
+) -> Result<String, String> {
+    for tool in [&["sha256sum", "--"][..], &["shasum", "-a", "256", "--"][..]] {
+        let mut argv = words(tool);
+        argv.push(file.to_string());
+        if let Ok((0, out)) = probe.run(host, cwd, &argv).await
+            && let Some(hash) = out.split_whitespace().next()
+        {
+            return Ok(hash.to_string());
+        }
+    }
+    Err(format!("HQ could not read {file} to freeze it"))
+}
+
+/// The hashes of a command check's frozen files, taken at Start.
+pub async fn freeze(probe: &dyn Probe, check: &Check) -> Result<String, String> {
+    let mut hashes = BTreeMap::new();
+    if let Check::Command {
+        host, cwd, frozen, ..
+    } = check
+    {
+        for file in frozen {
+            hashes.insert(
+                file.clone(),
+                hash_of(probe, host.as_deref(), cwd, file).await?,
+            );
+        }
+    }
+    serde_json::to_string(&hashes).map_err(|e| e.to_string())
+}
+
+/// What a check found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Passed(String),
+    /// It ran and said no.
+    Failed(String),
+    /// It could not run, which is not a pass.
+    CouldNotRun(String),
+}
+
+/// Runs a command, file or link check. Counts and judged lines are decided elsewhere.
+pub async fn line(
+    probe: &dyn Probe,
+    vault: &Path,
+    spec: &Spec,
+    check: &Check,
+    frozen: &str,
+) -> Outcome {
+    match check {
+        Check::Command {
+            host,
+            cwd,
+            argv,
+            frozen: files,
+        } => {
+            let before: BTreeMap<String, String> = serde_json::from_str(frozen).unwrap_or_default();
+            for file in files {
+                match hash_of(probe, host.as_deref(), cwd, file).await {
+                    Ok(now) if before.get(file) == Some(&now) => {}
+                    Ok(_) => {
+                        return Outcome::Failed(format!(
+                            "{file} changed since the goal started, so its check proves nothing"
+                        ));
+                    }
+                    Err(e) => return Outcome::CouldNotRun(e),
+                }
+            }
+            match probe.run(host.as_deref(), cwd, argv).await {
+                Ok((0, _)) => Outcome::Passed(format!("`{}` exited 0", argv.join(" "))),
+                Ok((code, _)) => Outcome::Failed(format!("`{}` exited {code}", argv.join(" "))),
+                Err(e) => Outcome::CouldNotRun(e),
+            }
+        }
+        Check::File { host, path } => {
+            match file_exists(probe, vault, spec, host.as_deref(), path).await {
+                Ok(()) => Outcome::Passed(format!("{path} exists")),
+                Err(e) => Outcome::Failed(e),
+            }
+        }
+        Check::Link { url } => match probe.link(url).await {
+            Ok(()) => Outcome::Passed(format!("{url} answers")),
+            Err(e) => Outcome::Failed(e),
+        },
+        Check::Count | Check::Judged => Outcome::CouldNotRun("not a command check".into()),
+    }
+}

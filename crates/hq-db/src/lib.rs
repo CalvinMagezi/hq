@@ -45,6 +45,7 @@ pub mod focus_lanes;
 pub mod folder_grants;
 pub mod full_passes;
 pub mod gate_dwell;
+pub mod goals;
 pub mod harness_drive_gate;
 pub mod harness_sessions_registry;
 pub mod helper_scorecard;
