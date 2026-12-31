@@ -48,6 +48,7 @@ pub mod gate_dwell;
 pub mod goals;
 pub mod harness_drive_gate;
 pub mod harness_sessions_registry;
+pub mod helper_desk;
 pub mod helper_scorecard;
 pub mod helper_status;
 pub mod helper_stops;

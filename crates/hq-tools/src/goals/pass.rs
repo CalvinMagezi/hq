@@ -380,6 +380,7 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
             goal_id: goal.id.clone(),
             task_id: task.task_id.clone(),
             display_id: task.display_id.clone(),
+            title: task.title.clone(),
             skill: task.skill.clone(),
             prompt: prompt(goal, task),
             cwd: scope.folders.first().cloned(),

@@ -28,9 +28,9 @@ const MAX_EVIDENCE: usize = 6;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-struct Model<'a> {
-    router: &'a hq_llm::router::LlmRouter,
-    model: String,
+pub(crate) struct Model<'a> {
+    pub(crate) router: &'a hq_llm::router::LlmRouter,
+    pub(crate) model: String,
 }
 
 #[async_trait]
@@ -133,7 +133,7 @@ impl Crew for Helpers<'_> {
             "harness": "auto",
             "purpose": purpose,
             "task_id": job.display_id,
-            "label": format!("{} {}", job.goal_id, job.display_id),
+            "label": format!("{} {}", job.goal_id, job.title),
             "prompt": job.prompt,
         });
         if let Some(host) = &job.host {

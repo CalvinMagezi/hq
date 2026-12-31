@@ -11,6 +11,8 @@ pub struct Job {
     pub goal_id: String,
     pub task_id: String,
     pub display_id: String,
+    /// The step's own words, which name its helper where a person reads it.
+    pub title: String,
     pub skill: String,
     pub prompt: String,
     pub cwd: Option<String>,

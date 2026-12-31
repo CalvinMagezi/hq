@@ -159,6 +159,7 @@ async fn drive_due(state: &Arc<WsState>) {
     slots::retry_waiting(state, &cfg).await;
     helper_waits::run_the_next(state);
     crate::goals_runner::tick(state);
+    desk::tick(state);
     crate::ws::sweep_topic_work(state).await;
     crate::ws::sweep_streams(state).await;
     let every = checkin_minutes(&cfg);
@@ -1348,6 +1349,7 @@ pub(crate) fn attach_review_verdict_event(
 
 mod chain;
 mod charter;
+mod desk;
 mod helper_waits;
 pub(crate) use charter::section as charter_section;
 mod pace;
