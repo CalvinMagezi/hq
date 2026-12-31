@@ -300,6 +300,8 @@ pub struct AgentSession {
     /// The tools the last "tools that may fit" line named, so a later load of one of them can be
     /// counted as the hint being followed. Never sent anywhere.
     pub(super) last_hinted: Vec<String>,
+    /// The hinted tool whose schema went with the hint, until it is used.
+    pub(super) ready_hint: std::sync::Mutex<Option<String>>,
     pub last_resolved_model: Option<String>,
     /// The backend that answered the current turn's last model call, which may be a fallback.
     /// Attested to tools (`hq_advise` asks a different model family than this one).
@@ -409,6 +411,7 @@ impl AgentSession {
             show_notes: false,
             show_ask: None,
             last_hinted: Vec::new(),
+            ready_hint: Default::default(),
             last_resolved_model: None,
             turn_backend: String::new(),
             session_id: uuid::Uuid::new_v4().to_string(),
