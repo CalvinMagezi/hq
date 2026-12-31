@@ -3335,7 +3335,7 @@ async fn the_deferred_tool_list_rides_in_the_note_when_the_system_message_must_s
 }
 
 /// What a turn sends, as a provider that caches at one breakpoint reads it: everything up to and
-/// including the message just before the turn note (the rule in `hq-llm`, `block_before_turn_context`).
+/// including the newest reply before the turn note (the rule in `hq-llm`, `history_anchor`).
 fn cached_part(messages: &[ChatMessage]) -> Vec<(MessageRole, String)> {
     let note = messages
         .iter()
@@ -3345,7 +3345,11 @@ fn cached_part(messages: &[ChatMessage]) -> Vec<(MessageRole, String)> {
                     .starts_with(crate::session::r#loop::TURN_CONTEXT_HEADER)
         })
         .expect("the turn has a note");
-    messages[..note]
+    let end = messages[..note]
+        .iter()
+        .rposition(|m| m.role == MessageRole::Assistant)
+        .map_or(note, |reply| reply + 1);
+    messages[..end]
         .iter()
         .map(|m| (m.role.clone(), m.content.clone()))
         .collect()
@@ -3403,9 +3407,9 @@ async fn one_web_turn_with(
     provider.requests.lock().unwrap()[0].messages.clone()
 }
 
-/// The topic index in the end of history sits between the newest history message and the cache
-/// breakpoint, and the next turn puts the last exchange where it was. With the index in the turn
-/// note, what the provider caches is a prefix of the next request, as it is with Topics off.
+/// The topic index sits at the end of history, where the next turn puts the last exchange. In the
+/// turn note or after the newest reply, what the provider caches is a prefix of the next request,
+/// as it is with Topics off.
 #[tokio::test]
 async fn the_topic_index_in_the_turn_note_leaves_the_cached_history_a_prefix_of_the_next_turn() {
     let index = format!(
@@ -3460,7 +3464,7 @@ async fn the_topic_index_in_the_turn_note_leaves_the_cached_history_a_prefix_of_
             .contains("- Website (#website): waiting on the quote")
     );
 
-    // The old layout, left at the end of history, is caught by the same check.
+    // Left at the end of history, the index is still past the breakpoint.
     let one = one_web_turn(with_index(&first_history), "question two", false).await;
     let two = one_web_turn(
         with_index(&next_history(&first_history)),
@@ -3470,11 +3474,8 @@ async fn the_topic_index_in_the_turn_note_leaves_the_cached_history_a_prefix_of_
     .await;
     let cached = cached_part(&one);
     let second = cached_part(&two);
-    assert_ne!(
-        &second[..cached.len().min(second.len())],
-        &cached[..],
-        "an index before the breakpoint breaks the cached prefix"
-    );
+    assert!(cached.iter().all(|(_, text)| !text.contains("(#website)")));
+    assert_eq!(&second[..cached.len()], &cached[..]);
 }
 
 /// A topic card changes from message to message, the index it replaces does not. Both sit in the

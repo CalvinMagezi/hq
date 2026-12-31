@@ -55,6 +55,17 @@ pub struct CallStats {
     pub avg_input_tokens: f64,
     pub cache_hit_rate: Option<f64>,
     pub uncached_input_tokens: i64,
+    /// Calls that read nothing at all from the cache.
+    pub cold_calls: i64,
+}
+
+/// One model's share of the same calls: providers cache differently, and only this tells them
+/// apart.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ModelRow {
+    pub model: String,
+    pub first_call: CallStats,
+    pub follow_up_calls: CallStats,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -79,6 +90,8 @@ pub struct TurnShape {
     pub avg_growth_tokens: f64,
     /// The first calls again, by how long the chat had been quiet before each.
     pub first_call_by_gap: Vec<GapRow>,
+    /// First and later calls again, by model.
+    pub by_model: Vec<ModelRow>,
 }
 
 #[derive(Default)]
@@ -86,6 +99,7 @@ struct Sum {
     calls: i64,
     input: i64,
     cached: i64,
+    cold: i64,
 }
 
 impl Sum {
@@ -93,6 +107,7 @@ impl Sum {
         self.calls += 1;
         self.input += input;
         self.cached += cached.min(input);
+        self.cold += i64::from(cached == 0);
     }
 
     fn stats(&self) -> CallStats {
@@ -105,6 +120,7 @@ impl Sum {
             },
             cache_hit_rate: (self.input > 0).then(|| self.cached as f64 / self.input as f64),
             uncached_input_tokens: self.input - self.cached,
+            cold_calls: self.cold,
         }
     }
 }
@@ -115,12 +131,13 @@ struct Call {
     at: i64,
     input: i64,
     cached: i64,
+    model: String,
 }
 
 /// The shape of chat turns recorded since `since`, one row per chat origin that has any.
 pub fn chat_turn_shapes(conn: &Connection, since: i64) -> Result<Vec<TurnShape>> {
     let mut stmt = conn.prepare(
-        "SELECT origin, session_id, recorded_at, input_tokens, cache_read_tokens
+        "SELECT origin, session_id, recorded_at, input_tokens, cache_read_tokens, model
          FROM task_outcomes
          WHERE recorded_at >= ?1 AND success = 1 AND input_tokens > 0
            AND origin IN (?2, ?3)
@@ -134,6 +151,7 @@ pub fn chat_turn_shapes(conn: &Connection, since: i64) -> Result<Vec<TurnShape>>
                 at: r.get(2)?,
                 input: r.get(3)?,
                 cached: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                model: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -148,6 +166,7 @@ fn shapes_of(calls: &[Call]) -> Vec<TurnShape> {
         first: Sum,
         follow: Sum,
         by_gap: [Sum; 4],
+        by_model: std::collections::BTreeMap<String, (Sum, Sum)>,
     }
     let mut seen_sessions = std::collections::HashSet::new();
     let mut accs: Vec<(&str, Acc)> = CHAT_ORIGINS
@@ -162,6 +181,7 @@ fn shapes_of(calls: &[Call]) -> Vec<TurnShape> {
                     first: Sum::default(),
                     follow: Sum::default(),
                     by_gap: Default::default(),
+                    by_model: Default::default(),
                 },
             )
         })
@@ -176,12 +196,16 @@ fn shapes_of(calls: &[Call]) -> Vec<TurnShape> {
         if seen_sessions.insert(c.session.as_str()) {
             acc.turns += 1;
             acc.first.add(c.input, c.cached);
+            let model = acc.by_model.entry(c.model.clone()).or_default();
+            model.0.add(c.input, c.cached);
             let gap = Gap::of(last_at.map(|t| (c.at - t).max(0)));
             span.insert(c.session.as_str(), (c.input, c.input));
             let slot = Gap::ALL.iter().position(|g| *g == gap).unwrap_or(0);
             acc.by_gap[slot].add(c.input, c.cached);
         } else {
             acc.follow.add(c.input, c.cached);
+            let model = acc.by_model.entry(c.model.clone()).or_default();
+            model.1.add(c.input, c.cached);
             if let Some(entry) = span.get_mut(c.session.as_str()) {
                 entry.1 = c.input;
             }
@@ -222,6 +246,15 @@ fn shapes_of(calls: &[Call]) -> Vec<TurnShape> {
                     .map(|(g, s)| GapRow {
                         gap: g.label(),
                         stats: s.stats(),
+                    })
+                    .collect(),
+                by_model: a
+                    .by_model
+                    .into_iter()
+                    .map(|(model, (first, follow))| ModelRow {
+                        model,
+                        first_call: first.stats(),
+                        follow_up_calls: follow.stats(),
                     })
                     .collect(),
             }
@@ -271,6 +304,11 @@ mod tests {
         assert_eq!(chat.multi_call_turns, 1);
         assert_eq!(chat.avg_growth_tokens, 4_000.0);
         assert!(chat.follow_up_calls.cache_hit_rate.unwrap() > 0.9);
+        assert_eq!(chat.first_call.cold_calls, 2);
+        assert_eq!(chat.follow_up_calls.cold_calls, 0);
+        assert_eq!(chat.by_model.len(), 1);
+        assert_eq!(chat.by_model[0].model, "m");
+        assert_eq!(chat.by_model[0].follow_up_calls, chat.follow_up_calls);
         let gaps: Vec<_> = chat.first_call_by_gap.iter().map(|g| g.gap).collect();
         assert_eq!(gaps, ["over 10 min after", "no earlier call in the window"]);
     }

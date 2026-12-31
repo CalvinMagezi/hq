@@ -231,17 +231,13 @@ pub(crate) fn parse_messages_response(json: &serde_json::Value) -> Result<ChatMe
 }
 
 /// Mark the prompt for caching: an explicit breakpoint after the tool list, which is large and the
-/// same on every request; one at the end of the stable history, just before the per-turn context
-/// note, so the next turn reads the whole conversation so far; and Anthropic's automatic
-/// breakpoint, which follows the conversation as it grows so each tool round trip reads the
-/// previous request's prefix.
+/// same on every request; one at the end of the stable history (see [`history_anchor`]), so the
+/// next turn reads the whole conversation so far; and Anthropic's automatic breakpoint, which
+/// follows the conversation as it grows so each tool round trip reads the previous request's
+/// prefix.
 pub(crate) fn add_prompt_caching(body: &mut serde_json::Value) {
     let ephemeral = serde_json::json!({"type": "ephemeral"});
-    if let Some(block) = body
-        .get_mut("messages")
-        .and_then(|m| m.as_array_mut())
-        .and_then(|messages| block_before_turn_context(messages))
-    {
+    if let Some(block) = history_anchor(body) {
         block.insert("cache_control".to_string(), ephemeral.clone());
     }
     if let Some(last_tool) = body
@@ -257,35 +253,30 @@ pub(crate) fn add_prompt_caching(body: &mut serde_json::Value) {
     }
 }
 
-/// The content block just before the newest turn-context note, if the note has one before it.
-fn block_before_turn_context(
-    messages: &mut [serde_json::Value],
+/// The last content block that the next turn will send again unchanged: the end of the newest
+/// reply before the turn-context note. What sits between that reply and the note (the topic index)
+/// moves every turn, so a breakpoint there is written and never read. With no reply before the
+/// note, the block just before it. `None` without a note, or with nothing before it.
+pub(crate) fn history_anchor(
+    body: &mut serde_json::Value,
 ) -> Option<&mut serde_json::Map<String, serde_json::Value>> {
+    let messages = body.get_mut("messages")?.as_array_mut()?;
     let is_note = |b: &serde_json::Value| {
         b.get("text")
             .and_then(|t| t.as_str())
             .is_some_and(|t| t.starts_with(hq_core::types::TURN_CONTEXT_HEADER))
     };
-    let blocks = || {
-        messages.iter().flat_map(|m| {
-            m.get("content")
-                .and_then(|c| c.as_array())
-                .into_iter()
-                .flatten()
-        })
-    };
-    let note = blocks().enumerate().filter(|(_, b)| is_note(b)).last()?.0;
-    let before = note.checked_sub(1)?;
-    messages
-        .iter_mut()
-        .flat_map(|m| {
-            m.get_mut("content")
-                .and_then(|c| c.as_array_mut())
-                .into_iter()
-                .flatten()
-        })
-        .nth(before)
-        .and_then(|b| b.as_object_mut())
+    let mut blocks = Vec::new();
+    for (i, m) in messages.iter().enumerate() {
+        let reply = m["role"] == "assistant";
+        for (j, b) in m["content"].as_array().into_iter().flatten().enumerate() {
+            blocks.push((i, j, reply, is_note(b)));
+        }
+    }
+    let note = blocks.iter().rposition(|b| b.3)?;
+    let before = &blocks[..note];
+    let &(i, j, ..) = before.iter().rev().find(|b| b.2).or(before.last())?;
+    messages[i]["content"][j].as_object_mut()
 }
 
 /// Whether an answer stopped at a limit instead of ending by itself. `at` holds the `stop_reason`.

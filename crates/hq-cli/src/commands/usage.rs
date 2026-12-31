@@ -260,10 +260,11 @@ fn render_turns(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
     let pct = |r: Option<f64>| r.map_or("-".to_string(), |r| format!("{:.0}%", r * 100.0));
     let line = |label: &str, s: &hq_db::turn_shape::CallStats| {
         format!(
-            "    {label:<34} {:>6} calls, {:>7} in on average, {:>4} cached",
+            "    {label:<34} {:>6} calls, {:>7} in on average, {:>4} cached, {} read nothing",
             s.calls,
             format_tokens(s.avg_input_tokens as i64),
             pct(s.cache_hit_rate),
+            s.cold_calls,
         )
     };
     for t in &shapes {
@@ -284,6 +285,18 @@ fn render_turns(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
         }
         for g in &t.first_call_by_gap {
             writeln!(out, "{}", line(&format!("first call, {}", g.gap), &g.stats))?;
+        }
+        for m in &t.by_model {
+            writeln!(
+                out,
+                "{}",
+                line(&format!("first call, {}", m.model), &m.first_call)
+            )?;
+            writeln!(
+                out,
+                "{}",
+                line(&format!("later calls, {}", m.model), &m.follow_up_calls)
+            )?;
         }
         writeln!(out)?;
     }

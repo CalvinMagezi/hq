@@ -300,9 +300,10 @@ pub(crate) fn opencode_session_id(request: &ChatRequest) -> String {
     id
 }
 
-/// Puts a cache breakpoint on the message before the newest turn-context note. The note changes
-/// every turn, so the automatic breakpoint at the end is never a prefix of the next request; this
-/// one is, and the next turn reads the conversation so far from it. Tool results are left alone.
+/// Puts a cache breakpoint on the newest reply before the turn-context note, or on the message
+/// just before the note when there is no reply. The note and the topic index before it change every
+/// turn, so the automatic breakpoint at the end is never a prefix of the next request; this one is,
+/// and the next turn reads the conversation so far from it. Tool results are left alone.
 fn mark_history_before_turn_context(messages: &mut [serde_json::Value]) {
     let is_note = |m: &serde_json::Value| {
         m.get("content")
@@ -312,15 +313,22 @@ fn mark_history_before_turn_context(messages: &mut [serde_json::Value]) {
     let Some(note) = messages.iter().rposition(is_note) else {
         return;
     };
-    let Some(before) = note.checked_sub(1).and_then(|i| messages.get_mut(i)) else {
+    let said = |m: &serde_json::Value| {
+        m["role"] == "assistant" && m["content"].as_str().is_some_and(|t| !t.is_empty())
+    };
+    let Some(anchor) = messages[..note]
+        .iter()
+        .rposition(said)
+        .or_else(|| note.checked_sub(1))
+    else {
         return;
     };
-    if before.get("role").and_then(|r| r.as_str()) == Some("tool") {
+    let before = &mut messages[anchor];
+    if before["role"] == "tool" {
         return;
     }
-    let Some(text) = before
-        .get("content")
-        .and_then(|c| c.as_str())
+    let Some(text) = before["content"]
+        .as_str()
         .filter(|t| !t.is_empty())
         .map(str::to_string)
     else {

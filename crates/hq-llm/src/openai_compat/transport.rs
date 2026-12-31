@@ -125,6 +125,12 @@ impl OpenRouterProvider {
             if let Some(effort) = self.responses_effort(request) {
                 body["reasoning"] = serde_json::json!({"effort": effort});
             }
+            if self.is_copilot_endpoint()
+                && crate::cache_marks::takes_breakpoints(&request.model)
+                && !crate::cache_marks::refused(self.reasoning_scope(&request.model))
+            {
+                crate::cache_marks::mark_responses(&mut body);
+            }
             crate::reasoning_replay::restore(&mut body, self.reasoning_scope(&request.model));
             return Ok(Outgoing {
                 path: "/responses",
@@ -193,6 +199,8 @@ impl OpenRouterProvider {
         let mut credential = self.copilot_aware_credential(false).await;
         let mut renewed = false;
         let mut attempt = 0u32;
+        // The body without its cache marks, once a request with them was turned down.
+        let mut unmarked: Option<serde_json::Value> = None;
         // The body without its reasoning fields, once the service has turned them down.
         let mut plain: Option<(serde_json::Value, crate::reasoning_replay::Stripped)> = None;
         loop {
@@ -216,7 +224,8 @@ impl OpenRouterProvider {
                     .header("x-opencode-session", session)
                     .header("User-Agent", super::OPENCODE_USER_AGENT);
             }
-            let builder = builder.json(plain.as_ref().map_or(&out.body, |(body, _)| body));
+            let sent = plain.as_ref().map(|(body, _)| body).or(unmarked.as_ref());
+            let builder = builder.json(sent.unwrap_or(&out.body));
             let resp = match stream {
                 Some(wait) => {
                     crate::stream::send(builder.header("Accept", "text/event-stream"), wait).await?
@@ -231,6 +240,10 @@ impl OpenRouterProvider {
                 if let Some((body, what)) = &plain {
                     let model = body["model"].as_str().unwrap_or_default();
                     crate::reasoning_replay::recovered(self.reasoning_scope(model), *what);
+                } else if let Some(body) = &unmarked {
+                    let model = body["model"].as_str().unwrap_or_default();
+                    tracing::warn!(model, "cache marks were turned down, leaving them out");
+                    crate::cache_marks::refuse(self.reasoning_scope(model));
                 }
                 return Ok(resp);
             }
@@ -252,7 +265,12 @@ impl OpenRouterProvider {
                 && plain.is_none()
                 && matches!(error, LlmError::Refused { status: 400, .. })
             {
+                // The cache marks go first: they cost nothing to do without.
                 let mut body = out.body.clone();
+                if crate::cache_marks::unmark_responses(&mut body) && unmarked.is_none() {
+                    unmarked = Some(body);
+                    continue;
+                }
                 if let Some(what) = crate::reasoning_replay::strip(&mut body) {
                     tracing::warn!(
                         "request refused ({error}), sending it without reasoning fields"
@@ -286,5 +304,51 @@ mod app_name_tests {
     fn configured_referer_is_sent() {
         let req = built(Some("https://hq.example.com"));
         assert_eq!(req.headers()["HTTP-Referer"], "https://hq.example.com");
+    }
+}
+
+#[cfg(test)]
+mod cache_mark_tests {
+    use super::OpenRouterProvider;
+    use crate::provider::ChatRequest;
+    use hq_core::types::{ChatMessage, MessageRole, TURN_CONTEXT_HEADER};
+
+    fn said(role: MessageRole, text: &str) -> ChatMessage {
+        ChatMessage {
+            image_parts: Vec::new(),
+            role,
+            content: text.to_string(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        }
+    }
+
+    fn sent(base: &str, model: &str) -> String {
+        let request = ChatRequest {
+            model: model.to_string(),
+            messages: vec![
+                said(MessageRole::User, "question one"),
+                said(MessageRole::Assistant, "answer one"),
+                said(
+                    MessageRole::User,
+                    &format!("{TURN_CONTEXT_HEADER}\nmemories"),
+                ),
+                said(MessageRole::User, "question two"),
+            ],
+            tools: Vec::new(),
+            temperature: None,
+            max_tokens: None,
+        };
+        let provider = OpenRouterProvider::new_with_base("k", base).with_responses_api(true);
+        provider.outgoing(&request, false).unwrap().body.to_string()
+    }
+
+    #[test]
+    fn only_a_newer_gpt_model_on_copilot_is_marked() {
+        let copilot = "https://api.business.githubcopilot.com";
+        assert!(sent(copilot, "gpt-6-luna").contains("prompt_cache_breakpoint"));
+        assert!(!sent(copilot, "gpt-5.4").contains("prompt_cache_breakpoint"));
+        assert!(!sent("https://example.com/v1", "gpt-6-luna").contains("prompt_cache_breakpoint"));
     }
 }

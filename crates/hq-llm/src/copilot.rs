@@ -933,6 +933,39 @@ impl CopilotProvider {
             .header("x-initiator", "agent")
     }
 
+    /// Send a request, with cache marks when the model is a Claude one. One turned down with them
+    /// goes again as it was.
+    async fn send_cached(
+        &self,
+        body: &serde_json::Value,
+        streaming: bool,
+    ) -> Result<reqwest::Response, LlmError> {
+        let model = body["model"].as_str().unwrap_or_default();
+        let key = {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hasher = DefaultHasher::new();
+            ("copilot-messages", model).hash(&mut hasher);
+            hasher.finish()
+        };
+        if !model.contains("claude") || crate::cache_marks::refused(key) {
+            return self.send_with_retry(body, streaming).await;
+        }
+        let mut marked = body.clone();
+        crate::cache_marks::mark_messages(&mut marked);
+        match self.send_with_retry(&marked, streaming).await {
+            Err(LlmError::Refused { status: 400, .. }) => {
+                let resp = self.send_with_retry(body, streaming).await?;
+                tracing::warn!(
+                    model,
+                    "Copilot turned the cache marks down, sending without them"
+                );
+                crate::cache_marks::refuse(key);
+                Ok(resp)
+            }
+            other => other,
+        }
+    }
+
     /// Get a session token and send the request with automatic 401 retry on
     /// a forced re-exchange. The `streaming` flag adds the SSE accept header
     /// when true. A non-2xx answer comes back as the error it stands for.
@@ -1009,8 +1042,7 @@ impl LlmProvider for CopilotProvider {
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let body = build_messages_body(request, output_limit(&request.model, false).await, false);
         let json =
-            retried(|| async { read_answer(self.send_with_retry(&body, false).await?).await })
-                .await?;
+            retried(|| async { read_answer(self.send_cached(&body, false).await?).await }).await?;
         parse_answer(&json, &request.model)
     }
 
@@ -1022,7 +1054,7 @@ impl LlmProvider for CopilotProvider {
             let (provider, body) = (provider.clone(), body.clone());
             Box::pin(async move {
                 Ok(pump(
-                    provider.send_with_retry(&body, true).await?,
+                    provider.send_cached(&body, true).await?,
                     Some(crate::http::STREAM_IDLE_TIMEOUT),
                     AnthropicStreamState::default(),
                 ))
@@ -1202,6 +1234,37 @@ mod http_tests {
         assert!(sent.contains("post /v1/messages"));
         assert!(sent.contains("authorization: bearer gho_testtoken"));
         assert!(sent.contains("anthropic-version: 2023-06-01"));
+    }
+
+    #[tokio::test]
+    async fn a_request_refused_with_cache_marks_goes_again_without_them() {
+        use wiremock::matchers::{body_string_contains, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .and(body_string_contains("cache_control"))
+            .respond_with(ResponseTemplate::new(400).set_body_string("unknown field"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"{"content":[{"type":"text","text":"Hi"}],"usage":{"input_tokens":1,"output_tokens":1}}"#,
+            ))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        let provider = CopilotProvider::new_with_base_and_token(&server.uri(), "gho_testtoken");
+        // A model name no other test uses: the refusal is remembered for the whole process.
+        let request = user_request("claude-refuses-marks");
+        for _ in 0..2 {
+            let response = provider.chat(&request).await.unwrap();
+            assert_eq!(response.message.content, "Hi");
+        }
     }
 
     /// Copilot asks for a header on a request that carries a picture, and counts those apart.
