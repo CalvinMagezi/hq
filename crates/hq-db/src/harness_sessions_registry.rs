@@ -659,6 +659,16 @@ pub fn ids_with_open_pair(conn: &Connection, open: &str, close: &str) -> Result<
 
 /// The newest audit record of a session whose kind is one of `kinds`, with its unix time. For
 /// state that is a pair of events (granted, ended): the later one says where it stands.
+/// When anything was last recorded about a session, in unix seconds.
+pub fn latest_event_at(conn: &Connection, id: &str) -> Result<Option<i64>> {
+    Ok(conn.query_row(
+        "SELECT CAST(strftime('%s', MAX(created_at)) AS INTEGER)
+         FROM harness_session_events WHERE session_id = ?1",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn latest_event_of(
     conn: &Connection,
     id: &str,

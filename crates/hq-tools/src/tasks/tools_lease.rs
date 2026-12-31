@@ -959,6 +959,23 @@ pub(super) struct TaskReleaseTool {
 impl TaskReleaseTool {
     /// `task_release` naming a task instead of a lease: claim a free task and hand it over in one
     /// transaction (`tools_claim`).
+    /// Whether this launched session holds the lease on the task it named, which makes its
+    /// release an ordinary one. Without this it is refused as held by itself.
+    async fn holds(&self, session: Option<&str>, task_ref: &str) -> Result<bool> {
+        let Some(session) = session.map(str::to_string) else {
+            return Ok(false);
+        };
+        let task_ref = task_ref.to_string();
+        self.db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                let Some(lease) = t::lease_for_session(c, &session)? else {
+                    return Ok(false);
+                };
+                Ok(t::get_task(c, &task_ref)?.is_some_and(|task| task.id == lease.task_id))
+            })
+            .await
+    }
+
     async fn release_after_work(&self, args: &Value, task_id: String) -> Result<Value> {
         let job = super::tools_claim::AfterWork::from_args(args, task_id)?;
         let explicit = checkpoint_arg(args)?;
@@ -1085,6 +1102,7 @@ impl HqTool for TaskReleaseTool {
         let session = crate::harness_session::caller_session(&args).map(str::to_string);
         if token.is_empty()
             && let Some(task_id) = task_ref_opt(&args)?
+            && !self.holds(session.as_deref(), &task_id).await?
         {
             return self.release_after_work(&args, task_id).await;
         }

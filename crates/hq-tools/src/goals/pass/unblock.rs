@@ -7,6 +7,8 @@ use super::*;
 pub(super) const BATCH_SECS: i64 = 900;
 
 pub(super) fn unblock(env: &Env<'_>, goal: &Goal) -> Result<()> {
+    // One stuck card at a time: an HQ that raised one each pass has a pile of the same question.
+    withdraw_cards(env.db, &goal.id, Some("blocked"), true, env.now)?;
     let tasks = env.db.with_conn(|c| goals::tasks(c, &goal.id))?;
     let events = env.db.with_conn(|c| goals::events(c, &goal.id, 300))?;
     let mut stuck: Vec<(&GoalTask, String, i64)> = Vec::new();
@@ -21,9 +23,11 @@ pub(super) fn unblock(env: &Env<'_>, goal: &Goal) -> Result<()> {
             .unwrap_or_else(|| "no reason given".into());
         let mine = format!("{}: ", task.display_id);
         let line = format!("{mine}{reason}");
-        if !events
-            .iter()
-            .any(|e| e.kind == "another_way" && e.text.starts_with(&mine))
+        // A step sent back too often has had its other ways: only the owner can reopen it.
+        if task.send_backs < MAX_SEND_BACKS
+            && !events
+                .iter()
+                .any(|e| e.kind == "another_way" && e.text.starts_with(&mine))
         {
             try_again(env, goal, task, &reason)?;
             env.record(goal, "another_way", &line)?;

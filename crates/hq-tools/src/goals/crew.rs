@@ -74,6 +74,11 @@ pub trait Crew: Send + Sync {
     async fn waiting_since(&self, _session: &str) -> Option<i64> {
         None
     }
+    /// Since when nothing has happened in a helper whose turn is over. `None` while it works, or
+    /// when the owner keeps it.
+    async fn idle_since(&self, _session: &str) -> Option<i64> {
+        None
+    }
     async fn review(&self, check: &CheckJob) -> Reviewed;
 }
 

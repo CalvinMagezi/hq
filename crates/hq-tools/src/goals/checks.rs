@@ -135,6 +135,49 @@ async fn file_exists(
     }
 }
 
+/// A worktree HQ made for a helper on a step, and the branch its work was saved to. It lies
+/// beside the goal's folders, not inside them, and is removed once the helper is closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: String,
+    pub branch: String,
+}
+
+/// Whether a file a helper named in its own worktree is there: on disk, or, with the worktree
+/// gone, on the step's branch in one of the goal's folders.
+async fn in_a_worktree(
+    probe: &dyn Probe,
+    spec: &Spec,
+    made: &Worktree,
+    path: &str,
+) -> Result<(), Untested> {
+    let on_disk = on_a_host(probe, spec, None, &words(&["test", "-f", path])).await;
+    if on_disk == Ok(true) {
+        return Ok(());
+    }
+    let inside = Path::new(path)
+        .strip_prefix(&made.path)
+        .ok()
+        .and_then(Path::to_str)
+        .unwrap_or_default();
+    let object = format!("{}:{inside}", made.branch);
+    let mut away = on_disk.err();
+    for folder in &spec.in_scope.folders {
+        let argv = words(&["git", "-C", folder, "cat-file", "-e", &object]);
+        match on_a_host(probe, spec, None, &argv).await {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(e) => away = Some(e),
+        }
+    }
+    Err(away.unwrap_or_else(|| {
+        Untested::False(format!(
+            "there is no file {path}, and branch {} does not hold {inside}: commit it first",
+            made.branch
+        ))
+    }))
+}
+
 /// Why a piece of evidence did not pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Untested {
@@ -183,6 +226,7 @@ pub async fn evidence(
     probe: &dyn Probe,
     vault: &Path,
     spec: &Spec,
+    made: &[Worktree],
     ev: &Evidence,
 ) -> Result<bool, Untested> {
     match ev {
@@ -203,15 +247,17 @@ pub async fn evidence(
         },
         Evidence::File { host, path } => {
             let p = Path::new(path);
+            let climbs = p.components().any(|c| matches!(c, Component::ParentDir));
+            if let Some(w) = made.iter().find(|w| !climbs && p.starts_with(&w.path)) {
+                return in_a_worktree(probe, spec, w, path).await.map(|()| true);
+            }
             if p.is_relative() || host.is_some() {
                 return file_exists(probe, vault, spec, host.as_deref(), path)
                     .await
                     .map(|()| true)
                     .map_err(Untested::False);
             }
-            if p.components().any(|c| matches!(c, Component::ParentDir))
-                || !spec.in_scope.allows(Some(path), None)
-            {
+            if climbs || !spec.in_scope.allows(Some(path), None) {
                 return Err(Untested::False(format!(
                     "{path} is outside the goal's folders"
                 )));
@@ -231,11 +277,12 @@ pub async fn all_evidence(
     probe: &dyn Probe,
     vault: &Path,
     spec: &Spec,
+    made: &[Worktree],
     items: &[Evidence],
 ) -> Result<(), Untested> {
     let (mut tested, mut away) = (false, None);
     for ev in items {
-        match evidence(probe, vault, spec, ev).await {
+        match evidence(probe, vault, spec, made, ev).await {
             Ok(held) => tested |= held,
             Err(Untested::Unreached(why)) => away = Some(why),
             Err(e) => return Err(e),

@@ -6,6 +6,8 @@ use hq_core::goal::Scope;
 
 /// How long a helper may wait at a prompt before its step goes to another one.
 pub(super) const PROMPT_WAIT_SECS: i64 = 1800;
+/// How long a helper may sit idle, its step not handed in, before the step goes to another one.
+pub(super) const IDLE_WAIT_SECS: i64 = 900;
 /// How long helpers may fail to start before the owner is told.
 const START_FAIL_SECS: i64 = 1800;
 /// How often the same start failure is written down.
@@ -113,6 +115,46 @@ pub(super) fn take_back(env: &Env<'_>, goal: &Goal) -> Result<()> {
                 "its helper is gone and nothing else is working on it",
             )?;
         }
+    }
+    Ok(())
+}
+
+/// A step sent back too often gets no more helpers. Left as free it would sit for good, and
+/// everything waiting on it too, so it is shown as stuck and the owner is asked.
+pub(super) fn exhausted(env: &Env<'_>, goal: &Goal) -> Result<()> {
+    let tasks = env.db.with_conn(|c| goals::tasks(c, &goal.id))?;
+    let spent: Vec<&GoalTask> = tasks
+        .iter()
+        .filter(|t| !t.dropped && t.verified_at.is_none() && t.status == t::STATUS_TO_DO)
+        .filter(|t| t.send_backs >= MAX_SEND_BACKS)
+        .collect();
+    if spent.is_empty() {
+        return Ok(());
+    }
+    let events = env.db.with_conn(|c| goals::events(c, &goal.id, 300))?;
+    for task in spent {
+        let mine = format!("{}: ", task.display_id);
+        let last = events
+            .iter()
+            .filter(|e| e.kind == "sent_back")
+            .find_map(|e| e.text.strip_prefix(&mine));
+        let mut why = format!("HQ sent it back {} times", task.send_backs);
+        if let Some(last) = last {
+            why.push_str(&format!(", last because {last}"));
+        }
+        env.db.with_conn(|c| {
+            let patch = t::TaskPatch {
+                status: Some(t::STATUS_BLOCKED.to_string()),
+                blocked_reason: Some(Some(why.clone())),
+                ..t::TaskPatch::default()
+            };
+            let ctx = t::WriteCtx {
+                actor: Some(file::PLANNER),
+                ..t::WriteCtx::default()
+            };
+            t::update_task_as(c, &task.task_id, &patch, Some(t::STATUS_TO_DO), &ctx)?;
+            Ok(())
+        })?;
     }
     Ok(())
 }

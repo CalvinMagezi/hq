@@ -51,6 +51,11 @@ pub fn key(kind: &str, goal: &Goal, extra: &str) -> String {
 
 /// `(kind, goal id, version, extra)` of a goal card's key.
 pub fn parse_key(key: &str) -> Option<(&str, &str, i64, &str)> {
+    // A card raised again for the same thing ends in `-` and the second it was raised.
+    let key = match key.rsplit_once('-') {
+        Some((head, at)) if at.len() == 10 && at.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => key,
+    };
     let mut parts = key.strip_prefix(KEY_PREFIX)?.splitn(4, ':');
     let kind = parts.next()?;
     let goal = parts.next()?;
@@ -109,6 +114,29 @@ pub fn has_open_card(db: &Database, goal_id: &str, kind: &str, now: i64) -> Resu
     Ok(waiting
         .iter()
         .any(|w| parse_key(&w.ask.dedup_key).is_some_and(|(k, g, _, _)| k == kind && g == goal_id)))
+}
+
+/// Takes a goal's waiting cards out of the Inbox: those of one kind, or all of them. With
+/// `keep_newest` the last one raised stays.
+pub fn withdraw_cards(
+    db: &Database,
+    goal_id: &str,
+    kind: Option<&str>,
+    keep_newest: bool,
+    now: i64,
+) -> Result<()> {
+    let mut mine = db.with_conn(|c| owner_asks::waiting(c, now))?;
+    mine.retain(|w| {
+        parse_key(&w.ask.dedup_key)
+            .is_some_and(|(k, g, _, _)| g == goal_id && kind.is_none_or(|want| want == k))
+    });
+    if keep_newest {
+        mine.pop();
+    }
+    for w in mine {
+        hq_db::value_items::retire(db, &w.item_id)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

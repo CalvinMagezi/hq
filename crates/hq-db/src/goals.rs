@@ -537,6 +537,15 @@ pub fn count_send_back(conn: &Connection, task_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// The owner said to try the step again, so what was sent back before no longer counts.
+pub fn reset_send_backs(conn: &Connection, task_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE goal_tasks SET send_backs = 0 WHERE task_id = ?1",
+        [task_id],
+    )?;
+    Ok(())
+}
+
 pub fn drop_task(conn: &Connection, task_id: &str) -> Result<()> {
     conn.execute(
         "UPDATE goal_tasks SET dropped = 1 WHERE task_id = ?1",
@@ -1039,6 +1048,19 @@ pub fn helper_harnesses(conn: &Connection, task_id: &str) -> Result<Vec<String>>
         "SELECT DISTINCT COALESCE(s.harness, '') FROM goal_helpers h \
          LEFT JOIN harness_sessions s ON s.id = h.session_id \
          WHERE h.task_id = ?1 AND h.purpose = 'work' ORDER BY 1",
+    )?;
+    let rows = stmt
+        .query_map([task_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// The folders the helpers on a task worked in, newest last.
+pub fn helper_folders(conn: &Connection, task_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.cwd FROM goal_helpers h JOIN harness_sessions s ON s.id = h.session_id \
+         WHERE h.task_id = ?1 AND h.purpose = 'work' AND s.cwd IS NOT NULL \
+         ORDER BY h.started_at",
     )?;
     let rows = stmt
         .query_map([task_id], |r| r.get(0))?

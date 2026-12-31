@@ -81,7 +81,8 @@ task or a done line. A post never starts work: HQ plans from it.
 A stuck step first goes to another helper to try another way, while HQ plans another step. If it
 sticks again you get one card for the goal. Steps that stick within 15 minutes of each other share
 it, unless nothing else is running, and then you are asked at once. Try them again, leave them out,
-or stop the goal. HQ sends nothing from a card: when a person has to act, the card holds a draft.
+or stop the goal. A step sent back 3 times is one of these: HQ stops handing it out until you say.
+HQ sends nothing from a card: when a person has to act, the card holds a draft.
 
 ## Keeping going
 
@@ -90,6 +91,8 @@ A goal does not wait for you to notice that something stopped it.
 - **A helper that is gone** (stopped, crashed, lost to a restart) hands its step back, and another
   helper takes it up. Each helper first looks at what the last one left.
 - **A helper left at a prompt** for 30 minutes is stopped and its step goes to another one.
+- **A helper that ends its turn without handing the step in** is replaced after 15 minutes, unless
+  you told HQ to keep it.
 - **A computer that is away** is passed over for the next one the goal may use, with the folder
   listed in the same place (`hosts` and `folders` pair up in order).
 - **A computer without the tools** is passed over: a code step that names cargo, Rust, npm, bun or

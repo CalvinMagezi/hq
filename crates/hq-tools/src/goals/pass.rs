@@ -5,7 +5,9 @@
 use super::answers::{self, DAY};
 use super::checks::{self, Outcome, Probe, Untested};
 use super::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
-use super::{charter_scope, file, has_open_card, key, note, plan, raise, waiting_on_owner};
+use super::{
+    charter_scope, file, has_open_card, key, note, plan, raise, waiting_on_owner, withdraw_cards,
+};
 use crate::tasks::verify::contract_of;
 use crate::tasks::verify::reviewer::family_of;
 use anyhow::Result;
@@ -130,6 +132,7 @@ async fn one(env: &Env<'_>, goal: &Goal) -> Result<()> {
     close_helpers(env, goal).await?;
     resume::take_back(env, goal)?;
     check_tasks(env, goal).await?;
+    resume::exhausted(env, goal)?;
     lines(env, goal).await?;
     let goal = env.goal(&goal.id)?;
     if !goal.state.is_running() {
@@ -170,15 +173,24 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
             .iter()
             .any(|x| x.task_id == h.task_id && x.status == t::STATUS_IN_PROGRESS && !x.dropped);
         if working && env.crew.alive(&h.session_id).await {
-            let waited = env
-                .crew
-                .waiting_since(&h.session_id)
-                .await
-                .map(|since| env.now - since);
             let Some(task) = tasks.iter().find(|x| x.task_id == h.task_id) else {
                 continue;
             };
-            let Some(waited) = waited.filter(|s| *s >= resume::PROMPT_WAIT_SECS) else {
+            let past = |since: Option<i64>, limit: i64| {
+                since.map(|at| env.now - at).filter(|s| *s >= limit)
+            };
+            let prompt = past(
+                env.crew.waiting_since(&h.session_id).await,
+                resume::PROMPT_WAIT_SECS,
+            );
+            let (what, waited) = if let Some(waited) = prompt {
+                ("waited at a prompt with no answer", waited)
+            } else if let Some(idle) = past(
+                env.crew.idle_since(&h.session_id).await,
+                resume::IDLE_WAIT_SECS,
+            ) {
+                ("ended its turn without handing the step in", idle)
+            } else {
                 continue;
             };
             let harness = env
@@ -187,7 +199,7 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
                 .map(|row| row.harness)
                 .unwrap_or_default();
             let why = format!(
-                "session `{}` ({harness}) waited at a prompt for {} minutes with no answer",
+                "session `{}` ({harness}) {what}, {} minutes ago",
                 h.session_id,
                 waited / 60
             );
@@ -382,6 +394,11 @@ fn file_item(env: &Env<'_>, goal: &Goal, post: &PostRow) -> Result<()> {
     })
 }
 
+/// The branch a code step's work is saved to.
+fn branch_of(display_id: &str) -> String {
+    format!("hq/{}", display_id.to_lowercase())
+}
+
 fn prompt(goal: &Goal, task: &GoalTask) -> String {
     format!(
         "You are working one step of the goal {id} (\"{title}\"): step {step}, \"{name}\".\n\
@@ -450,8 +467,7 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
                 prompt: prompt(goal, task),
                 cwd,
                 host,
-                branch: (task.skill == "code")
-                    .then(|| format!("hq/{}", task.display_id.to_lowercase())),
+                branch: (task.skill == "code").then(|| branch_of(&task.display_id)),
                 avoid: avoid.clone(),
                 needs: needs.clone(),
             };

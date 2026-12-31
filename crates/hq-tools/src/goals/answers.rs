@@ -14,7 +14,7 @@ use hq_db::owner_asks::Ask;
 use serde_json::{Value, json};
 
 use super::checks::{self, Probe};
-use super::{charter_scope, file, note, parse_key};
+use super::{charter_scope, file, note, parse_key, withdraw_cards};
 
 /// How many of the owner's steering lines a goal keeps.
 const MAX_STEERING: usize = 10;
@@ -101,6 +101,10 @@ pub fn stop(cx: &Cx<'_>, goal: &Goal, to: State, why: &str, now: i64) -> Result<
         .with_conn(|c| goals::transition(c, &goal.id, &from, to, Some(why), now))?;
     if moved {
         end_charter(cx.db, &goal.id, now)?;
+        if to == State::Dropped {
+            // Nothing is left to answer on a goal that is gone.
+            withdraw_cards(cx.db, &goal.id, None, false, now)?;
+        }
         cx.db
             .with_conn(|c| goals::log(c, &goal.id, to.as_str(), why, now))?;
         if goal.note_path.is_some() {
@@ -306,6 +310,12 @@ pub fn resume(cx: &Cx<'_>, goal: &Goal, now: i64) -> Result<String> {
         goals::log(c, &goal.id, "resumed", "The owner resumed the goal", now)
     })?;
     let goal = cx.db.with_conn(|c| goals::require(c, &goal.id))?;
+    retry_blocked(
+        cx,
+        &goal,
+        "",
+        "The owner resumed the goal. Try this step again.",
+    )?;
     renew_charter(cx.db, &goal, now)?;
     Ok("Running again.".into())
 }
@@ -453,8 +463,10 @@ pub async fn act(
             cx.db.with_conn(|c| {
                 if goal.hold_new.as_deref() == Some("no progress") {
                     goals::set_hold_new(c, &goal.id, None)?;
-                    goals::set_progress(c, &goal.id, 0, goal.last_score, "")?;
                 }
+                // An answer is something new: the rounds that moved nothing are counted afresh,
+                // or the next pass holds the goal again before the answer is tried.
+                goals::set_progress(c, &goal.id, 0, goal.last_score, "")?;
                 goals::set_plan_due(c, &goal.id, true)?;
                 goals::log(c, &goal.id, "unblocked", &chosen, now)
             })?;
@@ -502,10 +514,19 @@ fn retry_blocked(cx: &Cx<'_>, goal: &Goal, task_id: &str, answer: &str) -> Resul
                 ..Default::default()
             };
             hq_db::tasks::update_task_as(c, &id, &patch, None, &ctx)?;
+            goals::reset_send_backs(c, &id)?;
             hq_db::tasks::add_comment(c, &id, "owner", answer, None)?;
         }
         Ok(())
     })
+}
+
+/// Takes a step out of the goal and off the task list, so nothing that waited on it keeps
+/// waiting.
+fn leave_out(c: &rusqlite::Connection, task_id: &str) -> Result<()> {
+    goals::drop_task(c, task_id)?;
+    hq_db::tasks::archive_task(c, task_id, false, "owner")?;
+    Ok(())
 }
 
 /// What a tap on a stuck card means. `extra` is the stuck task's id; "skip" withdraws it.
@@ -526,14 +547,14 @@ fn extra_choice(cx: &Cx<'_>, goal: &Goal, task: &str, choice: &str, now: i64) ->
             e.text.split('|').nth(n).map(str::to_string)
         });
     if choice == "skip" {
-        cx.db.with_conn(|c| goals::drop_task(c, task))?;
+        cx.db.with_conn(|c| leave_out(c, task))?;
         return Ok(format!("The owner said skip {task}"));
     }
     if choice == "skip_all" {
         cx.db.with_conn(|c| {
             for t in hq_db::goals::tasks(c, &goal.id)? {
                 if !t.dropped && t.status == hq_db::tasks::STATUS_BLOCKED {
-                    goals::drop_task(c, &t.task_id)?;
+                    leave_out(c, &t.task_id)?;
                 }
             }
             Ok(())
