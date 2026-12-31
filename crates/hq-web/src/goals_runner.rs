@@ -232,23 +232,6 @@ impl Crew for Helpers<'_> {
             .flatten()
     }
 
-    async fn idle_since(&self, session: &str) -> Option<i64> {
-        self.state
-            .db
-            .with_conn(|c| {
-                let idle = registry::get(c, session)?.is_some_and(|r| {
-                    r.status == registry::STATUS_RUNNING
-                        && matches!(r.last_agent_status.as_deref(), Some("idle" | "done"))
-                });
-                if !idle || registry::settle::is_kept(c, session)? {
-                    return Ok(None);
-                }
-                registry::latest_event_at(c, session)
-            })
-            .ok()
-            .flatten()
-    }
-
     async fn review(&self, check: &CheckJob) -> Reviewed {
         let observations = observe(self.state, check).await;
         let model = Model {

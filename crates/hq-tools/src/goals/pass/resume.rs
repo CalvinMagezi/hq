@@ -6,8 +6,6 @@ use hq_core::goal::Scope;
 
 /// How long a helper may wait at a prompt before its step goes to another one.
 pub(super) const PROMPT_WAIT_SECS: i64 = 1800;
-/// How long a helper may sit idle, its step not handed in, before the step goes to another one.
-pub(super) const IDLE_WAIT_SECS: i64 = 900;
 /// How long helpers may fail to start before the owner is told.
 const START_FAIL_SECS: i64 = 1800;
 /// How often the same start failure is written down.

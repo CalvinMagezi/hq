@@ -29,8 +29,6 @@ struct Hands {
     away: Mutex<Vec<String>>,
     /// Since when the helpers have waited at a prompt.
     waiting: Mutex<Option<i64>>,
-    /// Since when the helpers have been idle.
-    idle: Mutex<Option<i64>>,
 }
 
 impl Hands {
@@ -46,7 +44,6 @@ impl Hands {
             full: Mutex::default(),
             away: Mutex::default(),
             waiting: Mutex::default(),
-            idle: Mutex::default(),
         }
     }
 }
@@ -102,10 +99,6 @@ impl Crew for Hands {
 
     async fn waiting_since(&self, _session: &str) -> Option<i64> {
         *self.waiting.lock().unwrap()
-    }
-
-    async fn idle_since(&self, _session: &str) -> Option<i64> {
-        *self.idle.lock().unwrap()
     }
 
     async fn review(&self, check: &CheckJob) -> Reviewed {
@@ -532,22 +525,6 @@ async fn a_helper_left_at_a_prompt_is_replaced() {
         "a short wait is left"
     );
     *l.hands.waiting.lock().unwrap() = Some(now - 3600);
-    l.pass_at(120).await;
-    assert_eq!(*l.hands.stopped.lock().unwrap(), ["helper-1"]);
-    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2);
-    assert_eq!(l.status(&id, "Find guests in farming"), "in_progress");
-}
-
-#[tokio::test]
-async fn a_helper_that_stopped_without_handing_in_is_replaced() {
-    let l = Loop::new();
-    let id = l.w.started(guests(20)).await;
-    l.pass().await;
-    let now = chrono::Utc::now().timestamp();
-    *l.hands.idle.lock().unwrap() = Some(now);
-    l.pass_at(60).await;
-    assert_eq!(l.hands.jobs.lock().unwrap().len(), 1, "a pause is left");
-    *l.hands.idle.lock().unwrap() = Some(now - 1000);
     l.pass_at(120).await;
     assert_eq!(*l.hands.stopped.lock().unwrap(), ["helper-1"]);
     assert_eq!(l.hands.jobs.lock().unwrap().len(), 2);

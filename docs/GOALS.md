@@ -91,8 +91,6 @@ A goal does not wait for you to notice that something stopped it.
 - **A helper that is gone** (stopped, crashed, lost to a restart) hands its step back, and another
   helper takes it up. Each helper first looks at what the last one left.
 - **A helper left at a prompt** for 30 minutes is stopped and its step goes to another one.
-- **A helper that ends its turn without handing the step in** is replaced after 15 minutes, unless
-  you told HQ to keep it.
 - **A computer that is away** is passed over for the next one the goal may use, with the folder
   listed in the same place (`hosts` and `folders` pair up in order).
 - **A computer without the tools** is passed over: a code step that names cargo, Rust, npm, bun or

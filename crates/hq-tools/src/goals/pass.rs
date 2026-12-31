@@ -173,24 +173,15 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
             .iter()
             .any(|x| x.task_id == h.task_id && x.status == t::STATUS_IN_PROGRESS && !x.dropped);
         if working && env.crew.alive(&h.session_id).await {
+            let waited = env
+                .crew
+                .waiting_since(&h.session_id)
+                .await
+                .map(|since| env.now - since);
             let Some(task) = tasks.iter().find(|x| x.task_id == h.task_id) else {
                 continue;
             };
-            let past = |since: Option<i64>, limit: i64| {
-                since.map(|at| env.now - at).filter(|s| *s >= limit)
-            };
-            let prompt = past(
-                env.crew.waiting_since(&h.session_id).await,
-                resume::PROMPT_WAIT_SECS,
-            );
-            let (what, waited) = if let Some(waited) = prompt {
-                ("waited at a prompt with no answer", waited)
-            } else if let Some(idle) = past(
-                env.crew.idle_since(&h.session_id).await,
-                resume::IDLE_WAIT_SECS,
-            ) {
-                ("ended its turn without handing the step in", idle)
-            } else {
+            let Some(waited) = waited.filter(|s| *s >= resume::PROMPT_WAIT_SECS) else {
                 continue;
             };
             let harness = env
@@ -199,7 +190,7 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
                 .map(|row| row.harness)
                 .unwrap_or_default();
             let why = format!(
-                "session `{}` ({harness}) {what}, {} minutes ago",
+                "session `{}` ({harness}) waited at a prompt for {} minutes with no answer",
                 h.session_id,
                 waited / 60
             );
