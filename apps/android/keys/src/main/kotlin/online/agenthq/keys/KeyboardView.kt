@@ -407,10 +407,10 @@ internal class CursorSlide(val step: ((Int) -> Unit)?) {
     }
 }
 
-/** The mic button. [shown] is false in password fields. */
-internal class MicKey(val shown: Boolean, val state: VoiceState, val tap: () -> Unit) {
+/** The mic button. [shown] is false in password fields. [setup] opens what a problem line offers to fix. */
+internal class MicKey(val shown: Boolean, val state: VoiceState, val tap: () -> Unit, val setup: () -> Unit = {}) {
     companion object {
-        val None = MicKey(false, VoiceState.Off) {}
+        val None = MicKey(false, VoiceState.Off, {})
     }
 }
 
@@ -439,7 +439,7 @@ private fun TopRow(strip: () -> Strip, onPick: (Candidate) -> Unit, panel: ClipP
         val idle by remember { derivedStateOf { current().candidates.all { it.next } } }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             when {
-                voice != VoiceState.Off -> VoiceLine(voice, words.height(height))
+                voice != VoiceState.Off -> VoiceLine(voice, mic.setup, words.height(height))
                 panel.clips != null -> Unit
                 offered != null && idle -> {
                     val shown = stringResource(R.string.paste_clip, onOneLine(offered.text, 60))
@@ -497,20 +497,22 @@ private fun shrinkToFit(largest: TextUnit): TextAutoSize {
 }
 
 @Composable
-private fun VoiceLine(state: VoiceState, modifier: Modifier) {
+private fun VoiceLine(state: VoiceState, onSetup: () -> Unit, modifier: Modifier) {
     val text = when (state) {
         VoiceState.Off -> return
         VoiceState.Starting -> R.string.voice_starting
         VoiceState.Listening -> R.string.voice_listening
         is VoiceState.Problem -> state.message
     }
+    val fixes = state is VoiceState.Problem && state.setup
+    val tap = if (fixes) Modifier.clip(RoundedCornerShape(Tokens.SmallRadius)).background(Tokens.Panel).clickable(role = Role.Button, onClick = onSetup) else Modifier
     // Read out as it changes: someone who cannot see the line needs to know when to speak.
-    Box(modifier.padding(horizontal = Tokens.Gap).semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
+    Box(modifier.then(tap).padding(horizontal = Tokens.Gap).semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
         BasicText(
             stringResource(text),
             maxLines = 2,
             autoSize = shrinkToFit(14.sp),
-            style = TextStyle(color = if (state is VoiceState.Problem) Tokens.Muted else Tokens.BrandGreen, textAlign = TextAlign.Center),
+            style = TextStyle(color = if (state is VoiceState.Problem && !fixes) Tokens.Muted else Tokens.BrandGreen, textAlign = TextAlign.Center),
         )
     }
 }

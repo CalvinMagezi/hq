@@ -2,6 +2,7 @@ package example.hq.spike.ui.webhost
 
 import example.hq.spike.data.Clip
 import example.hq.spike.ui.pairing.PairingWords
+import example.hq.spike.talk.TalkActivity
 import android.widget.Toast
 import android.content.Context
 import android.content.ClipboardManager
@@ -201,6 +202,10 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
             val url = request.url.toString()
             if (following && WebHost.leavesMirror(url, originNow())) {
                 if (request.isForMainFrame) onClose()
+                return true
+            }
+            if (following && WebHost.asksTalk(url, originNow())) {
+                if (request.isForMainFrame) context.startActivity(TalkActivity.intent(context))
                 return true
             }
             if (WebHost.opensNotes(url, originNow())) { onNotes(); return true }

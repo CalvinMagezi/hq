@@ -2388,6 +2388,12 @@
     <string name="speech_ready_notice">The speech model is ready.</string>
     <string name="speech_ready_notice_body">Hold Home to ask HQ.</string>
     <string name="speech_unpack_failed">The speech model downloaded but could not be opened. Try the download again.</string>
+    <string name="voice_setup_title">Voice typing on this device</string>
+    <string name="voice_setup_body">HQ writes what you say with a small speech model kept on this device. Nothing you say leaves it.</string>
+    <string name="voice_setup_opening">Almost there. Opening the speech model.</string>
+    <string name="voice_setup_ready">Ready. Go back and tap the mic on the keyboard.</string>
+    <string name="voice_setup_mic">Let HQ use the mic</string>
+    <string name="voice_setup_done">Done</string>
     <string name="voice_preparing">Getting ready</string>
     <string name="voice_listening">Listening</string>
     <string name="voice_thinking">Thinking</string>
@@ -8024,6 +8030,8 @@
     <string name="talk_phone_no_model">Your computer has no quick model yet. Talk with HQ on the Mac says which one to get.</string>
     <string name="talk_phone_version">AgentHQ on your computer is too old or too new for this phone. Update both.</string>
     <string name="talk_phone_no_hq">HQ on this phone doesn\'t answer. Try again in a moment.</string>
+    <string name="talk_phone_no_far_hq">Your other device\'s HQ doesn\'t answer. Check that it\'s on and online, then try again.</string>
+    <string name="talk_back">Back to the talk</string>
     <string name="talk_phone_broke_off">The line to HQ broke off. What was said until then is in your chat.</string>
     <string name="talk_phone_fail_microphone">The microphone is in use or didn\'t open. Close the other app and try again.</string>
     <string name="talk_phone_fail_silent">The microphone gives only silence. Check that the microphone switch in Android\'s quick settings is on.</string>
