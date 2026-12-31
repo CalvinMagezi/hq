@@ -1,0 +1,1 @@
+When a Codex helper stops to ask whether it may run a tool from another MCP server on its computer, HQ now sees the question. It can cancel the call and point the helper another way, or put it on a card for you. Only you can say yes.

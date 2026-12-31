@@ -162,6 +162,37 @@ async fn what_only_the_owner_may_allow_becomes_a_card_and_is_not_answered() {
     }
 }
 
+/// Codex asking before a tool of another MCP server: the model says yes, the owner is asked.
+#[tokio::test]
+async fn a_yes_to_an_outside_tool_is_the_owners_to_give() {
+    let db = blocked(2, None);
+    let pane = pane(Prompt {
+        dialog: Some(Dialog {
+            seq: 7,
+            kind: "question".into(),
+            question: Some("Allow the sample MCP server to run tool \"hq_call\"?".into()),
+            command: Some("tool: vault_search".into()),
+            options: vec![
+                option(1, "Allow", false),
+                option(2, "Allow for this session", true),
+                option(3, "Always allow", true),
+                option(4, "Cancel", false),
+            ],
+            truncated: false,
+        }),
+        screen: Vec::new(),
+    });
+    run(&db, &pane, r#"{"do":"approve","option":1}"#).await;
+    assert!(pane.answered.lock().unwrap().is_empty());
+    assert_eq!(step(&db), Some(Step::Asked));
+    let card = &cards(&db)[0];
+    assert!(
+        card.questions_json.contains("d1"),
+        "{}",
+        card.questions_json
+    );
+}
+
 #[tokio::test]
 async fn a_screen_with_no_question_is_looked_at_again_before_the_owner_hears() {
     let db = blocked(2, None);

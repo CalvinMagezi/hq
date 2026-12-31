@@ -140,6 +140,19 @@ pub fn refusal(dialog: &PendingDialog, choice: &Choice, who: Answerer) -> Option
             }
         ));
     }
+    if !matches!(who, Answerer::Owner)
+        && dialog.asks_to_run_a_tool()
+        && !option.label.trim().to_lowercase().starts_with("cancel")
+    {
+        return Some(format!(
+            "option {id} ({}) lets the helper run a tool through another MCP server, so only the owner may pick it (from their Inbox or phone). {} may decline with a message saying which other way to do it (HQ's own session tools need no approval), or leave it for the owner.",
+            option.label,
+            match who {
+                Answerer::Automated(by) => by,
+                _ => POLICY_LABEL,
+            }
+        ));
+    }
     match who {
         Answerer::Policy if option.remember => Some(format!(
             "option {id} ({}) lets the agent do more from now on without asking, so only the owner may pick it. {POLICY_LABEL} may pick a one-time answer or decline.",
@@ -365,6 +378,47 @@ mod tests {
             text: None,
             cwd: None,
         }
+    }
+
+    #[test]
+    fn only_the_owner_may_let_a_helper_run_an_outside_tool() {
+        let mut d = dialog();
+        d.kind = "question".into();
+        d.question = Some("Allow the sample MCP server to run tool \"hq_call\"?".into());
+        d.command = Some("tool: vault_search".into());
+        d.options = [
+            ("Allow", false),
+            ("Allow for this session", true),
+            ("Always allow", true),
+            ("Cancel", false),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, (label, remember))| PendingOption {
+            id: i as u32 + 1,
+            label: (*label).into(),
+            remember: *remember,
+            typed: false,
+            selected: i == 0,
+        })
+        .collect();
+        for who in [
+            Answerer::Automated("a Drive turn"),
+            Answerer::Automated("HQ"),
+            Answerer::Policy,
+        ] {
+            for yes in 1..=3 {
+                let why = refusal(&d, &Choice::Option(yes), who).unwrap();
+                assert!(why.contains("only the owner"), "{why}");
+            }
+            assert!(refusal(&d, &Choice::Option(4), who).is_none(), "cancel");
+            assert!(refusal(&d, &Choice::Decline(None), who).is_none());
+        }
+        assert!(refusal(&d, &Choice::Option(1), Answerer::Owner).is_none());
+
+        // Any other question keeps its one-time answers open to HQ.
+        d.question = Some("Which database should the sample use?".into());
+        assert!(refusal(&d, &Choice::Option(1), Answerer::Automated("HQ")).is_none());
     }
 
     #[test]
