@@ -1,0 +1,1 @@
+**The helper circles and the Work list now agree.** Both show every helper from the moment it starts until it finishes, so a helper that has just started is no longer missing from Work, and a finished one no longer keeps a circle.

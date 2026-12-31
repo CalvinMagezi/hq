@@ -114,7 +114,7 @@ private fun WorkRow(w: Words, item: WorkItem, now: LocalDateTime, onOpen: (WorkI
         Text(WorkWords.title(w, item), style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (item.waiting) Box(Modifier.size(8.dp).clip(CircleShape).background(Mts.Amber))
-            else CircularProgressIndicator(Modifier.size(12.dp), color = Mts.BrandGreen, strokeWidth = 2.dp)
+            else if (!item.idle) CircularProgressIndicator(Modifier.size(12.dp), color = Mts.BrandGreen, strokeWidth = 2.dp)
             Text(WorkWords.doing(w, item), style = HqType.BodySm, color = if (item.waiting) Mts.Amber else Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         // Wraps when large text leaves no room for both on one line.

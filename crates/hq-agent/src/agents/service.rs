@@ -305,6 +305,11 @@ impl AgentService {
 
     /// A child-level service at `depth + 1`, used to give in-process children a
     /// recursive `spawn_subagents` tool without unbounded nesting.
+    /// How long a child gets when nothing says otherwise.
+    pub(super) fn default_timeout(&self) -> Duration {
+        self.default_timeout
+    }
+
     fn child_service(&self) -> AgentService {
         let mut child = self.clone();
         child.depth = self.depth + 1;

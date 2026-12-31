@@ -709,8 +709,12 @@ class ShellActivity : ComponentActivity() {
                 example.hq.spike.ui.secrets.secretsOfChat(inboxState.secrets, chatState.threadId).isNotEmpty() ||
                 example.hq.spike.ui.secrets.receiptsOfChat(inboxState.secretReceipts, chatState.threadId).isNotEmpty()
             // The one chat screen: the main chat on the Chat tab, a topic's own chat on the Topics screen.
+            // The circles over the chat are the helpers of the Work list, so the two and the tab's count agree. A helper the chat
+            // starts or loses is read at once, without waiting for the next look at Work.
+            val workHelpers = workState.items.filterNot { it.job }
+            LaunchedEffect(chatState.sessions.live.map { it.id }) { if (fixture == null) work.refresh() }
             val chatPlace: @androidx.compose.runtime.Composable () -> Unit = {
-                ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved, threadId = chatState.threadId) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq)
+                CompositionLocalProvider(example.hq.spike.ui.chat.LocalWorkHelpers provides workHelpers) { ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved, threadId = chatState.threadId) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq) }
             }
             val inChat = { place: Place -> place == Place.Chat || (place == Place.Topics && chatState.topics.chat != null) || (place == Place.Work && jobOpen) }
             val blockedByOtherSlot = example.hq.spike.ui.chat.LaterAskDecider.blockedByOtherSlot(
@@ -878,6 +882,9 @@ class ShellActivity : ComponentActivity() {
                 if (item.job) {
                     onJob(item.id)
                     chat.actions.onOpenJob(StreamMark(item.id, item.title, if (item.waiting) StreamStatus.Waiting else StreamStatus.Running))
+                } else if (item.own) {
+                    // It has no session to open: the reply that asked for it shows its steps.
+                    go(Place.Chat)
                 } else {
                     helpers.openSession(item.id) { go(Place.Helpers) }
                 }

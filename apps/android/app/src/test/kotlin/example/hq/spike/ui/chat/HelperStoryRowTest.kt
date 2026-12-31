@@ -1,6 +1,7 @@
 package example.hq.spike.ui.chat
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -9,9 +10,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import example.hq.spike.data.LaneReading
+import example.hq.spike.data.OWN_AGENT
 import example.hq.spike.data.LaneReport
 import example.hq.spike.data.LaneWindow
 import example.hq.spike.data.WatchedSession
+import example.hq.spike.data.WorkItem
 import example.hq.spike.ui.theme.HqTheme
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -36,25 +39,45 @@ class HelperStoryRowTest {
 
     private val lanes = LaneReport(true, listOf(LaneReading("claude", listOf(LaneWindow("the week", 38.0, null, false, false, false, null)), "live", null, 30)))
 
+    private fun helper(id: String, title: String = id, agent: String = "claude-code", waiting: Boolean = false) =
+        WorkItem(id = id, job = false, waiting = waiting, title = title, since = "", agent = agent, host = "mac")
+
+    private fun row(sessions: SessionsUi, work: List<WorkItem>, onOpen: (String) -> Unit = {}) {
+        rule.setContent { HqTheme { CompositionLocalProvider(LocalWorkHelpers provides work) { HelperStoryRow(sessions, onOpen) } } }
+    }
+
+    @Test fun hqsOwnHelpersGetACircleThatSaysWhereTheyRun() {
+        row(SessionsUi(), listOf(helper("r1", "Read the notes", agent = OWN_AGENT)))
+        rule.onNodeWithContentDescription("HQ, this phone, Read the notes").assertIsDisplayed()
+    }
+
+    @Test fun thereIsOneCirclePerHelperInTheWorkListAndNoMore() {
+        // "old" is a session the chat still holds as running that Work no longer lists, and "s2" one the chat does not watch.
+        row(SessionsUi(sessions = listOf(session("s1", "Fix the build"), session("old", "Finished"))), listOf(helper("s1"), helper("s2", "Review", agent = "codex")))
+        rule.onNodeWithContentDescription("Fix the build").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Review").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithTag("story-old").fetchSemanticsNodes().size)
+    }
+
     @Test fun noCircleDrawsWhileNoHelperRuns() {
-        rule.setContent { HqTheme { HelperStoryRow(SessionsUi(sessions = listOf(session("a", "Fix", running = false))), {}) } }
+        row(SessionsUi(sessions = listOf(session("a", "Fix"))), emptyList())
         assertEquals(0, rule.onAllNodesWithTag("helper-stories").fetchSemanticsNodes().size)
     }
 
     @Test fun eachRunningHelperIsACircleWithItsNameAndTheAllowanceInItsLabel() {
-        rule.setContent { HqTheme { HelperStoryRow(SessionsUi(sessions = listOf(session("a", "Fix the build"), session("b", "Sort receipts", harness = "codex")), lanes = lanes), {}) } }
+        row(SessionsUi(sessions = listOf(session("a", "Fix the build"), session("b", "Sort receipts", harness = "codex")), lanes = lanes), listOf(helper("a"), helper("b")))
         rule.onNodeWithContentDescription("Fix the build, 62% of allowance left").assertIsDisplayed()
         rule.onNodeWithContentDescription("Sort receipts").assertIsDisplayed()
     }
 
     @Test fun aHelperWaitingOnAnAnswerSaysSoToAScreenReader() {
-        rule.setContent { HqTheme { HelperStoryRow(SessionsUi(sessions = listOf(session("a", "Fix", wake = true))), {}) } }
+        row(SessionsUi(sessions = listOf(session("a", "Fix"))), listOf(helper("a", waiting = true)))
         rule.onNodeWithContentDescription("Fix, Waiting for an answer").assertIsDisplayed()
     }
 
     @Test fun tappingACircleOpensThatHelper() {
         val opened = mutableListOf<String>()
-        rule.setContent { HqTheme { HelperStoryRow(SessionsUi(sessions = listOf(session("a", "Fix"), session("b", "Sort"))), { opened += it }) } }
+        row(SessionsUi(sessions = listOf(session("a", "Fix"), session("b", "Sort"))), listOf(helper("a"), helper("b"))) { opened += it }
         rule.onNodeWithContentDescription("Sort").performClick()
         assertEquals(listOf("b"), opened)
     }

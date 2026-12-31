@@ -63,7 +63,9 @@ const WORDS: &[(&str, &[&str])] = &[
     ),
     (
         "harness_session_spawn",
-        &["helper coding fix bug code feature website repo tests build app"],
+        &[
+            "helper helpers fleet research investigate coding fix bug code feature website repo tests build app",
+        ],
     ),
     (
         "harness_session_stop",
@@ -75,7 +77,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ),
     (
         "spawn_subagents",
-        &["helpers research in parallel several at once investigate"],
+        &["quick parallel lookup several places at once"],
     ),
     (
         "github_clone",

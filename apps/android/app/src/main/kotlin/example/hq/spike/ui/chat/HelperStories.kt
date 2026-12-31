@@ -1,6 +1,7 @@
 package example.hq.spike.ui.chat
 
 import example.hq.spike.data.WatchedSession
+import example.hq.spike.data.WorkItem
 import example.hq.spike.ui.helpers.LaneTone
 import example.hq.spike.ui.helpers.Lanes
 import java.time.Instant
@@ -16,6 +17,8 @@ data class Story(
     /** Share of its lane's allowance still left, 0 to 100; null when the allowance cannot be read, which is never drawn as empty. */
     val leftPercent: Int?,
     val waiting: Boolean,
+    /** The chat has no session to open for it, so tapping it leads to Work. */
+    val toWork: Boolean = false,
 )
 
 /** The rules behind the circles, pure so they are tested without a phone. */
@@ -36,10 +39,24 @@ object HelperStories {
         else -> (leftPercent / 100f).coerceAtLeast(MIN_SLIVER)
     }
 
-    /** One circle per helper that runs now, in the order the chat lists them; an ended helper has none. */
-    fun stories(ui: SessionsUi, fallbackName: String, now: Instant = Instant.now()): List<Story> = ui.live.map { s ->
-        val line = Lanes.lineFor(ui.lanes, s.harness, now)
-        Story(s.id, initials(s.harness), SessionsReducer.name(s, fallbackName), line.tone, line.leftPercent, s.needsAnswer)
+    /**
+     * One circle per helper in the Work list, so the circles, that list and its count never disagree. A helper this chat
+     * watches brings its name and its lane's allowance and opens its details. Any other leads to Work: one of HQ's own
+     * (captioned [here], since they all share one agent, with an empty ring) or a helper the chat does not watch.
+     */
+    fun stories(ui: SessionsUi, work: List<WorkItem>, fallbackName: String, here: String, now: Instant = Instant.now()): List<Story> {
+        val watched = ui.sessions.associateBy { it.id }
+        return work.filterNot { it.job }.map { item ->
+            val s = watched[item.id]
+            when {
+                item.own -> Story(item.id, "HQ", here, LaneTone.Unknown, null, item.waiting, toWork = true)
+                s == null -> Story(item.id, initials(item.agent), item.title.ifBlank { item.agent.ifBlank { fallbackName } }, LaneTone.Unknown, null, item.waiting, toWork = true)
+                else -> {
+                    val line = Lanes.lineFor(ui.lanes, s.harness, now)
+                    Story(s.id, initials(s.harness), SessionsReducer.name(s, fallbackName), line.tone, line.leftPercent, item.waiting)
+                }
+            }
+        }
     }
 
     /** The folder a helper works in, last part only, without a trailing slash. */

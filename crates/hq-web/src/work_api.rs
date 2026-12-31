@@ -20,15 +20,20 @@ pub(crate) async fn list_handler(State(state): State<Arc<WsState>>) -> Response 
 
 async fn items(state: &WsState) -> anyhow::Result<Vec<Value>> {
     let mut items = crate::ws::at_work(state).await?;
-    let helpers = state.db.with_conn(hq_db::running_work::busy_helpers)?;
+    let now = chrono::Utc::now().timestamp();
+    let helpers = state.db.with_conn(|c| {
+        let mut all = hq_db::running_work::busy_helpers(c)?;
+        all.extend(hq_db::running_work::in_process_helpers(c, now)?);
+        Ok(all)
+    })?;
     items.extend(helpers.into_iter().map(|h| {
         json!({
             "kind": "helper",
             "id": h.id,
-            "title": h.title,
+            "title": h.title.as_deref().map(hq_core::redact::redact_secrets),
             "agent": h.harness,
             "host": h.host,
-            "state": if h.needs_owner { "waiting" } else { "working" },
+            "state": if h.needs_owner { "waiting" } else if h.quiet { "idle" } else { "working" },
             "since": h.since,
         })
     }));

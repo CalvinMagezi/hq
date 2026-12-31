@@ -6,6 +6,7 @@ import { useHQStore } from '~/store/hqStore'
 import { useWS } from '~/context/WebSocketContext'
 import { useSharedConnection } from '~/lib/connection'
 import type { StreamMark } from '~/lib/streams'
+import { OWN_AGENT } from '~/lib/names'
 import { useWork, workDoing, workTitle, workWho, type WorkItem } from '~/lib/workApi'
 import { Panes } from '../ui/Panes'
 import { StreamPane } from '../chat/StreamPane'
@@ -79,12 +80,19 @@ function PickJob({ none }: { none: boolean }) {
   return none ? null : <p className="hq-topics-pick a-body-sm a-muted">{t('work_pick')}</p>
 }
 
+// A spinner only while something is running: a dot when it waits for the owner, nothing when it is idle.
+function mark(item: WorkItem) {
+  if (item.waiting) return <span className="hq-atwork-dot" aria-hidden="true" />
+  if (item.idle) return null
+  return <span className="a-spin" aria-hidden="true" />
+}
+
 function WorkRow({ item, current }: { item: WorkItem; current: boolean }) {
   const body = (
     <>
       <b className="a-body-sm-b hq-atwork-title">{workTitle(item)}</b>
       <span className={item.waiting ? 'hq-atwork-doing a-warn-t' : 'hq-atwork-doing'}>
-        {item.waiting ? <span className="hq-atwork-dot" aria-hidden="true" /> : <span className="a-spin" aria-hidden="true" />}
+        {mark(item)}
         {workDoing(item)}
       </span>
       <span className="a-cap a-muted">{workWho(item)}</span>
@@ -94,6 +102,11 @@ function WorkRow({ item, current }: { item: WorkItem; current: boolean }) {
     <li className="a-card hq-atwork-row" aria-current={current || undefined}>
       {item.kind === 'job' ? (
         <Link to="/work" search={{ job: item.id }} className="hq-atwork-open">
+          {body}
+        </Link>
+      ) : item.agent === OWN_AGENT ? (
+        // It has no session of its own: the reply that asked for it shows its steps.
+        <Link to="/chat" className="hq-atwork-open">
           {body}
         </Link>
       ) : (

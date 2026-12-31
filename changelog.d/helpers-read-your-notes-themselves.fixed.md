@@ -1,0 +1,1 @@
+**HQ is told that its helpers read your vault notes themselves.** When it starts a helper it now names the notes or folder in the task, instead of copying them to the computer and asking you to approve the copy.

@@ -435,9 +435,38 @@ pub struct ChildCompletionEvent {
     pub error: Option<String>,
 }
 
+/// The time a helper the chat's model asks for is given: never less than the configured default,
+/// and twice that for research (`explorer`). The model picks limits too short for reading the web,
+/// and a child cut off at its limit returns nothing.
+pub(crate) fn floored_timeout(role: &SubagentType, asked: Option<u64>, default: Duration) -> u64 {
+    let floor = match role {
+        SubagentType::Explorer => default.as_secs().saturating_mul(2),
+        _ => default.as_secs(),
+    }
+    .min(3600);
+    asked.map_or(floor, |secs| secs.max(floor))
+}
+
 /// The timeout to apply to a child: request override or the service default.
 pub(crate) fn resolve_timeout(req: &ChildRequest, default: Duration) -> Duration {
     req.timeout_secs
         .map(|s| Duration::from_secs(s.clamp(1, 3600)))
         .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod floor_tests {
+    use super::*;
+
+    #[test]
+    fn a_short_limit_from_the_model_is_raised_and_research_gets_twice_as_long() {
+        let default = Duration::from_secs(300);
+        let given = |role, asked| floored_timeout(&role, asked, default);
+        assert_eq!(given(SubagentType::Explorer, Some(240)), 600);
+        assert_eq!(given(SubagentType::Explorer, None), 600);
+        assert_eq!(given(SubagentType::Planner, Some(240)), 300);
+        assert_eq!(given(SubagentType::Planner, Some(900)), 900);
+        let long = Duration::from_secs(3000);
+        assert_eq!(floored_timeout(&SubagentType::Explorer, None, long), 3600);
+    }
 }

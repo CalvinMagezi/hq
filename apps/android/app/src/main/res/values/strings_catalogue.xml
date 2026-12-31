@@ -1191,11 +1191,13 @@
     <string name="work_none_title">Nothing is running</string>
     <string name="work_none_body">While HQ is busy, send another message in Chat and it starts a job of its own. You follow it here.</string>
     <string name="work_working">Working</string>
+    <string name="work_idle">Idle</string>
     <string name="work_on_helper">Waiting for a helper</string>
     <string name="work_waiting">Waiting for you</string>
     <string name="work_your_job">Your job</string>
     <string name="work_helper_on">%1$s on %2$s</string>
     <string name="work_helper_unnamed">%1$s helper</string>
+    <string name="work_helper_own">HQ\'s own helper, inside HQ</string>
     <string name="work_who_since">%1$s, %2$s</string>
     <string name="work_answer_inbox">Answer in Inbox</string>
     <string name="work_topics_sub">Past talk, filed by HQ</string>

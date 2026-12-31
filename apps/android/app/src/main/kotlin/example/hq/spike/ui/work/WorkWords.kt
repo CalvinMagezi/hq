@@ -18,6 +18,7 @@ object WorkWords {
     /** What it is doing: the step running now, else the one just done, else that it is at work. */
     fun doing(w: Words, item: WorkItem): String {
         if (item.waiting) return w.s(R.string.work_waiting)
+        if (item.idle) return w.s(R.string.work_idle)
         if (item.onHelper) return w.s(R.string.work_on_helper)
         return item.now?.let { running(w, it) } ?: item.last?.let { done(w, it) } ?: w.s(R.string.work_working)
     }

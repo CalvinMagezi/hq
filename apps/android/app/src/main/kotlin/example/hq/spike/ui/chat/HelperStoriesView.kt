@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,11 +41,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.WatchedSession
+import example.hq.spike.data.WorkItem
 import example.hq.spike.ui.helpers.HelperWords
 import example.hq.spike.ui.helpers.LaneTone
 import example.hq.spike.ui.helpers.Lanes
 import example.hq.spike.ui.helpers.OutlineButton
 import example.hq.spike.ui.helpers.laneHead
+import example.hq.spike.ui.shell.LocalGoTo
+import example.hq.spike.ui.shell.Place
 import example.hq.spike.ui.shell.SheetBackHandler
 import example.hq.spike.ui.shell.SheetScrim
 import example.hq.spike.ui.shell.Words
@@ -61,6 +65,9 @@ private val CircleSize = 56.dp
 private val RingWidth = 4.dp
 private val ItemWidth = 72.dp
 
+/** The helpers in the Work list, one circle each. */
+val LocalWorkHelpers = compositionLocalOf<List<WorkItem>> { emptyList() }
+
 /**
  * The helpers that run now, one circle each, over the chat: initials inside, what is left of the agent's allowance as the ring round it.
  * It draws nothing while no helper runs, so it comes and goes with the helpers. It scrolls when there are more than fit.
@@ -68,13 +75,20 @@ private val ItemWidth = 72.dp
 @Composable
 fun HelperStoryRow(sessions: SessionsUi, onOpen: (String) -> Unit, modifier: Modifier = Modifier, onOpenTeam: (String) -> Unit = {}) {
     val w = rememberWords()
-    val stories = HelperStories.stories(sessions, stringResource(R.string.sessions_unnamed))
+    val work = LocalWorkHelpers.current
+    val go = LocalGoTo.current
+    val here = HelperWords.placeName(w, "")
+    val stories = HelperStories.stories(sessions, work, stringResource(R.string.sessions_unnamed), here)
     val teams = sessions.workingTeams
     if (stories.isEmpty() && teams.isEmpty()) return
     LazyRow(modifier.fillMaxWidth().testTag("helper-stories"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         // Teams come first: one circle stands for many helpers, and the helpers that belong to it keep their own circles after.
         items(teams, key = { "team-${it.id}" }) { t -> TeamCircle(t, TeamWords.describe(w, t), onOpenTeam) }
-        items(stories, key = { it.id }) { s -> StoryCircle(s, describe(w, s), onOpen) }
+        items(stories, key = { it.id }) { s ->
+            val item = work.firstOrNull { it.id == s.id }
+            val description = if (item?.own == true) listOf("HQ", s.caption, item.title).filter { it.isNotBlank() }.joinToString(", ") else describe(w, s)
+            StoryCircle(s, description, if (s.toWork) { _ -> go(Place.Work) } else onOpen)
+        }
     }
 }
 

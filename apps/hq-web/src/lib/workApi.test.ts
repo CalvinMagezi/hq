@@ -36,4 +36,10 @@ describe('the Work list', () => {
     expect(workWho(items[0], now)).toBe('Your job, 8 min')
     expect(workWho(items[1], now)).toBe('Claude Code on this computer, 7 min')
   })
+
+  test('names HQ\'s own helper as one that runs inside HQ', () => {
+    const [own] = toWorkItems({ items: [{ kind: 'helper', id: 'r1', title: 'Read the notes', agent: 'hq', host: 'local', state: 'working' }] })
+    expect(workTitle(own)).toBe('Read the notes')
+    expect(workWho(own, now)).toBe("HQ's own helper, inside HQ")
+  })
 })

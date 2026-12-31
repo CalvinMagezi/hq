@@ -48,8 +48,13 @@ far, with its box to add to it. A job that waits for an answer says so and leads
 where it is answered. A finished job leaves the list: its answer is in the chat. Topics are one row
 under the list, filed by HQ as before.
 
-The list is `GET /api/work` (`hq-web/src/work_api.rs`). A helper is listed while it is working or
-blocked and was seen in the last ten minutes (`hq_db::running_work`).
+The list is `GET /api/work` (`hq-web/src/work_api.rs`). A helper on a computer is listed from its
+start until it finishes, and reads "Idle" while it sits at its own prompt. One whose turn is over or
+that reported done leaves the list, and so does one whose computer has not been heard from for ten
+minutes. HQ's own helpers, the ones a reply asks for with `spawn_subagents`, are listed until they
+settle or run past their time limit, as "HQ on this phone" (both in `hq_db::running_work`). The
+phone draws one circle over the chat for each helper in this list, so the circles, the list and its
+count always agree.
 
 ## How it works
 
