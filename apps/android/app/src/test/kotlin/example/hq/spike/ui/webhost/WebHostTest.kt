@@ -90,4 +90,14 @@ class WebHostTest {
         assertFalse(WebHost.leavesMirror("https://example.com/__hq/own", hub))
         assertFalse(WebHost.leavesMirror(null, hub))
     }
+
+    @Test fun onlyTheMirroredHqsOwnPageCanAskForATalk() {
+        val hub = "http://127.0.0.1:5678"
+        assertTrue(WebHost.asksTalk("$hub/__hq/talk", hub))
+        assertFalse(WebHost.asksTalk("$hub/__hq/own", hub))
+        assertFalse(WebHost.asksTalk("https://example.com/__hq/talk", hub))
+        assertFalse(WebHost.asksTalk(null, hub))
+        // The page offers the talk only to an app that says it can hold one.
+        assertTrue("hq-mirror-talk" in WebHost.MIRROR_SCRIPT)
+    }
 }

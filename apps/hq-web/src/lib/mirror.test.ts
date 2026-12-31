@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { MIRROR_KEY, MIRROR_WORDS_KEY, takeMirrorWords } from './mirror'
+import { askForTalk, MIRROR_KEY, MIRROR_WORDS_KEY, takeMirrorWords, TALK_PATH } from './mirror'
 
 const g = globalThis as unknown as Record<string, unknown>
 
@@ -37,4 +37,11 @@ describe('words left by the mirroring app', () => {
     sessionStorage.setItem(MIRROR_WORDS_KEY, 'water the plants')
     expect(takeMirrorWords()).toBeNull()
   })
+})
+
+test('asking for a talk goes to the path the app takes for itself', () => {
+  const asked: string[] = []
+  g.window = { location: { assign: (path: string) => void asked.push(path) } }
+  askForTalk()
+  expect(asked).toEqual([TALK_PATH])
 })

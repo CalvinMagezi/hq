@@ -28,8 +28,8 @@
     <string name="voice_nothing">Heard nothing.</string>
     <string name="voice_busy">The mic is busy.</string>
     <string name="voice_failed">Could not listen. Try again.</string>
-    <string name="voice_no_model">Get the speech model in HQ: Settings, Phone assistant.</string>
-    <string name="voice_no_permission">Allow the mic for HQ Keys and for HQ.</string>
+    <string name="voice_no_model">Tap here to set up voice typing.</string>
+    <string name="voice_no_permission">Tap here to let HQ use the mic.</string>
     <string name="voice_needs_hq">Voice needs the HQ app from the same release.</string>
     <string name="voice_needs_android_12">Voice needs Android 12 or newer.</string>
     <string name="forget">Forget learned words</string>

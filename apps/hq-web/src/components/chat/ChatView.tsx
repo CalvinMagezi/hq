@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Lock, PanelRight, Paperclip, PencilLine, Search, X } from 'lucide-react'
+import { ArrowLeft, AudioLines, Lock, PanelRight, Paperclip, PencilLine, Search, X } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
 import { useThreadStore, useLiveRunning, useLiveSteps, type ThreadMessage } from '~/store/threadStore'
 import { useWS } from '~/context/WebSocketContext'
@@ -9,6 +9,7 @@ import { t, tn } from '~/strings'
 import { useSharedConnection } from '~/lib/connection'
 import { isSharedComputer } from '~/lib/sharedComputer'
 import { useInHub } from '~/lib/hubWindow'
+import { askForTalk, useMirrorTalk } from '~/lib/mirror'
 import { bannerKey, savedBannerLine } from '~/lib/chatConnection'
 import { NextSteps } from './NextSteps'
 import { ChatFind } from './ChatFind'
@@ -93,6 +94,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const opening = useOpening()
   const banner = opening && connState === 'reconnecting' ? null : bannerKey(connState, isSharedComputer(), liveTurn)
   const inHub = useInHub()
+  const canTalk = useMirrorTalk()
   const savedLine = savedBannerLine(connState, isSharedComputer(), inHub, messages.reduce<number | null>((m, x) => (m === null || x.createdAt > m ? x.createdAt : m), null))
   const outboxChat = useChatOutbox(activeThreadId)
   const waitingForOwner = useThreadStore((s) => (activeThreadId ? s.waiting[activeThreadId] === true : false))
@@ -266,9 +268,16 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const slotBrief = (
     <BriefStrip idle={!liveTurn && connected && input.trim().length === 0 && !stepsOn} onSend={pickNextStep} fallback={slotNow} />
   )
+  // Only on a device mirroring this HQ: its app holds the talk (`lib/mirror.ts`).
+  const talkButton = canTalk && (
+    <button type="button" className="a-ib sm" aria-label={t('talk_title')} title={t('talk_title')} onClick={askForTalk}>
+      <AudioLines className="a-ic sm" aria-hidden="true" />
+    </button>
+  )
   const narrowHeaderActions = (
     <>
       {skipButton}
+      {talkButton}
       <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
         <Search className="a-ic sm" aria-hidden="true" />
       </button>
@@ -314,6 +323,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           </Link>
         )}
         {skipButton}
+        {talkButton}
         <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
           <Search className="a-ic sm" aria-hidden="true" />
         </button>

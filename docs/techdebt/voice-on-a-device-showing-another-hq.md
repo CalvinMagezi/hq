@@ -1,13 +1,13 @@
-# Voice on a device that shows another device's HQ still talks to its own
+# Hold-home on a device that shows another device's HQ still asks its own
 
-**Reason skipped:** the voice sheet keeps a chat link, an outbox and a hand-over of unfinished replies for one HQ only, so pointing it at a second one is a change of its own. The live talk screen was being changed at the same time.
+**Reason skipped:** the voice sheet keeps a chat link, an outbox and a hand-over of unfinished replies for one HQ only, so pointing it at a second one is a change of its own.
 **Date:** 2026-12-30
-**Where:** `apps/android/app/src/main/kotlin/example/hq/spike/voice/VoiceSession.kt`, `apps/android/app/src/main/kotlin/example/hq/spike/voice/VoiceHandoff.kt`, `apps/android/app/src/main/kotlin/example/hq/spike/talk/TalkActivity.kt`
-**Remove when:** hold-home and Talk on such a device ask the HQ on the screen.
+**Where:** `apps/android/app/src/main/kotlin/example/hq/spike/voice/VoiceSession.kt`, `apps/android/app/src/main/kotlin/example/hq/spike/voice/VoiceHandoff.kt`
+**Remove when:** hold-home on such a device asks the HQ on the screen.
 
-Sharing and notifications go to the shown HQ (`ShownHq`, `share/FollowedShare.kt`). Voice does not: a
-question spoken on a tablet that shows the phone's HQ is asked of the tablet's own, and the answer is
-not in the chat on the screen.
+Sharing, notifications and the live talk go to the shown HQ (`ShownHq`, `share/FollowedShare.kt`, `talk/TalkHq.kt`). The voice sheet does
+not: a question spoken into it on a tablet that shows the phone's HQ is asked of the tablet's own, and the answer is not in the chat on
+the screen. The sheet's "Talk with HQ" button does reach the shown HQ.
 
 The voice sheet needs:
 
@@ -18,6 +18,3 @@ The voice sheet needs:
   its words. `VoiceHandoff` then has to watch the reply on the same link.
 - Local notes, tasks and reminders (`LocalVerbs`) saved for the shown HQ, which the capture outbox can
   already do.
-
-Talk is smaller: the screen is driven by the server over one socket, so it mostly needs the shown HQ's
-client wherever it takes `HqServices.client`, including forgetting a talk.

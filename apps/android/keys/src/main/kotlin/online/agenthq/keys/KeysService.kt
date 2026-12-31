@@ -1,5 +1,6 @@
 package online.agenthq.keys
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
@@ -67,7 +68,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 val panel = ClipPanel(clips, offeredClip, ::openClipboard, clipActions)
-                val mic = MicKey(micShown, voice, ::tapMic)
+                val mic = MicKey(micShown, voice, ::tapMic, ::openVoiceSetup)
                 // No sliding in a password field: the cursor's way is found by reading the text, and that is never read.
                 val cursor = if (micShown) CursorSlide({ step -> slide(this, step) }) else CursorSlide.None
                 KeyboardView(typist.layout, { typist.strip }, { haptic(this) }, ::press, ::repeatDelete, typist::pick, panel, mic, cursor)
@@ -124,6 +125,16 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             else -> dictator.start()
+        }
+    }
+
+    private fun openVoiceSetup() {
+        voice = VoiceState.Off
+        try {
+            startActivity(voiceSetupIntent())
+        } catch (e: ActivityNotFoundException) {
+            // An HQ app from before that screen.
+            voice = VoiceState.Problem(R.string.voice_needs_hq)
         }
     }
 

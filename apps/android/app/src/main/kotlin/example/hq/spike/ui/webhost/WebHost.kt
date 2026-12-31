@@ -57,8 +57,19 @@ object WebHost {
         return allows(url, origin) && u.path == LEAVE_MIRROR_PATH
     }
 
-    /** Tells the web app it is mirrored, before it runs, so it offers the way back in its Settings. Kept for the tab's life. */
-    const val MIRROR_SCRIPT = "sessionStorage.setItem('hq-mirror','1')"
+    /** The mirrored page asking for a talk, which this device holds with the HQ it shows (`lib/mirror.ts`). */
+    const val TALK_PATH = "/__hq/talk"
+
+    fun asksTalk(url: String?, origin: String): Boolean {
+        val u = try { URI(url ?: return false) } catch (e: URISyntaxException) { return false }
+        return allows(url, origin) && u.path == TALK_PATH
+    }
+
+    /**
+     * Tells the web app it is mirrored, before it runs, so it offers the way back in its Settings, and that this app can hold a
+     * talk, so it offers that too. Kept for the tab's life.
+     */
+    const val MIRROR_SCRIPT = "sessionStorage.setItem('hq-mirror','1');sessionStorage.setItem('hq-mirror-talk','1')"
 
     /** Leaves words for the mirrored page's chat box (`lib/mirror.ts`); the page takes them once. */
     fun wordsScript(words: String): String = "sessionStorage.setItem('hq-mirror-words', ${jsString(words)})"

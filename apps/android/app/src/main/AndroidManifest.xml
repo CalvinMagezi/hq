@@ -202,6 +202,13 @@
     </service>
     <activity android:name=".voice.VoiceActivity" android:exported="false" android:theme="@style/Theme.AgentHQ.Capture" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:label="Hey HQ"/>
     <activity android:name=".talk.TalkActivity" android:exported="false" android:theme="@style/Theme.AgentHQ.Shell" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|fontScale|density" android:label="@string/talk_title"/>
+    <!-- HQ Keys, a separate app, opens this when voice typing is not ready. It only offers: each step takes a tap on the screen. -->
+    <activity android:name=".voice.VoiceSetupActivity" android:exported="true" android:theme="@style/Theme.AgentHQ.Shell" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleTask" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode" android:label="@string/voice_setup_title">
+      <intent-filter>
+        <action android:name="online.agenthq.action.VOICE_SETUP"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+      </intent-filter>
+    </activity>
     <receiver android:name=".BootReceiver" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED"/>

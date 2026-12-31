@@ -139,6 +139,7 @@ object TalkWords {
         TalkSession.NO + "version" -> w.s(R.string.talk_phone_version)
         TalkSession.NO + "no_hq" -> w.s(R.string.talk_phone_no_hq)
         TalkSession.NO + "old_hq" -> w.s(R.string.talk_no_old_hq)
+        TalkSession.NO + NO_FAR_HQ -> w.s(R.string.talk_phone_no_far_hq)
         else -> if (s.how?.startsWith(TalkSession.NO) == true) w.s(R.string.talk_phone_no_lender) else null
     }
 
