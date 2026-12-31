@@ -155,6 +155,7 @@ run_steps = 18
 briefs = 19
 calendar = 19
 night = 19
+diagnose = 19
 capabilities = 19
 collection_tip = 19
 identity_note = 19

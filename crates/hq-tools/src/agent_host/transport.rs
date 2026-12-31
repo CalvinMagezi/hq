@@ -169,8 +169,10 @@ fn run_tcp(
     let key = hq_gate::ClientKey::load(key_path).map_err(|e| unreachable(e.to_string()))?;
     let request = serde_json::to_string(args).map_err(|e| unreachable(e.to_string()))?;
     let started = Instant::now();
-    let reply =
-        hq_gate::call(addr, &key, &request, timeout).map_err(|e| unreachable(e.to_string()))?;
+    let reply = hq_gate::call(addr, &key, &request, timeout).map_err(|e| {
+        let now = chrono::Utc::now().timestamp();
+        unreachable(super::bridge_hosts::away(addr, now).unwrap_or_else(|| e.to_string()))
+    })?;
     tracing::debug!(
         host,
         elapsed_ms = started.elapsed().as_millis() as u64,

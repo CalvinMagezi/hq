@@ -215,3 +215,60 @@ fn copilot_screen_with_cd_command_yields_cwd() {
         Some("../../../../java/example/hq/spike/*.java")
     );
 }
+
+/// Codex 0.180 asking before a tool of an MCP server, as its screen shows it.
+const CODEX_MCP_TOOL: &str = "
+› call the sample tool
+
+    ▸ Calling sample.hq_call
+
+  Field 1/1
+  Allow the sample MCP server to run tool \"hq_call\"?
+
+  args: {\"query\": \"sample report\"}
+  tool: vault_search
+
+  › 1. Allow                   Run the tool and continue
+    2. Allow for this session  Run the tool and remember this choice for this session
+    3. Always allow            Run the tool and remember this choice for future tool calls
+    4. Cancel                  Cancel this tool call
+  enter to submit | esc to cancel";
+
+#[test]
+fn codex_asking_to_run_a_tool_is_read_as_a_question() {
+    let d = Detector::builtin();
+    let got = d
+        .detect(
+            "codex",
+            Input {
+                screen: CODEX_MCP_TOOL,
+                osc_title: "",
+            },
+        )
+        .unwrap();
+    assert_eq!(got.state, AgentState::Blocked, "{got:?}");
+    let lines: Vec<String> = CODEX_MCP_TOOL.lines().map(str::to_string).collect();
+    let dialog = d.dialog("codex", "mcp_tool_approval", &lines).unwrap();
+    assert_eq!(dialog.kind, super::dialog::DialogKind::Question);
+    assert_eq!(
+        dialog.question.as_deref(),
+        Some("Allow the sample MCP server to run tool \"hq_call\"?")
+    );
+    let shown = dialog.command.as_deref().unwrap();
+    assert!(shown.contains("tool: vault_search"), "{shown}");
+    let labels: Vec<(&str, bool)> = dialog
+        .options
+        .iter()
+        .map(|o| (o.label.as_str(), o.remember))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("Allow", false),
+            ("Allow for this session", true),
+            ("Always allow", true),
+            ("Cancel", false),
+        ]
+    );
+    assert!(dialog.options[0].selected);
+}

@@ -255,6 +255,17 @@ pub struct PendingDialog {
 }
 
 impl PendingDialog {
+    /// Whether it asks to run a tool of an MCP server the helper's program was not told to trust
+    /// (Codex: `Allow the <server> MCP server to run tool "<name>"?`). HQ cannot tell what such a
+    /// tool does, so only the owner says yes.
+    pub fn asks_to_run_a_tool(&self) -> bool {
+        self.kind == "question"
+            && self.question.as_deref().is_some_and(|q| {
+                let q = q.trim_start().to_lowercase();
+                q.starts_with("allow ") && q.contains(" to run tool")
+            })
+    }
+
     /// Whether the command or path the dialog shows may be missing a part.
     pub fn command_is_cut(&self) -> bool {
         self.command_cut.unwrap_or(self.truncated)

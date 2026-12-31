@@ -242,6 +242,22 @@ pub fn waiting(db: &Database) -> Result<Vec<String>> {
     })
 }
 
+/// What each permission request still waiting says it is, and when it was asked (RFC 3339),
+/// oldest first. Lapsed ones are left out even before anything has closed them.
+pub fn waiting_titles(db: &Database, now: &DateTime<Utc>) -> Result<Vec<(String, String)>> {
+    db.with_conn(|c| {
+        let sql = format!(
+            "SELECT title, created_at FROM value_items WHERE {WAITING} AND {PERMISSION}
+               AND (expires_at IS NULL OR expires_at > ?1) ORDER BY created_at"
+        );
+        let mut stmt = c.prepare(&sql)?;
+        let rows = stmt
+            .query_map([now.to_rfc3339()], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+}
+
 /// The one request whose answer stands for weeks and covers every later call (a repository HQ may
 /// publish to). Taken back, it reads as expired, so the next call asks again: read as a no, it
 /// would refuse that repository for the rest of the month with nothing on screen to undo.

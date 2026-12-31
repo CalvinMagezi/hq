@@ -131,6 +131,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("host_list", &[ReadOnly]),
     ("host_lockdown", &[ConnectorConfirm]),
     ("host_undo", &[]),
+    ("diagnose", &[ReadOnly]),
     ("host_overview", &[ReadOnly]),
     ("host_read", &[ConnectorConfirm, UntrustedSource]),
     ("host_run", &[UntrustedSource, ZoneB]),

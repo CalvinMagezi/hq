@@ -28,7 +28,8 @@ const TELL_FAILING_EVERY: u32 = 5;
 const STOP_FAILING_AT: u32 = 25;
 
 const TOLD_FAILING: &str = "\n\n[HQ: every call has failed for several steps in a row. Do not \
-    guess another variation. Look up what exists first, or tell the owner what is in the way.]";
+    guess another variation. Look up what exists first. `diagnose` says what is in the way and \
+    how to get past it.]";
 
 /// How the result of a call that failed, or that HQ turned back, starts.
 const FAILED: [&str; 2] = ["Error: ", "Not run"];
