@@ -113,9 +113,22 @@ impl HqTool for BudgetStatusTool {
                     })?;
                     // Counts and bytes only, never which tools.
                     let reads = db.with_conn(|c| crate::read_runs::since(c, now - days * 86_400))?;
-                    Ok::<_, anyhow::Error>(
-                        json!({ "days": days, "groups": groups, "turns": turns, "reads": reads }),
-                    )
+                    // Model calls spent on finding tools, and how often a hint spared one.
+                    let found = db.with_conn(|c| {
+                        hq_db::tool_routing::summary_since(c, now - days * 86_400)
+                    })?;
+                    let tool_finding = json!({
+                        "searches": found.searches(),
+                        "hints_shown": found.hints_shown,
+                        "hints_followed": found.hints_followed,
+                    });
+                    Ok::<_, anyhow::Error>(json!({
+                        "days": days,
+                        "groups": groups,
+                        "turns": turns,
+                        "reads": reads,
+                        "tool_finding": tool_finding,
+                    }))
                 })
                 .transpose()?;
             Ok(json!({

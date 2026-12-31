@@ -9,6 +9,28 @@ use super::AgentSession;
 /// A tool call running this long is logged, once, so a stuck step can be traced afterwards.
 const SLOW_TOOL_LOG_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Largest schema sent ahead with a hint. It rides in every call of the turn, used or not.
+const READY_SCHEMA_BYTES: usize = 4_000;
+
+/// What the model needs to run `name` through `call_tool` without searching for it first.
+/// `None` for a tool whose schema is too big to send on a guess.
+fn ready_to_run(tools: &crate::tools::ToolRegistry, name: &str) -> Option<String> {
+    let def = tools.definition_for(name)?;
+    let schema = def.parameters.to_string();
+    if schema.len() > READY_SCHEMA_BYTES {
+        return None;
+    }
+    let shape = hq_tool_api::registry::signature_of(&def.name, &def.parameters);
+    let mut text = format!(
+        "No search needed for `{name}`: if it is what you want, run it now with call_tool.\n\
+         - {shape}\n  schema: {schema}"
+    );
+    if let Some(note) = tools.behavioral_note_for(name, crate::tools::MAX_BEHAVIORAL_NOTE_CHARS) {
+        text.push_str(&format!("\n  usage: {note}"));
+    }
+    Some(text)
+}
+
 impl AgentSession {
     /// Run one tool through the full dispatch path, for tests outside this module.
     #[cfg(test)]
@@ -230,10 +252,40 @@ impl AgentSession {
         if !names.is_empty() {
             self.note_routing(hq_db::tool_routing::HINT_SHOWN, &names.join(","));
         }
-        let found = crate::tool_hint::hint_line(message, &deferred, &loaded);
+        // With the tool list held still, a search only hands over a schema. Sending the best
+        // match's with its name saves that whole model call.
+        let ready = match names.first() {
+            Some(name) if self.stable_tools && self.backend.root_capabilities().tools => {
+                ready_to_run(&*self.tools.lock().await, name).map(|text| (name.clone(), text))
+            }
+            _ => None,
+        };
+        let (ready_name, ready) = ready.unzip();
+        self.set_ready_hint(ready_name);
+        let found =
+            crate::tool_hint::hint_line(message, &deferred, &loaded).map(|line| match ready {
+                Some(ready) => format!("{line}\n{ready}"),
+                None => line,
+            });
         match (found, own) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
+        }
+    }
+
+    pub(super) fn set_ready_hint(&self, name: Option<String>) {
+        *self.ready_hint.lock().unwrap_or_else(|e| e.into_inner()) = name;
+    }
+
+    /// Count the hint as followed, once, when `name` is the tool whose schema it sent ahead.
+    pub(super) fn note_ready_hint_used(&self, name: &str) {
+        let used = self
+            .ready_hint
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_if(|ready| ready == name);
+        if used.is_some() {
+            self.note_routing(hq_db::tool_routing::HINT_FOLLOWED, name);
         }
     }
 
@@ -458,6 +510,7 @@ impl AgentSession {
             self.note_routing(hq_db::tool_routing::ACTIVATION, name);
             if self.last_hinted.contains(name) {
                 self.note_routing(hq_db::tool_routing::HINT_FOLLOWED, name);
+                self.set_ready_hint(None);
             }
         }
         // The full schema reaches the model as a declared tool on the next request, so the

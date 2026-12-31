@@ -3195,6 +3195,51 @@ async fn a_message_that_needs_a_deferred_tool_gets_one_line_naming_it() {
     );
 }
 
+/// With the tool list held still, the hint carries the schema, so the model runs the tool in
+/// its first reply and no call is spent on `tool_search`.
+#[tokio::test]
+async fn a_hinted_tool_arrives_ready_to_run_when_the_tool_list_is_held_still() {
+    let (mut agent, provider, db) = deferred_catalog_session(vec![
+        BufferedReply::ToolCall {
+            id: "call-run".to_string(),
+            name: "call_tool".to_string(),
+            arguments: serde_json::json!({"name": "office_create", "args": {}}),
+        },
+        BufferedReply::Complete("done".to_string()),
+    ]);
+    agent.set_stable_tools(true);
+
+    agent
+        .prompt("make me a spreadsheet of this month's expenses")
+        .await
+        .unwrap();
+
+    {
+        let requests = provider.requests.lock().unwrap();
+        let note = requests[0]
+            .messages
+            .iter()
+            .find(|m| {
+                m.content
+                    .starts_with(crate::session::r#loop::TURN_CONTEXT_HEADER)
+            })
+            .expect("a note");
+        assert!(
+            note.content
+                .contains("No search needed for `office_create`"),
+            "{}",
+            note.content
+        );
+        assert!(note.content.contains("  schema: {"), "{}", note.content);
+    }
+    let counts = routing_counts(&db, |c| c.hints_followed == 1).await;
+    assert_eq!(
+        (counts.hints_shown, counts.hints_followed, counts.searches()),
+        (1, 1, 0),
+        "{counts:?}"
+    );
+}
+
 #[tokio::test]
 async fn ordinary_talk_gets_no_hint_and_no_extra_message() {
     let (mut agent, provider, db) =

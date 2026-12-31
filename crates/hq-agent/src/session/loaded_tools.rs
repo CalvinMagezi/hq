@@ -24,8 +24,8 @@ pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         name: CALL_TOOL.to_string(),
         // Rides in every request, so keep it short.
-        description: "Run a deferred tool that tool_search gave you the schema of. A tool in \
-            this list is called directly, not through here."
+        description: "Run a deferred tool whose schema you were given, by tool_search or a note. \
+            A tool in this list is called directly, not through here."
             .to_string(),
         parameters: json!({
             "type": "object",
@@ -148,7 +148,10 @@ impl AgentSession {
                 read => read.map_err(str::to_string),
             };
             match read {
-                Ok(found) => run.push(found),
+                Ok(found) => {
+                    self.note_ready_hint_used(&found.name);
+                    run.push(found);
+                }
                 Err(why) => {
                     unreadable.insert(call.id.clone(), why);
                     run.push(call);
