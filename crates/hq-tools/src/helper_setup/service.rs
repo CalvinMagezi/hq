@@ -210,6 +210,20 @@ fn says_signed_out(text: &str) -> bool {
     SIGNED_OUT_WORDS.iter().any(|w| lower.contains(w))
 }
 
+/// Whether a status command says signed in. `None` when it failed to read its own files, which
+/// says nothing about the sign-in: recorded as "signed out", it kept a working helper from being
+/// used until someone looked again.
+fn reading(ok: bool, text: &str) -> Option<bool> {
+    if says_signed_out(text) {
+        return Some(false);
+    }
+    let lower = text.to_lowercase();
+    let blocked = ["permission denied", "operation not permitted"]
+        .iter()
+        .any(|w| lower.contains(w));
+    (ok || !blocked).then_some(ok)
+}
+
 /// Looks at one helper: is it there, and is it signed in where HQ can ask.
 pub fn check(host: &dyn HostBackend, db: &Database, helper: &Helper) -> Result<HelperReport> {
     let found = detect(host, helper.programs)?;
@@ -222,7 +236,12 @@ pub fn check(host: &dyn HostBackend, db: &Database, helper: &Helper) -> Result<H
             Ok(out) if out.timed_out => {
                 error = Some("Asking it whether it is signed in timed out.")
             }
-            Ok(out) => signed_in = Some(out.ok() && !says_signed_out(&out.tail)),
+            Ok(out) => match reading(out.ok(), &out.tail) {
+                Some(yes) => signed_in = Some(yes),
+                None => {
+                    error = Some("It could not read its own settings there, so HQ does not know.")
+                }
+            },
             Err(_) => error = Some("Could not ask it whether it is signed in."),
         }
     }
@@ -432,6 +451,18 @@ mod tests {
         assert!(resting("laptop"));
         record_reading(&db, "laptop", "codex", true, Some(true), None).unwrap();
         assert!(!resting("laptop"));
+    }
+
+    #[test]
+    fn a_status_command_that_cannot_read_its_settings_says_nothing_about_sign_in() {
+        let blocked = "Error: ~/.codex/config.toml: Permission denied";
+        assert_eq!(reading(false, blocked), None);
+        assert_eq!(reading(false, "Not logged in"), Some(false));
+        assert_eq!(reading(false, "something else went wrong"), Some(false));
+        assert_eq!(
+            reading(true, "Logged in as someone@example.com"),
+            Some(true)
+        );
     }
 
     #[test]

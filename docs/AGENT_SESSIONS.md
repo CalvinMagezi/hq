@@ -101,15 +101,18 @@ With more than one computer paired, a start that names no `host` is scored
 out unless the work needs one computer, so several starts spread across computers. First the hard
 stops, each said in the reply's `placed.passed_over`: the machine is not set up as a helper host
 (when the owner gave it roles that leave `helper_host` out), it did not answer its last look, the
-agent the start needs is not usable on it, it has no sandbox program and the helper would start
+agent the start needs is not usable on it, it lacks a program the start names in `needs` (such as
+`cargo`), it has no sandbox program and the helper would start
 sealed off, it cannot take the start's folder, its free disk is under `placement.min_free_gib`
 (default 5 GB, doubled for heavy work), its memory is under critical pressure, or its battery is
 under 20% and off a charger. Then a score over the rest: the owner's `placement.repo_hosts` pick and
 the machine's `priority` (lower first), the default computer, headroom (disk, memory, load), power,
-a metered link, heat and the helpers already running or being started there. Facts older than 30
+a metered link, heat and the helpers already running or being started there. A computer with less
+than 15 GB free is chosen only when nothing roomier fits. Facts older than 30
 minutes, or never taken, count for nothing: unknown is not a reason. A start that fits nowhere fails
 with words `choose::is_lane_wait` recognises ("no computer can take"), so the pipeline's refill
-queue retries it. Naming a `host` is always obeyed; a delegation stays on its lead's computer; a
+queue retries it. Naming a `host` is obeyed, except that one known to lack a `needs` program is
+refused with the computers that have it; a delegation stays on its lead's computer; a
 start without its sandbox is not placed; with one computer, or no computer with a usable agent,
 nothing changes. Off with `agent_host.placement.enabled: false`.
 

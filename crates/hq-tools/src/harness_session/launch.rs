@@ -628,7 +628,7 @@ fn launch_prompt(
 ) -> Result<(Option<String>, bool)> {
     let own = l.prompt.map(str::to_string);
     if !launch_is_narrowed(db, l) {
-        return Ok((super::launch_notes::open(db, l, own)?, false));
+        return Ok((super::launch_notes::open(db, l, own, has_hq_tools)?, false));
     }
     let tainted_caller = super::narrow::active();
     if l.resuming {
@@ -652,7 +652,7 @@ fn launch_prompt(
     let goal = db
         .with_conn(|c| Ok(super::origin::task_goal(c, task)))?
         .unwrap_or_default();
-    let notes = super::launch_notes::task_notes_for(db, task, &goal, &[]);
+    let notes = super::launch_notes::task_notes_for(db, task, &goal, &[], has_hq_tools);
     // The caller's own words are dropped here, and it has to be told so: until it was, a chat
     // that wrote a long brief saw a launch that looked fine and a helper that knew only a title.
     let dropped = own.as_deref().is_some_and(|p| !p.trim().is_empty());

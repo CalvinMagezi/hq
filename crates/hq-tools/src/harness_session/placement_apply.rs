@@ -181,6 +181,7 @@ pub fn decide(
     }
     let mut need = Need::new(conf.need_gib(), ask.work.weight, ask.cwd.is_some());
     need.sealed = cfg.agent_host.sandbox.mode == SandboxMode::Process;
+    need.programs = needed_programs(args);
     let moves = match ask.cwd {
         Some(cwd) => placement_folder::look(db, cfg, hosts, &mut cands, cwd, args, need.sealed),
         None => HashMap::new(),
@@ -204,6 +205,54 @@ pub fn decide(
     })
 }
 
+/// The programs a start says its work runs. Only names HQ's computers report are kept: any other
+/// word would pass over every computer for a program none of them ever lists.
+pub fn needed_programs(args: &Value) -> Vec<String> {
+    let asked = args.get("needs").and_then(Value::as_array);
+    asked
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| hq_core::machine_facts::KNOWN_PROGRAMS.contains(&p.as_str()))
+        .collect()
+}
+
+/// Why the computer a start names cannot run it, or `None`. A start naming its computer skips the
+/// score, and work sent where its compiler is not comes back only as a helper saying so.
+pub fn named_host_lacks(db: &Database, host: &str, args: &Value) -> Option<String> {
+    let programs = needed_programs(args);
+    let facts_of =
+        |json: Option<&str>| json.and_then(|j| serde_json::from_str::<MachineFacts>(j).ok());
+    let all = machines::list(db).ok()?;
+    let named = all.iter().find(|m| m.id == host || m.name == host)?;
+    let facts = facts_of(named.facts.as_deref());
+    let missing = placement::lacking(facts.as_ref(), &programs);
+    if missing.is_empty() {
+        return None;
+    }
+    let have: Vec<&str> = all
+        .iter()
+        .filter(|m| {
+            facts_of(m.facts.as_deref()).is_some_and(|f| {
+                !f.installed.is_empty() && placement::lacking(Some(&f), &programs).is_empty()
+            })
+        })
+        .map(|m| m.name.as_str())
+        .collect();
+    let next = match have.is_empty() {
+        true => "No computer has it: install it on one first".to_string(),
+        false => format!(
+            "{} can: leave `host` out, or install it on {host} first",
+            have.join(", ")
+        ),
+    };
+    Some(format!(
+        "{host} has no {}, which this work needs. Nothing was started. {next}.",
+        missing.join(" or ")
+    ))
+}
+
 /// The start's arguments with `host` filled in when it named none, and what was decided (for the
 /// reply). Fails with words `choose::is_lane_wait` recognises when no computer fits.
 pub async fn place_start(
@@ -219,6 +268,11 @@ pub async fn place_start(
         .get("harness")
         .and_then(Value::as_str)
         .is_some_and(|h| h.trim().eq_ignore_ascii_case(super::edge::HARNESS));
+    if let Some(host) = args.get("host").and_then(Value::as_str)
+        && let Some(why) = named_host_lacks(db, host.trim(), &args)
+    {
+        anyhow::bail!(why);
+    }
     // A start without its sandbox was approved for the computer it named, or the usual one.
     if named("host") || named("from_session") || edge || unsandboxed::requested(&args) {
         return Ok((args, None, None));

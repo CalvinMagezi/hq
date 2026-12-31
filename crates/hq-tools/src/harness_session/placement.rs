@@ -43,6 +43,8 @@ pub struct Need {
     pub folder: bool,
     /// The helper starts sealed off, so a computer with no sandbox program cannot take it.
     pub sealed: bool,
+    /// Programs the work has to run (`needs` on the start), such as `cargo`.
+    pub programs: Vec<String>,
 }
 
 impl Need {
@@ -53,8 +55,22 @@ impl Need {
             weight,
             folder,
             sealed: false,
+            programs: Vec::new(),
         }
     }
+}
+
+/// Which of `programs` a computer is known to lack. Empty when it never said what it has, since
+/// unknown is not a reason to pass it over.
+pub fn lacking<'a>(facts: Option<&MachineFacts>, programs: &'a [String]) -> Vec<&'a str> {
+    let Some(f) = facts.filter(|f| !f.installed.is_empty()) else {
+        return Vec::new();
+    };
+    programs
+        .iter()
+        .filter(|p| !f.installed.iter().any(|have| have == *p))
+        .map(String::as_str)
+        .collect()
 }
 
 /// Whether the machine answered its last look.
@@ -191,6 +207,10 @@ fn blocked(c: &Candidate, need: &Need, held: bool) -> Option<String> {
     if need.sealed && c.facts.as_ref().and_then(|f| f.sandbox) == Some(false) {
         return Some("it has no sandbox program, so a helper cannot start there".into());
     }
+    let missing = lacking(c.facts.as_ref(), &need.programs);
+    if !missing.is_empty() {
+        return Some(format!("it has no {}", missing.join(" or ")));
+    }
     // The usual computer is passed over only when it is known not to do and another does.
     let usual = c.is_default && (c.holds == Holds::Unknown || !held);
     if need.folder && !c.preferred && !usual && c.holds != Holds::Yes {
@@ -248,6 +268,11 @@ fn score(c: &Candidate, need: &Need) -> (i32, Vec<String>) {
     if let Some(free) = f.best_free_gib() {
         let room = ((free - need.min_free_gib) / 10.0).floor().clamp(0.0, 10.0) as i32;
         pts += room;
+        // Above the hard floor but short of what a computer keeps free: taken only when nothing
+        // roomier fits, so a build does not fill the last gigabytes.
+        if free < hq_core::machine_facts::DEFAULT_MIN_FREE_GIB {
+            pts -= 20;
+        }
         said.insert(0, format!("{free:.0} GB free"));
     }
     if let Some(m) = &f.memory {

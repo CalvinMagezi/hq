@@ -357,3 +357,19 @@ fn the_reply_names_where_it_went_and_who_was_passed_over() {
     assert_eq!(j["passed_over"][0]["host"], "pro");
     assert!(j["why"].as_str().unwrap().starts_with("air: 90 GB free"));
 }
+
+#[test]
+fn a_computer_known_to_lack_a_needed_program_is_passed_over() {
+    let mut bare = facts(500);
+    bare.installed = vec!["claude".into()];
+    let mut rust = facts(50);
+    rust.installed = vec!["claude".into(), "cargo".into()];
+    let mut need = need();
+    need.programs = vec!["cargo".into()];
+    let pair = [machine("air", Some(bare)), machine("pro", Some(rust))];
+    let v = place(&pair, &need);
+    assert_eq!(why_passed(&v, "air"), "it has no cargo");
+    // A computer that never said what it has is not passed over for it.
+    let silent = place(&[machine("old", Some(facts(50)))], &need);
+    assert_eq!(host_of(&silent), "old");
+}

@@ -1,0 +1,1 @@
+**Work goes where it can run.** A helper start can say which programs the work needs, such as cargo, and only a computer that has them is used. A computer short of disk space is chosen last, and a merge refused for lack of rights says to try another computer's GitHub sign-in.
