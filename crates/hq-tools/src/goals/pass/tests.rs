@@ -344,6 +344,19 @@ async fn a_step_outside_the_scope_asks_and_does_not_run() {
 }
 
 #[tokio::test]
+async fn a_code_step_asks_for_a_computer_that_can_build_it() {
+    let l = Loop::new();
+    let mut args = guests(20);
+    args["first_steps"] = json!([{
+        "title": "Add the parser", "line": 1, "skill": "code",
+        "acceptance": ["cargo test passes"]
+    }]);
+    l.w.started(args).await;
+    l.pass().await;
+    assert_eq!(l.hands.jobs.lock().unwrap()[0].needs, ["cargo"]);
+}
+
+#[tokio::test]
 async fn rounds_that_move_nothing_stop_new_steps_and_ask_once() {
     let l = Loop::new();
     let mut args = guests(20);

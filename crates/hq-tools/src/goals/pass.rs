@@ -438,6 +438,7 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
             break;
         }
         let avoid = resume::avoid(env, goal, &task.task_id)?;
+        let needs = resume::needs(env, task)?;
         let (mut why, mut wait, mut started) = (String::new(), false, false);
         for (host, cwd) in resume::places(&goal.spec.in_scope) {
             let job = Job {
@@ -452,6 +453,7 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
                 branch: (task.skill == "code")
                     .then(|| format!("hq/{}", task.display_id.to_lowercase())),
                 avoid: avoid.clone(),
+                needs: needs.clone(),
             };
             match env.crew.start(&job).await {
                 Ok(session) => {

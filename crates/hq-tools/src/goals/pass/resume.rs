@@ -15,6 +15,57 @@ const ASK_AGAIN_SECS: i64 = 6 * 3600;
 /// How long an agent that stopped before working is passed over for this goal.
 const AVOID_SECS: i64 = 6 * 3600;
 
+/// The words in a code step that say which program its build or tests run.
+const TOOLCHAINS: &[(&str, &[&str])] = &[
+    (
+        "cargo",
+        &[
+            "cargo",
+            "cargo.toml",
+            "clippy",
+            "crate",
+            "crates",
+            "nextest",
+            "rust",
+        ],
+    ),
+    (
+        "node",
+        &["node.js", "nodejs", "npm", "package.json", "pnpm"],
+    ),
+    ("bun", &["bun"]),
+    ("docker", &["docker", "dockerfile"]),
+];
+
+fn toolchains_named(text: &str) -> Vec<String> {
+    let text = text.to_lowercase();
+    let words: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.starts_with("must not touch:"))
+        .flat_map(|line| line.split(|c: char| !(c.is_alphanumeric() || c == '.')))
+        .map(|word| word.trim_matches('.'))
+        .collect();
+    TOOLCHAINS
+        .iter()
+        .filter(|(_, names)| names.iter().any(|name| words.contains(name)))
+        .map(|(program, _)| (*program).to_string())
+        .collect()
+}
+
+/// The programs a step's helper needs on its computer. Only code steps build or test, and a
+/// step that names no toolchain asks for none.
+pub(super) fn needs(env: &Env<'_>, task: &GoalTask) -> Result<Vec<String>> {
+    if task.skill != "code" {
+        return Ok(Vec::new());
+    }
+    let description = env
+        .db
+        .with_conn(|c| t::get_task(c, &task.task_id))?
+        .map(|full| full.description)
+        .unwrap_or_default();
+    Ok(toolchains_named(&format!("{}\n{description}", task.title)))
+}
+
 /// Takes a step away from its helper: the step is blocked with the reason, so `unblock` gives it
 /// another way.
 pub(super) fn block(env: &Env<'_>, task: &GoalTask, session: &str, why: &str) -> Result<()> {
@@ -214,6 +265,17 @@ mod tests {
                 at("laptop", "/a"),
             ]
         );
+    }
+
+    #[test]
+    fn a_step_asks_for_the_toolchain_it_names_and_no_other() {
+        assert_eq!(toolchains_named("Port it to Rust."), ["cargo"]);
+        assert_eq!(
+            toolchains_named("- npm run build passes\n- Cargo.toml lists it"),
+            ["cargo", "node"]
+        );
+        assert!(toolchains_named("Walk each node of the tree and trust it").is_empty());
+        assert!(toolchains_named("Must not touch: the Rust server").is_empty());
     }
 
     #[test]
