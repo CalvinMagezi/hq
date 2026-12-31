@@ -113,6 +113,55 @@ pub fn record_call(conn: &Connection, call: &ToolCallRecord<'_>) -> Result<()> {
     Ok(())
 }
 
+/// One call that failed, for working out what is in the way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub tool_name: String,
+    pub agent_name: String,
+    /// `agent` for HQ's own chat, `mcp` for a caller outside it.
+    pub origin: String,
+    pub error_msg: String,
+    pub error_class: String,
+    pub at: i64,
+}
+
+/// The most failures read at once. A loop that fails for hours must not be read whole.
+const MAX_FAILURES: i64 = 500;
+
+/// Calls that failed at or after `since` (epoch seconds), newest first.
+pub fn failures_since(conn: &Connection, since: i64) -> Result<Vec<Failure>> {
+    let mut stmt = conn.prepare(
+        "SELECT tool_name, COALESCE(agent_name, ''), COALESCE(origin, ''),
+                COALESCE(error_msg, ''), COALESCE(error_class, 'error'), timestamp
+           FROM tool_usage WHERE timestamp >= ?1 AND success = 0
+          ORDER BY timestamp DESC, rowid DESC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![since, MAX_FAILURES], |r| {
+        Ok(Failure {
+            tool_name: r.get(0)?,
+            agent_name: r.get(1)?,
+            origin: r.get(2)?,
+            error_msg: r.get(3)?,
+            error_class: r.get(4)?,
+            at: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// When each tool last worked, for the ones that did at or after `since`.
+pub fn last_worked_since(
+    conn: &Connection,
+    since: i64,
+) -> Result<std::collections::HashMap<String, i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT tool_name, MAX(timestamp) FROM tool_usage
+          WHERE timestamp >= ?1 AND success = 1 GROUP BY tool_name",
+    )?;
+    let rows = stmt.query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Legacy helper kept for callers that only have the old six fields. New code calls [`record_call`].
 pub fn record_tool_call(
     conn: &Connection,

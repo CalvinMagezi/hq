@@ -110,6 +110,21 @@ pub fn list_in(conn: &Connection) -> Result<Vec<Setup>> {
     Ok(rows)
 }
 
+/// Each paired computer HQ can run work on: its name, the forward to its gate, and when it was
+/// last connected. The bridge notes a live connection every minute.
+pub fn hosts_last_connected(conn: &Connection) -> Result<Vec<(String, u16, Option<i64>)>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.peer_name, s.local_port, p.last_seen_at FROM bridge_setup s
+           JOIN bridge_peers p ON p.id = s.peer_id
+          WHERE p.revoked_at IS NULL AND s.peer_role = ?1 AND s.peer_offers = 1
+          ORDER BY s.peer_name",
+    )?;
+    let rows = stmt
+        .query_map([ROLE_MACHINE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
 /// The path every machine reaches a hub's MCP endpoint at, through its forward.
 pub const HUB_MCP_PATH: &str = "/mcp";
 
@@ -426,6 +441,19 @@ mod tests {
             shared(&db).unwrap().is_empty(),
             "a revoke removes the row and the model"
         );
+    }
+
+    #[test]
+    fn a_paired_computer_says_when_it_was_last_connected() {
+        let db = Database::open_memory().unwrap();
+        peers::add_peer(&db, PEER, "laptop", &[], &[]).unwrap();
+        assert!(record(&db, &machine_row(), None).unwrap());
+        let seen = |db: &Database| db.with_conn(hosts_last_connected).unwrap();
+        assert_eq!(seen(&db), vec![("laptop".to_string(), 47_401, None)]);
+        peers::touch(&db, PEER).unwrap();
+        assert!(seen(&db)[0].2.is_some());
+        peers::revoke(&db, PEER).unwrap();
+        assert!(seen(&db).is_empty());
     }
 
     #[test]

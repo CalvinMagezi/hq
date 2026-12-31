@@ -58,6 +58,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("harness_session", Surfaces::Both, harness_session).db(),
     spec("host", Surfaces::Both, host).db(),
     spec("night", Surfaces::Chat, night).db(),
+    spec("diagnose", Surfaces::Both, diagnose).db(),
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
     // A connected app's own requests for the owner's yes.
     spec("own_approvals", Surfaces::Mcp, own_approvals).db(),
@@ -384,6 +385,11 @@ fn host(s: &ToolServices) -> Tools {
         s.vault_path.clone(),
     )));
     tools
+}
+
+/// What is in HQ's way and the route past it: a read from stored facts.
+fn diagnose(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::diagnose::DiagnoseTool::new(s.db()))]
 }
 
 /// Can HQ be left running tonight: a read from stored facts, chat only.

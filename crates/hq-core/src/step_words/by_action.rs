@@ -300,6 +300,7 @@ pub(super) const BY_ACTION: &[(&str, &str, &str)] = &[
     ("trace", "", "records_checked"),
     ("trace_export", "", "records_checked"),
     ("trail_marks", "", "records_checked"),
+    ("diagnose", "", "records_checked"),
     ("night_ready", "", "night_checked"),
     ("hq_advise", "", "second_opinion"),
     // Browsers and test runs.

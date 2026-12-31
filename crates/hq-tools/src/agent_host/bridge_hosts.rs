@@ -60,6 +60,39 @@ pub(super) fn read_only() -> Option<rusqlite::Connection> {
     rusqlite::Connection::open_with_flags(config.db_path(), flags).ok()
 }
 
+/// A live connection is noted every minute, so a computer quiet this long is not connected.
+pub const AWAY_AFTER_SECS: i64 = 3 * 60;
+
+/// What to say about the paired computer behind `addr` when it has not been connected lately.
+/// From this end a sleeping computer looks like a refused key: the forward takes the call and
+/// closes it without a word.
+pub(super) fn away(addr: std::net::SocketAddr, now: i64) -> Option<String> {
+    if !addr.ip().is_loopback() {
+        return None;
+    }
+    let hosts = rows::hosts_last_connected(&read_only()?).ok()?;
+    let (_, _, last) = hosts
+        .into_iter()
+        .find(|(_, port, _)| *port == addr.port())?;
+    away_words(now - last?)
+}
+
+fn away_words(quiet_secs: i64) -> Option<String> {
+    if quiet_secs <= AWAY_AFTER_SECS {
+        return None;
+    }
+    let minutes = quiet_secs / 60;
+    let ago = match minutes {
+        ..120 => format!("{minutes} minutes"),
+        120..2880 => format!("{} hours", minutes / 60),
+        _ => format!("{} days", minutes / 1440),
+    };
+    Some(format!(
+        "it has not been connected for {ago}: it is most likely asleep, switched off or off the \
+         network, and not a fault in its key"
+    ))
+}
+
 /// `cfg` with every setup host it does not already name added as a `tcp` host.
 pub fn merged(mut cfg: AgentHostConfig, hosts: &[SetupHost]) -> AgentHostConfig {
     for host in hosts {
@@ -135,6 +168,16 @@ mod tests {
             built.agent_mcp_url.as_deref(),
             Some("http://127.0.0.1:47420/mcp")
         );
+    }
+
+    #[test]
+    fn a_computer_quiet_for_a_while_is_called_asleep_not_refused() {
+        assert_eq!(away_words(60), None, "connected: the refusal is real");
+        let said = away_words(12 * 60).unwrap();
+        assert!(said.contains("12 minutes"), "{said}");
+        assert!(said.contains("asleep"), "{said}");
+        assert!(away_words(5 * 3600).unwrap().contains("5 hours"));
+        assert!(away_words(3 * 86_400).unwrap().contains("3 days"));
     }
 
     #[test]

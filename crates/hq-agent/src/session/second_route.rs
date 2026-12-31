@@ -174,8 +174,14 @@ impl Attempt {
     }
 
     /// What to tell the model when `reply` should not be the end of the run yet. `computers` are
-    /// the ones that were up.
-    pub(super) fn ask_again(&mut self, reply: &str, computers: &[String]) -> Option<String> {
+    /// the ones that were up. `on_record` is what HQ's own records say is in the way, read only
+    /// when the run is about to give up.
+    pub(super) fn ask_again(
+        &mut self,
+        reply: &str,
+        computers: &[String],
+        on_record: impl FnOnce() -> Option<String>,
+    ) -> Option<String> {
         if self.asked_again || self.owner_asked || self.holds.any() {
             return None;
         }
@@ -203,6 +209,10 @@ impl Attempt {
                 let used: Vec<&str> = self.computers_used.iter().map(String::as_str).collect();
                 note.push_str(&format!(" This run has used: {}.", used.join(", ")));
             }
+        }
+        if let Some(record) = on_record() {
+            note.push('\n');
+            note.push_str(&record);
         }
         Some(note)
     }

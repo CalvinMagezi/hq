@@ -197,7 +197,7 @@ pub const NOT_ASKED: &str = "Nothing ran and the owner was not asked about it. I
 /// `HqTool` goes through here, so a tool's validation is never skipped.
 pub async fn validate_and_execute(tool: &dyn HqTool, args: Value) -> Result<Value> {
     run_checked(tool, args).await.map_err(|e| {
-        match crate::next_step::after_not_found(tool.name(), &crate::util::error_text(&e)) {
+        match crate::next_step::after_error(tool.name(), &crate::util::error_text(&e)) {
             Some(next) => {
                 let said = format!("{e}. {next}");
                 e.context(said)
@@ -269,7 +269,7 @@ async fn validated(tool: &dyn HqTool, args: Value) -> Result<Value> {
 pub async fn check_before_asking(tool: &dyn HqTool, args: &Value) -> ValidationResult {
     let mut checked = check_arguments_and_validate(tool, args).await;
     if let ValidationResult::Err { message, .. } = &mut checked
-        && let Some(next) = crate::next_step::after_not_found(tool.name(), message)
+        && let Some(next) = crate::next_step::after_error(tool.name(), message)
     {
         message.push_str(". ");
         message.push_str(&next);

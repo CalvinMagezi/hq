@@ -482,9 +482,14 @@ impl AgentSession {
             let terminal = tool_calls.is_empty() || !hq_managed_tools || had_stream_error;
             if terminal {
                 let again = if hq_managed_tools && !had_stream_error {
+                    let records = self.telemetry_db.as_deref();
+                    let on_record = || {
+                        let now = chrono::Utc::now().timestamp();
+                        records.and_then(|db| hq_tools::diagnose::in_the_way(db, now))
+                    };
                     self.second_route
                         .as_deref()
-                        .and_then(|computers| attempt.ask_again(&content, computers))
+                        .and_then(|computers| attempt.ask_again(&content, computers, on_record))
                         .map(|note| (note, false))
                         .or_else(|| attempt.ask_for_picture(&content).map(|note| (note, true)))
                 } else {

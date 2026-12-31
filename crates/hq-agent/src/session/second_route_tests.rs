@@ -45,7 +45,11 @@ fn a_reply_about_something_else_does_not() {
 #[test]
 fn nothing_is_asked_of_a_run_that_tried_nothing_or_already_asked_the_owner() {
     let mut untried = Attempt::default();
-    assert!(untried.ask_again("I can't help with that.", &[]).is_none());
+    assert!(
+        untried
+            .ask_again("I can't help with that.", &[], || None)
+            .is_none()
+    );
 
     let mut asked = Attempt::default();
     asked.ran(&[hq_core::types::ToolCall {
@@ -53,7 +57,11 @@ fn nothing_is_asked_of_a_run_that_tried_nothing_or_already_asked_the_owner() {
         name: "ask_owner".into(),
         arguments: json!({}),
     }]);
-    assert!(asked.ask_again("I couldn't decide.", &[]).is_none());
+    assert!(
+        asked
+            .ask_again("I couldn't decide.", &[], || None)
+            .is_none()
+    );
 }
 
 async fn turn(steps: Vec<Step>) -> TurnLog {
@@ -135,17 +143,20 @@ fn a_step_left_to_something_still_running_is_not_stopping_short() {
     };
     let reply = "I'll check on it and bring you the result.";
     // It is asked even when nothing was called: saying so and stopping is the common case.
-    assert!(Attempt::default().ask_again(reply, &[]).is_some());
+    assert!(Attempt::default().ask_again(reply, &[], || None).is_some());
     for started in [
         call("harness_session_spawn", json!({})),
         call("run_steps", json!({"steps": [{"tool": "remind_create"}]})),
     ] {
         let mut attempt = Attempt::default();
         attempt.ran(&[started]);
-        assert!(attempt.ask_again(reply, &[]).is_none());
+        assert!(attempt.ask_again(reply, &[], || None).is_none());
     }
     let mut looked = Attempt::default();
     looked.ran(&[call("vault_read", json!({}))]);
-    assert!(looked.ask_again(reply, &[]).is_some());
-    assert!(looked.ask_again(reply, &[]).is_none(), "asked once");
+    assert!(looked.ask_again(reply, &[], || None).is_some());
+    assert!(
+        looked.ask_again(reply, &[], || None).is_none(),
+        "asked once"
+    );
 }
