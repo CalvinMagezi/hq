@@ -1,6 +1,5 @@
 package online.agenthq.keys
 
-import java.io.DataInputStream
 import java.io.InputStream
 
 /**
@@ -27,7 +26,7 @@ internal class WordPairs private constructor(private val keys: IntArray, private
 
         /** A count, then for each pair two ids and the lift, sorted by the ids. */
         fun read(stream: InputStream): WordPairs {
-            val data = DataInputStream(stream)
+            val data = unpacked(stream)
             val count = data.readInt()
             val bytes = ByteArray(count * RECORD)
             data.readFully(bytes)

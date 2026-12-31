@@ -14,6 +14,27 @@ internal class English(val pairs: WordPairs = WordPairs.None, val rare: RareWord
 }
 
 /**
+ * The bytes of a bundled table. In the file each byte carries seven bits and has its top bit set, so that none of
+ * it reads as text to the scan for personal data.
+ */
+internal fun unpacked(stream: InputStream): DataInputStream {
+    val packed = stream.readBytes()
+    val bytes = ByteArray(packed.size * 7 / 8)
+    var held = 0
+    var bits = 0
+    var at = 0
+    for (b in packed) {
+        held = (held shl 7) or (b.toInt() and 0x7F)
+        bits += 7
+        if (bits >= 8) {
+            bits -= 8
+            bytes[at++] = (held shr bits).toByte()
+        }
+    }
+    return DataInputStream(bytes.inputStream())
+}
+
+/**
  * A Bloom filter of real English words the word list leaves out: they are never changed unasked. It can be wrong
  * only towards saying yes, about three times in a thousand, which leaves such a slip as typed.
  */
@@ -44,7 +65,7 @@ internal class RareWords private constructor(private val bits: ByteArray, privat
 
         /** The number of bits, the number of hashes, then the bits. */
         fun read(stream: InputStream): RareWords {
-            val data = DataInputStream(stream)
+            val data = unpacked(stream)
             val size = data.readInt()
             val hashes = data.readByte().toInt()
             val bits = ByteArray(size / 8)

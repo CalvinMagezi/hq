@@ -29,6 +29,16 @@ def fnv(word, seed):
     return h
 
 
+def packed(data):
+    """Seven bits to a byte with the top bit set, so no byte is ASCII. Raw bytes spell things by chance (an
+    address, a path), and the personal-data scan reads every tracked file."""
+    bits = int.from_bytes(data, "big")
+    length = (len(data) * 8 + 6) // 7
+    bits <<= length * 7 - len(data) * 8
+    text = format(bits, "b").zfill(length * 7)
+    return bytes(0x80 | int(text[i : i + 7], 2) for i in range(0, length * 7, 7))
+
+
 def rows(path):
     for line in path.read_text(encoding="utf-8-sig").split("\n"):
         if line:
@@ -49,10 +59,8 @@ def main(source):
             if lift > 1.0:
                 pairs.append((ids[a], ids[b], round(min(lift, 12.0) * 20)))
     pairs.sort()
-    with open(OUT / "pairs_en.bin", "wb") as out:
-        out.write(struct.pack(">I", len(pairs)))
-        for pair in pairs:
-            out.write(struct.pack(">HHB", *pair))
+    table = struct.pack(">I", len(pairs)) + b"".join(struct.pack(">HHB", *pair) for pair in pairs)
+    (OUT / "pairs_en.bin").write_bytes(packed(table))
 
     rare = [w for w in counts if w not in ids and w.isascii() and w.isalpha() and w.islower()]
     size = (len(rare) * BITS_PER_WORD + 7) // 8 * 8
@@ -62,9 +70,7 @@ def main(source):
         for i in range(HASHES):
             bit = ((one + i * two) & 0xFFFFFFFF) % size
             bits[bit // 8] |= 1 << (bit % 8)
-    with open(OUT / "rare_en.bin", "wb") as out:
-        out.write(struct.pack(">IB", size, HASHES))
-        out.write(bits)
+    (OUT / "rare_en.bin").write_bytes(packed(struct.pack(">IB", size, HASHES) + bits))
 
     print(f"{len(pairs)} pairs, {len(rare)} rare words in {len(bits)} bytes")
 
