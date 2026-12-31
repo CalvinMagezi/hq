@@ -37,6 +37,7 @@ pub fn gate_of(source: &str, tool: Option<&str>) -> Option<Gate> {
     if let Some(tool) = tool {
         return Some(match tool {
             "pr_merge" => Gate::Merge,
+            "publish_workflows" => Gate::Publish,
             "job_card" => Gate::Card,
             "host_run" | "host_update" => Gate::Command,
             _ => Gate::Approval,

@@ -26,7 +26,9 @@ Everything below runs on the host, outside any sandbox, with the pinned git conf
   similar), no `.git*` file, no submodule pointer; it stays under the file count and per-file
   size caps; and no added blob, title or body is shaped like a credential or equals a secret in
   the host's environment. Blobs are read with `git cat-file`, so no filter or text conversion
-  runs.
+  runs. The one exception is a workflow file the owner approved (below). Git reads the commits as
+  they are: replace refs and grafts in the repository are ignored, so they cannot show these
+  checks something other than what is pushed.
 - A push needs a transport, so only `protocol.allow` is relaxed. The repository is refused if
   its own configuration sets a key that makes a push run a program (`host_git::PUSH_PROGRAM_KEYS`)
   or sends it elsewhere (`remote.<name>.pushurl`, `url.<base>.insteadOf`). The host's login is
@@ -127,7 +129,8 @@ at once. For HQ's own public repository the check looks for private details too
   default branch's tip. If anyone pushed to the branch since, git refuses and nothing is
   overwritten. The request is the `_hq_native_publish_replace` argument, which the gateway and
   native sessions drop from anything a model or an MCP client sent.
-- Touch the default or a protected branch, or publish workflow, hook or git control files.
+- Touch the default or a protected branch, or publish hook or git control files.
+- Publish a workflow file without the owner's yes for that commit (below).
 - Fall back to another credential or API when `gh` is missing or logged out.
 
 `gh pr create` runs from the HQ folder, not from the agent's repository, with `--repo`,
@@ -140,6 +143,23 @@ With `agent_host.publish.ask_first: true`, a repository not listed in `agent_hos
 needs the owner. The request is an inbox item with the same signed-approval path as a new project
 folder (`harness_session/folder_request.rs`); nothing a helper or an MCP caller can reach signs an
 approval. An approval lasts 30 days.
+
+## Workflow files
+
+A workflow runs with the repository's secrets as soon as it is pushed, so a branch that changes
+`.github/workflows/*.yml` or `*.yaml` is pushed only after the owner taps a card, each time. The
+owner allowed this on 2026-12-31.
+
+- The host still refuses these files unless the hub says the push carries them, and then refuses
+  a real push that does not name the commit the owner saw. Other CI files stay refused.
+- The card shows the whole diff of each workflow file from the merge base. A change too large to
+  show whole (more than 8 files or 12 KiB), a binary file or a link is refused, not summarised.
+- The yes is signed, covers one repository, branch and commit, and is spent by the push. A new
+  commit files a new card and withdraws the old one. It is never remembered for a repository, and
+  the card is never approved in a batch.
+- After the yes, HQ pushes by itself; the helper does not have to still be running.
+- The computer's `gh` login needs the `workflow` scope:
+  `gh auth refresh -h github.com -s workflow`.
 
 ## Limits of v1
 

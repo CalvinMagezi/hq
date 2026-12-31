@@ -141,6 +141,37 @@ pub fn waiting_calls(
     })
 }
 
+/// Calls of one tool whose key starts with `prefix` that the owner said yes to and that no one
+/// has spent yet: their args and keys. The caller checks the signature before acting.
+pub fn approved_calls(
+    db: &Database,
+    prefix: &str,
+    tool: &str,
+) -> Result<Vec<(serde_json::Value, String)>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT o.args, v.dedup_key FROM owner_approvals o
+             JOIN value_items v ON v.id = o.item_id
+             WHERE o.tool = ?1 AND substr(v.dedup_key, 1, length(?2)) = ?2
+               AND v.state = 'engaged' AND v.engagement = 'approved'
+               AND (v.expires_at IS NULL OR v.expires_at > ?3)
+             ORDER BY v.created_at",
+        )?;
+        let rows = stmt.query_map(
+            params![tool, prefix, chrono::Utc::now().to_rfc3339()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )?;
+        let mut calls = Vec::new();
+        for row in rows {
+            let (args, key) = row?;
+            if let Ok(args) = serde_json::from_str(&args) {
+                calls.push((args, key));
+            }
+        }
+        Ok(calls)
+    })
+}
+
 /// A held call that still waits for the owner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaitingCall {

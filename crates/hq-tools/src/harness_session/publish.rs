@@ -4,6 +4,7 @@
 //! the one the gateway attested, never one the model names. Those checks are the gate; with
 //! `publish.ask_first` on, a repository the owner has not listed asks once in the inbox.
 
+use super::publish_workflows;
 use super::*;
 use crate::agent_host::{AgentHostError, PublishAsk, PublishOutcome};
 use async_trait::async_trait;
@@ -22,7 +23,7 @@ use value_items::RequestState;
 pub const REPLACE_ARG: &str = "_hq_native_publish_replace";
 const SOURCE: &str = "session-publish";
 const KEY_PREFIX: &str = "publish-grant:";
-const EVENT_KIND: &str = "publish";
+pub(super) const EVENT_KIND: &str = "publish";
 /// How long the owner's yes for one repository lasts, and how long a request or a no is kept.
 const GRANT_DAYS: i64 = 30;
 const COMMENT_AUTHOR: &str = "HQ";
@@ -113,6 +114,11 @@ fn host_refusal(host: &str, e: AgentHostError) -> anyhow::Error {
         );
     }
     match e {
+        AgentHostError::Api { code, message } if message.contains("`workflow` scope") => {
+            anyhow::anyhow!(
+                "publish failed ({code}): GitHub refused the workflow file because the login on {host} may not change workflows. The owner runs `gh auth refresh -h github.com -s workflow` there once."
+            )
+        }
         AgentHostError::Api { code, message } => {
             anyhow::anyhow!(
                 "publish refused ({code}): {message}. Fix what it names and try again, or ask the owner."
@@ -330,8 +336,16 @@ pub(super) async fn publish_reviewed(
         expect_head: None,
         expect_merge_base: None,
         review: cfg.pre_pr_review.enabled,
+        workflows: false,
     };
-    let plan = call(db, &host, &ask).await?;
+    let plan = match call(db, &host, &ask).await {
+        // Only a branch that changes one is asked about them, so an older host is left alone.
+        Err(e) if publish_workflows::refused_for_workflows(&e) => {
+            ask.workflows = true;
+            call(db, &host, &ask).await?
+        }
+        other => other?,
+    };
     // A job card the owner approved names this repository and this branch: nothing else is allowed
     // by it, and every other check below and in the host still runs.
     let carded = super::job_card::allows_publish(
@@ -380,8 +394,25 @@ pub(super) async fn publish_reviewed(
             pre_pr_review::Gate::Refuse(refusal) => return Ok(refusal),
             pre_pr_review::Gate::Proceed(review) => review,
         };
+    // After the reviewers, so the owner is only asked about work that passed them.
+    if !plan.workflows.is_empty() {
+        let asker = publish_workflows::Asker {
+            session: session_id,
+            title,
+            body,
+            replace,
+            team,
+        };
+        match publish_workflows::gate(db, &plan, &asker)? {
+            publish_workflows::Gate::Allowed => {}
+            publish_workflows::Gate::Pending => return Ok(publish_workflows::pending(&plan.repo)),
+            publish_workflows::Gate::Declined => bail!(
+                "the owner declined pushing these workflow changes; do not ask again, take the workflow files out of the branch"
+            ),
+        }
+    }
     ask.check_only = false;
-    if cfg.pre_pr_review.enabled {
+    if cfg.pre_pr_review.enabled || ask.workflows {
         ask.expect_head = Some(plan.head.clone()).filter(|h| !h.is_empty());
         ask.expect_merge_base = Some(plan.merge_base.clone()).filter(|h| !h.is_empty());
     }
@@ -464,8 +495,10 @@ fn published(done: &PublishOutcome) -> Value {
 /// undo a publish that already happened, so a failure here is logged and not returned.
 fn record(db: &Database, session_id: &str, wt: &Worktree, done: &PublishOutcome) {
     let url = done.url.as_deref().unwrap_or_default();
-    let detail =
-        json!({ "repo": done.repo, "branch": done.branch, "url": url, "files": done.files });
+    let detail = json!({
+        "repo": done.repo, "branch": done.branch, "url": url, "files": done.files,
+        "head": done.head,
+    });
     let result = db.with_conn(|c| {
         registry::record_event(
             c,
@@ -502,7 +535,7 @@ impl HqTool for HarnessSessionPublishTool {
     }
 
     fn description(&self) -> &str {
-        "Ask HQ to publish the branch you committed in your own worktree: HQ checks it, pushes it and opens a pull request with the host's GitHub login, so you need no credential. Commit first; uncommitted changes are refused. Never merges, never touches the default branch, never publishes .github/ or other CI and hook files, files over the size cap, or anything shaped like a credential. If the owner turned on asking first, an unlisted repository returns pending_owner_approval: tell the user, then call again. A refusal says exactly why; fix that and call again. Returns the pull request address."
+        "Ask HQ to publish the branch you committed in your own worktree: HQ checks it, pushes it and opens a pull request with the host's GitHub login, so you need no credential. Commit first; uncommitted changes are refused. Never merges, never touches the default branch, and refuses CI and hook files, files over the size cap, or anything shaped like a credential. A .github/workflows file is the exception: the owner reads the change on a card and HQ pushes it on their yes. If the owner turned on asking first, an unlisted repository returns pending_owner_approval: tell the user, then call again. A refusal says exactly why; fix that and call again. Returns the pull request address."
     }
 
     fn parameters(&self) -> Value {
@@ -776,6 +809,7 @@ mod tests {
             expect_head: None,
             expect_merge_base: None,
             review: false,
+            workflows: false,
         })
         .unwrap();
         assert!(

@@ -157,7 +157,9 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
             // A connected tool's own facts, not the wrapping HQ and the service put round them.
             let facts = hq_tool_api::connected::shown(tool, args).map(|c| c.facts);
             let (rows, whole) = generic_rows(facts.as_ref().unwrap_or(args));
-            let more = acts_on_stored_text(tool)
+            // A workflow change is always opened before it is allowed.
+            let more = tool == hq_core::publish_check::PUBLISH_WORKFLOWS_CALL
+                || acts_on_stored_text(tool)
                 || (hq_tool_api::connected::server_of(tool).is_some()
                     && crate::connected_work::has_files(args));
             (rows, whole && !more)
