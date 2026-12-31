@@ -796,3 +796,8 @@ Zana
 Zanzibar
 Zimbabwe
 Zurich
+vite
+gradle
+axum
+wasm
+webpack

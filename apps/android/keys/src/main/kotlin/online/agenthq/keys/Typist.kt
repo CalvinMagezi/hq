@@ -19,6 +19,7 @@ internal class Typist(
     private val sendKey: (Int) -> Unit,
     private val dictionary: () -> WordList?,
     private val personal: () -> Personal?,
+    private val english: () -> English = { English.None },
 ) {
     var layout by mutableStateOf(KeyboardLayout())
         private set
@@ -318,9 +319,9 @@ internal class Typist(
 
     // A key press and the correction that follows it ask about the same word, so it is looked up once.
     private fun suggestionsFor(word: TypedWord, words: WordList): Suggestions {
-        val key = "${word.atSentenceStart}:${word.text}"
+        val key = "${word.atSentenceStart}:${word.previous}:${word.text}"
         suggested?.let { (asked, answer) -> if (asked == key) return answer }
-        return suggest(word, words, personal()).also { suggested = key to it }
+        return suggest(word, words, personal(), english()).also { suggested = key to it }
     }
 }
 
