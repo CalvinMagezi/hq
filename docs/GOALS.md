@@ -108,10 +108,14 @@ Never send a message, merge, buy, delete or change settings for a goal. Only the
   its steps, board and history, with Pause, Start again, Drop and Steer. It opens from the Tasks
   page on the web and on the phone, and from Settings search. It is not on the bar.
 - **Chat.** HQ says when a goal starts and lists its steps, then writes when a step is taken up,
-  passes, gets stuck or needs you, and when the goal is met or paused. If an active goal has said
-  nothing for 6 hours it says where it stands. These lines are built from the goal's own record
-  with no model call. They go to the goal's topic chat, or else the main one, and wait while a
-  reply is being written there.
+  handed in, passes, gets stuck or needs you, and when the goal is met or paused. If an active goal
+  has said nothing for 6 hours it says where it stands. Every one of these messages says whether
+  the goal is met (parts passed out of the total), what just finished, what is next and whether a
+  card waits on you. They are built from the goal's own record with no model call, go to the
+  goal's topic chat, or else the main one, and wait while a reply is being written there.
+- **Helpers.** A helper whose goal step is handed in is closed without a chat reply about the
+  session: the goal checks the work and says so. When a chat does have to steer a goal's helper,
+  its reply is told to speak of the goal in plain words.
 - **Morning brief.** At most two lines for a goal that changed in the past day, none otherwise.
 - **Watch.** A stuck card offers its top two answers.
 - **Health of this goal.** Six counts on the page say when a guard is not holding: steps asked for

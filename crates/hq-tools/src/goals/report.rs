@@ -1,12 +1,15 @@
-//! What the owner is told in chat about their goals: that one started, what moved since the last
-//! line, and, when nothing has for a while, where it stands. Built from the goal's own record, so
-//! it costs no model call. The server posts each [`Update`] and then marks it [`said`].
+//! What the owner is told in chat about their goals. Every message says whether the goal is met,
+//! what just finished, what is next and whether anything waits on the owner. Built from the goal's
+//! own record, so it costs no model call. The server posts each [`Update`] and then marks it
+//! [`said`].
 
 use anyhow::Result;
 use hq_core::goal::State;
 use hq_db::Database;
 use hq_db::goals::{self, Goal, GoalTask, Recorded};
 use rusqlite::Connection;
+
+use super::parse_key;
 
 /// How long an active goal may say nothing before HQ says where it stands.
 const QUIET_SECS: i64 = 6 * 3600;
@@ -82,23 +85,22 @@ fn one(c: &Connection, goal: &Goal, now: i64) -> Result<Option<Update>> {
     }
 
     let title = clip(&goal.spec.title, TITLE_CHARS);
+    let quiet = goal.state == State::Active && last.is_none_or(|(_, at)| now - at >= QUIET_SECS);
     let text = if started {
-        Some(opening(goal, &tasks, &lines, &title))
-    } else if !lines.is_empty() {
-        let mut text = format!("Goal \"{title}\" ({}):", goal.id);
-        for l in newest(&lines) {
-            text.push_str(&format!("\n- {l}"));
+        Some(opening(c, goal, &tasks, &lines, &title, now)?)
+    } else if !lines.is_empty() || quiet {
+        let now_at = standing(c, goal, &tasks, now)?;
+        let mut text = format!("Goal \"{title}\" ({}): {}.", goal.id, now_at.head);
+        if lines.is_empty() {
+            text.push_str("\nNothing new to report.");
+        } else {
+            text.push_str("\nJust now:");
+            for l in newest(&lines) {
+                text.push_str(&format!("\n- {l}"));
+            }
         }
-        if goal.state.is_running() {
-            text.push_str(&format!("\n{}", standing(c, goal, &tasks)?));
-        }
+        text.push_str(&now_at.rest());
         Some(text)
-    } else if goal.state == State::Active && last.is_none_or(|(_, at)| now - at >= QUIET_SECS) {
-        Some(format!(
-            "Goal \"{title}\" ({}): nothing new to report. {}",
-            goal.id,
-            standing(c, goal, &tasks)?
-        ))
     } else {
         None
     };
@@ -119,8 +121,15 @@ fn one(c: &Connection, goal: &Goal, now: i64) -> Result<Option<Update>> {
     }))
 }
 
-/// The first word that a goal is running: what it filed, and anything that has happened since.
-fn opening(goal: &Goal, tasks: &[GoalTask], lines: &[String], title: &str) -> String {
+/// The first word that a goal is running: its steps, anything since, and where it stands.
+fn opening(
+    c: &Connection,
+    goal: &Goal,
+    tasks: &[GoalTask],
+    lines: &[String],
+    title: &str,
+    now: i64,
+) -> Result<String> {
     let mut text = format!("I've started the goal \"{title}\" ({}).", goal.id);
     let steps: Vec<&GoalTask> = tasks.iter().filter(|t| !t.dropped).collect();
     if !steps.is_empty() {
@@ -138,8 +147,11 @@ fn opening(goal: &Goal, tasks: &[GoalTask], lines: &[String], title: &str) -> St
             text.push_str(&format!("\n- {l}"));
         }
     }
-    text.push_str("\nI'll write here when a step is taken up, passes or gets stuck.");
-    text
+    let now_at = standing(c, goal, tasks, now)?;
+    text.push_str(&format!("\nWhere it stands: {}.", now_at.head));
+    text.push_str(&now_at.rest());
+    text.push_str("\nI'll write here as steps are taken up, pass or get stuck.");
+    Ok(text)
 }
 
 fn newest(lines: &[String]) -> &[String] {
@@ -181,6 +193,7 @@ fn line(e: &Recorded, tasks: &[GoalTask]) -> Option<String> {
             let how = how.strip_prefix("a helper started").unwrap_or_default();
             format!("A helper{how} started on {name}.")
         }
+        "handed_in" => format!("{name} was handed in. I'm checking it."),
         "passed" => format!("{name} passed its check."),
         "another_way" => format!("{name} got stuck: {}. I'm trying another way.", why()),
         "stuck" => format!(
@@ -198,7 +211,7 @@ fn line(e: &Recorded, tasks: &[GoalTask]) -> Option<String> {
         "first_three" => "The first three results are ready. There is a card to answer.".into(),
         "review" => "A check-in is due. Nothing new starts until you answer its card.".into(),
         "line_false" => format!("{}.", why()),
-        "met" => "Goal met: every done line passed and work has stopped.".into(),
+        "met" => "Every part passed its check and work has stopped.".into(),
         "paused" => format!("Paused: {}.", why()),
         "dropped" => "Dropped.".into(),
         "resumed" => "Running again.".into(),
@@ -207,29 +220,168 @@ fn line(e: &Recorded, tasks: &[GoalTask]) -> Option<String> {
     })
 }
 
-/// How far the goal is, and what is moving it now.
-fn standing(c: &Connection, goal: &Goal, tasks: &[GoalTask]) -> Result<String> {
-    let met = goals::lines(c, &goal.id)?
-        .iter()
-        .filter(|l| l.passed)
-        .count();
-    let mut out = format!("{met} of {} done lines met.", goal.spec.done.len());
-    if goal.state == State::WaitingOnOwner {
-        out.push_str(" Waiting for your answer.");
-        return Ok(out);
+/// Where a goal stands: whether it is met, what comes next and what waits on the owner.
+struct Standing {
+    head: String,
+    /// The part of the goal still open, and the steps moving it. Empty once work has stopped.
+    ahead: Vec<String>,
+    from_you: String,
+}
+
+impl Standing {
+    /// The lines every message ends with.
+    fn rest(&self) -> String {
+        let mut out = String::new();
+        for line in &self.ahead {
+            out.push_str(&format!("\n{line}"));
+        }
+        out.push_str(&format!("\nFrom you: {}", self.from_you));
+        out
     }
+}
+
+fn standing(c: &Connection, goal: &Goal, tasks: &[GoalTask], now: i64) -> Result<Standing> {
+    let states = goals::lines(c, &goal.id)?;
+    let total = goal.spec.done.len();
+    let met = states.iter().filter(|l| l.passed).count();
+    let head = match goal.state {
+        State::Met => format!("met, all {total} parts done"),
+        State::Paused => format!("paused, {met} of {total} parts done"),
+        State::Dropped => format!("dropped, {met} of {total} parts done"),
+        _ => format!("not met yet, {met} of {total} parts done"),
+    };
     let helpers = goals::helpers(c, &goal.id)?;
-    let busy: Vec<String> = tasks
-        .iter()
-        .filter(|t| !t.dropped && helpers.iter().any(|h| h.task_id == t.task_id))
-        .map(|t| format!("\"{}\"", clip(&t.title, TITLE_CHARS)))
-        .collect();
-    if busy.is_empty() {
-        out.push_str(" No helper is running right now.");
-    } else {
-        out.push_str(&format!(" Working now on {}.", busy.join(" and ")));
+    let mut ahead = Vec::new();
+    if goal.state.is_running() {
+        let open = goal
+            .spec
+            .done
+            .iter()
+            .enumerate()
+            .find(|(i, _)| !states.iter().any(|s| s.line == *i as i64 + 1 && s.passed));
+        if let Some((i, line)) = open {
+            ahead.push(format!(
+                "Still open: part {}, {}.",
+                i + 1,
+                clip(&line.text, TITLE_CHARS)
+            ));
+        }
+        ahead.push(format!("Next: {}.", next(c, goal, tasks)?));
     }
-    Ok(out)
+    // A goal's own cards, and the cards of the helpers working for it.
+    let cards: Vec<String> = hq_db::owner_asks::waiting(c, now)?
+        .into_iter()
+        .filter(|w| {
+            let key = &w.ask.dedup_key;
+            // A card from before the last start or edit answers nothing any more.
+            parse_key(key).is_some_and(|(_, g, v, _)| g == goal.id && v == goal.version)
+                || helpers.iter().any(|h| key.contains(&h.session_id))
+        })
+        .map(|w| clip(&w.ask.title, TITLE_CHARS))
+        .collect();
+    let from_you = match cards.first() {
+        Some(first) if cards.len() == 1 => format!("answer the card \"{first}\"."),
+        Some(first) => format!("answer the card \"{first}\" and {} more.", cards.len() - 1),
+        None if goal.state == State::Paused => {
+            "it is paused, so tell me to resume or drop it.".into()
+        }
+        None => "nothing right now.".into(),
+    };
+    Ok(Standing {
+        head,
+        ahead,
+        from_you,
+    })
+}
+
+/// What moves the goal from here, as a sentence with no full stop.
+fn next(c: &Connection, goal: &Goal, tasks: &[GoalTask]) -> Result<String> {
+    let helpers = goals::helpers(c, &goal.id)?;
+    let held = |t: &GoalTask| {
+        t.status == hq_db::tasks::STATUS_IN_PROGRESS
+            || helpers.iter().any(|h| h.task_id == t.task_id)
+    };
+    let named = |found: Vec<&GoalTask>| {
+        let names: Vec<String> = found
+            .iter()
+            .take(3)
+            .map(|t| format!("\"{}\"", clip(&t.title, TITLE_CHARS)))
+            .collect();
+        (!names.is_empty()).then(|| names.join(" and "))
+    };
+    let live = || {
+        tasks
+            .iter()
+            .filter(|t| !t.dropped && t.verified_at.is_none())
+    };
+    let mut parts = Vec::new();
+    if let Some(names) = named(live().filter(|t| held(t)).collect()) {
+        parts.push(format!("working on {names}"));
+    }
+    if let Some(names) = named(
+        live()
+            .filter(|t| t.status == hq_db::tasks::STATUS_READY_FOR_REVIEW && !held(t))
+            .collect(),
+    ) {
+        parts.push(format!("checking {names}"));
+    }
+    if let Some(names) = named(
+        live()
+            .filter(|t| t.status == hq_db::tasks::STATUS_BLOCKED && !held(t))
+            .collect(),
+    ) {
+        parts.push(format!("{names} is stuck"));
+    }
+    let waiting = live().find(|t| t.status == hq_db::tasks::STATUS_TO_DO && !held(t));
+    if let Some(t) = waiting {
+        let name = clip(&t.title, TITLE_CHARS);
+        parts.push(if parts.is_empty() {
+            format!("\"{name}\" is waiting for a helper")
+        } else {
+            format!("after that \"{name}\"")
+        });
+    }
+    Ok(if parts.is_empty() {
+        "planning the next step".into()
+    } else {
+        parts.join(", ")
+    })
+}
+
+/// The goal step a task is, while its goal is running.
+pub fn running_step(db: &Database, task_id: &str) -> Result<Option<(Goal, GoalTask)>> {
+    db.with_conn(|c| {
+        let Some(task) = goals::task(c, task_id)?.filter(|t| !t.dropped) else {
+            return Ok(None);
+        };
+        let goal = goals::require(c, &task.goal_id)?;
+        Ok(goal.state.is_running().then_some((goal, task)))
+    })
+}
+
+/// What a chat turn about a helper is told when that helper works a goal step, so its reply
+/// speaks of the goal and not of the session.
+pub fn step_brief(db: &Database, task_id: &str, now: i64) -> Result<Option<String>> {
+    let Some((goal, task)) = running_step(db, task_id)? else {
+        return Ok(None);
+    };
+    db.with_conn(|c| {
+        let tasks = goals::tasks(c, &goal.id)?;
+        let now_at = standing(c, &goal, &tasks, now)?;
+        Ok(Some(format!(
+            "This session works the step \"{step}\" of the owner's goal \"{title}\" ({id}). The \
+             owner follows the goal, not the session. Write your reply in plain words and in this \
+             order, in place of any other form asked above: what just finished, where the goal \
+             stands, what is next, and whether you need them. Leave out session ids, commit \
+             hashes, branch names and post numbers unless the owner must act on one. HQ's facts:\n\
+             Where it stands: {head}.{rest}",
+            step = clip(&task.title, TITLE_CHARS),
+            title = clip(&goal.spec.title, TITLE_CHARS),
+            id = goal.id,
+            head = now_at.head,
+            rest = now_at.rest(),
+        )))
+    })
 }
 
 /// Task ids inside a sentence, replaced by their titles.

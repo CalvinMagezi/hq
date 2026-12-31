@@ -292,6 +292,17 @@ async fn handle_due(
             return;
         }
     }
+    // A goal step that is handed in is the goal's to check and to speak of.
+    if matches!(
+        reason.as_str(),
+        WAKE_FINISHED
+            | registry::settle::WAKE_REPORTED_DONE
+            | registry::settle::WAKE_FINISH_PING
+            | "exited"
+    ) && goal_steps::close(state, &row, task.as_ref()).await
+    {
+        return;
+    }
     // Before the chain: a pipeline step must not also wake the orchestrator for the same close.
     if pipeline::dispatch(state, &row, task.as_ref(), &thread, &reason, cfg).await {
         return;
@@ -394,6 +405,7 @@ async fn handle_due(
         has_tools,
         looked.as_deref(),
     );
+    let prompt = goal_steps::brief(state, task.as_ref(), prompt);
     let mut drive_meta = meta(MODE_DRIVE);
     attach_review_verdict_event(state, &row, task.as_ref(), &thread, &mut drive_meta);
     match crate::ws::start_driver_turn(state, &thread, prompt, drive_meta).await {
@@ -709,6 +721,7 @@ async fn chain_wake(
             looked.as_deref(),
         )
     );
+    let prompt = goal_steps::brief(state, task, prompt);
     let mut meta = json!({"session_id": row.id, "reason": reason, "mode": chain::MODE_CHAIN, "depth": facts.depth});
     attach_review_verdict_event(state, row, task, thread, &mut meta);
     match crate::ws::start_driver_turn(state, thread, prompt, meta).await {
@@ -1350,6 +1363,7 @@ pub(crate) fn attach_review_verdict_event(
 mod chain;
 mod charter;
 mod desk;
+mod goal_steps;
 mod helper_waits;
 pub(crate) use charter::section as charter_section;
 mod pace;

@@ -167,6 +167,19 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
         }
         if !working {
             env.crew.stop(&h.session_id).await;
+            let handed_in = tasks.iter().find(|x| {
+                x.task_id == h.task_id
+                    && x.status == t::STATUS_READY_FOR_REVIEW
+                    && !x.dropped
+                    && x.verified_at.is_none()
+            });
+            if let Some(task) = handed_in {
+                env.log(
+                    goal,
+                    "handed_in",
+                    &format!("{}: handed in", task.display_id),
+                )?;
+            }
         }
         env.db
             .with_conn(|c| goals::end_helper(c, &h.session_id, env.now))?;
