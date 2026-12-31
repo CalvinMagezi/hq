@@ -1057,7 +1057,7 @@ row (`drive_off_reason`, in the sessions payload and shown under the Drive switc
 | Key presses (permission dialogs, menus) the driver sends one session, on the same terms but a separate, larger allowance so a task with many dialogs is not cut off | 40 (1 to 500) | `agent_host.driver_key_allowance` |
 | Finished turns in a row that show no new tool activity on the screen the supervisor stored (`Bash(...)`, `Update(...)`, `Ran ...` lines). A tool line the last turn did not show, or one shown more times, counts as work, so re-running a test is not a stall. A finished turn that follows something other than a driver instruction (you typing in the chat) is not judged. A harness that prints none is never judged stalled; the budget covers it | 3 (2 to 20) | `agent_host.driver_no_progress_limit` |
 | The driver's next instruction is the one it already sent this session (same words, ignoring case and punctuation) and the last finished turn showed no new tool activity. The send is refused with a message telling the driver to say `Needs you:` instead; nothing is counted. Only a fingerprint is kept, never the text | on | none |
-| The linked task is complete, or is not in progress at a check-in while the agent is not working (a working agent means someone is typing in the pane). A finished turn itself moves the task to ready for review, so that is not a stop | none | none |
+| The linked task is complete, or, for a helper that does the task's work, is at ready for review or blocked at a check-in while the agent is not working (a working agent means someone is typing in the pane). A task at to do, and a reviewer's or monitor's task, are not a stop. A finished turn itself moves the task to ready for review, so that is not a stop | none | none |
 | The session exited or was stopped (Drive goes off in the registry write, and the exit is reported as an update) | none | none |
 | Running sessions HQ drives at once. A watch past it waits for a slot and says so; HQ promotes it as one frees. Twenty by default, the helper ceiling, so every helper in a team can be driven and the 21st waits: each driven session costs a full agent turn on the chat model per wake, and the instruction budget above ends a session's Drive after 8 instructions, so twenty sessions cap near 160 steering turns between your top-ups | 20 (1 to 500) | `agent_host.max_driven_sessions` |
 | Minutes a driven session may report idle or done, with no event, wake or driver turn, before it gives up its slot (the session keeps running; HQ drives it again as soon as it is working or blocked). 0 turns it off | 180 (0 to 10080) | `agent_host.driver_idle_release_minutes` |
@@ -1280,6 +1280,17 @@ guard other than the session ending). A session chains once, and a chat runs at 
 `MAX_CHAIN_DEPTH` (5) chained turns since the owner last wrote in it; at the cap the chat gets one
 `Needs you:` line. The turn runs under the usual governance: a push, `pr_merge` or `sandbox: "off"`
 still stops at its approval card.
+
+### Carrying on with what you asked for
+
+A helper is usually one step of a longer ask. So the turn that follows a helper that finished,
+exited or reported itself blocked (the drive turn, the chain turn and the turn after a review
+verdict) also quotes your latest messages in that chat from the last 36 hours and the end of HQ's
+own reply that named the helper, and tells HQ to take the next step in the same turn
+(`crates/hq-web/src/session_driver/carry_on.rs`). Messages from HQ, an MCP client or somewhere else
+are never quoted as yours. Team workers get none of it: their lead takes the next step. Approval
+cards and refusals are unchanged, so a driver turn still cannot start a helper by itself and offers
+it as a one-tap reply instead.
 
 ## Asking for sandbox access (`sandbox_request`)
 
