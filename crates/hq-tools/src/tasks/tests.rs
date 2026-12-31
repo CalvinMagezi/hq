@@ -1549,6 +1549,36 @@ async fn a_proved_actor_replaces_a_typed_name_on_task_writes() {
 }
 
 #[tokio::test]
+async fn a_launched_session_releases_the_task_it_names_when_it_holds_it() {
+    let fx = ScopeFixture::new();
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "the step"}))
+        .await
+        .unwrap();
+    let as_helper = |mut args: serde_json::Value| {
+        args[crate::harness_session::CALLER_SESSION_ARG] = "hs-run-1".into();
+        args
+    };
+    let task = made["id"].as_str().unwrap().to_string();
+    fx.db
+        .with_conn(|c| {
+            hq_db::tasks::open_for_session(c, &task, "hs-run-1", "hs-run-1", "codex", "", "")
+        })
+        .unwrap();
+    let done = fx
+        .tool("task_release")
+        .execute(as_helper(json!({
+            "task_id": made["display_id"],
+            "status": "ready_for_review",
+            "summary": "done",
+        })))
+        .await
+        .unwrap();
+    assert_eq!(done["task"]["status"], "ready_for_review", "{done}");
+}
+
+#[tokio::test]
 async fn task_claim_defaults_the_actor_from_the_identified_session() {
     let fx = ScopeFixture::new();
     let made = fx

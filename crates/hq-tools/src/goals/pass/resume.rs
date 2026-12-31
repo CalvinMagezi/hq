@@ -117,6 +117,46 @@ pub(super) fn take_back(env: &Env<'_>, goal: &Goal) -> Result<()> {
     Ok(())
 }
 
+/// A step sent back too often gets no more helpers. Left as free it would sit for good, and
+/// everything waiting on it too, so it is shown as stuck and the owner is asked.
+pub(super) fn exhausted(env: &Env<'_>, goal: &Goal) -> Result<()> {
+    let tasks = env.db.with_conn(|c| goals::tasks(c, &goal.id))?;
+    let spent: Vec<&GoalTask> = tasks
+        .iter()
+        .filter(|t| !t.dropped && t.verified_at.is_none() && t.status == t::STATUS_TO_DO)
+        .filter(|t| t.send_backs >= MAX_SEND_BACKS)
+        .collect();
+    if spent.is_empty() {
+        return Ok(());
+    }
+    let events = env.db.with_conn(|c| goals::events(c, &goal.id, 300))?;
+    for task in spent {
+        let mine = format!("{}: ", task.display_id);
+        let last = events
+            .iter()
+            .filter(|e| e.kind == "sent_back")
+            .find_map(|e| e.text.strip_prefix(&mine));
+        let mut why = format!("HQ sent it back {} times", task.send_backs);
+        if let Some(last) = last {
+            why.push_str(&format!(", last because {last}"));
+        }
+        env.db.with_conn(|c| {
+            let patch = t::TaskPatch {
+                status: Some(t::STATUS_BLOCKED.to_string()),
+                blocked_reason: Some(Some(why.clone())),
+                ..t::TaskPatch::default()
+            };
+            let ctx = t::WriteCtx {
+                actor: Some(file::PLANNER),
+                ..t::WriteCtx::default()
+            };
+            t::update_task_as(c, &task.task_id, &patch, Some(t::STATUS_TO_DO), &ctx)?;
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 /// A goal holding new work waits on a card. A card that was cleared without an answer would hold
 /// it for good, so HQ asks again.
 pub(super) fn ask_again(env: &Env<'_>, goal: &Goal) -> Result<()> {

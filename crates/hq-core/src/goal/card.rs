@@ -204,7 +204,7 @@ pub fn blocked_card(
 /// Several steps stuck after a second attempt, on one card.
 pub fn stuck_card(title: &str, stuck: &[String], meanwhile: &str, busy: bool) -> AskSpec {
     let context = format!(
-        "Stuck after a second attempt:\n{}\nMeanwhile: {meanwhile}",
+        "Stuck after more than one attempt:\n{}\nMeanwhile: {meanwhile}",
         stuck.join("\n")
     );
     // With other work to carry the goal, leaving these out is the safe choice.

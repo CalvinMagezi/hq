@@ -615,3 +615,119 @@ async fn helpers_that_will_not_start_reach_the_owner_after_a_while() {
             .count();
     assert_eq!(logged, 1, "the same failure is written once an hour");
 }
+
+/// Two steps, the second waiting on the first, whose work is handed in with nothing to show
+/// until HQ gives up sending it back.
+async fn a_spent_step(l: &Loop) -> String {
+    let mut args = guests(20);
+    args["first_steps"] = json!([
+        {"title": "Draft the list", "line": 1, "skill": "research"},
+        {"title": "Check the list", "line": 1, "skill": "research", "waits_on": [1]},
+    ]);
+    let id = l.w.started(args).await;
+    l.pass().await;
+    for _ in 0..3 {
+        let lease = l.hands.leases.lock().unwrap().last().unwrap().clone();
+        l.w.db
+            .with_conn(|c| {
+                t::release(
+                    c,
+                    &lease,
+                    Some(t::STATUS_READY_FOR_REVIEW),
+                    "done, trust me",
+                    1800,
+                )
+            })
+            .unwrap();
+        l.pass().await;
+    }
+    id
+}
+
+#[tokio::test]
+async fn a_step_sent_back_too_often_names_itself_on_a_card_and_retry_reopens_it() {
+    let l = Loop::new();
+    let id = a_spent_step(&l).await;
+    assert_eq!(l.status(&id, "Draft the list"), "blocked");
+    assert!(l.open_card(&id, "blocked"));
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 3);
+    let events = l.w.db.with_conn(|c| goals::events(c, &id, 50)).unwrap();
+    let stuck = events.iter().find(|e| e.kind == "stuck").unwrap();
+    assert!(stuck.text.contains("Draft the list"), "{}", stuck.text);
+    assert!(
+        stuck.text.contains("sent it back 3 times"),
+        "{}",
+        stuck.text
+    );
+
+    l.w.tap(&l.w.goal(&id), "blocked", "retry").await.unwrap();
+    l.pass().await;
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 4, "another go");
+    assert_eq!(l.status(&id, "Draft the list"), "in_progress");
+}
+
+#[tokio::test]
+async fn leaving_a_stuck_step_out_frees_the_steps_that_waited_on_it() {
+    let l = Loop::new();
+    let id = a_spent_step(&l).await;
+    l.w.tap(&l.w.goal(&id), "blocked", "skip_all")
+        .await
+        .unwrap();
+    l.pass().await;
+    assert_eq!(l.status(&id, "Check the list"), "in_progress");
+}
+
+#[tokio::test]
+async fn resume_gives_a_spent_step_a_fresh_start() {
+    let l = Loop::new();
+    let id = a_spent_step(&l).await;
+    for action in ["pause", "resume"] {
+        l.w.owner("goal_control", json!({"goal_id": id, "action": action}))
+            .await
+            .unwrap();
+        l.pass().await;
+    }
+    assert_eq!(l.status(&id, "Draft the list"), "in_progress");
+}
+
+#[tokio::test]
+async fn a_second_stuck_card_is_raised_once_and_can_still_be_answered() {
+    let l = Loop::new();
+    let id = a_spent_step(&l).await;
+    let now = chrono::Utc::now().timestamp();
+    let waiting = || {
+        l.w.db
+            .with_conn(|c| hq_db::owner_asks::waiting(c, now + 600))
+            .unwrap()
+    };
+    // The owner answers the first card, as the app records it, and the step spends itself again.
+    let first = waiting().pop().unwrap();
+    hq_db::owner_asks::record_answers(&l.w.db, &first.ask.id, "{}", now).unwrap();
+    l.w.tap(&l.w.goal(&id), "blocked", "retry").await.unwrap();
+    l.pass().await;
+    for _ in 0..3 {
+        let lease = l.hands.leases.lock().unwrap().last().unwrap().clone();
+        l.w.db
+            .with_conn(|c| {
+                t::release(
+                    c,
+                    &lease,
+                    Some(t::STATUS_READY_FOR_REVIEW),
+                    "done, trust me",
+                    1800,
+                )
+            })
+            .unwrap();
+        l.pass().await;
+    }
+    l.pass_at(60).await;
+    l.pass_at(120).await;
+
+    let mut cards = waiting();
+    // The start card stays: these taps do not go through the app.
+    cards.retain(|c| !c.ask.dedup_key.starts_with("goal-ask:card:"));
+    assert_eq!(cards.len(), 1, "one question, asked once");
+    let (kind, goal, _, extra) = crate::goals::parse_key(&cards[0].ask.dedup_key)
+        .expect("a tap on it has to mean something");
+    assert_eq!((kind, goal, extra), ("blocked", id.as_str(), ""));
+}

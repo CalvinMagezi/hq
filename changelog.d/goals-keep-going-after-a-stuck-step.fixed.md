@@ -1,0 +1,1 @@
+**A goal no longer goes quiet on a stuck step.** A step sent back three times now asks you on a card, and your answer is acted on. A second stuck card is raised once, not every minute, and tapping it works. Files a helper saved in its own worktree count as evidence, and a helper can release its task by name.

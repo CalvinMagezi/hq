@@ -302,3 +302,65 @@ async fn a_question_is_answered_once_and_a_repeated_source_is_not_added() {
     assert_eq!(first["posted"], second["posted"]);
     assert_eq!(second["already_there"], true);
 }
+
+/// A computer where the helper's worktree is gone and its branch holds one file.
+struct Cleaned;
+
+#[async_trait]
+impl Probe for Cleaned {
+    async fn link(&self, _url: &str) -> Result<(), String> {
+        Ok(())
+    }
+    async fn run(
+        &self,
+        _host: Option<&str>,
+        _cwd: &str,
+        argv: &[String],
+    ) -> Result<(i32, String), String> {
+        let held = argv[0] == "git" && argv.last().unwrap() == "hq/x-001:src/a.rs";
+        Ok((if held { 0 } else { 1 }, String::new()))
+    }
+}
+
+#[tokio::test]
+async fn a_file_named_in_a_helpers_worktree_counts_from_its_branch() {
+    use super::checks::{Untested, Worktree, evidence};
+    use hq_core::goal::Evidence;
+
+    let vault = tempfile::tempdir().unwrap();
+    let spec: hq_core::goal::Spec = serde_json::from_value(json!({
+        "title": "Shop", "why": "Sales", "area": "personal", "done": [],
+        "in_scope": {"folders": ["/work/shop"]},
+        "ends_in_days": 7, "review_every_days": 1, "helpers_at_once": 1,
+        "owner_reserve_percent": 20.0,
+    }))
+    .unwrap();
+    let made = [Worktree {
+        path: "/hq/worktrees/shop/s1".into(),
+        branch: "hq/x-001".into(),
+    }];
+    let file = |path: &str| Evidence::File {
+        host: None,
+        path: path.into(),
+    };
+    let check = async |ev: Evidence| evidence(&Cleaned, vault.path(), &spec, &made, &ev).await;
+
+    assert_eq!(
+        check(file("/hq/worktrees/shop/s1/src/a.rs")).await,
+        Ok(true)
+    );
+    let Err(Untested::False(why)) = check(file("/hq/worktrees/shop/s1/src/b.rs")).await else {
+        panic!("a file the branch does not hold passed");
+    };
+    assert!(why.contains("commit it first"), "{why}");
+    // Another helper's worktree and a way out of this one stay outside.
+    for path in [
+        "/hq/worktrees/shop/s2/src/a.rs",
+        "/hq/worktrees/shop/s1/../s2/src/a.rs",
+    ] {
+        let Err(Untested::False(why)) = check(file(path)).await else {
+            panic!("{path} passed");
+        };
+        assert!(why.contains("outside the goal's folders"), "{why}");
+    }
+}

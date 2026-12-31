@@ -5,7 +5,9 @@
 use super::answers::{self, DAY};
 use super::checks::{self, Outcome, Probe, Untested};
 use super::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
-use super::{charter_scope, file, has_open_card, key, note, plan, raise, waiting_on_owner};
+use super::{
+    charter_scope, file, has_open_card, key, note, plan, raise, waiting_on_owner, withdraw_cards,
+};
 use crate::tasks::verify::contract_of;
 use crate::tasks::verify::reviewer::family_of;
 use anyhow::Result;
@@ -130,6 +132,7 @@ async fn one(env: &Env<'_>, goal: &Goal) -> Result<()> {
     close_helpers(env, goal).await?;
     resume::take_back(env, goal)?;
     check_tasks(env, goal).await?;
+    resume::exhausted(env, goal)?;
     lines(env, goal).await?;
     let goal = env.goal(&goal.id)?;
     if !goal.state.is_running() {
@@ -382,6 +385,11 @@ fn file_item(env: &Env<'_>, goal: &Goal, post: &PostRow) -> Result<()> {
     })
 }
 
+/// The branch a code step's work is saved to.
+fn branch_of(display_id: &str) -> String {
+    format!("hq/{}", display_id.to_lowercase())
+}
+
 fn prompt(goal: &Goal, task: &GoalTask) -> String {
     format!(
         "You are working one step of the goal {id} (\"{title}\"): step {step}, \"{name}\".\n\
@@ -450,8 +458,7 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
                 prompt: prompt(goal, task),
                 cwd,
                 host,
-                branch: (task.skill == "code")
-                    .then(|| format!("hq/{}", task.display_id.to_lowercase())),
+                branch: (task.skill == "code").then(|| branch_of(&task.display_id)),
                 avoid: avoid.clone(),
                 needs: needs.clone(),
             };

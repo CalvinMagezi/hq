@@ -1,6 +1,7 @@
 //! What was handed in, whether it holds, and whether the goal is met.
 
 use super::*;
+use crate::goals::checks::Worktree;
 
 /// What was posted about a task since it was last sent back.
 pub(super) fn claims<'a>(task: &GoalTask, posts: &'a [PostRow]) -> Vec<&'a PostRow> {
@@ -94,6 +95,21 @@ pub(super) fn check_job(
     })
 }
 
+/// The worktrees HQ made for the helpers on a code step.
+fn worktrees(env: &Env<'_>, task: &GoalTask) -> Result<Vec<Worktree>> {
+    let folders = env
+        .db
+        .with_conn(|c| goals::helper_folders(c, &task.task_id))?;
+    Ok(folders
+        .into_iter()
+        .filter(|f| f.contains("/worktrees/"))
+        .map(|path| Worktree {
+            path,
+            branch: branch_of(&task.display_id),
+        })
+        .collect())
+}
+
 /// Checks each step handed in: first that its evidence exists, then by a model that did not do it.
 pub(super) async fn check_tasks(env: &Env<'_>, goal: &Goal) -> Result<()> {
     let tasks = env.db.with_conn(|c| goals::tasks(c, &goal.id))?;
@@ -111,15 +127,17 @@ pub(super) async fn check_tasks(env: &Env<'_>, goal: &Goal) -> Result<()> {
         }
         let claims = claims(task, &posts);
         let job = check_job(env, goal, task, &claims)?;
-        let verdict =
-            match checks::all_evidence(env.probe, env.vault, &goal.spec, &job.evidence).await {
-                Ok(()) => env.crew.review(&job).await,
-                Err(Untested::False(why)) => {
-                    reject(env, goal, task, &posts, &why)?;
-                    continue;
-                }
-                Err(Untested::Unreached(why)) => Reviewed::Unavailable(why),
-            };
+        let made = worktrees(env, task)?;
+        let tested =
+            checks::all_evidence(env.probe, env.vault, &goal.spec, &made, &job.evidence).await;
+        let verdict = match tested {
+            Ok(()) => env.crew.review(&job).await,
+            Err(Untested::False(why)) => {
+                reject(env, goal, task, &posts, &why)?;
+                continue;
+            }
+            Err(Untested::Unreached(why)) => Reviewed::Unavailable(why),
+        };
         if !env.unchanged(goal)? {
             return Ok(());
         }
@@ -264,7 +282,8 @@ pub(super) async fn lines(env: &Env<'_>, goal: &Goal) -> Result<()> {
                     DAY
                 };
                 let resting = s.paused && s.checked_at.is_some_and(|at| env.now - at < rest);
-                if !due || resting {
+                // Work checked since the last run may be what the check was waiting for.
+                if !due || (resting && !newer) {
                     continue;
                 }
                 run_check(env, goal, check, n, &mut s).await?;

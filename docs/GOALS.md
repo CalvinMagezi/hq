@@ -81,7 +81,8 @@ task or a done line. A post never starts work: HQ plans from it.
 A stuck step first goes to another helper to try another way, while HQ plans another step. If it
 sticks again you get one card for the goal. Steps that stick within 15 minutes of each other share
 it, unless nothing else is running, and then you are asked at once. Try them again, leave them out,
-or stop the goal. HQ sends nothing from a card: when a person has to act, the card holds a draft.
+or stop the goal. A step sent back 3 times is one of these: HQ stops handing it out until you say.
+HQ sends nothing from a card: when a person has to act, the card holds a draft.
 
 ## Keeping going
 
