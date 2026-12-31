@@ -267,6 +267,9 @@ fn standing(c: &Connection, goal: &Goal, tasks: &[GoalTask], now: i64) -> Result
             ));
         }
         ahead.push(format!("Next: {}.", next(c, goal, tasks)?));
+        if let Some(why) = &goal.hold_new {
+            ahead.push(format!("On hold ({why}): no new step starts."));
+        }
     }
     // A goal's own cards, and the cards of the helpers working for it.
     let cards: Vec<String> = hq_db::owner_asks::waiting(c, now)?
@@ -284,6 +287,9 @@ fn standing(c: &Connection, goal: &Goal, tasks: &[GoalTask], now: i64) -> Result
         Some(first) => format!("answer the card \"{first}\" and {} more.", cards.len() - 1),
         None if goal.state == State::Paused => {
             "it is paused, so tell me to resume or drop it.".into()
+        }
+        None if goal.state.is_running() && goal.hold_new.is_some() => {
+            "the goal is on hold, so tell me to pause and resume it to start it again.".into()
         }
         None => "nothing right now.".into(),
     };

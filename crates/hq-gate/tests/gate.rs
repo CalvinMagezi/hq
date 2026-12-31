@@ -399,3 +399,22 @@ fn garbage_and_mutated_exchanges_never_reach_the_handler_and_the_server_stays_up
     let key = new_key(&fx, "after", &[]);
     assert!(call(fx.addr, &key, request, Duration::from_secs(3)).is_ok());
 }
+
+#[test]
+fn a_caller_turned_away_by_a_full_gate_gets_in_once_there_is_room() {
+    let limits = Limits {
+        max_connections: 1,
+        auth_deadline: Duration::from_secs(2),
+        ..short_limits()
+    };
+    let fx = fixture_with(limits, &[LOOPBACK]);
+    let key = new_key(&fx, "k", &[]);
+    let busy = raw(fx.addr);
+    let free = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(busy);
+    });
+    call(fx.addr, &key, "after", Duration::from_secs(5)).unwrap();
+    free.join().unwrap();
+    assert_eq!(fx.handled.load(Ordering::SeqCst), 1);
+}

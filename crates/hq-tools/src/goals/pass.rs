@@ -3,7 +3,7 @@
 //! A goal where nothing happened costs no model call.
 
 use super::answers::{self, DAY};
-use super::checks::{self, Outcome, Probe};
+use super::checks::{self, Outcome, Probe, Untested};
 use super::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
 use super::{charter_scope, file, has_open_card, key, note, plan, raise, waiting_on_owner};
 use crate::tasks::verify::contract_of;
@@ -22,6 +22,7 @@ use std::path::Path;
 
 mod check;
 mod next;
+mod resume;
 mod unblock;
 
 use check::{check_tasks, close, first_three, lines, withdraw};
@@ -127,6 +128,7 @@ async fn one(env: &Env<'_>, goal: &Goal) -> Result<()> {
     take_posts(env, goal)?;
     let goal = &env.goal(&goal.id)?;
     close_helpers(env, goal).await?;
+    resume::take_back(env, goal)?;
     check_tasks(env, goal).await?;
     lines(env, goal).await?;
     let goal = env.goal(&goal.id)?;
@@ -151,7 +153,12 @@ async fn one(env: &Env<'_>, goal: &Goal) -> Result<()> {
         return stop_helpers(env, &goal).await;
     }
     unblock(env, &goal)?;
+    resume::ask_again(env, &goal)?;
     hand_out(env, &goal).await?;
+    let goal = env.goal(&goal.id)?;
+    if !goal.state.is_running() {
+        return Ok(());
+    }
     settle(env, &goal)
 }
 
@@ -163,6 +170,31 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
             .iter()
             .any(|x| x.task_id == h.task_id && x.status == t::STATUS_IN_PROGRESS && !x.dropped);
         if working && env.crew.alive(&h.session_id).await {
+            let waited = env
+                .crew
+                .waiting_since(&h.session_id)
+                .await
+                .map(|since| env.now - since);
+            let Some(task) = tasks.iter().find(|x| x.task_id == h.task_id) else {
+                continue;
+            };
+            let Some(waited) = waited.filter(|s| *s >= resume::PROMPT_WAIT_SECS) else {
+                continue;
+            };
+            let harness = env
+                .db
+                .with_conn(|c| hq_db::harness_sessions_registry::get(c, &h.session_id))?
+                .map(|row| row.harness)
+                .unwrap_or_default();
+            let why = format!(
+                "session `{}` ({harness}) waited at a prompt for {} minutes with no answer",
+                h.session_id,
+                waited / 60
+            );
+            resume::block(env, task, &h.session_id, &why)?;
+            env.crew.stop(&h.session_id).await;
+            env.db
+                .with_conn(|c| goals::end_helper(c, &h.session_id, env.now))?;
             continue;
         }
         if !working {
@@ -237,7 +269,11 @@ fn ask_review(env: &Env<'_>, goal: &Goal) -> Result<()> {
         .with_conn(|c| goals::set_hold_new(c, &goal.id, Some("review")))?;
     let spec = card::review_card(&goal.spec.title, &progress(env, goal)?);
     let day = goal.review_on.unwrap_or(env.now).to_string();
-    raise(env.db, key("review", goal, &day), &spec, when(env))?;
+    let id = key("review", goal, &day);
+    if !raise(env.db, id.clone(), &spec, when(env))? {
+        // The first card for this check-in was closed without an answer.
+        raise(env.db, format!("{id}-{}", env.now), &spec, when(env))?;
+    }
     env.record(
         goal,
         "review",
@@ -350,7 +386,8 @@ fn prompt(goal: &Goal, task: &GoalTask) -> String {
     format!(
         "You are working one step of the goal {id} (\"{title}\"): step {step}, \"{name}\".\n\
          1. Call goal_get with goal_id {id} and read the goal, its open steps and the latest posts. Read the task {step} with task_get.\n\
-         2. Do only that step. Stay inside the scope it names.\n\
+         2. Look at what is already there first: an earlier helper may have done all or part of this step (the task's comments and links, its branch, a pull request). If it is done, post the evidence and release it. Do not do it again.\n\
+         Then do only that step. Stay inside the scope it names.\n\
          3. Post what you found with goal_post (task {step}): kind finding with evidence and source. A counted thing also gets item {{key, title}}. If you are stuck, post blocked with what you tried.\n\
          4. Release the task ready_for_review. Never mark it complete.\n\
          Never merge, push to main, send a message to anyone, spend money, or delete outside your worktree. \
@@ -371,12 +408,16 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
         return Ok(());
     }
     let mut used = goal.starts_used;
+    let budget = goal.spec.start_budget();
     let tasks = env.db.with_conn(|c| goals::tasks(c, &goal.id))?;
+    let mut failed = 0;
     for task in tasks
         .iter()
         .filter(|t| !t.dropped && t.status == t::STATUS_TO_DO && t.send_backs < MAX_SEND_BACKS)
     {
-        if free == 0 || used >= goal.spec.start_budget() {
+        // A step that cannot start must not hold back the rest; two in one pass says the
+        // trouble is not the step.
+        if free == 0 || failed == 2 {
             break;
         }
         if helpers.iter().any(|h| h.task_id == task.task_id)
@@ -388,43 +429,62 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
         {
             continue;
         }
-        let scope = &goal.spec.in_scope;
-        let job = Job {
-            goal_id: goal.id.clone(),
-            task_id: task.task_id.clone(),
-            display_id: task.display_id.clone(),
-            title: task.title.clone(),
-            skill: task.skill.clone(),
-            prompt: prompt(goal, task),
-            cwd: scope.folders.first().cloned(),
-            host: scope.hosts.first().cloned(),
-            branch: (task.skill == "code")
-                .then(|| format!("hq/{}", task.display_id.to_lowercase())),
-        };
-        match env.crew.start(&job).await {
-            Ok(session) => {
-                let harness = env
-                    .db
-                    .with_conn(|c| hq_db::harness_sessions_registry::get(c, &session))?
-                    .map(|row| format!(" ({})", row.harness))
-                    .unwrap_or_default();
-                env.db.with_conn(|c| {
-                    goals::add_helper(c, &goal.id, &task.task_id, &session, "work", env.now)?;
-                    goals::count_start(c, &goal.id)
-                })?;
-                env.log(
-                    goal,
-                    "working",
-                    &format!("{}: a helper started{harness}", task.display_id),
-                )?;
-                free -= 1;
-                used += 1;
+        if used >= budget {
+            // Said out loud: a goal that only stops starting helpers looks busy forever.
+            if helpers.is_empty() && used == goal.starts_used {
+                let why = format!("it used all {budget} of its helper starts");
+                return pause(env, goal, &why).await;
             }
-            Err(NotStarted::Wait(_)) => break,
-            Err(NotStarted::Failed(why)) => {
-                env.log(goal, "not_started", &format!("{}: {why}", task.display_id))?;
-                break;
+            break;
+        }
+        let avoid = resume::avoid(env, goal, &task.task_id)?;
+        let (mut why, mut wait, mut started) = (String::new(), false, false);
+        for (host, cwd) in resume::places(&goal.spec.in_scope) {
+            let job = Job {
+                goal_id: goal.id.clone(),
+                task_id: task.task_id.clone(),
+                display_id: task.display_id.clone(),
+                title: task.title.clone(),
+                skill: task.skill.clone(),
+                prompt: prompt(goal, task),
+                cwd,
+                host,
+                branch: (task.skill == "code")
+                    .then(|| format!("hq/{}", task.display_id.to_lowercase())),
+                avoid: avoid.clone(),
+            };
+            match env.crew.start(&job).await {
+                Ok(session) => {
+                    let harness = env
+                        .db
+                        .with_conn(|c| hq_db::harness_sessions_registry::get(c, &session))?
+                        .map(|row| format!(" ({})", row.harness))
+                        .unwrap_or_default();
+                    env.db.with_conn(|c| {
+                        goals::add_helper(c, &goal.id, &task.task_id, &session, "work", env.now)?;
+                        goals::count_start(c, &goal.id)
+                    })?;
+                    env.log(
+                        goal,
+                        "working",
+                        &format!("{}: a helper started{harness}", task.display_id),
+                    )?;
+                    free -= 1;
+                    used += 1;
+                    started = true;
+                    break;
+                }
+                // A computer that is away reads as having no room, so the next one is asked.
+                Err(NotStarted::Wait(_)) => wait = true,
+                Err(NotStarted::Failed(e)) => why = e,
             }
+        }
+        if !started && wait {
+            return Ok(());
+        }
+        if !started {
+            failed += 1;
+            resume::not_started(env, goal, task, &why)?;
         }
     }
     Ok(())

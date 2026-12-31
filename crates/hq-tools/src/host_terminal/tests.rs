@@ -69,13 +69,33 @@ fn a_program_that_asks_gets_its_answer_and_a_running_one_is_stopped() {
         "{answered}"
     );
 
-    let mut long = typed("while :; do echo tick; sleep 0.1; done");
+    // One long command, not a tight loop: a ctrl+c that lands while a shell is starting the next
+    // command of a loop can be lost, on any machine.
+    let mut long = typed("echo started; sleep 300");
     long["wait_secs"] = json!(1);
     let running = run(&host, &long).unwrap();
     assert_eq!(running["still_printing"], true, "{running}");
     let stopped = run(&host, &keys(&["ctrl+c"])).unwrap();
     assert_eq!(stopped["still_printing"], false, "{stopped}");
-    assert!(stopped["output"].as_str().unwrap().ends_with("ready>"));
+    assert!(
+        stopped["output"].as_str().unwrap().ends_with("ready>"),
+        "{stopped}"
+    );
+}
+
+#[test]
+fn a_command_that_keeps_printing_the_same_line_is_never_called_done() {
+    let computer = Computer::start();
+    let host = opened(&computer);
+    let mut long = typed("while :; do echo tick; sleep 0.1; done");
+    long["wait_secs"] = json!(1);
+    run(&host, &long).unwrap();
+    // A key that stops nothing, pressed while the last line on screen is one the command prints.
+    let mut press = keys(&["esc"]);
+    press["wait_secs"] = json!(2);
+    let after = run(&host, &press).unwrap();
+    assert_eq!(after["still_printing"], true, "{after}");
+    assert_eq!(after["at_prompt"], false, "{after}");
 }
 
 #[test]

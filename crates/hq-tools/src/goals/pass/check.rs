@@ -33,6 +33,16 @@ pub(super) fn evidence_of(posts: &[&PostRow]) -> Vec<Evidence> {
     out
 }
 
+/// The address of a linked pull request, which a task keeps as `owner/repo#number`.
+fn pull_url(reference: &str) -> Option<String> {
+    if is_web_url(reference) {
+        return Some(reference.to_string());
+    }
+    let (repo, number) = reference.split_once('#')?;
+    (repo.contains('/') && number.parse::<u64>().is_ok())
+        .then(|| format!("https://github.com/{repo}/pull/{number}"))
+}
+
 pub(super) fn check_job(
     env: &Env<'_>,
     goal: &Goal,
@@ -49,6 +59,19 @@ pub(super) fn check_job(
         .filter(|h| !h.is_empty())
         .map(|h| family_of(&h))
         .unwrap_or_default();
+    // A pull request linked on the step is evidence too, whether or not a post repeats it.
+    let mut evidence = evidence_of(posts);
+    for link in env.db.with_conn(|c| t::list_task_links(c, &task.task_id))? {
+        if link.kind != t::LINK_PR {
+            continue;
+        }
+        if let Some(url) = pull_url(&link.reference) {
+            let ev = Evidence::Link { url };
+            if !evidence.contains(&ev) {
+                evidence.push(ev);
+            }
+        }
+    }
     let description = full.map(|t| t.description).unwrap_or_default();
     let mut criteria = Vec::new();
     if let Some(line) = goal.spec.done.get((task.line - 1).max(0) as usize) {
@@ -65,7 +88,9 @@ pub(super) fn check_job(
             .iter()
             .map(|p| format!("{} said: {}", p.author, p.post.body))
             .collect(),
-        evidence: evidence_of(posts),
+        evidence,
+        hosts: goal.spec.in_scope.hosts.clone(),
+        repos: goal.spec.in_scope.repos.clone(),
     })
 }
 
@@ -86,13 +111,15 @@ pub(super) async fn check_tasks(env: &Env<'_>, goal: &Goal) -> Result<()> {
         }
         let claims = claims(task, &posts);
         let job = check_job(env, goal, task, &claims)?;
-        if let Err(why) =
-            checks::all_evidence(env.probe, env.vault, &goal.spec, &job.evidence).await
-        {
-            reject(env, goal, task, &posts, &why)?;
-            continue;
-        }
-        let verdict = env.crew.review(&job).await;
+        let verdict =
+            match checks::all_evidence(env.probe, env.vault, &goal.spec, &job.evidence).await {
+                Ok(()) => env.crew.review(&job).await,
+                Err(Untested::False(why)) => {
+                    reject(env, goal, task, &posts, &why)?;
+                    continue;
+                }
+                Err(Untested::Unreached(why)) => Reviewed::Unavailable(why),
+            };
         if !env.unchanged(goal)? {
             return Ok(());
         }
@@ -229,8 +256,14 @@ pub(super) async fn lines(env: &Env<'_>, goal: &Goal) -> Result<()> {
             }
             check => {
                 let due = newer || s.checked_at.is_none_or(|at| env.now - at >= RECHECK_SECS);
-                // A check HQ could not run twice waits a day before it is tried again.
-                let resting = s.paused && s.checked_at.is_some_and(|at| env.now - at < DAY);
+                // A check HQ could not run twice waits a day before it is tried again. A
+                // computer that was out of reach is usually back much sooner.
+                let rest = if s.detail.contains("unreachable") {
+                    RECHECK_SECS
+                } else {
+                    DAY
+                };
+                let resting = s.paused && s.checked_at.is_some_and(|at| env.now - at < rest);
                 if !due || resting {
                     continue;
                 }

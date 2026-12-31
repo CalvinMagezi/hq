@@ -82,7 +82,7 @@ fn words(argv: &[&str]) -> Vec<String> {
 
 /// `repos/<owner>/<repo>/...` for a github.com pull request, issue or commit in a repository the
 /// goal may touch. A private repository answers nothing to a plain fetch, so HQ asks `gh`.
-fn github_api_path(url: &str, repos: &[String]) -> Option<String> {
+pub fn github_api_path(url: &str, repos: &[String]) -> Option<String> {
     let rest = url.strip_prefix("https://github.com/")?;
     let rest = rest.split(['#', '?']).next()?;
     let parts: Vec<&str> = rest.split('/').collect();
@@ -135,28 +135,93 @@ async fn file_exists(
     }
 }
 
+/// Why a piece of evidence did not pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Untested {
+    /// HQ looked and it is not so.
+    False(String),
+    /// HQ could not look: no computer of the goal answered. Nothing is held against the work.
+    Unreached(String),
+}
+
+/// Runs `argv` on the named computer, or on each of the goal's in turn until one exits 0. A
+/// computer that is away must not make true work look false.
+async fn on_a_host(
+    probe: &dyn Probe,
+    spec: &Spec,
+    named: Option<&str>,
+    argv: &[String],
+) -> Result<bool, Untested> {
+    let hosts: Vec<Option<&str>> = match named {
+        Some(h) => vec![Some(h)],
+        None if spec.in_scope.hosts.is_empty() => vec![None],
+        None => spec
+            .in_scope
+            .hosts
+            .iter()
+            .map(|h| Some(h.as_str()))
+            .collect(),
+    };
+    let (mut ran, mut away) = (false, String::new());
+    for host in hosts {
+        match probe.run(host, "/", argv).await {
+            Ok((0, _)) => return Ok(true),
+            Ok(_) => ran = true,
+            Err(e) => away = e,
+        }
+    }
+    if ran {
+        Ok(false)
+    } else {
+        Err(Untested::Unreached(away))
+    }
+}
+
 /// Tests one piece of evidence. `Ok(true)` it was tested and holds, `Ok(false)` it is only a
-/// claim (a command or a count an agent reported), `Err` it is false.
+/// claim (a command or a count an agent reported).
 pub async fn evidence(
     probe: &dyn Probe,
     vault: &Path,
     spec: &Spec,
     ev: &Evidence,
-) -> Result<bool, String> {
+) -> Result<bool, Untested> {
     match ev {
         Evidence::Link { url } => match github_api_path(url, &spec.in_scope.repos) {
             Some(api) => {
                 let argv = words(&["gh", "api", &api, "--jq", ".url"]);
-                match probe.run(goal_host(spec), "/", &argv).await? {
-                    (0, _) => Ok(true),
-                    _ => Err(format!("{url} does not exist on GitHub")),
+                if on_a_host(probe, spec, None, &argv).await? {
+                    Ok(true)
+                } else {
+                    Err(Untested::False(format!("{url} does not exist on GitHub")))
                 }
             }
-            None => probe.link(url).await.map(|()| true),
+            None => probe
+                .link(url)
+                .await
+                .map(|()| true)
+                .map_err(Untested::False),
         },
-        Evidence::File { host, path } => file_exists(probe, vault, spec, host.as_deref(), path)
-            .await
-            .map(|()| true),
+        Evidence::File { host, path } => {
+            let p = Path::new(path);
+            if p.is_relative() || host.is_some() {
+                return file_exists(probe, vault, spec, host.as_deref(), path)
+                    .await
+                    .map(|()| true)
+                    .map_err(Untested::False);
+            }
+            if p.components().any(|c| matches!(c, Component::ParentDir))
+                || !spec.in_scope.allows(Some(path), None)
+            {
+                return Err(Untested::False(format!(
+                    "{path} is outside the goal's folders"
+                )));
+            }
+            if on_a_host(probe, spec, None, &words(&["test", "-f", path])).await? {
+                Ok(true)
+            } else {
+                Err(Untested::False(format!("there is no file {path}")))
+            }
+        }
         Evidence::Command { .. } | Evidence::Count { .. } => Ok(false),
     }
 }
@@ -167,15 +232,21 @@ pub async fn all_evidence(
     vault: &Path,
     spec: &Spec,
     items: &[Evidence],
-) -> Result<(), String> {
-    let mut tested = false;
+) -> Result<(), Untested> {
+    let (mut tested, mut away) = (false, None);
     for ev in items {
-        tested |= evidence(probe, vault, spec, ev).await?;
+        match evidence(probe, vault, spec, ev).await {
+            Ok(held) => tested |= held,
+            Err(Untested::Unreached(why)) => away = Some(why),
+            Err(e) => return Err(e),
+        }
     }
-    if tested {
-        Ok(())
-    } else {
-        Err("no evidence HQ can test: post a link or a file with goal_post".into())
+    match away {
+        Some(why) => Err(Untested::Unreached(why)),
+        None if tested => Ok(()),
+        None => Err(Untested::False(
+            "no evidence HQ can test: post a link or a file with goal_post".into(),
+        )),
     }
 }
 

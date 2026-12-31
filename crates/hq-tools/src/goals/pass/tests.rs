@@ -21,6 +21,14 @@ struct Hands {
     stopped: Mutex<Vec<String>>,
     reviews: AtomicUsize,
     reviewer_off: Mutex<bool>,
+    /// Every start fails.
+    broken: Mutex<bool>,
+    /// No lane has room for another helper.
+    full: Mutex<bool>,
+    /// Computers that start nothing.
+    away: Mutex<Vec<String>>,
+    /// Since when the helpers have waited at a prompt.
+    waiting: Mutex<Option<i64>>,
 }
 
 impl Hands {
@@ -32,6 +40,10 @@ impl Hands {
             stopped: Mutex::default(),
             reviews: AtomicUsize::new(0),
             reviewer_off: Mutex::new(false),
+            broken: Mutex::default(),
+            full: Mutex::default(),
+            away: Mutex::default(),
+            waiting: Mutex::default(),
         }
     }
 }
@@ -39,6 +51,18 @@ impl Hands {
 #[async_trait]
 impl Crew for Hands {
     async fn start(&self, job: &Job) -> Result<String, NotStarted> {
+        if *self.broken.lock().unwrap() {
+            return Err(NotStarted::Failed("the helper program is not there".into()));
+        }
+        if *self.full.lock().unwrap() {
+            return Err(NotStarted::Wait("no lane has room".into()));
+        }
+        if let Some(h) = &job.host
+            && self.away.lock().unwrap().contains(h)
+        {
+            // What a research start on an unreachable computer says.
+            return Err(NotStarted::Wait(format!("no agent can take this on {h}")));
+        }
         let session = format!("helper-{}", self.jobs.lock().unwrap().len() + 1);
         let who = t::LeaseIdentity {
             actor: &session,
@@ -59,10 +83,22 @@ impl Crew for Hands {
 
     async fn stop(&self, session: &str) {
         self.stopped.lock().unwrap().push(session.into());
+        // Stopping a real helper ends its hold on the step.
+        let n: Option<usize> = session.strip_prefix("helper-").and_then(|n| n.parse().ok());
+        let lease = n.and_then(|n| self.leases.lock().unwrap().get(n - 1).cloned());
+        if let Some(lease) = lease {
+            let _ = self
+                .db
+                .with_conn(|c| t::release(c, &lease, None, "stopped", 1800));
+        }
     }
 
     async fn alive(&self, session: &str) -> bool {
         !self.stopped.lock().unwrap().iter().any(|s| s == session)
+    }
+
+    async fn waiting_since(&self, _session: &str) -> Option<i64> {
+        *self.waiting.lock().unwrap()
     }
 
     async fn review(&self, check: &CheckJob) -> Reviewed {
@@ -313,6 +349,7 @@ async fn rounds_that_move_nothing_stop_new_steps_and_ask_once() {
     let mut args = guests(20);
     args["first_steps"] = json!([{"title": "Look around", "line": 1, "skill": "research"}]);
     let id = l.w.started(args).await;
+    *l.hands.full.lock().unwrap() = true;
     for n in 0..6 {
         l.w.db
             .with_conn(|c| goals::set_plan_due(c, &id, true))
@@ -418,4 +455,150 @@ async fn a_step_passed_records_who_did_it() {
     let tasks = l.w.db.with_conn(|c| goals::tasks(c, &id)).unwrap();
     let ada = tasks.iter().find(|t| t.title == "Guest ada").unwrap();
     assert_eq!(ada.evidence["checked_by"], "other");
+}
+
+#[tokio::test]
+async fn rounds_planned_while_a_helper_works_do_not_hold_the_goal() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    for n in 0..8 {
+        l.w.db
+            .with_conn(|c| goals::set_plan_due(c, &id, true))
+            .unwrap();
+        l.pass_at(n).await;
+    }
+    assert_eq!(l.w.goal(&id).hold_new, None);
+}
+
+#[tokio::test]
+async fn a_held_goal_whose_card_was_cleared_asks_again() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.w.db
+        .with_conn(|c| goals::set_hold_new(c, &id, Some("no progress")))
+        .unwrap();
+    assert!(!l.open_card(&id, "blocked"));
+    l.pass().await;
+    assert!(l.open_card(&id, "blocked"));
+    assert!(l.hands.jobs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_helper_gone_without_a_word_gives_its_step_to_another() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    let lease = l.hands.leases.lock().unwrap()[0].clone();
+    l.w.db
+        .with_conn(|c| t::release(c, &lease, None, "cut off", 1800))
+        .unwrap();
+    l.hands.stopped.lock().unwrap().push("helper-1".into());
+    l.pass_at(1).await;
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2);
+    assert_eq!(l.status(&id, "Find guests in farming"), "in_progress");
+}
+
+#[tokio::test]
+async fn a_helper_left_at_a_prompt_is_replaced() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    let now = chrono::Utc::now().timestamp();
+    *l.hands.waiting.lock().unwrap() = Some(now);
+    l.pass_at(60).await;
+    assert_eq!(
+        l.hands.jobs.lock().unwrap().len(),
+        1,
+        "a short wait is left"
+    );
+    *l.hands.waiting.lock().unwrap() = Some(now - 3600);
+    l.pass_at(120).await;
+    assert_eq!(*l.hands.stopped.lock().unwrap(), ["helper-1"]);
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2);
+    assert_eq!(l.status(&id, "Find guests in farming"), "in_progress");
+}
+
+#[tokio::test]
+async fn a_computer_that_is_away_is_passed_over_for_the_next() {
+    let l = Loop::new();
+    let mut args = guests(20);
+    args["in_scope"] =
+        json!({"hosts": ["air", "laptop"], "folders": ["/work/air", "/work/laptop"]});
+    let id = l.w.started(args).await;
+    l.hands.away.lock().unwrap().push("air".into());
+    l.pass().await;
+    let jobs = l.hands.jobs.lock().unwrap().clone();
+    assert_eq!(jobs.len(), 1, "{id}");
+    assert_eq!(jobs[0].host.as_deref(), Some("laptop"));
+    assert_eq!(jobs[0].cwd.as_deref(), Some("/work/laptop"));
+}
+
+#[tokio::test]
+async fn a_goal_out_of_helper_starts_pauses_and_says_so() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    let budget = l.w.goal(&id).spec.start_budget();
+    l.w.db
+        .with_conn(|c| goals::set_starts_used(c, &id, budget))
+        .unwrap();
+    l.pass().await;
+    assert_eq!(l.state(&id), "paused");
+    assert!(l.open_card(&id, "paused"));
+}
+
+#[tokio::test]
+async fn work_that_cannot_be_looked_at_is_not_sent_back() {
+    let l = Loop::new();
+    let mut args = guests(20);
+    args["in_scope"] = json!({"repos": ["octo/show"]});
+    let id = l.w.started(args).await;
+    l.pass().await;
+    let task = l.hands.jobs.lock().unwrap()[0].task_id.clone();
+    let lease = l.hands.leases.lock().unwrap()[0].clone();
+    l.w.db
+        .with_conn(|c| {
+            t::add_task_link(
+                c,
+                &task,
+                t::LINK_PR,
+                "https://github.com/octo/show/pull/1",
+                "",
+                None,
+                "test",
+            )?;
+            t::release(c, &lease, Some(t::STATUS_READY_FOR_REVIEW), "done", 1800)
+        })
+        .unwrap();
+    *l.w.probe.away.lock().unwrap() = true;
+    l.pass_at(1).await;
+    assert_eq!(l.status(&id, "Find guests in farming"), "ready_for_review");
+    *l.w.probe.away.lock().unwrap() = false;
+    l.pass_at(3600).await;
+    assert_eq!(
+        l.hands.reviews.load(Ordering::SeqCst),
+        1,
+        "the linked pull request is evidence"
+    );
+}
+
+#[tokio::test]
+async fn helpers_that_will_not_start_reach_the_owner_after_a_while() {
+    let l = Loop::new();
+    let mut args = guests(20);
+    args["in_scope"] = json!({"hosts": ["laptop"]});
+    let id = l.w.started(args).await;
+    *l.hands.broken.lock().unwrap() = true;
+    l.pass().await;
+    l.pass_at(60).await;
+    assert!(!l.open_card(&id, "blocked"));
+    l.pass_at(2000).await;
+    assert!(l.open_card(&id, "blocked"));
+    let logged =
+        l.w.db
+            .with_conn(|c| goals::events(c, &id, 50))
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "not_started")
+            .count();
+    assert_eq!(logged, 1, "the same failure is written once an hour");
 }
