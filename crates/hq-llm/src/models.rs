@@ -353,17 +353,22 @@ static KNOWN_MODELS: &[ModelInfo] = &[
         cache_read_cost_per_million: 0.0,
         cache_write_cost_per_million: 0.0,
     },
-    // gemini-4-neon through GitHub Copilot. Copilot publishes no per-token price for it, so these
-    // are an ESTIMATE, calibrated on 2026-12-17 against the account's own credit burn (6,547
-    // credits over 979 calls, about 6.7 a call, at an assumed one cent a credit): 3.00 in, 15.00
-    // out, cache reads a tenth of input reproduces that to within about 5%. The ledger marks the
-    // dollars as `estimate`. Re-check against `copilot_credits` when Copilot publishes prices.
+    // Gemini 4 through GitHub Copilot, at the per-token prices GitHub publishes (read 2026-12-31).
+    // Cached input is a twentieth of fresh input, and Google's models carry no cache write price.
     ModelInfo {
         id: "gemini-4-neon",
         context_window: 200_000,
         input_cost_per_million: 3.0,
         output_cost_per_million: 15.0,
-        cache_read_cost_per_million: 0.30,
+        cache_read_cost_per_million: 0.15,
+        cache_write_cost_per_million: 0.0,
+    },
+    ModelInfo {
+        id: "gemini-4-hydrogen",
+        context_window: 200_000,
+        input_cost_per_million: 1.5,
+        output_cost_per_million: 7.5,
+        cache_read_cost_per_million: 0.075,
         cache_write_cost_per_million: 0.0,
     },
     // OpenAI: cache_read = 50% of input

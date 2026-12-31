@@ -36,7 +36,9 @@ mod stream;
 mod wire;
 
 pub(crate) use stream::AnthropicStreamState;
-pub(crate) use wire::{add_prompt_caching, build_messages_body, output_limit, parse_answer};
+pub(crate) use wire::{
+    add_prompt_caching, build_messages_body, history_anchor, output_limit, parse_answer,
+};
 
 /// Canonical base URL for the public Anthropic Messages API.
 pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
