@@ -21,6 +21,8 @@ pub struct Job {
     pub branch: Option<String>,
     /// Agents to pass over while another can do the step.
     pub avoid: Vec<String>,
+    /// Programs the step's build or tests run: a computer without them is passed over.
+    pub needs: Vec<String>,
 }
 
 /// Why a helper did not start.

@@ -172,6 +172,9 @@ impl Crew for Helpers<'_> {
         if !job.avoid.is_empty() {
             args["_hq_avoid"] = json!(job.avoid);
         }
+        if !job.needs.is_empty() {
+            args["needs"] = json!(job.needs);
+        }
         if let Some(cwd) = &job.cwd {
             args["cwd"] = json!(cwd);
             if let Some(branch) = &job.branch {

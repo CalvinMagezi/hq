@@ -92,6 +92,8 @@ A goal does not wait for you to notice that something stopped it.
 - **A helper left at a prompt** for 30 minutes is stopped and its step goes to another one.
 - **A computer that is away** is passed over for the next one the goal may use, with the folder
   listed in the same place (`hosts` and `folders` pair up in order).
+- **A computer without the tools** is passed over: a code step that names cargo, Rust, npm, bun or
+  Docker only starts where that program is installed.
 - **An agent that stopped before starting work** is passed over for 6 hours while another can take
   the step, and a retry goes to a different agent where there is one.
 - **No helper can start** for half an hour with nothing running: you get one card. HQ keeps trying.
