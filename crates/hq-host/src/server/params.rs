@@ -84,6 +84,9 @@ pub(super) struct WorktreePublishParams {
     /// Report what a pre-PR review reads.
     #[serde(default)]
     pub(super) review: bool,
+    /// Carry GitHub workflow files the owner reads and approves.
+    #[serde(default)]
+    pub(super) workflows: bool,
 }
 
 #[derive(Deserialize)]

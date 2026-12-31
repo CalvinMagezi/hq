@@ -22,6 +22,7 @@ fn plan(lines: u32, paths: &[&str], docs: bool) -> PublishOutcome {
         docs_or_comments_only: docs,
         paths: paths.iter().map(|p| p.to_string()).collect(),
         diff: Some("+x".into()),
+        workflows: Vec::new(),
     }
 }
 

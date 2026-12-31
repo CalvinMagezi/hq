@@ -93,6 +93,23 @@ pub fn refused_path(path: &str) -> Option<&'static str> {
     None
 }
 
+/// The name of the call HQ keeps beside a card asking to push a workflow change.
+pub const PUBLISH_WORKFLOWS_CALL: &str = "publish_workflows";
+
+/// Most workflow files one publish may carry, and the most their patch may take, so the card
+/// the owner reads can hold every changed line.
+pub const MAX_WORKFLOW_FILES: usize = 8;
+pub const MAX_WORKFLOW_DIFF_BYTES: usize = 12 * 1024;
+
+/// A GitHub Actions workflow file: the one kind of CI file a publish may carry, and only once the
+/// owner has read the change and said yes. Workflows are only read from the root folder, so a
+/// nested `.github` is not one.
+pub fn is_workflow_file(path: &str) -> bool {
+    path.strip_prefix(".github/workflows/").is_some_and(|name| {
+        !name.contains('/') && (name.ends_with(".yml") || name.ends_with(".yaml"))
+    })
+}
+
 /// `owner/name` from a remote URL (`https://host/owner/name.git`, `git@host:owner/name.git`,
 /// `ssh://git@host/owner/name`, a local path ending in `owner/name.git`): its last two path
 /// parts. `None` for anything with fewer, or with a part that is not a plain repository name.

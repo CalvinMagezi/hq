@@ -39,6 +39,11 @@ pub const RESERVED_DEDUP_PREFIXES: &[&str] = &[
     "session-finished-",
     "fleet-digest-",
     "sandbox-grant:",
+    // The cards whose yes lets something be pushed or merged.
+    "publish-grant:",
+    "publish-workflows:",
+    "merge-approval:",
+    "folder-grant:",
 ];
 
 pub fn create_notify_tools(

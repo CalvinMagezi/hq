@@ -332,6 +332,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     adopt_desktop_panes(db).await;
     apply_sandbox_answers(db).await;
     apply_command_answers(db).await;
+    apply_workflow_answers(db).await;
     tell_waiting_testers(db).await;
     end_unsandboxed(db, config).await;
     end_job_cards(db).await;
@@ -412,6 +413,15 @@ async fn apply_sandbox_answers(db: &Database) {
     .await;
     if let Err(e) = applied.map_err(anyhow::Error::from).and_then(|r| r) {
         tracing::warn!(error = %e, "session-supervisor: sandbox access answers not applied");
+    }
+}
+
+/// Pushes a workflow change the owner allowed on its card. A failure is logged and costs nothing
+/// else; the yes stays and the push is tried again.
+async fn apply_workflow_answers(db: &Database) {
+    let db = Arc::new(db.clone());
+    if let Err(e) = hq_tools::harness_session::publish_workflows::apply_owner_answers(db).await {
+        tracing::warn!(error = %e, "session-supervisor: workflow push answers not applied");
     }
 }
 

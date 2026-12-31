@@ -52,6 +52,7 @@ const APPROVAL_PREFIXES: &[(&str, &str)] = &[
     ("folder-grant:", "allow a folder"),
     ("sandbox-grant:", "allow more access"),
     ("publish-grant:", "allow publishing"),
+    ("publish-workflows:", "allow a workflow push"),
 ];
 /// A running session the supervisor has not reached for this long says nothing about now.
 const SEEN_STALE_SECS: i64 = 300;

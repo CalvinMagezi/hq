@@ -12,8 +12,9 @@ pub use private::check_outgoing;
 use crate::worktree::{WORKTREES_DIR, WorktreeError, check_ours, current_branch, git};
 use hq_core::private_words::PrivateWords;
 use hq_core::publish_check::{
-    MAX_BODY_CHARS, MAX_TITLE_CHARS, check_branch, env_secrets, holds_secret, is_protected_branch,
-    refused_path, repo_slug_of_url,
+    MAX_BODY_CHARS, MAX_TITLE_CHARS, MAX_WORKFLOW_DIFF_BYTES, MAX_WORKFLOW_FILES, check_branch,
+    env_secrets, holds_secret, is_protected_branch, is_workflow_file, refused_path,
+    repo_slug_of_url,
 };
 use serde::Serialize;
 use std::io::Write;
@@ -22,6 +23,7 @@ use std::process::{Command, Stdio};
 
 const REMOTE: &str = "origin";
 const MODE_SUBMODULE: &str = "160000";
+const MODE_SYMLINK: &str = "120000";
 const STATUS_DELETED: &str = "D";
 /// Fallback default branches when the remote's HEAD was never recorded locally.
 const COMMON_DEFAULTS: [&str; 2] = ["main", "master"];
@@ -50,6 +52,16 @@ pub struct Request<'a> {
     pub expect_merge_base: Option<&'a str>,
     /// Compute the facts a pre-PR review reads (size, paths, the patch); off, the report has none.
     pub review: bool,
+    /// Carry GitHub workflow files: reported with their patch, and pushed only at `expect_head`.
+    /// The hub sets it for a change the owner reads on a card first.
+    pub workflows: bool,
+}
+
+/// One changed workflow file and its whole patch, for the owner to read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WorkflowChange {
+    pub path: String,
+    pub diff: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -78,6 +90,9 @@ pub struct Report {
     /// The unified diff, only when it is small enough to read in one message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff: Option<String>,
+    /// The workflow files the branch changes, only when the request carries them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<WorkflowChange>,
 }
 
 struct Change {
@@ -106,6 +121,9 @@ pub fn publish_with(
     words: Result<PrivateWords, String>,
 ) -> Result<Report, WorktreeError> {
     check_text(req)?;
+    if req.workflows && !req.check_only && req.expect_head.is_none() {
+        return refuse("workflow files are pushed only at the commit the owner approved");
+    }
     let holder = root.join(WORKTREES_DIR).canonicalize()?;
     let path = req.path.canonicalize()?;
     check_ours(&holder, &path)?;
@@ -152,7 +170,12 @@ pub fn publish_with(
     let commits = commits_ahead(&path, &base_tip, &head, &base)?;
     let changes = changes_since(&path, &merge_base, &head)?;
     let bytes = check_changes(&path, &changes, req)?;
-    check_history(&path, &base_tip, &head, req)?;
+    check_history(&path, &base_tip, &head, &changes, req)?;
+    let workflows = if req.workflows {
+        workflow_changes(&path, &changes, &merge_base, &head)?
+    } else {
+        Vec::new()
+    };
     let sent = repo_commits(&path, &[&format!("{base_tip}..{head}")])?;
     let texts = [
         ("the title", req.title),
@@ -178,6 +201,7 @@ pub fn publish_with(
         head: head.clone(),
         merge_base,
         paths: changes.iter().map(|c| c.path.clone()).collect(),
+        workflows,
         ..review
     };
     if req.check_only {
@@ -298,6 +322,7 @@ fn facts_of(
         docs_or_comments_only: all_docs || (whole && code_lines == 0),
         paths: Vec::new(),
         diff: sendable.then_some(diff),
+        workflows: Vec::new(),
     })
 }
 
@@ -512,7 +537,9 @@ fn check_changes(path: &Path, changes: &[Change], req: &Request) -> Result<u64, 
         ));
     }
     for c in changes {
-        if let Some(why) = refused_path(&c.path) {
+        if let Some(why) = refused_path(&c.path)
+            && !(req.workflows && is_workflow_file(&c.path))
+        {
             return refuse(format!("{} is never published: {why}", c.path));
         }
         if c.mode == MODE_SUBMODULE {
@@ -543,10 +570,70 @@ fn check_changes(path: &Path, changes: &[Change], req: &Request) -> Result<u64, 
     Ok(total)
 }
 
+/// The whole patch of each changed workflow file, or a refusal when it cannot be shown whole.
+fn workflow_changes(
+    path: &Path,
+    changes: &[Change],
+    fork: &str,
+    head: &str,
+) -> Result<Vec<WorkflowChange>, WorktreeError> {
+    let touched: Vec<&Change> = changes
+        .iter()
+        .filter(|c| is_workflow_file(&c.path))
+        .collect();
+    if touched.len() > MAX_WORKFLOW_FILES {
+        return refuse(format!(
+            "more than {MAX_WORKFLOW_FILES} workflow files changed; publish them in smaller pieces"
+        ));
+    }
+    let mut total = 0usize;
+    let mut out = Vec::with_capacity(touched.len());
+    for c in touched {
+        if c.mode == MODE_SYMLINK {
+            return refuse(format!("{} is a link; a workflow must be a file", c.path));
+        }
+        let spec = format!(":(literal){}", c.path);
+        // `--text`: an attribute must not turn the patch into "binary files differ".
+        let diff = git(
+            path,
+            &[
+                "diff",
+                "-U5",
+                "--text",
+                "--no-color",
+                "--no-renames",
+                "--no-textconv",
+                "--no-ext-diff",
+                fork,
+                head,
+                "--",
+                &spec,
+            ],
+        )?;
+        total += diff.len();
+        if diff.is_empty() || diff.contains('\0') || total > MAX_WORKFLOW_DIFF_BYTES {
+            return refuse(format!(
+                "the workflow change is too large to show whole on a card ({MAX_WORKFLOW_DIFF_BYTES} bytes at most); make it smaller"
+            ));
+        }
+        out.push(WorkflowChange {
+            path: c.path.clone(),
+            diff,
+        });
+    }
+    Ok(out)
+}
+
 /// Every file version in every commit a push would carry, whatever the final diff shows: a
 /// credential added in one commit and removed in the next is still in the history that goes up, and
 /// so is every commit message (a squash merge copies those to the default branch).
-fn check_history(path: &Path, base: &str, head: &str, req: &Request) -> Result<(), WorktreeError> {
+fn check_history(
+    path: &Path,
+    base: &str,
+    head: &str,
+    changes: &[Change],
+    req: &Request,
+) -> Result<(), WorktreeError> {
     let range = format!("{base}..{head}");
     if git(path, &["rev-list", "--merges", "--count", &range])? != "0" {
         return refuse("the branch holds a merge commit; rebase it onto the base first");
@@ -568,7 +655,13 @@ fn check_history(path: &Path, base: &str, head: &str, req: &Request) -> Result<(
             if seen > MAX_HISTORY_BLOBS {
                 return refuse("the commits carry too many files to check; publish smaller pieces");
             }
-            if let Some(why) = refused_path(&c.path) {
+            // A workflow file may be carried only when it is in the change the owner reads.
+            let carried = req.workflows
+                && is_workflow_file(&c.path)
+                && changes.iter().any(|f| f.path == c.path);
+            if let Some(why) = refused_path(&c.path)
+                && !carried
+            {
                 return refuse(format!(
                     "{} is in the history and is never published: {why}",
                     c.path
@@ -872,6 +965,7 @@ mod tests {
                 expect_head: None,
                 expect_merge_base: None,
                 review: true,
+                workflows: false,
             }
         }
 
@@ -1274,6 +1368,85 @@ mod tests {
             );
             assert!(!f.remote_has("feat/x"));
         }
+    }
+
+    #[test]
+    fn a_workflow_change_is_shown_whole_and_pushed_only_at_the_approved_commit() {
+        let f = fixture();
+        f.commit(".github/workflows/ci.yml", "on: push\njobs: {}\n");
+        let mut req = f.req("feat/x");
+        req.workflows = true;
+        req.check_only = true;
+        let plan = f.publish(&req).unwrap();
+        assert_eq!(plan.workflows.len(), 1);
+        assert_eq!(plan.workflows[0].path, ".github/workflows/ci.yml");
+        assert!(plan.workflows[0].diff.contains("+on: push"), "{plan:?}");
+
+        req.check_only = false;
+        assert!(refusal(f.publish(&req)).contains("approved"));
+        f.commit("src/a.txt", "later\n");
+        req.expect_head = Some(&plan.head);
+        assert!(refusal(f.publish(&req)).contains("not the reviewed commit"));
+        assert!(!f.remote_has("feat/x"));
+
+        let now = run(&f.worktree, &["rev-parse", "HEAD"]);
+        req.expect_head = Some(&now);
+        f.publish(&req).unwrap();
+        assert!(f.remote_has("feat/x"));
+    }
+
+    #[test]
+    fn carrying_workflows_opens_nothing_else_in_the_ci_folder() {
+        for file in [
+            ".github/actions/x/action.yml",
+            ".github/dependabot.yml",
+            "sub/.github/workflows/ci.yml",
+            ".husky/pre-commit",
+        ] {
+            let f = fixture();
+            f.commit(file, "x: 1\n");
+            let mut req = f.req("feat/x");
+            req.workflows = true;
+            req.check_only = true;
+            assert!(
+                refusal(f.publish(&req)).contains("never published"),
+                "{file}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_workflow_the_card_would_not_show_is_refused() {
+        // Added and removed again: in the history that goes up, but not in the change read.
+        let f = fixture();
+        f.commit(".github/workflows/ci.yml", "on: push\n");
+        run(&f.worktree, &["rm", "-q", ".github/workflows/ci.yml"]);
+        f.commit("src/a.txt", "one\n");
+        let mut req = f.req("feat/x");
+        req.workflows = true;
+        req.check_only = true;
+        assert!(refusal(f.publish(&req)).contains("in the history"));
+
+        let f = fixture();
+        let long = "# padding\n".repeat(MAX_WORKFLOW_DIFF_BYTES / 8);
+        f.commit(".github/workflows/ci.yml", &long);
+        let mut req = f.req("feat/x");
+        req.workflows = true;
+        req.check_only = true;
+        req.max_bytes = 1 << 20;
+        assert!(refusal(f.publish(&req)).contains("too large to show"));
+    }
+
+    #[test]
+    fn a_replace_ref_does_not_hide_a_workflow_from_the_checks() {
+        let f = fixture();
+        f.commit("src/a.txt", "one\n");
+        let harmless = run(&f.worktree, &["rev-parse", "HEAD"]);
+        f.commit(".github/workflows/ci.yml", "on: push\n");
+        let real = run(&f.worktree, &["rev-parse", "HEAD"]);
+        run(&f.worktree, &["replace", &real, &harmless]);
+        assert!(refusal(f.publish(&f.req("feat/x"))).contains("never published"));
+        assert!(!f.remote_has("feat/x"));
     }
 
     #[test]

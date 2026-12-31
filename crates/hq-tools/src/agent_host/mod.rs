@@ -404,6 +404,10 @@ pub struct PublishAsk {
     /// always did.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub review: bool,
+    /// Carry GitHub workflow files, for the owner to read and approve. Sent only for a branch
+    /// that changes one, so an older host is never asked about it otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub workflows: bool,
 }
 
 /// What the host's checks found, and the pull request once it is open.
@@ -432,6 +436,16 @@ pub struct PublishOutcome {
     pub paths: Vec<String>,
     #[serde(default)]
     pub diff: Option<String>,
+    /// The workflow files the branch changes, with their patches.
+    #[serde(default)]
+    pub workflows: Vec<WorkflowChange>,
+}
+
+/// One changed workflow file and its whole patch.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
+pub struct WorkflowChange {
+    pub path: String,
+    pub diff: String,
 }
 
 /// A pull request whose check status the host reads with its own `gh` login.
