@@ -389,10 +389,20 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
         };
         match env.crew.start(&job).await {
             Ok(session) => {
+                let harness = env
+                    .db
+                    .with_conn(|c| hq_db::harness_sessions_registry::get(c, &session))?
+                    .map(|row| format!(" ({})", row.harness))
+                    .unwrap_or_default();
                 env.db.with_conn(|c| {
                     goals::add_helper(c, &goal.id, &task.task_id, &session, "work", env.now)?;
                     goals::count_start(c, &goal.id)
                 })?;
+                env.log(
+                    goal,
+                    "working",
+                    &format!("{}: a helper started{harness}", task.display_id),
+                )?;
                 free -= 1;
                 used += 1;
             }

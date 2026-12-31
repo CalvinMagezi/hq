@@ -899,6 +899,75 @@ pub fn events(conn: &Connection, goal_id: &str, limit: usize) -> Result<Vec<Even
     Ok(rows)
 }
 
+/// An event with its place in the record, for telling the owner what is new.
+#[derive(Debug, Clone)]
+pub struct Recorded {
+    pub id: i64,
+    pub event: Event,
+}
+
+/// Events of a goal after `after_id` that are no older than `since`, oldest first.
+pub fn events_after(
+    conn: &Connection,
+    goal_id: &str,
+    after_id: i64,
+    since: i64,
+) -> Result<Vec<Recorded>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, kind, text, at FROM goal_events \
+         WHERE goal_id = ?1 AND id > ?2 AND at >= ?3 ORDER BY id",
+    )?;
+    let rows = stmt
+        .query_map(params![goal_id, after_id, since], |r| {
+            Ok(Recorded {
+                id: r.get(0)?,
+                event: Event {
+                    kind: r.get(1)?,
+                    text: r.get(2)?,
+                    at: r.get(3)?,
+                },
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Whether the goal logged exactly this at or before `upto_id`, no longer ago than `since`.
+pub fn logged_before(
+    conn: &Connection,
+    goal_id: &str,
+    event: &Event,
+    upto_id: i64,
+    since: i64,
+) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM goal_events WHERE goal_id = ?1 AND kind = ?2 \
+         AND text = ?3 AND id <= ?4 AND at >= ?5)",
+        params![goal_id, event.kind, event.text, upto_id, since],
+        |r| r.get(0),
+    )?)
+}
+
+/// `(last event said, when)` for a goal the owner has been told about.
+pub fn reported(conn: &Connection, goal_id: &str) -> Result<Option<(i64, i64)>> {
+    Ok(conn
+        .query_row(
+            "SELECT event_id, said_at FROM goal_reports WHERE goal_id = ?1",
+            [goal_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub fn set_reported(conn: &Connection, goal_id: &str, event_id: i64, now: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO goal_reports (goal_id, event_id, said_at) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(goal_id) DO UPDATE SET event_id = ?2, said_at = ?3",
+        params![goal_id, event_id, now],
+    )?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Helper {
     pub session_id: String,

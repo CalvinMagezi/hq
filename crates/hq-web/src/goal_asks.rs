@@ -18,5 +18,7 @@ pub(crate) async fn after_answer(state: &WsState, ask: &Ask, answers: &Answers) 
     };
     let out = answer(&cx, ask, answers).await?;
     state.announce_change("tasks");
+    // The owner just tapped: a start is confirmed in chat now, not at the next pass.
+    crate::goals_runner::report(state);
     Some(out)
 }
