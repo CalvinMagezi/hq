@@ -157,12 +157,22 @@ fn another_size_or_another_pane_is_painted_afresh() {
 #[test]
 fn a_quiet_pane_holds_the_answer_and_an_ended_one_says_how_it_ended() {
     let host = Running::start();
-    let mut c = host.spawn("a", "echo ready; read x; exit 3");
+    let mut c = host.spawn("a", "printf ready; sleep 0.1; echo; read x; exit 3");
     let mut viewer = Viewer::default();
     viewer.until(&mut c, "a", "ready");
-    let started = Instant::now();
-    viewer.ask(&mut c, "a", 400);
-    assert!(started.elapsed() >= Duration::from_millis(400));
+    // A terminal may hand over a word and the end of its line apart, and the second one is news too.
+    // So the pane is quiet only once an answer brings nothing, and that answer was held to the end.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(Instant::now() < deadline, "the pane never went quiet");
+        let started = Instant::now();
+        let r = viewer.ask(&mut c, "a", 400);
+        if text(&r["output"]).is_empty() {
+            assert!(r["paint"].is_null(), "{r}");
+            assert!(started.elapsed() >= Duration::from_millis(400));
+            break;
+        }
+    }
     c.call("agent.send_text", json!({ "name": "a", "text": "\n" }))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
