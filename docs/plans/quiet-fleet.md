@@ -26,6 +26,14 @@ only they can decide were lost among them.
    * `loses_work`: also at once, and owner-only, for a prompt that would lose work.
    * `everything`: today's behaviour, every prompt at once and owner-only.
    Sessions nobody else answers for (started by hand, no policy, no chat) always ask at once.
+   * **The helper desk** (`crates/hq-web/src/session_driver/desk.rs`). HQ answers a blocked helper
+     that no chat or lead is answering, after 45 seconds (5 minutes for one an outside agent
+     started). A model with no tools picks a one-time answer, turns the dialog down, or waits. What
+     only the owner may allow, and what it cannot settle, becomes one question card
+     (`helper_asks.rs`) whose answer is passed to the helper. A helper a chat drives gets the card
+     only if it is still blocked after 10 minutes. While the desk has a block, the supervisor raises
+     nothing for it. The owner never has to open a helper's screen.
+
 4. **Fleet digest.** A finished or stopped helper no longer gets its own Fyi. One item per local
    day (source `fleet-digest`, dedup key `fleet-digest-<YYYY-MM-DD>`) is rewritten in place:
    "7 helpers finished today", "5 ready to check, 2 stopped". Counts come from the session event

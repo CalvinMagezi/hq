@@ -1917,14 +1917,19 @@ async fn an_escalation_is_loud_at_once_and_counts_for_the_owner() {
 }
 
 #[tokio::test]
-async fn a_session_nobody_answers_for_still_asks_the_owner_at_once() {
+async fn a_helper_no_chat_drives_is_left_to_hq_before_the_owner_is_told() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::open_memory().unwrap();
     seed(&db, "hs-alone");
     let blocked = fake_host(tmp.path(), &[("hs-alone", "blocked", 3)], "Approve?");
+    let fleet = quiet(hq_core::config::HelperPolicy::Nothing);
 
-    sweep_fleet(&db, &blocked, quiet(hq_core::config::HelperPolicy::Nothing)).await;
-    assert_eq!(alert_count(&db), 1);
+    sweep_fleet(&db, &blocked, fleet).await;
+    assert_eq!(alert_count(&db), 0, "HQ's helper desk answers it first");
+
+    age_block_past_fleet_grace(&db, "hs-alone");
+    sweep_fleet(&db, &blocked, fleet).await;
+    assert_eq!(alert_count(&db), 1, "still standing after the grace");
     assert_eq!(owner_only_of_blocks(&db), [true]);
 }
 

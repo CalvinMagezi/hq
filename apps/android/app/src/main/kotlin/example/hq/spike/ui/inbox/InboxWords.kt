@@ -363,7 +363,10 @@ object InboxWords {
         val lines = description.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val readIt = lines.indexOfFirst { it.startsWith("Read it with") }
         val before = if (readIt >= 0) lines.take(readIt) else lines
-        val candidates = before.drop(1).filter { !it.startsWith("<") && !it.startsWith("```") && it.any(Char::isLetter) }
+        // A quoted screen is the helper's words; the lines that mark where it starts and ends are not.
+        val quoted = HelperWords.excerptLines(description).map { it.trim() }.filter { it.isNotEmpty() }
+        val said = quoted.ifEmpty { before.drop(1).filter { it != HelperWords.OUTPUT_OPEN && it != HelperWords.OUTPUT_CLOSE } }
+        val candidates = said.filter { !it.startsWith("<") && !it.startsWith("```") && it.any(Char::isLetter) }
         // The question, not the choices under it: the last line that asks something, else the last line.
         val line = (candidates.lastOrNull { it.endsWith("?") } ?: candidates.lastOrNull()).orEmpty()
         return if (line.length > MAX_BODY) line.take(MAX_BODY).trimEnd() + "…" else line

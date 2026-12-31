@@ -204,6 +204,9 @@ class InboxWordsTest {
     @Test fun theQuestionIsPickedNotTheChoicesUnderIt() {
         assertEquals("Do you want to edit Chat.dc.html?", InboxWords.lastLine(blocked))
         assertEquals("Proceed", InboxWords.lastLine("Session s on h is blocked on a prompt or approval:\nProceed\nRead it with x"))
+        // A screen with no question in it: the line that closes the quote is never the question.
+        assertEquals("Running the tests now", InboxWords.lastLine("Session s on h is blocked on a prompt or approval:\n----- session output -----\nRunning the tests now\n----- end session output -----\nRead it with x"))
+        assertEquals("", InboxWords.lastLine("Session s on h is blocked on a prompt or approval:\n----- session output -----\n----- end session output -----\nRead it with x"))
     }
 
     @Test fun aTaskReadyToCheckIsNotOfferedAsAllow() {

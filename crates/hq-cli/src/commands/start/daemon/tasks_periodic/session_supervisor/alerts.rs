@@ -64,8 +64,10 @@ impl FleetQuiet {
         driver_grace: Duration,
     ) -> BlockRule {
         let owned = Self::owns(db, row);
+        // HQ's helper desk answers any helper it runs, so none of them is news at once. The
+        // owner's own desktop panes are theirs.
         let quiet = self.enabled
-            && owned
+            && (owned || row.origin != registry::ORIGIN_DESKTOP)
             && self.policy != HelperPolicy::Everything
             && !self.grace.is_zero();
         BlockRule {
@@ -443,6 +445,14 @@ fn raise_unanswered(
 ) {
     let grace = rule.grace;
     if grace.is_zero() {
+        return;
+    }
+    // The helper desk is answering it, or has put its own card up.
+    let (id, now) = (row.id.clone(), chrono::Utc::now().timestamp());
+    if matches!(
+        db.with_conn(move |c| hq_db::helper_desk::holds(c, &id, now)),
+        Ok(true)
+    ) {
         return;
     }
     let seq = agent.state_change_seq;
@@ -829,9 +839,17 @@ pub(super) fn badge_web_inbox(
         ),
     )
     .with_dedup_key(blocked_key(&row.id, seq))
-    .with_link(session_page(&row.id))
+    .with_link(chat_page(row))
     .owner_only(owner_only);
     let _ = hq_db::value_items::emit(db, &item);
+}
+
+/// The chat that watches the session, where the owner can answer in words.
+fn chat_page(row: &registry::HarnessSessionRow) -> String {
+    row.owner_thread.as_deref().map_or_else(
+        || session_page(&row.id),
+        |thread| format!("/chat?thread={thread}"),
+    )
 }
 
 /// The web app's page for one session, where every option of its dialog is a button.
