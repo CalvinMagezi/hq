@@ -8,7 +8,6 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import example.hq.spike.data.HqServices
 import example.hq.spike.engine.HqBinary
 import example.hq.spike.voice.Ears
 import example.hq.spike.voice.MediaPause
@@ -48,7 +47,7 @@ object Talks {
         val main = Handler(Looper.getMainLooper())
         return TalkSession(
             phone = Phone(app),
-            dial = { callee -> TalkSocket(HqServices.get(app).client, callee) },
+            dial = { callee -> TalkHq.dial(app, callee) },
             answered = { waits ->
                 val kept = prefs(app)
                 kept.edit()

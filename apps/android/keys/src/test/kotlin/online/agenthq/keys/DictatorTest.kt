@@ -99,6 +99,22 @@ class DictatorTest {
     }
 
     @Test
+    fun aMissingModelOrMicIsOneTapFromFixedAndOtherFailuresAreNot() {
+        for ((error, setup) in listOf(
+            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE to true,
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS to true,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY to false,
+        )) {
+            listen()
+            hq().triggerOnError(error)
+            assertEquals(setup, (states.last() as VoiceState.Problem).setup)
+        }
+        val open = voiceSetupIntent()
+        assertEquals("online.agenthq.action.VOICE_SETUP", open.action)
+        assertEquals("online.agenthq.app", open.`package`)
+    }
+
+    @Test
     fun whenTheBoxGoesWaitingKeysAreForgotten() {
         listen()
         hq().triggerOnPartialResults(words("bye"))

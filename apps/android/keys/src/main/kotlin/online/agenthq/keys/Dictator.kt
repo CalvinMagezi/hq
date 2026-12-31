@@ -15,16 +15,21 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.inputmethod.InputConnection
 
-/** What the mic is doing. [Problem.message] is a string resource that says what to do about it. */
+/**
+ * What the mic is doing. [Problem.message] is a string resource that says what to do about it; with [Problem.setup] a tap on the
+ * line opens HQ's screen that does it.
+ */
 internal sealed interface VoiceState {
     data object Off : VoiceState
     data object Starting : VoiceState
     data object Listening : VoiceState
-    data class Problem(val message: Int) : VoiceState
+    data class Problem(val message: Int, val setup: Boolean = false) : VoiceState
 }
 
 /** The HQ app, whose speech model does the listening. */
 private const val HQ_PACKAGE = "online.agenthq.app"
+/** HQ's screen that fetches the speech model and asks for the mic (`VoiceSetupActivity`). */
+private const val ACTION_VOICE_SETUP = "online.agenthq.action.VOICE_SETUP"
 /** Tells HQ this is someone dictating: it waits through pauses and ends on stop. */
 private const val EXTRA_DICTATE = "online.agenthq.extra.DICTATE"
 /** How long a key waits for the last words before it goes in anyway: long enough for a model that is still loading. */
@@ -161,9 +166,9 @@ internal class Dictator(
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                         if (heard) VoiceState.Off else VoiceState.Problem(R.string.voice_nothing)
-                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> VoiceState.Problem(R.string.voice_no_model)
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> VoiceState.Problem(R.string.voice_no_model, setup = true)
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> VoiceState.Problem(R.string.voice_busy)
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> VoiceState.Problem(R.string.voice_no_permission)
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> VoiceState.Problem(R.string.voice_no_permission, setup = true)
                     else -> VoiceState.Problem(R.string.voice_failed)
                 },
             )
@@ -179,6 +184,9 @@ internal class Dictator(
             results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
     }
 }
+
+/** Opens HQ's voice setup, from the keyboard. */
+internal fun voiceSetupIntent(): Intent = Intent(ACTION_VOICE_SETUP).setPackage(HQ_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
 /** HQ's recogniser, and only from an HQ app signed with the same key as this keyboard. */
 private fun hqRecognizer(context: Context): ComponentName? {

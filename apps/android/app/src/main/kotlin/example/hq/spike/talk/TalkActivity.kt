@@ -13,15 +13,26 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import example.hq.spike.LinkActivity
 import example.hq.spike.R
 import example.hq.spike.ShellActivity
+import example.hq.spike.ShownHq
 import example.hq.spike.data.Clip
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
@@ -36,9 +47,13 @@ import example.hq.spike.ui.inbox.InboxDetails
 import example.hq.spike.ui.inbox.InboxViewModel
 import example.hq.spike.ui.inbox.NeedsTray
 import example.hq.spike.ui.inbox.NeedsTrayPage
+import example.hq.spike.ui.pairing.PillButton
 import example.hq.spike.ui.shell.Links
 import example.hq.spike.ui.shell.Words
 import example.hq.spike.ui.theme.HqTheme
+import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.webhost.WebHostScreen
+import example.hq.spike.ui.webhost.WebPage
 import example.hq.spike.voice.AssistantRole
 import example.hq.spike.voice.SheetLock
 import example.hq.spike.voice.VoiceEngines
@@ -103,7 +118,7 @@ class TalkActivity : ComponentActivity() {
                         onOpenChat = { openChat("hq://chat") }, onWaiting = { cardAt.value = it.orEmpty() }, onForget = ::forget, onCopy = ::copy, onAppInfo = ::appInfo,
                     ),
                 )
-                if (lock.open.value) cardAt.value?.let { Cards(it) }
+                if (lock.open.value) cardAt.value?.let { if (ShownHq.target(this) == null) Cards(it) else FarCards(it) }
             }
         }
         away { it.talkAway() }
@@ -128,6 +143,18 @@ class TalkActivity : ComponentActivity() {
         }
         // The page that offers more of the same belongs to Needs you, not to a talk.
         LaunchedEffect(ui.allowed) { if (ui.allowed != null) inbox.actions.onAllowedDone() }
+    }
+
+    /** What waits on the other device's HQ, on its own page: this device's cards are not the ones the talk is about. */
+    @Composable
+    private fun FarCards(at: String) {
+        val close = { cardAt.value = null }
+        Column(Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding()) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { PillButton(stringResource(R.string.talk_back), primary = false, onClick = close) }
+            Box(Modifier.weight(1f)) {
+                WebHostScreen(page = WebPage.Hub, onClose = close, entry = if (at.isEmpty()) "/inbox" else "/inbox/" + Uri.encode(at))
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -196,7 +223,8 @@ class TalkActivity : ComponentActivity() {
     }
 
     private fun openChat(link: String) {
-        startActivity(Intent(this, ShellActivity::class.java).setData(Uri.parse(link)).putExtra(Links.EXTRA, link).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        // While this device shows another HQ, the talk was with that one, so its chat is what opens.
+        startActivity(Intent(this, ShellActivity::class.java).setData(Uri.parse(link)).putExtra(Links.EXTRA, link).putExtra(LinkActivity.OUTSIDE, ShownHq.target(this) != null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
     }
 
@@ -212,10 +240,10 @@ class TalkActivity : ComponentActivity() {
         val id = session.state.value.id ?: return
         lifecycleScope.launch {
             note.value = try {
-                HqServices.get(applicationContext).client.forgetTalk(id)
+                TalkHq.client(applicationContext).forgetTalk(id)
                 getString(R.string.talk_over_forgotten)
             } catch (_: HqUnavailable) {
-                getString(R.string.talk_phone_no_hq)
+                getString(if (ShownHq.target(applicationContext) != null) R.string.talk_phone_no_far_hq else R.string.talk_phone_no_hq)
             }
         }
     }
@@ -224,7 +252,7 @@ class TalkActivity : ComponentActivity() {
     private fun away(ask: suspend (HqClient) -> TalkAway) {
         lifecycleScope.launch {
             try {
-                away.value = ask(HqServices.get(applicationContext).client)
+                away.value = ask(TalkHq.client(applicationContext))
             } catch (_: HqUnavailable) {
                 // The choice stays where it was, which is what holds.
             }

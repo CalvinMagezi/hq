@@ -9,6 +9,9 @@ export const MIRROR_KEY = 'hq-mirror'
 /** Where the app leaves words typed in its capture sheet, for the chat box (`WebHost.wordsScript`). */
 export const MIRROR_WORDS_KEY = 'hq-mirror-words'
 export const LEAVE_MIRROR_PATH = '/__hq/own'
+/** Set by an app that can hold a talk with the HQ it mirrors; an older one does not, and no button is drawn. */
+export const MIRROR_TALK_KEY = 'hq-mirror-talk'
+export const TALK_PATH = '/__hq/talk'
 
 export function isMirrored(): boolean {
   try {
@@ -30,6 +33,24 @@ export function useOfferLeaveMirror(): void {
   useEffect(() => {
     if (isMirrored()) document.documentElement.setAttribute('data-mirror', '1')
   }, [])
+}
+
+/** True on a mirrored page whose app can hold the talk. False on the first render, so hydration matches. */
+export function useMirrorTalk(): boolean {
+  const [can, setCan] = useState(false)
+  useEffect(() => {
+    try {
+      setCan(isMirrored() && window.sessionStorage.getItem(MIRROR_TALK_KEY) === '1')
+    } catch {
+      setCan(false)
+    }
+  }, [])
+  return can
+}
+
+/** Asks the app for a talk; this device hears and speaks, and the HQ on the screen answers. */
+export function askForTalk(): void {
+  window.location.assign(TALK_PATH)
 }
 
 export function leaveMirror(): void {
