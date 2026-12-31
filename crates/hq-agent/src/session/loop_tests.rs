@@ -3187,7 +3187,7 @@ async fn a_message_that_needs_a_deferred_tool_gets_one_line_naming_it() {
     );
 
     // Shown once, and followed because the model then loaded the tool it named.
-    let counts = routing_counts(&db, |c| c.hints_followed == 1).await;
+    let counts = routing_counts(&db, |c| c.hints_shown == 1 && c.hints_followed == 1).await;
     assert_eq!(
         (counts.hints_shown, counts.hints_followed),
         (1, 1),
@@ -3232,7 +3232,6 @@ async fn a_hinted_tool_arrives_ready_to_run_when_the_tool_list_is_held_still() {
         );
         assert!(note.content.contains("  schema: {"), "{}", note.content);
     }
-    // The two counts are separate writes off the turn's path, so wait for both.
     let counts = routing_counts(&db, |c| c.hints_shown == 1 && c.hints_followed == 1).await;
     assert_eq!(
         (counts.hints_shown, counts.hints_followed, counts.searches()),
