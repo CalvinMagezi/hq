@@ -6,6 +6,7 @@
 //! - [`file`]: the only writer that puts a task in a goal.
 //! - [`checks`]: how evidence and done lines are tested.
 //! - [`pass`]: the loop: check what was handed in, stop when met, plan and hand out.
+//! - [`report`]: what the owner is told in chat about a goal, in HQ's own words, with no model.
 
 pub mod answers;
 pub mod checks;
@@ -14,6 +15,7 @@ pub mod file;
 pub mod note;
 pub mod pass;
 pub mod plan;
+pub mod report;
 pub mod review;
 pub mod tools;
 pub mod view;

@@ -2,8 +2,8 @@
 //! harness sessions, its checks and planning are one-shot model calls with no tools. One pass runs
 //! at a time, off the driver's tick, since a check can take minutes.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::WsState;
 
 const SPAWN_TOOL: &str = "harness_session_spawn";
+const NOTICE_KIND: &str = "goal";
 /// How much of one page or file the checker reads.
 const EVIDENCE_CHARS: usize = 4_000;
 const MAX_EVIDENCE: usize = 6;
@@ -201,9 +202,49 @@ fn weekly(state: &WsState) {
     }
 }
 
+/// Says in chat what is new about the goals. A chat with a reply under way hears it next time, so
+/// the line does not land in the middle of it.
+pub(crate) fn report(state: &WsState) {
+    // Composed, posted and marked as one, so two callers cannot say the same thing.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = chrono::Utc::now().timestamp();
+    let updates = match hq_tools::goals::report::pending(&state.db, now) {
+        Ok(updates) => updates,
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "goals: could not read what to report");
+            return;
+        }
+    };
+    for update in updates {
+        let replying = state
+            .active_chat_turns
+            .try_read()
+            .map_or(true, |turns| turns.contains_key(&update.thread_id));
+        if replying {
+            continue;
+        }
+        // A notice: the owner reads it, and no model is shown it as something HQ said in a turn.
+        let meta = json!({
+            (hq_db::chat::NOTICE_KEY): {
+                "kind": NOTICE_KIND,
+                "subject": format!("{}:{}", update.goal_id, update.upto),
+                "goal": update.goal_id,
+            }
+        });
+        if crate::ws::post_assistant_message(state, &update.thread_id, &update.text, &meta)
+            .is_some()
+            && let Err(e) = hq_tools::goals::report::said(&state.db, &update, now)
+        {
+            tracing::warn!(error = %format!("{e:#}"), "goals: could not mark a report as said");
+        }
+    }
+}
+
 /// Starts one pass unless one is still running.
 pub(crate) fn tick(state: &Arc<WsState>) {
     weekly(state);
+    report(state);
     let open = state
         .db
         .with_conn(|c| hq_db::goals::list(c, false))
@@ -248,12 +289,63 @@ pub(crate) fn tick(state: &Arc<WsState>) {
         if let Err(e) = pass::run(&env).await {
             tracing::warn!(error = %format!("{e:#}"), "goals: pass failed");
         }
+        report(&state);
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::checker;
+    use std::sync::Arc;
+
+    use super::{checker, report};
+    use crate::WsState;
+    use hq_core::goal::{Spec, State};
+
+    #[test]
+    fn a_started_goal_is_said_once_as_a_notice_in_the_main_chat() {
+        let vault = std::env::temp_dir().join(format!("hq-goals-test-{}", uuid::Uuid::new_v4()));
+        let state = Arc::new(WsState::new(vault, None));
+        let now = chrono::Utc::now().timestamp();
+        let main = state
+            .db
+            .with_conn(|c| {
+                let spec: Spec = serde_json::from_value(serde_json::json!({
+                    "title": "A list of guests worth inviting",
+                    "why": "Better guests",
+                    "area": "experiment",
+                    "done": [{"text": "they pass", "check": {"kind": "count"}, "target": 2}],
+                    "first_steps": [],
+                    "ends_in_days": 30,
+                    "review_every_days": 14,
+                    "helpers_at_once": 2,
+                    "owner_reserve_percent": 30.0,
+                }))?;
+                let goal = hq_db::goals::insert(c, &spec, State::Ready, None, now)?;
+                hq_db::goals::transition(c, &goal.id, &[State::Ready], State::Active, None, now)?;
+                hq_db::goals::log(c, &goal.id, "started", "Started.", now)?;
+                Ok(hq_db::chat::main_thread(c)?.thread_id)
+            })
+            .unwrap();
+        report(&state);
+        report(&state);
+        let said = state
+            .db
+            .with_conn(|c| hq_db::chat::get_messages(c, &main, 10))
+            .unwrap();
+        assert_eq!(said.len(), 1);
+        assert!(said[0].content.starts_with("I've started the goal"));
+        assert!(
+            state
+                .db
+                .with_conn(|c| hq_db::chat::notice_exists(
+                    c,
+                    &main,
+                    "goal",
+                    &format!("goal-1:{}", 1)
+                ))
+                .unwrap()
+        );
+    }
 
     #[test]
     fn a_step_is_checked_by_another_family_where_one_is_set_up() {
