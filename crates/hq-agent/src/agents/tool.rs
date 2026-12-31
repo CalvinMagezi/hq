@@ -20,6 +20,7 @@ use super::model_select::OnModelUnavailable;
 use super::service::AgentService;
 use super::types::{
     ChildExecContext, ChildMode, ChildOutcome, ChildPlan, ChildRequest, ChildStatus,
+    floored_timeout,
 };
 
 /// Children run at once when the caller does not say.
@@ -63,7 +64,9 @@ impl AgentTool for SpawnSubagentsTool {
     }
 
     fn description(&self) -> &str {
-        "Delegate work to child agents. Provide one `task` or a list of `tasks`, \
+        "Delegate work to child agents. These run inside HQ, for quick lookups: give research, larger \
+         work and anything asked of the owner's fleet to their computers with `harness_session_spawn`. \
+         Provide one `task` or a list of `tasks`, \
          and a `mode`: 'single' (one child), 'parallel' (independent children run \
          concurrently), 'race' (first success wins, the rest are cancelled), or \
          'graph' (children with `depends_on` scheduled in dependency order). Each \
@@ -124,6 +127,10 @@ impl AgentTool for SpawnSubagentsTool {
 
         if requests.is_empty() {
             return Ok(text_result("No tasks provided.", None));
+        }
+        let default = self.service.default_timeout();
+        for r in &mut requests {
+            r.timeout_secs = Some(floored_timeout(&r.agent_type, r.timeout_secs, default));
         }
 
         let max_concurrent = args

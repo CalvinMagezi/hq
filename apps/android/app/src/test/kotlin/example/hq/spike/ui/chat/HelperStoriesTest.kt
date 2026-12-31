@@ -4,6 +4,7 @@ import example.hq.spike.data.LaneReading
 import example.hq.spike.data.LaneReport
 import example.hq.spike.data.LaneWindow
 import example.hq.spike.data.WatchedSession
+import example.hq.spike.data.WorkItem
 import example.hq.spike.ui.helpers.LaneTone
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -20,6 +21,13 @@ class HelperStoriesTest {
     private fun lane(lane: String, used: Double?, warn: Boolean = false, block: Boolean = false) =
         LaneReading(lane, listOf(LaneWindow("the week", used, "2026-12-19T13:00:00Z", warn, block, false, null)), "live", null, 30)
 
+    private fun helper(id: String, agent: String = "claude-code", job: Boolean = false, waiting: Boolean = false, title: String = "") =
+        WorkItem(id = id, job = job, waiting = waiting, title = title, since = "", agent = agent)
+
+    /** The circles when Work lists exactly the helpers the chat watches and counts as running. */
+    private fun stories(ui: SessionsUi) =
+        HelperStories.stories(ui, ui.live.map { helper(it.id, it.harness, waiting = it.needsAnswer) }, "Agent", "this phone", now)
+
     @Test fun eachKnownAgentGetsTwoLettersThatDoNotClash() {
         assertEquals("CL", HelperStories.initials("claude-code"))
         assertEquals("CX", HelperStories.initials("codex"))
@@ -34,11 +42,15 @@ class HelperStoriesTest {
         assertEquals("?", HelperStories.initials("--"))
     }
 
-    @Test fun oneCirclePerRunningHelperAndNoneForAnEndedOne() {
-        val ui = SessionsUi(sessions = listOf(session("a"), session("b", running = false, status = "done"), session("c", harness = "codex")))
-        val stories = HelperStories.stories(ui, "Agent", now)
-        assertEquals(listOf("a", "c"), stories.map { it.id })
-        assertTrue(HelperStories.stories(SessionsUi(), "Agent", now).isEmpty())
+    @Test fun theCirclesAreTheHelpersInTheWorkListInItsOrder() {
+        val ui = SessionsUi(sessions = listOf(session("a"), session("old"), session("c", harness = "codex")))
+        val work = listOf(helper("c", "codex"), helper("j", job = true), helper("a"), helper("x", "opencode", title = "Review"))
+        val stories = HelperStories.stories(ui, work, "Agent", "this phone", now)
+        // A job is not a helper, and a session Work no longer lists has no circle. One the chat does not watch leads to Work.
+        assertEquals(listOf("c", "a", "x"), stories.map { it.id })
+        assertEquals(listOf(false, false, true), stories.map { it.toWork })
+        assertEquals("Review", stories.last().caption)
+        assertTrue(HelperStories.stories(ui, emptyList(), "Agent", "this phone", now).isEmpty())
     }
 
     @Test fun theRingIsTheLanesRoomAndAnUnreadLaneIsNeverDrawnAsEmpty() {
@@ -46,7 +58,7 @@ class HelperStoriesTest {
             sessions = listOf(session("a"), session("b", harness = "codex"), session("c", harness = "opencode")),
             lanes = LaneReport(true, listOf(lane("claude", 38.0), lane("codex", 97.0, warn = true, block = true))),
         )
-        val by = HelperStories.stories(ui, "Agent", now).associateBy { it.id }
+        val by = stories(ui).associateBy { it.id }
         assertEquals(62, by.getValue("a").leftPercent)
         assertEquals(LaneTone.Ok, by.getValue("a").tone)
         assertEquals(3, by.getValue("b").leftPercent)
@@ -57,13 +69,13 @@ class HelperStoriesTest {
 
     @Test fun beforeTheAllowanceIsReadOrWhenReadingIsOffTheRingHasNoAmount() {
         val s = listOf(session("a"))
-        assertNull(HelperStories.stories(SessionsUi(sessions = s), "Agent", now).single().leftPercent)
-        assertNull(HelperStories.stories(SessionsUi(sessions = s, lanes = LaneReport(false, listOf(lane("claude", 10.0)))), "Agent", now).single().leftPercent)
+        assertNull(stories(SessionsUi(sessions = s)).single().leftPercent)
+        assertNull(stories(SessionsUi(sessions = s, lanes = LaneReport(false, listOf(lane("claude", 10.0))))).single().leftPercent)
     }
 
     @Test fun theCaptionIsTheLabelThenTheAgentThenAPlainWordAndAWaitingHelperIsMarked() {
         val ui = SessionsUi(sessions = listOf(session("a", label = "Fix tests", wake = true), session("b"), session("c", harness = "")))
-        val by = HelperStories.stories(ui, "Agent", now).associateBy { it.id }
+        val by = stories(ui).associateBy { it.id }
         assertEquals("Fix tests", by.getValue("a").caption)
         assertTrue(by.getValue("a").waiting)
         assertEquals("claude-code", by.getValue("b").caption)

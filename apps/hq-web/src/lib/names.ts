@@ -1,5 +1,9 @@
 /** Display names for what a person sees: a helper's kind and the computer it runs on. */
+/** The `agent` of a helper that runs inside HQ, as `GET /api/work` names it. */
+export const OWN_AGENT = 'hq'
+
 const AGENT_NAMES: Record<string, string> = {
+  hq: 'HQ',
   'claude-code': 'Claude Code',
   claude: 'Claude',
   codex: 'Codex',

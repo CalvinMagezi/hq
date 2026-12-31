@@ -5,6 +5,9 @@ import org.json.JSONObject
 /** A step a job took, and whether it has finished. */
 data class WorkStep(val words: StepWords, val done: Boolean)
 
+/** The [WorkItem.agent] of a helper that runs inside HQ, on the phone itself: it has no session to open. */
+const val OWN_AGENT = "hq"
+
 /** One thing running beside the main chat (`GET /api/work`): a job sent beside a reply, or a helper at work. */
 data class WorkItem(
     val id: String,
@@ -25,7 +28,12 @@ data class WorkItem(
     /** A helper: its agent and its computer. */
     val agent: String = "",
     val host: String = "",
+    /** A helper at its own prompt with nothing running just now. */
+    val idle: Boolean = false,
 ) {
+    /** One of HQ's own helpers, not a coding agent on a computer. */
+    val own get() = !job && agent == OWN_AGENT
+
     companion object {
         /** Anything without an id or of a kind this app does not know is left out. */
         fun from(o: JSONObject): WorkItem? {
@@ -33,7 +41,7 @@ data class WorkItem(
             val kind = o.optString("kind")
             if (kind != "job" && kind != "helper") return null
             return WorkItem(
-                id = id, job = kind == "job", waiting = o.optString("state") == "waiting",
+                id = id, job = kind == "job", waiting = o.optString("state") == "waiting", idle = o.optString("state") == "idle",
                 title = o.optStringOrNull("title").orEmpty(), since = o.optString("since"),
                 now = o.optJSONObject("now").toStepWords(), last = o.optJSONObject("last").toStepWords(), steps = steps(o),
                 onHelper = o.optBoolean("on_helper"), agent = o.optString("agent"), host = o.optString("host"),

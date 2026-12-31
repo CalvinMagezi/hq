@@ -1,5 +1,6 @@
 package example.hq.spike.ui.helpers
 
+import example.hq.spike.data.OWN_AGENT
 import example.hq.spike.R
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqClient.HelperRow
@@ -66,6 +67,7 @@ object HelperWords {
     const val MAX_LINE = 140
 
     fun agentName(w: Words, harness: String): String = when (harness) {
+        OWN_AGENT -> "HQ"
         "claude-code", "claude" -> "Claude"
         "codex" -> "Codex"
         "cursor" -> "Cursor"
