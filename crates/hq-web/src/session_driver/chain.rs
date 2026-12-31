@@ -112,6 +112,10 @@ pub(super) fn assess(
     let Some(thread) = row.owner_thread.as_deref() else {
         return Close::Ignore;
     };
+    // The goal decides what follows its own step, so no "what next" turn here.
+    if super::goal_steps::handed_in(state, row, task) {
+        return Close::Ignore;
+    }
     let is_edge_terminal = reason == registry::WAKE_EDGE_TERMINAL;
     let mut follow_up = false;
     if !is_edge_terminal {

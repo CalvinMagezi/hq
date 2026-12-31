@@ -422,6 +422,15 @@ pub fn due_close(conn: &Connection, limits: &SettleLimits) -> Result<Vec<Harness
     Ok(rows)
 }
 
+/// Whether someone marked this helper to be kept open.
+pub fn is_kept(conn: &Connection, id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM harness_sessions WHERE id = ?1 AND keep_open = 1)",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
 /// Driven helpers that said `report_done` and went idle or done, and that nobody marked to keep:
 /// the ones a charter lets the driver close itself (`session_driver::charter`), without HQ being
 /// pinged or a grace period running. The caller checks the report, the task and the charter.

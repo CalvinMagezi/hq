@@ -2176,3 +2176,82 @@ async fn a_step_that_waits_for_its_time_leaves_the_driver_at_rest() {
         assert_eq!(row.pm_wake.as_deref(), Some(wake), "the wait is kept");
     }
 }
+
+#[tokio::test]
+async fn a_handed_in_goal_step_gets_the_goals_words_and_no_turn_about_its_helper() {
+    let state = test_state();
+    let now = chrono::Utc::now().timestamp();
+    let (main, task_id) = state
+        .db
+        .with_conn(|c| {
+            use hq_core::goal::State;
+            let spec: hq_core::goal::Spec = serde_json::from_value(json!({
+                "title": "A list of guests worth inviting",
+                "why": "Better guests",
+                "area": "experiment",
+                "done": [{"text": "they pass", "check": {"kind": "count"}, "target": 2}],
+                "first_steps": [{"title": "Find guests in farming", "line": 1, "skill": "research"}],
+                "ends_in_days": 30,
+                "review_every_days": 14,
+                "helpers_at_once": 2,
+                "owner_reserve_percent": 30.0,
+            }))?;
+            let goal = hq_db::goals::insert(c, &spec, State::Ready, None, now)?;
+            hq_db::goals::transition(c, &goal.id, &[State::Ready], State::Active, None, now)?;
+            hq_db::tasks::in_write_tx(c, |c| {
+                hq_tools::goals::file::file_steps(c, &goal, &spec.first_steps, "approved", now)
+            })?;
+            let task = hq_db::goals::tasks(c, &goal.id)?.remove(0);
+            let ready = hq_db::tasks::TaskPatch {
+                status: Some(hq_db::tasks::STATUS_READY_FOR_REVIEW.into()),
+                ..Default::default()
+            };
+            hq_db::tasks::update_task_as(c, &task.task_id, &ready, None, &Default::default())?;
+            Ok((hq_db::chat::main_thread(c)?.thread_id, task.task_id))
+        })
+        .unwrap();
+    let row = state
+        .db
+        .with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: "hs-g",
+                    harness: "pi",
+                    label: "",
+                    cwd: "/repo",
+                    mission_id: Some(&task_id),
+                    placement: registry::Placement {
+                        host: "laptop",
+                        agent_name: "hs-g",
+                        workspace_id: "w1",
+                        pane_id: "w1:p1",
+                    },
+                    purpose: None,
+                },
+            )?;
+            registry::set_owner(c, "hs-g", Some(&main))?;
+            registry::set_status(c, "hs-g", registry::STATUS_EXITED)?;
+            registry::set_wake(c, "hs-g", "exited")?;
+            Ok(registry::get(c, "hs-g")?.unwrap())
+        })
+        .unwrap();
+
+    let cfg = agent_host_config(&state);
+    handle_due(&state, row, 10, &cfg).await;
+
+    let said = messages(&state, &main);
+    assert!(state.active_chat_turns.read().await.is_empty());
+    assert_eq!(said.len(), 1, "{said:?}");
+    let text = &said[0].content;
+    assert!(
+        text.contains("- \"Find guests in farming\" was handed in. I'm checking it."),
+        "{text}"
+    );
+    assert!(text.contains("not met yet, 0 of 1 parts done"), "{text}");
+    assert!(
+        text.contains("Next: checking \"Find guests in farming\"."),
+        "{text}"
+    );
+    assert!(text.contains("From you: nothing right now."), "{text}");
+}

@@ -42,6 +42,21 @@ async fn a_start_is_confirmed_once_with_its_steps() {
     assert!(out[0].starts_with("I've started the goal \""), "{}", out[0]);
     assert!(out[0].contains(&format!("({id})")));
     assert!(out[0].contains("1. Find guests in farming\n2. Draft the invitation"));
+    assert!(
+        out[0].contains("\nWhere it stands: not met yet, 0 of 1 parts done.\nStill open: part 1, the guests pass every check."),
+        "{}",
+        out[0]
+    );
+    assert!(
+        out[0].contains("\nNext: \"Find guests in farming\" is waiting for a helper"),
+        "{}",
+        out[0]
+    );
+    assert!(
+        out[0].contains("\nFrom you: nothing right now."),
+        "{}",
+        out[0]
+    );
     assert!(say(&w, now()).is_empty());
 }
 
@@ -72,7 +87,11 @@ async fn what_moves_is_said_in_titles_not_task_ids() {
         "{}",
         out[0]
     );
-    assert!(out[0].contains("0 of 1 done lines met. No helper is running right now."));
+    assert!(
+        out[0].contains("): not met yet, 0 of 1 parts done.\nJust now:\n- "),
+        "{}",
+        out[0]
+    );
     assert!(!out[0].contains(&first.display_id), "{}", out[0]);
     assert!(!out[0].contains("one|two"));
 }
@@ -105,8 +124,8 @@ async fn a_quiet_active_goal_says_where_it_stands() {
     assert!(say(&w, at + QUIET_SECS - 60).is_empty());
     let out = say(&w, at + QUIET_SECS);
     assert!(
-        out[0].contains("nothing new to report")
-            && out[0].contains("Working now on \"Find guests in farming\""),
+        out[0].contains("Nothing new to report")
+            && out[0].contains("Next: working on \"Find guests in farming\""),
         "{out:?}"
     );
     assert!(say(&w, at + QUIET_SECS + 60).is_empty());
@@ -133,7 +152,7 @@ async fn a_report_that_was_not_posted_is_offered_again_and_old_history_is_not() 
     assert_eq!(pending(&w.db, now()).unwrap().len(), 1);
     // A goal HQ never reported on, long after: where it stands, not its old history.
     let late = pending(&w.db, now() + 3 * FIRST_LOOK_SECS).unwrap();
-    assert!(late[0].text.contains("nothing new to report"), "{late:?}");
+    assert!(late[0].text.contains("Nothing new to report"), "{late:?}");
     assert!(!late[0].text.contains("Since then"), "{late:?}");
     let first = step(&w, &id, "Find guests in farming");
     assert_eq!(first.status, t::STATUS_TO_DO);
@@ -149,6 +168,48 @@ async fn a_draft_is_not_reported_on() {
     .await
     .unwrap();
     assert!(say(&w, now()).is_empty());
+}
+
+#[tokio::test]
+async fn a_card_waiting_on_the_owner_is_named_in_every_message() {
+    let w = world();
+    let id = w.started(guests(2)).await;
+    say(&w, now());
+    let goal = w.goal(&id);
+    let card = hq_core::goal::card::paused_card("Guests", "It needs a look.");
+    super::super::raise(
+        &w.db,
+        super::super::key("blocked", &goal, ""),
+        &card,
+        chrono::Utc::now(),
+    )
+    .unwrap();
+    log(&w, &id, "resumed", "The owner resumed the goal", now());
+    let out = say(&w, now());
+    assert!(
+        out[0].contains(&format!(
+            "From you: answer the card \"{}\".",
+            clip(&card.title, TITLE_CHARS)
+        )),
+        "{}",
+        out[0]
+    );
+}
+
+#[tokio::test]
+async fn a_chat_turn_about_a_step_is_told_where_the_goal_stands() {
+    let w = world();
+    let id = w.started(guests(2)).await;
+    let first = step(&w, &id, "Find guests in farming");
+    let brief = step_brief(&w.db, &first.task_id, now()).unwrap().unwrap();
+    assert!(
+        brief.contains("the step \"Find guests in farming\"") && brief.contains("not met yet"),
+        "{brief}"
+    );
+    assert!(step_brief(&w.db, "no-such-task", now()).unwrap().is_none());
+    w.db.with_conn(|c| goals::transition(c, &id, &[State::Active], State::Paused, None, now()))
+        .unwrap();
+    assert!(step_brief(&w.db, &first.task_id, now()).unwrap().is_none());
 }
 
 #[test]
