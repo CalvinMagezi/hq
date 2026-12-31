@@ -121,7 +121,7 @@ class AutocorrectTest {
     @Test
     fun theWordBeforeTheCursorIsFoundWithItsSentencePosition() {
         assertEquals(TypedWord("teh", true), typedWordBefore("teh"))
-        assertEquals(TypedWord("teh", false), typedWordBefore("I saw teh"))
+        assertEquals(TypedWord("teh", false, "saw"), typedWordBefore("I saw teh"))
         assertEquals(TypedWord("teh", true), typedWordBefore("It ended. teh"))
         assertEquals(TypedWord("teh", true), typedWordBefore("one\nteh"))
         assertEquals(TypedWord("teh", false), typedWordBefore("I saw (teh"))

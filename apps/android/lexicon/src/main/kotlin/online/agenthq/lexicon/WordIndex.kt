@@ -121,6 +121,44 @@ class WordIndex(words: List<String>) {
         return List(found) { Match(word(bestId[it]), bestId[it], bestDistance[it]) }
     }
 
+    /**
+     * Every word within [maxDistance] (1 or 2) edits of [word], each once and in no order, for a caller that
+     * ranks them its own way. [visit] may read words by rank but must not look any up, which would overwrite the scratch.
+     */
+    fun near(word: String, maxDistance: Int, visit: (rank: Int, distance: Int) -> Unit) {
+        val length = load(word)
+        if (length == 0) return
+        stamp++
+        if (stamp == Int.MAX_VALUE) {
+            Arrays.fill(seen, 0)
+            stamp = 1
+        }
+        val reach = minOf(length, PREFIX)
+        visitHash(length, -1, -1, maxDistance, visit)
+        for (a in 0 until reach) {
+            visitHash(length, a, -1, maxDistance, visit)
+            if (maxDistance >= 2) {
+                for (b in a + 1 until reach) visitHash(length, a, b, maxDistance, visit)
+            }
+        }
+    }
+
+    private inline fun visitHash(length: Int, skipA: Int, skipB: Int, maxDistance: Int, visit: (Int, Int) -> Unit) {
+        val hash = hash(typed, 0, length, skipA, skipB)
+        var i = lowerBound(hash)
+        while (i < entries.size && (entries[i] ushr 32).toInt() == hash) {
+            val id = entries[i].toInt()
+            i++
+            if (seen[id] == stamp) continue
+            seen[id] = stamp
+            val start = starts[id]
+            val candidateLength = starts[id + 1] - start
+            if (candidateLength - length > maxDistance || length - candidateLength > maxDistance) continue
+            val distance = distance(start, candidateLength, length, maxDistance)
+            if (distance <= maxDistance) visit(id, distance)
+        }
+    }
+
     private fun probe(length: Int, skipA: Int, skipB: Int, maxDistance: Int, cap: Int, foundSoFar: Int): Int {
         var found = foundSoFar
         val hash = hash(typed, 0, length, skipA, skipB)

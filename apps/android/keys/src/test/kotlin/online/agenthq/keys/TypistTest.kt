@@ -311,6 +311,26 @@ class TypistTest {
     }
 
     @Test
+    fun aSlipThatOnlyTheWordBeforeCanSettleIsFixedOnTheSpace() {
+        val english = English(java.io.File("src/main/res/raw/pairs_en.bin").inputStream().use(WordPairs::read))
+        val typist = Typist({ box }, { box.key(it) }, { shippedWords }, { personal }, { english })
+        open()
+        typist.open(
+            EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES },
+            restarting = false,
+            compact = false,
+        )
+        typist.refresh()
+        "Could ypu ".forEach { c ->
+            val label = c.lowercase()
+            val key = typist.layout.rows.flatten().first { it.label.lowercase() == label }
+            now += 500
+            typist.press(key, now)
+        }
+        assertEquals("Could you ", box.toString())
+    }
+
+    @Test
     fun aSlipLeftInASearchBoxIsNotLearned() {
         repeat(3) {
             open(type = InputType.TYPE_CLASS_TEXT, options = EditorInfo.IME_ACTION_SEARCH)

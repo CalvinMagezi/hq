@@ -31,6 +31,8 @@ private val MISSPELLINGS = mapOf(
     "schedual" to "schedule", "seperately" to "separately", "tommorow" to "tomorrow", "tommorrow" to "tomorrow",
     "tomorow" to "tomorrow", "tounge" to "tongue", "usefull" to "useful", "wierd" to "weird",
     "calender" to "calendar", "wether" to "whether",
+    "beautifull" to "beautiful", "dilema" to "dilemma", "grammer" to "grammar", "happend" to "happened", "lisence" to "licence",
+    "publically" to "publicly", "truely" to "truly", "tryed" to "tried", "untill" to "until", "whith" to "with",
     // A missed space.
     "abit" to "a bit", "alot" to "a lot", "aswell" to "as well", "atleast" to "at least", "eventhough" to "even though",
     "everytime" to "every time", "incase" to "in case", "infact" to "in fact", "inorder" to "in order",

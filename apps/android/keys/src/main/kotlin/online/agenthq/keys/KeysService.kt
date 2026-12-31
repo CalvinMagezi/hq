@@ -31,7 +31,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     // Null until what was learned has been read. Until the word list is in, every word looks unknown, so nothing
     // is learned before then either.
     private var personal: Personal? = null
-    private val typist: Typist = Typist({ currentInputConnection }, ::sendDownUpKeyEvents, { dictionary.current() }, { personal })
+    private val typist: Typist = Typist({ currentInputConnection }, ::sendDownUpKeyEvents, { dictionary.current() }, { personal }, { dictionary.english })
 
     private var clips by mutableStateOf<List<Clip>?>(null)
     private var offeredClip by mutableStateOf<Clip?>(null)

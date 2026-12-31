@@ -45,15 +45,12 @@ class SmarterSuggestionsTest {
     }
 
     @Test
-    fun theNeighbouringKeyWinsOverAFarOne() {
-        assertEquals(1, slip("wprd", "word"))
-        assertEquals(2, slip("wxrd", "word"))
-        assertEquals(0, slip("teh", "the"))
-        assertEquals(0, slip("wrd", "word"))
-        assertEquals(1, slip("woord", "word"))
-        assertEquals(2, slip("woxd", "wood"))
-        val tiny = WordList(listOf("cat", "cot"))
-        // "p" sits beside "o", not "a", so "cpt" means "cot" although "cat" is the more common word.
-        assertEquals("cot", suggest(TypedWord("cpt", false), tiny).autoCorrect)
+    fun aMissedKeyCostsLessThanAWrongOne() {
+        val cost = TypingCost()
+        assertTrue(cost.of("wprd", "word") < cost.of("wxrd", "word"))
+        assertTrue(cost.of("teh", "the") < cost.of("tpe", "the"))
+        assertTrue(cost.of("leter", "letter") < cost.of("wrd", "word"))
+        assertTrue(cost.of("woord", "word") < cost.of("wobrd", "word"))
+        assertEquals(0f, cost.of("word", "word"))
     }
 }

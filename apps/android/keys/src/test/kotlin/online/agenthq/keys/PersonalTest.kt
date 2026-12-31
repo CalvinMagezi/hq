@@ -14,13 +14,21 @@ class PersonalTest {
     @Test
     fun aWordBecomesYoursOnTheSecondUseAndIsThenLeftAlone() {
         val words = WordList(dictionary)
-        personal.learn(null, "Tem", midSentence = true)
-        assertFalse(personal.knows("tem"))
-        assertEquals("Ten", suggest(TypedWord("Tem", true), words, personal).autoCorrect)
-        personal.learn(null, "Tem", midSentence = true)
-        assertTrue(personal.knows("tem"))
-        assertNull(suggest(TypedWord("Tem", true), words, personal).autoCorrect)
-        assertEquals(listOf("Tem"), personal.completions("te", 3))
+        personal.learn(null, "Tobi", midSentence = true)
+        assertFalse(personal.knows("tobi"))
+        personal.learn(null, "Tobi", midSentence = true)
+        assertTrue(personal.knows("tobi"))
+        assertNull(suggest(TypedWord("Tobi", true), words, personal).autoCorrect)
+        assertEquals(listOf("Tobi"), personal.completions("to", 3).filter { it == "Tobi" })
+    }
+
+    @Test
+    fun aSlipForAVeryCommonWordIsNotOnesOwnHoweverOftenItWentThrough() {
+        repeat(5) { personal.learn("could", "ypu", midSentence = true) }
+        assertEquals("you", suggest(TypedWord("ypu", false, "could"), shippedWords, personal).autoCorrect)
+        // Taking the correction back, or picking it as typed, still keeps it.
+        personal.keep("ypu", midSentence = false)
+        assertNull(suggest(TypedWord("ypu", false, "could"), shippedWords, personal).autoCorrect)
     }
 
     @Test

@@ -3,10 +3,12 @@ package online.agenthq.keys
 import online.agenthq.lexicon.WordIndex
 import online.agenthq.lexicon.WordList
 import android.text.InputType
-import kotlin.math.ln
 
-/** The word being typed: [text] as typed, and whether it opens a sentence (so a capital is expected). */
-internal data class TypedWord(val text: String, val atSentenceStart: Boolean)
+/**
+ * The word being typed: [text] as typed, whether it opens a sentence (so a capital is expected), and the word
+ * [previous] to it in the same sentence, lowercase.
+ */
+internal data class TypedWord(val text: String, val atSentenceStart: Boolean, val previous: String? = null)
 
 /** One entry in the suggestion strip. [text] replaces the word, or with [next] is added after the last one. */
 internal data class Candidate(val text: String, val typed: Boolean, val next: Boolean = false)
@@ -19,15 +21,6 @@ internal data class Suggestions(val candidates: List<Candidate> = emptyList(), v
 
 internal const val LOOKBACK = 64
 private const val MIN_WORD = 2
-private const val MIN_AUTOCORRECT_WORD = 3
-/** A wrong letter from across the keyboard is only trusted as a slip in a word with this many others around it. */
-private const val MIN_FAR_WORD = 6
-private const val DOMINANCE = 3.0
-/** The same for a word that takes an odder slip to reach than the best one does. */
-private const val FAR_DOMINANCE = 15.0
-// Keeps the very commonest words from swamping all others on rank alone.
-private const val RANK_FLOOR = 50.0
-private const val FAR_KEY = 1.6
 private const val SHOWN = 3
 private const val SPLIT_RANK = 3_000
 
@@ -68,7 +61,9 @@ internal fun typedWordBefore(before: CharSequence): TypedWord? {
         if (!glue.isWhitespace() && glue !in OPENERS) return null
         // The apostrophe case ("don't") sits right before the word and is not an opener, so it is out.
     }
-    return TypedWord(before.substring(start), atSentenceStart(before, start))
+    val opens = atSentenceStart(before, start)
+    val previous = if (opens) null else previousWord(before.subSequence(0, start))?.lowercase()
+    return TypedWord(before.substring(start), opens, previous)
 }
 
 private fun atSentenceStart(before: CharSequence, wordStart: Int): Boolean {
@@ -92,11 +87,10 @@ internal fun matchCase(typed: String, word: String): String = when {
 /**
  * The strip for [word]. A word typed right shows longer words that start with it. A wrong one shows the typed
  * word in quotes, then corrections and completions. A name or an acronym (a capital anywhere but the start of
- * a sentence, or inside the word) is never corrected, apart from a held shift key ("THe"). [Suggestions.autoCorrect] is set only when the best
- * correction is clearly better: one edit away, common enough for the slip it takes ([Ranked.isLikelySlip]), and no
- * other word that is as likely a slip comes within [DOMINANCE] times as common.
+ * a sentence, or inside the word) is never corrected, apart from a held shift key ("THe"). [Suggestions.autoCorrect]
+ * is set only when the best correction is clearly likelier than both the word as typed and every other ([Reading]).
  */
-internal fun suggest(word: TypedWord, words: WordList, personal: Personal? = null): Suggestions {
+internal fun suggest(word: TypedWord, words: WordList, personal: Personal? = null, english: English = English.None): Suggestions {
     val text = word.text
     // These are slips however often they have been typed: only taking one back makes it a word of one's own.
     (alwaysMeans(text) ?: heldShift(text, words.index::rankOf))?.takeUnless { personal?.meant(text) == true }?.let { fixed ->
@@ -112,59 +106,27 @@ internal fun suggest(word: TypedWord, words: WordList, personal: Personal? = nul
     val own = personal?.completions(lower, SHOWN).orEmpty().filter { alwaysMeans(it) == null }
     val longer = (whole + own + words.completions.of(lower, SHOWN).map(words::written))
         .map { matchCase(text, it) }.filter { it != text && it != lower }.distinct().take(SHOWN)
-    if (name || index.contains(lower) || personal?.knows(lower) == true) {
-        return if (longer.isEmpty()) Suggestions.None else Suggestions(longer.map { Candidate(it, typed = false) })
-    }
+    val asTyped = if (longer.isEmpty()) Suggestions.None else Suggestions(longer.map { Candidate(it, typed = false) })
+    if (name || index.contains(lower) || personal?.meant(lower) == true) return asTyped
 
-    val matches = index.lookup(lower).map { Ranked(it, lower) }.sortedWith(compareBy({ it.distance }, { it.group }, { it.score }))
-    val best = matches.firstOrNull()
-    val clear = best != null && best.distance == 1 && best.isLikelySlip &&
-        matches.drop(1).none { it.distance == 1 && best.isRivalledBy(it) }
-    val corrections = matches.map { matchCase(text, words.written(it.word)) }
+    val reading = Reading.of(word, words, personal, english)
+    // A word picked up from use is left alone, unless it is plainly a slip for one of the very commonest words:
+    // one that went uncorrected twice would otherwise be taken for a word of one's own for good.
+    if (personal?.knows(lower) == true && !reading.slipForACommonWord) return asTyped
+
+    val corrections = reading.best.map { matchCase(text, words.written(it.word)) }
     val offered = LinkedHashSet<String>().apply {
         // A word still being typed is likelier than one two mistakes away, so then completions lead.
-        if (best?.distance == 1) add(corrections.first())
+        if (reading.best.firstOrNull()?.near == true) add(corrections.first())
         longer.firstOrNull()?.let(::add)
-        if (best?.distance != 1 && longer.isEmpty()) splitInTwo(lower, index)?.let { add(matchCase(text, it)) }
+        if (reading.best.firstOrNull()?.near != true && longer.isEmpty()) splitInTwo(lower, index)?.let { add(matchCase(text, it)) }
         addAll(corrections)
         addAll(longer)
     }.take(SHOWN - 1)
     if (offered.isEmpty()) return Suggestions(listOf(Candidate(text, typed = true)))
     val candidates = listOf(Candidate(text, typed = true)) + offered.map { Candidate(it, typed = false) }
-    return Suggestions(candidates, if (clear) corrections.first() else null)
+    return Suggestions(candidates, reading.sure?.let { matchCase(text, words.written(it)) })
 }
-
-// A dropped or swapped letter comes before everything else one edit away: "helo" means "hello" even
-// though "help" is far more common. Among the rest a common word wins, and a neighbouring key counts for it.
-private class Ranked(match: WordIndex.Match, typed: String) {
-    val word = match.word
-    val rank = match.rank
-    val distance = match.distance
-    private val slip = if (distance == 1) slip(typed, word) else 0
-
-    /**
-     * True when [typed] is likelier to be a slip for this word than a word the list does not hold: a name, slang, a
-     * word from another language. The shorter the word and the odder the slip, the more common this one has to be.
-     */
-    val isLikelySlip = rank < when {
-        typed.length < MIN_AUTOCORRECT_WORD || isPlural(typed, word) -> 0
-        slip == 2 && (typed.length < MIN_FAR_WORD || typed[0] != word[0]) -> 0
-        typed.length == 3 || typed[0] != word[0] -> 1_000
-        typed.length == 4 -> 3_000
-        slip == 2 -> 6_000
-        typed.length == 5 -> 8_000
-        else -> 12_000
-    }
-    val group = if (slip == 0) 0 else 1
-    val score = ln(rank + RANK_FLOOR) + if (slip == 2) FAR_KEY else 0.0
-
-    /** True when [other], sorted after this word, is too likely for this one to be typed unasked. */
-    fun isRivalledBy(other: Ranked): Boolean =
-        if (other.group == group) other.score - score < ln(DOMINANCE) else (other.rank + 1) * (if (other.slip == 2) FAR_DOMINANCE else DOMINANCE) < rank
-}
-
-/** "scoreboards" is not a slip for "scoreboard". */
-private fun isPlural(typed: String, word: String) = typed.length == word.length + 1 && typed.endsWith('s') && typed.startsWith(word)
 
 /** Two common words run together ("thankyou"), when the space was missed. */
 private fun splitInTwo(typed: String, index: WordIndex): String? {
