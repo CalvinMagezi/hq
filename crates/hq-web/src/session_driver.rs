@@ -405,7 +405,10 @@ async fn handle_due(
         has_tools,
         looked.as_deref(),
     );
-    let prompt = goal_steps::brief(state, task.as_ref(), prompt);
+    let mut prompt = goal_steps::brief(state, task.as_ref(), prompt);
+    if carry_on::ends_a_step(&reason) {
+        prompt.push_str(&carry_on::section(state, &row, task.as_ref(), &thread));
+    }
     let mut drive_meta = meta(MODE_DRIVE);
     attach_review_verdict_event(state, &row, task.as_ref(), &thread, &mut drive_meta);
     match crate::ws::start_driver_turn(state, &thread, prompt, drive_meta).await {
@@ -721,7 +724,8 @@ async fn chain_wake(
             looked.as_deref(),
         )
     );
-    let prompt = goal_steps::brief(state, task, prompt);
+    let mut prompt = goal_steps::brief(state, task, prompt);
+    prompt.push_str(&carry_on::section(state, row, task, thread));
     let mut meta = json!({"session_id": row.id, "reason": reason, "mode": chain::MODE_CHAIN, "depth": facts.depth});
     attach_review_verdict_event(state, row, task, thread, &mut meta);
     match crate::ws::start_driver_turn(state, thread, prompt, meta).await {
@@ -899,8 +903,14 @@ fn driver_guard(
     if let Some(t) = task {
         // At a check-in a working agent means someone typed into the pane themselves.
         let at_rest = reason == CHECK_IN && row.last_agent_status.as_deref() != Some("working");
-        let over = t.status == hq_db::tasks::STATUS_COMPLETE
-            || (at_rest && t.status != hq_db::tasks::STATUS_IN_PROGRESS);
+        // A reviewer works on a task somebody else holds, and a task back at to do was sent back
+        // or not taken up yet: neither means this helper's work is over.
+        let handed_in = matches!(
+            t.status.as_str(),
+            hq_db::tasks::STATUS_READY_FOR_REVIEW | hq_db::tasks::STATUS_BLOCKED
+        ) && hq_tools::harness_session::Purpose::parse(&row.purpose)
+            .map_or(true, |p| p.does_the_tasks_work());
+        let over = t.status == hq_db::tasks::STATUS_COMPLETE || (at_rest && handed_in);
         if over {
             return Some(format!(
                 "Task {} is {}, no longer in progress.",
@@ -1287,11 +1297,11 @@ pub(crate) fn driver_prompt_for(
          - It is working and making progress: leave it alone.\n\
          - The goal looks met against the definition of done, or you cannot tell: send it no instruction (close it as step 4 says when it is done and idle). Say what the session reports and what is unverified, and let the user decide. Do not mark the task complete yourself: the user completes it, or HQ does when its own checks of the work pass. A session that exited, went idle or says it is done has not shown the goal is met.\n\
          - Never send an instruction that repeats one the session already answered (such as asking again for a wrap-up or a final report) without new evidence. HQ switches Drive off by itself when the instruction budget is used (you have {instructions_left} left), when finished turns show no new tool activity, or when the session or task ends.\n\
-         Before you choose a lane for new work, or move a failed turn to another lane, call the read-only `allowance` tool and avoid a lane near its limit. When the session's screen shows a sign-in, quota or sandbox startup failure and it has changed nothing, call `harness_session_failover` with its session_id: HQ moves the same brief and worktree to the next healthy lane (limited to `agent_host.failover.max_moves`). Do not start a session yourself.\n\n\
+         Before you choose a lane for new work, or move a failed turn to another lane, call the read-only `allowance` tool and avoid a lane near its limit. When the session's screen shows a sign-in, quota or sandbox startup failure and it has changed nothing, call `harness_session_failover` with its session_id: HQ moves the same brief and worktree to the next healthy lane (limited to `agent_host.failover.max_moves`). Do not start a replacement for it yourself.\n\n\
          3. A routine follow-up is yours to send, never the user's to confirm: facts the session needs from notes or the task, a read-only check, the next step of the work. Do not ask the user whether to send one. If a send is refused, say in one line what you wanted to send and why it was refused, and carry on with the rest.\n\
-         Do not act, and ask the user in your reply instead, when the next step is outside the goal, deletes or overwrites data, force-pushes, touches credentials or secrets, deploys or pushes to production unless the goal says to, spends money, or you are unsure what the user wants.\n\n\
+         Do not act, and ask the user in your reply instead, when the next step is outside both the goal and what the user asked for in this chat, deletes or overwrites data, force-pushes, touches credentials or secrets, deploys or pushes to production unless the goal says to, spends money, or you are unsure what the user wants.\n\n\
          {closing}\
-         Reply in one or two short lines, in one of two shapes. When you acted or left it working: `Sent to <session>: <what you sent>. Continuing.` or `Left <session> working: <what it is doing>.` When you must not act: `Needs you: <the one specific question>.` with what you already checked. Never tell the user to read the session or to send it the next step: that is your job.\n\n\
+         Reply in a few short lines, starting in one of two shapes. When you acted or left it working: `Sent to <session>: <what you sent>. Continuing.` or `Left <session> working: <what it is doing>.` When you must not act: `Needs you: <the one specific question>.` with what you already checked. Never tell the user to read the session or to send it the next step: that is your job.\n\n\
          When you say `Needs you:`, put the question so the user can answer it with a tap: end the reply with one last line `Quick replies: <answer> | <answer>` (two or three short answers the user would say, such as `Yes, restart it | No, leave it as it is`). If the session's blocked note carries `Suggested replies:`, use those when they fit. Leave the line out when the question is open-ended, and always when it is about access, a credential, money, deleting or overwriting something, or production: that goes through an approval card, never a button.",
         id = row.id,
         harness = row.harness,
@@ -1360,6 +1370,7 @@ pub(crate) fn attach_review_verdict_event(
     });
 }
 
+mod carry_on;
 mod chain;
 mod charter;
 mod desk;

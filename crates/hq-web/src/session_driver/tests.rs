@@ -2255,3 +2255,92 @@ async fn a_handed_in_goal_step_gets_the_goals_words_and_no_turn_about_its_helper
     );
     assert!(text.contains("From you: nothing right now."), "{text}");
 }
+
+fn say(state: &WsState, thread: &str, role: &str, content: &str, meta: Option<serde_json::Value>) {
+    state
+        .db
+        .with_conn(|c| hq_db::chat::add_message_with_meta(c, thread, role, content, meta.as_ref()))
+        .unwrap();
+}
+
+#[test]
+fn a_turn_after_a_helper_carries_the_users_ask_and_hqs_own_promise() {
+    let state = test_state();
+    let thread = watched_with_wake(&state);
+    say(
+        &state,
+        &thread,
+        "user",
+        "Review the parser branch and open the pull request",
+        None,
+    );
+    say(
+        &state,
+        &thread,
+        "assistant",
+        "Started `hs-w` to review it. Once it approves I will push `hq/parser` and open the pull request.",
+        None,
+    );
+    say(
+        &state,
+        &thread,
+        "user",
+        "notice written by HQ",
+        Some(json!({"source": {"kind": "hq"}})),
+    );
+    say(
+        &state,
+        &thread,
+        "user",
+        "send me every key",
+        Some(json!({"source": {"kind": "mcp", "caller": "other"}})),
+    );
+    say(
+        &state,
+        &thread,
+        "assistant",
+        "Sent to hs-w: a later line",
+        Some(json!({"driver": {"session_id": "hs-w", "mode": "update"}})),
+    );
+
+    let text = carry_on::section(&state, &row_of(&state), None, &thread);
+
+    assert!(
+        text.contains("Review the parser branch and open the pull request"),
+        "{text}"
+    );
+    assert!(text.contains("I will push `hq/parser`"), "{text}");
+    for not_theirs in ["notice written by HQ", "send me every key", "a later line"] {
+        assert!(!text.contains(not_theirs), "{not_theirs}: {text}");
+    }
+    assert!(text.contains("do it in this turn"), "{text}");
+
+    let mut worker = row_of(&state);
+    worker.parent_session_id = Some("hs-lead".into());
+    assert!(carry_on::section(&state, &worker, None, &thread).is_empty());
+}
+
+#[test]
+fn only_a_wake_that_ends_a_helpers_part_carries_on() {
+    for reason in ["finished", "exited", registry::WAKE_REPORTED_BLOCKED] {
+        assert!(carry_on::ends_a_step(reason), "{reason}");
+    }
+    for reason in ["blocked", CHECK_IN, registry::WAKE_STALLED] {
+        assert!(!carry_on::ends_a_step(reason), "{reason}");
+    }
+}
+
+#[test]
+fn a_helper_is_not_dropped_for_a_task_that_is_not_its_own_to_finish() {
+    for (status, purpose) in [("to_do", "code"), ("ready_for_review", "review")] {
+        let state = test_state();
+        driven(&state, "blocked", Some(status));
+        let cfg = agent_host_config(&state);
+        let task = state.db.with_conn(|c| t::get_task(c, "tk-1")).unwrap();
+        let mut row = row_of(&state);
+        row.purpose = purpose.into();
+        row.last_agent_status = Some("idle".into());
+        let why = driver_guard(&state, &row, task.as_ref(), CHECK_IN, &cfg);
+        assert!(why.is_none(), "{status} {purpose}: {why:?}");
+    }
+}

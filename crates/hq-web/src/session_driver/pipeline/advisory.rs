@@ -127,14 +127,14 @@ pub(super) fn section(row: &HarnessSessionRow, task: Option<&Task>, verdict: &Ve
     };
     let next = match verdict {
         Verdict::Approved | Verdict::Unsettled(_) => {
-            "The builder publishes with its own `harness_session_publish`: tell it to with `harness_session_send`, then say the pull request address once it has one. Do not merge."
+            "The builder publishes with its own `harness_session_publish`: tell it to with `harness_session_send`, then say the pull request address once it has one. If the builder is gone and the user asked for this to be pushed, push its `hq/` branch yourself and open the pull request. Do not merge."
         }
         Verdict::ChangesNeeded(_) => {
             "Send the findings to the builder with `harness_session_send` as its next step (once, not again for the same findings). If the builder is gone, say so and what is left."
         }
     };
     format!(
-        "[Session driver, not typed by the user] A reviewer HQ did not start as part of a pipeline, session `{id}` ({harness}), reviewed {work} and filed its verdict: {said}\n\nNo job card or repository grant covers a push of this work from here, or the builder could not be matched to the commit reviewed, so HQ did not publish or start a fix by itself.\n\n{next} A merge, a push outside an `hq/*` branch or a sandbox widening still waits for the owner's approval card.\n\nReply in one or two short lines: what the verdict says and what you did, or `Needs you: <the one specific question>.`\n\n",
+        "[Session driver, not typed by the user] A reviewer HQ did not start as part of a pipeline, session `{id}` ({harness}), reviewed {work} and filed its verdict: {said}\n\nNo job card or repository grant covers a push of this work from here, or the builder could not be matched to the commit reviewed, so HQ did not publish or start a fix by itself.\n\n{next} A merge, a push outside an `hq/*` branch or a sandbox widening still waits for the owner's approval card.\n\nReply in a few short lines: what the verdict says and what you did, or `Needs you: <the one specific question>.`\n\n",
         id = row.id,
         harness = row.harness,
     )
@@ -170,7 +170,11 @@ pub(in crate::session_driver) async fn advisory_wake(
         .flatten()
         .map(|text| parse_verdict(&text))
         .unwrap_or_else(|| Verdict::ChangesNeeded("no readable verdict".to_string()));
-    let prompt = section(row, task, &verdict);
+    let prompt = format!(
+        "{}{}",
+        section(row, task, &verdict),
+        carry_on::section(state, row, task, thread)
+    );
     let mut meta = json!({"session_id": row.id, "reason": reason, "mode": chain::MODE_CHAIN, "depth": depth + 1});
     attach_review_verdict_event(state, row, task, thread, &mut meta);
     match crate::ws::start_driver_turn(state, thread, prompt, meta).await {
