@@ -1322,10 +1322,10 @@ How it holds up:
 - The signature covers the nonce and a digest of the request, so a recorded exchange
   cannot be replayed, and the request is read only after the key is known. The request
   then goes through the same method allowlist as `hq host gate`.
-- Limits: 5 s to authenticate, 10 s to read and write, 16 connections at once. There is no
+- Limits: 5 s to authenticate, 10 s to read and write, 64 connections at once. There is no
   lockout after failures, because keys cannot be guessed and a lockout would let anyone who
   can reach the gate from the allowed address shut the real caller out. Whoever can connect
-  from an allowed address can still hold the 16 slots for a few seconds each, which is why
+  from an allowed address can still hold the 64 slots for a few seconds each, which is why
   `gate_allowed_sources` should be only the server's address on the tunnel.
 - The authorized keys file is read on every connection, so revoking a key takes effect at
   once. It and the key files must be plain files (no links) owned by the user running HQ; the

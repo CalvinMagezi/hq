@@ -14,6 +14,7 @@ use super::*;
 /// A computer and a web that answer what a test tells them to.
 #[derive(Default)]
 pub(super) struct Fake {
+    pub away: Mutex<bool>,
     pub dead_links: Mutex<Vec<String>>,
     pub exit: Mutex<i32>,
     pub hash: Mutex<String>,
@@ -34,6 +35,9 @@ impl Probe for Fake {
         _cwd: &str,
         argv: &[String],
     ) -> Result<(i32, String), String> {
+        if *self.away.lock().unwrap() {
+            return Err("the computer did not answer".into());
+        }
         if argv[0] == "sha256sum" {
             return Ok((0, format!("{}  file", self.hash.lock().unwrap())));
         }
