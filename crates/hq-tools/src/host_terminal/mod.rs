@@ -196,15 +196,17 @@ pub(crate) fn wait_quiet(
         if logs != last {
             (last, since) = (logs, Instant::now());
         }
-        let changed = last != *before;
-        let at_prompt = changed && !prompt.is_empty() && last_line(&last.screen) == prompt;
-        let enough = if at_prompt { QUIET_AT_PROMPT } else { QUIET };
-        let quiet = changed && since.elapsed() >= enough;
+        let settled = |for_long: Duration| last != *before && since.elapsed() >= for_long;
+        // Only a settled screen counts as a prompt. Typed while a command was printing, the
+        // "prompt" is one of its own lines, and seeing that line again does not mean it is done.
+        let at_prompt =
+            !prompt.is_empty() && last_line(&last.screen) == prompt && settled(QUIET_AT_PROMPT);
+        let quiet = at_prompt || settled(QUIET);
         if quiet || asks_for_password(&last.screen) || Instant::now() >= deadline {
             return Ok(Seen {
                 logs: last,
                 at_prompt,
-                quiet: quiet || at_prompt,
+                quiet,
             });
         }
     }
