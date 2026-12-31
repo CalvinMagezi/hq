@@ -283,3 +283,24 @@ fn a_start_that_fits_nowhere_waits() {
         &placement::wait_message(&reasons)
     ));
 }
+
+#[test]
+fn a_named_computer_without_the_needed_program_is_refused_with_one_that_has_it() {
+    let db = hq_db::Database::open_memory().unwrap();
+    for (name, has) in [("air", "claude"), ("laptop", "cargo")] {
+        let facts = hq_core::machine_facts::MachineFacts {
+            installed: vec![has.to_string()],
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&facts).unwrap();
+        hq_db::machines::note_facts(&db, name, name, "laptop", &json, 1, "[]", 1).unwrap();
+    }
+    let args = serde_json::json!({ "needs": ["Cargo", "a made up program"] });
+    let why = named_host_lacks(&db, "air", &args).unwrap();
+    assert!(
+        why.starts_with("air has no cargo") && why.contains("laptop can"),
+        "{why}"
+    );
+    assert_eq!(named_host_lacks(&db, "laptop", &args), None);
+    assert_eq!(named_host_lacks(&db, "air", &serde_json::json!({})), None);
+}

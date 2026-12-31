@@ -1,0 +1,1 @@
+**HQ sees what each computer has.** Every message now tells HQ which programs each connected computer has, so it picks one that can run the work without looking first. Helpers that cannot open notes themselves, such as Antigravity and Cursor, are given the text of the notes their task names.

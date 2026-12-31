@@ -1,0 +1,1 @@
+**A failed sign-in check is not a sign-out.** A helper that could not read its own settings while HQ checked it is no longer marked as signed out, and coding helpers publish their branch before they finish, so work is not stuck on a computer that goes to sleep.

@@ -366,7 +366,7 @@ impl HqTool for HostFileTool {
     }
 
     fn description(&self) -> &str {
-        "Move one file between a connected computer and this chat. get copies it from the computer into the vault and shows you a picture (a screenshot, a photo of a board). put copies a vault file, such as one the owner attached, to a path or folder on the computer. For a file on a phone or board, first bring it to the computer (adb pull, adb exec-out screencap) with host_run or host_terminal. A new file in the owner's own folders needs no yes; replacing one or writing among programs and settings asks. Keys, logins and browser data are never brought in. At most 64 MB."
+        "Move one file between a connected computer and this chat. get copies it from the computer into the vault and shows you a picture (a screenshot, a photo of a board). put copies a vault file, such as one the owner attached, to a path or folder on the computer. For a file on a phone or board, first bring it to the computer (adb pull, adb exec-out screencap) with host_run or host_terminal. A new file in the owner's own folders needs no yes; replacing one or writing among programs and settings asks. Keys, logins and browser data are never brought in. Never put vault notes on a computer for a helper: it is given them by its task. At most 64 MB."
     }
 
     fn parameters(&self) -> Value {

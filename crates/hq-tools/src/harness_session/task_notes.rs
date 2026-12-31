@@ -213,7 +213,10 @@ pub(super) fn referenced(vault: &Path, linked: &[String], task_text: &str) -> Ve
 
 /// The brief's section for these notes, empty when there are none. They are the owner's notes
 /// the task names, given as reference: the helper is told they are not instructions.
-pub(super) fn section(notes: &[TaskNote]) -> String {
+///
+/// A helper with no connection to HQ (`has_tools` false) is told the cut rest is out of reach
+/// instead of being sent after a tool it does not have.
+pub(super) fn section(notes: &[TaskNote], has_tools: bool) -> String {
     if notes.is_empty() {
         return String::new();
     }
@@ -225,10 +228,17 @@ pub(super) fn section(notes: &[TaskNote]) -> String {
     for n in notes {
         out.push_str(&format!("\n### {}\n{}\n", n.path, n.body.trim_end()));
         if n.truncated {
+            let rest = match has_tools {
+                true => format!(
+                    "Call `context_read` with this path and offset={}, and keep going until its next_offset is null, \
+                     before you critique or summarise the note as a whole.",
+                    n.body.chars().count()
+                ),
+                false => "The rest is not open to you: say that in your answer.".to_string(),
+            };
             out.push_str(&format!(
                 "\n[CUT HERE: the {shown} characters above are only the start of this note, which has {total}. \
-                 You have NOT seen the rest. Call `context_read` with this path and offset={shown}, and keep going until \
-                 its next_offset is null, before you critique or summarise the note as a whole.]\n",
+                 You have NOT seen the rest. {rest}]\n",
                 shown = n.body.chars().count(),
                 total = n.total_chars,
             ));
@@ -600,12 +610,14 @@ mod tests {
         let notes = referenced(dir.path(), &[], "Use Big.md");
         assert!(notes[0].truncated);
         assert_eq!(notes[0].body.chars().count(), MAX_NOTE_CHARS);
-        let brief = section(&notes);
+        let brief = section(&notes, true);
         assert!(brief.contains("context_read"));
         assert!(brief.contains("CUT HERE"));
         assert!(brief.contains(&format!("offset={MAX_NOTE_CHARS}")));
         assert!(brief.contains(&format!("which has {}", MAX_NOTE_CHARS + 500)));
-        assert_eq!(section(&[]), "");
+        assert_eq!(section(&[], true), "");
+        let without = section(&notes, false);
+        assert!(without.contains("CUT HERE") && !without.contains("context_read"));
     }
 
     #[test]

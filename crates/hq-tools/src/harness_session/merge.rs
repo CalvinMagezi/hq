@@ -109,6 +109,11 @@ enum Gate {
 
 pub(crate) fn host_refusal(e: AgentHostError) -> anyhow::Error {
     match e {
+        AgentHostError::Api { code, message } if may_not_merge(&message) => {
+            anyhow::anyhow!(
+                "merge refused ({code}): {message}. The GitHub sign-in on that computer may not merge there. Each computer has its own, so HQ's chat can try another one (`pr_merge` with `host`) before asking the owner."
+            )
+        }
         AgentHostError::Api { code, message } => {
             anyhow::anyhow!(
                 "merge refused ({code}): {message}. Fix what it names and try again, or ask the owner."
@@ -116,6 +121,19 @@ pub(crate) fn host_refusal(e: AgentHostError) -> anyhow::Error {
         }
         other => anyhow::anyhow!("merge failed: {other}"),
     }
+}
+
+/// GitHub's words for a sign-in that lacks the right to merge in a repository.
+fn may_not_merge(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    [
+        "correct permissions",
+        "resource not accessible",
+        "must have push access",
+        "not authorized to merge",
+    ]
+    .iter()
+    .any(|w| lower.contains(w))
 }
 
 async fn call(host: &Host, ask: MergeAsk) -> Result<MergeOutcome> {
