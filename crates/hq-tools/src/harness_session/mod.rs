@@ -67,6 +67,7 @@ pub mod pr_checks;
 pub mod pre_pr_review;
 mod preflight;
 pub mod publish;
+pub mod publish_workflows;
 pub mod sandbox_access;
 pub mod sandbox_denials;
 pub mod sandbox_request;

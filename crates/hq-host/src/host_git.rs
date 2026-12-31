@@ -131,6 +131,9 @@ fn base_with(dir: &Path, wall: &Path, transport: bool) -> Command {
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_PAGER", "cat")
+        // A replace ref or a graft would show the checks one tree while a push sends another.
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")

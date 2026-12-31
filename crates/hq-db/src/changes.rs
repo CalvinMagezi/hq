@@ -97,11 +97,18 @@ impl ChangeHub {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
+        // Opened and read here, not on the thread: a write made as soon as the caller has
+        // subscribed must count as a change, however late the thread is scheduled.
+        let Ok(conn) = rusqlite::Connection::open(&self.source.connection_string) else {
+            return;
+        };
+        let _ = conn.busy_timeout(Duration::from_secs(1));
+        let seen = data_version(&conn);
         // The thread holds only a weak handle: it ends when the last database clone is dropped.
         let weak = Arc::downgrade(self);
         let spawned = std::thread::Builder::new()
             .name("hq-db-changes".into())
-            .spawn(move || watch_data_version(weak));
+            .spawn(move || watch_data_version(weak, conn, seen));
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "could not start the database change thread");
             self.started.store(false, Ordering::SeqCst);
@@ -151,22 +158,18 @@ impl Changes {
     }
 }
 
+fn data_version(conn: &rusqlite::Connection) -> Option<i64> {
+    conn.query_row("PRAGMA data_version", [], |r| r.get(0)).ok()
+}
+
 /// The thread body: read `PRAGMA data_version` on a connection of its own and announce a change
 /// when it moves. Another connection's commit moves it, this process's pooled ones included, so a
 /// write already announced by the wrapper is announced once more, which a watcher folds in.
-fn watch_data_version(hub: std::sync::Weak<ChangeHub>) {
-    let conn = match hub.upgrade() {
-        Some(h) => rusqlite::Connection::open(&h.source.connection_string).ok(),
-        None => return,
-    };
-    let Some(conn) = conn else {
-        return;
-    };
-    let _ = conn.busy_timeout(Duration::from_secs(1));
-    let read = |c: &rusqlite::Connection| -> Option<i64> {
-        c.query_row("PRAGMA data_version", [], |r| r.get(0)).ok()
-    };
-    let mut seen = read(&conn);
+fn watch_data_version(
+    hub: std::sync::Weak<ChangeHub>,
+    conn: rusqlite::Connection,
+    mut seen: Option<i64>,
+) {
     loop {
         let Some(h) = hub.upgrade() else {
             return;
@@ -183,7 +186,7 @@ fn watch_data_version(hub: std::sync::Weak<ChangeHub>) {
                     .unwrap_or_else(|e| e.into_inner());
             *guard = false;
         }
-        let now = read(&conn);
+        let now = data_version(&conn);
         if now != seen {
             seen = now;
             h.announce();

@@ -50,7 +50,10 @@ pub(super) enum Fault {
 pub(super) fn classify(error: &str) -> Fault {
     let low = error.to_ascii_lowercase();
     let why = settle::one_line(error, WHY_CHARS);
-    if low.contains("declined pull requests") || low.contains("turned off") {
+    if low.contains("declined pull requests")
+        || low.contains("declined pushing")
+        || low.contains("turned off")
+    {
         return Fault::Park(why);
     }
     // A replacement that git refused because the branch moved on GitHub since HQ pushed it: the

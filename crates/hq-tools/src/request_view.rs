@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 
 mod mail;
 mod skills;
+mod workflows;
 
 pub use mail::{Kind, Mail};
 
@@ -181,6 +182,9 @@ pub fn mail_of(tool: &str, args: &Value) -> Option<View> {
 
 /// The layout of a call that has one of its own: an email, or a list of skill changes.
 pub fn laid_out(tool: &str, args: &Value) -> Option<View> {
+    if tool == hq_core::publish_check::PUBLISH_WORKFLOWS_CALL {
+        return Some(workflows::view(args));
+    }
     mail_of(tool, args).or_else(|| {
         crate::skill_batch::is_batch(tool, args)
             .then(|| skills::view(args))
