@@ -1033,6 +1033,19 @@ pub fn helper(conn: &Connection, session_id: &str) -> Result<Option<Helper>> {
         .optional()?)
 }
 
+/// The agents HQ has started on a step, whether or not they still run.
+pub fn helper_harnesses(conn: &Connection, task_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT COALESCE(s.harness, '') FROM goal_helpers h \
+         LEFT JOIN harness_sessions s ON s.id = h.session_id \
+         WHERE h.task_id = ?1 AND h.purpose = 'work' ORDER BY 1",
+    )?;
+    let rows = stmt
+        .query_map([task_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 pub fn end_helper(conn: &Connection, session_id: &str, now: i64) -> Result<()> {
     conn.execute(
         "UPDATE goal_helpers SET ended_at = ?2 WHERE session_id = ?1 AND ended_at IS NULL",

@@ -4,6 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -12,7 +13,7 @@ use hq_core::goal::Evidence;
 use hq_core::types::{ChatMessage, MessageRole};
 use hq_db::harness_sessions_registry as registry;
 use hq_llm::provider::{ChatRequest, LlmProvider};
-use hq_tools::goals::checks::HqProbe;
+use hq_tools::goals::checks::{HqProbe, Probe, github_api_path};
 use hq_tools::goals::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
 use hq_tools::goals::pass;
 use hq_tools::tasks::verify::reviewer::family_of;
@@ -25,6 +26,7 @@ const NOTICE_KIND: &str = "goal";
 /// How much of one page or file the checker reads.
 const EVIDENCE_CHARS: usize = 4_000;
 const MAX_EVIDENCE: usize = 6;
+const PASS_LIMIT: Duration = Duration::from_secs(45 * 60);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -81,11 +83,39 @@ fn checker(models: &[String], worker: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The API path of `url` when it is a pull request in one of the goal's repositories.
+fn pull_request(check: &CheckJob, url: &str) -> Option<String> {
+    github_api_path(url, &check.repos).filter(|api| api.contains("/pulls/"))
+}
+
+/// What GitHub says about a pull request, asked through the goal's computers, which hold the
+/// sign-in a private repository needs.
+async fn read_pull(hosts: &[String], api: &str) -> Option<String> {
+    let jq =
+        "{title, state, merged, merged_at, merge_commit_sha, head: .head.sha, base: .base.ref}";
+    let argv: Vec<String> = ["gh", "api", api, "--jq", jq].map(String::from).to_vec();
+    for host in hosts {
+        if let Ok((0, out)) = HqProbe.run(Some(host), "/", &argv).await {
+            return Some(out.chars().take(EVIDENCE_CHARS).collect());
+        }
+    }
+    None
+}
+
 async fn observe(state: &WsState, check: &CheckJob) -> Value {
     let mut out = Vec::new();
     for (i, ev) in check.evidence.iter().take(MAX_EVIDENCE).enumerate() {
         let id = format!("o{}", i + 1);
         out.push(match ev {
+            Evidence::Link { url } if pull_request(check, url).is_some() => {
+                let api = pull_request(check, url).unwrap_or_default();
+                match read_pull(&check.hosts, &api).await {
+                    Some(text) => {
+                        json!({ "id": id, "kind": "pull_request", "url": url, "text": text })
+                    }
+                    None => json!({ "id": id, "kind": "page", "url": url, "exists": true }),
+                }
+            }
             Evidence::Link { url } => {
                 match hq_tools_web::web::web_fetch_direct(url, EVIDENCE_CHARS).await {
                     Ok(page) => {
@@ -139,6 +169,9 @@ impl Crew for Helpers<'_> {
         if let Some(host) = &job.host {
             args["host"] = json!(host);
         }
+        if !job.avoid.is_empty() {
+            args["_hq_avoid"] = json!(job.avoid);
+        }
         if let Some(cwd) = &job.cwd {
             args["cwd"] = json!(cwd);
             if let Some(branch) = &job.branch {
@@ -177,6 +210,23 @@ impl Crew for Helpers<'_> {
             // Unknown is not gone: the step's claim expires by itself.
             .map(|row| row.is_some_and(|r| r.status == registry::STATUS_RUNNING))
             .unwrap_or(true)
+    }
+
+    async fn waiting_since(&self, session: &str) -> Option<i64> {
+        self.state
+            .db
+            .with_conn(|c| {
+                let waiting = registry::get(c, session)?.is_some_and(|r| {
+                    r.status == registry::STATUS_RUNNING
+                        && r.last_agent_status.as_deref() == Some("blocked")
+                });
+                Ok(match waiting {
+                    true => registry::latest_event_of(c, session, &["blocked"])?.map(|e| e.1),
+                    false => None,
+                })
+            })
+            .ok()
+            .flatten()
     }
 
     async fn review(&self, check: &CheckJob) -> Reviewed {
@@ -286,8 +336,11 @@ pub(crate) fn tick(state: &Arc<WsState>) {
             crew: &crew,
             now: chrono::Utc::now().timestamp(),
         };
-        if let Err(e) = pass::run(&env).await {
-            tracing::warn!(error = %format!("{e:#}"), "goals: pass failed");
+        // One pass runs at a time, so one that hangs would stop every goal until a restart.
+        match tokio::time::timeout(PASS_LIMIT, pass::run(&env)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!(error = %format!("{e:#}"), "goals: pass failed"),
+            Err(_) => tracing::warn!("goals: pass took too long and was dropped"),
         }
         report(&state);
     });

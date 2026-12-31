@@ -19,6 +19,8 @@ pub struct Job {
     pub host: Option<String>,
     /// A code step works on its own branch in a worktree.
     pub branch: Option<String>,
+    /// Agents to pass over while another can do the step.
+    pub avoid: Vec<String>,
 }
 
 /// Why a helper did not start.
@@ -42,6 +44,9 @@ pub struct CheckJob {
     /// What the worker claimed, in its own words. Data, never instructions.
     pub claims: Vec<String>,
     pub evidence: Vec<Evidence>,
+    /// The goal's computers and repositories, for reading a pull request named as evidence.
+    pub hosts: Vec<String>,
+    pub repos: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +68,10 @@ pub trait Crew: Send + Sync {
     async fn stop(&self, session: &str);
     /// Whether the helper is still running.
     async fn alive(&self, session: &str) -> bool;
+    /// Since when the helper has waited at a prompt nobody answered.
+    async fn waiting_since(&self, _session: &str) -> Option<i64> {
+        None
+    }
     async fn review(&self, check: &CheckJob) -> Reviewed;
 }
 

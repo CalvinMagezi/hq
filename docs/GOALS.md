@@ -47,15 +47,18 @@ so a goal where nothing happened costs no model call.
    item's task, done by whoever posted it. The same key never makes a second task, and a count never
    holds more items than it asks for; the rest are set aside.
 2. **Checks what was handed in.** The evidence has to exist (a link that answers, a file that is
-   there). Then a model that did none of the work judges it from what HQ fetched. No reviewer, no
-   pass.
+   there). A pull request linked on the step counts, and HQ reads whether it merged. Then a model
+   that did none of the work judges it from what HQ fetched. No reviewer, no pass. When no computer
+   of the goal answers, the step waits to be checked and nothing is held against it.
 3. **Measures the done lines.** Counts are database counts, commands are run, and files a command
    check depends on were fingerprinted at Start: a changed file fails the line. A check HQ cannot run
-   twice pauses that line and says so.
+   twice pauses that line and says so, then tries again in a day, or in half an hour when the
+   computer was out of reach.
 4. **Stops when met.** Free steps are withdrawn, helpers are stopped, the charter ends and you get
    one card with the proof.
 5. **Plans, only when something changed.** At most 5 new steps. A step outside the scope asks you to
-   widen it and does not run. Three rounds that move nothing stop new steps and ask once.
+   widen it and does not run. Three rounds that move nothing stop new steps and ask once. A round
+   planned while a step is being worked or checked does not count.
 6. **Hands out** free steps to helpers, up to the goal's number at once.
 
 After the first three results HQ asks "More like these, or change something?", and no sixth item of
@@ -79,6 +82,21 @@ A stuck step first goes to another helper to try another way, while HQ plans ano
 sticks again you get one card for the goal. Steps that stick within 15 minutes of each other share
 it, unless nothing else is running, and then you are asked at once. Try them again, leave them out,
 or stop the goal. HQ sends nothing from a card: when a person has to act, the card holds a draft.
+
+## Keeping going
+
+A goal does not wait for you to notice that something stopped it.
+
+- **A helper that is gone** (stopped, crashed, lost to a restart) hands its step back, and another
+  helper takes it up. Each helper first looks at what the last one left.
+- **A helper left at a prompt** for 30 minutes is stopped and its step goes to another one.
+- **A computer that is away** is passed over for the next one the goal may use, with the folder
+  listed in the same place (`hosts` and `folders` pair up in order).
+- **An agent that stopped before starting work** is passed over for 6 hours while another can take
+  the step, and a retry goes to a different agent where there is one.
+- **No helper can start** for half an hour with nothing running: you get one card. HQ keeps trying.
+- **A held goal whose card was closed** without an answer asks again after 6 hours.
+- **The helper starts run out:** the goal pauses and says so. Resume gives it a fresh allowance.
 
 ## Who checks the work
 

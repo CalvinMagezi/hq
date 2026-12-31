@@ -30,7 +30,7 @@ impl Default for Limits {
             auth_deadline: Duration::from_secs(5),
             read_deadline: Duration::from_secs(10),
             write_deadline: Duration::from_secs(10),
-            max_connections: 16,
+            max_connections: 64,
         }
     }
 }
@@ -219,6 +219,7 @@ fn accept(shared: &Arc<Shared>, stream: TcpStream) {
     }
     if shared.active.fetch_add(1, Ordering::SeqCst) >= shared.cfg.limits.max_connections {
         shared.active.fetch_sub(1, Ordering::SeqCst);
+        tracing::warn!(ip = %peer.ip(), "gate: too many connections at once, closed one unanswered");
         return;
     }
     let slot = Slot(shared.clone());

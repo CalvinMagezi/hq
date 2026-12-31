@@ -107,8 +107,16 @@ pub(super) async fn plan_next(env: &Env<'_>, goal: &Goal) -> Result<()> {
         .await;
     }
     let score = score(&tasks, &states);
+    // A round planned while a step is being worked or checked says nothing about progress yet.
+    let going = tasks.iter().any(|t| {
+        !t.dropped
+            && t.verified_at.is_none()
+            && (t.status == t::STATUS_IN_PROGRESS || t.status == t::STATUS_READY_FOR_REVIEW)
+    });
     let stalled = if score > goal.last_score {
         0
+    } else if going {
+        goal.stalled_passes
     } else {
         goal.stalled_passes + 1
     };

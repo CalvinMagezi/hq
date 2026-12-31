@@ -923,6 +923,8 @@ impl HarnessSessionSpawnTool {
             })
             .map(|row| row.harness)
             .collect();
+        // Set by the goal loop, never by a model: agents that already failed at this step.
+        avoid.extend(arg_str_list(args, "_hq_avoid"));
         let builder = (purpose == Some(crate::harness_session::Purpose::Review))
             .then(|| arg_str(args, crate::harness_session::review_profile::REVIEW_OF_ARG))
             .filter(|id| !id.is_empty());
