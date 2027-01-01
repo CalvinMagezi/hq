@@ -74,6 +74,11 @@ pub struct DaemonConfig {
     #[serde(default = "default_true")]
     pub identity_note: bool,
 
+    /// Ask Google a few times a day whether it still takes each sign-in, so an ended one is told
+    /// before it is needed. Nothing in the account is read.
+    #[serde(default = "default_true")]
+    pub google_sign_in_check: bool,
+
     /// Summarise links the owner shares into a note. Page text goes to the configured model.
     #[serde(default = "default_true")]
     pub link_capture: bool,
@@ -200,6 +205,7 @@ impl Default for DaemonConfig {
             vault_lookup: true,
             collection_tip: true,
             identity_note: true,
+            google_sign_in_check: true,
             link_capture: true,
             tool_failure_digest: true,
             adoption_digest: true,

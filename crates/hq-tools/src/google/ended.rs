@@ -1,15 +1,56 @@
-//! Which Google sign-ins Google turned down when HQ last used them, for HQ's look at itself
-//! (`kept::running`). Nothing is asked of Google to find out: only HQ's own uses write here.
+//! Which Google sign-ins Google turned down when HQ last asked, for HQ's look at itself
+//! (`kept::running`). Every use HQ makes of a sign-in writes here, and so does [`check`], which
+//! asks a few times a day so that an ended one is found before it is needed (the owner's choice,
+//! 2027-01-01).
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 
+use anyhow::{Result, bail};
 use hq_core::config::HqConfig;
-use hq_lockbox::{Lockbox, Meta};
+use hq_lockbox::{Access, Lockbox, Meta, Opened, Who};
 
 use super::sign_in;
 
 const FILE: &str = "google-ended.json";
+/// What the Lockbox's record of uses says about a check.
+const WHAT: &str = "check that the sign-in still works";
+
+/// Asks Google for a pass for each sign-in that is on, and throws it away: nothing in the account
+/// is read. An ended sign-in is an answer, not a failure; `Err` is a check that got no answer.
+pub async fn check(lockbox: &Lockbox) -> Result<()> {
+    check_with(lockbox, |opened| async move {
+        sign_in::try_sign_in(&opened).await
+    })
+    .await
+}
+
+async fn check_with<F, Fut>(lockbox: &Lockbox, ask: F) -> Result<()>
+where
+    F: Fn(Opened) -> Fut,
+    Fut: Future<Output = Result<()>>,
+{
+    let mut unanswered = None;
+    for meta in lockbox.list() {
+        if !meta.on || !sign_in::is_google(&meta) {
+            continue;
+        }
+        // A frozen Lockbox is the owner's doing, not a check that broke.
+        let Ok(opened) = lockbox.open(&meta.name, &Who::Hq, Access::Read, WHAT) else {
+            continue;
+        };
+        if let Err(e) = ask(opened).await
+            && !sign_in::sign_in_is_dead(&e)
+        {
+            unanswered = Some(e);
+        }
+    }
+    match unanswered {
+        Some(e) => bail!("a Google sign-in could not be checked: {e}"),
+        None => Ok(()),
+    }
+}
 
 /// Item name to the item's `updated_at` when Google turned it down, so that signing in again
 /// clears the mark by itself. A file, because HQ uses Google from more than one process.
@@ -66,6 +107,7 @@ impl Marks {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use hq_lockbox::{FileKey, Kind, NewItem, Secret, SendAs};
 
@@ -106,5 +148,37 @@ mod tests {
         };
         marks.note(&older, true);
         assert!(marks.ended(&lockbox).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_check_asks_about_sign_ins_that_are_on_and_fails_only_without_an_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lockbox = Lockbox::new(
+            tmp.path().join("lockbox"),
+            Arc::new(FileKey(tmp.path().join("key"))),
+        );
+        for (name, on) in [("google", true), ("google-off", false)] {
+            let item = NewItem {
+                name: name.into(),
+                label: "Google".into(),
+                kind: Kind::SignIn,
+                origins: vec!["oauth2.googleapis.com".into()],
+                send_as: SendAs::Bearer,
+                on,
+            };
+            let secret = Secret::new()
+                .with("refresh_token", "made-up".to_string())
+                .unwrap();
+            lockbox.put(&item, &secret, false).unwrap();
+        }
+        let asked = AtomicUsize::new(0);
+        let ended = |_| async {
+            asked.fetch_add(1, Ordering::Relaxed);
+            Err(sign_in::Refused("invalid_grant".into()).into())
+        };
+        check_with(&lockbox, ended).await.unwrap();
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        let offline = |_| async { bail!("Google could not be reached") };
+        assert!(check_with(&lockbox, offline).await.is_err());
     }
 }

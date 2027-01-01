@@ -411,8 +411,13 @@ async fn new_pass(opened: &hq_lockbox::Opened, only: Option<&str>) -> Result<New
     })
 }
 
+/// Asks Google for a pass and throws it away, to learn whether it still takes the sign-in.
+pub(super) async fn try_sign_in(opened: &hq_lockbox::Opened) -> Result<()> {
+    new_pass(opened, None).await.map(|_| ())
+}
+
 /// Whether Google's refusal means the sign-in itself is no good, not that the ask failed.
-fn sign_in_is_dead(error: &anyhow::Error) -> bool {
+pub(super) fn sign_in_is_dead(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<Refused>()
         .is_some_and(|Refused(code)| {
