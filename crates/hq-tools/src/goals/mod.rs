@@ -63,6 +63,19 @@ pub fn parse_key(key: &str) -> Option<(&str, &str, i64, &str)> {
     Some((kind, goal, version, parts.next().unwrap_or_default()))
 }
 
+/// The owner's own words about a goal: what they told it to do differently, then what they answered
+/// on its cards. Helpers, the planner and the checker all read these.
+pub fn owner_said(db: &Database, goal: &Goal) -> Result<Vec<String>> {
+    let mut out = goal.spec.steering.clone();
+    out.extend(
+        db.with_conn(|c| hq_db::goals::latest_of_kind(c, &goal.id, "unblocked", DECISIONS_SHOWN))?,
+    );
+    Ok(out)
+}
+
+/// How many of the owner's answers go to helpers, the planner and the checker.
+const DECISIONS_SHOWN: usize = 8;
+
 /// Puts one card in front of the owner, once per key. `Ok(false)` when it was raised before.
 pub fn raise(db: &Database, key: String, spec: &AskSpec, now: DateTime<Utc>) -> Result<bool> {
     if owner_asks::get_by_key(db, &key)?.is_some() {

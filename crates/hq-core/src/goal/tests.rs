@@ -97,9 +97,64 @@ fn two_goals_about_the_same_thing_clash() {
 #[test]
 fn a_stuck_card_can_be_answered_from_the_watch() {
     for busy in [true, false] {
-        let spec = card::stuck_card("Twenty guests", &["TK-1 (no access)".into()], "x", busy);
+        let spec = card::stuck_card(
+            "Twenty guests",
+            &["TK-1 (no access)".into()],
+            "x",
+            busy,
+            None,
+        );
         let quick = spec.quick().expect("two options on the watch");
         let first = quick["options"][0]["id"].as_str().unwrap();
         assert_eq!(first, if busy { "skip_all" } else { "retry" });
     }
+}
+
+#[test]
+fn a_stuck_card_shows_every_choice_whole_and_asks_one_thing_at_a_time() {
+    let long = "Book the larger room at the community hall so that every guest on the longer list has a seat at a table";
+    let choices = [
+        card::Choice {
+            question: "Which room should it be?".into(),
+            options: vec![long.into(), "Keep the small room".into()],
+        },
+        card::Choice {
+            question: "Should lunch be served?".into(),
+            options: vec!["Yes, serve lunch".into()],
+        },
+    ];
+    let spec = card::blocked_card(
+        "Twenty guests",
+        "Two things block the invites",
+        "Two things",
+        "looking",
+        "Other steps carry on.",
+        &choices,
+        None,
+    );
+    assert_eq!(spec.title, "Stuck: Two things block the invites");
+    assert!(spec.context.contains("Goal: Twenty guests"));
+    assert_eq!(spec.questions.len(), 2);
+    let first = &spec.questions[0].options[0];
+    assert!(first.label.chars().count() <= crate::ask::MAX_LABEL_CHARS);
+    assert!(first.label.ends_with('…') && long.starts_with(first.label.trim_end_matches('…')));
+    assert_eq!(first.description.as_deref(), Some(long));
+    assert_eq!(spec.questions[0].options[1].description, None);
+    // A question with one option still has a way out.
+    assert_eq!(spec.questions[1].id, "unblock2");
+    assert_eq!(spec.questions[1].options[1].label, "Skip this step");
+}
+
+#[test]
+fn a_stuck_card_says_when_no_helper_can_start_and_offers_more() {
+    let spec = card::stuck_card("Twenty guests", &["TK-1".into()], "x", false, Some(30));
+    let starts = spec.questions.last().unwrap();
+    assert_eq!(starts.id, card::STARTS);
+    assert!(starts.question.contains("all 30"), "{}", starts.question);
+    assert_eq!(starts.options[0].id, card::STARTS_MORE);
+
+    let three = vec![card::Choice::default(); 3];
+    let spec = card::blocked_card("G", "", "a", "b", "c", &three, Some(30));
+    assert_eq!(spec.questions.len(), crate::ask::MAX_QUESTIONS);
+    assert_eq!(spec.questions.last().unwrap().id, card::STARTS);
 }

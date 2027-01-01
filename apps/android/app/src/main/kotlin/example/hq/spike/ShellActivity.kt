@@ -427,7 +427,7 @@ class ShellActivity : ComponentActivity() {
             Place.Notes -> { t.path?.let(notes::openNote); t.folder?.let(notes::openFolder); t.noteId?.let(notes::openNoteById); t.search?.let { openSearch(example.hq.spike.ui.search.SearchStart(it)) } }
             Place.Helpers -> if (t.github) helpers.openGithubAfterConnect() else t.id?.let { helpers.openSession(it, t.reviewDiff) }
         }
-        t.web?.let { WebPage.fromSlug(it) }?.let { web = it }
+        t.web?.let { WebPage.fromSlug(it) }?.let { webEntry = null; web = it }
         t.screen?.let { name ->
             val route = example.hq.spike.ui.settings.SettingsRoutes.resolve(name) ?: return@let
             settings.actions.onOpen()
@@ -800,7 +800,7 @@ class ShellActivity : ComponentActivity() {
                         )
                     }),
                     trayCovered = trayCovered,
-                    overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState) { trayAt = null }; if (skipPermissionsUi.sheetOpen) example.hq.spike.ui.skippermissions.SkipPermissionsSheet(skipPermissionsUi, onTurnOn = skipPermissions::turnOn, onTurnOff = skipPermissions::turnOff, onClose = skipPermissions::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, entry = webEntry.takeIf { page == WebPage.Screen }, onClose = { web = null; webEntry = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
+                    overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState) { trayAt = null }; if (skipPermissionsUi.sheetOpen) example.hq.spike.ui.skippermissions.SkipPermissionsSheet(skipPermissionsUi, onTurnOn = skipPermissions::turnOn, onTurnOff = skipPermissions::turnOff, onClose = skipPermissions::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, entry = webEntry.takeIf { page == WebPage.Screen || page == WebPage.Goals }, onClose = { web = null; webEntry = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; webEntry = null; requested = Place.Notes }) } } },
                 ) { place ->
                     currentPlace = place
                     lastPlace = place
@@ -894,6 +894,12 @@ class ShellActivity : ComponentActivity() {
             newAnswers = example.hq.spike.ui.chat.TopicListRules.unreadCount(chatState.topics),
             onRetry = { lifecycleScope.launch { work.refresh() } },
             onStop = work::stop,
+            onGoals = { id -> webEntry = id?.let { example.hq.spike.ui.webhost.WebHost.goalEntry(it) }; web = WebPage.Goals },
+            onNewGoal = {
+                // Words already typed are the owner's; they are left as they are.
+                if (chatState.draft.isBlank()) chat.actions.onDraft(getString(R.string.work_goals_new_draft) + " ")
+                go(Place.Chat)
+            },
         )
     }
 

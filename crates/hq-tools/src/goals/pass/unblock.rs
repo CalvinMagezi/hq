@@ -66,6 +66,7 @@ pub(super) fn unblock(env: &Env<'_>, goal: &Goal) -> Result<()> {
             "Nothing else is running."
         },
         busy,
+        next::spent_starts(goal),
     );
     let id = key("blocked", goal, "");
     if !raise(env.db, id.clone(), &spec, when(env))? {

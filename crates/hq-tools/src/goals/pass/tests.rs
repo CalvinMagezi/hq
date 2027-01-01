@@ -134,12 +134,15 @@ impl Crew for Hands {
 struct Mind {
     replies: Mutex<Vec<String>>,
     calls: AtomicUsize,
+    /// What it was shown, each time.
+    shown: Mutex<Vec<String>>,
 }
 
 #[async_trait]
 impl Planner for Mind {
-    async fn ask(&self, _rules: &str, _input: &str) -> Result<String> {
+    async fn ask(&self, _rules: &str, input: &str) -> Result<String> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.shown.lock().unwrap().push(input.to_string());
         let mut replies = self.replies.lock().unwrap();
         Ok(if replies.is_empty() {
             json!({"steps": []}).to_string()
@@ -789,4 +792,140 @@ async fn a_code_step_is_told_the_branches_it_builds_on() {
     let prompt = l.hands.jobs.lock().unwrap().last().unwrap().prompt.clone();
     let branch = format!("hq/{}", parser.display_id.to_lowercase());
     assert!(prompt.contains(&branch), "{prompt}");
+}
+
+/// Answers the goal's open stuck card as the app does, through its stored questions.
+async fn answer_stuck(l: &Loop, answers: Value) -> Value {
+    let now = chrono::Utc::now().timestamp();
+    let card =
+        l.w.db
+            .with_conn(|c| hq_db::owner_asks::waiting(c, now + 600))
+            .unwrap()
+            .into_iter()
+            .find(|c| c.ask.dedup_key.starts_with("goal-ask:blocked:"))
+            .expect("a stuck card");
+    let questions: Vec<hq_core::ask::AskQuestion> =
+        serde_json::from_str(&card.ask.questions_json).unwrap();
+    let valid = hq_core::ask::validate_answers(&questions, &answers).unwrap();
+    let stored = serde_json::to_string(&valid).unwrap();
+    hq_db::owner_asks::record_answers(&l.w.db, &card.ask.id, &stored, now).unwrap();
+    crate::goals::answers::answer(&l.w.cx(), &card.ask, &valid)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn each_answer_is_kept_whole_and_reaches_helpers_the_planner_and_the_checker() {
+    let l = Loop::new();
+    let long = "Book the larger room at the community hall so that every guest on the longer list has a seat at a table";
+    l.mind.replies.lock().unwrap().push(
+        json!({"steps": [], "stuck": {"what": "the invites wait", "title": "Two things", "questions": [
+            {"ask": "Which room should it be?", "options": [long, "Keep the small room"]},
+            {"ask": "Should lunch be served?", "options": ["Yes", "No"]},
+        ]}})
+        .to_string(),
+    );
+    let mut args = guests(20);
+    args["done"] = json!([{"text": "the room is booked", "check": "judged"}]);
+    args["first_steps"] = json!([{"title": "Find a room", "line": 1, "skill": "research"}]);
+    let id = l.w.started(args).await;
+    l.w.db
+        .with_conn(|c| goals::set_plan_due(c, &id, true))
+        .unwrap();
+    l.pass().await;
+
+    let out = answer_stuck(
+        &l,
+        json!({"unblock": {"options": ["o1"]}, "unblock2": {"other": "tea is enough"}}),
+    )
+    .await;
+    assert_eq!(out["done"], "Noted. HQ carries on that way.");
+    let said = crate::goals::owner_said(&l.w.db, &l.w.goal(&id)).unwrap();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].contains("Which room should it be?") && said[0].ends_with(long));
+    assert!(said[1].ends_with("tea is enough"), "{}", said[1]);
+    let seen = l.w.owner("goal_get", json!({"goal_id": id})).await.unwrap();
+    assert_eq!(seen["owner_said"].as_array().unwrap().len(), 2);
+
+    // The planner is shown them, and so is the checker of the done line.
+    l.mind.shown.lock().unwrap().clear();
+    l.pass_at(60).await;
+    assert!(
+        l.mind
+            .shown
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.contains(long))
+    );
+    let goal = l.w.goal(&id);
+    let env = Env {
+        db: &l.w.db,
+        vault: l.w.vault.path(),
+        probe: &l.w.probe,
+        planner: Some(&l.mind),
+        crew: &l.hands,
+        now: chrono::Utc::now().timestamp(),
+    };
+    l.mind.shown.lock().unwrap().clear();
+    super::check::judge(
+        &env,
+        &goal,
+        "the room is booked",
+        &[],
+        &mut Default::default(),
+    )
+    .await
+    .unwrap();
+    let shown = l.mind.shown.lock().unwrap();
+    let input: Value = serde_json::from_str(&shown[0]).unwrap();
+    assert_eq!(input["owner_said"].as_array().unwrap().len(), 2, "{input}");
+}
+
+#[tokio::test]
+async fn a_stuck_card_of_a_goal_out_of_helper_starts_can_give_it_more() {
+    let l = Loop::new();
+    let id = a_spent_step(&l).await;
+    let spent = l.w.goal(&id).spec.start_budget();
+    // The first card was raised with starts to spare, so it did not ask about them.
+    l.w.db
+        .with_conn(|c| goals::set_starts_used(c, &id, spent))
+        .unwrap();
+    let out = answer_stuck(&l, json!({"unblock": {"options": ["retry"]}})).await;
+    assert!(
+        out["done"].as_str().unwrap().contains("Start again"),
+        "{out}"
+    );
+
+    let l = Loop::new();
+    let id = a_spent_step(&l).await;
+    crate::goals::withdraw_cards(
+        &l.w.db,
+        &id,
+        Some("blocked"),
+        false,
+        chrono::Utc::now().timestamp(),
+    )
+    .unwrap();
+    l.w.db
+        .with_conn(|c| goals::set_starts_used(c, &id, spent))
+        .unwrap();
+    l.pass_at(60).await;
+    let out = answer_stuck(
+        &l,
+        json!({"unblock": {"options": ["retry"]}, "starts": {"options": ["more"]}}),
+    )
+    .await;
+    assert!(
+        out["done"].as_str().unwrap().contains("more helper starts"),
+        "{out}"
+    );
+    assert_eq!(l.w.goal(&id).starts_used, 0);
+    let before = l.hands.jobs.lock().unwrap().len();
+    l.pass_at(120).await;
+    assert_eq!(
+        l.hands.jobs.lock().unwrap().len(),
+        before + 1,
+        "work starts again"
+    );
 }

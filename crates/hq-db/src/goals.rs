@@ -915,6 +915,23 @@ pub struct Recorded {
     pub event: Event,
 }
 
+/// What was logged under one kind, oldest first: the newest `limit` of them.
+pub fn latest_of_kind(
+    conn: &Connection,
+    goal_id: &str,
+    kind: &str,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT text FROM goal_events WHERE goal_id = ?1 AND kind = ?2 ORDER BY id DESC LIMIT ?3",
+    )?;
+    let mut rows = stmt
+        .query_map(params![goal_id, kind, limit as i64], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    rows.reverse();
+    Ok(rows)
+}
+
 /// Events of a goal after `after_id` that are no older than `since`, oldest first.
 pub fn events_after(
     conn: &Connection,

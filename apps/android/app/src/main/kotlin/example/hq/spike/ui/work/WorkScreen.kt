@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
+import example.hq.spike.data.GoalRow
 import example.hq.spike.data.Watched
 import example.hq.spike.data.WorkItem
 import example.hq.spike.ui.shell.HqIcons
@@ -66,7 +67,7 @@ import kotlinx.coroutines.delay
  * answer not yet looked at.
  */
 @Composable
-fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, onTopics: () -> Unit, newAnswers: Int = 0, onRetry: () -> Unit = {}, onStop: (Watched) -> Unit = {}) {
+fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, onTopics: () -> Unit, newAnswers: Int = 0, onRetry: () -> Unit = {}, onStop: (Watched) -> Unit = {}, onGoals: (String?) -> Unit = {}, onNewGoal: () -> Unit = {}) {
     val context = LocalContext.current
     val w = remember(context) { Words.of(context) }
     // The rows say how long each thing has run, which moves on while the list itself stays the same.
@@ -77,26 +78,32 @@ fun WorkScreen(state: WorkUi, onOpen: (WorkItem) -> Unit, onAnswer: () -> Unit, 
         if (state.failed) NotAnsweringLine(stringResource(R.string.work_failed), onRetry)
         if (!state.loaded) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { if (!state.failed) SkeletonCards() }
-        } else if (state.items.isEmpty() && state.watched.isEmpty() && state.failed) {
+        } else if (state.items.isEmpty() && state.watched.isEmpty() && state.goals.isEmpty() && state.failed) {
             // The line above says HQ could not be asked; an old "nothing running" would say otherwise.
             Box(Modifier.weight(1f).fillMaxWidth())
-        } else if (state.items.isEmpty() && state.watched.isEmpty()) {
+        } else if (state.items.isEmpty() && state.watched.isEmpty() && state.goals.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.work_none_title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
                 Text(stringResource(R.string.work_none_body), Modifier.padding(top = 8.dp), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center)
             }
         } else {
             LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (state.goals.isNotEmpty()) {
+                    item(key = "goals") { GoalsHeader(onAll = { onGoals(null) }, onNew = onNewGoal) }
+                    items(state.goals, key = { "goal:${it.id}" }) { goal -> GoalCard(goal, onOpen = { onGoals(goal.id) }, onAnswer = onAnswer) }
+                    if (state.items.isNotEmpty()) item(key = "running") { SectionName(stringResource(R.string.work_running_now), Modifier.padding(horizontal = 16.dp)) }
+                }
                 items(state.items, key = { (if (it.job) "job:" else "helper:") + it.id }) { item -> WorkRow(w, item, now, onOpen, onAnswer) }
                 if (state.watched.isNotEmpty()) item(key = "watching") {
                     Column(Modifier.padding(horizontal = 16.dp)) {
-                        Text(stringResource(R.string.work_watching), style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
+                        SectionName(stringResource(R.string.work_watching))
                         if (state.stopFailed) Text(stringResource(R.string.work_watch_stop_failed), style = HqType.Caption, color = Mts.Amber)
                     }
                 }
                 items(state.watched, key = { "watched:${it.source}:${it.id}" }) { item -> WatchedRow(item, onStop) }
             }
         }
+        if (state.goals.isEmpty()) GoalsDoor(onOpen = { onGoals(null) }, onNew = onNewGoal)
         TopicsDoor(newAnswers, onTopics)
     }
 }
@@ -179,6 +186,76 @@ private const val SURE_FOR_MS = 4_000L
 private const val AGE_EVERY_MS = 30_000L
 
 private fun utcNow(): LocalDateTime = LocalDateTime.now(ZoneOffset.UTC)
+
+@Composable
+private fun SectionName(name: String, modifier: Modifier = Modifier) =
+    Text(name, style = HqType.BodySmBold, color = Mts.Ink, modifier = modifier.semantics { heading() })
+
+@Composable
+private fun LinkButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = HqType.BodySmBold, color = Mts.BrandBlue) }
+}
+
+/** Over the goals: the way to set one, and to the page with every goal, met and idea alike. */
+@Composable
+private fun GoalsHeader(onAll: () -> Unit, onNew: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        SectionName(stringResource(R.string.goals_title), Modifier.weight(1f))
+        LinkButton(stringResource(R.string.work_goals_new), onNew)
+        LinkButton(stringResource(R.string.goals_back), onAll)
+    }
+}
+
+/** One goal: where it stands, and one tap to its page (steps, Pause, Start again and Steer). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GoalCard(goal: GoalRow, onOpen: () -> Unit, onAnswer: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape)
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.stream_open), onClick = onOpen)
+            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(goal.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (goal.waiting) Box(Modifier.size(8.dp).clip(CircleShape).background(Mts.Amber))
+            val state = stringResource(if (goal.waiting) R.string.goals_state_waiting_on_you else goalState(goal.state))
+            val words = if (goal.total > 0) stringResource(R.string.work_goals_progress, state, goal.done.toString(), goal.total.toString()) else state
+            Text(words, style = HqType.BodySm, color = if (goal.waiting) Mts.Amber else Mts.Ink)
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            if (goal.waiting) LinkButton(stringResource(R.string.work_answer_inbox), onAnswer)
+            LinkButton(stringResource(R.string.stream_open), onOpen)
+        }
+    }
+}
+
+private fun goalState(state: String) = when (state) {
+    "ready" -> R.string.goals_state_ready
+    "waiting_outside" -> R.string.goals_state_waiting_outside
+    "paused" -> R.string.goals_state_paused
+    else -> R.string.goals_state_active
+}
+
+/** With no goal in hand: the way to set one, and to the page where the met ones and the ideas are. */
+@Composable
+private fun GoalsDoor(onOpen: () -> Unit, onNew: () -> Unit) {
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Mts.Line)
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.goals_title), style = HqType.BodyBold, color = Mts.Ink)
+            Text(stringResource(R.string.work_goals_sub), style = HqType.Caption, color = Mts.InkMuted)
+        }
+        LinkButton(stringResource(R.string.work_goals_new), onNew)
+    }
+}
 
 /** Past talk is filed by topic behind this row: HQ does the filing, so it is a place to look things up, not to live in. */
 @Composable

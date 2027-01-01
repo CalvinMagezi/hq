@@ -73,12 +73,21 @@ pub(super) fn check_job(
             }
         }
     }
-    let description = full.map(|t| t.description).unwrap_or_default();
+    let mut description = full.map(|t| t.description).unwrap_or_default();
     let mut criteria = Vec::new();
     if let Some(line) = goal.spec.done.get((task.line - 1).max(0) as usize) {
         criteria.push(format!("It truly moves this done line: {}", line.text));
     }
     criteria.extend(contract_of(&description).criteria);
+    let said = owner_said(env.db, goal)?;
+    if !said.is_empty() {
+        // After the criteria are read off the description, so these never become more of them.
+        description
+            .push_str("\n\nThe owner's own words about this goal, for reading the criteria:");
+        for line in said {
+            description.push_str(&format!("\n> {line}"));
+        }
+    }
     Ok(CheckJob {
         worker,
         display_id: task.display_id.clone(),
@@ -361,7 +370,12 @@ pub(super) async fn judge(
             })
         })
         .collect();
-    let input = json!({ "done_line": text, "checked_results": results }).to_string();
+    let input = json!({
+        "done_line": text,
+        "owner_said": owner_said(env.db, goal)?,
+        "checked_results": results,
+    })
+    .to_string();
     let answer = match planner.ask(plan::JUDGE_RULES, &input).await {
         Ok(a) => a,
         Err(e) => {

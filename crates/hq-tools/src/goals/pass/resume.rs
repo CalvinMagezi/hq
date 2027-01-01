@@ -181,13 +181,9 @@ pub(super) fn ask_again(env: &Env<'_>, goal: &Goal) -> Result<()> {
         plan::Stuck {
             what: "The goal is still on hold because nothing was moving".into(),
             tried: "asking once already; that card was closed without an answer".into(),
-            options: vec![
-                "Try a different approach".into(),
-                "Narrow it to what works".into(),
-            ],
+            choices: plan::other_way(),
             meanwhile: "No new steps start until you answer.".into(),
-            task: String::new(),
-            draft: String::new(),
+            ..plan::Stuck::default()
         },
     )
 }
@@ -275,10 +271,12 @@ pub(super) fn not_started(env: &Env<'_>, goal: &Goal, task: &GoalTask, why: &str
         plan::Stuck {
             what: "HQ has not been able to start a helper for half an hour".into(),
             tried: why.to_string(),
-            options: vec!["Try again now".into(), "Narrow it to what works".into()],
+            choices: vec![card::Choice {
+                question: String::new(),
+                options: vec!["Try again now".into(), "Narrow it to what works".into()],
+            }],
             meanwhile: "HQ keeps trying every minute.".into(),
-            task: String::new(),
-            draft: String::new(),
+            ..plan::Stuck::default()
         },
     )
 }

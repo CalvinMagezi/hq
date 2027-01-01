@@ -6,7 +6,8 @@ use super::answers::{self, DAY};
 use super::checks::{self, Outcome, Probe, Untested};
 use super::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
 use super::{
-    charter_scope, file, has_open_card, key, note, plan, raise, waiting_on_owner, withdraw_cards,
+    charter_scope, file, has_open_card, key, note, owner_said, plan, raise, waiting_on_owner,
+    withdraw_cards,
 };
 use crate::tasks::verify::contract_of;
 use crate::tasks::verify::reviewer::family_of;
@@ -417,7 +418,7 @@ fn code_notes(built_on: &[String]) -> String {
 fn prompt(goal: &Goal, task: &GoalTask, built_on: &[String]) -> String {
     let mut text = format!(
         "You are working one step of the goal {id} (\"{title}\"): step {step}, \"{name}\".\n\
-         1. Call goal_get with goal_id {id} and read the goal, its open steps and the latest posts. Read the task {step} with task_get.\n\
+         1. Call goal_get with goal_id {id} and read the goal, owner_said (what the owner told it and answered), its open steps and the latest posts. Read the task {step} with task_get.\n\
          2. Look at what is already there first: an earlier helper may have done all or part of this step (the task's comments and links, its branch, a pull request). If it is done, post the evidence and release it. Do not do it again.\n\
          Then do only that step. Stay inside the scope it names.\n\
          3. Post what you found with goal_post (task {step}): kind finding with evidence and source. A counted thing also gets item {{key, title}}. If you are stuck, post blocked with what you tried.\n\

@@ -8075,6 +8075,11 @@
     <string name="web_goals">Goals</string>
     <string name="web_line_goals">Web page · what HQ is working toward</string>
     <string name="goals_title">Goals</string>
+    <string name="work_goals_new">New goal</string>
+    <string name="work_goals_new_draft">Set a goal:</string>
+    <string name="work_goals_sub">What HQ is working toward</string>
+    <string name="work_goals_progress">%1$s · %2$s of %3$s</string>
+    <string name="work_running_now">Running now</string>
     <string name="goals_back">All goals</string>
     <string name="goals_loading">Loading your goals.</string>
     <string name="goals_load_failed">Couldn\'t load your goals.</string>

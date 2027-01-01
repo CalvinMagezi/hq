@@ -150,6 +150,7 @@ pub fn full(db: &Database, goal_id: &str, now: i64) -> Result<Value> {
         "needs_owner": spec.needs_owner,
         "assumptions": spec.assumptions,
         "steering": spec.steering,
+        "owner_said": super::owner_said(db, &goal)?,
         "helpers_at_once": spec.helpers_at_once,
         "version": goal.version,
         "initiative_id": goal.initiative_id,

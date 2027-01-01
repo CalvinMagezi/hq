@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import example.hq.spike.data.GoalRow
 import example.hq.spike.data.Watched
 import example.hq.spike.data.WorkItem
 import example.hq.spike.ui.shell.Words
@@ -100,6 +101,46 @@ class WorkScreenTest {
         rule.onNodeWithText("Nothing is running").assertIsDisplayed()
         rule.onNodeWithText("Topics").assertIsDisplayed()
         picture("phone-quiet.png")
+    }
+
+    private val goals = GoalRow.list(
+        """{"goals":[
+          {"id":"goal-1","title":"Fill the hall","state":"active","lines":[{"value":8,"target":20,"passed":false}],"waiting_on_you":[]},
+          {"id":"goal-2","title":"Plan the picnic","state":"active","lines":[{"passed":true},{"passed":false}],"waiting_on_you":[{"ask_id":"a1"}]},
+          {"id":"goal-3","title":"Old idea","state":"draft","lines":[],"waiting_on_you":[]}
+        ]}""",
+    )
+
+    @Test fun aGoalThatWaitsOnYouComesFirstAndAnIdeaIsLeftOut() {
+        assertEquals(listOf("goal-2", "goal-1"), goals.map { it.id })
+        assertEquals(1 to 2, goals[0].done to goals[0].total)
+        assertEquals(8 to 20, goals[1].done to goals[1].total)
+    }
+
+    @Test fun eachGoalIsOneTapFromItsPage() {
+        val opened = mutableListOf<String?>()
+        var answered = 0
+        var started = 0
+        rule.setContent { HqTheme { Box(Modifier.fillMaxSize().background(Mts.Surface000)) { WorkScreen(WorkUi(loaded = true, goals = goals), {}, { answered++ }, {}, onGoals = { opened += it }, onNewGoal = { started++ }) } } }
+        rule.onNodeWithText("Running · 8 of 20").assertIsDisplayed()
+        rule.onNodeWithText("Nothing is running").assertDoesNotExist()
+        rule.onNodeWithText("Fill the hall").performClick()
+        rule.onNodeWithText("Answer in Inbox").performClick()
+        rule.onNodeWithText("All goals").performClick()
+        rule.onNodeWithText("New goal").performClick()
+        assertEquals(listOf("goal-1", null), opened)
+        assertEquals(1 to 1, answered to started)
+        picture("phone-work-goals.png")
+    }
+
+    @Test fun withNoGoalsTheWayToSetOneIsStillThere() {
+        val opened = mutableListOf<String?>()
+        var started = 0
+        rule.setContent { HqTheme { Box(Modifier.fillMaxSize().background(Mts.Surface000)) { WorkScreen(WorkUi(loaded = true), {}, {}, {}, onGoals = { opened += it }, onNewGoal = { started++ }) } } }
+        rule.onNodeWithText("Goals").performClick()
+        rule.onNodeWithText("New goal").performClick()
+        assertEquals(listOf<String?>(null), opened)
+        assertEquals(1, started)
     }
 
     @Test fun beforeTheFirstAnswerThePlaceIsNeverBlank() {

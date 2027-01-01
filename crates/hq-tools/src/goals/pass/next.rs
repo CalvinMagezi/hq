@@ -125,14 +125,9 @@ pub(super) async fn plan_next(env: &Env<'_>, goal: &Goal) -> Result<()> {
     }
 
     let fresh: Vec<PostRow> = posts.iter().rev().take(20).rev().cloned().collect();
-    let answers: Vec<String> = env
+    let answers = env
         .db
-        .with_conn(|c| goals::events(c, &goal.id, 100))?
-        .into_iter()
-        .filter(|e| e.kind == "unblocked")
-        .take(5)
-        .map(|e| e.text)
-        .collect();
+        .with_conn(|c| goals::latest_of_kind(c, &goal.id, "unblocked", 8))?;
     let input = plan::input(goal, &states, &tasks, &fresh, &answers);
     let reply = planner.ask(plan::PLAN_RULES, &input).await;
     if !env.unchanged(goal)? {
@@ -166,15 +161,17 @@ pub(super) fn no_progress(env: &Env<'_>, goal: &Goal, score: i64) -> Result<()> 
         plan::Stuck {
             what: format!("{STALL_PASSES} rounds of planning moved nothing"),
             tried: "the steps filed so far".into(),
-            options: vec![
-                "Try a different approach".into(),
-                "Narrow it to what works".into(),
-            ],
+            choices: plan::other_way(),
             meanwhile: "No new steps are filed. Work already running finishes.".into(),
-            task: String::new(),
-            draft: String::new(),
+            ..plan::Stuck::default()
         },
     )
+}
+
+/// The goal's helper starts when it has used them all.
+pub(super) fn spent_starts(goal: &Goal) -> Option<i64> {
+    let budget = goal.spec.start_budget();
+    (goal.starts_used >= budget).then_some(budget)
 }
 
 /// Raises the goal's one stuck card, unless one is already open.
@@ -203,16 +200,13 @@ pub(super) fn ask_stuck(env: &Env<'_>, goal: &Goal, stuck: plan::Stuck) -> Resul
     };
     let spec = card::blocked_card(
         &goal.spec.title,
+        &stuck.title,
         &stuck.what,
         &stuck.tried,
-        &stuck.options,
         &meanwhile,
+        &stuck.choices,
+        spent_starts(goal),
     );
-    env.log(
-        goal,
-        "options",
-        &format!("{task_id}|{}", stuck.options.join("|")),
-    )?;
     let id = key("blocked", goal, &task_id);
     if !raise(env.db, id.clone(), &spec, when(env))? {
         // The same step stuck a second time.
@@ -276,13 +270,9 @@ pub(super) fn apply(
             plan::Stuck {
                 what: "HQ has no next step it can take".into(),
                 tried: why.to_string(),
-                options: vec![
-                    "Try a different approach".into(),
-                    "Narrow it to what works".into(),
-                ],
+                choices: plan::other_way(),
                 meanwhile: "Nothing is running.".into(),
-                task: String::new(),
-                draft: String::new(),
+                ..plan::Stuck::default()
             },
         )?;
     }
