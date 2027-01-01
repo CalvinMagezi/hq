@@ -12,6 +12,8 @@ data class GoalRow(
     val total: Int,
     /** A card of this goal waits for the owner. */
     val waiting: Boolean,
+    /** What is happening on it this minute (`now.kind`), empty from an HQ that does not say. */
+    val now: String = "",
 ) {
     companion object {
         /** The states listed, in order. Ideas, met and dropped goals are on the Goals page only. */
@@ -35,6 +37,7 @@ data class GoalRow(
                 done = one?.optInt("value") ?: all.count { it.optBoolean("passed") },
                 total = one?.optInt("target") ?: all.size,
                 waiting = state == "waiting_on_owner" || (o.optJSONArray("waiting_on_you")?.length() ?: 0) > 0,
+                now = o.optJSONObject("now")?.optString("kind").orEmpty(),
             )
         }
     }

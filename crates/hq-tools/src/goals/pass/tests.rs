@@ -358,6 +358,33 @@ async fn a_step_outside_the_scope_asks_and_does_not_run() {
 }
 
 #[tokio::test]
+async fn a_goal_says_who_is_on_it_and_when_nobody_is() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    let now = async || {
+        let goal = l.w.owner("goal_get", json!({"goal_id": id})).await.unwrap();
+        goal["now"].clone()
+    };
+    let before = now().await;
+    assert_eq!(before["kind"], "idle");
+    assert!(before["next"].is_string());
+
+    l.pass().await;
+    let working = now().await;
+    assert_eq!(working["kind"], "working");
+    assert!(working["working"][0]["step"].is_string());
+
+    l.w.db
+        .with_conn(|c| goals::set_starts_used(c, &id, 1000))
+        .unwrap();
+    l.hands.stop("helper-1").await;
+    l.w.db
+        .with_conn(|c| goals::end_helper(c, "helper-1", chrono::Utc::now().timestamp()))
+        .unwrap();
+    assert_eq!(now().await["kind"], "out_of_starts");
+}
+
+#[tokio::test]
 async fn a_code_step_asks_for_a_computer_that_can_build_it() {
     let l = Loop::new();
     let mut args = guests(20);

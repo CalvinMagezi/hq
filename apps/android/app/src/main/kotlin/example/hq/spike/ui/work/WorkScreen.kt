@@ -223,7 +223,7 @@ private fun GoalCard(goal: GoalRow, onOpen: () -> Unit, onAnswer: () -> Unit) {
         Text(goal.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (goal.waiting) Box(Modifier.size(8.dp).clip(CircleShape).background(Mts.Amber))
-            val state = stringResource(if (goal.waiting) R.string.goals_state_waiting_on_you else goalState(goal.state))
+            val state = stringResource(if (goal.waiting) R.string.goals_state_waiting_on_you else goalState(goal))
             val words = if (goal.total > 0) stringResource(R.string.work_goals_progress, state, goal.done.toString(), goal.total.toString()) else state
             Text(words, style = HqType.BodySm, color = if (goal.waiting) Mts.Amber else Mts.Ink)
         }
@@ -234,11 +234,18 @@ private fun GoalCard(goal: GoalRow, onOpen: () -> Unit, onAnswer: () -> Unit) {
     }
 }
 
-private fun goalState(state: String) = when (state) {
-    "ready" -> R.string.goals_state_ready
-    "waiting_outside" -> R.string.goals_state_waiting_outside
-    "paused" -> R.string.goals_state_paused
-    else -> R.string.goals_state_active
+/** "Running" says nothing about whether anyone is on it, so what is happening now is said first. */
+private fun goalState(goal: GoalRow) = when (goal.now) {
+    "working" -> R.string.goals_now_working
+    "out_of_starts" -> R.string.goals_state_stopped
+    "on_hold" -> R.string.goals_state_on_hold
+    "idle" -> R.string.goals_state_idle
+    else -> when (goal.state) {
+        "ready" -> R.string.goals_state_ready
+        "waiting_outside" -> R.string.goals_state_waiting_outside
+        "paused" -> R.string.goals_state_paused
+        else -> R.string.goals_state_active
+    }
 }
 
 /** With no goal in hand: the way to set one, and to the page where the met ones and the ideas are. */

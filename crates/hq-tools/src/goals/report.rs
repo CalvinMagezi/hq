@@ -391,7 +391,7 @@ pub fn step_brief(db: &Database, task_id: &str, now: i64) -> Result<Option<Strin
 }
 
 /// Task ids inside a sentence, replaced by their titles.
-fn titled(text: &str, tasks: &[GoalTask]) -> String {
+pub(super) fn titled(text: &str, tasks: &[GoalTask]) -> String {
     let mut out = text.to_string();
     for t in tasks {
         let title = format!("\"{}\"", clip(&t.title, TITLE_CHARS));

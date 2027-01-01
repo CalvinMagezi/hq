@@ -105,7 +105,7 @@ class WorkScreenTest {
 
     private val goals = GoalRow.list(
         """{"goals":[
-          {"id":"goal-1","title":"Fill the hall","state":"active","lines":[{"value":8,"target":20,"passed":false}],"waiting_on_you":[]},
+          {"id":"goal-1","title":"Fill the hall","state":"active","now":{"kind":"out_of_starts"},"lines":[{"value":8,"target":20,"passed":false}],"waiting_on_you":[]},
           {"id":"goal-2","title":"Plan the picnic","state":"active","lines":[{"passed":true},{"passed":false}],"waiting_on_you":[{"ask_id":"a1"}]},
           {"id":"goal-3","title":"Old idea","state":"draft","lines":[],"waiting_on_you":[]}
         ]}""",
@@ -115,6 +115,7 @@ class WorkScreenTest {
         assertEquals(listOf("goal-2", "goal-1"), goals.map { it.id })
         assertEquals(1 to 2, goals[0].done to goals[0].total)
         assertEquals(8 to 20, goals[1].done to goals[1].total)
+        assertEquals("out_of_starts", goals[1].now)
     }
 
     @Test fun eachGoalIsOneTapFromItsPage() {
