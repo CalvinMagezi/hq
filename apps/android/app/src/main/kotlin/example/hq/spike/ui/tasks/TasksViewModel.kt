@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import example.hq.spike.data.task
 import example.hq.spike.data.taskTree
 import example.hq.spike.data.initiativeBriefing
 import example.hq.spike.data.liveWorkSessions
@@ -630,7 +631,10 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens the task with this id, as [openRef] does for a short id. */
     fun openById(id: String, onMissing: () -> Unit) {
         viewModelScope.launch {
-            val task = _state.value.tasks.firstOrNull { it.id == id } ?: run { refresh(); _state.value.tasks.firstOrNull { it.id == id } }
+            val task = _state.value.tasks.firstOrNull { it.id == id }
+                ?: run { refresh(); _state.value.tasks.firstOrNull { it.id == id } }
+                // The list leaves out sub-tasks and shelved tasks, which the Graph and a link may still name.
+                ?: try { client.task(id) } catch (e: HqUnavailable) { null }
             if (task != null) open(task) else { say(w().s(R.string.tasks_not_found)); onMissing() }
         }
     }

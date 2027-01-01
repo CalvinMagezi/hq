@@ -69,7 +69,8 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
         const news = place.id === 'inbox' && !badge && away > 0
         const atWork = place.id === 'work' && running > 0
         // Work stays lit on the pages opened from it, so the bar always says where you are.
-        const within = place.id === 'work' && underWork(pathname) ? ' is-on' : ''
+        // The Graph is a picture of Notes and what hangs off them, so Notes stays lit on it.
+        const within = (place.id === 'work' && underWork(pathname)) || (place.id === 'notes' && pathname === '/graph') ? ' is-on' : ''
         const Icon = place.id === 'chat' ? null : ICONS[place.id]
         return (
           // Not exact: the place stays lit on every address under it (/notes/Projects/Plan.md lights Notes).

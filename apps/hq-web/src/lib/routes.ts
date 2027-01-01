@@ -32,6 +32,7 @@ export const ROUTE_TABLE: RouteRow[] = [
   { web: '/tasks?view=timeline', phone: 'hq://web/timeline', replaces: [] },
   { web: '/reminders', phone: 'hq://settings/reminders', replaces: [] },
   { web: '/goals', phone: 'hq://web/goals', replaces: [] },
+  { web: '/graph', phone: 'hq://web/graph', replaces: [] },
   { web: '/activity', phone: 'hq://web/activity', replaces: [] },
   { web: '/screen', phone: 'hq://web/screen', replaces: [] },
   { web: '/send', phone: 'hq://web/send', replaces: [] },
@@ -205,6 +206,8 @@ export function liteRedirect(pathname: string): LiteRedirect | null {
   const path = trimPath(pathname)
   const to = (p: string): Target => ({ to: p, search: {}, hash: '' })
   if (path === '/chat' || path.startsWith('/chat/')) return { target: to('/notes'), notice: { key: 'lite_no_place', place: 'chat' } }
+  // Lite does not serve the Graph.
+  if (path === '/graph') return { target: to('/notes'), notice: null }
   if (path === '/work') return { target: to('/notes'), notice: { key: 'lite_no_place', place: 'work' } }
   if (path === '/topics' || path.startsWith('/topics/')) return { target: to('/notes'), notice: { key: 'lite_no_place', place: 'topics' } }
   if (path === '/activity' || path === '/helpers' || path.startsWith('/helpers/') || path === '/sessions' || path.startsWith('/sessions/')) {
