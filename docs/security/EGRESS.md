@@ -65,7 +65,8 @@ A rule is applied by HQ's own note tools. It is not a sandbox.
   carries.
 - A message or a web search that quotes a note.
 - The task text a sub-agent or helper is handed.
-- Background jobs other than note embedding and tagging.
+- Background jobs other than note embedding and tagging. A goal's notes lookup (`docs/GOALS.md`)
+  reads no note that has a rule.
 
 For a folder that must never leave, keep it out of the vault HQ reads, or use `local_only`.
 
