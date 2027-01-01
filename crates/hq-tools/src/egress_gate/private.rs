@@ -18,6 +18,15 @@ const NAMING_ARGS: &[&str] = &["refs"];
 /// The count of notes held back, added to the result when there are any.
 const HELD_KEY: &str = "held_back_private";
 
+/// Whether a note's front matter says `audience: private`.
+pub(crate) fn marked_private(raw: &str) -> bool {
+    yaml_str(
+        &parse_front_matter(split_frontmatter(raw.trim_start()).0),
+        "audience",
+    )
+    .is_some_and(|a| a.eq_ignore_ascii_case("private"))
+}
+
 struct Hold<'a> {
     vault_root: &'a Path,
     named: BTreeSet<String>,
@@ -41,13 +50,7 @@ impl Hold<'_> {
             // Some tools give paths from the notes folder and not from the vault.
             let text = std::fs::read_to_string(root.join(path))
                 .or_else(|_| std::fs::read_to_string(root.join("Notebooks").join(path)));
-            text.is_ok_and(|raw| {
-                yaml_str(
-                    &parse_front_matter(split_frontmatter(raw.trim_start()).0),
-                    "audience",
-                )
-                .is_some_and(|a| a.eq_ignore_ascii_case("private"))
-            })
+            text.is_ok_and(|raw| marked_private(&raw))
         });
         if private {
             self.held.insert(path.to_string());

@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
 use async_trait::async_trait;
+use hq_core::config::HqConfig;
 use hq_db::goals;
 use hq_db::tasks as t;
 use serde_json::{Value, json};
@@ -156,6 +157,7 @@ struct Loop {
     w: World,
     hands: Hands,
     mind: Mind,
+    config: HqConfig,
 }
 
 impl Loop {
@@ -166,6 +168,7 @@ impl Loop {
             w,
             hands,
             mind: Mind::default(),
+            config: HqConfig::default(),
         }
     }
 
@@ -173,6 +176,7 @@ impl Loop {
         let env = Env {
             db: &self.w.db,
             vault: self.w.vault.path(),
+            config: &self.config,
             probe: &self.w.probe,
             planner: Some(&self.mind),
             crew: &self.hands,
@@ -862,6 +866,7 @@ async fn each_answer_is_kept_whole_and_reaches_helpers_the_planner_and_the_check
     let env = Env {
         db: &l.w.db,
         vault: l.w.vault.path(),
+        config: &l.config,
         probe: &l.w.probe,
         planner: Some(&l.mind),
         crew: &l.hands,
@@ -928,4 +933,130 @@ async fn a_stuck_card_of_a_goal_out_of_helper_starts_can_give_it_more() {
         before + 1,
         "work starts again"
     );
+}
+
+const ROOM: &str = "The larger room at the community hall is booked for the party.";
+
+fn put_note(l: &Loop, path: &str, text: &str) {
+    let file = l.w.vault.path().join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+    l.w.db
+        .with_conn(|c| hq_db::search::reconcile_path(c, l.w.vault.path(), path))
+        .unwrap();
+}
+
+fn index_notes(l: &Loop) {
+    std::fs::create_dir_all(l.w.vault.path().join("_data")).unwrap();
+    let index = hq_db::sections::SectionIndex::of_vault(l.w.vault.path());
+    l.w.db.with_conn(|c| index.build(c, 100)).unwrap();
+}
+
+/// A goal whose planner asks which room to use, followed by what the notes lookup replies.
+async fn asks_about_a_room(l: &Loop, looked: Value) -> String {
+    l.mind.replies.lock().unwrap().extend([
+        json!({"steps": [], "stuck": {"what": "the invites wait", "title": "The room", "questions": [
+            {"ask": "Which room at the community hall is booked for the party?",
+             "options": ["The large one", "The small one"]},
+        ]}})
+        .to_string(),
+        looked.to_string(),
+    ]);
+    let mut args = guests(20);
+    args["done"] = json!([{"text": "the room is booked", "check": "judged"}]);
+    args["first_steps"] = json!([{"title": "Find a room", "line": 1, "skill": "research"}]);
+    let id = l.w.started(args).await;
+    l.w.db
+        .with_conn(|c| goals::set_plan_due(c, &id, true))
+        .unwrap();
+    l.pass().await;
+    id
+}
+
+fn card_options(l: &Loop) -> Vec<hq_core::ask::AskOption> {
+    let now = chrono::Utc::now().timestamp();
+    let card =
+        l.w.db
+            .with_conn(|c| hq_db::owner_asks::waiting(c, now + 600))
+            .unwrap()
+            .into_iter()
+            .find(|c| c.ask.dedup_key.starts_with("goal-ask:blocked:"))
+            .expect("a stuck card");
+    let questions: Vec<hq_core::ask::AskQuestion> =
+        serde_json::from_str(&card.ask.questions_json).unwrap();
+    assert!(
+        hq_core::ask::quick(&questions, hq_core::ask::Risk::R1)
+            .is_none_or(|quick| { !quick.to_string().contains("\"note\"") })
+    );
+    questions[0].options.clone()
+}
+
+#[tokio::test]
+async fn a_passage_of_the_notes_is_offered_and_passed_on_only_when_tapped() {
+    let l = Loop::new();
+    put_note(
+        &l,
+        "Notebooks/Projects/Party/Plan.md",
+        // Front matter and an earlier section, so the section's line numbers have to be right.
+        &format!(
+            "---\ntype: plan\ntags:\n- party\n---\n\n# Party plan\n\n## Food\n\n{}\n\n## Room\n\n{ROOM}\n",
+            "Lunch comes from a caterer.\n".repeat(8)
+        ),
+    );
+    index_notes(&l);
+    let id = asks_about_a_room(&l, json!({"item": 1, "note": 1, "quote": ROOM})).await;
+
+    let options = card_options(&l);
+    let offer = options.last().unwrap();
+    assert_eq!(offer.id, "note");
+    assert!(!offer.recommended);
+    assert_eq!(
+        offer.description.as_deref(),
+        Some(format!("\"{ROOM}\" (Projects/Party/Plan)").as_str())
+    );
+    // Until the tap, neither helpers nor the planner have it.
+    let seen = l.w.owner("goal_get", json!({"goal_id": id})).await.unwrap();
+    assert!(!seen.to_string().contains(ROOM), "{seen}");
+
+    answer_stuck(&l, json!({"unblock": {"options": ["note"]}})).await;
+    let said = crate::goals::owner_said(&l.w.db, &l.w.goal(&id)).unwrap();
+    assert!(said[0].contains(ROOM), "{said:?}");
+}
+
+#[tokio::test]
+async fn words_the_note_does_not_hold_are_not_offered() {
+    let l = Loop::new();
+    put_note(
+        &l,
+        "Notebooks/Projects/Party/Plan.md",
+        &format!("# Party plan\n\n## Room\n\n{ROOM}\n"),
+    );
+    index_notes(&l);
+    let made_up = "The small room at the community hall is booked for the party.";
+    asks_about_a_room(&l, json!({"item": 1, "note": 1, "quote": made_up})).await;
+    assert!(card_options(&l).iter().all(|o| o.id != "note"));
+}
+
+#[tokio::test]
+async fn notes_that_may_not_be_passed_on_are_never_read_by_the_model() {
+    let mut l = Loop::new();
+    l.config.egress.rules = vec!["Notebooks/Clients = ollama".into()];
+    let body = format!("# Room\n\n{ROOM}\n");
+    // One that may be passed on, to show the search does find these.
+    let open = "The community hall charges for the party room by the day.";
+    put_note(&l, "Notebooks/Hall.md", &format!("# Room\n\n{open}\n"));
+    put_note(&l, "Notebooks/Family/Party.md", &body);
+    put_note(&l, "Notebooks/Goals/personal/party.md", &body);
+    put_note(&l, "Notebooks/Clients/Party.md", &body);
+    put_note(
+        &l,
+        "Notebooks/Projects/Party/Own.md",
+        &format!("---\naudience: private\n---\n\n{body}"),
+    );
+    index_notes(&l);
+    asks_about_a_room(&l, json!({"item": 1, "note": 1, "quote": ROOM})).await;
+    assert!(card_options(&l).iter().all(|o| o.id != "note"));
+    let shown = l.mind.shown.lock().unwrap();
+    assert!(shown.iter().any(|s| s.contains(open)), "{shown:?}");
+    assert!(shown.iter().all(|s| !s.contains(ROOM)), "{shown:?}");
 }
