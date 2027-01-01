@@ -108,7 +108,12 @@ pub(in crate::session_driver) fn advisory_waiting(
 }
 
 /// What the woken chat is told: the parsed verdict as data, and why HQ did not act on it.
-pub(super) fn section(row: &HarnessSessionRow, task: Option<&Task>, verdict: &Verdict) -> String {
+pub(super) fn section(
+    row: &HarnessSessionRow,
+    task: Option<&Task>,
+    verdict: &Verdict,
+    asked_for: Option<&str>,
+) -> String {
     let work = task.map_or_else(
         || "work with no task".to_string(),
         |t| format!("task {} (\"{}\")", t.display_id, t.title),
@@ -133,6 +138,21 @@ pub(super) fn section(row: &HarnessSessionRow, task: Option<&Task>, verdict: &Ve
             "Send the findings to the builder with `harness_session_send` as its next step (once, not again for the same findings). If the builder is gone, say so and what is left."
         }
     };
+    if let Some(builder) = asked_for {
+        let next = match verdict {
+            Verdict::Approved | Verdict::Unsettled(_) => {
+                "Go on with what the user asked for. If that includes a pull request, tell the builder to publish with its own `harness_session_publish` (`harness_session_send`), and once it is gone push its `hq/` branch yourself. Do not merge."
+            }
+            Verdict::ChangesNeeded(_) => {
+                "Send the findings to the builder with `harness_session_send` as its next step (once, not again for the same findings). HQ reviews its fix again by itself."
+            }
+        };
+        return format!(
+            "[Session driver, not typed by the user] The reviewer HQ started because the user asked for a review, session `{id}` ({harness}), reviewed {work}, built by session `{builder}`, and filed its verdict: {said}\n\n{next} Close the builder with `harness_session_stop` once nothing more is needed from it. A push that needs the owner still waits for its approval card.\n\nReply in a few short lines: what the verdict says and what you did, or `Needs you: <the one specific question>.`\n\n",
+            id = row.id,
+            harness = row.harness,
+        );
+    }
     format!(
         "[Session driver, not typed by the user] A reviewer HQ did not start as part of a pipeline, session `{id}` ({harness}), reviewed {work} and filed its verdict: {said}\n\nNo job card or repository grant covers a push of this work from here, or the builder could not be matched to the commit reviewed, so HQ did not publish or start a fix by itself.\n\n{next} A merge, a push outside an `hq/*` branch or a sandbox widening still waits for the owner's approval card.\n\nReply in a few short lines: what the verdict says and what you did, or `Needs you: <the one specific question>.`\n\n",
         id = row.id,
@@ -172,7 +192,12 @@ pub(in crate::session_driver) async fn advisory_wake(
         .unwrap_or_else(|| Verdict::ChangesNeeded("no readable verdict".to_string()));
     let prompt = format!(
         "{}{}",
-        section(row, task, &verdict),
+        section(
+            row,
+            task,
+            &verdict,
+            asked::reviews_for(&state.db, &row.id).as_deref()
+        ),
         carry_on::section(state, row, task, thread)
     );
     let mut meta = json!({"session_id": row.id, "reason": reason, "mode": chain::MODE_CHAIN, "depth": depth + 1});

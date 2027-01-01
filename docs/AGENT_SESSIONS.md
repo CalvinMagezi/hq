@@ -1290,7 +1290,24 @@ own reply that named the helper, and tells HQ to take the next step in the same 
 (`crates/hq-web/src/session_driver/carry_on.rs`). Messages from HQ, an MCP client or somewhere else
 are never quoted as yours. Team workers get none of it: their lead takes the next step. Approval
 cards and refusals are unchanged, so a driver turn still cannot start a helper by itself and offers
-it as a one-tap reply instead.
+it as a one-tap reply instead. A review you asked for is the one exception, below, and HQ's own code
+starts it, not the turn.
+
+### A review you asked for
+
+When what you typed asks for a review of the work ("review it and open the pull request", "get it
+reviewed", "with a code review"), HQ starts the reviewer itself once the helper's work is done, with
+no tap (`crates/hq-web/src/session_driver/pipeline/asked.rs`). "review my inbox", "ready for my
+review", "I'll review it myself" and "no review needed" start nothing, and your latest word on it
+wins. Only messages you typed count.
+
+- It is one reviewer of purpose `review`, which reads and writes nothing: a committed branch in a
+  detached worktree, uncommitted work in the builder's folder.
+- The verdict comes back to the chat, which carries on with the ask. HQ publishes nothing and starts
+  no fix by itself, and every push and merge asks as before.
+- After fixes it reviews again, at most three reviews of one helper's work.
+- Goal steps (the goal has its own check), team workers and helpers you stopped get none. Work a
+  job card or repository grant covers already goes through the pipeline's own review.
 
 ## Asking for sandbox access (`sandbox_request`)
 
