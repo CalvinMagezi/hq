@@ -123,7 +123,8 @@ class WorkScreenTest {
         var answered = 0
         var started = 0
         rule.setContent { HqTheme { Box(Modifier.fillMaxSize().background(Mts.Surface000)) { WorkScreen(WorkUi(loaded = true, goals = goals), {}, { answered++ }, {}, onGoals = { opened += it }, onNewGoal = { started++ }) } } }
-        rule.onNodeWithText("Running · 8 of 20").assertIsDisplayed()
+        // Active with no helper starts left is not "Running".
+        rule.onNodeWithText("Stopped · 8 of 20").assertIsDisplayed()
         rule.onNodeWithText("Nothing is running").assertDoesNotExist()
         rule.onNodeWithText("Fill the hall").performClick()
         rule.onNodeWithText("Answer in Inbox").performClick()
