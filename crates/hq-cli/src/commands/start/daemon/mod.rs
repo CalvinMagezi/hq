@@ -678,6 +678,12 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("watchers", Duration::from_secs(60)),
         // HQ's look at its own bugs, speed and disks (`kept::release`, `kept::room`).
         DaemonTask::with_default_timeout("self-watch", Duration::from_secs(900)),
+        // Whether Google still takes the owner's sign-ins; `daemon.google_sign_in_check`.
+        DaemonTask::new(
+            "google-sign-in-check",
+            Duration::from_secs(21600),
+            Duration::from_secs(120),
+        ),
         // Night testing (`night_tests` in the config, off until the owner lists a repository).
         // A look can start several helpers, and one start may wait minutes at a dialog.
         DaemonTask::new(
@@ -857,6 +863,7 @@ async fn dispatch_task(
         "watchers" => tasks_periodic::run_watchers(vault_path, db).await,
         "unblock-watch" => tasks_periodic::run_unblock_watch(db).await,
         "self-watch" => tasks_periodic::run_self_watch(vault_path, db, config).await,
+        "google-sign-in-check" => tasks_periodic::run_google_sign_in_check(config).await,
         "night-tests" => tasks_periodic::run_night_tests(db).await,
         "stack-dispatch" => tasks_periodic::run_stack_dispatch(db, config).await,
         "verify-dispatch" => tasks_periodic::run_verify_dispatch(vault_path, db, config).await,

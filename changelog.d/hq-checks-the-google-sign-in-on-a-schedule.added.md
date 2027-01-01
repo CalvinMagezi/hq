@@ -1,0 +1,1 @@
+**HQ checks your Google sign-in before you need it.** Four times a day it asks Google for a short pass and throws it away, reading nothing in your account, so you hear that a sign-in has ended before a piece of work fails on it. Each check shows in the Lockbox's record. To turn it off, set `daemon.google_sign_in_check: false`.
