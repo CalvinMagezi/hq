@@ -411,9 +411,14 @@ async fn new_pass(opened: &hq_lockbox::Opened, only: Option<&str>) -> Result<New
     })
 }
 
-/// Asks Google for a pass and throws it away, to learn whether it still takes the sign-in.
-pub(super) async fn try_sign_in(opened: &hq_lockbox::Opened) -> Result<()> {
-    new_pass(opened, None).await.map(|_| ())
+/// Asks Google for a pass and throws it away, to learn whether it still takes the sign-in. The
+/// Lockbox's record says each time. One that does not open (the Lockbox is frozen) is not asked.
+pub(super) async fn try_sign_in(lockbox: &Lockbox, item: &str) -> Result<()> {
+    const WHAT: &str = "check that the sign-in still works";
+    let Ok(opened) = lockbox.open(item, &Who::Hq, Access::Read, WHAT) else {
+        return Ok(());
+    };
+    new_pass(&opened, None).await.map(|_| ())
 }
 
 /// Whether Google's refusal means the sign-in itself is no good, not that the ask failed.

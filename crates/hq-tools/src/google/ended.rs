@@ -9,26 +9,24 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use hq_core::config::HqConfig;
-use hq_lockbox::{Access, Lockbox, Meta, Opened, Who};
+use hq_lockbox::{Lockbox, Meta};
 
 use super::sign_in;
 
 const FILE: &str = "google-ended.json";
-/// What the Lockbox's record of uses says about a check.
-const WHAT: &str = "check that the sign-in still works";
 
 /// Asks Google for a pass for each sign-in that is on, and throws it away: nothing in the account
 /// is read. An ended sign-in is an answer, not a failure; `Err` is a check that got no answer.
 pub async fn check(lockbox: &Lockbox) -> Result<()> {
-    check_with(lockbox, |opened| async move {
-        sign_in::try_sign_in(&opened).await
+    check_with(lockbox, |item| async move {
+        sign_in::try_sign_in(lockbox, &item).await
     })
     .await
 }
 
 async fn check_with<F, Fut>(lockbox: &Lockbox, ask: F) -> Result<()>
 where
-    F: Fn(Opened) -> Fut,
+    F: Fn(String) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
     let mut unanswered = None;
@@ -36,11 +34,7 @@ where
         if !meta.on || !sign_in::is_google(&meta) {
             continue;
         }
-        // A frozen Lockbox is the owner's doing, not a check that broke.
-        let Ok(opened) = lockbox.open(&meta.name, &Who::Hq, Access::Read, WHAT) else {
-            continue;
-        };
-        if let Err(e) = ask(opened).await
+        if let Err(e) = ask(meta.name).await
             && !sign_in::sign_in_is_dead(&e)
         {
             unanswered = Some(e);
