@@ -377,7 +377,7 @@ reason = "`chats` is `m.thread_id = ?1` or the TOPIC_CHATS constant, picked by a
 
 [[allow]]
 file = "crates/hq-db/src/usage_ledger.rs"
-id = "7ba2a586e141"
+id = "e7340eff13ec"
 kind = "identifier"
 reason = "`key_sql` and `rolled_key_sql` are matches on the closed `GroupBy` enum returning literal expressions."
 
@@ -503,7 +503,7 @@ reason = "`marks` is one `?` per tool name; the names are bound."
 
 [[allow]]
 file = "crates/hq-web/src/session_driver.rs"
-id = "b9eda5f48b70"
+id = "6bf7a5b89873"
 kind = "not-sql"
 reason = "Prose handed to a helper; the piece is a fixed sentence picked by `has_tools`."
 
