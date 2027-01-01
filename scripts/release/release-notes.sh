@@ -23,7 +23,18 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 args=(--version "${tag#v}")
 [ "$without_mac" -eq 0 ] || args+=(--without-mac)
-missing=$(gh release view "$tag" --json assets --jq '.assets[].name' | bash "$here/completeness.sh" "${args[@]}")
+# GitHub answers with a 500 now and then: try again before giving up.
+retry() {
+    local n
+    for n in 1 2 3; do
+        "$@" && return 0
+        sleep $((n * ${RETRY_SECS:-5}))
+    done
+    "$@"
+}
+
+assets=$(retry gh release view "$tag" --json assets --jq '.assets[].name')
+missing=$(bash "$here/completeness.sh" "${args[@]}" <<< "$assets")
 
 notes="Build of ${sha} from main. Promote with the Promote workflow."
 [ "$without_mac" -eq 0 ] || notes+=$'\n\n'"The Mac builds are added after this, by the Mac release run."
@@ -38,4 +49,5 @@ else
     echo "$tag carries everything this run is responsible for."
 fi
 [ -z "${GITHUB_OUTPUT:-}" ] || echo "complete=$complete" >> "$GITHUB_OUTPUT"
-gh release edit "$tag" --notes "$notes"
+# The Mac builds are started after this script, so notes that cannot be written must not stop them.
+retry gh release edit "$tag" --notes "$notes" || echo "::warning::could not write the notes of $tag"
