@@ -416,6 +416,15 @@ class ShellActivity : ComponentActivity() {
         return debugExtra(intent, "place")?.let { name -> Place.entries.firstOrNull { it.name.equals(name, true) } }?.let { LinkTarget(it) }
     }
 
+    /** A note or task tapped on a page the app hosts: the page closes and the app's own screen shows it. */
+    private fun openFromPage(url: String) {
+        val link = Links.parse(url) ?: return
+        web = null
+        webEntry = null
+        requested = link.place
+        applyLink(link)
+    }
+
     /** Shows what a link names, over the place it belongs to. Waiting for what is not loaded yet is the view model's job. */
     private fun applyLink(t: LinkTarget) {
         when (t.place) {
@@ -800,7 +809,7 @@ class ShellActivity : ComponentActivity() {
                         )
                     }),
                     trayCovered = trayCovered,
-                    overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState) { trayAt = null }; if (skipPermissionsUi.sheetOpen) example.hq.spike.ui.skippermissions.SkipPermissionsSheet(skipPermissionsUi, onTurnOn = skipPermissions::turnOn, onTurnOff = skipPermissions::turnOff, onClose = skipPermissions::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, entry = webEntry.takeIf { page == WebPage.Screen || page == WebPage.Goals }, onClose = { web = null; webEntry = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; webEntry = null; requested = Place.Notes }) } } },
+                    overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState) { trayAt = null }; if (skipPermissionsUi.sheetOpen) example.hq.spike.ui.skippermissions.SkipPermissionsSheet(skipPermissionsUi, onTurnOn = skipPermissions::turnOn, onTurnOff = skipPermissions::turnOff, onClose = skipPermissions::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, entry = webEntry.takeIf { page == WebPage.Screen || page == WebPage.Goals }, onClose = { web = null; webEntry = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; webEntry = null; requested = Place.Notes }, onLink = ::openFromPage) } } },
                 ) { place ->
                     currentPlace = place
                     lastPlace = place

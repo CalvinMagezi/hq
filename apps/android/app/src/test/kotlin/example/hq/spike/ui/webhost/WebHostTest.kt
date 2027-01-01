@@ -41,6 +41,15 @@ class WebHostTest {
         assertFalse(WebHost.opensNotes("http://127.0.0.1:5679/vault"))
     }
 
+    @Test fun onlyTheGraphHandsNoteAndTaskLinksBackToTheApp() {
+        assertTrue(WebHost.opensHere(WebPage.Graph, "hq://notes/Notebooks/Plan.md"))
+        assertTrue(WebHost.opensHere(WebPage.Graph, "hq://tasks/abc"))
+        assertFalse(WebHost.opensHere(WebPage.Graph, "hq://settings/devices"))
+        assertFalse(WebHost.opensHere(WebPage.Graph, "https://example.com/hq://notes/x"))
+        assertFalse(WebHost.opensHere(WebPage.Goals, "hq://notes/Notebooks/Plan.md"))
+        assertEquals("http://127.0.0.1:5678/graph?embed=1", WebHost.url(WebPage.Graph, "http://127.0.0.1:5678"))
+    }
+
     @Test fun onlyWebAndMailLinksGoToTheBrowser() {
         assertTrue(WebHost.opensInBrowser("https://example.com/a"))
         assertTrue(WebHost.opensInBrowser("mailto:a@example.com"))

@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Search, Trash2 } from 'lucide-react'
+import { Plus, Search, Trash2, Waypoints } from 'lucide-react'
 import { type NoteTreeNode, type PinnedNote, type RecentFile, type VaultSignals } from '~/lib/vaultApi'
 import { noteTreeQuery, pinnedNotesQuery, vaultSignalsQuery } from '~/lib/queries'
 import { sectionState, type SectionState } from '~/lib/homeSections'
@@ -39,6 +39,8 @@ interface NotesHomeViewProps {
     intro?: React.ReactNode
     /** The way to the Trash, passed in because it needs the router. */
     trashLink?: React.ReactNode
+    /** The way to the Graph, passed in for the same reason. */
+    graphLink?: React.ReactNode
     /** The topics worked on lately: a row under the search, shown with chat and Topics on. */
     topicsRow?: React.ReactNode
     /** The search line also names #tag, when topics are on. */
@@ -48,7 +50,7 @@ interface NotesHomeViewProps {
 }
 
 /** Notes home: find, the folders to open, a few short rows, a row of pins, what changed lately. */
-export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink, topicsRow, tagHint, onNewMeeting }: NotesHomeViewProps) {
+export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink, graphLink, topicsRow, tagHint, onNewMeeting }: NotesHomeViewProps) {
     const keys = useKeyWords()
     return (
         <Panes
@@ -56,6 +58,7 @@ export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryR
             detail={
                 <>
                     <PaneHead title={t('notes_your_notes')} className="an-home-head">
+                        {graphLink}
                         {trashLink}
                         {onNewMeeting && (
                             <button type="button" className="a-btn compact secondary" onClick={onNewMeeting}>
@@ -120,6 +123,15 @@ function VaultHome() {
             topicsRow={<TopicsRow />}
             tagHint={topicsOn}
             onNewMeeting={lite ? undefined : () => void openNewMeeting(navigate, queryClient)}
+            graphLink={
+                // Lite has no tasks to draw and does not serve the graph.
+                lite ? undefined : (
+                    <Link to="/graph" className="a-btn compact secondary" aria-label={t('graph_title')}>
+                        <Waypoints className="a-ic" aria-hidden="true" />
+                        <span className="an-head-lbl">{t('graph_title')}</span>
+                    </Link>
+                )
+            }
             trashLink={
                 <Link to="/notes/trash" className="a-btn compact secondary">
                     <Trash2 className="a-ic" aria-hidden="true" />

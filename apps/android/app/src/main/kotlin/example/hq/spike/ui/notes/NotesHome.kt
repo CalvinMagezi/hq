@@ -53,6 +53,8 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.NewButton
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.webhost.LocalOpenWeb
+import example.hq.spike.ui.webhost.WebPage
 
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 internal const val INBOX = "Notebooks/Inbox"
@@ -87,7 +89,7 @@ private fun NotesList(ui: NotesUi, actions: NotesActions) {
             item { StateLine(ui, actions) }
             item { VaultHealthCard(ui, actions) }
             val chips = VaultRules.chips(ui.topFolders, ui.trashCount)
-            item { FolderChips(chips, { actions.onOpenFolder("Notebooks/$it") }, actions.onOpenTrash) { actions.onMoreFolders(true) } }
+            item { val web = LocalOpenWeb.current; FolderChips(chips, { actions.onOpenFolder("Notebooks/$it") }, { web(WebPage.Graph) }, actions.onOpenTrash) { actions.onMoreFolders(true) } }
             // The open topics, as one row of chips: no list screen. Drawn only while Topics is on and something is open.
             if (ui.topicRow.isNotEmpty()) {
                 item { SectionLabel(stringResource(R.string.vault_topics)) }
@@ -167,14 +169,16 @@ private fun SearchPill(onClick: () -> Unit) {
     }
 }
 
-/** At most six folders, a More chip when there are others, and Trash as the last chip with its count only when it holds something. */
+/** At most six folders, a More chip when there are others, the Graph, and Trash as the last chip with its count only when it holds something. */
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-private fun FolderChips(chips: VaultRules.Chips, onOpen: (String) -> Unit, onTrash: () -> Unit, onMore: () -> Unit) {
+private fun FolderChips(chips: VaultRules.Chips, onOpen: (String) -> Unit, onGraph: () -> Unit, onTrash: () -> Unit, onMore: () -> Unit) {
     val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= VaultRules.LARGE_TEXT_SCALE
     val all: @Composable () -> Unit = {
         chips.shown.forEach { name -> Chip(HqIcons.Folder, name, stringResource(R.string.chat_open_file, name)) { onOpen(name) } }
         if (chips.hasMore) Chip(null, stringResource(R.string.vault_more_folders), androidx.compose.ui.res.pluralStringResource(R.plurals.vault_more_folders_label, chips.more.size, chips.more.size), onMore)
+        val graph = stringResource(R.string.web_graph)
+        Chip(null, graph, graph, onGraph)
         val trash = stringResource(R.string.notes_trash)
         Chip(HqIcons.Trash, if (chips.trash > 0) "$trash ${chips.trash}" else trash, trash, onTrash)
     }

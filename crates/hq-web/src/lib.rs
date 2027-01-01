@@ -50,6 +50,7 @@ mod goal_asks;
 mod goals_api;
 mod goals_runner;
 pub(crate) mod google_connect_api;
+mod graph_api;
 mod handoff_api;
 mod helper_asks;
 mod helper_runs_api;

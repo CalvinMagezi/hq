@@ -173,6 +173,7 @@ pub mod usage_ledger;
 pub mod value_items;
 pub mod vault_bulk;
 pub mod vault_cache;
+pub mod vault_graph;
 pub mod vault_health;
 pub mod wake_waits;
 pub mod watches;

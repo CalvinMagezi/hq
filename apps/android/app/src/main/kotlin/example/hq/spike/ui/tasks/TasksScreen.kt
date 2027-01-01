@@ -202,8 +202,8 @@ private fun SeeAsRow() {
         Text(stringResource(R.string.tasks_see_as), style = HqType.BodySm, color = Mts.InkMuted)
         listOf(WebPage.Board, WebPage.Timeline).forEach { page -> PageLink(page, open) }
     }
-    // Goals is not another way to see tasks, so it has its own line under them.
-    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) { PageLink(WebPage.Goals, open) }
+    // Goals and the Graph are not other ways to see tasks, so they have their own line under them.
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { PageLink(WebPage.Goals, open); PageLink(WebPage.Graph, open) }
 }
 
 @Composable

@@ -82,6 +82,10 @@ suspend fun HqClient.tasks(parentId: String? = null, archived: Boolean = false):
 suspend fun HqClient.patchTask(id: String, change: JSONObject): HqClient.TaskItem =
     send(authed("/api/tasks/${java.net.URLEncoder.encode(id, "UTF-8")}").patch(json(change)).build()) { taskOf(JSONObject(it)) }
 
+/** One task by its id, also one the list leaves out: a sub-task, or a task off the shelf. */
+suspend fun HqClient.task(id: String): HqClient.TaskItem =
+    send(authed("/api/tasks/${java.net.URLEncoder.encode(id, "UTF-8")}").build()) { taskOf(JSONObject(it)) }
+
 suspend fun HqClient.createTask(body: JSONObject): HqClient.TaskItem = send(authed("/api/tasks").post(json(body)).build()) { taskOf(JSONObject(it)) }
 
 /** Adds a task with a repeat key; true when HQ already had one with that key and so added nothing. */

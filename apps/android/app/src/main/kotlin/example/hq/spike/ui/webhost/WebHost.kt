@@ -13,6 +13,8 @@ enum class WebPage(val slug: String, @StringRes val title: Int, @StringRes val s
     Board("board", R.string.web_board, R.string.web_line_board, "/tasks?view=board"),
     Timeline("timeline", R.string.web_timeline, R.string.web_line_timeline, "/tasks?view=timeline"),
     Goals("goals", R.string.web_goals, R.string.web_line_goals, "/goals"),
+    /** Notes and tasks as one picture; a tap there opens the app's own note or task screen. */
+    Graph("graph", R.string.web_graph, R.string.web_line_graph, "/graph"),
     /** What helpers and connections did, and what can get in. */
     Activity("activity", R.string.web_activity, R.string.web_line_activity, "/activity"),
     /** A computer's screen, to see it and to click and type on it. */
@@ -95,6 +97,13 @@ object WebHost {
         if (u.scheme != "http" || (u.host != "127.0.0.1" && u.host != "localhost") || u.path != AUTHORIZE_PATH) return null
         return u.rawPath + (u.rawQuery?.let { "?$it" } ?: "")
     }
+
+    /**
+     * True for a link the Graph page hands back to the app, to open a note or a task in the app's own screen. No other page
+     * gets this, and a link still only navigates ([example.hq.spike.ui.shell.Links]).
+     */
+    fun opensHere(page: WebPage, url: String): Boolean =
+        page == WebPage.Graph && (url.startsWith("hq://notes/") || url.startsWith("hq://tasks/"))
 
     /** Only the local hq loads in the host; anything else opens in the browser. */
     fun allows(url: String?, origin: String = ORIGIN): Boolean {

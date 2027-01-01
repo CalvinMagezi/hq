@@ -121,7 +121,7 @@ private suspend fun waitForHq(client: HqClient, authed: Boolean, giveUpMs: Long)
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}, onNotes: () -> Unit = {}, entry: String? = null, onExternal: ((String) -> Unit)? = null, onBackAtRoot: (() -> Unit)? = null, turn: Int = 0, words: String? = null, onWordsHanded: () -> Unit = {}) {
+fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}, onNotes: () -> Unit = {}, entry: String? = null, onExternal: ((String) -> Unit)? = null, onBackAtRoot: (() -> Unit)? = null, turn: Int = 0, words: String? = null, onWordsHanded: () -> Unit = {}, onLink: (String) -> Unit = {}) {
     val context = LocalContext.current
     var progress by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
@@ -206,6 +206,10 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
             }
             if (following && WebHost.asksTalk(url, originNow())) {
                 if (request.isForMainFrame) context.startActivity(TalkActivity.intent(context))
+                return true
+            }
+            if (WebHost.opensHere(page, url)) {
+                if (request.isForMainFrame) onLink(url)
                 return true
             }
             if (WebHost.opensNotes(url, originNow())) { onNotes(); return true }
