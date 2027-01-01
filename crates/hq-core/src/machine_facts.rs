@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 
 /// The shape's version, so an older reader can tell a newer one.
 pub const SCHEMA: u32 = 1;
-/// The free space the build machine keeps (decision D8, 15 GB).
-pub const DEFAULT_MIN_FREE_GIB: f64 = 15.0;
+/// The free space HQ keeps on a computer: below it the owner is told, a clean is offered and
+/// other computers are preferred for new work. The owner lowered it from 15 to 10 GB for a tight disk.
+pub const DEFAULT_MIN_FREE_GIB: f64 = 10.0;
 /// A battery below this percent and not charging is a breach.
 pub const LOW_BATTERY_PERCENT: u8 = 20;
 /// A temperature at or above this many degrees Celsius is a breach.
@@ -619,7 +620,7 @@ mod tests {
         let b = f.breaches(&Targets::default());
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].kind, BreachKind::DiskLow);
-        assert!(b[0].text.contains("9.0 GB") && b[0].text.contains("15 GB"));
+        assert!(b[0].text.contains("9.0 GB") && b[0].text.contains("10 GB"));
     }
 
     #[test]

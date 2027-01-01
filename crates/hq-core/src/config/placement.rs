@@ -16,7 +16,7 @@ pub struct PlacementConfig {
     pub enabled: bool,
 
     /// Free disk a computer needs to take a new helper, in GB. A helper's worktree and a first
-    /// build use a few; the machine's own 15 GB health target is a different, higher line. Heavy
+    /// build use a few; the machine's own 10 GB health target is a different, higher line. Heavy
     /// work needs twice this. Default 5.
     #[serde(default = "default_min_free_gib")]
     pub min_free_gib: f64,
