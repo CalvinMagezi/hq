@@ -95,6 +95,7 @@ pub mod memory_changes;
 pub mod memory_embeddings;
 pub mod memory_recall_log;
 pub mod migrations;
+pub mod model_health;
 pub mod moved;
 pub mod note_changes;
 pub mod note_index;

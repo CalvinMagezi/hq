@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 use url::Url;
 use zeroize::Zeroizing;
 
+use super::ended::Marks;
+
 /// What the item is called when the owner has one Google account in HQ.
 pub const DEFAULT_ITEM: &str = "google";
 pub const RETURN_PATH: &str = "/google/return";
@@ -384,8 +386,13 @@ async fn new_pass(opened: &hq_lockbox::Opened, only: Option<&str>) -> Result<New
         ("client_secret", get(part::CLIENT_SECRET)?),
     ];
     form.extend(only.map(|s| ("scope", s)));
-    let answer = ask_google(TOKEN_URL, &form).await?;
-    let answer: Value = serde_json::from_str(&answer)
+    let answer = ask_google(TOKEN_URL, &form).await;
+    match &answer {
+        Ok(_) => Marks::standard().note(&opened.meta, false),
+        Err(e) if sign_in_is_dead(e) => Marks::standard().note(&opened.meta, true),
+        Err(_) => {}
+    }
+    let answer: Value = serde_json::from_str(&answer?)
         .map_err(|_| anyhow::anyhow!("Google's answer was not understood"))?;
     let token = answer
         .get("access_token")
@@ -402,6 +409,18 @@ async fn new_pass(opened: &hq_lockbox::Opened, only: Option<&str>) -> Result<New
         secs,
         scopes: scopes.to_string(),
     })
+}
+
+/// Whether Google's refusal means the sign-in itself is no good, not that the ask failed.
+fn sign_in_is_dead(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<Refused>()
+        .is_some_and(|Refused(code)| {
+            matches!(
+                code.as_str(),
+                "invalid_grant" | "invalid_client" | "unauthorized_client"
+            )
+        })
 }
 
 /// A pass that leaves HQ, for one program on one of the owner's devices (`hq lockbox run`): it can

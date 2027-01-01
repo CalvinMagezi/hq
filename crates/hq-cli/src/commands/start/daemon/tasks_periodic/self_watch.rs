@@ -22,7 +22,7 @@ pub async fn run_self_watch(vault_path: &Path, db: &Database, config: &HqConfig)
             tracing::warn!(error = %e, "self-watch: panics not read");
         }
         release::pass(&db, &release::own_build(), now)?;
-        running::pass(&db, &parts::look(&config, &vault_path, now), now)?;
+        running::pass(&db, &parts::look(&config, &vault_path, &db, now), now)?;
         let machines = hq_db::machines::list(&db)?;
         room::pass(&db, &room::readings(&vault_path, &machines, now), now)
     })
