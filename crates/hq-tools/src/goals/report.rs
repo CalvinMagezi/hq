@@ -171,7 +171,8 @@ fn repeated(c: &Connection, goal: &Goal, e: &Recorded, said_upto: i64, now: i64)
 
 /// The line for one event, or `None` for one the owner need not hear about.
 fn line(e: &Recorded, tasks: &[GoalTask]) -> Option<String> {
-    let text = e.event.text.as_str();
+    let text = plain(&e.event.text);
+    let text = text.as_str();
     // Most events open with the task's id, which means nothing to a reader: its title does.
     let step = tasks.iter().find(|t| {
         text.strip_prefix(t.display_id.as_str())
@@ -390,6 +391,17 @@ pub fn step_brief(db: &Database, task_id: &str, now: i64) -> Result<Option<Strin
     })
 }
 
+/// A computer that is away, said as that: the connection error behind it helps nobody who
+/// reads a phone.
+pub(super) fn plain(text: &str) -> String {
+    if let Some((before, rest)) = text.split_once("host '")
+        && let Some((host, _)) = rest.split_once("' unreachable")
+    {
+        return format!("{before}{host} can't be reached");
+    }
+    text.to_string()
+}
+
 /// Task ids inside a sentence, replaced by their titles.
 pub(super) fn titled(text: &str, tasks: &[GoalTask]) -> String {
     let mut out = text.to_string();
@@ -416,7 +428,12 @@ fn clip(text: &str, max: usize) -> String {
         return flat.to_string();
     }
     let cut: String = flat.chars().take(max.saturating_sub(3)).collect();
-    format!("{}...", cut.trim_end())
+    // Back to the last whole word, unless one long word would leave next to nothing.
+    let cut = match cut.rsplit_once(' ') {
+        Some((whole, _)) if whole.len() * 2 > cut.len() => whole,
+        _ => cut.as_str(),
+    };
+    format!("{}...", cut.trim_end_matches([' ', ',', ':', '(']))
 }
 
 #[cfg(test)]

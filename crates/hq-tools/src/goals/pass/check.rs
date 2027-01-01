@@ -306,7 +306,7 @@ pub(super) async fn lines(env: &Env<'_>, goal: &Goal) -> Result<()> {
             env.record(
                 goal,
                 "line_false",
-                &format!("Done line {n} was done and no longer is: {}", s.detail),
+                &format!("Part {n} is no longer done: {}", s.detail),
             )?;
         }
         env.db.with_conn(|c| goals::put_line(c, &goal.id, &s))?;
@@ -328,8 +328,8 @@ pub(super) async fn run_check(
         Outcome::Failed(detail) => {
             (s.value, s.passed, s.failures, s.paused, s.detail) = (0, false, 0, false, detail);
         }
+        // Not being able to look says nothing about the work, so what was last seen stands.
         Outcome::CouldNotRun(detail) => {
-            (s.value, s.passed) = (0, false);
             s.failures += 1;
             s.detail = detail;
             if s.failures >= CHECK_FAILURES && !s.paused {
@@ -338,8 +338,13 @@ pub(super) async fn run_check(
                     goal,
                     "line_paused",
                     &format!(
-                        "Done line {line} is paused: HQ could not run its check ({})",
-                        s.detail
+                        "I couldn't check part {line}: {}. {}",
+                        super::super::report::plain(&s.detail),
+                        if s.passed {
+                            "It still counts as done."
+                        } else {
+                            "I'll try again later."
+                        }
                     ),
                 )?;
             }

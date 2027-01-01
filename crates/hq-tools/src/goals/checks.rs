@@ -113,25 +113,31 @@ async fn file_exists(
     spec: &Spec,
     host: Option<&str>,
     path: &str,
-) -> Result<(), String> {
+) -> Result<(), Untested> {
+    let no = |why: String| Err(Untested::False(why));
     let p = Path::new(path);
     if p.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(format!("{path}: a path may not use `..`"));
+        return no(format!("{path}: a path may not use `..`"));
     }
     if p.is_relative() {
         return if vault.join(p).is_file() {
             Ok(())
         } else {
-            Err(format!("there is no note or file {path} in the vault"))
+            no(format!("there is no note or file {path} in the vault"))
         };
     }
     if !spec.in_scope.allows(Some(path), None) {
-        return Err(format!("{path} is outside the goal's folders"));
+        return no(format!("{path} is outside the goal's folders"));
     }
     let host = host.or_else(|| goal_host(spec));
-    match probe.run(host, "/", &words(&["test", "-f", path])).await? {
+    let argv = words(&["test", "-f", path]);
+    match probe
+        .run(host, "/", &argv)
+        .await
+        .map_err(Untested::Unreached)?
+    {
         (0, _) => Ok(()),
-        _ => Err(format!("there is no file {path}")),
+        _ => no(format!("there is no file {path}")),
     }
 }
 
@@ -254,8 +260,7 @@ pub async fn evidence(
             if p.is_relative() || host.is_some() {
                 return file_exists(probe, vault, spec, host.as_deref(), path)
                     .await
-                    .map(|()| true)
-                    .map_err(Untested::False);
+                    .map(|()| true);
             }
             if climbs || !spec.in_scope.allows(Some(path), None) {
                 return Err(Untested::False(format!(
@@ -302,17 +307,25 @@ async fn hash_of(
     host: Option<&str>,
     cwd: &str,
     file: &str,
-) -> Result<String, String> {
+) -> Result<String, Untested> {
+    let mut away = None;
     for tool in [&["sha256sum", "--"][..], &["shasum", "-a", "256", "--"][..]] {
         let mut argv = words(tool);
         argv.push(file.to_string());
-        if let Ok((0, out)) = probe.run(host, cwd, &argv).await
-            && let Some(hash) = out.split_whitespace().next()
-        {
-            return Ok(hash.to_string());
+        match probe.run(host, cwd, &argv).await {
+            Ok((0, out)) => {
+                if let Some(hash) = out.split_whitespace().next() {
+                    return Ok(hash.to_string());
+                }
+            }
+            Ok(_) => {}
+            Err(e) => away = Some(e),
         }
     }
-    Err(format!("HQ could not read {file} to freeze it"))
+    Err(match away {
+        Some(e) => Untested::Unreached(e),
+        None => Untested::False(format!("HQ could not read {file} to freeze it")),
+    })
 }
 
 /// The hashes of a command check's frozen files, taken at Start.
@@ -323,9 +336,10 @@ pub async fn freeze(probe: &dyn Probe, check: &Check) -> Result<String, String> 
     } = check
     {
         for file in frozen {
+            let hash = hash_of(probe, host.as_deref(), cwd, file).await;
             hashes.insert(
                 file.clone(),
-                hash_of(probe, host.as_deref(), cwd, file).await?,
+                hash.map_err(|(Untested::False(why) | Untested::Unreached(why))| why)?,
             );
         }
     }
@@ -366,7 +380,8 @@ pub async fn line(
                             "{file} changed since the goal started, so its check proves nothing"
                         ));
                     }
-                    Err(e) => return Outcome::CouldNotRun(e),
+                    Err(Untested::Unreached(e)) => return Outcome::CouldNotRun(e),
+                    Err(Untested::False(e)) => return Outcome::Failed(e),
                 }
             }
             match probe.run(host.as_deref(), cwd, argv).await {
@@ -378,7 +393,8 @@ pub async fn line(
         Check::File { host, path } => {
             match file_exists(probe, vault, spec, host.as_deref(), path).await {
                 Ok(()) => Outcome::Passed(format!("{path} exists")),
-                Err(e) => Outcome::Failed(e),
+                Err(Untested::False(e)) => Outcome::Failed(e),
+                Err(Untested::Unreached(e)) => Outcome::CouldNotRun(e),
             }
         }
         Check::Link { url } => match probe.link(url).await {

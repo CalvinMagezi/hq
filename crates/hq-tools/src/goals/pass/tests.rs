@@ -440,6 +440,43 @@ async fn a_changed_check_file_fails_the_line_and_says_why() {
 }
 
 #[tokio::test]
+async fn a_computer_that_is_away_leaves_a_done_part_done() {
+    let l = Loop::new();
+    *l.w.probe.hash.lock().unwrap() = "aaa".into();
+    let id =
+        l.w.started(json!({
+            "title": "The check script stays green",
+            "why": "A broken build is found the same day",
+            "area": "experiment",
+            "done": [
+                {"text": "the check script passes", "check": "command",
+                 "cwd": "/work/site", "argv": ["./check.sh"], "frozen": ["check.sh"]},
+                {"text": "the guests pass every check", "check": "count", "target": 3},
+            ],
+            "in_scope": {"folders": ["/work/site"]},
+            "ends_in_days": 30,
+        }))
+        .await;
+    let first = async || l.w.db.with_conn(|c| goals::lines(c, &id)).unwrap()[0].clone();
+    l.pass().await;
+    assert!(first().await.passed);
+
+    *l.w.probe.away.lock().unwrap() = true;
+    // Two looks that cannot run, each far enough on to be due again.
+    l.pass_at(7 * 3600).await;
+    l.pass_at(14 * 3600).await;
+    let line = first().await;
+    assert!(line.passed && line.value == 1 && line.paused, "{line:?}");
+    let history = l.w.db.with_conn(|c| goals::events(c, &id, 100)).unwrap();
+    assert!(history.iter().all(|e| e.kind != "line_false"));
+
+    *l.w.probe.away.lock().unwrap() = false;
+    *l.w.probe.exit.lock().unwrap() = 1;
+    l.pass_at(48 * 3600).await;
+    assert!(!first().await.passed, "a check that ran and said no counts");
+}
+
+#[tokio::test]
 async fn an_ended_charter_is_renewed_with_the_same_scope_and_a_pause_holds() {
     let l = Loop::new();
     let id = l.w.started(guests(20)).await;
