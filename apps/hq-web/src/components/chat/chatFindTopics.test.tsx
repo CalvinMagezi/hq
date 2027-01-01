@@ -28,7 +28,8 @@ describe('search across topics', () => {
   test('a settled topic offers Bring back and Show in chat; an active one only Show in chat', () => {
     const settled = renderToStaticMarkup(createElement(TopicHit, { topic: topic(), onShow: noop, onBroughtBack: noop }))
     expect(settled).toContain('Portfolio launch')
-    expect(settled).toMatch(/Settled 19 Nov · 4 messages/)
+    // The year is written once it is not this one.
+    expect(settled).toMatch(/Settled 19 Nov( 2026)? · 4 messages/)
     expect(settled).toContain('Bring back')
     expect(settled).toContain('Show in chat')
     const open = renderToStaticMarkup(createElement(TopicHit, { topic: topic({ state: 'open', settled_at: undefined }), onShow: noop, onBroughtBack: noop }))
