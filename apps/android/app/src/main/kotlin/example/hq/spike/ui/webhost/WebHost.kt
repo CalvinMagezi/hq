@@ -48,6 +48,9 @@ object WebHost {
     /** The Screen page opened on one computer or phone ([id] as `GET /api/screen/activity` names it). */
     fun screenEntry(id: String): String = WebPage.Screen.path + "?on=" + java.net.URLEncoder.encode(id, "UTF-8") + "&" + EMBED
 
+    /** The Goals page opened on one goal. */
+    fun goalEntry(id: String): String = WebPage.Goals.path + "?id=" + java.net.URLEncoder.encode(id, "UTF-8") + "&" + EMBED
+
     /** The path the mirrored web app asks for to go back to this device's own HQ (`lib/mirror.ts`); nothing serves it. */
     const val LEAVE_MIRROR_PATH = "/__hq/own"
 

@@ -130,7 +130,8 @@ Never send a message, merge, buy, delete or change settings for a goal. Only the
 
 - **Goals page.** One row per goal with its done lines and what waits on you. A goal's page shows
   its steps, board and history, with Pause, Start again, Drop and Steer. It opens from the Tasks
-  page on the web and on the phone, and from Settings search. It is not on the bar.
+  page on the web and on the phone, and from Settings search. It is not on the bar. The phone's Work
+  screen also lists the goals in hand, each one tap from its page.
 - **Chat.** HQ says when a goal starts and lists its steps, then writes when a step is taken up,
   handed in, passes, gets stuck or needs you, and when the goal is met or paused. If an active goal
   has said nothing for 6 hours it says where it stands. Every one of these messages says whether
