@@ -5,6 +5,7 @@
 use super::answers::{self, DAY};
 use super::checks::{self, Outcome, Probe, Untested};
 use super::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
+use super::recall;
 use super::{
     charter_scope, file, has_open_card, key, note, owner_said, plan, raise, waiting_on_owner,
     withdraw_cards,
@@ -12,6 +13,7 @@ use super::{
 use crate::tasks::verify::contract_of;
 use crate::tasks::verify::reviewer::family_of;
 use anyhow::Result;
+use hq_core::config::HqConfig;
 use hq_core::goal::card;
 use hq_core::goal::{
     CHECK_FAILURES, Check, Evidence, FIRST_THREE, MAX_HELPERS, MAX_SEND_BACKS,
@@ -48,6 +50,8 @@ const POSTS_READ: usize = 200;
 pub struct Env<'a> {
     pub db: &'a Database,
     pub vault: &'a Path,
+    /// Whose `egress.rules` and models decide what the notes lookup may read.
+    pub config: &'a HqConfig,
     pub probe: &'a dyn Probe,
     pub planner: Option<&'a dyn Planner>,
     pub crew: &'a dyn Crew,
@@ -61,6 +65,18 @@ impl Env<'_> {
             vault: self.vault,
             probe: self.probe,
         }
+    }
+
+    /// What the notes already answer about `needs`. `None` without a model to judge them.
+    async fn look(&self, goal: &Goal, needs: &[String]) -> Option<card::Note> {
+        let look = recall::Look {
+            db: self.db,
+            vault: self.vault,
+            config: self.config,
+            planner: self.planner?,
+            goal_id: &goal.id,
+        };
+        recall::look(&look, needs).await
     }
 
     fn goal(&self, id: &str) -> Result<Goal> {
@@ -156,7 +172,7 @@ async fn one(env: &Env<'_>, goal: &Goal) -> Result<()> {
     if !goal.state.is_running() {
         return stop_helpers(env, &goal).await;
     }
-    unblock(env, &goal)?;
+    unblock(env, &goal).await?;
     resume::ask_again(env, &goal)?;
     hand_out(env, &goal).await?;
     let goal = env.goal(&goal.id)?;

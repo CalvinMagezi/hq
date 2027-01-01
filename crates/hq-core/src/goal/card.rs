@@ -277,6 +277,40 @@ pub fn blocked_card(
     spec
 }
 
+/// A passage of the owner's notes that answers one of a card's decisions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    /// Which decision, counted from 0.
+    pub question: usize,
+    /// The words, as the note has them, shown whole.
+    pub passage: String,
+    /// The note they are from.
+    pub from: String,
+}
+
+/// The id of the choice that takes the note's words.
+pub const FROM_NOTE: &str = "note";
+
+/// Adds the note's words to the decision they answer. It goes last and is never recommended, so
+/// it is not among the buttons of a notification or a watch, where the words cannot be read.
+pub fn offer_note(spec: &mut AskSpec, note: &Note) {
+    let Some(q) = spec
+        .questions
+        .iter_mut()
+        .filter(|q| q.id != STARTS)
+        .nth(note.question)
+    else {
+        return;
+    };
+    if q.options.len() >= crate::ask::MAX_OPTIONS {
+        return;
+    }
+    let mut offer = option(FROM_NOTE, "Use what this note says", false);
+    offer.description = Some(format!("\"{}\" ({})", note.passage, note.from));
+    offer.consequence = Some("HQ tells the helpers these words.".into());
+    q.options.push(offer);
+}
+
 /// Several steps stuck after a second attempt, on one card.
 pub fn stuck_card(
     title: &str,

@@ -133,7 +133,7 @@ pub(super) async fn plan_next(env: &Env<'_>, goal: &Goal) -> Result<()> {
     if !env.unchanged(goal)? {
         return Ok(());
     }
-    let made = match reply
+    let mut made = match reply
         .as_ref()
         .ok()
         .and_then(|r| plan::parse(r, goal.spec.done.len()))
@@ -144,6 +144,27 @@ pub(super) async fn plan_next(env: &Env<'_>, goal: &Goal) -> Result<()> {
             return env.log(goal, "plan_failed", &why);
         }
     };
+    if let Some(stuck) = &mut made.stuck
+        && !has_open_card(env.db, &goal.id, "blocked", env.now)?
+    {
+        let asked: Vec<String> = stuck
+            .choices
+            .iter()
+            .map(|c| c.question.clone())
+            .filter(|q| !q.is_empty())
+            .collect();
+        // Items must line up with the card's questions, so a card with an unworded one is looked
+        // up as a whole.
+        let needs = if asked.len() == stuck.choices.len() && !asked.is_empty() {
+            asked
+        } else {
+            vec![format!("{} {}", stuck.title, stuck.what)]
+        };
+        stuck.note = env.look(goal, &needs).await;
+        if !env.unchanged(goal)? {
+            return Ok(());
+        }
+    }
     apply(env, goal, &tasks, made, busy)?;
     env.db
         .with_conn(|c| goals::set_plan_due(c, &goal.id, false))?;
@@ -198,7 +219,7 @@ pub(super) fn ask_stuck(env: &Env<'_>, goal: &Goal, stuck: plan::Stuck) -> Resul
             stuck.meanwhile, stuck.draft
         )
     };
-    let spec = card::blocked_card(
+    let mut spec = card::blocked_card(
         &goal.spec.title,
         &stuck.title,
         &stuck.what,
@@ -207,6 +228,9 @@ pub(super) fn ask_stuck(env: &Env<'_>, goal: &Goal, stuck: plan::Stuck) -> Resul
         &stuck.choices,
         spent_starts(goal),
     );
+    if let Some(note) = &stuck.note {
+        card::offer_note(&mut spec, note);
+    }
     let id = key("blocked", goal, &task_id);
     if !raise(env.db, id.clone(), &spec, when(env))? {
         // The same step stuck a second time.
