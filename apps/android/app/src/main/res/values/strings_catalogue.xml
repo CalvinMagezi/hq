@@ -8184,5 +8184,6 @@
     <string name="graph_empty">There are no notes or tasks to draw yet.</string>
     <string name="graph_picture">A picture of %1$s notes, tasks and lists, joined by %2$s lines</string>
     <string name="web_graph">Graph</string>
+    <string name="graph_row_line">See what is linked to what</string>
     <string name="web_line_graph">Web page · what is linked to what</string>
 </resources>
