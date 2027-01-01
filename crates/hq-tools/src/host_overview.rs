@@ -164,6 +164,9 @@ pub(crate) fn overview_on(hosts: Vec<Host>, inputs: &Inputs, phone_hub: bool) ->
         out["kept"] = kept;
     }
     // What is wrong with HQ itself since its updates, and whether a disk is about to fill.
+    if let Some(running) = crate::kept::running::view(&inputs.db, now) {
+        out["all_running"] = running;
+    }
     if let Some(runs_well) = crate::kept::release::view(&inputs.db, now) {
         out["runs_well"] = runs_well;
     }

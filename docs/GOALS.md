@@ -91,6 +91,14 @@ HQ sends nothing from a card: when a person has to act, the card holds a draft.
   step's checker and the checker of a judged done line all read your steering and your answers.
 - **A card says when nothing can start.** Once the helper starts are used up it also asks whether
   to give the goal more, and only that tap does.
+- **HQ looks in your notes first.** Before it raises the card, HQ searches your vault. If one passage
+  answers the question, the card shows it whole, with the note it is from (and who wrote it, when
+  that was not you), as one more choice: "Use what this note says". Only that tap passes the words
+  to the planner, the helpers and the checker. The choice is never recommended and never a
+  notification or watch button, since the words cannot be read there. The planner's model reads up
+  to four matching sections to judge this. It reads only notes under `Notebooks/`, and never
+  `Finances`, `Family`, `People`, goal notes, notes marked `audience: private` or folders with an
+  `egress.rules` line. What it read is in the ledger (`hq egress`) as `goal_note_lookup`.
 
 ## Keeping going
 

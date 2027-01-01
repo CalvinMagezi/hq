@@ -40,6 +40,7 @@ pub mod scorecard;
 pub mod section_index;
 pub mod self_tools_idle;
 pub mod self_watch;
+mod self_watch_parts;
 pub mod session_events;
 pub mod session_supervisor;
 pub mod skill_outcomes;

@@ -6,7 +6,7 @@ use super::*;
 /// How long a block waits for others to join its card, while the goal still has work to do.
 pub(super) const BATCH_SECS: i64 = 900;
 
-pub(super) fn unblock(env: &Env<'_>, goal: &Goal) -> Result<()> {
+pub(super) async fn unblock(env: &Env<'_>, goal: &Goal) -> Result<()> {
     // One stuck card at a time: an HQ that raised one each pass has a pile of the same question.
     withdraw_cards(env.db, &goal.id, Some("blocked"), true, env.now)?;
     let tasks = env.db.with_conn(|c| goals::tasks(c, &goal.id))?;
@@ -57,7 +57,19 @@ pub(super) fn unblock(env: &Env<'_>, goal: &Goal) -> Result<()> {
         .iter()
         .map(|(t, why, _)| format!("{} {} ({why})", t.display_id, t.title))
         .collect();
-    let spec = card::stuck_card(
+    let needs: Vec<String> = stuck
+        .iter()
+        .map(|(t, why, _)| format!("{}: {why}", t.title))
+        .collect();
+    // One card covers them all, so the note answers its one question, whichever step it is about.
+    let note = env
+        .look(goal, &needs)
+        .await
+        .map(|n| card::Note { question: 0, ..n });
+    if !env.unchanged(goal)? {
+        return Ok(());
+    }
+    let mut spec = card::stuck_card(
         &goal.spec.title,
         &what,
         if busy {
@@ -68,6 +80,9 @@ pub(super) fn unblock(env: &Env<'_>, goal: &Goal) -> Result<()> {
         busy,
         next::spent_starts(goal),
     );
+    if let Some(note) = &note {
+        card::offer_note(&mut spec, note);
+    }
     let id = key("blocked", goal, "");
     if !raise(env.db, id.clone(), &spec, when(env))? {
         raise(env.db, format!("{id}-{}", env.now), &spec, when(env))?;

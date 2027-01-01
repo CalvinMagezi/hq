@@ -332,6 +332,7 @@ impl Gate {
 
 mod private;
 pub use private::hold_private;
+pub(crate) use private::marked_private;
 
 #[cfg(test)]
 mod tests;

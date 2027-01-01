@@ -2,7 +2,7 @@
 //! answers is a proposal. HQ files only the steps that pass [`hq_core::goal::Step::parse`], the
 //! scope, the counts and the duplicate keys (`super::file`).
 
-use hq_core::goal::card::Choice;
+use hq_core::goal::card::{Choice, Note};
 use hq_core::goal::{MAX_STEPS_PER_PASS, Step};
 use hq_db::goals::{Goal, GoalTask, LineState, PostRow};
 use serde_json::{Value, json};
@@ -41,6 +41,8 @@ pub struct Stuck {
     pub meanwhile: String,
     /// The message to a person who has to act, for the owner to send.
     pub draft: String,
+    /// What the owner's notes already say about it.
+    pub note: Option<Note>,
 }
 
 /// The two ways on that fit any goal that stopped moving.
@@ -171,6 +173,7 @@ pub fn parse(reply: &str, lines: usize) -> Option<Plan> {
                 choices: choices(s),
                 meanwhile: text(s, "meanwhile"),
                 draft: text(s, "draft").chars().take(600).collect(),
+                note: None,
             });
         }
     }

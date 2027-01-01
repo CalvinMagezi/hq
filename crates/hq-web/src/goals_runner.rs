@@ -357,6 +357,7 @@ pub(crate) fn tick(state: &Arc<WsState>) {
         let env = pass::Env {
             db: &state.db,
             vault: &state.vault_path,
+            config: &config,
             probe: &HqProbe,
             planner: Some(&model),
             crew: &crew,

@@ -5,6 +5,7 @@
 //! - [`answers`]: what the owner's taps on a goal's cards do. Only they start or widen a goal.
 //! - [`file`]: the only writer that puts a task in a goal.
 //! - [`checks`]: how evidence and done lines are tested.
+//! - [`recall`]: what the notes already answer, before a stuck card asks.
 //! - [`pass`]: the loop: check what was handed in, stop when met, plan and hand out.
 //! - [`report`]: what the owner is told in chat about a goal, in HQ's own words, with no model.
 
@@ -15,6 +16,7 @@ pub mod file;
 pub mod note;
 pub mod pass;
 pub mod plan;
+pub mod recall;
 pub mod report;
 pub mod review;
 pub mod tools;
