@@ -32,6 +32,8 @@ struct Hands {
     waiting: Mutex<Option<i64>>,
     /// What the waiting helpers ask.
     asking: Mutex<Option<String>>,
+    /// Since when the helpers' screens have not changed.
+    quiet: Mutex<Option<i64>>,
 }
 
 impl Hands {
@@ -48,6 +50,7 @@ impl Hands {
             away: Mutex::default(),
             waiting: Mutex::default(),
             asking: Mutex::default(),
+            quiet: Mutex::default(),
         }
     }
 }
@@ -103,6 +106,10 @@ impl Crew for Hands {
 
     async fn waiting_since(&self, _session: &str) -> Option<i64> {
         *self.waiting.lock().unwrap()
+    }
+
+    async fn quiet_since(&self, _session: &str) -> Option<i64> {
+        *self.quiet.lock().unwrap()
     }
 
     async fn asking(&self, _session: &str) -> Option<String> {
@@ -646,6 +653,129 @@ async fn a_goal_out_of_helper_starts_pauses_and_says_so() {
     l.pass().await;
     assert_eq!(l.state(&id), "paused");
     assert!(l.open_card(&id, "paused"));
+    let said = card_text(&l, "paused");
+    assert!(said.contains("including ones that did no work"), "{said}");
+    assert!(
+        said.contains(&format!("Resume gives {budget} new helper starts")),
+        "{said}"
+    );
+}
+
+/// The words on the goal's waiting card of one kind.
+fn card_text(l: &Loop, kind: &str) -> String {
+    let now = chrono::Utc::now().timestamp();
+    l.w.db
+        .with_conn(|c| hq_db::owner_asks::waiting(c, now + 600))
+        .unwrap()
+        .into_iter()
+        .find(|c| c.ask.dedup_key.starts_with(&format!("goal-ask:{kind}:")))
+        .map(|c| format!("{} {}", c.ask.context, c.ask.questions_json))
+        .expect("a card")
+}
+
+fn logged(l: &Loop, goal: &str, kind: &str) -> usize {
+    let events = l.w.db.with_conn(|c| goals::events(c, goal, 100)).unwrap();
+    events.iter().filter(|e| e.kind == kind).count()
+}
+
+#[tokio::test]
+async fn running_out_of_starts_is_said_while_a_helper_is_still_working() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    let budget = l.w.goal(&id).spec.start_budget();
+    l.w.db
+        .with_conn(|c| goals::set_starts_used(c, &id, budget))
+        .unwrap();
+    l.pass_at(60).await;
+    l.pass_at(120).await;
+    assert_eq!(l.state(&id), "active", "the helper is left to finish");
+    assert!(l.hands.stopped.lock().unwrap().is_empty());
+    assert!(card_text(&l, "starts").contains("1 still listed as working carries on"));
+    assert_eq!(logged(&l, &id, "out_of_starts"), 1, "said once");
+
+    let now = chrono::Utc::now().timestamp();
+    let card =
+        l.w.db
+            .with_conn(|c| hq_db::owner_asks::waiting(c, now + 600))
+            .unwrap()
+            .into_iter()
+            .find(|c| c.ask.dedup_key.starts_with("goal-ask:starts:"))
+            .unwrap();
+    let questions: Vec<hq_core::ask::AskQuestion> =
+        serde_json::from_str(&card.ask.questions_json).unwrap();
+    let answers = json!({"starts": {"options": ["more"]}});
+    let valid = hq_core::ask::validate_answers(&questions, &answers).unwrap();
+    let stored = serde_json::to_string(&valid).unwrap();
+    hq_db::owner_asks::record_answers(&l.w.db, &card.ask.id, &stored, now).unwrap();
+    crate::goals::answers::answer(&l.w.cx(), &card.ask, &valid)
+        .await
+        .unwrap();
+    assert_eq!(l.w.goal(&id).starts_used, 0);
+    assert!(!l.open_card(&id, "starts"));
+}
+
+#[tokio::test]
+async fn a_helper_that_shows_nothing_for_hours_is_replaced() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    let now = chrono::Utc::now().timestamp();
+    *l.hands.quiet.lock().unwrap() = Some(now);
+    l.pass_at(3600).await;
+    assert!(
+        l.hands.stopped.lock().unwrap().is_empty(),
+        "an hour is left"
+    );
+    *l.hands.quiet.lock().unwrap() = Some(now - 3 * 3600);
+    l.pass_at(3660).await;
+    assert_eq!(*l.hands.stopped.lock().unwrap(), ["helper-1"]);
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2);
+    let step = l.w.db.with_conn(|c| goals::tasks(c, &id)).unwrap();
+    let said =
+        l.w.db
+            .with_conn(|c| t::list_comments(c, &step[0].task_id))
+            .unwrap();
+    assert!(said.iter().any(|c| c.body.contains("showed nothing new")));
+}
+
+#[tokio::test]
+async fn a_long_running_helper_is_mentioned_once_and_left_alone() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    l.pass_at(5 * 3600).await;
+    l.pass_at(6 * 3600).await;
+    assert_eq!(logged(&l, &id, "long_helper"), 1);
+    assert!(l.hands.stopped.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_that_gets_stuck_again_with_no_other_to_use_stops_the_starts() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    let stuck = |n: u32| {
+        format!(
+            "session `helper-{n}` (opencode) stopped at a startup dialog before its prompt was typed"
+        )
+    };
+    l.block(&stuck(1));
+    l.pass_at(60).await;
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2);
+    assert!(
+        l.hands.jobs.lock().unwrap()[1]
+            .avoid
+            .contains(&"opencode".to_string())
+    );
+    assert!(l.w.goal(&id).hold_new.is_none(), "once is only passed over");
+    l.block(&stuck(2));
+    l.pass_at(120).await;
+    l.pass_at(180).await;
+    assert!(l.w.goal(&id).hold_new.is_some());
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2, "no third try");
+    let said = card_text(&l, "blocked");
+    assert!(said.contains("opencode helpers got stuck twice"), "{said}");
 }
 
 #[tokio::test]

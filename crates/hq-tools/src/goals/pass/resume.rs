@@ -13,7 +13,7 @@ const START_LOG_SECS: i64 = 3600;
 /// How long a held goal with no card waits before it asks again.
 const ASK_AGAIN_SECS: i64 = 6 * 3600;
 /// How long an agent that stopped before working is passed over for this goal.
-const AVOID_SECS: i64 = 6 * 3600;
+pub(super) const AVOID_SECS: i64 = 6 * 3600;
 
 /// The words in a code step that say which program its build or tests run.
 const TOOLCHAINS: &[(&str, &[&str])] = &[
@@ -211,7 +211,7 @@ pub(super) fn places(scope: &Scope) -> Vec<(Option<String>, Option<String>)> {
 }
 
 /// The agent named in a reason that says it stopped before doing any work.
-fn stopped_before_work(text: &str) -> Option<&str> {
+pub(super) fn stopped_before_work(text: &str) -> Option<&str> {
     [t::LANE_BLOCKED_AT_LAUNCH, t::LANE_ERROR_SCREEN]
         .iter()
         .find_map(|phrase| text.split_once(&format!(") {phrase}")))
@@ -224,12 +224,15 @@ fn stopped_before_work(text: &str) -> Option<&str> {
 pub(super) fn avoid(env: &Env<'_>, goal: &Goal, task_id: &str) -> Result<Vec<String>> {
     let mut out = env.db.with_conn(|c| goals::helper_harnesses(c, task_id))?;
     for e in env.db.with_conn(|c| goals::events(c, &goal.id, 200))? {
-        if env.now - e.at >= AVOID_SECS
-            || !matches!(e.kind.as_str(), "another_way" | "blocked_again")
-        {
+        if env.now - e.at >= AVOID_SECS {
             continue;
         }
-        if let Some(harness) = stopped_before_work(&e.text)
+        let stuck = match e.kind.as_str() {
+            "agent_stuck" => watch::agent_of(&e.text),
+            "another_way" | "blocked_again" => stopped_before_work(&e.text),
+            _ => None,
+        };
+        if let Some(harness) = stuck
             && !out.iter().any(|h| h == harness)
         {
             out.push(harness.to_string());

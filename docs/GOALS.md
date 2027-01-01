@@ -120,7 +120,14 @@ A goal does not wait for you to notice that something stopped it.
   the step, and a retry goes to a different agent where there is one.
 - **No helper can start** for half an hour with nothing running: you get one card. HQ keeps trying.
 - **A held goal whose card was closed** without an answer asks again after 6 hours.
-- **The helper starts run out:** the goal pauses and says so. Resume gives it a fresh allowance.
+- **A helper that shows nothing** for 2 hours, its screen unchanged while its computer can be seen,
+  is stopped and its step goes to another one. A helper at it for 4 hours with a moving screen is
+  left to work, and HQ mentions it once.
+- **Helpers that get stuck the same way twice** when HQ had no other agent to use stop new starts:
+  one card says why.
+- **The helper starts run out:** every start counts, also one that did no work. HQ says so at once.
+  While a helper is still listed as working, a card offers more and nothing is stopped. With none
+  left, the goal pauses, and its card says what Resume gives.
 
 ## Who checks the work
 

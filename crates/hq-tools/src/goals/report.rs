@@ -196,6 +196,14 @@ fn line(e: &Recorded, tasks: &[GoalTask]) -> Option<String> {
         }
         "handed_in" => format!("{name} was handed in. I'm checking it."),
         "passed" => format!("{name} passed its check."),
+        "long_helper" => format!(
+            "The helper on {name} has been at it for hours without handing it in. It is still \
+             running."
+        ),
+        "out_of_starts" => {
+            "All the helper starts are used, so nothing new starts. There is a card to answer."
+                .into()
+        }
         "another_way" => format!("{name} got stuck: {}. I'm trying another way.", why()),
         "stuck" => format!(
             "I need you: {}. There is a card to answer.",

@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 
 use crate::WsState;
 
+mod quiet;
+
 const SPAWN_TOOL: &str = "harness_session_spawn";
 const NOTICE_KIND: &str = "goal";
 /// How much of one page or file the checker reads.
@@ -243,6 +245,25 @@ impl Crew for Helpers<'_> {
             })
             .ok()
             .flatten()
+    }
+
+    async fn quiet_since(&self, session: &str) -> Option<i64> {
+        let (row, screen) = self
+            .state
+            .db
+            .with_conn(|c| {
+                Ok((
+                    registry::get(c, session)?,
+                    registry::last_snapshot(c, session)?,
+                ))
+            })
+            .ok()?;
+        let row = row?;
+        if row.status != registry::STATUS_RUNNING {
+            return None;
+        }
+        let now = chrono::Utc::now().timestamp();
+        quiet::since(session, row.last_seen_at.as_deref(), &screen?, now)
     }
 
     async fn asking(&self, session: &str) -> Option<String> {

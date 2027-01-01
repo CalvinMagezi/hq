@@ -310,6 +310,7 @@ pub fn resume(cx: &Cx<'_>, goal: &Goal, now: i64) -> Result<String> {
         goals::set_plan_due(c, &goal.id, true)?;
         goals::log(c, &goal.id, "resumed", "The owner resumed the goal", now)
     })?;
+    withdraw_cards(cx.db, &goal.id, Some("starts"), false, now)?;
     let goal = cx.db.with_conn(|c| goals::require(c, &goal.id))?;
     retry_blocked(
         cx,
@@ -409,6 +410,7 @@ pub async fn act(
             | ("widen", "yes")
             | ("review", "on")
             | ("paused", "resume")
+            | ("starts", STARTS_MORE)
     );
     if widening && goal.version != version {
         bail!(
@@ -479,6 +481,14 @@ pub async fn act(
         )),
         ("paused", "resume") => say(&resume(cx, &goal, now)?),
         ("paused", "keep") => say("It stays paused."),
+        ("starts", STARTS_MORE) => {
+            cx.db.with_conn(|c| more_starts(c, &goal.id, now))?;
+            say(&format!(
+                "Noted. HQ has {} more helper starts and carries on.",
+                goal.spec.start_budget()
+            ))
+        }
+        ("starts", "wait") => say("Nothing new starts until you say."),
         ("change", "yes") => say(&apply_pending(cx, &goal, now)?),
         ("widen", "yes") => say(&apply_pending(cx, &goal, now)?),
         ("change", "no") | ("widen", "no") => {
@@ -536,6 +546,18 @@ fn retry_blocked(cx: &Cx<'_>, goal: &Goal, task_id: &str, answer: &str) -> Resul
         }
         Ok(())
     })
+}
+
+/// Gives a goal a fresh allowance of helper starts.
+fn more_starts(c: &rusqlite::Connection, goal_id: &str, now: i64) -> Result<()> {
+    goals::set_starts_used(c, goal_id, 0)?;
+    goals::log(
+        c,
+        goal_id,
+        "more_starts",
+        "The owner gave it more helper starts",
+        now,
+    )
 }
 
 /// Takes a step out of the goal and off the task list, so nothing that waited on it keeps
@@ -599,13 +621,16 @@ fn unblock(cx: &Cx<'_>, goal: &Goal, task: &str, picks: &[Pick], now: i64) -> Re
         goals::set_progress(c, &goal.id, 0, goal.last_score, "")?;
         goals::set_plan_due(c, &goal.id, true)?;
         if more {
-            goals::set_starts_used(c, &goal.id, 0)?;
+            more_starts(c, &goal.id, now)?;
         }
         for line in &said {
             goals::log(c, &goal.id, "unblocked", line, now)?;
         }
         Ok(())
     })?;
+    if more {
+        withdraw_cards(cx.db, &goal.id, Some("starts"), false, now)?;
+    }
     if retry {
         retry_blocked(cx, goal, task, &said.join("\n"))?;
     }
