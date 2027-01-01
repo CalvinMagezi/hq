@@ -37,10 +37,11 @@ function ModelTokens({ models }: { models: ModelTotal[] }) {
         <div key={m.model} className="flex flex-col">
           <span className="a-body-sm">{m.model}</span>
           <span className="a-cap a-muted">
-            {t('usage_models_row', {
+            {t(m.cache_write_tokens ? 'usage_models_row_stored' : 'usage_models_row', {
               input: compactNumber(m.input_tokens),
               cached: `${m.input_tokens > 0 ? Math.min(100, Math.round((m.cache_read_tokens / m.input_tokens) * 100)) : 0}%`,
               output: compactNumber(m.output_tokens),
+              stored: compactNumber(m.cache_write_tokens ?? 0),
             })}
           </span>
         </div>

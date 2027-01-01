@@ -8,7 +8,7 @@ updated: 2027-01-01
 # The Graph
 
 The owner's notes and tasks as one picture: what is linked to what, and how it is growing. It is on
-the web and the Mac app (`/graph`, from Notes or Tasks) and on the phone (the Graph chip in Notes,
+the web and the Mac app (`/graph`, from Notes or Tasks) and on the phone (the Graph row under search in Vault,
 or the link under the lists in Tasks).
 
 ## What is drawn

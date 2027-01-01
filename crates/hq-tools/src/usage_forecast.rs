@@ -62,6 +62,8 @@ pub struct Driver {
     pub cache_hit_rate: Option<f64>,
     /// Prompt tokens the provider did not have cached, which are the dear ones.
     pub uncached_input_tokens: i64,
+    /// Tokens stored in the provider's cache. A coding agent's input leaves them out.
+    pub cache_write_tokens: i64,
     pub output_tokens: i64,
     /// Thinking, already counted inside `output_tokens`.
     pub reasoning_tokens: i64,
@@ -83,6 +85,7 @@ fn drivers_of(rows: Vec<UsageRow>) -> Vec<Driver> {
             },
             cache_hit_rate: r.cache_hit_rate(),
             uncached_input_tokens: (r.input_tokens - r.cache_read_tokens).max(0),
+            cache_write_tokens: r.cache_write_tokens,
             output_tokens: r.output_tokens,
             reasoning_tokens: r.reasoning_tokens,
             name: r.key,

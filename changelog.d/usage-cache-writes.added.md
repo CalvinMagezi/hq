@@ -1,0 +1,1 @@
+**Usage shows what was stored for reuse.** Usage on the web, the phone and `hq usage` now shows the tokens written to each model's cache, which Anthropic charges more for than plain input and HQ left out before.

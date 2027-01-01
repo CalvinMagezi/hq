@@ -41,6 +41,7 @@ mod fallback;
 pub mod finish_record;
 pub mod fleet;
 mod folder_request;
+mod fresh_start;
 mod grant_guard;
 pub mod handoff;
 pub mod helper_guide;

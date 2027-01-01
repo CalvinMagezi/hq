@@ -12,6 +12,8 @@ use hq_tool_api::registry::HqTool;
 
 mod control;
 mod failover;
+#[cfg(test)]
+mod fresh_start_tests;
 mod handoff;
 mod inspect;
 mod spawn;

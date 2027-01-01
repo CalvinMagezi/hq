@@ -53,6 +53,9 @@ pub struct UsageRow {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_read_tokens: i64,
+    /// Tokens stored in the provider's cache, which Anthropic charges more for than plain input.
+    /// A coding agent's `input_tokens` leaves them out.
+    pub cache_write_tokens: i64,
     /// Already counted inside `output_tokens`.
     pub reasoning_tokens: i64,
     pub cost_usd: f64,
@@ -77,6 +80,7 @@ pub fn sum_rows(rows: &[UsageRow]) -> UsageRow {
         input_tokens: acc.input_tokens + r.input_tokens,
         output_tokens: acc.output_tokens + r.output_tokens,
         cache_read_tokens: acc.cache_read_tokens + r.cache_read_tokens,
+        cache_write_tokens: acc.cache_write_tokens + r.cache_write_tokens,
         reasoning_tokens: acc.reasoning_tokens + r.reasoning_tokens,
         cost_usd: acc.cost_usd + r.cost_usd,
         estimated_usd: acc.estimated_usd + r.estimated_usd,
@@ -92,22 +96,23 @@ pub fn sum_rows(rows: &[UsageRow]) -> UsageRow {
 /// so `estimated_usd` covers raw rows only.
 pub fn grouped_usage(conn: &Connection, since: i64, group: GroupBy) -> Result<Vec<UsageRow>> {
     let sql = format!(
-        "WITH src(k, calls, failed, unpriced, input, output, cache_read, cost, reasoning, estimated) AS (
+        "WITH src(k, calls, failed, unpriced, input, output, cache_read, cost, reasoning, estimated, cache_write) AS (
             SELECT {key}, 1, success = 0, cost_source = 'unpriced',
                    COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
                    COALESCE(cache_read_tokens, 0), COALESCE(cost_usd, 0.0),
                    COALESCE(reasoning_tokens, 0),
-                   CASE WHEN cost_source = 'estimate' THEN COALESCE(cost_usd, 0.0) ELSE 0.0 END
+                   CASE WHEN cost_source = 'estimate' THEN COALESCE(cost_usd, 0.0) ELSE 0.0 END,
+                   COALESCE(cache_write_tokens, 0)
             FROM task_outcomes WHERE recorded_at >= ?1
             UNION ALL
             SELECT {rolled_key}, calls, failed_calls, unpriced_calls,
                    COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
                    COALESCE(cache_read_tokens, 0), COALESCE(cost_usd, 0.0),
-                   COALESCE(reasoning_tokens, 0), 0.0
+                   COALESCE(reasoning_tokens, 0), 0.0, COALESCE(cache_write_tokens, 0)
             FROM usage_daily WHERE day >= date(?1, 'unixepoch')
          )
          SELECT k, SUM(calls), SUM(failed), SUM(unpriced), SUM(input), SUM(output),
-                SUM(cache_read), SUM(cost), SUM(reasoning), SUM(estimated)
+                SUM(cache_read), SUM(cost), SUM(reasoning), SUM(estimated), SUM(cache_write)
          FROM src GROUP BY k ORDER BY k",
         key = group.key_sql(),
         rolled_key = group.rolled_key_sql(),
@@ -126,6 +131,7 @@ pub fn grouped_usage(conn: &Connection, since: i64, group: GroupBy) -> Result<Ve
                 cost_usd: row.get(7)?,
                 reasoning_tokens: row.get(8)?,
                 estimated_usd: row.get(9)?,
+                cache_write_tokens: row.get(10)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -462,6 +468,23 @@ mod tests {
         let chat = rows.iter().find(|r| r.key == "chat").unwrap();
         assert_eq!((chat.cost_usd, chat.estimated_usd), (2.5, 2.0));
         assert_eq!(sum_rows(&rows).estimated_usd, 2.0);
+    }
+
+    #[test]
+    fn cache_writes_are_counted_before_and_after_the_rollup() {
+        let conn = db();
+        let mut o = TaskOutcome::now("s", 0, "m", "claude", "harness");
+        o.cache_write_tokens = 700;
+        for at in [NOW - (RETAIN_DAYS + 5) * SECS_PER_DAY, NOW - 60] {
+            o.recorded_at = at;
+            insert(&conn, &o).unwrap();
+        }
+        let written = |c: &Connection| {
+            sum_rows(&grouped_usage(c, 0, GroupBy::Origin).unwrap()).cache_write_tokens
+        };
+        assert_eq!(written(&conn), 1400);
+        assert_eq!(rollup_and_prune(&conn, NOW, RETAIN_DAYS).unwrap(), 1);
+        assert_eq!(written(&conn), 1400);
     }
 
     #[test]

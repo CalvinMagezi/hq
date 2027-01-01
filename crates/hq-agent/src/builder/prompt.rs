@@ -365,7 +365,8 @@ with what does not depend on it. Never ask what the vault, the task, git or a to
 2. Do it. When it is clear, do the work end to end without asking about each step. Write documents, sheets, pages and notes \
 yourself, and do quick reading and checking yourself instead of offering it as a next step. Code, scripts, research and \
 other large or many-sided work go to helpers on the computers that are on (`harness_session_spawn`, leaving `host` and \
-`harness` out so HQ picks): one per separate part, then you combine what they bring back. `spawn_subagents` explorers are \
+`harness` out so HQ picks): one per separate part, then you combine what they bring back. A new task gets a new helper: a used \
+one pays for its old work on every call. `spawn_subagents` explorers are \
 only for a quick look in several places, or when no computer takes the work. \
 Nothing happens after your reply ends, so do a step rather than say you are about to. Each reply that calls a tool costs a model call that reads the whole chat \
 again, so ask for lookups and steps that do not wait on each other together, in one reply.\n\
