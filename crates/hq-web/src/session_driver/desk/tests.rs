@@ -76,6 +76,11 @@ fn pane(prompt: Prompt) -> Arc<Fake> {
 /// A helper that has been blocked for `minutes`, watched by `thread`.
 fn blocked(minutes: i64, thread: Option<&str>) -> Arc<Database> {
     let db = Arc::new(Database::open(&temp_db()).unwrap());
+    block_in(&db, minutes, thread);
+    db
+}
+
+fn block_in(db: &Database, minutes: i64, thread: Option<&str>) {
     db.with_conn(|c| {
         registry::insert(
             c,
@@ -106,7 +111,6 @@ fn blocked(minutes: i64, thread: Option<&str>) -> Arc<Database> {
         Ok(())
     })
     .unwrap();
-    db
 }
 
 fn step(db: &Database) -> Option<Step> {
@@ -279,4 +283,69 @@ fn the_answer_is_read_out_of_the_words_around_it() {
         Some(Decision::Wait)
     );
     assert_eq!(parse("{\"do\":\"launch\"}"), None);
+}
+
+/// The owner's side of a helper's card, through the same routes the phone calls.
+#[tokio::test]
+async fn the_owner_can_put_off_and_answer_a_helpers_card() {
+    static KEYS: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let keys = KEYS.get_or_init(|| tempfile::tempdir().unwrap());
+    // SAFETY: set once to one value before any approval is signed.
+    unsafe { std::env::set_var("HQ_CONFIG_PATH", keys.path().join("config.yaml")) };
+    let vault = tempfile::tempdir().unwrap();
+    let state = Arc::new(crate::WsState::new(vault.path().to_path_buf(), None));
+    let db = Arc::new(state.db.clone());
+    block_in(&db, 2, None);
+    run(&db, &pane(command("sudo reboot")), "").await;
+    let card = cards(&db).remove(0);
+
+    let now = chrono::Utc::now().timestamp();
+    assert_eq!(
+        owner_asks::state(&db, &card, now).unwrap(),
+        owner_asks::AskState::Waiting
+    );
+    let put_off = crate::ask_api::snooze_handler(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(card.id.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(put_off.status(), axum::http::StatusCode::OK);
+    crate::ask_api::answer(
+        &state,
+        &card.id,
+        &serde_json::json!({"a": {"options": ["no"]}}),
+    )
+    .await
+    .unwrap();
+    let card = owner_asks::get(&db, &card.id).unwrap().unwrap();
+    assert_eq!(
+        owner_asks::state(&db, &card, now).unwrap(),
+        owner_asks::AskState::Answered
+    );
+}
+
+#[tokio::test]
+async fn the_owner_can_skip_a_helpers_card() {
+    let vault = tempfile::tempdir().unwrap();
+    let state = Arc::new(crate::WsState::new(vault.path().to_path_buf(), None));
+    let db = Arc::new(state.db.clone());
+    block_in(&db, 2, None);
+    run(&db, &pane(command("sudo reboot")), "").await;
+    let card = cards(&db).remove(0);
+    let item = card.item_id.clone().unwrap();
+
+    let dismiss = serde_json::from_value(serde_json::json!({"action": "dismiss"})).unwrap();
+    let done = crate::notifications_api::notification_action_handler(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(format!("val_{item}")),
+        axum::Json(dismiss),
+    )
+    .await;
+    assert!(done.status().is_success(), "{}", done.status());
+    assert!(cards(&db).is_empty());
+    assert_eq!(
+        owner_asks::state(&db, &card, chrono::Utc::now().timestamp()).unwrap(),
+        owner_asks::AskState::Declined
+    );
 }
