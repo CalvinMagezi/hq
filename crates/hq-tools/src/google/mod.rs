@@ -8,6 +8,7 @@
 //! does: sending, sharing, inviting, deleting, changing a file others can open. Before an unasked
 //! save HQ looks whether the file or folder is shared, and stops if it is.
 
+pub mod alive;
 mod care;
 pub mod lend;
 mod methods;

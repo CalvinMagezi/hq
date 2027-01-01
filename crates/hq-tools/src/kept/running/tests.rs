@@ -22,7 +22,7 @@ fn schedule(db: &Database) {
 
 fn relay(state: State) -> Vec<Part> {
     vec![Part {
-        name: "telegram relay",
+        name: "telegram relay".into(),
         state,
     }]
 }
@@ -107,7 +107,7 @@ fn a_part_that_is_down_is_told_and_one_not_set_up_is_only_listed() {
     let down = relay(State::Down("The Telegram relay is not answering.".into()));
     let mut parts = down.clone();
     parts.push(Part {
-        name: "backup",
+        name: "backup".into(),
         state: State::NotSetUp("No backup is set up.".into()),
     });
     pass(&db, &parts, NOW).unwrap();

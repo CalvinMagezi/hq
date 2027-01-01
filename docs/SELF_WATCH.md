@@ -40,11 +40,19 @@ The same quarter-hour look also checks that HQ's own machinery is going.
 | A chat relay is not answering | its status file | after half an hour |
 | Search is not following edits, or meaning search is falling behind | the watcher's and embedder's reports | after half an hour |
 | The backup is failing or old | the backup folder | after half an hour |
+| A model provider turns HQ's calls away (sign-in, key or credit) | the record every model call leaves: three refusals since the last one that worked | after half an hour |
+| Google ended a sign-in | HQ asks Google for a short pass four times a day and throws it away | after half an hour |
+| GitHub ended HQ's sign-in | the connection's own record | after half an hour |
 | The whole scheduler stopped | its sign of life, watched from the web side | after two looks, a quarter hour apart |
 
 Each thing is said once, in at most one notice a day, and the notice goes away when everything works
 again. Nothing is restarted or repaired. What is only not set up (no backup, no paired computer) is
 never announced: it is listed when you ask.
+
+Only the Google check goes out of the device. It gives Google the sign-in Google itself issued and
+reads nothing in the account. The Lockbox's record of uses shows each check. No model is asked
+whether it works: HQ only reads how its own calls went, so a provider that HQ has not called in a
+week is not judged.
 
 Ask "what is wrong with HQ?" and HQ reads `diagnose`; `diagnose` with `about: system` adds the table
 of jobs. `host_overview` returns the same result as `all_running`. The error of a job that reads
@@ -57,7 +65,7 @@ launchd, systemd) restarts it.
 
 Everything stays in the database of your own HQ: a fingerprint, the build, a file and line, the
 error's name (quoted text, paths and ids are taken out), counts, and times by route template such as
-`/api/task/{id}`. No request, answer, note, message or full address is kept. Nothing is sent to a
+`/api/task/{id}`. No request, answer, note, message or full address is kept. None of it is sent to a
 model or a third party.
 
 ## Ask about it

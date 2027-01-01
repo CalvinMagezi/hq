@@ -83,7 +83,7 @@ pub enum State {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
-    pub name: &'static str,
+    pub name: String,
     pub state: State,
 }
 

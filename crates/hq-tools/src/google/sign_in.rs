@@ -404,6 +404,24 @@ async fn new_pass(opened: &hq_lockbox::Opened, only: Option<&str>) -> Result<New
     })
 }
 
+/// Asks Google for a pass and throws it away, to learn whether it still takes the sign-in. Nothing
+/// in the account is read.
+pub(super) async fn try_sign_in(opened: &hq_lockbox::Opened) -> Result<()> {
+    new_pass(opened, None).await.map(|_| ())
+}
+
+/// Whether Google's refusal means the sign-in itself is no good, not that the ask failed.
+pub(super) fn sign_in_is_dead(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<Refused>()
+        .is_some_and(|Refused(code)| {
+            matches!(
+                code.as_str(),
+                "invalid_grant" | "invalid_client" | "unauthorized_client"
+            )
+        })
+}
+
 /// A pass that leaves HQ, for one program on one of the owner's devices (`hq lockbox run`): it can
 /// only look, whatever the sign-in can do, and Google ends it within the hour. Never kept.
 pub async fn looking_pass(opened: &hq_lockbox::Opened) -> Result<(Zeroizing<String>, u64)> {

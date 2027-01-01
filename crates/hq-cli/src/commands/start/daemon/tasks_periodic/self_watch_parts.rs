@@ -1,15 +1,20 @@
 //! How the parts of HQ that are not scheduled jobs are doing, for `hq_tools::kept::running`: the
-//! chat relays, the search watcher, the embedder, the backup and the paired computers. The words
-//! stay the same while the trouble does.
+//! chat relays, the search watcher, the embedder, the backup, the sign-ins HQ works with and the
+//! paired computers. The words stay the same while the trouble does.
 
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::SystemTime;
 
 use hq_core::config::HqConfig;
+use hq_db::Database;
 use hq_tools::kept::running::{Part, State};
 
-fn part(name: &'static str, state: State) -> Part {
-    Part { name, state }
+fn part(name: impl Into<String>, state: State) -> Part {
+    Part {
+        name: name.into(),
+        state,
+    }
 }
 
 fn down(words: &str) -> State {
@@ -98,10 +103,52 @@ fn backup(config: &HqConfig) -> Part {
     part("backup", state)
 }
 
-/// Every part this HQ is set up to have, as it stands now.
-pub(super) fn look(config: &HqConfig, vault_path: &Path, now: i64) -> Vec<Part> {
+/// The providers that turn HQ's model calls away, as the record of those calls shows.
+fn models(db: &Database, now: i64) -> Vec<Part> {
+    let refused = hq_db::model_health::refused(db, now).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "self-watch: model calls not read");
+        Vec::new()
+    });
+    refused
+        .into_iter()
+        .map(|provider| {
+            let why = format!(
+                "HQ's calls to the model provider \"{provider}\" are being refused: its sign-in \
+                 or key needs a look, or the account is out of credit."
+            );
+            part(format!("model {provider}"), State::Down(why))
+        })
+        .collect()
+}
+
+static GOOGLE: LazyLock<hq_tools::google::alive::Checks> = LazyLock::new(Default::default);
+
+/// The Google and GitHub sign-ins that have ended. Apart from [`look`]: asking Google takes the
+/// network.
+pub(super) async fn sign_ins() -> Vec<Part> {
+    let mut parts = Vec::new();
+    if let Ok(lockbox) = hq_lockbox::installed() {
+        for item in GOOGLE.ended(&lockbox).await {
+            let why =
+                format!("Google ended the sign-in \"{item}\". Sign in again in Settings, Lockbox.");
+            parts.push(part(format!("google sign-in {item}"), State::Down(why)));
+        }
+    }
+    let github = hq_tools::github::app::Store::standard().load();
+    if github.is_some_and(|record| record.needs_reconnect) {
+        parts.push(part(
+            "github sign-in",
+            State::Down("GitHub ended HQ's sign-in. Sign in again in Settings, Lockbox.".into()),
+        ));
+    }
+    parts
+}
+
+/// Every part this HQ is set up to have, as it stands now, the sign-ins aside.
+pub(super) fn look(config: &HqConfig, vault_path: &Path, db: &Database, now: i64) -> Vec<Part> {
     let mut parts = relays(config, vault_path, now);
     parts.extend(search(config, vault_path));
+    parts.extend(models(db, now));
     parts.push(backup(config));
     if config.profile.is_mobile() && hq_tools::agent_host::native_host_names().len() <= 1 {
         parts.push(part(
@@ -126,7 +173,8 @@ mod tests {
         config.relay.telegram_token = Some("test-token".into());
         config.backup.enabled = false;
         config.backup.dir = None;
-        let parts = look(&config, dir.path(), 1_000);
+        let db = Database::open_memory().unwrap();
+        let parts = look(&config, dir.path(), &db, 1_000);
         let of = |name: &str| {
             parts
                 .iter()

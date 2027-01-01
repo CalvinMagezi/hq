@@ -1,0 +1,1 @@
+**HQ says when a sign-in has stopped working.** If a model provider keeps refusing HQ's calls, or Google or GitHub has ended a sign-in, you get one notice saying which one and where to sign in again. To find out about Google, HQ asks it for a short pass a few times a day and reads nothing in your account. Nothing is signed in or changed by itself.
