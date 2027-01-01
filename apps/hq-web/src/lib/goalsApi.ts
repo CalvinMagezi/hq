@@ -11,6 +11,14 @@ export interface GoalLine {
   detail: string
 }
 
+/** What is happening on a goal this minute (`now` in crates/hq-tools/src/goals/view.rs). */
+export interface GoalNow {
+  kind: 'setup' | 'ready' | 'met' | 'dropped' | 'needs_you' | 'paused' | 'working' | 'out_of_starts' | 'on_hold' | 'waiting_outside' | 'idle'
+  working: { step: string; agent: string | null; computer: string | null; since: number }[]
+  next: string | null
+  updated_at: number | null
+}
+
 export interface GoalSummary {
   id: string
   title: string
@@ -20,6 +28,7 @@ export interface GoalSummary {
   waiting_on_you: { ask_id: string; title: string }[]
   pause_reason: string | null
   providers: string[]
+  now: GoalNow
 }
 
 export interface GoalTaskRow {
@@ -28,6 +37,7 @@ export interface GoalTaskRow {
   status: string
   held_by: string | null
   passed_check: boolean
+  line: number
 }
 
 export interface GoalPostRow {
@@ -58,6 +68,12 @@ export interface Goal extends GoalSummary {
 }
 
 export const GOALS_KEY = ['goals'] as const
+
+/** Starts a goal again: a running one is paused first, which is what gives it a fresh allowance. */
+export const keepGoing = async (id: string) => {
+  await actOnGoal(id, 'pause')
+  return actOnGoal(id, 'resume')
+}
 
 /** Running goals first, then the ones that are paused or still a draft, then the finished. */
 export function sortGoals(goals: GoalSummary[]): GoalSummary[] {

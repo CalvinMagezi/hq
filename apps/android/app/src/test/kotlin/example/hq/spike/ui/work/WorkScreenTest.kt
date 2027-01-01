@@ -105,7 +105,7 @@ class WorkScreenTest {
 
     private val goals = GoalRow.list(
         """{"goals":[
-          {"id":"goal-1","title":"Fill the hall","state":"active","lines":[{"value":8,"target":20,"passed":false}],"waiting_on_you":[]},
+          {"id":"goal-1","title":"Fill the hall","state":"active","now":{"kind":"out_of_starts"},"lines":[{"value":8,"target":20,"passed":false}],"waiting_on_you":[]},
           {"id":"goal-2","title":"Plan the picnic","state":"active","lines":[{"passed":true},{"passed":false}],"waiting_on_you":[{"ask_id":"a1"}]},
           {"id":"goal-3","title":"Old idea","state":"draft","lines":[],"waiting_on_you":[]}
         ]}""",
@@ -115,6 +115,7 @@ class WorkScreenTest {
         assertEquals(listOf("goal-2", "goal-1"), goals.map { it.id })
         assertEquals(1 to 2, goals[0].done to goals[0].total)
         assertEquals(8 to 20, goals[1].done to goals[1].total)
+        assertEquals("out_of_starts", goals[1].now)
     }
 
     @Test fun eachGoalIsOneTapFromItsPage() {
@@ -122,7 +123,8 @@ class WorkScreenTest {
         var answered = 0
         var started = 0
         rule.setContent { HqTheme { Box(Modifier.fillMaxSize().background(Mts.Surface000)) { WorkScreen(WorkUi(loaded = true, goals = goals), {}, { answered++ }, {}, onGoals = { opened += it }, onNewGoal = { started++ }) } } }
-        rule.onNodeWithText("Running · 8 of 20").assertIsDisplayed()
+        // Active with no helper starts left is not "Running".
+        rule.onNodeWithText("Stopped · 8 of 20").assertIsDisplayed()
         rule.onNodeWithText("Nothing is running").assertDoesNotExist()
         rule.onNodeWithText("Fill the hall").performClick()
         rule.onNodeWithText("Answer in Inbox").performClick()

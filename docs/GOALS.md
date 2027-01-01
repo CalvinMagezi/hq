@@ -144,10 +144,15 @@ Never send a message, merge, buy, delete or change settings for a goal. Only the
 
 ## Following a goal
 
-- **Goals page.** One row per goal with its done lines and what waits on you. A goal's page shows
-  its steps, board and history, with Pause, Start again, Drop and Steer. It opens from the Tasks
-  page on the web and on the phone, and from Settings search. It is not on the bar. The phone's Work
-  screen also lists the goals in hand, each one tap from its page.
+- **Goals page.** One row per goal with what is happening on it and how many parts are done. A
+  goal's page starts with who is on it now, or why nobody is, and what to tap if it needs you. Then
+  the parts (each done line, which opens onto its steps), the next step, the latest report, a box to
+  tell HQ something, Pause and Drop. Why the goal exists, its history, the outside agent
+  instruction and the health counts are behind one tap. It opens from the Tasks page on the web and
+  on the phone, and from Settings search. It is not on the bar. The phone's Work screen also lists
+  the goals in hand, each one tap from its page.
+- **Out of helper starts.** "Let it keep going" on the page pauses the goal and starts it again,
+  which gives it a fresh allowance.
 - **Chat.** HQ says when a goal starts and lists its steps, then writes when a step is taken up,
   handed in, passes, gets stuck or needs you, and when the goal is met or paused. If an active goal
   has said nothing for 6 hours it says where it stands. Every one of these messages says whether
@@ -159,7 +164,7 @@ Never send a message, merge, buy, delete or change settings for a goal. Only the
   its reply is told to speak of the goal in plain words.
 - **Morning brief.** At most two lines for a goal that changed in the past day, none otherwise.
 - **Watch.** A stuck card offers its top two answers.
-- **Health of this goal.** Six counts on the page say when a guard is not holding: steps asked for
+- **Health of this goal.** Six counts behind the page's last tap say when a guard is not holding: steps asked for
   twice, done lines that stopped being true, posts for each finished step, helper allowance used,
   cards waiting and extra results set aside.
 
