@@ -18,6 +18,7 @@ fn temp_db() -> std::path::PathBuf {
 struct Fake {
     prompt: Prompt,
     answered: Mutex<Vec<(u64, Choice)>>,
+    said: Mutex<Vec<String>>,
 }
 
 impl Pane for Fake {
@@ -28,6 +29,12 @@ impl Pane for Fake {
     fn answer(&self, _: &str, seq: u64, choice: Choice, who: Answerer) -> Result<()> {
         assert!(matches!(who, Answerer::Automated(_)), "{who:?}");
         self.answered.lock().unwrap().push((seq, choice));
+        Ok(())
+    }
+
+    fn say(&self, _: &str, text: &str, who: Answerer) -> Result<()> {
+        assert!(matches!(who, Answerer::Automated(_)), "{who:?}");
+        self.said.lock().unwrap().push(text.to_string());
         Ok(())
     }
 }
@@ -70,6 +77,7 @@ fn pane(prompt: Prompt) -> Arc<Fake> {
     Arc::new(Fake {
         prompt,
         answered: Mutex::new(Vec::new()),
+        said: Mutex::new(Vec::new()),
     })
 }
 
@@ -325,13 +333,30 @@ async fn the_owner_can_put_off_and_answer_a_helpers_card() {
     );
 }
 
-#[tokio::test]
-async fn the_owner_can_skip_a_helpers_card() {
+/// Puts a card up for `prompt`, skips it through the phone's route and returns what came of it.
+async fn skip(prompt: Prompt) -> (Arc<Database>, Arc<Fake>) {
     let vault = tempfile::tempdir().unwrap();
     let state = Arc::new(crate::WsState::new(vault.path().to_path_buf(), None));
     let db = Arc::new(state.db.clone());
     block_in(&db, 2, None);
-    run(&db, &pane(command("sudo reboot")), "").await;
+    let helper = pane(prompt);
+    run(&db, &helper, "").await;
+    // Put up long enough ago that the desk is past its own wait after a look.
+    db.with_conn(|c| {
+        let block = notes::latest_block(c, "hs-a")?.unwrap();
+        let at = chrono::Utc::now().timestamp() - 3600;
+        notes::record(
+            c,
+            "hs-a",
+            notes::Note {
+                block,
+                step: Step::Asked,
+                tries: 1,
+                at,
+            },
+        )
+    })
+    .unwrap();
     let card = cards(&db).remove(0);
     let item = card.item_id.clone().unwrap();
 
@@ -348,4 +373,42 @@ async fn the_owner_can_skip_a_helpers_card() {
         owner_asks::state(&db, &card, chrono::Utc::now().timestamp()).unwrap(),
         owner_asks::AskState::Declined
     );
+    (db, helper)
+}
+
+fn let_the_undo_pass(db: &Database) {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE value_items SET engaged_at = datetime('now', '-11 minutes')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_skipped_card_turns_the_dialog_down_once_the_undo_has_had_its_time() {
+    let (db, helper) = skip(command("sudo reboot")).await;
+    run(&db, &helper, "").await;
+    assert!(
+        helper.answered.lock().unwrap().is_empty(),
+        "an Undo is still open"
+    );
+
+    let_the_undo_pass(&db);
+    run(&db, &helper, "").await;
+    run(&db, &helper, "").await;
+    let told = Choice::Decline(Some(SKIPPED.to_string()));
+    assert_eq!(*helper.answered.lock().unwrap(), vec![(7, told)]);
+    assert_eq!(step(&db), Some(Step::Answered));
+}
+
+#[tokio::test]
+async fn a_skipped_card_for_an_unread_prompt_is_said_in_words() {
+    let (db, helper) = skip(Prompt::default()).await;
+    let_the_undo_pass(&db);
+    run(&db, &helper, "").await;
+    assert_eq!(*helper.said.lock().unwrap(), vec![SKIPPED.to_string()]);
+    assert!(helper.answered.lock().unwrap().is_empty());
 }

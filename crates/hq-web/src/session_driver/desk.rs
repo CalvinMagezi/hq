@@ -43,6 +43,11 @@ const SCREEN_LINES: usize = 40;
 /// What a card can show whole. A command longer than this is never offered a yes.
 const SHOWN_CHARS: usize = 1500;
 const CARD_DAYS: i64 = 3;
+/// What a helper is told once its card is skipped. It carries no yes: a dialog is turned down.
+const SKIPPED: &str = "The owner skipped your question, so you have no answer and no permission. \
+Do not do the step you asked about. Carry on another way, or say what you could not do.";
+/// How many times the desk tries to reach a helper whose card was skipped.
+const SKIP_TRIES: u32 = 10;
 
 const RULES: &str = "You answer a coding agent that stopped at a prompt, for its owner, who is away and must not be bothered when you can settle it. \
 Reply with one JSON object and nothing else.\n\
@@ -110,6 +115,8 @@ pub(crate) struct Prompt {
 pub(crate) trait Pane: Send + Sync {
     fn prompt(&self, session: &str) -> Result<Prompt>;
     fn answer(&self, session: &str, seq: u64, choice: Choice, who: Answerer) -> Result<()>;
+    /// Words for a helper at a prompt HQ cannot read.
+    fn say(&self, session: &str, text: &str, who: Answerer) -> Result<()>;
 }
 
 pub(crate) struct HostPane(pub Arc<Database>);
@@ -138,6 +145,17 @@ impl Pane for HostPane {
 
     fn answer(&self, session: &str, seq: u64, choice: Choice, who: Answerer) -> Result<()> {
         answer::answer(&self.0, session, seq, choice, who, None).map(drop)
+    }
+
+    fn say(&self, session: &str, text: &str, who: Answerer) -> Result<()> {
+        use hq_tools::harness_session::{send, send_keys};
+        if send(&self.0, session, text, None, who).is_ok() {
+            return Ok(());
+        }
+        // The prompt refuses typed text: back out of it first, which never picks an option.
+        send_keys(&self.0, session, &["esc".to_string()], None, who)?;
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        send(&self.0, session, text, None, who).map(drop)
     }
 }
 
@@ -559,6 +577,81 @@ async fn handle(
     Ok(())
 }
 
+/// A helper still waiting at a block whose card the owner skipped.
+struct Skipped {
+    session: String,
+    block: i64,
+    /// The dialog's number, 0 when HQ could not read one.
+    seq: u64,
+    tries: u32,
+}
+
+fn skipped(db: &Database, now: i64) -> Result<Vec<Skipped>> {
+    let rows = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 100))?;
+    let mut out = Vec::new();
+    for row in rows {
+        if row.last_agent_status.as_deref() != Some("blocked") {
+            continue;
+        }
+        let id = row.id.clone();
+        let Some(block) = db.with_conn(|c| notes::latest_block(c, &id))? else {
+            continue;
+        };
+        let Some(note) = db.with_conn(|c| notes::note(c, &id, block))? else {
+            continue;
+        };
+        if note.step != Step::Asked || note.tries >= SKIP_TRIES || now - note.at < AGAIN_SECS {
+            continue;
+        }
+        let prefix = format!("{}{id}:{block}:", helper_asks::PREFIX);
+        let before = now - crate::threads_api::UNDO_WINDOW_SECS;
+        let Some(ask) = owner_asks::dismissed(db, &prefix, before)? else {
+            continue;
+        };
+        let Some((_, _, seq)) = helper_asks::parse_key(&ask.dedup_key) else {
+            continue;
+        };
+        out.push(Skipped {
+            session: id,
+            block,
+            seq,
+            tries: note.tries,
+        });
+    }
+    Ok(out)
+}
+
+/// Tells each helper whose card was skipped to carry on another way, so that it does not sit
+/// waiting for an answer that will not come.
+async fn pass_on_skips(db: &Arc<Database>, pane: &Arc<dyn Pane>) {
+    let found = match skipped(db, Utc::now().timestamp()) {
+        Ok(found) => found,
+        Err(e) => {
+            tracing::warn!(error = %e, "helper desk: could not list skipped cards");
+            return;
+        }
+    };
+    for one in found {
+        let (actor, id, seq) = (pane.clone(), one.session.clone(), one.seq);
+        let told = tokio::task::spawn_blocking(move || {
+            let by = Answerer::Automated("HQ");
+            match seq {
+                0 => actor.say(&id, SKIPPED, by),
+                seq => actor.answer(&id, seq, Choice::Decline(Some(SKIPPED.to_string())), by),
+            }
+        })
+        .await;
+        match told {
+            Ok(Ok(())) => record(db, &one.session, one.block, Step::Answered, one.tries),
+            Ok(Err(e)) => {
+                tracing::info!(session = %one.session, error = %e, "helper desk: skip not passed on");
+                record(db, &one.session, one.block, Step::Asked, one.tries + 1);
+            }
+            Err(e) => tracing::warn!(error = %e, "helper desk: skip task failed"),
+        }
+    }
+}
+
 /// Every block that is due, one at a time.
 pub(crate) async fn pass(db: &Arc<Database>, pane: Arc<dyn Pane>, planner: Option<&dyn Planner>) {
     let due = match due(db, Utc::now().timestamp()) {
@@ -574,6 +667,7 @@ pub(crate) async fn pass(db: &Arc<Database>, pane: Arc<dyn Pane>, planner: Optio
             tracing::warn!(session = %id, error = %e, "helper desk: a block was not handled");
         }
     }
+    pass_on_skips(db, &pane).await;
 }
 
 /// Starts one pass unless one is still running: a model call can take a while.

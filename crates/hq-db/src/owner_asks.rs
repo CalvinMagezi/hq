@@ -271,6 +271,25 @@ pub fn waiting(c: &rusqlite::Connection, now: i64) -> Result<Vec<WaitingAsk>> {
     Ok(rows)
 }
 
+/// An unanswered ask under `key_prefix` whose card the owner dismissed no later than `before`,
+/// so that an Undo of the dismissal has had its time.
+pub fn dismissed(db: &Database, key_prefix: &str, before: i64) -> Result<Option<Ask>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            &format!(
+                "SELECT {COLS_A} FROM owner_asks a JOIN value_items v ON v.id = a.item_id
+                 WHERE substr(a.dedup_key, 1, length(?1)) = ?1 AND a.answers_json IS NULL
+                   AND (v.state = 'dismissed'
+                        OR (v.state = 'engaged' AND v.engagement = 'dismissed'))
+                   AND julianday(v.engaged_at) <= julianday(?2, 'unixepoch')"
+            ),
+            params![key_prefix, before],
+            row,
+        )
+        .optional()?)
+    })
+}
+
 /// Removes an ask whose card was withdrawn before anyone saw it.
 pub fn remove(db: &Database, id: &str) -> Result<()> {
     db.with_conn(|c| {
