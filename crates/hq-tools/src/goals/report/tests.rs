@@ -213,7 +213,20 @@ async fn a_chat_turn_about_a_step_is_told_where_the_goal_stands() {
 }
 
 #[test]
+fn a_computer_that_is_away_is_named_without_the_connection_error() {
+    assert_eq!(
+        plain("HQ could not run it: host 'laptop' unreachable: the gate dropped (x, or y)"),
+        "HQ could not run it: laptop can't be reached"
+    );
+    assert_eq!(plain("`./check.sh` exited 1"), "`./check.sh` exited 1");
+}
+
+#[test]
 fn reasons_are_one_short_clean_line() {
+    assert_eq!(
+        clip("the connection closed before it answered", 30),
+        "the connection closed..."
+    );
     assert_eq!(clip("first\nsecond.\u{200b}", 40), "first second");
     let long = clip(&"word ".repeat(100), 20);
     assert!(

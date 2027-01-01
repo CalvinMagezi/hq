@@ -32,7 +32,7 @@ fn lines(goal: &Goal, states: &[goals::LineState], tasks: &[GoalTask]) -> Vec<Va
                 "value": value.min(l.target),
                 "passed": s.is_some_and(|s| s.passed),
                 "paused": s.is_some_and(|s| s.paused),
-                "detail": s.map(|s| s.detail.clone()).unwrap_or_default(),
+                "detail": s.map(|s| super::report::plain(&s.detail)).unwrap_or_default(),
             })
         })
         .collect()
@@ -155,10 +155,12 @@ fn watch(db: &Database, goal: &Goal, tasks: &[GoalTask], waiting: usize) -> Resu
     }))
 }
 
-/// The history with step titles where it carried task ids, which mean nothing to a reader.
+/// The history in the owner's words: step titles for task ids, and no connection errors.
 fn readable(mut events: Vec<goals::Event>, tasks: &[GoalTask]) -> Vec<goals::Event> {
     for e in &mut events {
-        e.text = super::report::titled(&e.text, tasks);
+        // Older entries called a part of the goal a done line.
+        let text = super::report::plain(&e.text).replace("Done line ", "Part ");
+        e.text = super::report::titled(&text, tasks);
     }
     events
 }

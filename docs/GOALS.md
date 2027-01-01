@@ -114,6 +114,8 @@ A goal does not wait for you to notice that something stopped it.
   listed in the same place (`hosts` and `folders` pair up in order).
 - **A computer without the tools** is passed over: a code step that names cargo, Rust, npm, bun or
   Docker only starts where that program is installed.
+- **A check that cannot run** because its computer is away changes nothing: what was last seen
+  stands, so a done part stays done and is looked at again later.
 - **An agent that stopped before starting work** is passed over for 6 hours while another can take
   the step, and a retry goes to a different agent where there is one.
 - **No helper can start** for half an hour with nothing running: you get one card. HQ keeps trying.
