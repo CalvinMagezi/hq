@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 88
+summary: "Your notes and tasks as one picture: what is linked to what, how to open things from it, and what it costs to draw."
+updated: 2027-01-01
+---
+
 # The Graph
 
 The owner's notes and tasks as one picture: what is linked to what, and how it is growing. It is on
