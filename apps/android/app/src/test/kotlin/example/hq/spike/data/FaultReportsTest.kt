@@ -1,6 +1,7 @@
 package example.hq.spike.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -32,5 +33,21 @@ class FaultReportsTest {
         assertEquals("E30", waiting.last().what)
         FaultReports.keep(files, FaultReports.Fault("Native crash", "", "1.0"))
         assertEquals("", FaultReports.waiting(files).last().place)
+    }
+
+    @Test fun why_hq_stopped_is_kept_in_words_hq_will_not_take_for_a_file() {
+        val files = Files.createTempDirectory("faults").toFile()
+        FaultReports.hqStopped(files, 137, 4_000)
+        FaultReports.hqStopped(files, 1, 600_000)
+        FaultReports.hqStopped(files, null, 0)
+        FaultReports.hqNotRestarted(files)
+        FaultReports.hqSlow(files, 3)
+        val waiting = FaultReports.waiting(files)
+        assertEquals(
+            listOf("it ended while starting, code 137", "it ended while running, code 1", "it could not be started"),
+            waiting.take(3).map { it.place },
+        )
+        assertEquals(List(4) { FaultReports.HQ_STOPPED } + FaultReports.HQ_SLOW, waiting.map { it.what })
+        assertTrue(waiting.none { f -> f.place.any { it in ".:/" } })
     }
 }

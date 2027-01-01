@@ -39,10 +39,19 @@ class ConnectionTest {
     }
 
     @Test fun stopped_is_judged_by_progress_never_a_fixed_timer() {
-        assertTrue(ConnectionRules.decide(inputs(step = 1, moved = now - 59_000)) is Connection.Starting)
-        assertTrue(ConnectionRules.decide(inputs(step = 1, moved = now - 60_000)) is Connection.Stopped)
+        // The hub service never came up.
+        assertTrue(ConnectionRules.decide(inputs(step = 0, moved = now - 59_000)) is Connection.Starting)
+        assertTrue(ConnectionRules.decide(inputs(step = 0, moved = now - 60_000)) is Connection.Stopped)
         // A phone that usually takes 50 s gets 100 s before HQ counts as stopped.
-        assertTrue(ConnectionRules.decide(inputs(step = 1, moved = now - 90_000, usual = 50_000)) is Connection.Starting)
+        assertTrue(ConnectionRules.decide(inputs(step = 0, moved = now - 90_000, usual = 50_000)) is Connection.Starting)
+    }
+
+    @Test fun a_live_start_that_is_only_slow_is_not_called_stopped() {
+        for (step in 1..3) {
+            assertTrue(ConnectionRules.decide(inputs(step = step, moved = now - 90_000)) is Connection.Starting)
+            assertTrue(ConnectionRules.decide(inputs(step = step, moved = now - ConnectionRules.SLOW_CEILING_MS)) is Connection.Stopped)
+        }
+        assertTrue(ConnectionRules.decide(inputs(alive = false, step = 1, moved = now)) is Connection.Stopped)
     }
 
     @Test fun offline_waits_three_seconds_and_the_ai_state_clears_after_ten_minutes() {

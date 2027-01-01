@@ -56,6 +56,8 @@ public class HubService extends Service {
     private static volatile boolean restartAsked;
     /** The run mode the hq child was started with, so a switch that raced a start can be seen and repeated. */
     private static volatile boolean childActive;
+    /** True while hq's start is being got ready (the engine check, the web pages), before there is a process to see. */
+    private static volatile boolean preparing;
     private static volatile Process caddyProc;
     /** Ends the wait between a crash of hq and its next start: the owner pressed Start, or changed what may have made it crash. */
     private static final Bell START = new Bell();
@@ -353,6 +355,11 @@ public class HubService extends Service {
         return p != null && p.isAlive();
     }
 
+    /** True while hq is being got ready to launch: it is starting, not stopped. */
+    public static boolean preparing() {
+        return preparing;
+    }
+
     /** True once the service is in the foreground: the first of the four start steps. */
     public static boolean hubUp() {
         return started.get();
@@ -434,9 +441,12 @@ public class HubService extends Service {
         boolean saidUnconfigured = false;
         while (gen == generation.get()) {
             long ranMs = 0;
+            Integer ended = null;
             try {
+                if (isHq) preparing = true;
                 ProcessBuilder pb = command.get();
                 if (pb == null) {
+                    if (isHq) preparing = false;
                     if (!saidUnconfigured) Log.i(TAG, name + " not configured, waiting for its files");
                     saidUnconfigured = true;
                     // hq has no command only while it is held, and a hold can end between the two looks at it.
@@ -445,11 +455,13 @@ public class HubService extends Service {
                 }
                 long t0 = System.currentTimeMillis();
                 Process p = launch(gen, pb, isHq);
+                if (isHq) preparing = false;
                 if (p == null) return;
                 if (isHq) handOver(p, SecretStore.lockboxKey(this));
                 Log.i(TAG, name + " started");
                 if (isHq) hubPrefs().edit().putLong(LAST_START, System.currentTimeMillis()).remove(LAST_EXIT).apply();
                 int rc = p.waitFor();
+                ended = rc;
                 ranMs = System.currentTimeMillis() - t0;
                 Log.w(TAG, name + " exited rc=" + rc + " after " + ranMs / 1000 + " s");
                 if (isHq) hubPrefs().edit().putInt(LAST_EXIT, rc).apply();
@@ -458,8 +470,11 @@ public class HubService extends Service {
             } catch (Exception | LinkageError e) {
                 Log.e(TAG, name + " failed, will retry: " + e);
             }
+            if (isHq) preparing = false;
             boolean asked = isHq && restartAsked;
             if (asked) restartAsked = false;
+            // Said to HQ once it answers again, so a stop nobody asked for can be explained afterwards.
+            if (isHq && !asked && gen == generation.get()) example.hq.spike.data.FaultReports.INSTANCE.hqStopped(getFilesDir(), ended, ranMs);
             // An engine that keeps stopping is given up on: the next start uses the app's own hq.
             if (isHq && !asked && gen == generation.get() && example.hq.spike.engine.HqBinary.exited(this, ranMs)) {
                 example.hq.spike.update.UpdateNotices.INSTANCE.engineSetAside(this);

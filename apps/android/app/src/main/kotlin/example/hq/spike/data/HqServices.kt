@@ -2,6 +2,7 @@ package example.hq.spike.data
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import example.hq.spike.HubService
 import example.hq.spike.ServerHq
 import example.hq.spike.finance.AndroidSmsReader
@@ -133,6 +134,9 @@ class HqServices private constructor(private val app: Context) {
     private var sawDown = false
     private var stepFloor = 0
     private var stepMovedAt = System.currentTimeMillis()
+    /** The first look that found HQ not answering, on the clock that stops while the phone sleeps, and how many looks have. */
+    private var downSinceUptime = 0L
+    private var downLooks = 0
 
     private suspend fun edgePhase(id: String): String? = try {
         client.edgeDiff(id).phase
@@ -179,6 +183,10 @@ class HqServices private constructor(private val app: Context) {
         scope.launch {
             while (true) {
                 if (client.healthy()) {
+                    if (ServerHq.address(app) == null && StartRules.worthReporting(SystemClock.uptimeMillis() - downSinceUptime, downLooks)) {
+                        FaultReports.hqSlow(app.filesDir, stepFloor.coerceAtLeast(1))
+                    }
+                    downLooks = 0
                     if (!healthy) {
                         financeObserver.refresh(catchUp = true)
                         launch(Dispatchers.IO) { runCatching { FaultReports.send(app, client) } }
@@ -201,6 +209,7 @@ class HqServices private constructor(private val app: Context) {
                 } else {
                     sawDown = true
                     healthy = false
+                    if (downLooks++ == 0) downSinceUptime = SystemClock.uptimeMillis()
                     withContext(Dispatchers.IO) { probe() }
                     recompute()
                     // A start is watched closely for its first seconds: each quarter second sooner that /health is heard is a quarter second
@@ -262,12 +271,13 @@ class HqServices private constructor(private val app: Context) {
         val now = System.currentTimeMillis()
         val alive = HubService.hqAlive()
         val raw = StartRules.step(HubService.hubUp(), alive, alive && portOpen())
+        val preparing = HubService.preparing()
         if (!alive) stepFloor = 0
         val step = maxOf(raw, stepFloor)
         if (step != stepFloor) stepMovedAt = now
         stepFloor = step
         _freeBytes.value = freeSpace()
-        lastProbe = ProbeFacts(alive || HubService.lastExit(app) == null, step, StartRules.usual(StartRules.starts(app))?.times(MS_PER_SECOND))
+        lastProbe = ProbeFacts(alive || preparing || HubService.lastExit(app) == null, step, StartRules.usual(StartRules.starts(app))?.times(MS_PER_SECOND))
     }
 
     /** The AI state HQ reported on its signed-in route; a good answer clears it. Read when the sheet opens and after a failed turn. */

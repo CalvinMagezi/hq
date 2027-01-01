@@ -475,10 +475,13 @@ class ShellActivity : ComponentActivity() {
 
     /** "Try again": make sure the service that runs hq is up and start counting the wait from now. */
     private fun tryStartAgain() {
-        HqServices.get(applicationContext).restartWait()
+        val services = HqServices.get(applicationContext)
+        // Called stopped while its process lives: it has hung, and starting what runs would do nothing.
+        val hung = services.status.value is Connection.Stopped && HubService.hqAlive()
+        services.restartWait()
         HqServices.ensureHubRunning(this)
         // The hub may be up and hq not: then it is waiting out a crash, for up to a minute.
-        HubService.startNow()
+        if (hung) HubService.restartHq() else HubService.startNow()
     }
 
     private fun openBatterySettings() {

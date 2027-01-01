@@ -60,6 +60,10 @@ class StartupTest {
         assertEquals(true, StartRules.stillOpening(60, 3))
         assertEquals(false, StartRules.stillOpening(59, 3))
         assertEquals(false, StartRules.stillOpening(90, 2))
+        assertEquals(true, StartRules.stillOpening(90, 4))
+        assertEquals(true, StartRules.worthReporting(120_000, 30))
+        assertEquals(false, StartRules.worthReporting(119_000, 500))
+        assertEquals(false, StartRules.worthReporting(900_000, 2))
     }
 
     @Test fun underTwoHundredMegabytesIsAlmostFull() {

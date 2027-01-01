@@ -1,0 +1,1 @@
+**A slow start is no longer called "stopped".** The phone now says HQ is starting while it is only slow, and offers Restart. When HQ really does stop by itself, the app records why and HQ can tell you once it is back.
