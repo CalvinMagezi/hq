@@ -6494,13 +6494,12 @@ fn a_report_logs_the_commit_the_host_is_at() {
 async fn a_driver_turn_starts_no_session_of_any_kind() {
     let db = Arc::new(Database::open_memory().unwrap());
     let spawn = tool(&db, Some(driver_chat()), "harness_session_spawn");
-    for args in [
-        json!({"harness": "claude-code", "prompt": "x"}),
-        json!({"harness": "auto", "purpose": "review", "prompt": "x"}),
-    ] {
-        let err = spawn.execute(args).await.unwrap_err().to_string();
-        assert!(err.contains("a driver turn cannot start sessions"), "{err}");
-    }
+    let named = json!({"harness": "claude-code", "purpose": "review", "prompt": "x"});
+    let err = spawn.execute(named).await.unwrap_err().to_string();
+    assert!(err.contains("a driver turn cannot start sessions"), "{err}");
+    // `auto` may fail earlier, on a machine with no agent installed; it must fail either way.
+    let auto = json!({"harness": "auto", "purpose": "review", "prompt": "x"});
+    assert!(spawn.execute(auto).await.is_err());
     assert!(
         db.with_conn(|c| registry::list(c, None, 10))
             .unwrap()
