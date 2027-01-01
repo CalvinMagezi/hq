@@ -21,6 +21,7 @@ use serde_json::Value;
 use std::sync::Mutex;
 
 mod advisory;
+pub(in crate::session_driver) mod asked;
 pub(crate) mod ci_fix;
 mod exit;
 mod followups;
@@ -335,6 +336,8 @@ pub(super) struct Outcome {
     pub digest: Vec<String>,
     /// Messages that go to the owner at once: a parked task.
     pub notices: Vec<String>,
+    /// Plain lines of news for the chat, posted as they are.
+    pub said: Vec<String>,
     /// A pipeline slot was freed: the queue may be refilled.
     pub freed: bool,
     /// The step is not over: a retry is due later, so the reviewer is not settled yet.
@@ -875,7 +878,18 @@ pub(super) async fn route(
     task: Option<&Task>,
     reason: &str,
 ) -> Option<Outcome> {
-    let out = route_step(ctx, row, task, reason).await;
+    // A wait for a review the owner asked for is that step's own, not the pipeline's.
+    if reason == later::WAKE_STEP_RETRY && has_event(ctx.db, &row.id, asked::EVENT_ASKED_WAIT) {
+        return Some(
+            asked::step(ctx, row, task, reason)
+                .await
+                .unwrap_or_default(),
+        );
+    }
+    let out = match route_step(ctx, row, task, reason).await {
+        None => asked::step(ctx, row, task, reason).await,
+        out => out,
+    };
     // A step HQ put off is the pipeline's own business: when it no longer applies (Drive was
     // switched off meanwhile) it ends here, with nothing for the chat to read.
     if reason == later::WAKE_STEP_RETRY {
@@ -1128,8 +1142,16 @@ pub(super) async fn dispatch(
 
 /// What a pipeline step has to say: a parked task at once, everything else in the next digest.
 fn deliver(state: &Arc<WsState>, thread: &str, session: &str, out: Outcome) {
-    if out.notices.is_empty() && out.digest.is_empty() {
+    if out.notices.is_empty() && out.digest.is_empty() && out.said.is_empty() {
         return;
+    }
+    for line in &out.said {
+        crate::ws::post_assistant_message(
+            state,
+            thread,
+            line,
+            &json!({"driver": {"session_id": session, "mode": MODE_UPDATE}}),
+        );
     }
     for notice in &out.notices {
         crate::ws::post_assistant_message(

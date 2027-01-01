@@ -16,7 +16,7 @@ pub(super) enum Exit {
 }
 
 /// Whether the session's last exit reported a failing status.
-fn exit_failed(db: &hq_db::Database, session: &str) -> bool {
+pub(super) fn exit_failed(db: &hq_db::Database, session: &str) -> bool {
     event_detail(db, session, WAKE_EXITED)
         .and_then(|d| serde_json::from_str::<Value>(&d).ok())
         .and_then(|d| d["exit_code"].as_i64())

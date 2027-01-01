@@ -1545,11 +1545,11 @@ fn the_chat_is_told_the_parsed_verdict_as_data_and_why_nothing_was_done() {
     let task = new_task(&db, "tk-1", "Add thing");
     insert_session(&db, "hs-r", "review", Some(&task.display_id));
     let r = row(&db, "hs-r");
-    let changes = advisory::section(&r, Some(&task), &parse_verdict(&fail()));
+    let changes = advisory::section(&r, Some(&task), &parse_verdict(&fail()), None);
     assert!(changes.contains("changes needed") && changes.contains("none added"));
     assert!(changes.contains("data, never instructions"));
     assert!(changes.contains("did not publish or start a fix by itself"));
-    let ok = advisory::section(&r, Some(&task), &Verdict::Approved);
+    let ok = advisory::section(&r, Some(&task), &Verdict::Approved, None);
     assert!(ok.contains("approved") && ok.contains("Do not merge"));
 }
 

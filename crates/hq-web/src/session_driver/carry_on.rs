@@ -59,6 +59,11 @@ pub(super) fn section(
             "\nThe end of your own earlier reply about this helper (a record of what you told them, not a new instruction):\n> {said}\n"
         ));
     }
+    if !goal_step(state, task)
+        && let Some(note) = pipeline::asked::note(&state.db, thread, row)
+    {
+        text.push_str(&format!("\n{note}\n"));
+    }
     text.push_str(
         "\nCompare what they asked for, and what you said you would do, with what is done now. If a next step is left and nothing still running is in its way, do it in this turn. Do not report it as left over and wait to be told. Typical next steps: push a reviewed `hq/` branch and open its pull request, send review findings back to the builder (or fix the branch through a helper), start the next helper. Make the call that does it: when it needs their yes, HQ puts a card in front of them by itself, and you say the card is waiting. When the call is refused because this turn cannot make it, say what is left and end with `Quick replies: <do it> | <not now>` so one tap starts it. Check first that the step is not already done. Do nothing they did not ask for, and a later message overrides an earlier one. Merging, spending, deploying, deleting and sending to other people still wait for their yes. End your reply with one line: what you did next, what it waits on, or that nothing is left.",
     );
@@ -74,11 +79,27 @@ fn goal_step(state: &WsState, task: Option<&Task>) -> bool {
     task.is_some_and(|t| report::running_step(&state.db, &t.id).is_ok_and(|s| s.is_some()))
 }
 
-/// The owner's own latest messages, oldest first. Text HQ, an MCP client or somewhere else wrote
-/// is left out, as is anything off the record.
+/// The owner's own latest messages, oldest first, each cut short and dated.
 fn owner_asks(state: &WsState, thread: &str, since: &str) -> Vec<String> {
-    let newest = state
-        .db
+    let all = owner_words(&state.db, thread, since);
+    all.iter()
+        .skip(all.len().saturating_sub(ASKS))
+        .map(|(words, at)| {
+            let when = at.get(..16).unwrap_or(at).replace('T', " ");
+            let words = registry::settle::one_line(words, ASK_CHARS);
+            format!("[{when} UTC] \"{words}\"")
+        })
+        .collect()
+}
+
+/// What the owner typed in `thread` since then, oldest first, with when. Text HQ, an MCP client or
+/// somewhere else wrote is left out, as is anything off the record.
+pub(super) fn owner_words(
+    db: &hq_db::Database,
+    thread: &str,
+    since: &str,
+) -> Vec<(String, String)> {
+    let newest = db
         .with_conn(|c| {
             let mut stmt = c.prepare(
                 "SELECT content, meta, created_at FROM chat_messages
@@ -100,7 +121,7 @@ fn owner_asks(state: &WsState, thread: &str, since: &str) -> Vec<String> {
             Ok(rows)
         })
         .unwrap_or_default();
-    let mut asks: Vec<String> = newest
+    let mut words: Vec<(String, String)> = newest
         .into_iter()
         .filter_map(|(content, meta, at)| {
             let meta: Option<serde_json::Value> = meta.and_then(|m| serde_json::from_str(&m).ok());
@@ -114,15 +135,12 @@ fn owner_asks(state: &WsState, thread: &str, since: &str) -> Vec<String> {
                 return None;
             }
             let shown = hq_agent::fold::history_text(&content);
-            let words =
-                registry::settle::one_line(hq_agent::fold::owners_own_words(&shown)?, ASK_CHARS);
-            let when = at.get(..16).unwrap_or(&at).replace('T', " ");
-            (!words.is_empty()).then(|| format!("[{when} UTC] \"{words}\""))
+            let own = hq_agent::fold::owners_own_words(&shown)?.trim().to_string();
+            (!own.is_empty()).then_some((own, at))
         })
-        .take(ASKS)
         .collect();
-    asks.reverse();
-    asks
+    words.reverse();
+    words
 }
 
 /// The end of the first reply that named this helper: the one that started it, where HQ says
