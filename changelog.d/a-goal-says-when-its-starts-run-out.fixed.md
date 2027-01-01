@@ -1,0 +1,1 @@
+A goal now says as soon as its helper starts run out, even while a helper still looks busy. A helper that shows nothing for hours is replaced, and an agent that keeps getting stuck stops being started, with a card that says why.

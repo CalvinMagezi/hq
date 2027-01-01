@@ -379,6 +379,29 @@ pub fn met_card(title: &str, proof: &str) -> AskSpec {
     )
 }
 
+/// A goal with no helper starts left that is not paused: a helper is still listed as working, or
+/// no step can start yet.
+pub fn starts_card(title: &str, used_up: i64, working: usize) -> AskSpec {
+    let mut context = "Every helper started since you last set the goal going counts, including \
+                       ones that did no work."
+        .to_string();
+    if working > 0 {
+        context.push_str(&format!(
+            " {working} still listed as working {} on.",
+            if working == 1 { "carries" } else { "carry" }
+        ));
+    }
+    let mut spec = ask(
+        &format!("Out of helper starts: {title}"),
+        context,
+        (STARTS, "Give it more?"),
+        &[],
+        Risk::R1,
+    );
+    spec.questions = vec![starts_question(used_up)];
+    spec
+}
+
 /// A goal paused by HQ: the end date passed, the allowance ran low, or the checker failed.
 pub fn paused_card(title: &str, why: &str) -> AskSpec {
     ask(
@@ -390,6 +413,6 @@ pub fn paused_card(title: &str, why: &str) -> AskSpec {
             ("keep", "Keep it paused", false),
             ("drop", "Drop it", false),
         ],
-        Risk::R2,
+        Risk::R1,
     )
 }

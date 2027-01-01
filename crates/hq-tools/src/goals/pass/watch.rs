@@ -1,0 +1,183 @@
+//! Watching what a goal already has going: a helper that shows nothing new, one that has been a
+//! long time on its step, agents that keep getting stuck the same way, and a goal with no helper
+//! starts left.
+
+use hq_db::goals::Helper;
+
+use super::*;
+
+/// A helper whose screen has not changed for this long loses its step.
+const QUIET_SECS: i64 = 2 * 3600;
+/// How long a helper may be on a step before the owner is told, whatever its screen does.
+const LONG_SECS: i64 = 4 * 3600;
+
+/// The agent named in "session `x` (agent) ...".
+pub(super) fn agent_of(text: &str) -> Option<&str> {
+    let (_, rest) = text.split_once("` (")?;
+    rest.split_once(')').map(|(agent, _)| agent)
+}
+
+/// Why a helper that has shown nothing new for hours loses its step, if it has.
+pub(super) async fn silent(env: &Env<'_>, session: &str) -> Result<Option<String>> {
+    let Some(since) = env.crew.quiet_since(session).await else {
+        return Ok(None);
+    };
+    let secs = env.now - since;
+    // One that waits on the owner's card is not silent, and stopping it would withdraw the card.
+    let asked = env
+        .db
+        .with_conn(|c| hq_db::owner_asks::waiting(c, env.now))?
+        .iter()
+        .any(|w| w.ask.dedup_key.contains(session));
+    if secs < QUIET_SECS || asked {
+        return Ok(None);
+    }
+    let agent = env
+        .db
+        .with_conn(|c| hq_db::harness_sessions_registry::get(c, session))?
+        .map(|row| row.harness)
+        .unwrap_or_default();
+    Ok(Some(format!(
+        "session `{session}` ({agent}) showed nothing new on its screen for {} hours",
+        secs / 3600
+    )))
+}
+
+/// Says once that a helper has been a long time on its step. It is left to work.
+pub(super) fn long_running(env: &Env<'_>, goal: &Goal, task: &GoalTask, h: &Helper) -> Result<()> {
+    let secs = env.now - h.started_at;
+    if secs < LONG_SECS {
+        return Ok(());
+    }
+    let events = env.db.with_conn(|c| goals::events(c, &goal.id, 300))?;
+    if events
+        .iter()
+        .any(|e| e.kind == "long_helper" && e.text.contains(&h.session_id))
+    {
+        return Ok(());
+    }
+    env.record(
+        goal,
+        "long_helper",
+        &format!(
+            "{}: session `{}` has been on it for {} hours without handing it in",
+            task.display_id,
+            h.session_id,
+            secs / 3600
+        ),
+    )
+}
+
+/// Writes down that a helper got stuck, so its agent is passed over for a while. A second one
+/// that got stuck although the first was already known means HQ had no other agent to give the
+/// step: it stops starting and says why, instead of spending starts on the same thing.
+pub(super) fn got_stuck(
+    env: &Env<'_>,
+    goal: &Goal,
+    task: &GoalTask,
+    h: &Helper,
+    why: &str,
+) -> Result<()> {
+    let Some(agent) = agent_of(why).filter(|agent| !agent.is_empty()) else {
+        return Ok(());
+    };
+    let events = env.db.with_conn(|c| goals::events(c, &goal.id, 200))?;
+    let again = events.iter().any(|e| {
+        e.kind == "agent_stuck"
+            && env.now - e.at < resume::AVOID_SECS
+            && e.at <= h.started_at
+            && agent_of(&e.text) == Some(agent)
+    });
+    env.log(goal, "agent_stuck", &format!("{}: {why}", task.display_id))?;
+    if !again || goal.hold_new.is_some() || has_open_card(env.db, &goal.id, "blocked", env.now)? {
+        return Ok(());
+    }
+    env.db
+        .with_conn(|c| goals::set_hold_new(c, &goal.id, Some("no progress")))?;
+    let reason = why
+        .split_once(&format!("({agent}) "))
+        .map_or(why, |(_, rest)| rest);
+    next::ask_stuck(
+        env,
+        goal,
+        plan::Stuck {
+            what: format!(
+                "{agent} helpers got stuck twice and HQ had no other to use. The last one {reason}"
+            ),
+            tried: "starting another after the first got stuck".into(),
+            choices: vec![card::Choice {
+                question: String::new(),
+                options: vec!["Try again now".into(), "Narrow it to what works".into()],
+            }],
+            meanwhile: "No new steps start until you answer.".into(),
+            ..plan::Stuck::default()
+        },
+    )
+}
+
+/// Whether a card that offers more helper starts is already waiting.
+fn starts_asked(env: &Env<'_>, goal: &Goal) -> Result<bool> {
+    let waiting = env
+        .db
+        .with_conn(|c| hq_db::owner_asks::waiting(c, env.now))?;
+    Ok(waiting.iter().any(|w| {
+        super::super::parse_key(&w.ask.dedup_key).is_some_and(|(_, g, _, _)| g == goal.id)
+            && serde_json::from_str::<Vec<hq_core::ask::AskQuestion>>(&w.ask.questions_json)
+                .is_ok_and(|qs| qs.iter().any(|q| q.id == card::STARTS))
+    }))
+}
+
+/// Says as soon as the starts are used up, also while a helper is still listed or no step can
+/// start yet. With neither, the goal pauses and its card says so.
+pub(super) fn out_of_starts(env: &Env<'_>, goal: &Goal) -> Result<()> {
+    let Some(budget) = next::spent_starts(goal) else {
+        return Ok(());
+    };
+    let helpers = env.db.with_conn(|c| goals::helpers(c, &goal.id))?;
+    let tasks = env.db.with_conn(|c| goals::tasks(c, &goal.id))?;
+    let mut left = false;
+    for task in tasks
+        .iter()
+        .filter(|t| !t.dropped && t.verified_at.is_none())
+    {
+        if task.status == t::STATUS_BLOCKED {
+            left = true;
+        }
+        if task.status != t::STATUS_TO_DO {
+            continue;
+        }
+        left = true;
+        let startable = task.send_backs < MAX_SEND_BACKS
+            && env
+                .db
+                .with_conn(|c| goals::claim_refusal(c, &task.task_id))?
+                .is_none();
+        if startable && helpers.is_empty() {
+            return Ok(());
+        }
+    }
+    if !left || starts_asked(env, goal)? {
+        return Ok(());
+    }
+    // One card for each allowance: "Not yet" is not asked again.
+    let since = env
+        .db
+        .with_conn(|c| goals::events(c, &goal.id, 300))?
+        .iter()
+        .find(|e| e.kind == "resumed" || e.kind == "more_starts")
+        .map_or(0, |e| e.at);
+    let spec = card::starts_card(&goal.spec.title, budget, helpers.len());
+    if raise(
+        env.db,
+        key("starts", goal, &since.to_string()),
+        &spec,
+        when(env),
+    )? {
+        env.record(
+            goal,
+            "out_of_starts",
+            &format!("It used all {budget} of its helper starts"),
+        )?;
+    }
+    Ok(())
+}

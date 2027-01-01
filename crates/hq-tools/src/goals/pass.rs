@@ -29,6 +29,7 @@ mod check;
 mod next;
 mod resume;
 mod unblock;
+mod watch;
 
 use check::{check_tasks, close, first_three, lines, withdraw};
 use next::{has_work, plan_next};
@@ -198,31 +199,53 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
             let Some(task) = tasks.iter().find(|x| x.task_id == h.task_id) else {
                 continue;
             };
-            let Some(waited) = waited.filter(|s| *s >= resume::PROMPT_WAIT_SECS) else {
-                continue;
+            let why = match waited.filter(|s| *s >= resume::PROMPT_WAIT_SECS) {
+                Some(waited) => {
+                    let harness = env
+                        .db
+                        .with_conn(|c| hq_db::harness_sessions_registry::get(c, &h.session_id))?
+                        .map(|row| row.harness)
+                        .unwrap_or_default();
+                    let asked = env.crew.asking(&h.session_id).await;
+                    format!(
+                        "session `{}` ({harness}) waited at a prompt for {} minutes with no answer{}",
+                        h.session_id,
+                        waited / 60,
+                        asked
+                            .map(|a| format!(". It asked: {a}"))
+                            .unwrap_or_default()
+                    )
+                }
+                None => match watch::silent(env, &h.session_id).await? {
+                    Some(why) => why,
+                    None => {
+                        watch::long_running(env, goal, task, &h)?;
+                        continue;
+                    }
+                },
             };
-            let harness = env
-                .db
-                .with_conn(|c| hq_db::harness_sessions_registry::get(c, &h.session_id))?
-                .map(|row| row.harness)
-                .unwrap_or_default();
-            let asked = env.crew.asking(&h.session_id).await;
-            let why = format!(
-                "session `{}` ({harness}) waited at a prompt for {} minutes with no answer{}",
-                h.session_id,
-                waited / 60,
-                asked
-                    .map(|a| format!(". It asked: {a}"))
-                    .unwrap_or_default()
-            );
             resume::block(env, task, &h.session_id, &why)?;
             env.crew.stop(&h.session_id).await;
             env.db
                 .with_conn(|c| goals::end_helper(c, &h.session_id, env.now))?;
+            watch::got_stuck(env, &env.goal(&goal.id)?, task, &h, &why)?;
             continue;
         }
         if !working {
             env.crew.stop(&h.session_id).await;
+            if let Some(task) = tasks
+                .iter()
+                .find(|x| x.task_id == h.task_id && x.status == t::STATUS_BLOCKED)
+            {
+                let reason = env
+                    .db
+                    .with_conn(|c| t::get_task(c, &task.task_id))?
+                    .and_then(|x| x.blocked_reason)
+                    .unwrap_or_default();
+                if resume::stopped_before_work(&reason).is_some() {
+                    watch::got_stuck(env, &env.goal(&goal.id)?, task, &h, &reason)?;
+                }
+            }
             let handed_in = tasks.iter().find(|x| {
                 x.task_id == h.task_id
                     && x.status == t::STATUS_READY_FOR_REVIEW
@@ -255,7 +278,7 @@ async fn pause(env: &Env<'_>, goal: &Goal, why: &str) -> Result<()> {
                 env.now,
             )
         })?;
-        let spec = card::paused_card(&goal.spec.title, &format!("HQ paused it: {why}."));
+        let spec = card::paused_card(&goal.spec.title, &paused_words(env, goal, why)?);
         raise(
             env.db,
             key("paused", &env.goal(&goal.id)?, &env.now.to_string()),
@@ -264,6 +287,26 @@ async fn pause(env: &Env<'_>, goal: &Goal, why: &str) -> Result<()> {
         )?;
     }
     stop_helpers(env, goal).await
+}
+
+/// What the paused card says: why, how far the goal got and what resuming gives.
+fn paused_words(env: &Env<'_>, goal: &Goal, why: &str) -> Result<String> {
+    let states = env.db.with_conn(|c| goals::lines(c, &goal.id))?;
+    let budget = goal.spec.start_budget();
+    let mut out = format!("HQ paused it: {why}.");
+    if next::spent_starts(goal).is_some() {
+        out.push_str(
+            " Every helper started since you last set it going counts, including ones that did \
+             no work.",
+        );
+    }
+    out.push_str(&format!(
+        "\n{} of {} parts are done. Resume gives {budget} new helper starts and at least two more \
+         weeks.",
+        states.iter().filter(|l| l.passed).count(),
+        goal.spec.done.len()
+    ));
+    Ok(out)
 }
 
 fn when(env: &Env<'_>) -> chrono::DateTime<chrono::Utc> {
@@ -454,6 +497,7 @@ fn prompt(goal: &Goal, task: &GoalTask, built_on: &[String]) -> String {
 
 /// Starts helpers on free steps, up to the goal's number at once.
 async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
+    watch::out_of_starts(env, goal)?;
     let helpers = env.db.with_conn(|c| goals::helpers(c, &goal.id))?;
     let at_once = (goal.spec.helpers_at_once as usize).min(MAX_HELPERS as usize);
     let mut free = at_once.saturating_sub(helpers.len());
@@ -548,7 +592,7 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
 /// Shows whether only the owner can move the goal now, and keeps its charter in force.
 fn settle(env: &Env<'_>, goal: &Goal) -> Result<()> {
     let tasks = env.db.with_conn(|c| goals::tasks(c, &goal.id))?;
-    let cards = ["blocked", "three", "review", "widen"];
+    let cards = ["blocked", "three", "review", "widen", "starts"];
     let mut asked = false;
     for kind in cards {
         asked |= has_open_card(env.db, &goal.id, kind, env.now)?;
