@@ -181,8 +181,17 @@ pub fn snooze(db: &Database, id: &str, until: i64) -> Result<bool> {
 }
 
 /// Reads where `ask` stands from its card. Nothing is spent: asking again gives the same answer.
+///
+/// The card is usually filed under the ask's own key. A helper's card is filed under the block it
+/// is about, so that it leaves when the helper moves on, and is found by the item the ask names.
 pub fn state(db: &Database, ask: &Ask, now: i64) -> Result<AskState> {
-    let Some(latest) = value_items::latest_engagement_by_dedup(db, &ask.dedup_key)? else {
+    let mut latest = value_items::latest_engagement_by_dedup(db, &ask.dedup_key)?;
+    if latest.is_none()
+        && let Some(item) = ask.item_id.as_deref()
+    {
+        latest = value_items::engagement_by_id(db, item)?;
+    }
+    let Some(latest) = latest else {
         return Ok(AskState::Expired);
     };
     Ok(state_of(

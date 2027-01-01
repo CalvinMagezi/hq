@@ -119,9 +119,17 @@ pub(super) fn queued(
 ) -> anyhow::Error {
     let now = chrono::Utc::now().timestamp();
     let opening = choose::next_opening(db, cfg, host, purpose);
-    let wake = opening
-        .as_ref()
-        .map_or(now + hq_db::refill_waits::gap_secs(0), |(at, _)| *at);
+    // With no reset to read the time is HQ's own guess, so a retry already set is kept: a new one
+    // each call would tell the owner again for the same wait.
+    let wake = match &opening {
+        Some((at, _)) => *at,
+        None => hq_db::charters::get(db, charter)
+            .ok()
+            .flatten()
+            .and_then(|row| row.next_wake_at)
+            .filter(|at| *at > now)
+            .unwrap_or(now + hq_db::refill_waits::gap_secs(0)),
+    };
     let when = in_words(now, wake);
     let line = match &opening {
         Some((_, lane)) => format!(
@@ -195,6 +203,18 @@ mod tests {
             anyhow::anyhow!("no agent can take code work right now"),
         );
         assert!(format!("{again:#}").contains("already told"));
+
+        // With no reset to read, a later start keeps the retry already set: a second on the
+        // clock does not make it a new wait.
+        hq_db::charters::note_wait(&db, &id, wake - 5, "waiting").unwrap();
+        let later = queued(
+            &db,
+            &cfg,
+            ("local", Purpose::Code),
+            &id,
+            anyhow::anyhow!("no agent can take code work right now"),
+        );
+        assert!(format!("{later:#}").contains("already told"));
     }
 
     fn args_for(scope: &str) -> Value {

@@ -535,18 +535,40 @@ pub fn latest_engagement_by_dedup(
     db.with_conn(|c| latest_engagement_on(c, dedup_key))
 }
 
+/// Where one item stands, by its id.
+pub fn engagement_by_id(db: &Database, id: &str) -> Result<Option<LatestEngagement>> {
+    db.with_conn(|c| {
+        engagement_where(
+            c,
+            "SELECT state, engagement, expires_at FROM value_items WHERE id = ?1",
+            id,
+        )
+    })
+}
+
 /// [`latest_engagement_by_dedup`] on a connection the caller holds, for a look that has to share
 /// a transaction with the write that follows it.
 pub(crate) fn latest_engagement_on(
     c: &rusqlite::Connection,
     dedup_key: &str,
 ) -> Result<Option<LatestEngagement>> {
+    engagement_where(
+        c,
+        "SELECT state, engagement, expires_at FROM value_items WHERE dedup_key = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        dedup_key,
+    )
+}
+
+/// One row of `state, engagement, expires_at`, found by `value`.
+fn engagement_where(
+    c: &rusqlite::Connection,
+    sql: &str,
+    value: &str,
+) -> Result<Option<LatestEngagement>> {
     let row: Option<(String, Option<String>, Option<String>)> = c
-        .query_row(
-            "SELECT state, engagement, expires_at FROM value_items WHERE dedup_key = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
-            params![dedup_key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
+        .query_row(sql, params![value], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .optional()?;
     Ok(row.and_then(|(s, engagement, exp)| {
         ValueState::from_str(&s).map(|state| LatestEngagement {
