@@ -1,0 +1,1 @@
+**HQ keeps 10 GB free instead of 15.** A computer is now called low on disk, offered a clean and passed over for new work only under 10 GB, and a clean aims to get back to that figure. A first full build of a large project can need more than 10 GB by itself.

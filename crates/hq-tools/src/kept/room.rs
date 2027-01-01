@@ -250,7 +250,7 @@ mod tests {
         pass(&db, &[read("mac", 48)], NOW + 3 * DAY).unwrap();
         let told = items(&db);
         assert_eq!(told.len(), 1);
-        assert_eq!(told[0].title, "mac will be low on disk in about 8 days");
+        assert_eq!(told[0].title, "mac will be low on disk in about 9 days");
         assert!(told[0].body.contains("48.0 GB free"), "{}", told[0].body);
         assert!(told[0].body.contains("about 4.0 GB a day"));
         assert!(told[0].is_device_only());
@@ -274,13 +274,13 @@ mod tests {
             pass(&db, &[read("air", free)], NOW + day as i64 * DAY).unwrap();
         }
         let filling = view(&db, NOW + 4 * DAY).unwrap()["filling"].clone();
-        assert_eq!(filling, json!([]), "under 15 GB it is no longer a forecast");
+        assert_eq!(filling, json!([]), "under 10 GB it is no longer a forecast");
     }
 
     #[test]
     fn a_small_disk_keeps_a_tenth_and_a_rate_needs_days() {
         assert_eq!(floor_bytes(64 * G), 6.4 * GIB);
-        assert_eq!(floor_bytes(1000 * G), 15.0 * GIB);
+        assert_eq!(floor_bytes(1000 * G), 10.0 * GIB);
         assert_eq!(rate(&[(1, 10), (2, 8), (3, 6)]), None);
         assert_eq!(rate(&[(1, 10), (2, 8), (3, 6), (4, 4)]), Some(-2.0));
     }

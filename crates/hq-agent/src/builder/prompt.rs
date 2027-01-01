@@ -666,7 +666,7 @@ mod tests {
             disks: vec![hq_core::machine_facts::Disk {
                 mount: "/".into(),
                 total_bytes: 200 << 30,
-                free_bytes: 12 << 30,
+                free_bytes: 8 << 30,
             }],
             ..Default::default()
         };
@@ -675,7 +675,7 @@ mod tests {
         let up = ["air".to_string(), "laptop".to_string()];
         let note = computers_note(&about_computers(&Some(db.clone()), &up, 2)).unwrap();
         assert!(
-            note.contains("air; laptop (has agy, cargo; only 12 GB disk free) (`host_run`)"),
+            note.contains("air; laptop (has agy, cargo; only 8 GB disk free) (`host_run`)"),
             "{note}"
         );
         let stale = 2 + hq_tools::machines::STALE_SECS;

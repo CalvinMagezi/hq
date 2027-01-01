@@ -108,7 +108,7 @@ sealed off, it cannot take the start's folder, its free disk is under `placement
 under 20% and off a charger. Then a score over the rest: the owner's `placement.repo_hosts` pick and
 the machine's `priority` (lower first), the default computer, headroom (disk, memory, load), power,
 a metered link, heat and the helpers already running or being started there. A computer with less
-than 15 GB free is chosen only when nothing roomier fits. Facts older than 30
+than 10 GB free is chosen only when nothing roomier fits. Facts older than 30
 minutes, or never taken, count for nothing: unknown is not a reason. A start that fits nowhere fails
 with words `choose::is_lane_wait` recognises ("no computer can take"), so the pipeline's refill
 queue retries it. Naming a `host` is obeyed, except that one known to lack a `needs` program is

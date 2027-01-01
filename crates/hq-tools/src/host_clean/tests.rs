@@ -181,7 +181,7 @@ fn an_approved_clean_asks_the_host_for_exactly_the_approved_ids_and_reports_in_w
 #[test]
 fn a_look_suggests_compute_before_downloads_and_says_what_it_costs() {
     let l = look_json(
-        9 * GB,
+        4 * GB,
         vec![
             candidate("cache:npm", 8 * GB, "download"),
             candidate("target:app/a", 4 * GB, "compute"),
@@ -189,7 +189,7 @@ fn a_look_suggests_compute_before_downloads_and_says_what_it_costs() {
         ],
     );
     let reply = look(&Fake::with_look(l)).unwrap();
-    // 15 - 9 = 6 GB short: the two builds give 7, so no download is spent.
+    // 10 - 4 = 6 GB short: the two builds give 7, so no download is spent.
     assert_eq!(reply["short_by_gb"], 6.0);
     assert_eq!(
         reply["suggested_ids"],

@@ -1052,7 +1052,7 @@ build; both read the same checks.
 ### Giving disk back from chat
 
 A machine HQ builds on fills up: every finished helper leaves a Rust `target` folder behind, and the
-tools keep download caches. HQ keeps the build Mac at 15 GB free (`hq_core::machine_facts::DEFAULT_MIN_FREE_GIB`),
+tools keep download caches. HQ keeps the build Mac at 10 GB free (`hq_core::machine_facts::DEFAULT_MIN_FREE_GIB`),
 and "clean up the disk on my MacBook" works from the phone. The tool is `host_clean`
 (`crates/hq-tools/src/host_clean/`); the host side is `crates/hq-host/src/clean/`; the shape both
 share is `crates/hq-core/src/machine_clean.rs`.
@@ -1082,7 +1082,7 @@ folder. A stale hub is refused by the term fence (`host.clean_apply` is a fenced
 locked-down host refuses it.
 
 **When a machine runs low.** After each machine's facts are read (every 10 minutes, every 2 while a
-target is missed), one under 15 GB is asked for a look (at most every 30 minutes) and one line reaches
+target is missed), one under 10 GB is asked for a look (at most every 30 minutes) and one line reaches
 Needs you (`host_disk`, `crates/hq-tools/src/machines/disk.rs`): how low it is, how much could be
 given back, whether the plan needs a download, and the words to ask HQ. It leaves when the machine is
 back above target. Nothing is removed until the owner says so and approves the card.

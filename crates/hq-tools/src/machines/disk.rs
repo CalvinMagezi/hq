@@ -169,7 +169,7 @@ mod tests {
         let item = item_for("macbook", &l);
         assert_eq!(item.title, "macbook is low on disk space");
         assert!(item.body.contains("Only 9.0 GB is free"), "{}", item.body);
-        assert!(item.body.contains("15 GB"));
+        assert!(item.body.contains("10 GB"));
         assert!(item.body.contains("15.0 GB could be given back"));
         assert!(item.body.contains("\"clean up the disk on macbook\""));
         assert!(item.body.contains("asks you once"));
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn a_plan_that_needs_a_download_says_it_uses_data() {
         let l = look(
-            9 * GB,
+            5 * GB,
             &[
                 ("target:app/a", 2 * GB, Rebuild::Compute),
                 ("cache:npm", 8 * GB, Rebuild::Download),
