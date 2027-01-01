@@ -122,7 +122,13 @@ object UsageSheetWords {
             val input = m.num("input_tokens") ?: 0.0
             val cached = if (input > 0.0) ((m.num("cache_read_tokens") ?: 0.0) / input * PERCENT).roundToInt().coerceIn(0, 100) else 0
             val output = UsageWords.compact(m.num("output_tokens") ?: 0.0)
-            ModelTokensRow(name, w.s(R.string.usage_models_row, UsageWords.compact(input), "$cached%", output))
+            val stored = m.num("cache_write_tokens") ?: 0.0
+            val line = if (stored > 0.0) {
+                w.s(R.string.usage_models_row_stored, UsageWords.compact(input), "$cached%", output, UsageWords.compact(stored))
+            } else {
+                w.s(R.string.usage_models_row, UsageWords.compact(input), "$cached%", output)
+            }
+            ModelTokensRow(name, line)
         }
 
     private fun windowRows(w: Words, reading: JSONObject?, now: Instant, zone: ZoneId): List<WindowRow> =

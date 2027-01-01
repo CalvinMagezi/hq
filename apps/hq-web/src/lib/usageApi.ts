@@ -145,6 +145,8 @@ export interface ModelTotal {
   input_tokens: number
   output_tokens: number
   cache_read_tokens: number
+  /** Tokens stored in the provider's cache; absent on an older HQ. */
+  cache_write_tokens?: number
 }
 
 export interface ProvidersResponse {

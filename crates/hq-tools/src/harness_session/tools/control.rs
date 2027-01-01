@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::registry;
 use crate::harness_session::WatchingChat;
+use crate::harness_session::fresh_start::{self, Work};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::{arg_str, arg_str_list};
 
@@ -31,7 +32,8 @@ impl HqTool for HarnessSessionSendTool {
                 "session_id": { "type": "string" },
                 "text": { "type": "string", "description": "Prompt to submit" },
                 "keys": { "type": "array", "items": { "type": "string" }, "description": "Logical keys to press instead of text, e.g. [\"down\", \"enter\"]" },
-                "when": { "type": "string", "enum": ["now", "next_boundary"], "description": "now (default) types the text at once. next_boundary queues the owner's note for the helper's next step boundary; it is delivered once, as the owner's words, and the answer says queued." }
+                "when": { "type": "string", "enum": ["now", "next_boundary"], "description": "now (default) types the text at once. next_boundary queues the owner's note for the helper's next step boundary; it is delivered once, as the owner's words, and the answer says queued." },
+                (fresh_start::KEEP_ARG): { "type": "boolean", "description": fresh_start::KEEP_ARG_HELP }
             },
             "required": ["session_id"]
         })
@@ -43,15 +45,20 @@ impl HqTool for HarnessSessionSendTool {
         true
     }
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
-        // The owner is not asked to approve a message to a helper there is no record of.
+        // The owner is not asked to approve a message to a helper there is no record of, or to
+        // one that should not take it.
         let (db, id) = (self.db.clone(), arg_str(args, "session_id"));
-        let known =
-            tokio::task::spawn_blocking(move || crate::harness_session::control::get_row(&db, &id))
-                .await;
-        hq_core::types::ValidationResult::unless(match known {
-            Ok(Err(e)) => Some(e.to_string()),
-            _ => None,
+        let (args, text) = (args.clone(), !arg_str(args, "text").is_empty());
+        let chat = self.chat.clone();
+        let refused = tokio::task::spawn_blocking(move || {
+            if let Err(e) = crate::harness_session::control::get_row(&db, &id) {
+                return Some(e.to_string());
+            }
+            text.then(|| fresh_start::refusal(&db, &args, chat.as_ref(), &id, Work::Prompt))
+                .flatten()
         })
+        .await;
+        hq_core::types::ValidationResult::unless(refused.unwrap_or_default())
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let db = self.db.clone();
@@ -253,13 +260,28 @@ impl HqTool for HarnessSessionResumeTool {
             "type": "object",
             "properties": {
                 "session_id": { "type": "string" },
-                "prompt": { "type": "string", "description": "Optional prompt typed after resuming" }
+                "prompt": { "type": "string", "description": "Optional prompt typed after resuming" },
+                (fresh_start::KEEP_ARG): { "type": "boolean", "description": fresh_start::KEEP_ARG_HELP }
             },
             "required": ["session_id"]
         })
     }
     fn category(&self) -> &str {
         "harness"
+    }
+    async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
+        if arg_str(args, "prompt").is_empty()
+            || crate::harness_session::refuse_if_spawned(args).is_err()
+        {
+            return hq_core::types::ValidationResult::ok();
+        }
+        let (db, args, chat) = (self.db.clone(), args.clone(), self.chat.clone());
+        let refused = tokio::task::spawn_blocking(move || {
+            let id = arg_str(&args, "session_id");
+            fresh_start::refusal(&db, &args, chat.as_ref(), &id, Work::Prompt)
+        })
+        .await;
+        hq_core::types::ValidationResult::unless(refused.unwrap_or_default())
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         crate::harness_session::refuse_if_spawned(&args)?;
@@ -309,13 +331,29 @@ impl HqTool for HarnessSessionLinkTool {
             "properties": {
                 "session_id": { "type": "string" },
                 "task_id": { "type": "string", "description": "HQ task id or display id such as FR-053. Must exist and not be complete." },
-                "continue": { "type": "boolean", "description": "When the session moves from another task, send it \"Continue with <task id>: <title>. Its acceptance is on the task.\" (never the task's description)" }
+                "continue": { "type": "boolean", "description": "When the session moves from another task, send it \"Continue with <task id>: <title>. Its acceptance is on the task.\" (never the task's description)" },
+                (fresh_start::KEEP_ARG): { "type": "boolean", "description": "With continue: move this helper on even though it holds a long earlier task. Set it only when the next task needs what it read." }
             },
             "required": ["session_id", "task_id"]
         })
     }
     fn category(&self) -> &str {
         "harness"
+    }
+    async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
+        // Linking alone types nothing; `continue` is what puts the next task in the old session.
+        if args.get("continue").and_then(Value::as_bool) != Some(true)
+            || crate::harness_session::refuse_attach(self.chat.as_ref()).is_err()
+        {
+            return hq_core::types::ValidationResult::ok();
+        }
+        let (db, args, chat) = (self.db.clone(), args.clone(), self.chat.clone());
+        let refused = tokio::task::spawn_blocking(move || {
+            let (id, task) = (arg_str(&args, "session_id"), arg_str(&args, "task_id"));
+            fresh_start::refusal(&db, &args, chat.as_ref(), &id, Work::Task(&task))
+        })
+        .await;
+        hq_core::types::ValidationResult::unless(refused.unwrap_or_default())
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         crate::harness_session::refuse_attach(self.chat.as_ref())?;

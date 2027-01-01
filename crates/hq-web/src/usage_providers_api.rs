@@ -303,6 +303,7 @@ struct ModelTotal {
     input_tokens: i64,
     output_tokens: i64,
     cache_read_tokens: i64,
+    cache_write_tokens: i64,
 }
 
 /// The models that used the most tokens, most first. Placeholder names (`<synthetic>`) and the
@@ -318,6 +319,7 @@ fn model_totals(rows: Vec<UsageRow>) -> Vec<ModelTotal> {
             input_tokens: r.input_tokens,
             output_tokens: r.output_tokens,
             cache_read_tokens: r.cache_read_tokens,
+            cache_write_tokens: r.cache_write_tokens,
         })
         .collect();
     totals.sort_by(|a, b| {

@@ -562,6 +562,7 @@ export const en = {
   usage_sheet_service: "Change the AI service",
   usage_models_title: "Tokens by model, last 30 days",
   usage_models_row: "{input} in, {cached} of it from cache, {output} out",
+  usage_models_row_stored: "{input} in, {cached} of it from cache, {output} out, {stored} stored for reuse",
   usage_line_plan: "{provider} · {amount} tokens used today",
   usage_chip_plan: "{provider} {amount} used",
   usage_sheet_tokens: "{amount} tokens",

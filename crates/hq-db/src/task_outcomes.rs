@@ -200,6 +200,21 @@ pub struct OutcomeSeedRow {
     pub latency_ms: u64,
 }
 
+/// The largest prompt among a session's latest calls: how much conversation it sends each time.
+/// A coding agent's `input_tokens` leaves out what it wrote to the cache, so that is added back.
+/// `None` when the ledger has no call for the session.
+pub fn recent_prompt_tokens(conn: &Connection, session_id: &str) -> Result<Option<i64>> {
+    Ok(conn.query_row(
+        "SELECT MAX(prompt) FROM (
+             SELECT COALESCE(input_tokens, 0) + COALESCE(cache_write_tokens, 0) AS prompt
+             FROM task_outcomes WHERE session_id = ?1
+             ORDER BY recorded_at DESC, id DESC LIMIT 5
+         )",
+        params![session_id],
+        |r| r.get(0),
+    )?)
+}
+
 /// Fetch raw outcome rows for the last `window_secs` seconds, ordered oldest
 /// first so the health windows are replayed in chronological order.
 /// Used to warm up `LlmRouter` health at session start.

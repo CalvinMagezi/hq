@@ -120,6 +120,13 @@ fn render_summary(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
     if let Some(rate) = total.cache_hit_rate() {
         writeln!(out, "Cache hit rate: {:.0}% of prompt tokens", rate * 100.0)?;
     }
+    if total.cache_write_tokens > 0 {
+        writeln!(
+            out,
+            "Cache writes:   {} tokens stored for reuse, charged above plain input",
+            format_tokens(total.cache_write_tokens)
+        )?;
+    }
     writeln!(out)?;
     write_unpriced_warning(db, since, &total, out)?;
     writeln!(out, "By model:")?;
@@ -366,9 +373,13 @@ fn write_rows(out: &mut dyn Write, rows: &[UsageRow]) -> Result<()> {
         } else {
             String::new()
         };
+        let stored = match row.cache_write_tokens {
+            0 => String::new(),
+            n => format!(", {} written to cache", format_tokens(n)),
+        };
         writeln!(
             out,
-            "  {}  {} calls, {} in / {} out, ${:.4}{estimated}{unpriced}",
+            "  {}  {} calls, {} in / {} out{stored}, ${:.4}{estimated}{unpriced}",
             row.key,
             row.calls,
             format_tokens(row.input_tokens),
