@@ -1173,7 +1173,7 @@ fn closing_step(reason: &str, has_tools: bool) -> String {
     format!(
         "4. Closing: a finished helper is not left running. First hold its result against the goal and definition of done, part by part. Where one read settles a part (a note, the task, a pull request's checks, the session's output), read it rather than leave the check to the user. If a part is missing and the helper can still do it, sending that back is the second choice below. Then do exactly one of these in this turn and say which in your reply:\n\
      - The work it was started for is finished, or it has nothing more to give: call `harness_session_stop` with its session_id. Its output, task comments and resume point are kept and `harness_session_resume` brings it back, so close it even when its result is unverified, and say what is unverified.\n\
-     - It needs another step: `harness_session_send` it the step. Sending it work ends the closing for now.\n\
+     - It needs another step on the same work: `harness_session_send` it the step with `keep_context: true`. Sending it work ends the closing for now. A new task goes to a fresh helper instead.\n\
      - You are waiting on the owner before it can go on, or expect to send it more work soon: call `harness_session_keep` and say `Needs you:` with the one question.\n\
      {missing}\
      HQ asks again a few times while a finished helper is undecided and closes it after a grace period, so deciding now is the quiet path. For a close, reply `Closed <session>: <what it did and where its output is>.`, and when a part of the goal was not confirmed add `Not checked: <which parts>.`\n\n"

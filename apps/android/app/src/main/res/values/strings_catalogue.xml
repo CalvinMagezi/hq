@@ -1272,6 +1272,7 @@
     <string name="usage_sheet_service">Change the AI service</string>
     <string name="usage_models_title">Tokens by model, last 30 days</string>
     <string name="usage_models_row">%1$s in, %2$s of it from cache, %3$s out</string>
+    <string name="usage_models_row_stored">%1$s in, %2$s of it from cache, %3$s out, %4$s stored for reuse</string>
     <string name="note_ask_summarize">Summarise</string>
     <string name="note_ask_what_next">What next\?</string>
     <string name="note_ask_draft_reply">Draft a reply</string>

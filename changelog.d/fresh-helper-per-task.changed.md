@@ -1,0 +1,1 @@
+**A new task goes to a fresh helper.** A coding agent reads its whole conversation again on every call, so handing a finished one something new paid for its old work over and over. HQ now holds that back and gives the new helper a short note of where the last one worked and what it reported. Follow-ups on the same work still go to the same helper.
