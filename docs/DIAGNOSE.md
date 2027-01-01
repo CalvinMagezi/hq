@@ -25,6 +25,9 @@ up after a stop. You can ask for it too: "what is blocking you?"
 | Helpers cooling down on allowance | lane records | another lane |
 | Work parked until a computer returns | waits | nothing to do |
 | HQ's own faults | the self-watch | see [SELF_WATCH.md](SELF_WATCH.md) |
+| HQ's jobs and parts that are not running | the self-watch | see [SELF_WATCH.md](SELF_WATCH.md) |
+
+With `about: system` it also lists every background job and how it last went.
 
 A call that failed and has worked since is counted and left out.
 

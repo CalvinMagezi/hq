@@ -6,6 +6,7 @@
 //! - Task timeouts: hung tasks get killed, tick continues
 
 pub mod helpers;
+mod job_record;
 mod last_runs;
 mod note_repair;
 mod schedule;
@@ -202,6 +203,7 @@ pub async fn run_daemon(
     let mut tasks = scheduled_tasks(&config);
     let mut sleep_clock = last_runs::SleepClock::start();
     let (mut task_state, missed) = load_task_state(&vault_path, &mut tasks, &config);
+    job_record::schedule(&db, &tasks);
     let mut status_ticker = Every::secs_first_now(STATUS_WRITE_INTERVAL_SECS);
     let mut lock_ticker = Every::secs(LOCK_TOUCH_INTERVAL_SECS);
     let mut status_files = StatusFiles::default();
@@ -242,6 +244,7 @@ pub async fn run_daemon(
                 set_deadlines(&mut tasks, &db);
                 reloader.poll(&mut config);
                 if status_ticker.fire() {
+                    job_record::alive(&db);
                     status_files.write(
                         &vault_path,
                         &tasks,
@@ -756,6 +759,7 @@ async fn run_due_tasks(
         {
             debug!(task = task.name, "daemon: no computer paired, task not run");
             task.skipped_count += 1;
+            job_record::skipped(db, task.name, "no computer paired");
             continue;
         }
         debug!(task = task.name, "daemon: running task");
@@ -765,6 +769,7 @@ async fn run_due_tasks(
             dispatch_task(task.name, vault_path, db, config),
         )
         .await;
+        job_record::ended(db, task.name, &outcome);
         record_outcome(
             task,
             task_state,
@@ -839,27 +844,19 @@ async fn dispatch_task(
         "subagent-supervisor" => tasks_periodic::run_subagent_supervisor(db),
         "session-supervisor" => {
             // The same tick notices background runs that ended (`host_run` with `background`).
-            if let Err(e) = tasks_periodic::run_host_jobs(db).await {
-                tracing::warn!(error = %e, "host-jobs failed");
-            }
+            job_record::side(db, "host-jobs", tasks_periodic::run_host_jobs(db).await);
             // And reads the CI of pull requests a chat asked to watch (`pr_watch`).
-            if let Err(e) = tasks_periodic::run_pr_watch(db).await {
-                tracing::warn!(error = %e, "pr-watch failed");
-            }
+            job_record::side(db, "pr-watch", tasks_periodic::run_pr_watch(db).await);
             // And asks the computers with a live job card or pipeline watch to stay awake (a
             // lease the host drops by itself), and lets go of the ones with nothing live.
-            if let Err(e) = tasks_periodic::run_awake_holds(db).await {
-                tracing::warn!(error = %e, "awake-holds failed");
-            }
+            job_record::side(db, "awake-holds", tasks_periodic::run_awake_holds(db).await);
             // And asks the hosts what their desktop apps show, for an agent left waiting.
-            if let Err(e) = tasks_periodic::run_desk_waits(db).await {
-                tracing::warn!(error = %e, "desk-waits failed");
-            }
+            job_record::side(db, "desk-waits", tasks_periodic::run_desk_waits(db).await);
             tasks_periodic::session_supervisor::run_session_supervisor(db, config).await
         }
         "watchers" => tasks_periodic::run_watchers(vault_path, db).await,
         "unblock-watch" => tasks_periodic::run_unblock_watch(db).await,
-        "self-watch" => tasks_periodic::run_self_watch(vault_path, db).await,
+        "self-watch" => tasks_periodic::run_self_watch(vault_path, db, config).await,
         "night-tests" => tasks_periodic::run_night_tests(db).await,
         "stack-dispatch" => tasks_periodic::run_stack_dispatch(db, config).await,
         "verify-dispatch" => tasks_periodic::run_verify_dispatch(vault_path, db, config).await,
@@ -894,9 +891,7 @@ async fn dispatch_task(
         "copilot-usage" => tasks_periodic::run_copilot_usage(db, config).await,
         "lane-quotas" => {
             // The same tick also asks each host which build it runs (every ten minutes).
-            if let Err(e) = tasks_periodic::run_host_builds(db).await {
-                tracing::warn!(error = %e, "host-builds failed");
-            }
+            job_record::side(db, "host-builds", tasks_periodic::run_host_builds(db).await);
             tasks_periodic::run_lane_quotas(db, config).await
         }
         "usage-ledger" => tasks_periodic::run_usage_ledger(db, config).await,

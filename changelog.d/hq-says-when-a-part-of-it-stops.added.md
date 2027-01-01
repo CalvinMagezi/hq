@@ -1,0 +1,1 @@
+**HQ says when a part of it stops working.** Every background job now leaves a record of how it runs, and HQ looks at its chat relays, search and backup every quarter hour. When something keeps failing or stops, you get one notice; ask "what is wrong with HQ?" for the details. Nothing is restarted or changed by itself.
