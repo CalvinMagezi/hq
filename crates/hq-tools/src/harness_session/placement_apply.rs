@@ -225,7 +225,12 @@ pub fn named_host_lacks(db: &Database, host: &str, args: &Value) -> Option<Strin
     let facts_of =
         |json: Option<&str>| json.and_then(|j| serde_json::from_str::<MachineFacts>(j).ok());
     let all = machines::list(db).ok()?;
-    let named = all.iter().find(|m| m.id == host || m.name == host)?;
+    // `local` is the same computer as `native`, which is the name its facts are kept under.
+    let host_id = match host == hq_core::config::LOCAL_HOST {
+        true => hq_core::config::NATIVE_HOST,
+        false => host,
+    };
+    let named = all.iter().find(|m| m.id == host_id || m.name == host_id)?;
     let facts = facts_of(named.facts.as_deref());
     let missing = placement::lacking(facts.as_ref(), &programs);
     if missing.is_empty() {

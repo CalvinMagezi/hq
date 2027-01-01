@@ -1,0 +1,1 @@
+**Goal steps that write code build on each other.** A step that waits on another is told its branch and merges it into its own first, and opens a pull request when the step asks for one. A step that needs a program no longer starts on this computer when it lacks it and the goal names it `local`. A helper that replaces one stuck at a prompt is told what the first was asking.

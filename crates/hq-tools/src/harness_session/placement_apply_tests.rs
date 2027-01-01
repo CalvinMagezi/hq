@@ -302,5 +302,13 @@ fn a_named_computer_without_the_needed_program_is_refused_with_one_that_has_it()
         "{why}"
     );
     assert_eq!(named_host_lacks(&db, "laptop", &args), None);
+    let bare = serde_json::to_string(&hq_core::machine_facts::MachineFacts {
+        installed: vec!["git".into()],
+        ..Default::default()
+    })
+    .unwrap();
+    hq_db::machines::note_facts(&db, "native", "native", "hub", &bare, 1, "[]", 1).unwrap();
+    let why = named_host_lacks(&db, "local", &args).expect("local is the native computer");
+    assert!(why.starts_with("local has no cargo"), "{why}");
     assert_eq!(named_host_lacks(&db, "air", &serde_json::json!({})), None);
 }
