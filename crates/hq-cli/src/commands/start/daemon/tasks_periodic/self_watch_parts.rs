@@ -3,7 +3,6 @@
 //! paired computers. The words stay the same while the trouble does.
 
 use std::path::Path;
-use std::sync::LazyLock;
 use std::time::SystemTime;
 
 use hq_core::config::HqConfig;
@@ -121,14 +120,12 @@ fn models(db: &Database, now: i64) -> Vec<Part> {
         .collect()
 }
 
-static GOOGLE: LazyLock<hq_tools::google::alive::Checks> = LazyLock::new(Default::default);
-
-/// The Google and GitHub sign-ins that have ended. Apart from [`look`]: asking Google takes the
-/// network.
-pub(super) async fn sign_ins() -> Vec<Part> {
+/// The Google and GitHub sign-ins that have ended, as HQ found when it last used them. Neither is
+/// asked anything here.
+fn sign_ins() -> Vec<Part> {
     let mut parts = Vec::new();
     if let Ok(lockbox) = hq_lockbox::installed() {
-        for item in GOOGLE.ended(&lockbox).await {
+        for item in hq_tools::google::ended::Marks::standard().ended(&lockbox) {
             let why =
                 format!("Google ended the sign-in \"{item}\". Sign in again in Settings, Lockbox.");
             parts.push(part(format!("google sign-in {item}"), State::Down(why)));
@@ -144,11 +141,12 @@ pub(super) async fn sign_ins() -> Vec<Part> {
     parts
 }
 
-/// Every part this HQ is set up to have, as it stands now, the sign-ins aside.
+/// Every part this HQ is set up to have, as it stands now.
 pub(super) fn look(config: &HqConfig, vault_path: &Path, db: &Database, now: i64) -> Vec<Part> {
     let mut parts = relays(config, vault_path, now);
     parts.extend(search(config, vault_path));
     parts.extend(models(db, now));
+    parts.extend(sign_ins());
     parts.push(backup(config));
     if config.profile.is_mobile() && hq_tools::agent_host::native_host_names().len() <= 1 {
         parts.push(part(
