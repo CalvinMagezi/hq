@@ -1055,6 +1055,20 @@ pub fn helper_harnesses(conn: &Connection, task_id: &str) -> Result<Vec<String>>
     Ok(rows)
 }
 
+/// The display ids of the goal's code steps that a task waits on.
+pub fn built_on(conn: &Connection, task_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.display_id FROM task_dependencies d \
+         JOIN goal_tasks g ON g.task_id = d.depends_on_task_id \
+         JOIN tasks t ON t.id = d.depends_on_task_id \
+         WHERE d.task_id = ?1 AND g.skill = 'code' AND g.dropped = 0 ORDER BY t.display_id",
+    )?;
+    let rows = stmt
+        .query_map([task_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// The folders the helpers on a task worked in, newest last.
 pub fn helper_folders(conn: &Connection, task_id: &str) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(

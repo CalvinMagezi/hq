@@ -90,7 +90,10 @@ A goal does not wait for you to notice that something stopped it.
 
 - **A helper that is gone** (stopped, crashed, lost to a restart) hands its step back, and another
   helper takes it up. Each helper first looks at what the last one left.
-- **A helper left at a prompt** for 30 minutes is stopped and its step goes to another one.
+- **A helper left at a prompt** for 30 minutes is stopped and its step goes to another one, which is
+  told what the first was asking.
+- **A code step that waits on others** is told their branches and merges them into its own first,
+  since HQ never merges.
 - **A computer that is away** is passed over for the next one the goal may use, with the folder
   listed in the same place (`hosts` and `folders` pair up in order).
 - **A computer without the tools** is passed over: a code step that names cargo, Rust, npm, bun or

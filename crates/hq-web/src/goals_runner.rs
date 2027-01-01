@@ -26,6 +26,8 @@ const NOTICE_KIND: &str = "goal";
 /// How much of one page or file the checker reads.
 const EVIDENCE_CHARS: usize = 4_000;
 const MAX_EVIDENCE: usize = 6;
+/// How much of a helper's prompt goes on its step for the next one.
+const ASKED_CHARS: usize = 200;
 const PASS_LIMIT: Duration = Duration::from_secs(45 * 60);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -100,6 +102,17 @@ async fn read_pull(hosts: &[String], api: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The command or question of a recorded dialog, on one short line.
+fn asked(detail: &str) -> Option<String> {
+    let detail: Value = serde_json::from_str(detail).ok()?;
+    let dialog = &detail["dialog"];
+    let words = dialog["command"]
+        .as_str()
+        .or_else(|| dialog["question"].as_str())?;
+    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then(|| line.chars().take(ASKED_CHARS).collect())
 }
 
 async fn observe(state: &WsState, check: &CheckJob) -> Value {
@@ -230,6 +243,16 @@ impl Crew for Helpers<'_> {
             })
             .ok()
             .flatten()
+    }
+
+    async fn asking(&self, session: &str) -> Option<String> {
+        let (event, _) = self
+            .state
+            .db
+            .with_conn(|c| registry::latest_event_of(c, session, &["blocked"]))
+            .ok()
+            .flatten()?;
+        asked(event.detail.as_deref()?)
     }
 
     async fn review(&self, check: &CheckJob) -> Reviewed {

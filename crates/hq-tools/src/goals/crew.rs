@@ -74,6 +74,10 @@ pub trait Crew: Send + Sync {
     async fn waiting_since(&self, _session: &str) -> Option<i64> {
         None
     }
+    /// What the prompt it waits at asks, in the helper's own words.
+    async fn asking(&self, _session: &str) -> Option<String> {
+        None
+    }
     async fn review(&self, check: &CheckJob) -> Reviewed;
 }
 

@@ -29,6 +29,8 @@ struct Hands {
     away: Mutex<Vec<String>>,
     /// Since when the helpers have waited at a prompt.
     waiting: Mutex<Option<i64>>,
+    /// What the waiting helpers ask.
+    asking: Mutex<Option<String>>,
 }
 
 impl Hands {
@@ -44,6 +46,7 @@ impl Hands {
             full: Mutex::default(),
             away: Mutex::default(),
             waiting: Mutex::default(),
+            asking: Mutex::default(),
         }
     }
 }
@@ -99,6 +102,10 @@ impl Crew for Hands {
 
     async fn waiting_since(&self, _session: &str) -> Option<i64> {
         *self.waiting.lock().unwrap()
+    }
+
+    async fn asking(&self, _session: &str) -> Option<String> {
+        self.asking.lock().unwrap().clone()
     }
 
     async fn review(&self, check: &CheckJob) -> Reviewed {
@@ -525,7 +532,18 @@ async fn a_helper_left_at_a_prompt_is_replaced() {
         "a short wait is left"
     );
     *l.hands.waiting.lock().unwrap() = Some(now - 3600);
+    *l.hands.asking.lock().unwrap() = Some("Run `cargo build`".into());
     l.pass_at(120).await;
+    let step = l.w.db.with_conn(|c| goals::tasks(c, &id)).unwrap();
+    let said =
+        l.w.db
+            .with_conn(|c| t::list_comments(c, &step[0].task_id))
+            .unwrap();
+    assert!(
+        said.iter()
+            .any(|c| c.body.contains("It asked: Run `cargo build`")),
+        "the next helper hears what stopped the last"
+    );
     assert_eq!(*l.hands.stopped.lock().unwrap(), ["helper-1"]);
     assert_eq!(l.hands.jobs.lock().unwrap().len(), 2);
     assert_eq!(l.status(&id, "Find guests in farming"), "in_progress");
@@ -730,4 +748,45 @@ async fn a_second_stuck_card_is_raised_once_and_can_still_be_answered() {
     let (kind, goal, _, extra) = crate::goals::parse_key(&cards[0].ask.dedup_key)
         .expect("a tap on it has to mean something");
     assert_eq!((kind, goal, extra), ("blocked", id.as_str(), ""));
+}
+
+#[tokio::test]
+async fn a_code_step_is_told_the_branches_it_builds_on() {
+    let l = Loop::new();
+    let mut args = guests(20);
+    args["first_steps"] = json!([
+        {"title": "Write the parser", "line": 1, "skill": "code"},
+        {"title": "Use the parser", "line": 1, "skill": "code", "waits_on": [1]},
+    ]);
+    let id = l.w.started(args).await;
+    l.pass().await;
+    let first = l.w.db.with_conn(|c| goals::tasks(c, &id)).unwrap();
+    let parser = first
+        .iter()
+        .find(|t| t.title == "Write the parser")
+        .unwrap()
+        .clone();
+    assert!(!l.hands.jobs.lock().unwrap()[0].prompt.contains("builds on"));
+    // The first step passes, and the second starts from its branch.
+    let ctx = t::WriteCtx {
+        actor: Some("owner"),
+        owner: true,
+        ..Default::default()
+    };
+    let done = t::TaskPatch {
+        status: Some(t::STATUS_COMPLETE.into()),
+        ..Default::default()
+    };
+    let lease = l.hands.leases.lock().unwrap()[0].clone();
+    l.w.db
+        .with_conn(|c| {
+            t::release(c, &lease, Some(t::STATUS_READY_FOR_REVIEW), "done", 1800)?;
+            t::update_task_as(c, &parser.task_id, &done, None, &ctx)?;
+            goals::set_verified(c, &parser.task_id, Some(chrono::Utc::now().timestamp()))
+        })
+        .unwrap();
+    l.pass_at(60).await;
+    let prompt = l.hands.jobs.lock().unwrap().last().unwrap().prompt.clone();
+    let branch = format!("hq/{}", parser.display_id.to_lowercase());
+    assert!(prompt.contains(&branch), "{prompt}");
 }

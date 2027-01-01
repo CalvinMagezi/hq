@@ -189,10 +189,14 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
                 .with_conn(|c| hq_db::harness_sessions_registry::get(c, &h.session_id))?
                 .map(|row| row.harness)
                 .unwrap_or_default();
+            let asked = env.crew.asking(&h.session_id).await;
             let why = format!(
-                "session `{}` ({harness}) waited at a prompt for {} minutes with no answer",
+                "session `{}` ({harness}) waited at a prompt for {} minutes with no answer{}",
                 h.session_id,
-                waited / 60
+                waited / 60,
+                asked
+                    .map(|a| format!(". It asked: {a}"))
+                    .unwrap_or_default()
             );
             resume::block(env, task, &h.session_id, &why)?;
             env.crew.stop(&h.session_id).await;
@@ -390,8 +394,28 @@ fn branch_of(display_id: &str) -> String {
     format!("hq/{}", display_id.to_lowercase())
 }
 
-fn prompt(goal: &Goal, task: &GoalTask) -> String {
-    format!(
+/// What a code step is told about git: nothing merges by itself, so a step starts from the
+/// branches of the steps it waits on.
+fn code_notes(built_on: &[String]) -> String {
+    let mut text = String::from(
+        "\nThis step is code. Commit on your branch before you release it. When the step or a done \
+         line asks for a pull request, call harness_session_publish and post its address as a link.",
+    );
+    if !built_on.is_empty() {
+        let branches: Vec<String> = built_on.iter().map(|id| branch_of(id)).collect();
+        text.push_str(&format!(
+            "\nIt builds on earlier steps, on these branches: {}. Nothing merges them for you. Unless \
+             that work is already in the default branch, merge each into your branch before you \
+             start (git fetch, then git merge origin/<branch>, or git merge <branch> if it was never \
+             pushed). If you have neither, post blocked and say so.",
+            branches.join(", ")
+        ));
+    }
+    text
+}
+
+fn prompt(goal: &Goal, task: &GoalTask, built_on: &[String]) -> String {
+    let mut text = format!(
         "You are working one step of the goal {id} (\"{title}\"): step {step}, \"{name}\".\n\
          1. Call goal_get with goal_id {id} and read the goal, its open steps and the latest posts. Read the task {step} with task_get.\n\
          2. Look at what is already there first: an earlier helper may have done all or part of this step (the task's comments and links, its branch, a pull request). If it is done, post the evidence and release it. Do not do it again.\n\
@@ -404,7 +428,11 @@ fn prompt(goal: &Goal, task: &GoalTask) -> String {
         title = goal.spec.title,
         step = task.display_id,
         name = task.title,
-    )
+    );
+    if task.skill == "code" {
+        text.push_str(&code_notes(built_on));
+    }
+    text
 }
 
 /// Starts helpers on free steps, up to the goal's number at once.
@@ -447,6 +475,7 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
         }
         let avoid = resume::avoid(env, goal, &task.task_id)?;
         let needs = resume::needs(env, task)?;
+        let built_on = env.db.with_conn(|c| goals::built_on(c, &task.task_id))?;
         let (mut why, mut wait, mut started) = (String::new(), false, false);
         for (host, cwd) in resume::places(&goal.spec.in_scope) {
             let job = Job {
@@ -455,7 +484,7 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
                 display_id: task.display_id.clone(),
                 title: task.title.clone(),
                 skill: task.skill.clone(),
-                prompt: prompt(goal, task),
+                prompt: prompt(goal, task, &built_on),
                 cwd,
                 host,
                 branch: (task.skill == "code").then(|| branch_of(&task.display_id)),
