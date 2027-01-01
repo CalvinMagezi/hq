@@ -84,6 +84,14 @@ it, unless nothing else is running, and then you are asked at once. Try them aga
 or stop the goal. A step sent back 3 times is one of these: HQ stops handing it out until you say.
 HQ sends nothing from a card: when a person has to act, the card holds a draft.
 
+- **One question per decision.** The planner may ask up to three, each with its own choices, and a
+  choice too long for a button is shown whole under it. A choice that asks you to paste, type,
+  attach or send something is dropped, since a card cannot take that.
+- **What you answer is passed on.** The planner, the helpers (`goal_get`'s `owner_said`), a
+  step's checker and the checker of a judged done line all read your steering and your answers.
+- **A card says when nothing can start.** Once the helper starts are used up it also asks whether
+  to give the goal more, and only that tap does.
+
 ## Keeping going
 
 A goal does not wait for you to notice that something stopped it.

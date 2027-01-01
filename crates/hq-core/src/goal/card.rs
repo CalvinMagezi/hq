@@ -160,65 +160,149 @@ pub fn first_three_card(title: &str, results: &[String], paused: bool) -> AskSpe
     )
 }
 
-/// The one open "stuck" card of a goal: what is stuck, what was tried, the options with a
-/// recommendation, and what carries on meanwhile.
+/// One decision inside a stuck card: what is asked, and what HQ can do about it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choice {
+    /// Empty when the card has only the one general question.
+    pub question: String,
+    pub options: Vec<String>,
+}
+
+/// The general question of a stuck card.
+pub const HOW_TO_GO_ON: &str = "How should HQ go on?";
+/// The question a card adds when the goal has used all its helper starts.
+pub const STARTS: &str = "starts";
+/// The answer to [`STARTS`] that gives the goal a fresh allowance.
+pub const STARTS_MORE: &str = "more";
+
+/// A button cut at a word, with the whole text under it when it did not fit: the owner must be able
+/// to read what they are choosing.
+fn whole_option(id: &str, text: &str, recommended: bool) -> AskOption {
+    let max = crate::ask::MAX_LABEL_CHARS - 1;
+    let mut out = option(id, text, recommended);
+    if text.chars().count() > crate::ask::MAX_LABEL_CHARS {
+        let head: String = text.chars().take(max).collect();
+        let cut = head.rfind(' ').filter(|at| *at > max / 2);
+        out.label = format!("{}…", head[..cut.unwrap_or(head.len())].trim_end());
+        out.description = Some(clip(text, crate::ask::MAX_QUESTION_CHARS - 1));
+    }
+    out
+}
+
+fn starts_question(used_up: i64) -> AskQuestion {
+    AskQuestion {
+        id: STARTS.into(),
+        header: "Helpers".into(),
+        question: format!(
+            "This goal has used all {used_up} of its helper starts, so nothing new will start. Give it {used_up} more?"
+        ),
+        multi: false,
+        options: vec![
+            option(STARTS_MORE, &format!("Yes, {used_up} more"), true),
+            option("wait", "Not yet", false),
+        ],
+        sign_in: None,
+    }
+}
+
+/// The one open "stuck" card of a goal: what is stuck, what was tried, one question for each
+/// decision with a recommendation, and what carries on meanwhile. `spent` is the goal's helper
+/// starts when all of them are used, and adds the question that gives it more.
 pub fn blocked_card(
+    goal: &str,
     title: &str,
     stuck: &str,
     tried: &str,
-    options: &[String],
     meanwhile: &str,
+    choices: &[Choice],
+    spent: Option<i64>,
 ) -> AskSpec {
-    let context = format!("Stuck: {stuck}\nTried: {tried}\nMeanwhile: {meanwhile}");
-    let mut opts: Vec<(String, String)> = options
+    let mut context = format!("Stuck: {stuck}\nTried: {tried}\nMeanwhile: {meanwhile}");
+    let heading = if title.is_empty() {
+        goal
+    } else {
+        context.push_str(&format!("\nGoal: {goal}"));
+        title
+    };
+    let room = crate::ask::MAX_QUESTIONS - usize::from(spent.is_some());
+    let nothing = [Choice::default()];
+    let choices = if choices.is_empty() {
+        &nothing[..]
+    } else {
+        choices
+    };
+    let mut questions: Vec<AskQuestion> = choices
         .iter()
-        .take(3)
+        .take(room)
         .enumerate()
-        .map(|(i, o)| {
-            (
-                format!("o{}", i + 1),
-                clip(o, crate::ask::MAX_LABEL_CHARS - 1),
-            )
+        .map(|(n, choice)| {
+            let mut options: Vec<AskOption> = choice
+                .options
+                .iter()
+                .take(3)
+                .enumerate()
+                .map(|(i, o)| whole_option(&format!("o{}", i + 1), o, i == 0))
+                .collect();
+            for (id, label) in [("skip", "Skip this step"), ("stop", "Stop the goal")] {
+                if options.len() < crate::ask::MIN_OPTIONS {
+                    options.push(option(id, label, options.is_empty()));
+                }
+            }
+            AskQuestion {
+                id: match n {
+                    0 => "unblock".into(),
+                    n => format!("unblock{}", n + 1),
+                },
+                header: "Goal".into(),
+                question: if choice.question.is_empty() {
+                    HOW_TO_GO_ON.into()
+                } else {
+                    clip(&choice.question, crate::ask::MAX_QUESTION_CHARS - 1)
+                },
+                multi: false,
+                options,
+                sign_in: None,
+            }
         })
         .collect();
-    if opts.len() < 2 {
-        opts.push(("skip".into(), "Skip this step".into()));
-    }
-    if opts.len() < 2 {
-        opts.push(("stop".into(), "Stop the goal".into()));
-    }
-    let opts: Vec<(&str, &str, bool)> = opts
-        .iter()
-        .enumerate()
-        .map(|(i, (id, label))| (id.as_str(), label.as_str(), i == 0))
-        .collect();
-    ask(
-        &format!("Stuck: {title}"),
+    questions.extend(spent.map(starts_question));
+    let mut spec = ask(
+        &format!("Stuck: {heading}"),
         context,
-        ("unblock", "How should HQ go on?"),
-        &opts,
+        ("unblock", HOW_TO_GO_ON),
+        &[],
         Risk::R1,
-    )
+    );
+    spec.questions = questions;
+    spec
 }
 
 /// Several steps stuck after a second attempt, on one card.
-pub fn stuck_card(title: &str, stuck: &[String], meanwhile: &str, busy: bool) -> AskSpec {
+pub fn stuck_card(
+    title: &str,
+    stuck: &[String],
+    meanwhile: &str,
+    busy: bool,
+    spent: Option<i64>,
+) -> AskSpec {
     let context = format!(
         "Stuck after more than one attempt:\n{}\nMeanwhile: {meanwhile}",
         stuck.join("\n")
     );
     // With other work to carry the goal, leaving these out is the safe choice.
-    ask(
+    let mut spec = ask(
         &format!("Stuck: {title}"),
         context,
-        ("unblock", "How should HQ go on?"),
+        ("unblock", HOW_TO_GO_ON),
         &[
             ("retry", "Try these again", !busy),
             ("skip_all", "Leave these out", busy),
             ("stop", "Stop the goal", false),
         ],
         Risk::R1,
-    )
+    );
+    spec.questions.extend(spent.map(starts_question));
+    spec
 }
 
 pub fn widen_card(title: &str, what: &str) -> AskSpec {

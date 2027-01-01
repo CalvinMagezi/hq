@@ -5,8 +5,9 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use hq_core::ask::Answers;
+use hq_core::ask::{Answers, AskQuestion};
 use hq_core::charter::{Allowance, Charter, Fields, Pace, Scope};
+use hq_core::goal::card::{HOW_TO_GO_ON, STARTS, STARTS_MORE};
 use hq_core::goal::{MAX_ACTIVE, Spec, State};
 use hq_db::Database;
 use hq_db::goals::{self, Goal, LineState};
@@ -329,42 +330,78 @@ fn send(text: String) -> Value {
     json!({ "send": text })
 }
 
+/// What the owner answered to one question of a card.
+#[derive(Debug, Clone, Default)]
+pub struct Pick {
+    /// The question's id.
+    pub question: String,
+    /// The question as the card asked it.
+    pub asked: String,
+    /// The option tapped, empty when the owner typed instead.
+    pub option: String,
+    /// What the owner chose, in full: the whole option, or their own words.
+    pub words: String,
+    pub typed: bool,
+}
+
+/// The answers in the order the card asked, each with the whole text of what was chosen.
+fn picks(ask: &Ask, answers: &Answers) -> Vec<Pick> {
+    let questions: Vec<AskQuestion> = serde_json::from_str(&ask.questions_json).unwrap_or_default();
+    questions
+        .iter()
+        .filter_map(|q| {
+            let a = answers.get(&q.id)?;
+            let typed = a.other.as_deref().is_some_and(|t| !t.is_empty());
+            let option = a.options.first().cloned().unwrap_or_default();
+            let words = match a.other.as_deref().filter(|_| typed) {
+                Some(text) => text.to_string(),
+                None => q
+                    .options
+                    .iter()
+                    .find(|o| o.id == option)
+                    .map(|o| o.description.clone().unwrap_or_else(|| o.label.clone()))
+                    .unwrap_or_default(),
+            };
+            Some(Pick {
+                question: q.id.clone(),
+                asked: q.question.clone(),
+                option,
+                words,
+                typed,
+            })
+        })
+        .collect()
+}
+
 /// The extra fields for the answer's response, or `None` when the ask is not a goal's.
 pub async fn answer(cx: &Cx<'_>, ask: &Ask, answers: &Answers) -> Option<Value> {
     let (kind, goal_id, version, extra) = parse_key(&ask.dedup_key)?;
-    let picked = answers
-        .values()
-        .next()
-        .and_then(|a| a.options.first())
-        .cloned()
-        .unwrap_or_default();
-    let text = answers
-        .values()
-        .next()
-        .and_then(|a| a.other.clone())
-        .unwrap_or_default();
+    let picks = picks(ask, answers);
     let now = chrono::Utc::now().timestamp();
     Some(
-        match act(cx, kind, goal_id, version, extra, &picked, &text, now).await {
+        match act(cx, kind, goal_id, version, extra, &picks, now).await {
             Ok(v) => v,
             Err(e) => json!({ "refused": e.to_string() }),
         },
     )
 }
 
-/// One answer. `picked` is the option id, `text` what the owner typed instead.
-#[allow(clippy::too_many_arguments)]
+/// One answered card. Every kind but a stuck card asks one question.
 pub async fn act(
     cx: &Cx<'_>,
     kind: &str,
     goal_id: &str,
     version: i64,
     extra: &str,
-    picked: &str,
-    text: &str,
+    picks: &[Pick],
     now: i64,
 ) -> Result<Value> {
     let goal = cx.db.with_conn(|c| goals::require(c, goal_id))?;
+    let picked = picks.first().map_or("", |p| p.option.as_str());
+    let text = picks
+        .first()
+        .filter(|p| p.typed)
+        .map_or("", |p| p.words.as_str());
     let widening = matches!(
         (kind, picked),
         ("card", "start")
@@ -454,27 +491,7 @@ pub async fn act(
                 "I said no to changing {goal_id}. Ask me why, and offer my reason as a steering line."
             ))
         }
-        ("blocked", choice) => {
-            let chosen = if text.is_empty() {
-                extra_choice(cx, &goal, extra, choice, now)?
-            } else {
-                text.to_string()
-            };
-            cx.db.with_conn(|c| {
-                if goal.hold_new.as_deref() == Some("no progress") {
-                    goals::set_hold_new(c, &goal.id, None)?;
-                }
-                // An answer is something new: the rounds that moved nothing are counted afresh,
-                // or the next pass holds the goal again before the answer is tried.
-                goals::set_progress(c, &goal.id, 0, goal.last_score, "")?;
-                goals::set_plan_due(c, &goal.id, true)?;
-                goals::log(c, &goal.id, "unblocked", &chosen, now)
-            })?;
-            if !matches!(choice, "skip" | "skip_all" | "stop") {
-                retry_blocked(cx, &goal, extra, &chosen)?;
-            }
-            say("Noted. HQ carries on that way.")
-        }
+        ("blocked", _) => unblock(cx, &goal, extra, picks, now)?,
         _ if !text.is_empty() => {
             cx.db
                 .with_conn(|c| goals::set_plan_due(c, &goal.id, true))?;
@@ -529,43 +546,75 @@ fn leave_out(c: &rusqlite::Connection, task_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// What a tap on a stuck card means. `extra` is the stuck task's id; "skip" withdraws it.
-fn extra_choice(cx: &Cx<'_>, goal: &Goal, task: &str, choice: &str, now: i64) -> Result<String> {
-    if choice == "stop" {
+/// What an answered stuck card means. `extra` is the stuck task's id. Each decision is logged
+/// with its question, in full, because helpers, the planner and the checker all read it.
+fn unblock(cx: &Cx<'_>, goal: &Goal, task: &str, picks: &[Pick], now: i64) -> Result<Value> {
+    let tapped = |p: &Pick, option: &str| !p.typed && p.option == option;
+    let (starts, decisions): (Vec<&Pick>, Vec<&Pick>) =
+        picks.iter().partition(|p| p.question == STARTS);
+    if decisions.iter().any(|p| tapped(p, "stop")) {
         stop(cx, goal, State::Dropped, "the owner stopped it", now)?;
-        return Ok("The owner stopped the goal".into());
-    }
-    let label = cx
-        .db
-        .with_conn(|c| {
-            Ok(hq_db::goals::events(c, &goal.id, 30)?
-                .into_iter()
-                .find(|e| e.kind == "options" && e.text.starts_with(&format!("{task}|"))))
-        })?
-        .and_then(|e| {
-            let n: usize = choice.strip_prefix('o')?.parse().ok()?;
-            e.text.split('|').nth(n).map(str::to_string)
-        });
-    if choice == "skip" {
-        cx.db.with_conn(|c| leave_out(c, task))?;
-        return Ok(format!("The owner said skip {task}"));
-    }
-    if choice == "skip_all" {
         cx.db.with_conn(|c| {
-            for t in hq_db::goals::tasks(c, &goal.id)? {
-                if !t.dropped && t.status == hq_db::tasks::STATUS_BLOCKED {
-                    leave_out(c, &t.task_id)?;
-                }
-            }
-            Ok(())
+            goals::log(c, &goal.id, "unblocked", "The owner stopped the goal", now)
         })?;
-        return Ok("The owner said leave the stuck steps out".into());
+        return Ok(say("Dropped."));
     }
-    if choice == "retry" {
-        return Ok("The owner said try the stuck steps again".into());
+    let more = starts.iter().any(|p| tapped(p, STARTS_MORE));
+    let mut said = Vec::new();
+    let mut retry = false;
+    for p in &decisions {
+        let what = if tapped(p, "skip") {
+            cx.db.with_conn(|c| leave_out(c, task))?;
+            "skip this step".to_string()
+        } else if tapped(p, "skip_all") {
+            cx.db.with_conn(|c| {
+                for t in hq_db::goals::tasks(c, &goal.id)? {
+                    if !t.dropped && t.status == hq_db::tasks::STATUS_BLOCKED {
+                        leave_out(c, &t.task_id)?;
+                    }
+                }
+                Ok(())
+            })?;
+            "leave the stuck steps out".to_string()
+        } else {
+            retry = true;
+            if tapped(p, "retry") {
+                "try the stuck steps again".to_string()
+            } else {
+                p.words.clone()
+            }
+        };
+        said.push(if p.asked.is_empty() || p.asked == HOW_TO_GO_ON {
+            format!("The owner said: {what}")
+        } else {
+            format!("The owner was asked \"{}\" and said: {what}", p.asked)
+        });
     }
-    Ok(match label {
-        Some(l) => format!("The owner chose for {task}: {l}"),
-        None => format!("The owner answered about {task}"),
-    })
+    cx.db.with_conn(|c| {
+        if goal.hold_new.as_deref() == Some("no progress") {
+            goals::set_hold_new(c, &goal.id, None)?;
+        }
+        // An answer is something new: the rounds that moved nothing are counted afresh, or the
+        // next pass holds the goal again before the answer is tried.
+        goals::set_progress(c, &goal.id, 0, goal.last_score, "")?;
+        goals::set_plan_due(c, &goal.id, true)?;
+        if more {
+            goals::set_starts_used(c, &goal.id, 0)?;
+        }
+        for line in &said {
+            goals::log(c, &goal.id, "unblocked", line, now)?;
+        }
+        Ok(())
+    })?;
+    if retry {
+        retry_blocked(cx, goal, task, &said.join("\n"))?;
+    }
+    let budget = goal.spec.start_budget();
+    Ok(say(&if more {
+        format!("Noted. HQ has {budget} more helper starts and carries on.")
+    } else if goal.starts_used >= budget {
+        "Noted, but this goal has used all its helper starts, so nothing new starts yet. On the Goals page, tap Pause, then Start again.".into()
+    } else {
+        "Noted. HQ carries on that way.".into()
+    }))
 }

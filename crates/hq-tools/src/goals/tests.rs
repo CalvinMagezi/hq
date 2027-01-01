@@ -7,7 +7,7 @@ use hq_db::tasks as t;
 use hq_tool_api::registry::HqTool;
 use serde_json::{Value, json};
 
-use super::answers::{Cx, act};
+use super::answers::{Cx, Pick, act};
 use super::checks::Probe;
 use super::*;
 
@@ -87,17 +87,11 @@ impl World {
 
     pub async fn tap(&self, goal: &goals::Goal, kind: &str, picked: &str) -> anyhow::Result<Value> {
         let now = chrono::Utc::now().timestamp();
-        act(
-            &self.cx(),
-            kind,
-            &goal.id,
-            goal.version,
-            "",
-            picked,
-            "",
-            now,
-        )
-        .await
+        let pick = Pick {
+            option: picked.into(),
+            ..Pick::default()
+        };
+        act(&self.cx(), kind, &goal.id, goal.version, "", &[pick], now).await
     }
 
     /// Proposes `args` and taps Start.
