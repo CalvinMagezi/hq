@@ -43,4 +43,15 @@ Mac app for Intel
 hq for Apple Silicon Macs
 hq for Intel Macs
 Android apps"
+
+# A GitHub that cannot save the notes must not fail the step: the Mac builds start after it.
+fake=$(mktemp -d)
+trap 'rm -rf "${fake:?}"' EXIT
+printf '#!/bin/sh\n[ "$2" = view ] && { echo agent-hq-android.apk; exit 0; }\necho "HTTP 500" >&2\nexit 1\n' > "$fake/gh"
+chmod +x "$fake/gh"
+got=$(PATH="$fake:$PATH" RETRY_SECS=0 GITHUB_OUTPUT="$fake/out" bash "$here/release-notes.sh" \
+    --tag "v$v" --sha abc --run-url https://example.com --without-mac 2>/dev/null) ||
+    { echo "completeness-test: notes that cannot be saved failed the step" >&2; exit 1; }
+grep -q "could not write the notes" <<< "$got" && grep -qx complete=false "$fake/out" ||
+    { printf 'completeness-test: a failed save was not reported:\n%s\n' "$got" >&2; exit 1; }
 echo "completeness: all cases passed"
