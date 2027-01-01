@@ -122,7 +122,7 @@ fn stable_file(place: &str) -> String {
 
 /// An error message may quote what was on screen ("... \"my words\" is not valid JSON"). Each
 /// quoted span becomes `<value>`, and an unclosed one takes the rest of the message with it.
-fn without_quoted(text: &str) -> String {
+pub(super) fn without_quoted(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let word = |i: usize| chars.get(i).is_some_and(|c| c.is_alphanumeric());
     let mut out = String::new();

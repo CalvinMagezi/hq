@@ -164,12 +164,41 @@ fn spawn_daemon(
     shutdown: ShutdownSignal,
 ) {
     let config = config.clone();
+    watch_daemon(db.clone());
     tokio::spawn(async move {
         info!("daemon: starting scheduler");
-        if let Err(e) = daemon::run_daemon(&config, vault, db, shutdown).await {
+        if let Err(e) = daemon::run_daemon(&config, vault, db.clone(), shutdown).await {
             tracing::error!("daemon error: {e}");
+            say_daemon_stopped(&db);
         }
     });
+}
+
+/// How often the web side looks at whether the scheduler is still alive.
+const DAEMON_LOOK: Duration = Duration::from_secs(15 * 60);
+
+/// The scheduler cannot report its own death, so this looks from beside it. Two looks in a row, so
+/// that a device that just woke is not taken for a stopped scheduler.
+fn watch_daemon(db: Arc<Database>) {
+    tokio::spawn(async move {
+        let mut silent_looks = 0;
+        loop {
+            tokio::time::sleep(DAEMON_LOOK).await;
+            let now = chrono::Utc::now().timestamp();
+            let silent = hq_tools::kept::running::scheduler_silent(&db, now).is_some();
+            silent_looks = if silent { silent_looks + 1 } else { 0 };
+            if silent_looks >= 2 {
+                say_daemon_stopped(&db);
+            }
+        }
+    });
+}
+
+fn say_daemon_stopped(db: &Database) {
+    let now = chrono::Utc::now().timestamp();
+    if let Err(e) = hq_tools::kept::running::tell_scheduler_stopped(db, now) {
+        tracing::warn!(error = %e, "could not say that the background work stopped");
+    }
 }
 
 #[cfg(feature = "discord")]

@@ -1,8 +1,8 @@
 ---
 audience: owner
 order: 87
-summary: "HQ notices crashes, page errors, slower pages and filling disks after an update, tells you once and changes nothing by itself."
-updated: 2026-12-26
+summary: "HQ notices crashes, slower pages, filling disks and its own jobs that stopped, tells you once and changes nothing by itself."
+updated: 2027-01-01
 ---
 
 # HQ watching itself
@@ -29,6 +29,30 @@ A bug counts as fixed when it has not happened for two days, one of them on a ne
 failing route counts as fixed when its numbers are back to what they were before. The baseline is
 kept from the day the problem was found, so a bad week does not become normal.
 
+## Is everything that should run running?
+
+The same quarter-hour look also checks that HQ's own machinery is going.
+
+| What | How it is seen | When you hear |
+|------|----------------|---------------|
+| A background job keeps failing | each job records how its runs end | three times in a row, or once for a daily or weekly job |
+| A background job stopped running | the same record | late by three of its own intervals and two hours |
+| A chat relay is not answering | its status file | after half an hour |
+| Search is not following edits, or meaning search is falling behind | the watcher's and embedder's reports | after half an hour |
+| The backup is failing or old | the backup folder | after half an hour |
+| The whole scheduler stopped | its sign of life, watched from the web side | after two looks, a quarter hour apart |
+
+Each thing is said once, in at most one notice a day, and the notice goes away when everything works
+again. Nothing is restarted or repaired. What is only not set up (no backup, no paired computer) is
+never announced: it is listed when you ask.
+
+Ask "what is wrong with HQ?" and HQ reads `diagnose`; `diagnose` with `about: system` adds the table
+of jobs. `host_overview` returns the same result as `all_running`. The error of a job that reads
+outside text (mail, meetings, web pages, helpers) is never repeated.
+
+If the whole process is down, nothing inside HQ can say so. What keeps HQ running (the phone app,
+launchd, systemd) restarts it.
+
 ## What is kept, and where
 
 Everything stays in the database of your own HQ: a fingerprint, the build, a file and line, the
@@ -50,6 +74,6 @@ show it is fixed) and `room` (each disk and its days left). Ask HQ in chat "what
 
 ## Code
 
-`hq_tools::kept::release` and `kept::room`, `hq_db::self_watch`, `crates/hq-web/src/self_watch_api.rs`
+`hq_tools::kept::release`, `kept::room` and `kept::running`, `hq_db::self_watch` and `hq_db::daemon_jobs`, `crates/hq-web/src/self_watch_api.rs`
 (`POST /api/faults`), `apps/hq-web/src/lib/faults.ts`,
 `apps/android/.../data/FaultReports.kt`, the `self-watch` daemon task.
