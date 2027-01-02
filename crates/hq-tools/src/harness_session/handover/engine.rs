@@ -700,6 +700,7 @@ fn rebind(
     db.with_conn(move |c| {
         registry::record_event(c, &new, EVENT_FROM, "hq", Some(&from_detail))?;
         registry::record_event(c, &old_id, EVENT_TO, "hq", Some(&to_detail))?;
+        hq_db::goals::move_helper(c, &old_id, &new, chrono::Utc::now().timestamp())?;
         if let Some(t) = &thread {
             registry::set_owner(c, &old_id, None)?;
             // `hq-edge` is never driven (spawn and control keep that invariant): its chat only watches.

@@ -10,6 +10,7 @@
 //! - [`report`]: what the owner is told in chat about a goal, in HQ's own words, with no model.
 
 pub mod answers;
+pub mod blockers;
 pub mod checks;
 pub mod crew;
 pub mod file;

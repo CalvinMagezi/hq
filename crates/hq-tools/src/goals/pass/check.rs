@@ -99,9 +99,46 @@ pub(super) fn check_job(
             .map(|p| format!("{} said: {}", p.author, p.post.body))
             .collect(),
         evidence,
+        record: record(env, goal, task)?,
         hosts: goal.spec.in_scope.hosts.clone(),
         repos: goal.spec.in_scope.repos.clone(),
     })
+}
+
+/// Most steps of one done line named in the record a check reads.
+const RECORD_STEPS: usize = 20;
+
+/// Which agents HQ started on this step and on the others of its done line. HQ wrote it down
+/// itself, so it can show that whoever looked at a piece of work is not whoever made it.
+fn record(env: &Env<'_>, goal: &Goal, task: &GoalTask) -> Result<Vec<String>> {
+    let mut tasks = env.db.with_conn(|c| goals::tasks(c, &goal.id))?;
+    tasks.retain(|t| {
+        t.line == task.line && (t.task_id == task.task_id || !t.dropped || t.verified_at.is_some())
+    });
+    // The step being checked first, so a long line never leaves it out.
+    tasks.sort_by_key(|t| t.task_id != task.task_id);
+    let mut out = Vec::new();
+    for t in tasks.iter().take(RECORD_STEPS) {
+        let agents = env
+            .db
+            .with_conn(|c| goals::helper_harnesses(c, &t.task_id))?;
+        let agents: Vec<String> = agents.into_iter().filter(|a| !a.is_empty()).collect();
+        if agents.is_empty() {
+            continue;
+        }
+        let this = if t.task_id == task.task_id {
+            ", the step being checked"
+        } else {
+            ""
+        };
+        out.push(format!(
+            "{} ({}{this}): HQ started {} on it",
+            t.display_id,
+            t.title,
+            agents.join(" and ")
+        ));
+    }
+    Ok(out)
 }
 
 /// The worktrees HQ made for the helpers on a code step.
@@ -371,6 +408,7 @@ pub(super) async fn judge(
         .map(|t| {
             json!({
                 "step": t.title,
+                "worked_by": env.db.with_conn(|c| goals::helper_harnesses(c, &t.task_id)).unwrap_or_default(),
                 "shown": claims(t, &posts).iter().map(|p| p.post.to_json()).collect::<Vec<_>>(),
             })
         })

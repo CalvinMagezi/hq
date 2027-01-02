@@ -8,6 +8,12 @@ use super::*;
 
 /// A helper whose screen has not changed for this long loses its step.
 const QUIET_SECS: i64 = 2 * 3600;
+/// A helper still at a usage limit or sign-in screen after this long loses its step. Longer than
+/// the supervisor's stall time, so moving the same work to another agent is tried first.
+const FAILED_SECS: i64 = 15 * 60;
+/// A helper that changed nothing, posted nothing and showed nothing new for this long loses its
+/// step.
+const IDLE_SECS: i64 = 20 * 60;
 /// How long a helper may be on a step before the owner is told, whatever its screen does.
 const LONG_SECS: i64 = 4 * 3600;
 /// A question this soon after the start, never answered, is the helper's opening one.
@@ -74,19 +80,37 @@ pub(super) fn agent_of(text: &str) -> Option<&str> {
     rest.split_once(')').map(|(agent, _)| agent)
 }
 
-/// Why a helper that has shown nothing new for hours loses its step, if it has.
-pub(super) async fn silent(env: &Env<'_>, session: &str) -> Result<Option<String>> {
+/// A helper that has stopped getting anywhere.
+pub(super) struct Stopped {
+    pub why: String,
+    /// It never got going, so its start should not count.
+    pub never_began: bool,
+}
+
+/// Why a helper whose screen stands still loses its step, if it does. The screen says so when it
+/// ends in a limit or a refused sign-in, and otherwise what it left behind does. `at_prompt` is a
+/// helper with a question up, which has its own, longer time.
+pub(super) async fn silent(
+    env: &Env<'_>,
+    goal: &Goal,
+    h: &Helper,
+    at_prompt: bool,
+) -> Result<Option<Stopped>> {
+    let session = &h.session_id;
     let Some(since) = env.crew.quiet_since(session).await else {
         return Ok(None);
     };
     let secs = env.now - since;
+    if secs < FAILED_SECS {
+        return Ok(None);
+    }
     // One that waits on the owner's card is not silent, and stopping it would withdraw the card.
     let asked = env
         .db
         .with_conn(|c| hq_db::owner_asks::waiting(c, env.now))?
         .iter()
-        .any(|w| w.ask.dedup_key.contains(session));
-    if secs < QUIET_SECS || asked {
+        .any(|w| w.ask.dedup_key.contains(session.as_str()));
+    if asked {
         return Ok(None);
     }
     let agent = env
@@ -94,10 +118,41 @@ pub(super) async fn silent(env: &Env<'_>, session: &str) -> Result<Option<String
         .with_conn(|c| hq_db::harness_sessions_registry::get(c, session))?
         .map(|row| row.harness)
         .unwrap_or_default();
-    Ok(Some(format!(
-        "session `{session}` ({agent}) showed nothing new on its screen for {} hours",
-        secs / 3600
-    )))
+    let named = format!("session `{session}` ({agent})");
+    if let Some(words) = env.crew.lane_failure(session).await {
+        let untouched = env.crew.untouched(session).await;
+        let left = if untouched {
+            ""
+        } else {
+            ". Anything it changed is still in its folder"
+        };
+        return Ok(Some(Stopped {
+            why: format!("{named} stopped because {words}{left}"),
+            never_began: untouched,
+        }));
+    }
+    if secs >= QUIET_SECS {
+        return Ok(Some(Stopped {
+            why: format!(
+                "{named} showed nothing new on its screen for {} hours",
+                secs / 3600
+            ),
+            never_began: false,
+        }));
+    }
+    let idle = secs >= IDLE_SECS
+        && !at_prompt
+        && !env
+            .db
+            .with_conn(|c| goals::has_posted(c, &goal.id, session))?
+        && env.crew.untouched(session).await;
+    Ok(idle.then(|| Stopped {
+        why: format!(
+            "{named} showed nothing new for {} minutes and changed no file",
+            secs / 60
+        ),
+        never_began: false,
+    }))
 }
 
 /// Says once that a helper has been a long time on its step. It is left to work.

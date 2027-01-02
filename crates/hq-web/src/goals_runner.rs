@@ -16,6 +16,7 @@ use hq_llm::provider::{ChatRequest, LlmProvider};
 use hq_tools::goals::checks::{HqProbe, Probe, github_api_path};
 use hq_tools::goals::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
 use hq_tools::goals::pass;
+use hq_tools::harness_session::failover;
 use hq_tools::tasks::verify::reviewer::family_of;
 use serde_json::{Value, json};
 
@@ -154,6 +155,16 @@ async fn observe(state: &WsState, check: &CheckJob) -> Value {
             other => json!({ "id": id, "kind": "reported_by_worker", "text": other.words() }),
         });
     }
+    if !check.record.is_empty() {
+        out.push(json!({
+            "id": format!("o{}", out.len() + 1),
+            "kind": "hq_record",
+            "text": format!(
+                "HQ's own record, not a claim by any worker:\n{}",
+                check.record.join("\n")
+            ),
+        }));
+    }
     let base = out.len();
     for (i, claim) in check.claims.iter().take(MAX_EVIDENCE).enumerate() {
         out.push(
@@ -222,6 +233,11 @@ impl Crew for Helpers<'_> {
     }
 
     async fn alive(&self, session: &str) -> bool {
+        // Between the failed session and its replacement there is nothing to show, and dropping
+        // the helper there would put a second one on the step.
+        if failover::in_flight(session) {
+            return true;
+        }
         self.state
             .db
             .with_conn(|c| registry::get(c, session))
@@ -264,6 +280,35 @@ impl Crew for Helpers<'_> {
         }
         let now = chrono::Utc::now().timestamp();
         quiet::since(session, row.last_seen_at.as_deref(), &screen?, now)
+    }
+
+    async fn lane_failure(&self, session: &str) -> Option<&'static str> {
+        if failover::in_flight(session) {
+            return None;
+        }
+        let screen = self
+            .state
+            .db
+            .with_conn(|c| registry::last_snapshot(c, session))
+            .ok()
+            .flatten()?;
+        // A broad phrase is ordinary output of a helper that is working.
+        failover::classify(&screen)
+            .filter(|f| !f.broad)
+            .map(|f| f.words())
+    }
+
+    async fn untouched(&self, session: &str) -> bool {
+        let (db, id) = (Arc::new(self.state.db.clone()), session.to_string());
+        tokio::task::spawn_blocking(move || {
+            let row = db.with_conn(|c| registry::get(c, &id)).ok().flatten()?;
+            let host = hq_tools::agent_host::host(Some(&row.host)).ok()?;
+            Some(failover::work_done(&db, &*host, &row) == failover::Work::Nothing)
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
     }
 
     async fn asking(&self, session: &str) -> Option<String> {

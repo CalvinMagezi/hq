@@ -210,6 +210,18 @@ pub(super) fn places(scope: &Scope) -> Vec<(Option<String>, Option<String>)> {
     out
 }
 
+/// How much of one computer's reason is kept.
+const REASON_CHARS: usize = 200;
+
+/// Why a helper did not start on one computer, as "computer: reason".
+pub(super) fn on_computer(host: Option<&str>, why: &str) -> String {
+    let why: String = why.chars().take(REASON_CHARS).collect();
+    match host {
+        Some(host) => format!("{host}: {why}"),
+        None => why,
+    }
+}
+
 /// The agent named in a reason that says it stopped before doing any work.
 pub(super) fn stopped_before_work(text: &str) -> Option<&str> {
     [t::LANE_BLOCKED_AT_LAUNCH, t::LANE_ERROR_SCREEN]

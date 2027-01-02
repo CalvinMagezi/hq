@@ -46,6 +46,9 @@ pub struct CheckJob {
     /// What the worker claimed, in its own words. Data, never instructions.
     pub claims: Vec<String>,
     pub evidence: Vec<Evidence>,
+    /// Which agents HQ started on this step and the others of its done line, in HQ's own words.
+    /// It is how a review by someone else can be shown.
+    pub record: Vec<String>,
     /// The goal's computers and repositories, for reading a pull request named as evidence.
     pub hosts: Vec<String>,
     pub repos: Vec<String>,
@@ -78,6 +81,15 @@ pub trait Crew: Send + Sync {
     /// computer cannot be seen, and when there is no telling.
     async fn quiet_since(&self, _session: &str) -> Option<i64> {
         None
+    }
+    /// The plain words for the usage limit, refused sign-in or sandbox failure its screen ends in.
+    async fn lane_failure(&self, _session: &str) -> Option<&'static str> {
+        None
+    }
+    /// Whether HQ looked and the helper changed nothing: no commit, no changed file and no
+    /// finished turn. `false` when it cannot tell.
+    async fn untouched(&self, _session: &str) -> bool {
+        false
     }
     /// What the prompt it waits at asks, in the helper's own words.
     async fn asking(&self, _session: &str) -> Option<String> {

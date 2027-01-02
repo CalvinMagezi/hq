@@ -73,9 +73,9 @@ function helperLine(h: Now['working'][number]) {
 
 /** The first thing on a goal's page: who is on it, whether the owner is needed, and what to tap. */
 export function GoalNow({ goal, busy, onKeepGoing, onResume }: { goal: Goal; busy: boolean; onKeepGoing: () => void; onResume: () => void }) {
-  const { kind, working, updated_at } = goal.now
+  const { kind, working, updated_at, blockers = [] } = goal.now
   const text = body(goal)
-  const nothingNeeded = kind === 'working' || kind === 'idle' || kind === 'waiting_outside'
+  const nothingNeeded = (kind === 'working' || kind === 'idle' || kind === 'waiting_outside') && !blockers.some((b) => b.you)
   return (
     <section className="a-card" aria-label={t(HEAD[kind])} data-testid="goal-now">
       <div className="flex items-center gap-2">
@@ -87,6 +87,14 @@ export function GoalNow({ goal, busy, onKeepGoing, onResume }: { goal: Goal; bus
         <div key={`${h.step}-${h.since}`} className="flex flex-col">
           <span className="a-body-sm">{h.step}</span>
           <span className="a-cap a-muted">{helperLine(h)}</span>
+        </div>
+      ))}
+      {blockers.length > 0 && <b className="a-label">{t('goals_blockers')}</b>}
+      {blockers.map((b) => (
+        <div key={`${b.step}-${b.why}`} className="flex flex-col" data-testid="goal-blocker">
+          <span className="a-body-sm">{b.step}</span>
+          <span className="a-cap a-muted">{b.why}</span>
+          <span className={`a-cap ${b.you ? 'a-warn-t' : 'a-muted'}`}>{b.next}</span>
         </div>
       ))}
       {updated_at !== null && <span className="a-cap a-muted">{t('goals_updated', { age: relTime(updated_at * 1000) })}</span>}
