@@ -126,12 +126,12 @@ object PairingWords {
     const val MOVE_START = "Starting the move."
     const val TAKEOVER_BUTTON = "Make this phone the HQ"
     const val TAKEOVER_TITLE = "Make this phone the HQ?"
-    const val TAKEOVER_WARNING = "This replaces what is on this phone with the last copy it holds of that HQ, and then runs HQ here. Anything written there after that copy stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Type the seven backup words to open the copy. They are used once and not kept."
+    const val TAKEOVER_WARNING = "This replaces what is on this phone with the last copy it holds of that HQ, and then runs HQ here. Anything written there after that copy stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Connected apps such as Claude stay on hold until you turn them back on. Type the seven backup words to open the copy. They are used once and not kept."
     const val TAKEOVER_HINT = "Seven backup words"
 
     /** The take-over dialog when this phone keeps a live copy: nothing to type. */
     fun liveTakeOverWarning(atMs: Long, nowMs: Long): String =
-        "This replaces what is on this phone with the live copy it keeps of that HQ, ${liveAge(atMs, nowMs)}, and then runs HQ here. Anything written there after that stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Once it is back, it keeps a live copy of this one."
+        "This replaces what is on this phone with the live copy it keeps of that HQ, ${liveAge(atMs, nowMs)}, and then runs HQ here. Anything written there after that stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Once it is back, it keeps a live copy of this one. Connected apps such as Claude stay on hold until you turn them back on."
 
     const val MOVE_LEAVES_LOCKBOX = "Logins and keys in the Lockbox stay on that phone."
     const val NO_AI_KEY = "This phone has no AI key of its own, so HQ may not be able to answer here until you add one in Settings."
@@ -179,13 +179,16 @@ object PairingWords {
     const val CONNECTOR_CLOSE = "Close the window"
     const val CONNECTOR_CONNECTED = "Connected"
     const val CONNECTOR_DISCONNECT = "Disconnect"
+    const val CONNECTOR_RESUME = "Turn back on"
+    const val CONNECTOR_HELD = "Apps on hold cannot reach HQ until you turn them back on. They were put on hold because HQ was moved or restored, and a copy cannot know what you disconnected after it was made."
     const val CONNECTOR_NONE_CONNECTED = "Nothing is connected yet."
     const val CONNECTOR_CHANGE = "To change what one may do, open Activity in Settings, then Who can get in."
 
     fun connectorWindow(untilMs: Long): String = "Open until ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(untilMs))}. Press Connect in the other app now. It takes one connection."
     fun grantLine(g: example.hq.spike.bridge.ConnectorGrant, now: Long): String {
         val used = g.lastUsedAt?.let { agoText(now - it * 1_000L) } ?: "never used"
-        return "${g.label.ifBlank { g.client.ifBlank { "An app" } }} · ${g.scope.replace('_', ' ')} · $used"
+        val state = if (g.held) "on hold" else used
+        return "${g.label.ifBlank { g.client.ifBlank { "An app" } }} · ${g.scope.replace('_', ' ')} · $state"
     }
     private fun agoText(ms: Long): String = when {
         ms < 60_000L -> "used just now"

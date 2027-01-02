@@ -12,6 +12,7 @@ export interface ConnectionsProps {
   /** Absent while it loads, or from an HQ that does not say. */
   connector?: ConnectorStatus
   onDisconnect: (connection: Connection) => void
+  onTurnBackOn: (connection: Connection) => void
   onScope: (connection: Connection, scope: GrantScope) => void
   onAllowNew: () => void
   onCloseNew: () => void
@@ -44,6 +45,7 @@ export function Connections(p: ConnectionsProps) {
                 <span className="block a-cap a-muted">
                   {[scopeTitle(c.can), c.last_used_at ? t('act_last_used', { when: relTime(c.last_used_at, p.nowMs) }) : t('act_never_used')].join(' · ')}
                 </span>
+                {c.held && <span className="block a-cap a-warn-t">{t('act_held')}</span>}
                 {open?.id === c.id && open.what === 'disconnect' && <span className="block a-cap a-warn-t">{t('act_disconnect_note')}</span>}
               </div>
               {open?.id === c.id && open.what === 'disconnect' ? (
@@ -57,15 +59,21 @@ export function Connections(p: ConnectionsProps) {
                 </span>
               ) : (
                 <span className="flex gap-2">
-                  <button
-                    type="button"
-                    className="a-btn secondary compact"
-                    disabled={!idle}
-                    aria-expanded={open?.id === c.id}
-                    onClick={() => setOpen(open?.id === c.id ? null : { id: c.id, what: 'access', scope: c.can })}
-                  >
-                    {t('act_change_access')}
-                  </button>
+                  {c.held ? (
+                    <button type="button" className="a-btn secondary compact" disabled={!idle} aria-busy={p.busy === c.id || undefined} onClick={() => p.onTurnBackOn(c)}>
+                      {t('act_turn_back_on')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="a-btn secondary compact"
+                      disabled={!idle}
+                      aria-expanded={open?.id === c.id}
+                      onClick={() => setOpen(open?.id === c.id ? null : { id: c.id, what: 'access', scope: c.can })}
+                    >
+                      {t('act_change_access')}
+                    </button>
+                  )}
                   <button type="button" className="a-btn quiet danger compact" disabled={!idle} onClick={() => setOpen({ id: c.id, what: 'disconnect' })}>
                     {t('act_disconnect')}
                   </button>

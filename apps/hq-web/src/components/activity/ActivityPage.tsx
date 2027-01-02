@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { PaneHead, Panes } from '~/components/ui/Panes'
-import { disconnect, fetchActivity, fetchReach, setKeyPaused, type When } from '~/lib/agentActivityApi'
+import { disconnect, fetchActivity, fetchReach, setKeyPaused, turnBackOn, type When } from '~/lib/agentActivityApi'
 import { toastNotice } from '~/lib/toast'
 import { allowNewConnection, closeConnectionWindow, fetchConnectorStatus, setGrantScope } from '~/lib/connectorApi'
 import { t } from '~/strings'
@@ -110,6 +110,7 @@ export function ActivityPage({ search, onSearch }: { search: ActivitySearch; onS
                     connections={{
                       connector: connector.data,
                       onDisconnect: (c) => change.mutate({ id: c.id, run: () => disconnect(c.id) }),
+                      onTurnBackOn: (c) => change.mutate({ id: c.id, run: () => turnBackOn(c.id) }),
                       onScope: (c, scope) => change.mutate({ id: c.id, run: () => setGrantScope(c.id, c.can, scope) }),
                       onAllowNew: () => change.mutate({ id: NEW_CONNECTION, run: allowNewConnection }),
                       onCloseNew: () => change.mutate({ id: NEW_CONNECTION, run: closeConnectionWindow }),

@@ -4463,6 +4463,8 @@ export const en = {
   act_paused: "Paused",
   act_pause: "Pause",
   act_resume: "Resume",
+  act_held: "On hold since HQ was moved or restored. Turn it back on only if you still want it.",
+  act_turn_back_on: "Turn back on",
   act_disconnect: "Disconnect",
   act_disconnect_sure: "Disconnect for good",
   act_disconnect_note: "To come back, it must be connected again from its app.",

@@ -1,13 +1,16 @@
 //! `hq machines`: the machine registry. `list` shows every computer and phone HQ knows with its
 //! last typed facts; `look` asks every computer for new facts now; `set` changes what a machine is
 //! for (its roles, priority and kind), which a look never overwrites; `forget` removes one.
+//! `inventory` and `plan` are the dry run of `hq_core::capability`: they start and send nothing.
 //!
 //! Read and written on this machine's database. Facts are numbers and program names only.
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::Subcommand;
+use hq_core::capability::{self, Advertisement, Plan, Report, Status};
 use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_db::machines as registry;
@@ -23,6 +26,21 @@ pub enum MachinesAction {
     },
     /// Ask every computer for its facts now, then list
     Look {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// What each machine can take now, as JSON (hq.capability.v1). Changes nothing
+    Inventory {
+        /// A plan file whose `declared` section names each machine's site
+        #[arg(long)]
+        plan: Option<PathBuf>,
+    },
+    /// Dry run: where each job in a plan file could go and why not elsewhere. Starts and sends
+    /// nothing. A plan that lists its own `devices` replays offline
+    Plan {
+        /// The plan (hq.placement_plan.v1, see docs/DEVICE_PLACEMENT.md)
+        file: PathBuf,
         /// Print JSON
         #[arg(long)]
         json: bool,
@@ -74,10 +92,27 @@ pub enum MachinesAction {
 }
 
 pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
-    let db = Database::open(&config.db_path())?;
     let mut out = std::io::stdout();
+    // A replay reads the file and nothing else, so it runs on a machine with no HQ data.
+    if let MachinesAction::Plan { file, json } = &action {
+        return plan(config, file, *json, &mut out);
+    }
+    let db = Database::open(&config.db_path())?;
     match action {
         MachinesAction::List { json } => show(&db, json, &mut out),
+        MachinesAction::Plan { .. } => unreachable!("answered above"),
+        MachinesAction::Inventory { plan } => {
+            let declared = match plan {
+                Some(file) => read_plan(&file)?.declared,
+                None => Default::default(),
+            };
+            let mut ads = advertisements(&db)?;
+            for ad in &mut ads {
+                ad.site_id = declared.get(&ad.node_id).and_then(|d| d.site_id.clone());
+            }
+            writeln!(out, "{}", serde_json::to_string_pretty(&ads)?)?;
+            Ok(())
+        }
         MachinesAction::Look { json } => {
             let hosts = hq_tools::agent_host::all_hosts()?;
             hq_tools::machines::refresh(&db, hosts);
@@ -164,6 +199,82 @@ pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn read_plan(file: &Path) -> Result<Plan> {
+    let text = std::fs::read_to_string(file)
+        .with_context(|| format!("could not read {}", file.display()))?;
+    Plan::parse(&text).with_context(|| format!("{} is not a plan HQ can read", file.display()))
+}
+
+/// Every machine HQ knows as an advertisement, from the registry alone: no machine is asked.
+fn advertisements(db: &Database) -> Result<Vec<Advertisement>> {
+    let running = db.with_conn(hq_db::harness_sessions_registry::count_active_by_host)?;
+    let phone = hq_tools::machines::on_phone_hub();
+    Ok(hq_tools::machines::listed(db, phone)
+        .into_iter()
+        .map(|m| {
+            let facts = m
+                .facts
+                .as_deref()
+                .and_then(|j| serde_json::from_str(j).ok());
+            let row = capability::Row {
+                answered: m.checked_at.map(|_| m.reachable()),
+                running: running
+                    .get(&m.id)
+                    .map_or(0, |n| u32::try_from(*n).unwrap_or(0)),
+                node_id: m.id,
+                roles: m.roles,
+                last_seen: m.last_seen,
+                facts_at: m.facts_at,
+            };
+            capability::advertise(row, facts.as_ref(), hq_tools::machines::STALE_SECS)
+        })
+        .collect())
+}
+
+fn plan(config: &HqConfig, file: &Path, json: bool, out: &mut impl Write) -> Result<()> {
+    let mut plan = read_plan(file)?;
+    let (devices, now) = match plan.devices.take() {
+        Some(devices) => (
+            devices,
+            plan.now
+                .context("a plan that lists its own devices must say `now`")?,
+        ),
+        None => {
+            let db = Database::open(&config.db_path())?;
+            let now = chrono::Utc::now().timestamp();
+            let gib = config.agent_host.placement.need_gib();
+            plan.compute_free_bytes
+                .get_or_insert((gib * f64::from(1u32 << 30)) as u64);
+            (advertisements(&db)?, now)
+        }
+    };
+    let report = capability::decide(&plan, &devices, now);
+    if json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
+    } else {
+        render_report(&report, out)?;
+    }
+    Ok(())
+}
+
+fn render_report(report: &Report, out: &mut impl Write) -> Result<()> {
+    writeln!(out, "Dry run: nothing was started or sent.")?;
+    for d in &report.decisions {
+        match (d.status, &d.node_id) {
+            (Status::Placed, Some(node)) => writeln!(out, "{}: {node} ({})", d.job, d.why)?,
+            _ => writeln!(out, "{}: waits, {}", d.job, d.why)?,
+        }
+        if let Some(next) = &d.next {
+            writeln!(out, "  next: {next}")?;
+        }
+        for e in &d.excluded {
+            let why: Vec<&str> = e.blockers.iter().map(|b| b.reason.as_str()).collect();
+            writeln!(out, "  not {}: {}", e.node_id, why.join("; "))?;
+        }
+    }
+    Ok(())
 }
 
 fn render_audit(rows: &[hq_db::machine_grants::Audit], out: &mut impl Write) -> Result<()> {
@@ -401,6 +512,23 @@ mod tests {
         assert!(text.contains("native (native, laptop) answering: voter, priority 10"));
         assert!(text.contains("9.0 GB free · battery 80%, charging · network wifi · up 2h"));
         assert!(text.contains("! Only 9.0 GB of disk left."));
+    }
+
+    #[test]
+    fn a_plan_with_its_own_devices_replays_with_no_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plan.json");
+        std::fs::write(
+            &file,
+            include_str!("../../../hq-core/src/capability/samples/h1-lab-plan.json"),
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        plan(&HqConfig::default(), &file, false, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("render-room: node-b ("), "{text}");
+        assert!(text.contains("send-model: waits"), "{text}");
+        assert!(text.contains("  not node-a: 1.9 MB is left"), "{text}");
     }
 
     #[test]

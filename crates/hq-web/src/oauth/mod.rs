@@ -61,6 +61,7 @@ pub(crate) fn routes(
             post(consent::remove_client),
         )
         .route("/api/oauth/grants/{id}/revoke", post(consent::revoke_grant))
+        .route("/api/oauth/grants/{id}/resume", post(consent::resume_grant))
         .route(
             "/api/oauth/grants/{id}/scope",
             post(consent::set_grant_scope),

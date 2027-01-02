@@ -149,6 +149,31 @@ pub(crate) async fn revoke_grant(
     }
 }
 
+/// Turns back on a connection held since HQ was moved or restored (`hq_db::copy_hold`).
+/// Owner-only, like giving more.
+pub(crate) async fn resume_grant(
+    State(state): State<Arc<WsState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    credential: Option<axum::Extension<WebCredential>>,
+) -> Response {
+    if let Some(refused) = require_owner(&state, &headers, credential.as_ref().map(|e| &e.0)).await
+    {
+        return refused;
+    }
+    let resumed = state
+        .db
+        .with_conn(|c| hq_db::copy_hold::resume_grant(c, &id, super::now()));
+    match resumed {
+        Ok(true) => {
+            tracing::warn!(grant = %id, "oauth: the owner turned a held connection back on");
+            Json(json!({ "resumed": true })).into_response()
+        }
+        Ok(false) => refuse(StatusCode::NOT_FOUND, "no held grant with that id"),
+        Err(e) => db_error(e),
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct ScopeBody {
     scope: String,

@@ -2,8 +2,28 @@
 
 The question: can one spare Android phone serve a small site on its local network with no internet,
 and lose nothing through restarts, a locked screen, a pulled charger and a full disk? This records a
-first pass on a Linux build of the phone's feature set, and the steps for the run on a phone. **No
-phone was used for any number below.**
+first pass on a Linux build of the phone's feature set, a first pass on a real phone, and the steps
+for the run. Restart, power cut, full storage and an unplugged lock have not been tried on a phone.
+
+## Measured on a phone
+
+A Galaxy Note 10+ (SM-N975U, Android 12, security patch 2023-08-01), on USB power, reached over
+`adb`, with a test copy of the app beside the installed one. 1,000 made-up records.
+
+| Check | Result |
+|---|---|
+| Save, p50 / p95 / max | 49 ms / 77 ms / 133 ms. Read p50 39 ms |
+| Test app memory | about 180 MB, near-empty vault. Not exempt from battery optimisation |
+| Same record sent again | the original is returned (20 of 20) |
+| Same id with different content | the original is returned with no error (20 of 20): **the new content is dropped** |
+| Force stop and reopen | answering again in 2.4 s, 1,000 of 1,000 intact |
+| Screen locked, about 20 minutes | locked and answering at all 20 one-minute checks, 100 new saves kept |
+| Backup from Settings | worked with no account. Not restored yet |
+| First start | no account needed. An obviously fake model key was accepted without a check, and Settings then said "Connected" |
+
+The phone stayed online and a computer was needed to install and sign in, so a first start without
+internet is not proven. A first lock run was discarded: the phone unlocked itself after 9 s, cause
+unknown.
 
 ## Measured on Linux
 
@@ -34,7 +54,7 @@ Two faults the run found are fixed with this document:
 
 ## What the phone app does not do today
 
-Read from the code, not tried on a phone.
+Read from the code. Only the fake model key was tried on a phone.
 
 - **Nothing on the local network can open its web app.** The app always binds the web server to
   `127.0.0.1`. Another device gets in only through the bridge: a second phone running the HQ app, or
@@ -93,7 +113,8 @@ away. A test copy beside the installed app is built with `-Phq.appId=online.agen
    settings ([KEEP_RUNNING.md](../KEEP_RUNNING.md)).
 2. Install, finish first start, and note every step that needed the internet, an account or a
    computer.
-3. Reach it from the computer: `adb forward tcp:47480 tcp:5678` (`tcp:5699` for the test copy). Make a sign-in code in Settings,
+3. Reach it from the computer: `adb forward tcp:47480 tcp:5678` (`tcp:5699` for the test copy). If the
+   computer runs its own `hq bridge`, 47480 is taken: forward another port and pass it as `--url`. Make a sign-in code in Settings,
    Devices, run `scripts/phone-hq.sh signin <code>`, and use
    `--token-file ~/.hq/phone-report-token` below.
 4. Pull the router's internet cable. Pair the second device, direct only (Relay row: `none`).
