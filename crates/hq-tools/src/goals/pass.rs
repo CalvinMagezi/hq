@@ -5,6 +5,7 @@
 use super::answers::{self, DAY};
 use super::checks::{self, Outcome, Probe, Untested};
 use super::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
+use super::reach;
 use super::recall;
 use super::{
     charter_scope, file, has_open_card, key, note, owner_said, plan, raise, waiting_on_owner,
@@ -26,6 +27,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 mod check;
+mod move_to;
 mod next;
 mod resume;
 mod unblock;
@@ -149,9 +151,10 @@ async fn one(env: &Env<'_>, goal: &Goal) -> Result<()> {
     let goal = &env.goal(&goal.id)?;
     close_helpers(env, goal).await?;
     resume::take_back(env, goal)?;
-    check_tasks(env, goal).await?;
+    let worked = reach::as_worked(env.db, goal)?;
+    check_tasks(env, &worked).await?;
     resume::exhausted(env, goal)?;
-    lines(env, goal).await?;
+    lines(env, &worked).await?;
     let goal = env.goal(&goal.id)?;
     if !goal.state.is_running() {
         return Ok(());
@@ -509,6 +512,37 @@ fn prompt(goal: &Goal, task: &GoalTask, built_on: &[String]) -> String {
     text
 }
 
+/// How one try to start a helper went.
+enum Tried {
+    Started,
+    Wait,
+    Failed(String),
+}
+
+/// Asks for one helper, and counts it when it starts.
+async fn try_start(env: &Env<'_>, goal: &Goal, task: &GoalTask, job: &Job) -> Result<Tried> {
+    let session = match env.crew.start(job).await {
+        Ok(session) => session,
+        Err(NotStarted::Wait(_)) => return Ok(Tried::Wait),
+        Err(NotStarted::Failed(e)) => return Ok(Tried::Failed(e)),
+    };
+    let harness = env
+        .db
+        .with_conn(|c| hq_db::harness_sessions_registry::get(c, &session))?
+        .map(|row| format!(" ({})", row.harness))
+        .unwrap_or_default();
+    env.db.with_conn(|c| {
+        goals::add_helper(c, &goal.id, &task.task_id, &session, "work", env.now)?;
+        goals::count_start(c, &goal.id)
+    })?;
+    env.log(
+        goal,
+        "working",
+        &format!("{}: a helper started{harness}", task.display_id),
+    )?;
+    Ok(Tried::Started)
+}
+
 /// Starts helpers on free steps, up to the goal's number at once.
 async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
     watch::out_of_starts(env, goal)?;
@@ -552,52 +586,55 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
         let needs = resume::needs(env, task)?;
         let built_on = env.db.with_conn(|c| goals::built_on(c, &task.task_id))?;
         let (mut why, mut wait, mut started) = (Vec::new(), false, false);
+        let base = Job {
+            goal_id: goal.id.clone(),
+            task_id: task.task_id.clone(),
+            display_id: task.display_id.clone(),
+            title: task.title.clone(),
+            skill: task.skill.clone(),
+            prompt: prompt(goal, task, &built_on),
+            cwd: None,
+            host: None,
+            branch: (task.skill == "code").then(|| branch_of(&task.display_id)),
+            avoid,
+            needs,
+        };
         // The first pairings are each computer with its own folder: what they say is the reason.
         // The rest try folders listed for another computer, which mostly are not there.
         let own = goal.spec.in_scope.hosts.len().max(1);
-        for (i, (host, cwd)) in resume::places(&goal.spec.in_scope).into_iter().enumerate() {
+        let places = resume::places(&goal.spec.in_scope);
+        for (i, (host, cwd)) in places.iter().enumerate() {
+            let note = move_to::copy_note(env, goal, host.as_deref())?;
             let job = Job {
-                goal_id: goal.id.clone(),
-                task_id: task.task_id.clone(),
-                display_id: task.display_id.clone(),
-                title: task.title.clone(),
-                skill: task.skill.clone(),
-                prompt: prompt(goal, task, &built_on),
-                cwd,
-                host,
-                branch: (task.skill == "code").then(|| branch_of(&task.display_id)),
-                avoid: avoid.clone(),
-                needs: needs.clone(),
+                host: host.clone(),
+                cwd: cwd.clone(),
+                prompt: format!("{}{note}", base.prompt),
+                ..base.clone()
             };
-            match env.crew.start(&job).await {
-                Ok(session) => {
-                    let harness = env
-                        .db
-                        .with_conn(|c| hq_db::harness_sessions_registry::get(c, &session))?
-                        .map(|row| format!(" ({})", row.harness))
-                        .unwrap_or_default();
-                    env.db.with_conn(|c| {
-                        goals::add_helper(c, &goal.id, &task.task_id, &session, "work", env.now)?;
-                        goals::count_start(c, &goal.id)
-                    })?;
-                    env.log(
-                        goal,
-                        "working",
-                        &format!("{}: a helper started{harness}", task.display_id),
-                    )?;
-                    free -= 1;
-                    used += 1;
+            match try_start(env, goal, task, &job).await? {
+                Tried::Started => {
                     started = true;
                     break;
                 }
                 // A computer that is away reads as having no room, so the next one is asked.
-                Err(NotStarted::Wait(_)) => wait = true,
-                Err(NotStarted::Failed(e)) => {
+                Tried::Wait => wait = true,
+                Tried::Failed(e) => {
                     if i < own {
                         why.push(resume::on_computer(job.host.as_deref(), &e));
                     }
                 }
             }
+        }
+        if !started {
+            match move_to::another(env, goal, task, &base, &places, &mut why).await? {
+                Tried::Started => started = true,
+                Tried::Wait => wait = true,
+                Tried::Failed(_) => {}
+            }
+        }
+        if started {
+            free -= 1;
+            used += 1;
         }
         if !started && wait {
             return Ok(());

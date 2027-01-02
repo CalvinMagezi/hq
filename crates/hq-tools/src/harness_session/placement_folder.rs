@@ -28,7 +28,7 @@ pub struct Move {
 }
 
 /// The path under the home folder, for a folder under `/Users/<name>` or `/home/<name>`.
-fn under_home(cwd: &str) -> Option<&str> {
+pub(crate) fn under_home(cwd: &str) -> Option<&str> {
     let rest = cwd
         .strip_prefix("/Users/")
         .or_else(|| cwd.strip_prefix("/home/"))?;
@@ -47,7 +47,7 @@ fn run(host: &dyn HostBackend, cwd: &str, argv: &[&str]) -> Result<ExecOutcome, 
 }
 
 /// Whether `path` is a folder on `host`, or `None` when it cannot be asked.
-fn exists(host: &dyn HostBackend, path: &str) -> Option<bool> {
+pub(crate) fn exists(host: &dyn HostBackend, path: &str) -> Option<bool> {
     if let Some(known) = host.dir_exists(Path::new(path)) {
         return Some(known);
     }

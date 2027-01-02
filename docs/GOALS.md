@@ -112,6 +112,16 @@ A goal does not wait for you to notice that something stopped it.
   since HQ never merges.
 - **A computer that is away** is passed over for the next one the goal may use, with the folder
   listed in the same place (`hosts` and `folders` pair up in order).
+- **A computer that is on but lacks the project** gets it. When the goal names the repository and
+  the folder is named like it, HQ clones it from GitHub at the same place under that computer's
+  home, with the login already on that computer. A clone only adds a folder, and a folder already
+  there is used only if it is a working copy of the same repository.
+  The chat update says so. Work never pushed from another computer is not in the clone, and the
+  helper is told to say so if its step needs it. `agent_host.placement.goals_move: false` turns the
+  cloning off.
+- **No listed computer can take the step:** the step waits. Set
+  `agent_host.placement.goals_any_computer: true` to let HQ use another of your computers that is on
+  and has a coding agent; it and the folder are then added to what the goal's helpers may touch.
 - **A computer without the tools** is passed over: a code step that names cargo, Rust, npm, bun or
   Docker only starts where that program is installed.
 - **A check that cannot run** because its computer is away changes nothing: what was last seen

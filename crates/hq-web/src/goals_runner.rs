@@ -16,7 +16,8 @@ use hq_llm::provider::{ChatRequest, LlmProvider};
 use hq_tools::goals::checks::{HqProbe, Probe, github_api_path};
 use hq_tools::goals::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
 use hq_tools::goals::pass;
-use hq_tools::harness_session::failover;
+use hq_tools::goals::reach::{self, Brought};
+use hq_tools::harness_session::{Purpose, failover};
 use hq_tools::tasks::verify::reviewer::family_of;
 use serde_json::{Value, json};
 
@@ -73,6 +74,7 @@ impl Planner for Model<'_> {
 
 struct Helpers<'a> {
     state: &'a WsState,
+    config: &'a HqConfig,
     router: &'a hq_llm::router::LlmRouter,
     /// The models that may check a step, the default one first.
     checkers: Vec<String>,
@@ -321,6 +323,41 @@ impl Crew for Helpers<'_> {
         asked(event.detail.as_deref()?)
     }
 
+    async fn computers(&self, skill: &str, repo: Option<&str>) -> Vec<String> {
+        let purpose = match skill {
+            "code" => Purpose::Code,
+            _ => Purpose::Research,
+        };
+        let db = Arc::new(self.state.db.clone());
+        let (config, repo) = (self.config.clone(), repo.map(str::to_string));
+        tokio::task::spawn_blocking(move || {
+            let hosts = hq_tools::agent_host::all_hosts().ok()?;
+            let now = chrono::Utc::now().timestamp();
+            Some(reach::ready_computers(
+                &db,
+                &config,
+                &hosts,
+                purpose,
+                repo.as_deref(),
+                now,
+            ))
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+    }
+
+    async fn bring(&self, host: &str, folder: &str, repo: &str) -> Result<Brought, String> {
+        let (host, folder, repo) = (host.to_string(), folder.to_string(), repo.to_string());
+        tokio::task::spawn_blocking(move || {
+            let host = hq_tools::agent_host::host(Some(&host)).map_err(|e| e.to_string())?;
+            reach::bring(&*host, &folder, &repo)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+    }
+
     async fn review(&self, check: &CheckJob) -> Reviewed {
         let observations = observe(self.state, check).await;
         let model = Model {
@@ -408,6 +445,7 @@ pub(crate) fn tick(state: &Arc<WsState>) {
         checkers.extend(config.tasks.verification.reviewers());
         let crew = Helpers {
             state: &state,
+            config: &config,
             router: &router,
             checkers,
         };

@@ -26,6 +26,16 @@ pub struct PlacementConfig {
     /// folder it is the only other computer taken to hold that folder.
     #[serde(default)]
     pub repo_hosts: BTreeMap<String, String>,
+
+    /// A goal's step that no computer started gets the goal's repository cloned onto a listed
+    /// computer that is on and lacks it. Off, the step waits. Default on.
+    #[serde(default = "super::default_true")]
+    pub goals_move: bool,
+
+    /// With `goals_move`: when none of the computers a goal lists can take a step, HQ may also use
+    /// one it does not list. Default off, since that goes past what the goal was approved for.
+    #[serde(default)]
+    pub goals_any_computer: bool,
 }
 
 fn default_min_free_gib() -> f64 {
@@ -38,6 +48,8 @@ impl Default for PlacementConfig {
             enabled: true,
             min_free_gib: default_min_free_gib(),
             repo_hosts: BTreeMap::new(),
+            goals_move: true,
+            goals_any_computer: false,
         }
     }
 }

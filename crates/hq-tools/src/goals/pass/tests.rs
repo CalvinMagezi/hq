@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::super::crew::{CheckJob, Crew, Job, NotStarted, Planner, Reviewed};
 use super::super::has_open_card;
+use super::super::reach::Brought;
 use super::super::tests::{World, guests, world};
 use super::{Env, run};
 
@@ -38,6 +39,14 @@ struct Hands {
     failed: Mutex<Option<&'static str>>,
     /// The helpers changed nothing.
     clean: Mutex<bool>,
+    /// The computers that could take a moved step.
+    ready: Mutex<Vec<String>>,
+    /// Which folders are on which computer. `None`: every folder is everywhere.
+    have: Mutex<Option<Vec<(String, String)>>>,
+    /// A project cannot be cloned, and why.
+    no_clone: Mutex<Option<&'static str>>,
+    /// Every time a project was asked to be made ready.
+    asked_for: Mutex<Vec<(String, String)>>,
 }
 
 impl Hands {
@@ -57,6 +66,10 @@ impl Hands {
             quiet: Mutex::default(),
             failed: Mutex::default(),
             clean: Mutex::default(),
+            ready: Mutex::default(),
+            have: Mutex::default(),
+            no_clone: Mutex::default(),
+            asked_for: Mutex::default(),
         }
     }
 }
@@ -75,6 +88,12 @@ impl Crew for Hands {
         {
             // What a research start on an unreachable computer says.
             return Err(NotStarted::Wait(format!("no agent can take this on {h}")));
+        }
+        if let (Some(h), Some(cwd), Some(have)) =
+            (&job.host, &job.cwd, self.have.lock().unwrap().as_ref())
+            && !have.contains(&(h.clone(), cwd.clone()))
+        {
+            return Err(NotStarted::Failed(format!("{cwd} does not exist")));
         }
         let session = format!("helper-{}", self.jobs.lock().unwrap().len() + 1);
         let who = t::LeaseIdentity {
@@ -128,6 +147,33 @@ impl Crew for Hands {
 
     async fn asking(&self, _session: &str) -> Option<String> {
         self.asking.lock().unwrap().clone()
+    }
+
+    async fn computers(&self, _skill: &str, _repo: Option<&str>) -> Vec<String> {
+        self.ready.lock().unwrap().clone()
+    }
+
+    async fn bring(&self, host: &str, folder: &str, _repo: &str) -> Result<Brought, String> {
+        self.asked_for
+            .lock()
+            .unwrap()
+            .push((host.into(), folder.into()));
+        if let Some(why) = *self.no_clone.lock().unwrap() {
+            return Err(why.into());
+        }
+        // Each computer has its own home.
+        let name = folder.rsplit('/').next().unwrap_or_default();
+        let there = (host.to_string(), format!("/work/{host}/{name}"));
+        let mut have = self.have.lock().unwrap();
+        let have = have.get_or_insert_default();
+        let cloned = !have.contains(&there);
+        if cloned {
+            have.push(there.clone());
+        }
+        Ok(Brought {
+            folder: there.1,
+            cloned,
+        })
     }
 
     async fn review(&self, check: &CheckJob) -> Reviewed {
@@ -654,6 +700,149 @@ async fn a_computer_that_is_away_is_passed_over_for_the_next() {
     assert_eq!(jobs.len(), 1, "{id}");
     assert_eq!(jobs[0].host.as_deref(), Some("laptop"));
     assert_eq!(jobs[0].cwd.as_deref(), Some("/work/laptop"));
+}
+
+/// A goal on two computers, with one project whose repository it names.
+async fn on_two_computers(l: &Loop) -> String {
+    let mut args = guests(20);
+    args["in_scope"] = json!({
+        "hosts": ["air", "laptop"],
+        "folders": ["/work/air/app", "/work/laptop/app"],
+        "repos": ["example/app"],
+    });
+    args["first_steps"] = json!([{"title": "Look around", "line": 1, "skill": "research"}]);
+    l.w.started(args).await
+}
+
+fn charter_of(l: &Loop, goal: &str) -> hq_db::charters::Row {
+    let now = chrono::Utc::now().timestamp();
+    hq_db::charters::active_for_scope(&l.w.db, &hq_db::goals::charter_scope(goal), now)
+        .unwrap()
+        .expect("a charter")
+}
+
+#[tokio::test]
+async fn a_project_is_brought_to_a_listed_computer_that_is_on_and_lacks_it() {
+    let l = Loop::new();
+    let id = on_two_computers(&l).await;
+    l.hands.away.lock().unwrap().push("laptop".into());
+    *l.hands.have.lock().unwrap() = Some(Vec::new());
+    l.hands.ready.lock().unwrap().push("air".into());
+    l.pass().await;
+
+    let jobs = l.hands.jobs.lock().unwrap().clone();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].host.as_deref(), Some("air"));
+    assert_eq!(jobs[0].cwd.as_deref(), Some("/work/air/app"));
+    assert!(
+        jobs[0].prompt.contains("never pushed"),
+        "{}",
+        jobs[0].prompt
+    );
+    assert_eq!(logged(&l, &id, "brought"), 1);
+    assert_eq!(l.status(&id, "Look around"), t::STATUS_IN_PROGRESS);
+
+    // The next helper there is told the same, and nothing is cloned twice.
+    l.block("the site is down");
+    l.mind.replies.lock().unwrap().push(
+        json!({"steps": [{"title": "Ask elsewhere", "line": 1, "skill": "research"}]}).to_string(),
+    );
+    l.pass_at(60).await;
+    l.pass_at(120).await;
+    let jobs = l.hands.jobs.lock().unwrap().clone();
+    assert!(jobs.len() > 1, "{jobs:?}");
+    let next = jobs.last().unwrap();
+    assert!(next.prompt.contains("never pushed"), "{}", next.prompt);
+    assert_eq!(logged(&l, &id, "brought"), 1);
+}
+
+#[tokio::test]
+async fn allowed_any_computer_another_takes_the_step_and_the_charter_covers_it() {
+    let mut l = Loop::new();
+    l.config.agent_host.placement.goals_any_computer = true;
+    let id = on_two_computers(&l).await;
+    l.hands
+        .away
+        .lock()
+        .unwrap()
+        .extend(["air".into(), "laptop".into()]);
+    l.hands.ready.lock().unwrap().push("spare".into());
+    l.pass().await;
+
+    let jobs = l.hands.jobs.lock().unwrap().clone();
+    assert_eq!(jobs[0].host.as_deref(), Some("spare"));
+    assert_eq!(jobs[0].cwd.as_deref(), Some("/work/spare/app"));
+    let charter = charter_of(&l, &id);
+    assert!(
+        charter.hosts.iter().any(|h| h == "spare"),
+        "{:?}",
+        charter.hosts
+    );
+    assert!(charter.folders.iter().any(|f| f == "/work/spare/app"));
+}
+
+#[tokio::test]
+async fn a_computer_the_goal_does_not_list_is_left_alone_while_a_listed_one_is_on() {
+    let l = Loop::new();
+    on_two_computers(&l).await;
+    l.hands
+        .ready
+        .lock()
+        .unwrap()
+        .extend(["spare".into(), "air".into()]);
+    l.pass().await;
+    let jobs = l.hands.jobs.lock().unwrap().clone();
+    assert_eq!(jobs[0].host.as_deref(), Some("air"));
+    assert!(l.hands.asked_for.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_computer_the_goal_does_not_list_is_not_used_by_default() {
+    let l = Loop::new();
+    on_two_computers(&l).await;
+    l.hands
+        .away
+        .lock()
+        .unwrap()
+        .extend(["air".into(), "laptop".into()]);
+    l.hands.ready.lock().unwrap().push("spare".into());
+    l.pass().await;
+    assert!(l.hands.jobs.lock().unwrap().is_empty());
+    assert!(l.hands.asked_for.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn with_moving_off_the_step_waits_for_a_listed_computer() {
+    let mut l = Loop::new();
+    l.config.agent_host.placement.goals_move = false;
+    on_two_computers(&l).await;
+    l.hands.away.lock().unwrap().push("laptop".into());
+    *l.hands.have.lock().unwrap() = Some(Vec::new());
+    l.hands.ready.lock().unwrap().push("air".into());
+    l.pass().await;
+    assert!(l.hands.jobs.lock().unwrap().is_empty());
+    assert!(l.hands.asked_for.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_clone_that_fails_is_said_and_not_tried_again_at_once() {
+    let l = Loop::new();
+    let id = on_two_computers(&l).await;
+    *l.hands.have.lock().unwrap() = Some(Vec::new());
+    *l.hands.no_clone.lock().unwrap() = Some("fatal: could not read Username");
+    l.hands.ready.lock().unwrap().push("air".into());
+    l.pass().await;
+    l.pass_at(60).await;
+    assert_eq!(l.hands.asked_for.lock().unwrap().len(), 1);
+    let events = l.w.db.with_conn(|c| goals::events(c, &id, 50)).unwrap();
+    let said: Vec<_> = events.iter().filter(|e| e.kind == "not_started").collect();
+    assert_eq!(said.len(), 1, "{events:?}");
+    assert!(
+        said[0].text.contains("could not read Username"),
+        "{events:?}"
+    );
+    l.pass_at(3600).await;
+    assert_eq!(l.hands.asked_for.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
