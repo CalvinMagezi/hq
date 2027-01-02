@@ -44,6 +44,7 @@ mod envelope_api;
 mod error;
 mod fetch_sites_api;
 mod finance_api;
+mod follow_upstream;
 pub mod github_connect_api;
 pub mod gmail_ingest;
 mod goal_asks;
@@ -200,6 +201,8 @@ pub struct WsState {
     pub(crate) reply_journal: Option<ws::ReplyJournal>,
     /// Single-use tickets for opening `/ws` when a web token is set.
     pub(crate) ws_tickets: Arc<auth::WsTickets>,
+    /// Which HQ the app on this device is shown, when not this one (`follow_upstream`).
+    pub(crate) follow: follow_upstream::Follow,
     /// Live app-lock unlocks: only a request carrying one sees Private chats in search.
     pub(crate) unlocks: app_lock_api::Unlocks,
     /// The claude.ai connector's origins, when `mcp_connector` is on and valid.
@@ -276,6 +279,7 @@ impl WsState {
             web_bind_is_loopback,
             reply_journal: None,
             ws_tickets: Arc::new(auth::WsTickets::default()),
+            follow: Default::default(),
             unlocks: Default::default(),
             connector: None,
             connector_cfg: None,

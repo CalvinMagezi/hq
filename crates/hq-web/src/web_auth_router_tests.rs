@@ -508,7 +508,7 @@ async fn socket_uses_single_use_tickets_not_url_tokens() {
     );
     let ticket_elsewhere = local(
         "GET",
-        &format!("/api/spaces?ticket={}", state.ws_tickets.mint()),
+        &format!("/api/spaces?ticket={}", state.ws_tickets.mint(false)),
     )
     .body(Body::empty())
     .unwrap();
