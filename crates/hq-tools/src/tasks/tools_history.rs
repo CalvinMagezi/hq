@@ -85,7 +85,7 @@ impl HqTool for TaskHistoryTool {
         let caller = crate::harness_session::caller_session(&args).map(str::to_string);
         self.db.with_conn(move |c| {
             let task = t::get_task(c, &id)?.ok_or_else(|| anyhow!("no task found for that id"))?;
-            crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
+            crate::a2a::check_task_read(c, caller.as_deref(), &task.id)?;
             let checkpoints = t::list_checkpoints(c, &task.id, limit)?;
             let holders: Vec<Value> = t::list_work_sessions(c, &task.id, 5)?
                 .into_iter()

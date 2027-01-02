@@ -182,7 +182,52 @@ pub struct Scope {
     pub other: Vec<String>,
 }
 
+/// Most tasks one goal's scope can name, ranges written out.
+const MAX_NAMED_TASKS: usize = 200;
+
+/// `KEY-007` as its key, number and the number's width.
+fn task_ref(text: &str) -> Option<(&str, u32, usize)> {
+    let (key, number) = text.rsplit_once('-')?;
+    let digits =
+        !number.is_empty() && number.len() <= 6 && number.bytes().all(|b| b.is_ascii_digit());
+    let named = key.starts_with(|c: char| c.is_ascii_uppercase())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-');
+    (digits && named).then(|| number.parse().ok().map(|n| (key, n, number.len())))?
+}
+
 impl Scope {
+    /// The tasks the scope names by id, such as `APP-007`, `APP-005..APP-012` or `APP-005..012`.
+    pub fn named_tasks(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let words = self.other.iter().flat_map(|line| {
+            line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.'))
+        });
+        for word in words {
+            let word = word.trim_matches(['.', '-']);
+            let (first, last) = word.split_once("..").unwrap_or((word, word));
+            let Some((key, from, width)) = task_ref(first) else {
+                continue;
+            };
+            let to = match task_ref(last) {
+                Some((other, to, _)) if other == key => to,
+                Some(_) => continue,
+                None => match last.parse() {
+                    Ok(to) => to,
+                    Err(_) => continue,
+                },
+            };
+            for n in from..=to {
+                let id = format!("{key}-{n:0width$}");
+                if out.len() < MAX_NAMED_TASKS && !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        out
+    }
+
     /// Whether a step naming `folder` and `repo` stays inside. A step that names neither does.
     pub fn allows(&self, folder: Option<&str>, repo: Option<&str>) -> bool {
         let folder_ok = folder.is_none_or(|f| {

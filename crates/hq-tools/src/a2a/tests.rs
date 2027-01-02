@@ -1386,6 +1386,36 @@ fn the_access_check_applies_only_to_an_attested_caller() {
 }
 
 #[test]
+fn a_goals_helper_reads_the_tasks_its_scope_names_and_changes_none_of_them() {
+    let w = world();
+    with_tasks(&w);
+    w.db.with_conn(|c| {
+        let named = t::get_task(c, "tk-3")?.unwrap().display_id;
+        let spec = hq_core::goal::Spec::parse(&serde_json::json!({
+            "title": "Ship it", "why": "People need it",
+            "done": [{"text": "it ships", "check": "judged"}], "ends_in_days": 30,
+            "in_scope": {"other": [format!("the tasks {named}")]},
+        }))
+        .unwrap();
+        let goal = hq_db::goals::insert(c, &spec, hq_core::goal::State::Active, None, 1)?;
+        hq_db::goals::add_helper(c, &goal.id, "tk-1", "hs-a", "work", 1)?;
+        assert!(check_task_read(c, Some("hs-a"), "tk-3").is_ok());
+        assert!(check_task_access(c, Some("hs-a"), "tk-3").is_err());
+        assert!(
+            check_task_read(c, Some("hs-b"), "tk-3").is_err(),
+            "not a helper"
+        );
+        hq_db::goals::end_helper(c, "hs-a", 2)?;
+        assert!(
+            check_task_read(c, Some("hs-a"), "tk-3").is_err(),
+            "done with the goal"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn a_session_may_look_at_itself_its_parent_and_its_children_only() {
     let w = world();
     child_of(&w.db, "hs-a", "hs-kid", "tk-2", 1);

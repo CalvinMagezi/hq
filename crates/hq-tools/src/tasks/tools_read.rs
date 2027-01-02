@@ -159,7 +159,7 @@ impl HqTool for TaskListTool {
                 let scope = match &caller {
                     // A launched agent sees only the tasks it may use, so the scope is
                     // applied before paging and the total counts what it can see.
-                    Some(session) => Some(crate::a2a::task_scope(c, session)?),
+                    Some(session) => Some(crate::a2a::read_scope(c, session)?),
                     None => None,
                 };
                 let stale_ids: Option<std::collections::HashSet<String>> = if want_stale {
@@ -348,7 +348,7 @@ impl HqTool for TaskGetTool {
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
                 let task = t::get_task(c, &id)?
                     .ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
-                crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
+                crate::a2a::check_task_read(c, caller.as_deref(), &task.id)?;
                 let subtasks = t::list_subtasks(c, &task.id)?;
                 let dependents = t::list_dependents(c, &task.id)?;
                 let events = t::list_task_events(c, &task.id)?;

@@ -122,7 +122,7 @@ impl HqTool for TaskCommentListTool {
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
                 let task = t::get_task(c, &task_id)?
                     .ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
-                crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
+                crate::a2a::check_task_read(c, caller.as_deref(), &task.id)?;
                 t::list_comments(c, &task.id)
             })
             .await?;

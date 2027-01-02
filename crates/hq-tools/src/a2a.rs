@@ -1305,6 +1305,30 @@ pub fn check_task_access(
     )
 }
 
+/// The tasks a session may read: those it may also write, and for a goal's helper the ones the
+/// goal's scope names. The owner approved that scope with the goal.
+pub fn read_scope(
+    c: &rusqlite::Connection,
+    session: &str,
+) -> Result<std::collections::HashSet<String>> {
+    let mut scope = task_scope(c, session)?;
+    scope.extend(hq_db::goals::named_for_helper(c, session)?);
+    Ok(scope)
+}
+
+/// [`check_task_access`] for a tool that only reads.
+pub fn check_task_read(
+    c: &rusqlite::Connection,
+    caller: Option<&str>,
+    task_id: &str,
+) -> Result<()> {
+    let Some(session) = caller else { return Ok(()) };
+    if read_scope(c, session)?.contains(task_id) {
+        return Ok(());
+    }
+    check_task_access(c, caller, task_id)
+}
+
 /// Whether an agent in this state can take a new instruction now.
 pub fn can_receive(status: AgentStatus) -> bool {
     matches!(status, AgentStatus::Idle | AgentStatus::Done)
