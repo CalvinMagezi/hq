@@ -199,6 +199,7 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
             let Some(task) = tasks.iter().find(|x| x.task_id == h.task_id) else {
                 continue;
             };
+            let opening = waited.is_some_and(|w| watch::opening_question(env, &h, w));
             let why = match waited.filter(|s| *s >= resume::PROMPT_WAIT_SECS) {
                 Some(waited) => {
                     let harness = env
@@ -229,8 +230,12 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
             env.db
                 .with_conn(|c| goals::end_helper(c, &h.session_id, env.now))?;
             watch::got_stuck(env, &env.goal(&goal.id)?, task, &h, &why)?;
+            if opening {
+                watch::never_began(env, &env.goal(&goal.id)?, task, &h)?;
+            }
             continue;
         }
+        let mut turned_away = None;
         if !working {
             env.crew.stop(&h.session_id).await;
             if let Some(task) = tasks
@@ -244,6 +249,9 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
                     .unwrap_or_default();
                 if resume::stopped_before_work(&reason).is_some() {
                     watch::got_stuck(env, &env.goal(&goal.id)?, task, &h, &reason)?;
+                }
+                if watch::turned_away(&reason, &h.session_id) {
+                    turned_away = Some(task);
                 }
             }
             let handed_in = tasks.iter().find(|x| {
@@ -262,6 +270,9 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
         }
         env.db
             .with_conn(|c| goals::end_helper(c, &h.session_id, env.now))?;
+        if let Some(task) = turned_away {
+            watch::never_began(env, &env.goal(&goal.id)?, task, &h)?;
+        }
     }
     Ok(())
 }
@@ -296,8 +307,8 @@ fn paused_words(env: &Env<'_>, goal: &Goal, why: &str) -> Result<String> {
     let mut out = format!("HQ paused it: {why}.");
     if next::spent_starts(goal).is_some() {
         out.push_str(
-            " Every helper started since you last set it going counts, including ones that did \
-             no work.",
+            " Every helper that got going since you last set it going counts, even one that \
+             finished nothing.",
         );
     }
     out.push_str(&format!(

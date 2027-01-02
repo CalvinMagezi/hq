@@ -654,7 +654,7 @@ async fn a_goal_out_of_helper_starts_pauses_and_says_so() {
     assert_eq!(l.state(&id), "paused");
     assert!(l.open_card(&id, "paused"));
     let said = card_text(&l, "paused");
-    assert!(said.contains("including ones that did no work"), "{said}");
+    assert!(said.contains("even one that finished nothing"), "{said}");
     assert!(
         said.contains(&format!("Resume gives {budget} new helper starts")),
         "{said}"
@@ -776,6 +776,107 @@ async fn an_agent_that_gets_stuck_again_with_no_other_to_use_stops_the_starts() 
     assert_eq!(l.hands.jobs.lock().unwrap().len(), 2, "no third try");
     let said = card_text(&l, "blocked");
     assert!(said.contains("opencode helpers got stuck twice"), "{said}");
+}
+
+const DIALOG: &str = "stopped at a startup dialog before its prompt was typed";
+
+#[tokio::test]
+async fn a_start_stopped_at_its_startup_question_is_not_counted() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    assert_eq!(l.w.goal(&id).starts_used, 1);
+    l.block(&format!("session `helper-1` (opencode) {DIALOG}"));
+    l.pass_at(60).await;
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2);
+    assert_eq!(l.w.goal(&id).starts_used, 1, "only the second one counts");
+    assert_eq!(logged(&l, &id, "free_start"), 1);
+}
+
+#[tokio::test]
+async fn a_helper_that_had_done_work_before_an_error_screen_still_counts() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    let post: hq_core::goal::Post = serde_json::from_value(json!({
+        "kind": "tried_failed", "body": "the first list was out of date", "task": null,
+        "line": null, "source": null, "tried": null, "evidence": [], "item": null,
+        "answers": null,
+    }))
+    .unwrap();
+    l.w.db
+        .with_conn(|c| goals::add_post(c, &id, &post, "helper:helper-1", 0))
+        .unwrap();
+    l.block(
+        "session `helper-1` (opencode) stopped at an authentication or API error, so nothing ran",
+    );
+    l.pass_at(60).await;
+    assert_eq!(
+        l.w.goal(&id).starts_used,
+        l.hands.jobs.lock().unwrap().len() as i64,
+        "every start counts"
+    );
+    assert_eq!(logged(&l, &id, "free_start"), 0);
+}
+
+#[tokio::test]
+async fn an_opening_question_nobody_answered_is_not_counted_and_a_later_one_is() {
+    for (asked_after, used) in [(30, 1), (600, 2)] {
+        let l = Loop::new();
+        let id = l.w.started(guests(20)).await;
+        l.pass().await;
+        let now = chrono::Utc::now().timestamp();
+        *l.hands.waiting.lock().unwrap() = Some(now + asked_after);
+        l.pass_at(asked_after + 1860).await;
+        *l.hands.waiting.lock().unwrap() = None;
+        assert_eq!(*l.hands.stopped.lock().unwrap(), ["helper-1"]);
+        assert_eq!(
+            l.w.goal(&id).starts_used,
+            used,
+            "asked after {asked_after}s"
+        );
+    }
+}
+
+#[tokio::test]
+async fn no_more_starts_are_given_back_than_the_goal_had() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    let budget = l.w.goal(&id).spec.start_budget();
+    l.pass().await;
+    let now = chrono::Utc::now().timestamp();
+    for _ in 0..budget {
+        l.w.db
+            .with_conn(|c| goals::log(c, &id, "free_start", "one given back", now))
+            .unwrap();
+    }
+    l.block(&format!("session `helper-1` (opencode) {DIALOG}"));
+    l.pass_at(60).await;
+    assert_eq!(l.w.goal(&id).starts_used, 2);
+}
+
+#[tokio::test]
+async fn a_start_given_back_takes_down_the_card_that_said_they_ran_out() {
+    let l = Loop::new();
+    // No counted line, so a nearly spent allowance does not pause it for a low result.
+    let mut args = guests(20);
+    args["done"] = json!([{"text": "the room is booked", "check": "judged"}]);
+    let id = l.w.started(args).await;
+    l.pass().await;
+    let budget = l.w.goal(&id).spec.start_budget();
+    l.w.db
+        .with_conn(|c| goals::set_starts_used(c, &id, budget))
+        .unwrap();
+    let helpers = l.hands.jobs.lock().unwrap().len();
+    l.pass_at(60).await;
+    assert!(l.open_card(&id, "starts"));
+    l.block(&format!("session `helper-{helpers}` (opencode) {DIALOG}"));
+    l.pass_at(120).await;
+    assert!(!l.open_card(&id, "starts"));
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), helpers + 1);
+    assert_eq!(l.w.goal(&id).starts_used, budget);
+    l.pass_at(180).await;
+    assert!(l.open_card(&id, "starts"), "said again when they run out");
 }
 
 #[tokio::test]

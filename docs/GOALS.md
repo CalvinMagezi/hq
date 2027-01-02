@@ -125,7 +125,11 @@ A goal does not wait for you to notice that something stopped it.
   left to work, and HQ mentions it once.
 - **Helpers that get stuck the same way twice** when HQ had no other agent to use stop new starts:
   one card says why.
-- **The helper starts run out:** every start counts, also one that did no work. HQ says so at once.
+- **The helper starts run out:** every helper that got going counts, even one that finished nothing.
+  One stopped at its startup question, or at a sign-in or error screen, before it did anything does
+  not count, and neither does one whose question came in its first two minutes and was never
+  answered. At most as many starts again are given back this way, so 30 starts can never become more
+  than 60. HQ says as soon as they run out.
   While a helper is still listed as working, a card offers more and nothing is stopped. With none
   left, the goal pauses, and its card says what Resume gives.
 

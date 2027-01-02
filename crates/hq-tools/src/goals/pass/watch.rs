@@ -10,6 +10,63 @@ use super::*;
 const QUIET_SECS: i64 = 2 * 3600;
 /// How long a helper may be on a step before the owner is told, whatever its screen does.
 const LONG_SECS: i64 = 4 * 3600;
+/// A question this soon after the start, never answered, is the helper's opening one.
+const OPENING_SECS: i64 = 120;
+
+/// Whether the prompt a helper has waited at for `waited` seconds, long enough to lose its step,
+/// came up as it started.
+pub(super) fn opening_question(env: &Env<'_>, h: &Helper, waited: i64) -> bool {
+    waited >= resume::PROMPT_WAIT_SECS && env.now - waited - h.started_at <= OPENING_SECS
+}
+
+/// Whether a step's block reason says `session` was stopped at its startup question, or at a
+/// sign-in or error screen.
+pub(super) fn turned_away(reason: &str, session: &str) -> bool {
+    reason
+        .split_once(&format!("`{session}` ("))
+        .and_then(|(_, rest)| rest.split_once(") "))
+        .is_some_and(|(_, said)| {
+            [
+                t::LANE_BLOCKED_AT_LAUNCH,
+                t::LANE_ERROR_SCREEN,
+                t::LANE_LOGIN_REFRESH,
+            ]
+            .iter()
+            .any(|mark| said.starts_with(mark))
+        })
+}
+
+/// Gives back the start of a helper that never got going, unless it turns out it did some work.
+/// At most one allowance's worth is given back, so a goal cannot start helpers without end.
+pub(super) fn never_began(env: &Env<'_>, goal: &Goal, task: &GoalTask, h: &Helper) -> Result<()> {
+    let events = env
+        .db
+        .with_conn(|c| hq_db::harness_sessions_registry::list_events(c, &h.session_id, 500))?;
+    if events
+        .iter()
+        .any(|e| e.kind == "finished" || e.kind == "commit")
+        || env
+            .db
+            .with_conn(|c| goals::has_posted(c, &goal.id, &h.session_id))?
+    {
+        return Ok(());
+    }
+    let (since, free) = env.db.with_conn(|c| goals::free_starts(c, &goal.id))?;
+    if h.started_at < since || free >= goal.spec.start_budget() {
+        return Ok(());
+    }
+    env.db.with_conn(|c| goals::uncount_start(c, &goal.id))?;
+    env.log(
+        goal,
+        "free_start",
+        &format!(
+            "{}: session `{}` never got going, so its start was not counted",
+            task.display_id, h.session_id
+        ),
+    )?;
+    // A card saying the starts ran out is no longer true.
+    withdraw_cards(env.db, &goal.id, Some("starts"), false, env.now)
+}
 
 /// The agent named in "session `x` (agent) ...".
 pub(super) fn agent_of(text: &str) -> Option<&str> {
@@ -159,17 +216,12 @@ pub(super) fn out_of_starts(env: &Env<'_>, goal: &Goal) -> Result<()> {
     if !left || starts_asked(env, goal)? {
         return Ok(());
     }
-    // One card for each allowance: "Not yet" is not asked again.
-    let since = env
-        .db
-        .with_conn(|c| goals::events(c, &goal.id, 300))?
-        .iter()
-        .find(|e| e.kind == "resumed" || e.kind == "more_starts")
-        .map_or(0, |e| e.at);
+    // One card for each time the starts run out: "Not yet" is not asked again.
+    let (since, free) = env.db.with_conn(|c| goals::free_starts(c, &goal.id))?;
     let spec = card::starts_card(&goal.spec.title, budget, helpers.len());
     if raise(
         env.db,
-        key("starts", goal, &since.to_string()),
+        key("starts", goal, &format!("{since}-{free}")),
         &spec,
         when(env),
     )? {
@@ -180,4 +232,28 @@ pub(super) fn out_of_starts(env: &Env<'_>, goal: &Goal) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_reason_hq_wrote_for_this_session_turns_a_start_away() {
+        for mark in [
+            t::LANE_BLOCKED_AT_LAUNCH,
+            t::LANE_ERROR_SCREEN,
+            t::LANE_LOGIN_REFRESH,
+        ] {
+            let reason = format!("session `hs-a` (codex) {mark}, so nothing ran");
+            assert!(turned_away(&reason, "hs-a"), "{reason}");
+            assert!(!turned_away(&reason, "hs-b"), "{reason}");
+        }
+        let said = format!(
+            "session `hs-a` (codex) {}. The page {}",
+            t::REPORTED_BLOCKED,
+            t::LANE_ERROR_SCREEN
+        );
+        assert!(!turned_away(&said, "hs-a"), "{said}");
+    }
 }
