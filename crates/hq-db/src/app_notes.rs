@@ -1,5 +1,5 @@
 //! Keys for apps that read notes, and what those apps sent (`docs/APP_NOTES.md`,
-//! `sql/304_app_notes.sql`). A key is its own kind of credential: it is not a web sign-in, so no
+//! `sql/305_app_notes.sql`). A key is its own kind of credential: it is not a web sign-in, so no
 //! other route takes it. The database keeps only its SHA-256.
 
 use anyhow::Result;
