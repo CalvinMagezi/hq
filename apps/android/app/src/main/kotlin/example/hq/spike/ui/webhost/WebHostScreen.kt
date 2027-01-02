@@ -188,6 +188,7 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
                 if (!withContext(Dispatchers.IO) { ServerProof.proveNow(origin, token) }) { failed = true; progress = 0; return@launch }
             }
             state.script = if (following) WebHost.tokenScript(token) + ";" + WebHost.MIRROR_SCRIPT else WebHost.tokenScript(token)
+            if (following) BridgeSupervisor.state.value.link?.let { state.script += ";" + WebHost.linkScript(it.path, it.rttMs, it.heardSecs) }
             if (following && words != null) {
                 state.words = words
                 state.script += ";" + WebHost.wordsScript(words)
@@ -295,6 +296,10 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
     val shownPort by remember { BridgeSupervisor.state }.collectAsState()
     val followKey = if (following) (shownPort.follow as? FollowState.Showing)?.port else null
     LaunchedEffect(page, entry, followKey, turn) { start(patient = true) }
+    val link = if (following) shownPort.link else null
+    LaunchedEffect(link) {
+        if (link != null && !state.hopping) web.evaluateJavascript(WebHost.linkScript(link.path, link.rttMs, link.heardSecs), null)
+    }
     // A page that could not load comes by itself once HQ answers.
     LaunchedEffect(hq) { if (!following && hq == Connection.Connected && failed && !renderGone) start(patient = true) }
     DisposableEffect(web) {

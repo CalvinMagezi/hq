@@ -1,0 +1,1 @@
+A device showing your phone's HQ now says how it is connected, in Settings: straight to the phone or through a relay, how many milliseconds a round trip takes, and when the phone was last reached if it is not connected.

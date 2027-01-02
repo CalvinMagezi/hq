@@ -3,8 +3,8 @@
 //! "service" is a plain TCP echo server standing in for the web server's or the gate's port.
 
 use hq_bridge::{
-    Bridge, BridgeConfig, DoorTarget, ForwardOptions, ServiceSwitch, Services, open_service,
-    run_forward,
+    Bridge, BridgeConfig, DoorTarget, ForwardOptions, LinkNow, LinkProbe, ServiceSwitch, Services,
+    open_service, run_forward, run_forward_probed,
 };
 use hq_db::{Database, bridge as peers};
 use iroh::RelayMode;
@@ -151,6 +151,35 @@ async fn forward_with(
     addr
 }
 
+/// A forward to `service` with a probe on it.
+async fn probed(mac: &Machine, peer: &str, service: &str) -> (SocketAddr, LinkProbe) {
+    let listener = TcpListener::bind(LOOPBACK).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let probe = LinkProbe::default();
+    tokio::spawn(run_forward_probed(
+        mac.bridge.dialer(),
+        peer.to_string(),
+        service.to_string(),
+        listener,
+        Default::default(),
+        probe.clone(),
+    ));
+    (addr, probe)
+}
+
+#[tokio::test]
+async fn a_probe_tells_a_direct_path_once_a_request_got_through() {
+    let (phone, mac) = pair().await;
+    let (port, probe) = probed(&mac, &phone.id(), "web").await;
+    assert_eq!(probe.now(), LinkNow::default(), "nothing dialed yet");
+    with_timeout(round_trip(port, b"hello")).await.unwrap();
+    let now = probe.now();
+    assert!(now.direct, "{now:?}");
+    assert_eq!(now.relay, None);
+    assert!(now.rtt_ms.is_some(), "{now:?}");
+    assert!(now.heard_secs.is_some_and(|s| s < 20), "{now:?}");
+}
+
 /// A relay on loopback that admits anyone, and its URL.
 async fn loopback_relay() -> (iroh_relay::server::Server, iroh::RelayUrl) {
     let mut config = iroh_relay::server::ServerConfig::default();
@@ -216,6 +245,12 @@ async fn a_direct_only_forward_refuses_a_peer_only_a_relay_reaches() {
         Some(&b"hello"[..]),
         "the relay carries it for a forward that takes any path"
     );
+
+    let (watched, probe) = probed(&phone, &laptop.id(), "llm").await;
+    with_timeout(round_trip(watched, b"hello")).await.unwrap();
+    let now = probe.now();
+    assert!(!now.direct, "{now:?}");
+    assert_eq!(now.relay.as_deref(), Some("127.0.0.1"), "{now:?}");
 
     let direct = forward_with(&phone, &laptop.id(), "llm", DIRECT_ONLY).await;
     let first = time_to_refusal(direct).await;

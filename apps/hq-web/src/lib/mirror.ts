@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { addToDraft } from '~/components/chat/draftStore'
 import { hqIdReady } from '~/lib/savedCopy'
+import { t } from '~/strings'
 
 export const MIRROR_KEY = 'hq-mirror'
 /** Where the app leaves words typed in its capture sheet, for the chat box (`WebHost.wordsScript`). */
@@ -19,6 +20,47 @@ export function isMirrored(): boolean {
   } catch {
     return false
   }
+}
+
+/** Where the app leaves how this device reaches that HQ (`WebHost.linkScript`), and the event it then fires. */
+export const MIRROR_LINK_KEY = 'hq-mirror-link'
+
+export interface MirrorLink {
+  path: 'direct' | 'relay' | 'none'
+  rtt_ms: number | null
+  heard_secs: number | null
+}
+
+/** The connection in one sentence, so a slow screen can be told from a slow HQ. */
+export function mirrorLinkLine(link: MirrorLink): string {
+  if (link.path !== 'none' && link.rtt_ms !== null) {
+    return t(link.path === 'direct' ? 'mirror_link_direct' : 'mirror_link_relay', { ms: link.rtt_ms })
+  }
+  const minutes = Math.floor((link.heard_secs ?? 0) / 60)
+  return minutes > 0 ? t('mirror_link_heard', { minutes }) : t('mirror_link_none')
+}
+
+function readLink(): MirrorLink | null {
+  try {
+    const raw = window.sessionStorage.getItem(MIRROR_LINK_KEY)
+    const link = raw ? (JSON.parse(raw) as MirrorLink) : null
+    return link && ['direct', 'relay', 'none'].includes(link.path) ? link : null
+  } catch {
+    return null
+  }
+}
+
+/** The app's newest word on the connection; `null` off a mirrored page, and on an app that does not say. */
+export function useMirrorLink(): MirrorLink | null {
+  const [link, setLink] = useState<MirrorLink | null>(null)
+  useEffect(() => {
+    if (!isMirrored()) return
+    const read = () => setLink(readLink())
+    read()
+    window.addEventListener(MIRROR_LINK_KEY, read)
+    return () => window.removeEventListener(MIRROR_LINK_KEY, read)
+  }, [])
+  return link
 }
 
 /** True once the page knows it is mirrored; false on the first render, so hydration matches. */

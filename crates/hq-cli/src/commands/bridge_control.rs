@@ -263,6 +263,8 @@ struct Slots {
     follow_ask: Option<JoinHandle<()>>,
     /// The port and web sign-in of the hub being shown, in memory only, for the warm copy.
     grant: Option<(u16, String)>,
+    /// How that port reaches the hub, told to the app by the hub watch.
+    link: Option<hq_bridge::LinkProbe>,
     /// The task that asks the shown hub how it is (`bridge_watch.rs`).
     watch: Option<JoinHandle<()>>,
     /// The pull of the warm copy, while one runs (`bridge_warm.rs`).
@@ -518,6 +520,7 @@ impl Control {
             slots.warm.take(),
         ];
         slots.grant = None;
+        slots.link = None;
         for task in tasks.into_iter().flatten() {
             task.abort();
         }
