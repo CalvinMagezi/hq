@@ -318,9 +318,14 @@ impl AgentSession {
 
         let summary_request = build_summary_request(&self.config.model, &older);
         let ctx = self.session_context();
-        let summary = hq_llm::SESSION_CONTEXT
-            .scope(ctx, self.provider.chat(&summary_request))
-            .await;
+        let call = hq_llm::SESSION_CONTEXT.scope(ctx, self.provider.chat(&summary_request));
+        let Some(summary) = super::stream::unless_cancelled(&self.cancel, call).await else {
+            // Stopped mid-summary: the messages go back, so nothing is lost.
+            for (i, m) in older.into_iter().enumerate() {
+                self.insert_message(start + i, m);
+            }
+            return;
+        };
         match written(summary) {
             Ok(summary) => {
                 self.insert_message(
@@ -391,7 +396,8 @@ impl AgentSession {
 
         // A summary written ahead is thrown away when the run ends, so only a run that is
         // already long asks for one. A chat reply of a step or two would pay for it each time.
-        if self.preemptive_handle.is_none() && steps >= PREEMPT_AFTER_STEPS {
+        let stopped = self.cancel.load(std::sync::atomic::Ordering::Relaxed);
+        if !stopped && self.preemptive_handle.is_none() && steps >= PREEMPT_AFTER_STEPS {
             let preemptive_threshold =
                 (self.config.context_window as f64 * self.config.preemptive_threshold) as usize;
             if estimated > preemptive_threshold {

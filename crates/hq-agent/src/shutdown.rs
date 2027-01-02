@@ -123,6 +123,20 @@ impl Default for ShutdownSignal {
     }
 }
 
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process was told to stop. Work it drops on the way out was interrupted, not
+/// cancelled by anyone.
+pub fn is_stopping() -> bool {
+    STOPPING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Says this process is stopping. [`wait_for_shutdown_signal`] does it; call it yourself when
+/// stopping for another reason.
+pub fn begin_stopping() {
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Install OS signal handlers (SIGINT, SIGTERM) that trigger the shutdown signal.
 ///
 /// Returns a future that resolves when a signal is received.
@@ -153,4 +167,5 @@ pub async fn wait_for_shutdown_signal() {
             .expect("failed to install Ctrl+C handler");
         info!("received Ctrl+C, initiating graceful shutdown");
     }
+    begin_stopping();
 }

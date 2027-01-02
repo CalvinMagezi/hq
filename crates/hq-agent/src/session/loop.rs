@@ -343,9 +343,12 @@ impl AgentSession {
             // provider failover — is the backend/chain's responsibility.
             let model_clock = super::timing::Clock::start();
             let bytes_in = self.messages.iter().map(|m| m.content.len() as u64).sum();
-            let event_stream = self
+            let Some(event_stream) = self
                 .start_backend_turn(hq_managed_tools, want_stream)
-                .await?;
+                .await?
+            else {
+                return Ok(SessionResult::Cancelled(self.build_cancel_summary()));
+            };
 
             let mut out = self.consume_backend_stream(event_stream).await;
             let bytes_out = out.content.len() as u64

@@ -167,7 +167,11 @@ impl AgentSession {
         let Some(tracker) = self.step_credits.as_mut() else {
             return;
         };
-        let after = after.await.ok().flatten();
+        // Stop does not wait on the counter.
+        let Some(after) = super::stream::unless_cancelled(&self.cancel, after).await else {
+            return;
+        };
+        let after = after.ok().flatten();
         let before = match std::mem::replace(&mut tracker.baseline, Baseline::Known(after)) {
             Baseline::Known(v) => v,
             Baseline::Pending(handle) => handle.await.ok().flatten(),

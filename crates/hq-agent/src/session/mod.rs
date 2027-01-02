@@ -935,6 +935,15 @@ fn spell_duration(d: Duration) -> String {
     format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
+/// A reply that is stopped by dropping its task takes the summary being written ahead with it.
+impl Drop for AgentSession {
+    fn drop(&mut self) {
+        if let Some(handle) = self.preemptive_handle.take() {
+            handle.abort();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
