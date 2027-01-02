@@ -121,3 +121,33 @@ jobs:
           [ "$(lipo -archs "$exe")" = x86_64 ]
           ../../scripts/desktop/build-voice.sh "${exe%/Contents/*}" x86_64-apple-darwin
           [ "$(lipo -archs "${exe%/*}/hq-voice")" = x86_64 ]
+
+  # The logic crate on Windows, so its Unix-only code shows up as compile errors here. The app
+  # shell and the installer come after this job is green.
+  windows-logic:
+    name: Windows logic (clippy, tests)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component clippy
+          rustup default $env:RUST_TOOLCHAIN
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+
+      - name: Clippy (hq-desktop)
+        shell: bash
+        run: cargo clippy -p hq-desktop --locked --all-targets -- -D warnings
+
+      - name: Tests (hq-desktop)
+        shell: bash
+        run: cargo test -p hq-desktop --locked
