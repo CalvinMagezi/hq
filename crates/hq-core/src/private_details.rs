@@ -103,6 +103,9 @@ mod tests {
             format!("write to bob.k{at}gmail.com"),
             format!("call +{} 781 934 265", "256"),
             format!("call +{}781934265", "256"),
+            format!("call 0{} 934 265", "781"),
+            format!("momo=0{}934265", "781"),
+            format!("sent to {}781934265 today", "256"),
             "Ask ada about it".to_string(),
             "fixed for LOVELACE's phone".to_string(),
         ] {
@@ -117,6 +120,8 @@ mod tests {
             "Co-Authored-By: Claude <noreply@anthropic.com>",
             "mail someone@example.com",
             "call +15555550100 or +1 555 555 0100",
+            "call 0700 000 000, 0772 123 456 or 0712 345678",
+            "txn 47152250553 ref 1000000002",
             "let next = at + 1000000000;",
             "2026-12-24T07:53:54+0300",
             "https://github.com/adalovelace/hq",

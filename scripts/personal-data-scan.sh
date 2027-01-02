@@ -262,7 +262,7 @@ hits=0
 while IFS= read -r file; do
     if [ -f "$ALLOW" ] && grep -qxF -- "$file" "$ALLOW"; then continue; fi
     [ -f "$file" ] || continue
-    cleaned=$(strip_benign < "$file" | tr -d '\000')
+    cleaned=$(tr -d '\000' < "$file" | strip_benign)
     rc=0
     lines=$(printf '%s\n' "$cleaned" | grep -nIEf "$deny" | cut -d: -f1 | paste -sd, -) || rc=$?
     # With pipefail the pipeline status is grep's: 0 = matches, 1 = none, 2+ = error.
