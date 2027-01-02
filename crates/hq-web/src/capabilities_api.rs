@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn a_fresh_install_without_a_key_shows_the_step_and_no_chips() {
         let i = install(false);
-        let offers = resolve(catalog(), &i, &|_: &str| true, &HashSet::new());
+        let offers = resolve(catalog(), &i, &|_: &str| true, &[]);
         let v = view(&offers, &i, &HashSet::new());
         assert_eq!(v["needs_model"], true);
         assert_eq!(v["suggestions"].as_array().unwrap().len(), 0);
@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn with_a_key_the_chips_are_ready_untried_things() {
         let i = install(true);
-        let used: HashSet<String> = ["vault_write_note".to_string()].into();
+        let used = [("vault_write_note".to_string(), None)];
         let offers = resolve(catalog(), &i, &|_: &str| true, &used);
         let v = view(&offers, &i, &HashSet::new());
         let chips = v["suggestions"].as_array().unwrap();
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn a_hidden_capability_has_no_pill_and_the_next_one_takes_its_place() {
         let i = install(true);
-        let offers = resolve(catalog(), &i, &|_: &str| true, &HashSet::new());
+        let offers = resolve(catalog(), &i, &|_: &str| true, &[]);
         let first = view(&offers, &i, &HashSet::new());
         let ids = |v: &Value| -> Vec<String> {
             v["suggestions"]
@@ -153,7 +153,7 @@ mod tests {
             })
             .unwrap();
         let i = install(true);
-        let offers = resolve(catalog(), &i, &|_: &str| true, &HashSet::new());
+        let offers = resolve(catalog(), &i, &|_: &str| true, &[]);
         let v = view(&offers, &i, &hidden);
         let ids: Vec<&str> = v["suggestions"]
             .as_array()

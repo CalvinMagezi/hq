@@ -21,6 +21,9 @@ pub use types::{
 };
 
 #[cfg(test)]
+mod cancel_tests;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ edition.workspace = true
 hq-core = { workspace = true }
 hq-vault = { workspace = true }
 hq-lease = { workspace = true }
-rusqlite = { workspace = true, features = ["backup"] }
+rusqlite = { workspace = true, features = ["backup", "hooks"] }
 tokio = { workspace = true }
 r2d2 = { workspace = true }
 serde = { workspace = true }

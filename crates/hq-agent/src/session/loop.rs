@@ -156,6 +156,7 @@ impl AgentSession {
         image_parts: Vec<hq_core::types::ImageAttachment>,
     ) -> Result<SessionResult> {
         let skills = self.skill_note(text);
+        self.turn_work.clear();
 
         let hint = self.tool_hint_line(text).await;
         let plan = self.plan_note_for(text).await;
@@ -163,7 +164,9 @@ impl AgentSession {
         let recalled = match self.turn_recall.clone() {
             Some(recall) => {
                 let prior = self.previous_owner_message();
-                let block = recall.recall(text, prior.as_deref()).await;
+                let block = recall
+                    .recall(text, prior.as_deref(), &self.notes_in_view())
+                    .await;
                 let ids = if block.is_some() {
                     recall.last_shown()
                 } else {
@@ -343,9 +346,12 @@ impl AgentSession {
             // provider failover — is the backend/chain's responsibility.
             let model_clock = super::timing::Clock::start();
             let bytes_in = self.messages.iter().map(|m| m.content.len() as u64).sum();
-            let event_stream = self
+            let Some(event_stream) = self
                 .start_backend_turn(hq_managed_tools, want_stream)
-                .await?;
+                .await?
+            else {
+                return Ok(SessionResult::Cancelled(self.build_cancel_summary()));
+            };
 
             let mut out = self.consume_backend_stream(event_stream).await;
             let bytes_out = out.content.len() as u64

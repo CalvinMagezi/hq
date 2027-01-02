@@ -1,7 +1,11 @@
-//! Showing another device's HQ from this device's own server. While an upstream is set, what the
-//! app on this device asks of `/api` and `/ws` is answered by that HQ, so its own screens are that
-//! HQ's screens. The upstream is the loopback port the bridge opens to the paired device, with the
-//! sign-in that device handed over; both are held in memory only, and nothing is set by default.
+//! Showing another device's HQ from this device's own server. While an upstream is set, a request
+//! for `/api` or `/ws` that asks for the shown HQ is answered by it, so this app's own screens can be
+//! that HQ's screens. The upstream is the loopback port the bridge opens to the paired device, with
+//! the sign-in that device handed over; both are held in memory only, and nothing is set by default.
+//!
+//! A screen asks, by a header or a word in the address. Whatever does not ask stays here, so what
+//! this device does for itself (its messages, its calendar, its restarts) cannot reach the other HQ
+//! because someone forgot to say so.
 //!
 //! Only the owner of this device is forwarded: a request signed in with this server's own web token
 //! that no proxy passed on. A paired browser or a caller through one of the doors keeps getting this
@@ -30,6 +34,10 @@ pub(crate) const FOLLOW_PATH: &str = "/api/follow-upstream";
 /// On every forwarded request. An HQ that is itself showing another never passes it on, so two
 /// devices set to each other end in an answer, not a loop.
 const FOLLOWED: &str = "x-hq-followed";
+/// Set by a screen that means the shown HQ, not this device's.
+const SHOWN_HEADER: &str = "x-hq-shown";
+/// The same, for a socket opened by a page, which can set no header.
+const SHOWN_QUERY: &str = "shown=1";
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const HELLO_BYTES: usize = 64 * 1024;
 /// What is this device's even while it shows another: signing in here, and this switch itself.
@@ -198,13 +206,28 @@ fn is_own(path: &str) -> bool {
     OWN_PREFIXES.iter().any(|p| path.starts_with(p))
 }
 
+/// Whether the request means the shown HQ.
+fn asks_for_the_shown(request: &Request) -> bool {
+    request
+        .headers()
+        .get(SHOWN_HEADER)
+        .is_some_and(|v| v.as_bytes() == b"1")
+        || request
+            .uri()
+            .query()
+            .is_some_and(|q| q.split('&').any(|p| p == SHOWN_QUERY))
+}
+
 /// Runs inside the web auth check, so what reaches it is already signed in here.
 pub(crate) async fn layer(
     State(state): State<Arc<WsState>>,
     request: Request,
     next: Next,
 ) -> Response {
-    let Some(upstream) = state.follow.current() else {
+    let upstream = asks_for_the_shown(&request)
+        .then(|| state.follow.current())
+        .flatten();
+    let Some(upstream) = upstream else {
         return next.run(request).await;
     };
     let path = request.uri().path().to_string();
@@ -266,7 +289,10 @@ fn headers_for_upstream(mine: &HeaderMap, token: &str) -> HeaderMap {
     let mut out = HeaderMap::new();
     for (name, value) in mine {
         let name_str = name.as_str();
-        if !NOT_PASSED_ON.contains(&name_str) && !name_str.starts_with("sec-websocket-") {
+        if !NOT_PASSED_ON.contains(&name_str)
+            && name_str != SHOWN_HEADER
+            && !name_str.starts_with("sec-websocket-")
+        {
             out.append(name.clone(), value.clone());
         }
     }
@@ -332,13 +358,13 @@ fn is_upgrade(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
 }
 
-/// The address the socket goes to: the same path and words, without this server's one-use ticket.
+/// The address the socket goes to: the same path and words, without those meant for this server.
 fn socket_url(port: u16, uri: &Uri) -> String {
     let query: Vec<&str> = uri
         .query()
         .unwrap_or("")
         .split('&')
-        .filter(|p| !p.is_empty() && !p.starts_with("ticket="))
+        .filter(|p| !p.is_empty() && !p.starts_with("ticket=") && *p != SHOWN_QUERY)
         .collect();
     let mut url = format!("ws://127.0.0.1:{port}{}", uri.path());
     if !query.is_empty() {

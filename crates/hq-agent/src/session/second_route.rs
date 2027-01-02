@@ -82,6 +82,23 @@ const PUT_OFF: [&str; 14] = [
 tokio::task_local! {
     static HOLDS: Arc<Holds>;
     static GOT_PAST: std::cell::Cell<bool>;
+    static UNDONE: std::cell::Cell<bool>;
+}
+
+/// Runs one call and says whether the tool did its work. A call that was held, refused, could not
+/// run or hit its time limit answers with ordinary text, so its result alone does not tell.
+pub(super) async fn observing<F: Future>(call: F) -> (F::Output, bool) {
+    UNDONE
+        .scope(Default::default(), async {
+            let out = call.await;
+            (out, !UNDONE.with(std::cell::Cell::get))
+        })
+        .await
+}
+
+/// The gate says the tool is about to be judged (`true`) or that it ran and answered (`false`).
+pub(crate) fn set_undone(undone: bool) {
+    let _ = UNDONE.try_with(|c| c.set(undone));
 }
 
 /// The calls of a run that did not get past the gate and have not run since.

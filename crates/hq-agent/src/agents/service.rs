@@ -422,6 +422,7 @@ impl AgentService {
         for outcome in &mut outcomes {
             ledger.settle(outcome);
         }
+        ledger.close();
         outcomes
     }
 

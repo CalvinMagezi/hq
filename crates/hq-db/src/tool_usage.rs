@@ -1,7 +1,8 @@
 //! Database operations for per-tool usage telemetry.
 //!
 //! One row per tool invocation records the tool, caller, origin, outcome, a fixed error class,
-//! duration and result size. It never stores arguments or message text. The weekly failure digest
+//! duration, result size and a fixed tag for what the call did. It never stores arguments or
+//! message text. The weekly failure digest
 //! (`crate::tool_failures`) still reads the legacy `error_msg` column; the audit (`crate::tool_usage_audit`)
 //! reads counts only.
 
@@ -32,6 +33,8 @@ pub struct ToolCallRecord<'a> {
     pub result_bytes: i64,
     /// Legacy failure detail kept for the weekly failure digest; never printed by `hq audit`.
     pub error_msg: Option<&'a str>,
+    /// A fixed tag for what the call did (`hq_tools::capabilities::operation`), never an argument.
+    pub operation: Option<&'a str>,
     pub at: i64,
 }
 
@@ -95,8 +98,8 @@ pub fn record_call(conn: &Connection, call: &ToolCallRecord<'_>) -> Result<()> {
     conn.execute(
         "INSERT INTO tool_usage
             (tool_name, agent_name, session_id, timestamp, success, error_msg,
-             origin, error_class, duration_ms, result_bytes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             origin, error_class, duration_ms, result_bytes, operation)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             call.tool_name,
             call.agent_name,
@@ -108,6 +111,7 @@ pub fn record_call(conn: &Connection, call: &ToolCallRecord<'_>) -> Result<()> {
             error_class,
             call.duration_ms.max(0),
             call.result_bytes.max(0),
+            call.operation,
         ],
     )?;
     Ok(())
@@ -183,6 +187,7 @@ pub fn record_tool_call(
             duration_ms: 0,
             result_bytes: 0,
             error_msg,
+            operation: None,
             at: now_epoch(),
         },
     )
@@ -193,17 +198,17 @@ pub fn record_tool_call(
 pub const MIN_KEEP_DAYS: i64 = 90;
 
 /// Deletes calls older than `keep_days` days before `now` (never fewer than [`MIN_KEEP_DAYS`]) and
-/// returns how many went. The first and last call of each tool, caller and outcome are kept however
-/// old, so "has this ever been used", "when first" and "when last" answer as before.
+/// returns how many went. The first and last call of each tool, caller, outcome and operation are
+/// kept however old, so "has this ever been used", "when first" and "when last" answer as before.
 pub fn clear_old_calls(conn: &Connection, now: i64, keep_days: i64) -> Result<usize> {
     let cutoff = now - keep_days.max(MIN_KEEP_DAYS) * 86_400;
     Ok(conn.execute(
         "DELETE FROM tool_usage WHERE timestamp < ?1 AND rowid NOT IN (
            SELECT rid FROM (
              SELECT rowid AS rid,
-               ROW_NUMBER() OVER (PARTITION BY tool_name, agent_name, success
+               ROW_NUMBER() OVER (PARTITION BY tool_name, agent_name, success, operation
                                   ORDER BY timestamp, rowid) AS from_first,
-               ROW_NUMBER() OVER (PARTITION BY tool_name, agent_name, success
+               ROW_NUMBER() OVER (PARTITION BY tool_name, agent_name, success, operation
                                   ORDER BY timestamp DESC, rowid DESC) AS from_last
              FROM tool_usage)
            WHERE from_first = 1 OR from_last = 1)",
@@ -298,6 +303,7 @@ mod tests {
                     duration_ms: 12,
                     result_bytes: 345,
                     error_msg: None,
+                    operation: None,
                     at: now,
                 },
             )?;
@@ -313,6 +319,7 @@ mod tests {
                     duration_ms: 40,
                     result_bytes: 7,
                     error_msg: Some("permission denied for /secret/path"),
+                    operation: None,
                     at: now,
                 },
             )?;
@@ -364,5 +371,29 @@ mod tests {
         assert_eq!(classify_error("database is locked"), "busy");
         assert_eq!(classify_error("connection reset by peer"), "unavailable");
         assert_eq!(classify_error("something odd"), "error");
+    }
+
+    #[test]
+    fn clearing_keeps_one_old_call_of_every_operation() {
+        let (_dir, db) = temp_db();
+        db.with_conn(|c| {
+            for (i, operation) in ["sheet", "sheet", "sheet", "slides"].iter().enumerate() {
+                c.execute(
+                    "INSERT INTO tool_usage
+                        (tool_name, agent_name, session_id, timestamp, success, operation)
+                     VALUES ('office_create', 'hq', 's', ?1, 1, ?2)",
+                    params![i as i64, operation],
+                )?;
+            }
+            assert_eq!(clear_old_calls(c, 10_000 * 86_400, MIN_KEEP_DAYS)?, 1);
+            let slides: i64 = c.query_row(
+                "SELECT COUNT(*) FROM tool_usage WHERE operation = 'slides'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(slides, 1);
+            Ok(())
+        })
+        .unwrap();
     }
 }

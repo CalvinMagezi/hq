@@ -32,6 +32,12 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   Agents reach each other through task-thread messages (`session_message_send`); the vault
   mailbox tools `agent_send_message` and `agent_read_inbox` were retired (their names answer with
   where to go instead).
+- **Stop lands wherever a run waits.** An await that can be long goes through `unless_cancelled`
+  (`session/stream.rs`), which starts nothing once the flag is set. Web chat stops a reply by
+  dropping its task instead, so whatever a run starts must end when dropped: programs with
+  `hq_tools::output_of_group` (the whole process group), helper rows by `Ledger`'s `Drop`. HQ
+  stopping for a restart is not a cancel (`shutdown::is_stopping`). Tests: `session/cancel_tests.rs`,
+  `agents/cancel_tests.rs`, `tests/stop_for_restart.rs`.
 - **Explorers only look.** A sub-agent with `role: explorer` is built without `write_file`, `edit_file`,
   `file_edit_batch`, `rollback_file`, `todo_write` and `spawn_subagents` (`Trait::ReadOnlyDenied` in
   `agents/service.rs`), whether or not it is confined with `allowed_paths`; the prompt's "you cannot write"

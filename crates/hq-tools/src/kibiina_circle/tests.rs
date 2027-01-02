@@ -124,7 +124,7 @@ fn a_card_is_only_built_from_what_a_look_found() {
     // A look runs one fixed command, walled off.
     assert_eq!(
         *tablet.ran.borrow(),
-        vec![(argv(&["status", "--json"]), true)]
+        vec![(argv(&["status", "--json", "--probe"]), true)]
     );
 
     let card = card_text_from(&add, &facts).unwrap().unwrap();
@@ -179,6 +179,16 @@ fn a_computer_is_let_in_without_any_code_reaching_the_model() {
         ["status", "status", "request", "join", "sync", "status"]
     );
 
+    // Joining starts no keeper and no loop on either computer.
+    for link in [&admin, &tablet] {
+        for (words, _) in link.ran.borrow().iter() {
+            assert!(
+                words[1] != "hub" && !words.iter().any(|w| w == "--every"),
+                "{words:?}"
+            );
+        }
+    }
+
     // A long code travels in pieces that join back to it, and the sealed line goes with it.
     let ran = tablet.ran.borrow();
     let join = &ran.iter().find(|(a, _)| a[1] == "join").unwrap().0;
@@ -197,6 +207,138 @@ fn codes_pass_the_hosts_check_on_command_words() {
             assert_eq!(hq_core::redact::redact_secrets(piece), piece);
         }
     }
+}
+
+/// One computer in a circle, with the places its `status` reports.
+fn seen_copy(road: &str, copies: &str, restore: &str) -> Value {
+    let state = member("admin", road).replace(
+        r#""devices""#,
+        &format!(r#""copies":[{copies}]{restore},"devices""#),
+    );
+    let seen = look(&[&Fake::new("laptop", &state)], &Facts::default());
+    seen["computers"][0]["copy"].clone()
+}
+
+const SENT: &str =
+    r#""route":"folder","sent_ms":1,"unsent_records":0,"reach":"ok","waiting_pieces":0"#;
+
+/// Audit HQ-11: being in a circle is not being backed up.
+#[test]
+fn a_circle_with_no_route_never_looks_backed_up() {
+    for copy in [
+        seen_copy("none", "", ""),
+        // A build that cannot report places still says there is no route.
+        look(
+            &[&Fake::new("laptop", &member("admin", "none"))],
+            &Facts::default(),
+        )["computers"][0]["copy"]
+            .clone(),
+    ] {
+        let said = copy["summary"].as_str().unwrap();
+        assert!(said.starts_with("Not backed up"), "{copy}");
+    }
+}
+
+#[test]
+fn what_was_not_shown_is_said_to_be_unknown() {
+    let old = &look(
+        &[&Fake::new("laptop", &member("admin", "hub"))],
+        &Facts::default(),
+    )["computers"][0]["copy"];
+    assert_eq!(old["places"], "unknown", "{old}");
+    assert_eq!(old["restore_tested"], "unknown", "{old}");
+    assert!(
+        old["summary"].as_str().unwrap().starts_with("Unknown"),
+        "{old}"
+    );
+}
+
+#[test]
+fn each_stage_of_a_copy_reads_differently() {
+    let place = |fields: &str| {
+        let copy = seen_copy("folder", &format!("{{{fields}}}"), "");
+        let one = copy["places"][0].clone();
+        (
+            one["copying"].as_str().unwrap().to_string(),
+            one["verified"].as_str().unwrap().to_string(),
+            copy["summary"].as_str().unwrap().to_string(),
+        )
+    };
+    let (copying, verified, said) = place(
+        r#""route":"folder","sent_ms":1,"reach":"unreachable","why":"the folder is not there""#,
+    );
+    assert_eq!(
+        (copying.as_str(), verified.as_str()),
+        ("unreachable", "never")
+    );
+    assert!(said.starts_with("No copy can be confirmed"), "{said}");
+
+    let (copying, _, said) =
+        place(r#""route":"folder","unsent_records":4,"reach":"ok","waiting_pieces":0"#);
+    assert_eq!(copying, "not_yet");
+    assert!(said.starts_with("Not fully copied"), "{said}");
+
+    let (copying, _, _) = place(r#""route":"folder","sent_ms":1,"reach":"ok","waiting_pieces":2"#);
+    assert_eq!(copying, "behind");
+
+    let (copying, verified, said) = place(SENT);
+    assert_eq!(
+        (copying.as_str(), verified.as_str()),
+        ("up_to_date", "never")
+    );
+    assert!(said.contains("has not been read back"), "{said}");
+
+    let (_, verified, said) = place(&format!(
+        r#"{SENT},"checked_ms":1,"check_ok":false,"check_current":true"#
+    ));
+    assert_eq!(verified, "failed");
+    assert!(said.starts_with("Do not count on"), "{said}");
+
+    let (_, verified, _) = place(&format!(
+        r#"{SENT},"checked_ms":1,"check_ok":true,"check_current":false"#
+    ));
+    assert_eq!(verified, "out_of_date");
+
+    let (_, verified, said) = place(&format!(
+        r#"{SENT},"checked_ms":1,"check_ok":true,"check_current":true"#
+    ));
+    assert_eq!(verified, "yes");
+    assert!(said.contains("was read back"), "{said}");
+    assert!(said.contains("restore-test"), "{said}");
+    assert!(
+        said.contains("cannot tell whether it is on another disk"),
+        "{said}"
+    );
+
+    let tested = seen_copy(
+        "folder",
+        &format!(r#"{{{SENT},"checked_ms":1,"check_ok":true,"check_current":true}}"#),
+        r#","restore_tested_ms":1"#,
+    );
+    assert!(
+        !tested["summary"].as_str().unwrap().contains("restore-test"),
+        "{tested}"
+    );
+    assert!(
+        tested["restore_tested"].as_str().unwrap().ends_with("ago"),
+        "{tested}"
+    );
+}
+
+#[test]
+fn the_card_says_when_the_keeper_did_not_answer() {
+    let facts = Facts::default();
+    let state = member("admin", "hub").replace(
+        r#""devices""#,
+        r#""copies":[{"route":"hub","reach":"unreachable"}],"devices""#,
+    );
+    let admin = Fake::new("laptop", &state);
+    let tablet = Fake::new("tablet", NONE);
+    look(&[&admin, &tablet], &facts);
+    let card = card_text_from(&json!({ "action": "add", "host": "tablet" }), &facts)
+        .unwrap()
+        .unwrap();
+    assert!(card.contains("did not answer"), "{card}");
 }
 
 /// A computer whose `kibiina` is the real program, with a home folder of its own. It applies the
@@ -272,9 +414,14 @@ fn the_real_program_starts_a_circle_and_lets_a_second_computer_in() {
 
     let seen = look(&[&laptop, &tablet], &facts);
     assert_eq!(seen["computers"][0]["state"], "not_in_a_circle", "{seen}");
+    let copy_of = |link: &Real| look(&[link], &Facts::default())["computers"][0]["copy"].clone();
+    let summary_of = |link: &Real| copy_of(link)["summary"].as_str().unwrap().to_string();
     let args = approved(json!({ "action": "create", "host": "laptop" }));
     create(&laptop, &args, &facts, &store).unwrap();
     assert_eq!(store.show().unwrap().len(), WORDS);
+
+    // In a circle with no route: not backed up.
+    assert!(summary_of(&laptop).starts_with("Not backed up"));
 
     // The keeper the owner sets up by hand, on the admin's computer.
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -284,7 +431,7 @@ fn the_real_program_starts_a_circle_and_lets_a_second_computer_in() {
         .port();
     let listen = format!("127.0.0.1:{port}");
     let log = dir.path().join("keeper.log");
-    let _keeper = Keeper(
+    let keeper = Keeper(
         std::process::Command::new(&program)
             .args(["hub", "--listen", &listen, "--plain"])
             .env("HOME", &laptop.home)
@@ -326,4 +473,34 @@ fn the_real_program_starts_a_circle_and_lets_a_second_computer_in() {
     assert_eq!(member.role, "writer");
     assert_eq!(member.road, "hub");
     assert_eq!(member.devices.len(), 2, "{member:?}");
+
+    // A made-up file goes from one computer to the other, byte for byte.
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let body: Vec<u8> = (0..300_000u32).flat_map(|n| n.to_le_bytes()).collect();
+    std::fs::write(work.join("synthetic.bin"), &body).unwrap();
+    let must = |link: &Real, words: &[&str]| {
+        let out = link.run(&argv(words), SLOW, false).unwrap();
+        assert_eq!(out.exit_code, Some(0), "{words:?}: {}", out.stderr);
+    };
+    must(&laptop, &["keep", work.to_str().unwrap()]);
+    let waiting = copy_of(&laptop);
+    assert_ne!(waiting["places"][0]["copying"], "up_to_date", "{waiting}");
+    must(&laptop, &["sync"]);
+    let sent = copy_of(&laptop);
+    assert_eq!(sent["places"][0]["copying"], "up_to_date", "{sent}");
+    assert_eq!(sent["places"][0]["verified"], "never", "{sent}");
+    must(&laptop, &["check-copy", "--yes"]);
+    assert!(summary_of(&laptop).contains("was read back"));
+
+    must(&tablet, &["sync"]);
+    let got = dir.path().join("got");
+    must(&tablet, &["fetch", got.to_str().unwrap(), "--yes"]);
+    assert_eq!(std::fs::read(got.join("synthetic.bin")).unwrap(), body);
+
+    // The keeper stops: configured, and said to be out of reach.
+    drop(keeper);
+    let gone = copy_of(&laptop);
+    assert_eq!(gone["places"][0]["copying"], "unreachable", "{gone}");
+    assert!(summary_of(&laptop).starts_with("No copy can be confirmed"));
 }

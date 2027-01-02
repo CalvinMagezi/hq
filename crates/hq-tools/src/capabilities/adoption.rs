@@ -4,17 +4,18 @@
 //!
 //! These are the "before" for every later change to how HQ shows itself. Read locally, no model.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use anyhow::Result;
 use hq_db::adoption::{
-    DAY_SECS, ToolUse, UserMessage, WEEK_SECS, active_days, first_user_message_at, is_correction,
+    DAY_SECS, UserMessage, WEEK_SECS, active_days, first_user_message_at, is_correction,
     owner_tool_use, persons_own, user_messages_since,
 };
 use hq_db::offers::OfferStats;
 use rusqlite::Connection;
 
-use super::Offer;
+use super::usage::{self, Recorded};
+use super::{Offer, Use};
 
 const MONTH_SECS: i64 = 28 * DAY_SECS;
 /// Week four after the first message: days 21 to 28.
@@ -31,11 +32,16 @@ pub struct AdoptionReport {
     pub used_last_week: usize,
     /// Ready capabilities never used, in catalog order.
     pub never_used: Vec<String>,
+    /// Ready capabilities that only records from before HQ noted what a call did touch.
+    pub unknown_use: Vec<String>,
     /// Capabilities ready on this install.
     pub ready: usize,
     /// Distinct capabilities used in the first 28 days (so far, if that is not over yet).
     pub first_month_distinct: usize,
     pub first_month_over: bool,
+    /// Older records in the first month do not say what was done, so `first_value` may be later
+    /// than the truth and `first_month_distinct` lower.
+    pub first_month_partial: bool,
     pub messages_this_week: usize,
     pub corrections_this_week: usize,
     pub corrections_last_week: usize,
@@ -57,6 +63,8 @@ impl AdoptionReport {
             "used_this_week": self.used_this_week,
             "used_last_week": self.used_last_week,
             "never_used": self.never_used,
+            "unknown_use": self.unknown_use,
+            "first_month_partial": self.first_month_partial,
             "ready": self.ready,
             "first_month_distinct": self.first_month_distinct,
             "first_month_over": self.first_month_over,
@@ -74,13 +82,21 @@ impl AdoptionReport {
     }
 }
 
-/// The capabilities, as the person reads them, that any of `used` belongs to, in catalog order.
-fn used_capabilities(offers: &[Offer], used: &HashMap<String, ToolUse>) -> Vec<String> {
+/// The capabilities, as the person reads them, whose use `recorded` settles as `wanted`, in
+/// catalog order.
+fn named(offers: &[&Offer], recorded: &[Recorded], wanted: Use) -> Vec<String> {
     offers
         .iter()
-        .filter(|o| o.tools.iter().any(|t| used.contains_key(t)))
+        .filter(|o| usage::of(&o.counted, recorded) == wanted)
         .map(|o| o.says.clone())
         .collect()
+}
+
+fn recorded(conn: &Connection, from: i64, until: i64) -> Result<Vec<Recorded>> {
+    Ok(owner_tool_use(conn, from, until)?
+        .into_iter()
+        .map(|u| (u.tool, u.operation))
+        .collect())
 }
 
 fn count_corrections(messages: &[UserMessage], from: i64, until: i64) -> usize {
@@ -96,19 +112,19 @@ pub fn report(conn: &Connection, now: i64, offers: &[Offer]) -> Result<AdoptionR
         return Ok(AdoptionReport::default());
     };
     let week_ago = now - WEEK_SECS;
-    let this_week = owner_tool_use(conn, week_ago, now + 1)?;
-    let last_week = owner_tool_use(conn, now - 2 * WEEK_SECS, week_ago)?;
-    let ever = owner_tool_use(conn, 0, now + 1)?;
-    let first_month = owner_tool_use(conn, first, first + MONTH_SECS)?;
+    let this_week = recorded(conn, week_ago, now + 1)?;
+    let last_week = recorded(conn, now - 2 * WEEK_SECS, week_ago)?;
+    let ever = recorded(conn, 0, now + 1)?;
+    let first_month = recorded(conn, first, first + MONTH_SECS)?;
 
-    // The earliest call, at or after the first message, of a tool that belongs to a capability.
+    // The earliest call, at or after the first message, that counts as a capability's use.
     let since_first = owner_tool_use(conn, first, now + 1)?;
     let first_value = offers
         .iter()
         .flat_map(|o| {
-            o.tools
+            since_first
                 .iter()
-                .filter_map(|t| since_first.get(t))
+                .filter(|u| usage::counts(&o.counted, &u.tool, u.operation.as_deref()))
                 .map(move |u| (o.says.clone(), u.first_at))
         })
         .min_by_key(|(_, at)| *at)
@@ -125,23 +141,20 @@ pub fn report(conn: &Connection, now: i64, offers: &[Offer]) -> Result<AdoptionR
         None
     };
 
+    let all: Vec<&Offer> = offers.iter().collect();
     let ready: Vec<&Offer> = offers.iter().filter(|o| o.is_ready()).collect();
-    let distinct: BTreeSet<String> = used_capabilities(offers, &first_month)
-        .into_iter()
-        .collect();
+    let distinct: BTreeSet<String> = named(&all, &first_month, Use::Used).into_iter().collect();
     Ok(AdoptionReport {
         first_message_at: Some(first),
         first_value,
-        used_this_week: used_capabilities(offers, &this_week),
-        used_last_week: used_capabilities(offers, &last_week).len(),
-        never_used: ready
-            .iter()
-            .filter(|o| !o.tools.iter().any(|t| ever.contains_key(t)))
-            .map(|o| o.says.clone())
-            .collect(),
+        used_this_week: named(&all, &this_week, Use::Used),
+        used_last_week: named(&all, &last_week, Use::Used).len(),
+        never_used: named(&ready, &ever, Use::Never),
+        unknown_use: named(&ready, &ever, Use::Unknown),
         ready: ready.len(),
         first_month_distinct: distinct.len(),
         first_month_over: now >= first + MONTH_SECS,
+        first_month_partial: !named(&all, &first_month, Use::Unknown).is_empty(),
         messages_this_week: messages.iter().filter(|m| m.at >= week_ago).count(),
         corrections_this_week: count_corrections(&messages, week_ago, now + 1),
         corrections_last_week: count_corrections(&messages, now - 2 * WEEK_SECS, week_ago),
@@ -159,7 +172,6 @@ mod tests {
     use hq_db::Database;
     use hq_db::adoption::OWNER_AGENT;
     use rusqlite::params;
-    use std::collections::HashSet;
 
     const NOW: i64 = 1_800_000_000;
 
@@ -170,7 +182,7 @@ mod tests {
             email: false,
             helpers: true,
         };
-        resolve(catalog(), &install, &|_: &str| true, &HashSet::new())
+        resolve(catalog(), &install, &|_: &str| true, &[])
     }
 
     fn call(c: &Connection, tool: &str, at: i64) {
@@ -258,6 +270,132 @@ mod tests {
             .unwrap();
         assert_eq!(r.returned_week_four, None);
         assert!(!r.first_month_over);
+        assert_eq!(r.first_value, None);
+    }
+
+    fn tagged(c: &Connection, tool: &str, operation: Option<&str>, agent: &str, success: bool) {
+        c.execute(
+            "INSERT INTO tool_usage (tool_name, agent_name, session_id, timestamp, success, operation)
+             VALUES (?1, ?2, 's', ?3, ?4, ?5)",
+            params![tool, agent, NOW - 60, success, operation],
+        )
+        .unwrap();
+    }
+
+    const OFFICE: [&str; 5] = [
+        "make-spreadsheet",
+        "write-document",
+        "build-deck",
+        "start-from-template",
+        "edit-document",
+    ];
+
+    /// Resolves and reports over `rows`, and gives which office capabilities each calls used,
+    /// after checking that the chips and the weekly report agree.
+    fn office_after(rows: impl Fn(&Connection)) -> (Vec<&'static str>, Vec<&'static str>) {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            say(c, NOW - 100, "hello");
+            rows(c);
+            Ok(())
+        })
+        .unwrap();
+        let install = Install {
+            model: true,
+            ocr: false,
+            email: false,
+            helpers: true,
+        };
+        let offers = resolve(
+            catalog(),
+            &install,
+            &|_: &str| true,
+            &crate::capabilities::used_tools(&db),
+        );
+        let r = db.with_conn(|c| report(c, NOW, &offers)).unwrap();
+        let (mut used, mut unknown) = (Vec::new(), Vec::new());
+        for id in OFFICE {
+            let o = offers.iter().find(|o| o.id == id).unwrap();
+            assert_eq!(r.used_this_week.contains(&o.says), o.used, "{id}");
+            assert_eq!(r.unknown_use.contains(&o.says), o.use_unknown, "{id}");
+            assert_eq!(
+                r.never_used.contains(&o.says),
+                !o.used && !o.use_unknown,
+                "{id}"
+            );
+            if o.used {
+                used.push(id);
+            }
+            if o.use_unknown {
+                unknown.push(id);
+            }
+        }
+        (used, unknown)
+    }
+
+    #[test]
+    fn one_new_file_counts_for_its_own_kind_only() {
+        let (used, unknown) = office_after(|c| {
+            tagged(c, "office_create", Some("sheet"), OWNER_AGENT, true);
+            tagged(c, "office_export", Some("sheet"), OWNER_AGENT, true);
+        });
+        assert_eq!(used, ["make-spreadsheet"]);
+        assert!(unknown.is_empty());
+        let (used, _) = office_after(|c| {
+            tagged(c, "office_create", Some("doc,template"), OWNER_AGENT, true);
+        });
+        assert_eq!(used, ["write-document", "start-from-template"]);
+        let (used, _) = office_after(|c| {
+            tagged(c, "office_edit", Some("done"), OWNER_AGENT, true);
+        });
+        assert_eq!(used, ["edit-document"]);
+    }
+
+    #[test]
+    fn a_row_from_before_tags_is_unknown_and_failed_or_outside_calls_are_nothing() {
+        // The audit's case: one successful export used to mark five capabilities.
+        let (used, unknown) = office_after(|c| {
+            tagged(c, "office_export", None, OWNER_AGENT, true);
+        });
+        assert!(
+            used.is_empty() && unknown.is_empty(),
+            "{used:?} {unknown:?}"
+        );
+        let (used, unknown) = office_after(|c| {
+            tagged(c, "office_create", None, OWNER_AGENT, true);
+        });
+        assert!(used.is_empty());
+        assert_eq!(
+            unknown,
+            [
+                "make-spreadsheet",
+                "write-document",
+                "build-deck",
+                "start-from-template"
+            ]
+        );
+        let (used, unknown) = office_after(|c| {
+            tagged(c, "office_create", Some("sheet"), OWNER_AGENT, false);
+            tagged(c, "office_create", Some("none"), OWNER_AGENT, true);
+            tagged(c, "office_create", Some("slides"), "claude-code", true);
+        });
+        assert!(
+            used.is_empty() && unknown.is_empty(),
+            "{used:?} {unknown:?}"
+        );
+    }
+
+    #[test]
+    fn older_records_mark_the_first_month_as_rough() {
+        let db = Database::open_memory().unwrap();
+        let r = db
+            .with_conn(|c| {
+                say(c, NOW - 100, "hello");
+                tagged(c, "office_create", None, OWNER_AGENT, true);
+                report(c, NOW, &offers())
+            })
+            .unwrap();
+        assert!(r.first_month_partial);
         assert_eq!(r.first_value, None);
     }
 }

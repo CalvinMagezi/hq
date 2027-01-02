@@ -4,8 +4,9 @@
 //! Only active memories from the owner are ever offered, the same rule as keyword recall, so a
 //! held-back or shared-channel memory cannot come back through its meaning either.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rusqlite::{Connection, params};
+use std::time::Instant;
 
 use crate::search::{bytes_to_embedding, cosine_similarity, embedding_to_bytes};
 
@@ -66,6 +67,7 @@ pub fn nearest(
     model: &str,
     min_similarity: f32,
     limit: usize,
+    until: Option<Instant>,
 ) -> Result<Vec<(i64, f32)>> {
     let mut stmt = conn.prepare(
         "SELECT e.memory_id, e.vector
@@ -73,16 +75,22 @@ pub fn nearest(
           WHERE e.model = ?1 AND m.status = 'active' AND m.origin = 'owner'
           LIMIT ?2",
     )?;
-    let mut hits: Vec<(i64, f32)> = stmt
-        .query_map(params![model, SCAN_LIMIT], |r| {
-            let bytes: Vec<u8> = r.get(1)?;
-            Ok((
-                r.get::<_, i64>(0)?,
-                cosine_similarity(query, &bytes_to_embedding(&bytes)),
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    hits.retain(|(_, s)| *s >= min_similarity);
+    let mut rows = stmt.query(params![model, SCAN_LIMIT])?;
+    let mut hits: Vec<(i64, f32)> = Vec::new();
+    let mut seen = 0_usize;
+    while let Some(r) = rows.next()? {
+        // A scan past `until` is no use to whoever is waiting. The clock is read now and then,
+        // not for every vector.
+        if seen.is_multiple_of(256) && until.is_some_and(|t| Instant::now() >= t) {
+            bail!("out of time after {seen} vectors");
+        }
+        seen += 1;
+        let bytes: Vec<u8> = r.get(1)?;
+        let similarity = cosine_similarity(query, &bytes_to_embedding(&bytes));
+        if similarity >= min_similarity {
+            hits.push((r.get(0)?, similarity));
+        }
+    }
     hits.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.cmp(&a.0)));
     hits.truncate(limit);
     Ok(hits)
@@ -134,7 +142,7 @@ mod tests {
         })
         .unwrap();
         let hits = db
-            .with_conn(|c| nearest(c, &[0.9, 0.1], "m1", 0.5, 5))
+            .with_conn(|c| nearest(c, &[0.9, 0.1], "m1", 0.5, 5, None))
             .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, 1);
@@ -157,7 +165,7 @@ mod tests {
         })
         .unwrap();
         assert!(
-            db.with_conn(|c| nearest(c, &[1.0, 0.0], "m", 0.1, 5))
+            db.with_conn(|c| nearest(c, &[1.0, 0.0], "m", 0.1, 5, None))
                 .unwrap()
                 .is_empty()
         );

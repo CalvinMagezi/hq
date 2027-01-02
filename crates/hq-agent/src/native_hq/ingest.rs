@@ -232,12 +232,15 @@ pub(super) fn learn_standing_rules(
 /// or sent their latest message off the record. When it cannot be read the answer is yes.
 pub(super) fn off_the_record(db: &hq_db::Database, thread_id: Option<&str>) -> bool {
     thread_id.is_some_and(|thread_id| {
-        db.with_conn(|conn| {
-            Ok(hq_db::chat::thread_is_private(conn, thread_id)
-                || hq_db::chat::latest_user_off_record(conn, thread_id))
-        })
-        .unwrap_or(true)
+        db.with_conn(|conn| Ok(off_the_record_on(conn, thread_id)))
+            .unwrap_or(true)
     })
+}
+
+/// [`off_the_record`] on a connection the caller holds. A read that fails counts as off.
+pub(super) fn off_the_record_on(conn: &hq_db::Connection, thread_id: &str) -> bool {
+    hq_db::chat::thread_is_private(conn, thread_id)
+        || hq_db::chat::latest_user_off_record(conn, thread_id)
 }
 
 /// Wire memory extraction: after each completed prompt, the user message and

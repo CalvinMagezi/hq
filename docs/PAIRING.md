@@ -61,9 +61,10 @@ paired through a relay therefore still finds a hub that came back on a new addre
 uses direct paths only, which is what two machines on one network need. `--relay default` adds n0's public relays, which are for development and testing, not for
 production. `--relay <url>` uses a relay you run. `--no-addrs` keeps this machine's IP addresses
 out of the ticket (smaller QR code; the other side then needs a relay to find the direct path).
-`--bind <ip:port>` chooses where it listens; the default is every address and any port. A peer
-stores the address it was paired at, so with no relay to find the new one (`--relay none`, or no peer lists one) give
-`pair`, `serve` and `ping` the same fixed `--bind` port, or a restart makes the stored address stale.
+`--bind <ip:port>` chooses where it listens. The default is every address, on a port chosen the
+first time and kept beside the key (`bridge.port`), because a peer stores the address it was paired
+at: with no relay to find a new one, a new port at every start would lose it. A change of the
+machine's IP address still does, so give a machine that serves a site a fixed address.
 
 A ticket works for 10 minutes (`--ttl` 10 to 3600 seconds) and once. Run `hq bridge pair` again for another device.
 

@@ -21,7 +21,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const DEFAULT_BIND: &str = "0.0.0.0:0";
 const KEY_FILE: &str = "bridge.key";
 const BRIDGE_SUBDIR: &str = "bridge";
 /// How long one question to the lent model server may take: it is on this machine.
@@ -61,7 +60,7 @@ pub struct NetArgs {
     /// protocol at all
     #[arg(long, value_name = "PATH|ADDR|off")]
     edge_door: Option<String>,
-    /// Where this machine listens (repeatable; default: every address, any port)
+    /// Where this machine listens (repeatable; default: every address, on the port it had last time)
     #[arg(long)]
     bind: Vec<SocketAddr>,
     /// This machine's long-term key (default: ~/.hq/bridge/bridge.key)
@@ -498,8 +497,9 @@ fn cleanup_learned_revoke(db: &Database, peer: &str) {
 
 /// Starts this machine's bridge. With `setup`, it takes part in setup after pairing in that role.
 async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) -> Result<Bridge> {
+    let key = key_path(net)?;
     let bind: Vec<SocketAddr> = if net.bind.is_empty() {
-        vec![DEFAULT_BIND.parse()?]
+        vec![super::bridge_port::default_bind(&key)]
     } else {
         net.bind.clone()
     };
@@ -546,7 +546,7 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     let setup = setup.map(|role| setup_config(config.as_ref(), role));
     let bridge = Bridge::start_with_setup(
         BridgeConfig {
-            key: key_path(net)?,
+            key: key.clone(),
             bind,
             relay,
             name: device_name(net),
@@ -560,6 +560,11 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         setup,
     )
     .await?;
+    if net.bind.is_empty()
+        && let Some(addr) = bridge.bound_sockets().first()
+    {
+        super::bridge_port::remember(&key, addr.port(), serve);
+    }
     bridge.set_on_revoked(Arc::new(move |peer: &str| {
         cleanup_learned_revoke(&db, peer)
     }));

@@ -265,8 +265,12 @@ hq backup pull --schedule --circle --into ~/hq-backups --key-file ~/hq-backup.ke
 ```
 
 After each pull, HQ puts the newest copy at `circle/hq-backup/hq-latest.hqbak` inside the pull
-folder and runs `kibiina keep`, `kibiina sync` and `kibiina tidy`. The file is the sealed backup as
-it is. The key never goes with it.
+folder and runs `kibiina keep`, `kibiina sync`, `kibiina status --json --probe` and `kibiina tidy`.
+The file is the sealed backup as it is. The key never goes with it.
+
+It says your circle has the copy only when a keeper or shared folder answers and nothing is waiting
+to be sent to it. That is not the same as a tested restore: `kibiina check-copy` reads the copy
+back, and the steps below are the restore.
 
 - **A newer copy goes to the circle once a week** (`--circle-every-days 1` for every day, `0` for
   every new one). Each copy travels whole, because a sealed backup is all new bytes every time.

@@ -55,6 +55,7 @@ fn tool(db: &Database, at: i64, calls: usize, failed: usize) {
                     duration_ms: 5,
                     result_bytes: 1,
                     error_msg: None,
+                    operation: None,
                     at,
                 },
             )?;
@@ -293,6 +294,7 @@ fn a_failing_tool_says_why_and_a_refusal_is_not_a_failure() {
                     duration_ms: 5,
                     result_bytes: 1,
                     error_msg: failed_with.map(|f| f.1),
+                    operation: None,
                     at,
                 },
             )
