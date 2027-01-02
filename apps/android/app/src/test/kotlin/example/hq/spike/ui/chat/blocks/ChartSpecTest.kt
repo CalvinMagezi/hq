@@ -127,10 +127,10 @@ class ChartSpecTest {
     }
 
     @Test fun mermaidPieBecomesAPieChart() {
-        val ok = Charts.parseMermaidPie("pie showData\n    title This week outflows (UGX)\n    \"School fees\" : 2775000\n    \"Loans\" : 1502387\n") as ChartParse.Ok
+        val ok = Charts.parseMermaidPie("pie showData\n    title This week outflows (UGX)\n    \"School fees\" : 3000000\n    \"Loans\" : 1000000\n") as ChartParse.Ok
         assertEquals(ChartType.Pie, ok.spec.type)
         assertEquals(listOf("School fees", "Loans"), ok.spec.labels)
-        assertEquals(listOf(2775000.0, 1502387.0), ok.spec.series[0].values)
+        assertEquals(listOf(3000000.0, 1000000.0), ok.spec.series[0].values)
         assertEquals("This week outflows (UGX)", ok.spec.title)
     }
 
