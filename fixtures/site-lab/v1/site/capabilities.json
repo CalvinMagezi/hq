@@ -1,0 +1,23 @@
+[
+  {
+    "schema": "hq.capability.v1",
+    "node_id": "node-a",
+    "site_id": "lab-01",
+    "advertised_at": 1898499940,
+    "expires_at": 1898503600
+  },
+  {
+    "schema": "hq.capability.v1",
+    "node_id": "node-b",
+    "site_id": "lab-01",
+    "advertised_at": 1898492800,
+    "expires_at": 1898496400
+  },
+  {
+    "schema": "hq.capability.v1",
+    "node_id": "node-c",
+    "site_id": "lab-01",
+    "advertised_at": 1898499940,
+    "expires_at": 1898503600
+  }
+]

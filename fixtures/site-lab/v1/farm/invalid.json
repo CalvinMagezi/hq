@@ -1,0 +1,242 @@
+[
+  {
+    "name": "negative quantity",
+    "reason": "invalid_record",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": -1,
+      "operator_ref": "op-test",
+      "corrects": null,
+      "evidence_refs": []
+    }
+  },
+  {
+    "name": "fractional quantity",
+    "reason": "invalid_record",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": 12.5,
+      "operator_ref": "op-test",
+      "corrects": null,
+      "evidence_refs": []
+    }
+  },
+  {
+    "name": "quantity as text",
+    "reason": "invalid_record",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": "12500",
+      "operator_ref": "op-test",
+      "corrects": null,
+      "evidence_refs": []
+    }
+  },
+  {
+    "name": "missing quantity",
+    "reason": "invalid_record",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "operator_ref": "op-test",
+      "corrects": null,
+      "evidence_refs": []
+    }
+  },
+  {
+    "name": "missing operator",
+    "reason": "invalid_record",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": 12500,
+      "corrects": null,
+      "evidence_refs": []
+    }
+  },
+  {
+    "name": "time without an offset",
+    "reason": "invalid_record",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": 12500,
+      "operator_ref": "op-test",
+      "corrects": null,
+      "evidence_refs": []
+    }
+  },
+  {
+    "name": "impossible date",
+    "reason": "invalid_record",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-02-30T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": 12500,
+      "operator_ref": "op-test",
+      "corrects": null,
+      "evidence_refs": []
+    }
+  },
+  {
+    "name": "unknown field",
+    "reason": "invalid_record",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": 12500,
+      "operator_ref": "op-test",
+      "corrects": null,
+      "evidence_refs": [],
+      "note": "extra"
+    }
+  },
+  {
+    "name": "correction without a reason",
+    "reason": "invalid_record",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": 12500,
+      "operator_ref": "op-test",
+      "corrects": "ev-0100",
+      "evidence_refs": []
+    }
+  },
+  {
+    "name": "corrects itself",
+    "reason": "self_correction",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": 12500,
+      "operator_ref": "op-test",
+      "corrects": "ev-0101",
+      "evidence_refs": [],
+      "reason": "loop"
+    }
+  },
+  {
+    "name": "another register",
+    "reason": "wrong_register",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.milk.v1",
+      "site_id": "lab-01",
+      "register_id": "register-other",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": 12500,
+      "operator_ref": "op-test",
+      "corrects": null,
+      "evidence_refs": []
+    }
+  },
+  {
+    "name": "another format",
+    "reason": "unknown_schema",
+    "received_at": "2030-03-01T06:19:00+03:00",
+    "record": {
+      "schema": "site.eggs.v1",
+      "site_id": "lab-01",
+      "register_id": "register-demo",
+      "event_id": "ev-0101",
+      "source_device": "node-a",
+      "source_seq": 1,
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "session_id": "s-0301-am",
+      "quantity_ml": 12500,
+      "operator_ref": "op-test",
+      "corrects": null,
+      "evidence_refs": []
+    }
+  }
+]

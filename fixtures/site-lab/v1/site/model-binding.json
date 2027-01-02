@@ -1,0 +1,24 @@
+{
+  "schema": "site.model_binding.v1",
+  "site_id": "lab-01",
+  "scenario": "layout-a",
+  "model_revision": "room-model-1",
+  "origin": "floor corner left of the door",
+  "up_axis": "+Z",
+  "unit": "mm",
+  "scale": 1,
+  "evidence_ids": [
+    "as:r1-width-2",
+    "as:r1-length-1"
+  ],
+  "nodes": [
+    {
+      "node_id": "floor",
+      "entity_id": "01900000-0000-7000-8000-000000000002"
+    },
+    {
+      "node_id": "shelf-1",
+      "entity_id": null
+    }
+  ]
+}

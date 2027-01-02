@@ -1,0 +1,19 @@
+{
+  "depends_on": [
+    "schemas/bundle.v1.schema.json"
+  ],
+  "files": [
+    {
+      "digest": "sha256:950a2edc9b13b8bb1fdb33f22d3abd0939e773297c30105b27ef9d985f938bb8",
+      "path": "site/bundle.json",
+      "size": 1394
+    }
+  ],
+  "manifest": "distribution",
+  "producer": "fixtures/site-lab/v1",
+  "schema": "site.manifest.v1",
+  "schema_version": "site.bundle.v1",
+  "scope": {
+    "site_id": "lab-01"
+  }
+}
