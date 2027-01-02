@@ -93,7 +93,7 @@ away. A test copy beside the installed app is built with `-Phq.appId=online.agen
    settings ([KEEP_RUNNING.md](../KEEP_RUNNING.md)).
 2. Install, finish first start, and note every step that needed the internet, an account or a
    computer.
-3. Reach it from the computer: `adb forward tcp:47480 tcp:5678`. Make a sign-in code in Settings,
+3. Reach it from the computer: `adb forward tcp:47480 tcp:5678` (`tcp:5699` for the test copy). Make a sign-in code in Settings,
    Devices, run `scripts/phone-hq.sh signin <code>`, and use
    `--token-file ~/.hq/phone-report-token` below.
 4. Pull the router's internet cable. Pair the second device, direct only (Relay row: `none`).
