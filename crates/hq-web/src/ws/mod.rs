@@ -1127,6 +1127,7 @@ impl ChatTurn {
         let turn_message = user_message_id.filter(|_| self.is_owner_reply());
         let hooks = hq_agent::native_hq::NativeHqHooks {
             history,
+            history_chat: self.tid.clone(),
             turn_id: followup_turn_id,
             on_child_completion: Some(self.child_sink()),
             on_event: Some(self.event_sink(streamed.clone())),

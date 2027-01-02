@@ -18,6 +18,8 @@ use crate::WsState;
 const LITE_API: &[&str] = &[
     // Which HQ answers and its edition: the app reads it to say "Connected · HQ Lite".
     "/api/hello",
+    // A Lite phone can show another device's HQ.
+    "/api/follow-upstream",
     "/api/tasks",
     // Watches the owner set up, and the phone's part in them. No model call.
     "/api/watches",

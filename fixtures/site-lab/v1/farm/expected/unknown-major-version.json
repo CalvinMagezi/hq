@@ -1,0 +1,84 @@
+{
+  "applied_later": [],
+  "case": "unknown-major-version",
+  "days": {
+    "2030-03-01": {
+      "complete": true,
+      "confirmed_total_ml": 12500,
+      "sessions": {
+        "s-0301-am": {
+          "entries": [
+            {
+              "current": "ev-0101",
+              "disputed": false,
+              "history": [
+                "ev-0101"
+              ],
+              "observed_at": "2030-03-01T06:10:00+03:00",
+              "quantity_ml": 12500
+            }
+          ],
+          "flags": [],
+          "status": "confirmed",
+          "total_ml": 12500
+        }
+      }
+    }
+  },
+  "derived": {
+    "content_digest": "sha256:67190f059cf097a914a8c7df0f16a61baeef39b6cbf22d0fb6e24845bc3d3c91",
+    "generated_at": "2030-03-10T00:00:00+00:00",
+    "inputs": [
+      {
+        "digest": "sha256:6e74576ff4dda8b71d16276fcbf28a7adb1f89665b682e5787b010727fbf33fe",
+        "event_id": "ev-0101"
+      }
+    ],
+    "rule_version": "milk-register-rules/1",
+    "scope": {
+      "register_id": "register-demo",
+      "site_id": "lab-01"
+    }
+  },
+  "event_flags": {},
+  "held_unprocessed": [
+    {
+      "corrects": null,
+      "event_id": "ev-0401",
+      "evidence_refs": [],
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "operator_ref": "op-test",
+      "quantity_ml": 12500,
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "register_id": "register-demo",
+      "schema": "site.milk.v2",
+      "session_id": "s-0301-pm",
+      "site_id": "lab-01",
+      "source_device": "node-a",
+      "source_seq": 4
+    }
+  ],
+  "quarantined": [],
+  "receipts": [
+    {
+      "event_id": "ev-0101",
+      "receipt": "rcpt-1-001",
+      "received_at": "2030-03-01T06:19:00+03:00",
+      "status": "accepted"
+    },
+    {
+      "event_id": "ev-0401",
+      "reason": "unknown_major_version",
+      "receipt": "rcpt-1-002",
+      "received_at": "2030-03-01T06:30:00+03:00",
+      "status": "pending"
+    },
+    {
+      "event_id": "ev-0401",
+      "receipt": "rcpt-1-002",
+      "received_at": "2030-03-01T06:30:00+03:00",
+      "status": "duplicate"
+    }
+  ],
+  "still_pending": []
+}

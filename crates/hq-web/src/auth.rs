@@ -196,11 +196,12 @@ pub(crate) fn web_request_authorized(headers: &HeaderMap, expected: &str) -> boo
 /// chat socket, the one request a browser cannot put a header on.
 #[derive(Default)]
 pub(crate) struct WsTickets {
-    issued: Mutex<HashMap<String, Instant>>,
+    /// Each with when it ends, and whether this device's own app asked for it.
+    issued: Mutex<HashMap<String, (Instant, bool)>>,
 }
 
 impl WsTickets {
-    pub(crate) fn mint(&self) -> String {
+    pub(crate) fn mint(&self, owners: bool) -> String {
         let ticket = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -208,17 +209,17 @@ impl WsTickets {
         );
         let mut issued = self.issued.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        issued.retain(|_, expires| *expires > now);
+        issued.retain(|_, (expires, _)| *expires > now);
         if issued.len() >= MAX_OUTSTANDING_TICKETS {
             let oldest = issued
                 .iter()
-                .min_by_key(|(_, e)| **e)
+                .min_by_key(|(_, (expires, _))| *expires)
                 .map(|(k, _)| k.clone());
             if let Some(oldest) = oldest {
                 issued.remove(&oldest);
             }
         }
-        issued.insert(ticket.clone(), now + WS_TICKET_TTL);
+        issued.insert(ticket.clone(), (now + WS_TICKET_TTL, owners));
         ticket
     }
 
@@ -230,12 +231,14 @@ impl WsTickets {
             .clear();
     }
 
-    /// Redeem a ticket. It is removed either way, so it can never be replayed.
-    pub(crate) fn redeem(&self, ticket: &str) -> bool {
+    /// Redeem a ticket: whether this device's own app asked for it, or `None` if it is not good.
+    /// It is removed either way, so it can never be replayed.
+    pub(crate) fn redeem(&self, ticket: &str) -> Option<bool> {
         let mut issued = self.issued.lock().unwrap_or_else(|e| e.into_inner());
         issued
             .remove(ticket)
-            .is_some_and(|expires| expires > Instant::now())
+            .filter(|(expires, _)| *expires > Instant::now())
+            .map(|(_, owners)| owners)
     }
 }
 
@@ -500,10 +503,17 @@ pub(crate) async fn web_auth_middleware(
         return next.run(request).await;
     }
     let uri = request.uri();
-    let ticket_ok = uri.path() == "/ws"
-        && query_param(uri.query(), "ticket").is_some_and(|t| state.ws_tickets.redeem(t));
-    if !ticket_ok {
+    let ticket = (uri.path() == "/ws")
+        .then(|| query_param(uri.query(), "ticket"))
+        .flatten()
+        .and_then(|t| state.ws_tickets.redeem(t));
+    let Some(owners) = ticket else {
         return axum::http::StatusCode::UNAUTHORIZED.into_response();
+    };
+    if owners {
+        request
+            .extensions_mut()
+            .insert(crate::follow_upstream::OwnersTicket);
     }
     next.run(request).await
 }
@@ -513,8 +523,11 @@ pub(crate) async fn web_auth_middleware(
 pub(crate) async fn ws_ticket_handler(
     axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::WsState>>,
     sign_out: SignOutWatch,
+    credential: Option<axum::Extension<WebCredential>>,
+    headers: HeaderMap,
 ) -> axum::response::Response {
-    let ticket = state.ws_tickets.mint();
+    let owners = crate::follow_upstream::owner(&headers, credential.as_deref());
+    let ticket = state.ws_tickets.mint(owners);
     if sign_out.is_over() {
         state.ws_tickets.redeem(&ticket);
         return axum::http::StatusCode::UNAUTHORIZED.into_response();
@@ -593,29 +606,32 @@ mod tests {
     #[test]
     fn ws_tickets_are_single_use() {
         let tickets = WsTickets::default();
-        let ticket = tickets.mint();
-        assert!(!tickets.redeem("made-up"));
-        assert!(tickets.redeem(&ticket));
-        assert!(!tickets.redeem(&ticket), "a ticket must not be replayable");
+        let ticket = tickets.mint(false);
+        assert_eq!(tickets.redeem("made-up"), None);
+        assert_eq!(tickets.redeem(&ticket), Some(false));
+        assert_eq!(
+            tickets.redeem(&ticket),
+            None,
+            "a ticket must not be replayable"
+        );
     }
 
     #[test]
     fn ws_tickets_expire() {
         let tickets = WsTickets::default();
-        let ticket = tickets.mint();
-        tickets
-            .issued
-            .lock()
-            .unwrap()
-            .insert(ticket.clone(), Instant::now() - Duration::from_secs(1));
-        assert!(!tickets.redeem(&ticket));
+        let ticket = tickets.mint(false);
+        tickets.issued.lock().unwrap().insert(
+            ticket.clone(),
+            (Instant::now() - Duration::from_secs(1), false),
+        );
+        assert_eq!(tickets.redeem(&ticket), None);
     }
 
     #[test]
     fn outstanding_tickets_are_bounded() {
         let tickets = WsTickets::default();
         for _ in 0..MAX_OUTSTANDING_TICKETS + 10 {
-            tickets.mint();
+            tickets.mint(false);
         }
         assert!(tickets.issued.lock().unwrap().len() <= MAX_OUTSTANDING_TICKETS);
     }

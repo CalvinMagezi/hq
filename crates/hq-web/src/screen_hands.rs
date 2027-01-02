@@ -31,6 +31,8 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
         return matches!(
             parts[..],
             ["api", "budgets"]
+                // Turns the app on this device over to another HQ.
+                | ["api", "follow-upstream"]
                 // How often helpers ask is one of the preferences.
                 | ["api", "prefs"]
                 // Sends the words of a talk to a provider from then on.

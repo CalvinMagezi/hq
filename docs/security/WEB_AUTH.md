@@ -484,6 +484,24 @@ is set, which makes the skip a failure. CI should build the app and set it.
 opening one of those URLs cannot run script on HQ's origin. The PWA shows
 vault images through blob URLs, which this does not affect.
 
+## Showing another device's HQ
+
+`PUT /api/follow-upstream {port, token}` makes this server answer the app on this device with the HQ
+behind a loopback port (the one the bridge opens to a paired device); `DELETE` ends it. Nothing is
+set by default, and the port and token are held in memory only.
+
+- Only a request signed in with this server's own web token, that no proxy forwarded, can set it,
+  and only such a request is passed on, or a socket opened with a ticket such a request asked for.
+  A paired browser and the doors keep getting this HQ.
+- What is this device's stays here: `/api/auth/`, the socket ticket and the switch itself. `hello`
+  keeps this server's proof and version under the other HQ's `hq_id`, for a loopback `Host` only.
+- The local sign-in never leaves: `Authorization` and `x-api-key` are replaced by the other HQ's
+  token. Its `401` comes back as `502`, so this device does not sign itself out.
+- A forwarded request carries `x-hq-followed` and is never passed on again.
+- Refused while this device lets others show its HQ (`bridge.followers`), since they sign in with
+  this same token and would be shown the other one.
+- Screen control's rule applies first: no yes is taken while HQ's hands are on this device's screen.
+
 ## What a sign-out ends
 
 A request is let in once, when its headers arrive. Each one starts a `SignOutWatch`

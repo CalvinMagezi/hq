@@ -1,0 +1,44 @@
+{
+  "depends_on": [
+    "site/attachments/r1-sketch.txt"
+  ],
+  "files": [
+    {
+      "digest": "sha256:c64622dbe30801f624d170c5718a3edf630ff86c8e14fa218af8f3531fa0caec",
+      "path": "site/world/01-first-visit.ndjson",
+      "size": 10111
+    },
+    {
+      "digest": "sha256:3283c1422322fba99b22202e20a1d2bf4737320f0ec8665d3d29f079ea8db1f3",
+      "path": "site/world/02-late-correction.ndjson",
+      "size": 930
+    },
+    {
+      "digest": "sha256:a896e23d11f16212099788197c90a862af9042e0ec1b5e02af4f01522a40d0e8",
+      "path": "site/world/03-withdrawal.ndjson",
+      "size": 382
+    },
+    {
+      "digest": "sha256:56b887ec41b192c7912a6ed8b4281defa5b996cb219d969077408bb5f68a1153",
+      "path": "site/snapshots/newer.ndjson",
+      "size": 2273
+    },
+    {
+      "digest": "sha256:f2d38bb25a24d2cba973f4af954ebdd9bc856b127b339f9ff35aedd86b505545",
+      "path": "site/snapshots/older.ndjson",
+      "size": 2270
+    },
+    {
+      "digest": "sha256:04d8f30567c2165dbb63816375f6add5fe3f6e02857d18dd332a37169224fcf2",
+      "path": "site/snapshots/smaller.ndjson",
+      "size": 1075
+    }
+  ],
+  "manifest": "observations",
+  "producer": "fixtures/site-lab/v1",
+  "schema": "site.manifest.v1",
+  "schema_version": "ekifo.ingest.v0",
+  "scope": {
+    "site_id": "lab-01"
+  }
+}

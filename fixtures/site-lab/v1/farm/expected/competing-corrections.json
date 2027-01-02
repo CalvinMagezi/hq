@@ -1,0 +1,106 @@
+{
+  "applied_later": [],
+  "case": "competing-corrections",
+  "days": {
+    "2030-03-01": {
+      "complete": false,
+      "confirmed_total_ml": 9000,
+      "sessions": {
+        "s-0301-am": {
+          "entries": [
+            {
+              "competing": [
+                "ev-0102",
+                "ev-0103"
+              ],
+              "current": "ev-0101",
+              "disputed": true,
+              "history": [
+                "ev-0101",
+                "ev-0102",
+                "ev-0103"
+              ],
+              "observed_at": "2030-03-01T06:10:00+03:00",
+              "quantity_ml": 12500
+            }
+          ],
+          "flags": [],
+          "status": "disputed"
+        },
+        "s-0301-pm": {
+          "entries": [
+            {
+              "current": "ev-0104",
+              "disputed": false,
+              "history": [
+                "ev-0104"
+              ],
+              "observed_at": "2030-03-01T17:50:00+03:00",
+              "quantity_ml": 9000
+            }
+          ],
+          "flags": [],
+          "status": "confirmed",
+          "total_ml": 9000
+        }
+      }
+    }
+  },
+  "derived": {
+    "content_digest": "sha256:ed405a11f415695e002bb5f0ebe348c336d0b483f784cb228f69a563629cc562",
+    "generated_at": "2030-03-10T00:00:00+00:00",
+    "inputs": [
+      {
+        "digest": "sha256:6e74576ff4dda8b71d16276fcbf28a7adb1f89665b682e5787b010727fbf33fe",
+        "event_id": "ev-0101"
+      },
+      {
+        "digest": "sha256:ec8f55b77d7e848aad91271d79645947f6f3e179294bb17ec1a966abf713898d",
+        "event_id": "ev-0102"
+      },
+      {
+        "digest": "sha256:374c6dc5535d0dc24f08181c560ceeb722185f6d36b9a59bcb12af8bb46ab424",
+        "event_id": "ev-0103"
+      },
+      {
+        "digest": "sha256:a7e3525319b455ede08d852b87039982f7ac638676fbb6e2b1d4ac2d97613815",
+        "event_id": "ev-0104"
+      }
+    ],
+    "rule_version": "milk-register-rules/1",
+    "scope": {
+      "register_id": "register-demo",
+      "site_id": "lab-01"
+    }
+  },
+  "event_flags": {},
+  "held_unprocessed": [],
+  "quarantined": [],
+  "receipts": [
+    {
+      "event_id": "ev-0101",
+      "receipt": "rcpt-1-001",
+      "received_at": "2030-03-01T06:19:00+03:00",
+      "status": "accepted"
+    },
+    {
+      "event_id": "ev-0102",
+      "receipt": "rcpt-1-002",
+      "received_at": "2030-03-01T08:00:00+03:00",
+      "status": "accepted"
+    },
+    {
+      "event_id": "ev-0103",
+      "receipt": "rcpt-1-003",
+      "received_at": "2030-03-01T08:05:00+03:00",
+      "status": "accepted"
+    },
+    {
+      "event_id": "ev-0104",
+      "receipt": "rcpt-1-004",
+      "received_at": "2030-03-01T18:00:00+03:00",
+      "status": "accepted"
+    }
+  ],
+  "still_pending": []
+}

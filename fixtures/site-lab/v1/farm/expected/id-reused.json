@@ -1,0 +1,82 @@
+{
+  "applied_later": [],
+  "case": "id-reused",
+  "days": {
+    "2030-03-01": {
+      "complete": false,
+      "confirmed_total_ml": null,
+      "sessions": {
+        "s-0301-am": {
+          "entries": [
+            {
+              "current": "ev-0101",
+              "disputed": false,
+              "history": [
+                "ev-0101"
+              ],
+              "observed_at": "2030-03-01T06:10:00+03:00",
+              "quantity_ml": 12500
+            }
+          ],
+          "flags": [
+            "id_conflict"
+          ],
+          "status": "review"
+        }
+      }
+    }
+  },
+  "derived": {
+    "content_digest": "sha256:4eab39211136858061721c774b47edf34502a3ef6677d363bc99383b00a06dcd",
+    "generated_at": "2030-03-10T00:00:00+00:00",
+    "inputs": [
+      {
+        "digest": "sha256:6e74576ff4dda8b71d16276fcbf28a7adb1f89665b682e5787b010727fbf33fe",
+        "event_id": "ev-0101"
+      }
+    ],
+    "rule_version": "milk-register-rules/1",
+    "scope": {
+      "register_id": "register-demo",
+      "site_id": "lab-01"
+    }
+  },
+  "event_flags": {},
+  "held_unprocessed": [],
+  "quarantined": [
+    {
+      "receipt": "rcpt-1-002",
+      "record": {
+        "corrects": null,
+        "event_id": "ev-0101",
+        "evidence_refs": [],
+        "observed_at": "2030-03-01T06:10:00+03:00",
+        "operator_ref": "op-test",
+        "quantity_ml": 21500,
+        "recorded_at": "2030-03-01T06:18:00+03:00",
+        "register_id": "register-demo",
+        "schema": "site.milk.v1",
+        "session_id": "s-0301-am",
+        "site_id": "lab-01",
+        "source_device": "node-a",
+        "source_seq": 1
+      }
+    }
+  ],
+  "receipts": [
+    {
+      "event_id": "ev-0101",
+      "receipt": "rcpt-1-001",
+      "received_at": "2030-03-01T06:19:00+03:00",
+      "status": "accepted"
+    },
+    {
+      "event_id": "ev-0101",
+      "reason": "id_reused_with_different_content",
+      "receipt": "rcpt-1-002",
+      "received_at": "2030-03-01T06:40:00+03:00",
+      "status": "conflict"
+    }
+  ],
+  "still_pending": []
+}

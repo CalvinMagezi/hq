@@ -41,6 +41,12 @@ fn core_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/graph", get(crate::graph_api::graph_handler))
         .route("/api/ws-ticket", post(auth::ws_ticket_handler))
         .route(
+            follow_upstream::FOLLOW_PATH,
+            get(follow_upstream::status_handler)
+                .put(follow_upstream::set_handler)
+                .delete(follow_upstream::clear_handler),
+        )
+        .route(
             device_auth::DEVICE_CODE_PATH,
             post(device_auth::device_code_handler),
         )
@@ -1099,10 +1105,6 @@ pub fn create_router(state: Arc<WsState>) -> Router {
         ))
         // Slow mobile links: gzip/brotli the PWA's JS and CSS and every JSON response.
         .layer(tower_http::compression::CompressionLayer::new())
-        // No yes is taken while HQ's own hands are on a screen.
-        .layer(axum::middleware::from_fn(
-            screen_hands::refuse_while_driving,
-        ))
         // A Private chat's routes need a live unlock once a PIN is set, and are never cached.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -1113,6 +1115,16 @@ pub fn create_router(state: Arc<WsState>) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             profile_gate::lite_gate,
+        ))
+        // While this device shows another HQ, that one answers. Inside auth, so the caller has
+        // signed in here, and outside the profile gate, since the other HQ's own gates apply.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            follow_upstream::layer,
+        ))
+        // No yes is taken while HQ's own hands are on a screen, whichever HQ would answer it.
+        .layer(axum::middleware::from_fn(
+            screen_hands::refuse_while_driving,
         ))
         // Inside CORS, so preflight requests are answered before auth runs.
         .layer(axum::middleware::from_fn_with_state(
